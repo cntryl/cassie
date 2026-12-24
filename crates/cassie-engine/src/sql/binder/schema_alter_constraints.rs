@@ -1,6 +1,7 @@
 use super::{
     resolve_relation_name, AlterTableOperation, BindingContext, Catalog, CollectionSchema,
 };
+use crate::sql::ast::Expr;
 use crate::sql::binder::assignment_casts::{foreign_key_comparable, incomparable_foreign_key};
 use crate::types::DataType;
 use cassie_runtime::CassieError;
@@ -12,7 +13,8 @@ use cassie_runtime::DiagnosticError;
 /// PostgreSQL's passes (drops, type changes, other actions, other constraints,
 /// foreign keys), so that the key is checked, and built, on the types and values
 /// that the statement leaves behind. Other statements keep their order, and so
-/// does one that renames, which PostgreSQL takes only alone.
+/// does one that renames, which PostgreSQL takes only alone. In every statement
+/// a type change runs before the action that drops a column its `USING` reads.
 pub(super) fn in_key_order(operations: &[AlterTableOperation]) -> Vec<AlterTableOperation> {
     let mut ordered = operations.to_vec();
     let changes_type = |operation: &AlterTableOperation| {
@@ -38,7 +40,81 @@ pub(super) fn in_key_order(operations: &[AlterTableOperation]) -> Vec<AlterTable
             _ => 2,
         });
     }
+    for position in 1..ordered.len() {
+        let (earlier, change) = ordered.split_at(position);
+        let first = earlier
+            .iter()
+            .position(|action| drops_column_read_by(action, &change[0]));
+        if let Some(first) = first {
+            ordered[first..=position].rotate_right(1);
+        }
+    }
     ordered
+}
+
+/// Whether `action` drops a column that the type change `change` of another
+/// column reads.
+fn drops_column_read_by(action: &AlterTableOperation, change: &AlterTableOperation) -> bool {
+    let (
+        AlterTableOperation::DropColumn { field: dropped, .. },
+        AlterTableOperation::AlterColumnType { field, using, .. },
+    ) = (action, change)
+    else {
+        return false;
+    };
+    dropped != field && reads(using, dropped)
+}
+
+fn reads(expression: &Expr, field: &str) -> bool {
+    if let Expr::Column(name) = expression {
+        return crate::sql::ColumnIdentifierPath::reference_field_key(name) == field;
+    }
+    expression
+        .try_visit_children(|child| if reads(child, field) { Err(()) } else { Ok(()) })
+        .is_err()
+}
+
+/// Gives `schema` the columns that the bound `operation` leaves.
+pub(super) fn apply_bound_alter_to_schema(
+    schema: &mut CollectionSchema,
+    operation: &AlterTableOperation,
+) {
+    match operation {
+        AlterTableOperation::AddColumn {
+            field, data_type, ..
+        } => {
+            if !schema.fields.iter().any(|stored| {
+                crate::sql::ColumnIdentifierPath::same_stored_field(&stored.name, field)
+            }) {
+                schema.fields.push(cassie_catalog::FieldMeta::declared(
+                    field.clone(),
+                    data_type.clone(),
+                    false,
+                    None,
+                ));
+            }
+        }
+        AlterTableOperation::DropColumn { field, .. } => {
+            schema.fields.retain(|stored| stored.name != *field);
+        }
+        AlterTableOperation::RenameColumn { from, to } => {
+            if let Some(stored) = schema.fields.iter_mut().find(|stored| stored.name == *from) {
+                stored.name.clone_from(to);
+            }
+        }
+        AlterTableOperation::AlterColumnType {
+            field, data_type, ..
+        } => {
+            if let Some(stored) = schema
+                .fields
+                .iter_mut()
+                .find(|stored| stored.name == *field)
+            {
+                stored.data_type.clone_from(data_type);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn adds_foreign_key(operation: &AlterTableOperation) -> bool {

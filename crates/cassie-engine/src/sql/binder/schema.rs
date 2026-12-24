@@ -34,7 +34,9 @@ use crate::catalog::{
     canonical_relation_name, is_reserved_namespace, local_name, parse_name, ParsedName,
 };
 use crate::sql::ast::IdentifierPath;
-use schema_alter_constraints::{bind_alter_constraint_targets, in_key_order};
+use schema_alter_constraints::{
+    apply_bound_alter_to_schema, bind_alter_constraint_targets, in_key_order,
+};
 pub(crate) use schema_using::assigned_column;
 #[path = "schema_create_table.rs"]
 mod schema_create_table;
@@ -519,8 +521,12 @@ fn bind_alter_table_with_schema(
     let schema = schema_override.cloned().unwrap_or(catalog_schema);
     if let AlterTableOperation::Multiple { operations } = &statement.operation {
         let mut bound_operations = Vec::with_capacity(operations.len());
+        // The columns that the table had before the statement, which are all that
+        // `USING` can read.
+        let mut found_schema = schema.clone();
         let mut working_schema = schema;
-        for operation in in_key_order(operations) {
+        for mut operation in in_key_order(operations) {
+            schema_using::check_names(&mut operation, &table, &found_schema, context)?;
             let bound = bind_alter_table_with_schema(
                 AlterTableStatement {
                     table: source_table.clone(),
@@ -532,6 +538,9 @@ fn bind_alter_table_with_schema(
                 Some(&working_schema),
             )?;
             apply_bound_alter_to_schema(&mut working_schema, &bound.operation);
+            if !matches!(bound.operation, AlterTableOperation::AddColumn { .. }) {
+                apply_bound_alter_to_schema(&mut found_schema, &bound.operation);
+            }
             bound_operations.push(bound.operation);
         }
         statement.table = canonical_relation_path(&table)?;
@@ -550,45 +559,6 @@ fn bind_alter_table_with_schema(
         context,
     )?;
     Ok(statement)
-}
-
-fn apply_bound_alter_to_schema(schema: &mut CollectionSchema, operation: &AlterTableOperation) {
-    match operation {
-        AlterTableOperation::AddColumn {
-            field, data_type, ..
-        } => {
-            if !schema.fields.iter().any(|stored| {
-                crate::sql::ColumnIdentifierPath::same_stored_field(&stored.name, field)
-            }) {
-                schema.fields.push(cassie_catalog::FieldMeta::declared(
-                    field.clone(),
-                    data_type.clone(),
-                    false,
-                    None,
-                ));
-            }
-        }
-        AlterTableOperation::DropColumn { field, .. } => {
-            schema.fields.retain(|stored| stored.name != *field);
-        }
-        AlterTableOperation::RenameColumn { from, to } => {
-            if let Some(stored) = schema.fields.iter_mut().find(|stored| stored.name == *from) {
-                stored.name.clone_from(to);
-            }
-        }
-        AlterTableOperation::AlterColumnType {
-            field, data_type, ..
-        } => {
-            if let Some(stored) = schema
-                .fields
-                .iter_mut()
-                .find(|stored| stored.name == *field)
-            {
-                stored.data_type.clone_from(data_type);
-            }
-        }
-        _ => {}
-    }
 }
 
 fn bind_existing_alter_table(

@@ -25,7 +25,25 @@ pub(super) fn parse_select_statement(
     let trimmed = crate::parser::lexical::trim_separators(sql)
         .trim_end_matches(';')
         .trim();
-    let (trimmed, _) = strip_query_parentheses(trimmed)?;
+    let (trimmed, parenthesized) = strip_query_parentheses(trimmed)?;
+    // Parentheses hold a whole query, its `WITH` list included. A second list
+    // after a first one is refused below.
+    if parenthesized
+        && withs.is_empty()
+        && crate::parser::lexical::pattern_end(trimmed, 0, "with").is_some()
+    {
+        return parse_parenthesized_with(trimmed);
+    }
+    parse_query_body(sql, trimmed, withs, recursive)
+}
+
+/// Parses the query `trimmed`, which is `sql` without the parentheses around it.
+fn parse_query_body(
+    sql: &str,
+    trimmed: &str,
+    withs: Vec<CommonTableExpression>,
+    recursive: bool,
+) -> Result<ParsedStatement, SqlError> {
     if let Some((set_pos, set_len, set_operator)) = find_set_operation(trimmed) {
         return parse_set_select_statement(
             trimmed,
@@ -226,6 +244,19 @@ pub(super) fn parse_set_select_statement(
         raw_sql: trimmed.to_string(),
         statement: QueryStatement::Select(Box::new(root)),
     })
+}
+
+/// A `WITH` query inside parentheses, which has to read: one that writes can
+/// stand only at the top of a statement.
+fn parse_parenthesized_with(sql: &str) -> Result<ParsedStatement, SqlError> {
+    let parsed = super::parse_with_statement(sql)?;
+    if matches!(parsed.statement, QueryStatement::Select(_)) {
+        Ok(parsed)
+    } else {
+        Err(SqlError::syntax(
+            "a WITH query that writes cannot stand in parentheses".into(),
+        ))
+    }
 }
 
 fn parse_set_operand(sql: &str) -> Result<(SelectStatement, Vec<super::SelectItem>), SqlError> {

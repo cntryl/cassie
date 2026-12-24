@@ -105,6 +105,16 @@ pub(super) fn execute(
     ) {
         return execute_settings(env, name, qualify);
     }
+    execute_jsonpath(env, name, function, outer, qualify)
+}
+
+fn execute_jsonpath(
+    env: &SourceExecutionEnv<'_>,
+    name: &str,
+    function: &crate::sql::ast::FunctionCall,
+    outer: Option<&BatchRow>,
+    qualify: bool,
+) -> SourceExecution {
     if !(function.name.eq_ignore_ascii_case("jsonb_path_query")
         || function.name.eq_ignore_ascii_case("jsonb_path_query_tz"))
     {

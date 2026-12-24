@@ -85,7 +85,7 @@ pub(crate) fn evaluate_lookup(
                 ObjectIdKind::RegClass,
                 (name, args),
                 session,
-                |scope, oid| scope.relation_is_publishable(oid),
+                ObjectScope::relation_is_publishable,
             ));
         }
         "pg_table_is_visible" => {
@@ -93,7 +93,7 @@ pub(crate) fn evaluate_lookup(
                 ObjectIdKind::RegClass,
                 (name, args),
                 session,
-                |scope, oid| scope.relation_is_visible(oid),
+                ObjectScope::relation_is_visible,
             ));
         }
         "pg_type_is_visible" => {
@@ -101,7 +101,7 @@ pub(crate) fn evaluate_lookup(
                 ObjectIdKind::RegType,
                 (name, args),
                 session,
-                |scope, oid| scope.type_is_visible(oid),
+                ObjectScope::type_is_visible,
             ));
         }
         "pg_function_is_visible" => {
@@ -109,7 +109,7 @@ pub(crate) fn evaluate_lookup(
                 ObjectIdKind::RegProc,
                 (name, args),
                 session,
-                |scope, oid| scope.routine_is_visible(oid),
+                ObjectScope::routine_is_visible,
             ));
         }
         // Relation sizes are not tracked, so an existing relation has none.

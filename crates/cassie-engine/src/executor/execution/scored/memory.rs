@@ -1,6 +1,6 @@
 use super::{
     AnalyzerConfig, BatchRow, BinaryHeap, FulltextIndexOptions, HybridTopKSpec, QueryError,
-    TokenizedFulltextDocument, TokenizedHybridDocument, Value,
+    TokenizedFulltextDocument, Value,
 };
 use cassie_executor::retrieval::ranked_candidate::{push_top_k, RankedCandidate};
 use cassie_runtime::controls::QueryExecutionControls;
@@ -75,46 +75,33 @@ impl AccountedScoredCandidates {
     }
 }
 
-pub(super) fn batch_row_bytes(row: &BatchRow) -> usize {
-    row.entries()
-        .iter()
-        .map(|(name, value)| name.len().saturating_add(format!("{value:?}").len()))
-        .sum()
-}
-
-pub(super) fn reserve_hybrid_documents(
+/// The terms and the vector built from one row while it is scored.
+pub(super) fn reserve_hybrid_document(
     controls: &QueryExecutionControls,
-    rows: &[BatchRow],
+    row: &BatchRow,
     spec: &HybridTopKSpec,
     analyzer: &AnalyzerConfig,
 ) -> Result<Reservation, QueryError> {
-    let bytes = rows.iter().fold(0usize, |total, row| {
-        let id_bytes = row
-            .get(crate::types::row_identity::ROW_IDENTITY_COLUMN)
-            .and_then(Value::as_str)
-            .map_or(0, str::len);
-        let text_bytes = row
-            .get(&spec.text_field)
-            .and_then(Value::as_str)
-            .map_or(0, |text| tokenized_text_upper_bound(text, analyzer));
-        let vector_bytes = row.get(&spec.vector_field).map_or(0, |value| match value {
-            Value::Vector(vector) => vector
-                .values
-                .len()
-                .saturating_mul(std::mem::size_of::<f32>()),
-            Value::Json(value) => value.as_array().map_or(0, |values| {
-                values.len().saturating_mul(std::mem::size_of::<f32>())
-            }),
-            _ => 0,
-        });
-        total
-            .saturating_add(std::mem::size_of::<TokenizedHybridDocument>())
-            .saturating_add(id_bytes)
-            .saturating_add(text_bytes)
-            .saturating_add(vector_bytes)
+    let text_bytes = row
+        .get(&spec.text_field)
+        .and_then(Value::as_str)
+        .map_or(0, |text| tokenized_text_upper_bound(text, analyzer));
+    let vector_bytes = row.get(&spec.vector_field).map_or(0, |value| match value {
+        Value::Vector(vector) => vector
+            .values
+            .len()
+            .saturating_mul(std::mem::size_of::<f32>()),
+        Value::Json(value) => value.as_array().map_or(0, |values| {
+            values.len().saturating_mul(std::mem::size_of::<f32>())
+        }),
+        _ => 0,
     });
     controls
-        .reserve_query_memory(bytes)
+        .reserve_query_memory(
+            std::mem::size_of::<crate::executor::filter::SearchTermStats>()
+                .saturating_add(text_bytes)
+                .saturating_add(vector_bytes),
+        )
         .map_err(QueryError::from)
 }
 

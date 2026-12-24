@@ -2,9 +2,8 @@ use crate::midge::fulltext::FulltextRequestReads;
 use crate::types::ColumnName;
 
 use super::{
-    json_search_term_stats_value, value_to_vector, vector_prefilter_supported, BatchRow, Cassie,
-    CassieSession, CollectionSchema, FulltextIndexOptions, FunctionMeta, HybridTopKSpec,
-    QueryError, TokenizedHybridDocument, Value,
+    vector_prefilter_supported, BatchRow, Cassie, CassieSession, CollectionSchema,
+    FulltextIndexOptions, FunctionMeta, HybridTopKSpec, QueryError, Value,
 };
 use crate::executor::{batch, filter, scan};
 use crate::runtime::HybridRetrievalDiagnostics;
@@ -12,10 +11,14 @@ use crate::search::analyzer::AnalyzerConfig;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_storage::adapter::RowDecode;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[path = "hybrid/filtered.rs"]
 mod filtered;
+#[path = "hybrid/ranking.rs"]
+mod ranking;
+
+use ranking::{HybridRanking, RankedHybridRows};
 
 pub(super) fn search_context_for_fields(
     cassie: &Cassie,
@@ -47,12 +50,10 @@ pub(super) fn record_hybrid_diagnostics(
         });
 }
 
-pub(super) struct BoundedHybridRows {
-    pub(super) rows: Vec<BatchRow>,
-    pub(super) search_context: filter::SearchContext,
+pub(super) struct HybridSelection {
+    pub(super) ranked: RankedHybridRows,
     pub(super) posting_reads: usize,
     pub(super) candidate_row_fetches: usize,
-    pub(super) retrieval_memory: Vec<QueryMemoryReservation>,
     pub(super) diagnostics: HybridSelectionDiagnostics,
 }
 
@@ -136,52 +137,11 @@ impl HybridSelectionDiagnostics {
     }
 }
 
-pub(super) fn score_hybrid_documents(
-    documents: &[super::TokenizedHybridDocument],
-    candidate_ids: &HashSet<String>,
-    search_context: &filter::SearchContext,
-    spec: &HybridTopKSpec,
-    query_terms: &[String],
-    controls: &QueryExecutionControls,
-) -> Result<(super::memory::AccountedScoredCandidates, usize), QueryError> {
-    let mut top = super::memory::AccountedScoredCandidates::try_new(controls, spec.top_needed())?;
-    let mut text_candidate_count = 0usize;
-    for document in documents {
-        super::super::check_timeout(controls)?;
-        if !candidate_ids.contains(document.id.as_str()) {
-            continue;
-        }
-        let search_score = search_context.score_term_stats(
-            Some(&spec.text_field),
-            &document.text_stats,
-            query_terms,
-        );
-        if search_score == 0.0 {
-            continue;
-        }
-        let Some(vector) = document.vector.as_ref() else {
-            continue;
-        };
-        text_candidate_count += 1;
-        if vector.len() != spec.vector_query.len() {
-            return Err(QueryError::General(format!(
-                "vector_score vector length mismatch: {} != {}",
-                vector.len(),
-                spec.vector_query.len()
-            )));
-        }
-        let vector_score = 1.0 / (1.0 + crate::vector::l2_distance(vector, &spec.vector_query));
-        let score = crate::hybrid::hybrid_score(search_score, vector_score, None);
-        top.try_push(spec.top_needed(), -score, score, &document.id)?;
-    }
-    Ok((top, text_candidate_count))
-}
-
 /// Ranks the rows the persisted postings name for the query terms. They are
 /// the whole candidate set, because `hybrid_score` ranks only rows that match
 /// the text: a vector index could not add a row, and reading only its nearest
-/// vectors would drop matches. The candidate cap and the query memory budget
-/// bound the work.
+/// vectors would drop matches. The candidate cap bounds the rows read, one is
+/// held at a time, and the query memory budget bounds the postings.
 pub(super) fn bounded_hybrid_rows(
     cassie: &Cassie,
     session: Option<&CassieSession>,
@@ -189,7 +149,7 @@ pub(super) fn bounded_hybrid_rows(
     context: &BoundedHybridContext<'_>,
     controls: &QueryExecutionControls,
     diagnostics: &mut HybridSelectionDiagnostics,
-) -> Result<Option<BoundedHybridRows>, QueryError> {
+) -> Result<Option<HybridSelection>, QueryError> {
     if session.is_some_and(|session| session.has_collection_changes(&spec.collection)) {
         diagnostics.select_fallback("transaction-overlay", None);
         return Ok(None);
@@ -236,15 +196,15 @@ pub(super) fn bounded_hybrid_rows(
             return Ok(None);
         }
     };
-    let (text_candidates, text_memory) = text_candidates.into_parts();
+    let (text_candidates, _text_memory) = text_candidates.into_parts();
     let stats = &text_candidates.document_stats;
     if stats.len() > cassie.runtime.limits().adaptive_candidate_max {
         diagnostics.select_candidate_budget_fallback(stats.len());
         return Ok(None);
     }
-    let (search_context, search_context_memory) =
+    let (search_context, _search_context_memory) =
         persisted_search_context(&text_candidates, context, spec, controls)?;
-    fetch_hybrid_candidate_rows(
+    rank_hybrid_candidate_rows(
         &HybridCandidateFetch {
             cassie,
             session,
@@ -255,7 +215,6 @@ pub(super) fn bounded_hybrid_rows(
         },
         stats.keys(),
         search_context,
-        vec![text_memory, search_context_memory],
         diagnostics,
     )
 }
@@ -288,28 +247,28 @@ pub(super) fn persisted_search_context(
     Ok((search_context, memory))
 }
 
-pub(super) fn select_hybrid_candidate_rows(
+pub(super) fn select_hybrid_top_k(
     cassie: &Cassie,
     session: Option<&CassieSession>,
     spec: &HybridTopKSpec,
     context: &BoundedHybridContext<'_>,
     controls: &QueryExecutionControls,
-) -> Result<Option<BoundedHybridRows>, QueryError> {
+) -> Result<Option<HybridSelection>, QueryError> {
     // `search(field, query)` holds for every row that gets a score, so the
     // paths below, indexed or not, filter only on the other conditions.
     let spec = &filtered::without_scored_search(spec, context.params);
     let mut diagnostics = HybridSelectionDiagnostics::default();
-    if let Some(mut rows) =
+    if let Some(mut selection) =
         filtered::filtered_hybrid_rows(cassie, session, spec, context, controls, &mut diagnostics)?
     {
-        rows.diagnostics = diagnostics;
-        return Ok(Some(rows));
+        selection.diagnostics = diagnostics;
+        return Ok(Some(selection));
     }
-    if let Some(mut rows) =
+    if let Some(mut selection) =
         bounded_hybrid_rows(cassie, session, spec, context, controls, &mut diagnostics)?
     {
-        rows.diagnostics = diagnostics;
-        return Ok(Some(rows));
+        selection.diagnostics = diagnostics;
+        return Ok(Some(selection));
     }
     if let Some(reason) = diagnostics.fallback_reason {
         controls.record_hybrid_fallback(reason);
@@ -319,12 +278,15 @@ pub(super) fn select_hybrid_candidate_rows(
     else {
         return Ok(None);
     };
-    Ok(Some(BoundedHybridRows {
-        rows: exact.rows,
-        search_context: exact.search_context,
+    let mut ranking =
+        HybridRanking::try_new(spec, context.analyzer, exact.search_context, controls)?;
+    for row in &exact.rows {
+        ranking.rank(row)?;
+    }
+    Ok(Some(HybridSelection {
+        ranked: ranking.finish(),
         posting_reads: 0,
         candidate_row_fetches: 0,
-        retrieval_memory: exact.memory,
         diagnostics,
     }))
 }
@@ -348,13 +310,13 @@ struct HybridCandidateFetch<'a> {
     controls: &'a QueryExecutionControls,
 }
 
-fn fetch_hybrid_candidate_rows<'a>(
+/// Reads the candidate rows one at a time and ranks those the filter keeps.
+fn rank_hybrid_candidate_rows<'a>(
     request: &HybridCandidateFetch<'_>,
     text_ids: impl Iterator<Item = &'a String>,
     search_context: filter::SearchContext,
-    mut retrieval_memory: Vec<QueryMemoryReservation>,
     diagnostics: &mut HybridSelectionDiagnostics,
-) -> Result<Option<BoundedHybridRows>, QueryError> {
+) -> Result<Option<HybridSelection>, QueryError> {
     let fields = request
         .context
         .schema
@@ -362,9 +324,15 @@ fn fetch_hybrid_candidate_rows<'a>(
         .iter()
         .map(|field| field.name.clone())
         .collect::<Vec<_>>();
-    let mut rows = Vec::new();
     let template = scan::RowTemplate::projected(&fields, Some(request.context.schema));
+    let mut ranking = HybridRanking::try_new(
+        request.spec,
+        request.context.analyzer,
+        search_context,
+        request.controls,
+    )?;
     let mut candidate_row_fetches = 0usize;
+    let mut kept_rows = 0usize;
     for id in text_ids {
         candidate_row_fetches += 1;
         let Some(document) = request.cassie.midge.get_retrieval_document_controlled(
@@ -377,43 +345,38 @@ fn fetch_hybrid_candidate_rows<'a>(
             return Ok(None);
         };
         let (document, mut document_memory) = document.into_parts();
-        let row_bytes = projected_hybrid_row_bytes(&document, &fields);
-        document_memory.try_grow(row_bytes)?;
+        document_memory.try_grow(projected_hybrid_row_bytes(&document, &fields))?;
         let row = template.document_row(&document);
-        let row = scan::hydrate_character_arrays(row, request.controls)?;
-        retrieval_memory.push(document_memory);
-        rows.push(row);
+        let mut rows = vec![scan::hydrate_character_arrays(row, request.controls)?];
+        if let Some(filter_expr) = &request.spec.filter {
+            rows = filter::filter_rows(
+                rows,
+                filter_expr,
+                request.context.params,
+                None,
+                request.context.user_functions,
+                request.session,
+            )?;
+        }
+        for row in &rows {
+            kept_rows += 1;
+            ranking.rank(row)?;
+        }
     }
-    if let Some(filter_expr) = &request.spec.filter {
-        let before = rows.len();
-        retrieval_memory.push(
-            request
-                .controls
-                .reserve_query_memory(before.saturating_mul(std::mem::size_of::<BatchRow>()))?,
-        );
-        rows = filter::filter_rows(
-            rows,
-            filter_expr,
-            request.context.params,
-            None,
-            request.context.user_functions,
-            request.session,
-        )?;
-        diagnostics.select_prefilter(before, rows.len());
+    if request.spec.filter.is_some() {
+        diagnostics.select_prefilter(candidate_row_fetches, kept_rows);
     }
-    Ok(Some(BoundedHybridRows {
-        rows,
-        search_context,
+    Ok(Some(HybridSelection {
+        ranked: ranking.finish(),
         posting_reads: request.posting_reads,
         candidate_row_fetches,
-        retrieval_memory,
         diagnostics: HybridSelectionDiagnostics::default(),
     }))
 }
 
 struct AccountedHybridRows {
     rows: Vec<BatchRow>,
-    memory: Vec<QueryMemoryReservation>,
+    _memory: Vec<QueryMemoryReservation>,
     search_context: filter::SearchContext,
 }
 
@@ -503,7 +466,7 @@ fn prefilter_hybrid_rows(
     }
     Ok(Some(AccountedHybridRows {
         rows,
-        memory,
+        _memory: memory,
         search_context,
     }))
 }
@@ -537,22 +500,4 @@ fn json_retained_bytes(value: &serde_json::Value) -> usize {
                 .saturating_add(json_retained_bytes(value))
         }),
     }
-}
-
-pub(super) fn hybrid_search_documents(
-    rows: Vec<BatchRow>,
-    spec: &HybridTopKSpec,
-    analyzer: &AnalyzerConfig,
-) -> Vec<TokenizedHybridDocument> {
-    rows.into_iter()
-        .map(|row| TokenizedHybridDocument {
-            id: row
-                .get(crate::types::row_identity::ROW_IDENTITY_COLUMN)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-            text_stats: json_search_term_stats_value(row.get(&spec.text_field), analyzer),
-            vector: row.get(&spec.vector_field).and_then(value_to_vector),
-        })
-        .collect()
 }

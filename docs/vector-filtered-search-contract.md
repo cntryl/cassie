@@ -83,8 +83,11 @@ equality conjunct on an indexed column they are the postings restricted to `S`. 
 fetched, the residual filter is rechecked, and they are scored with the corpus-wide persisted
 BM25 statistics (`0.65 * bm25 + 0.35 / (1 + L2)`).
 
-The candidate count is capped by `adaptive_max` and the fetched rows are charged to the query
-memory budget. Beyond the cap, and for the other fallback reasons above, the exact row scan
+The candidate count is capped by `adaptive_max`. The rows are fetched and scored one at a time
+and only the best ids are kept, so the query memory budget is charged for the postings of the
+matches and for the row being scored, not for every match. A statement reads every text match,
+also when the vector part is the selective one, so its time grows with the number of matches and
+a vector index does not shorten it. Beyond the cap, and for the other fallback reasons above, the exact row scan
 answers; `EXPLAIN ANALYZE` reports it as `hybrid_fallback=<reason>` (`candidate-budget`,
 `unsupported-filter`, `missing-text-index`, `invalid-text-artifact`, `missing-candidate-row`,
 `transaction-overlay`).

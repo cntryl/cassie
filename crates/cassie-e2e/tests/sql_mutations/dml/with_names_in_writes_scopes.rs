@@ -522,6 +522,32 @@ fn should_refuse_a_volatile_query_that_may_run_for_each_row() {
 }
 
 #[test]
+fn should_refuse_a_volatile_function_beside_a_stable_one_of_its_name() {
+    // Arrange
+    let mut fixture = sql_fixture("with-names-volatile-twin", &[]);
+    fixture.cassie.startup().expect("start Cassie");
+    fixture.session = fixture.cassie.create_session("tester", None);
+    for sql in SETUP.iter().chain(&[
+        "CREATE FUNCTION once2() RETURNS BIGINT VOLATILE AS 'nextval(''q'')'",
+        "CREATE SCHEMA other",
+        "CREATE FUNCTION other.once2() RETURNS BIGINT IMMUTABLE AS '5'",
+    ]) {
+        fixture.execute(sql).expect("setup");
+    }
+
+    // Act
+    let actual = fixture
+        .execute(
+            "WITH x AS (SELECT once2() AS n) INSERT INTO held VALUES (1, 0), (2, 0), (5, 0) \
+             ON CONFLICT (id) DO UPDATE SET v = (SELECT n FROM x)",
+        )
+        .map_or_else(|error| error.sql_state(), |_| "00000");
+
+    // Assert
+    assert_eq!((actual, state(&fixture)), ("0A000", untouched()));
+}
+
+#[test]
 fn should_reject_a_bare_column_that_no_with_query_in_scope_declares() {
     // Arrange
     let statements = [concat!(

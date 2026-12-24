@@ -296,6 +296,27 @@ fn should_show_only_the_declared_columns_of_a_listed_with_query() {
 }
 
 #[test]
+fn should_sort_by_the_position_of_a_repeated_output_name() {
+    // Arrange
+    let fixture = sql_fixture(
+        "repeated-name-position",
+        &[
+            "CREATE TABLE s (id INT PRIMARY KEY, k INT, v INT)",
+            "INSERT INTO s VALUES (1, 10, 3), (2, 20, 2), (3, 30, 1)",
+        ],
+    );
+    let query = "SELECT k AS a, k AS a FROM s ORDER BY 2 DESC LIMIT 1";
+
+    // Act
+    let plain = fixture.rows(query);
+    let listed = fixture.rows(&format!("SELECT x, y FROM ({query}) q(x, y)"));
+
+    // Assert
+    assert_eq!(plain, vec![ints(&[30, 30])]);
+    assert_eq!(listed, vec![ints(&[30, 30])]);
+}
+
+#[test]
 fn should_sort_a_listed_derived_table_by_its_repeated_output_name() {
     // Arrange
     let fixture = sql_fixture(

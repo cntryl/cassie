@@ -79,6 +79,10 @@ fn execute_ordered_column_top_k_with_projection_probe(
     mut projection_probe: impl FnMut() -> Result<(), cassie_runtime::CassieError>,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     if let Some(collection) = crate::sql::physical_collection(&plan.source) {
+        // A view has no rows of its own to read in this way.
+        if cassie.catalog.get_view(collection).is_some() {
+            return Ok(None);
+        }
         if cassie
             .catalog
             .collection_storage_mode(collection)

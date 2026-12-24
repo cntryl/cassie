@@ -12,8 +12,9 @@ use crate::sql::ColumnIdentifierPath;
 use cassie_runtime::{CassieError, DiagnosticError};
 
 /// The value of `expr`, which runs a subquery, for the row being updated. The
-/// subqueries read the data as it was when the statement began, and one that
-/// takes nothing from the row runs only for the first of them.
+/// subqueries read the data as it was when the statement began, or after its
+/// last wait for a row. One that takes nothing from the row runs only for the
+/// first of them.
 pub(super) fn evaluate(
     context: &InsertExecutionContext<'_>,
     existing_row: &BatchRow,

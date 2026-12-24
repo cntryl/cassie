@@ -209,7 +209,7 @@ fn subquery_outer_row(
 }
 
 /// The conflicting row's payload with the `SET` assignments applied. Their
-/// subqueries read the data as it was when the statement began.
+/// subqueries read one view of the data, which a wait for a row renews.
 fn resolved_conflict_payload(
     context: &InsertExecutionContext<'_>,
     current: &serde_json::Value,

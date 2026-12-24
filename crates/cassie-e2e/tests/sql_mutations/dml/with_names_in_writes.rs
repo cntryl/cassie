@@ -293,11 +293,11 @@ const NESTED_CHANGES: [&str; 3] = [
      RETURNING id) SELECT * FROM u",
 ];
 
-/// Statements in which a `WITH` list inside a write reads a name of the
-/// statement's list that it defines itself, so PostgreSQL reads the outer
-/// query. A copy of the outer query cannot be put there, and the name must not
-/// fall back to the table `s`.
-const SHADOWED: [&str; 7] = [
+/// Statements in which PostgreSQL reads a query of the statement's list beside
+/// a `WITH` list inside a write that defines the same name. A copy of the outer
+/// query cannot be put there, and the name must not fall back to the table `s`
+/// or to the inner query.
+const SHADOWED: [&str; 8] = [
     "WITH s AS (SELECT id, v FROM src) UPDATE held SET v = \
      (WITH s AS (SELECT max(v) AS v FROM s) SELECT v FROM s)",
     "WITH s AS (SELECT id, v FROM src) DELETE FROM held WHERE id IN \
@@ -308,6 +308,8 @@ const SHADOWED: [&str; 7] = [
      RETURNING (WITH s AS (SELECT max(v) AS v FROM s) SELECT v FROM s)",
     "WITH s AS (SELECT id, v FROM src) UPDATE held SET v = \
      (WITH y AS (SELECT max(v) AS v FROM s), s AS (SELECT 5 AS v) SELECT y.v FROM y, s)",
+    "WITH s AS (SELECT id, v FROM src), b AS (SELECT max(v) AS v FROM s) UPDATE held SET v = \
+     (WITH s AS (SELECT 5 AS v) SELECT b.v FROM b, s)",
     "WITH s AS (SELECT id, v FROM src), u AS (UPDATE held SET v = \
      (WITH s AS (SELECT max(v) AS v FROM s) SELECT v FROM s) RETURNING v) SELECT * FROM u",
     "WITH s AS (SELECT id, v FROM src), u AS (WITH s AS (SELECT max(v) AS v FROM s) \

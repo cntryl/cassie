@@ -332,3 +332,42 @@ fn should_check_a_conflict_condition_with_the_column_settings_after_a_wait() {
     assert!(waited, "the upsert must wait for the owner of the row");
     assert_eq!(ids(&updated), [1]);
 }
+
+/// Writes that search `docs.body`, which a stemming index covers, around a
+/// query of `other.body`, which no index covers.
+const AROUND_A_NESTED_QUERY: [&str; 2] = [
+    "INSERT INTO docs (id, body, note) \
+     SELECT id + 10, 'x', snippet(body, 'run') FROM other \
+     RETURNING id, note, search(body, 'run')",
+    "UPDATE docs SET note = (SELECT snippet(body, 'run') FROM other o WHERE o.id = docs.id) \
+     WHERE search(body, 'run') \
+     RETURNING id, note, search(body, 'run')",
+];
+
+#[test]
+fn should_search_a_nested_query_with_its_own_settings() {
+    // Arrange
+    let cassie = support::new_in_memory_cassie().expect("cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    for statement in [
+        "CREATE TABLE docs (id INT PRIMARY KEY, body TEXT, note TEXT)",
+        "CREATE TABLE other (id INT, body TEXT)",
+        "CREATE INDEX docs_body ON docs USING fulltext (body) WITH (stemming = 'english')",
+        "INSERT INTO docs (id, body) VALUES (1, 'running late')",
+        "INSERT INTO other (id, body) VALUES (1, 'running late')",
+    ] {
+        run(&cassie, &session, statement);
+    }
+    let plain = run(&cassie, &session, "SELECT snippet(body, 'run') FROM other");
+
+    // Act
+    let written = AROUND_A_NESTED_QUERY.map(|statement| run(&cassie, &session, statement));
+
+    // Assert
+    assert_eq!(plain, vec![vec![Value::String("running late".to_string())]]);
+    let [inserted, updated] = written;
+    assert_eq!(inserted[0][1], plain[0][0]);
+    assert_eq!(updated[0][1], plain[0][0]);
+    assert_eq!(updated[0][2], Value::Bool(true));
+}

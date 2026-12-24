@@ -84,9 +84,10 @@ statement batch is prepared and before it is published. The waiter releases
 collection write gates, its query worker and its shared catalog publication
 guard [while waiting](#what-a-waiting-statement-holds-2069), then rechecks every
 staged candidate against gated live constraint state before waiting on another
-owner or publishing. It returns `40001` when the target table itself changed
-during the wait. A committed duplicate returns `23505` without waiting on unrelated
-unresolved keys. If the owner rolls back, the waiting `INSERT` rechecks the
+owner or publishing. It returns `40001` when the target table or the domain of
+one of its columns changed during the wait. An unrelated schema change does not
+affect it, because its rows and its `RETURNING` list are already evaluated. A
+committed duplicate returns `23505` without waiting on unrelated unresolved keys. If the owner rolls back, the waiting `INSERT` rechecks the
 committed row state and reports a duplicate where it remains; if the owner
 commits a removal, the insert may proceed. The waiting `INSERT` does not evaluate
 defaults or expressions a second time. Unchanged unique values held by a DML

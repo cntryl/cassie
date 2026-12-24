@@ -180,6 +180,12 @@ impl<'a> RowMutation<'a> {
         }
     }
 
+    /// An `INSERT` without an `ON CONFLICT` clause evaluates its rows, their
+    /// checks and its `RETURNING` list before it waits, and never again.
+    fn is_evaluated_before_waiting(self) -> bool {
+        matches!(self, Self::Insert(statement) if statement.on_conflict.is_none())
+    }
+
     fn may_evaluate_target_defaults(self) -> bool {
         let uses_default = |assignments: &[(String, Expr)]| {
             assignments
@@ -257,6 +263,20 @@ impl RowWaitContext<'_> {
         })
     }
 
+    /// The published revision of each domain that a target column has. Every
+    /// change of a domain raises its revision.
+    fn published_domains(&self) -> Vec<Option<u64>> {
+        let published = &self.cassie.publication_catalog;
+        self.cassie
+            .catalog
+            .get_schema(self.mutation.table())
+            .into_iter()
+            .flat_map(|schema| schema.fields)
+            .filter_map(|field| field.domain)
+            .map(|domain| Some(published.get_domain_type_by_oid(domain.oid)?.revision))
+            .collect()
+    }
+
     fn target_encoding(&self) -> Result<(u64, u32), CassieError> {
         // Keep the waiter's transaction-local DDL, but never compare against
         // the old statement read view that owns its original expression rows.
@@ -280,6 +300,12 @@ impl RowWaitContext<'_> {
         let (expected_constraints, _retained_memory) =
             published.retain_row_constraints(table, controls)?;
         let published_references = self.capture_reference_proof(published, controls)?;
+        // Evaluated rows depend on no other binding than their domains, whose
+        // constraints they must still satisfy.
+        let checked_domains = self
+            .mutation
+            .is_evaluated_before_waiting()
+            .then(|| self.published_domains());
         let scoped_constraints = (!effective.shares_row_constraint_store(published))
             .then(|| {
                 let revisions = (effective.version(), effective.binding_revision());
@@ -325,10 +351,16 @@ impl RowWaitContext<'_> {
                 .map_or(expected_constraints.as_slice(), |(scoped, ..)| {
                     scoped.as_slice()
                 });
-            if (binding_changed
-                && (enclosing_statement
-                    || self.mutation.has_deferred_bindings(self.functions)
-                    || self.constraints_use_live_catalog(effective, active_constraints)))
+            let stale_bindings = checked_domains.as_ref().map_or_else(
+                || {
+                    binding_changed
+                        && (self.mutation.has_deferred_bindings(self.functions)
+                            || self.constraints_use_live_catalog(effective, active_constraints))
+                },
+                |domains| *domains != self.published_domains(),
+            );
+            if stale_bindings
+                || (binding_changed && enclosing_statement)
                 || !published.matches_row_constraints(table, &expected_constraints, controls)?
                 || !published_references.still_valid(
                     &self.capture_reference_proof(published, controls)?,

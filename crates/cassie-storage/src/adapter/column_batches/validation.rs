@@ -105,6 +105,40 @@ impl Midge {
         )
     }
 
+    /// Why no query reads the column batches of `index`, as far as the
+    /// maintenance debt of its table and the header of its manifest show it. A
+    /// damaged segment is only found when it is read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the durable storage state cannot be read.
+    pub fn unused_column_index_reason(
+        &self,
+        index: &IndexMeta,
+    ) -> Result<Option<ColumnBatchScanFallbackReason>, CassieError> {
+        let collection = self.canonical_collection_name(&index.collection);
+        if self.has_column_batch_maintenance_debt(&collection)? {
+            return Ok(Some(ColumnBatchScanFallbackReason::MaintenancePending));
+        }
+        let Some(index) = self.get_index(&collection, &index.name)? else {
+            return Ok(Some(ColumnBatchScanFallbackReason::NoCoveringIndex));
+        };
+        let (relation_id, index_id) = Self::column_batch_storage_ids(&index)?;
+        let tx = self.begin_data_readonly_tx_for(&collection)?;
+        let key = Self::column_batch_metadata_key(relation_id, index_id);
+        let Some(raw) = tx.get(&key).map_err(CassieError::from)? else {
+            return Ok(Some(ColumnBatchScanFallbackReason::MissingMetadata));
+        };
+        if let Err(reason) = check_manifest_versions(&raw) {
+            return Ok(Some(reason));
+        }
+        let Ok(built) = crate::column_batch_format_v1::built_generation(&raw) else {
+            return Ok(Some(ColumnBatchScanFallbackReason::InvalidMetadata));
+        };
+        let current = Self::load_collection_generation_from_tx(&tx, &collection)?;
+        Ok((built != current).then_some(ColumnBatchScanFallbackReason::GenerationMismatch))
+    }
+
     /// Rebuilds the column batches that are behind their rows or in an older
     /// format. An index that cannot be checked or rebuilt is left unused and
     /// recorded as maintenance debt.
@@ -487,6 +521,12 @@ impl Midge {
 }
 
 fn decode_latest_column_batch_metadata(raw: &[u8]) -> ValidationResult<ColumnBatchMetadata> {
+    check_manifest_versions(raw)?;
+    crate::column_batch_format_v1::decode_manifest(raw)
+        .map_err(|_| ColumnBatchScanFallbackReason::InvalidMetadata)
+}
+
+fn check_manifest_versions(raw: &[u8]) -> ValidationResult<()> {
     if !crate::column_batch_format_v1::has_current_header(raw) {
         return Err(ColumnBatchScanFallbackReason::MetadataFormatMismatch);
     }
@@ -498,8 +538,7 @@ fn decode_latest_column_batch_metadata(raw: &[u8]) -> ValidationResult<ColumnBat
     if summary_version != current_summary_version {
         return Err(ColumnBatchScanFallbackReason::SummaryFormatMismatch);
     }
-    crate::column_batch_format_v1::decode_manifest(raw)
-        .map_err(|_| ColumnBatchScanFallbackReason::InvalidMetadata)
+    Ok(())
 }
 
 fn fallback(reason: ColumnBatchScanFallbackReason) -> ColumnBatchSummaryDecision {

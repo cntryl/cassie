@@ -37,13 +37,16 @@ pub(super) fn try_execute(
         || plan.filter.as_ref().is_some_and(|expression| {
             projected_scan_pushdown_filter(expression, &column_type).is_some()
         })
-        || scan::has_covering_column_index(cassie, &spec.collection, &spec.scan_fields)
         || selected_scalar_index_for_plan(cassie, plan).is_some()
     {
         return Ok(None);
     }
     let window = streaming_window(finalization, spec);
     if plan.filter.is_none() && window.is_none() {
+        return Ok(None);
+    }
+    let column_index = scan::column_index_use(cassie, &spec.collection, &spec.scan_fields)?;
+    if matches!(column_index, scan::ColumnIndexUse::Current) {
         return Ok(None);
     }
 
@@ -98,6 +101,9 @@ pub(super) fn try_execute(
     cassie
         .runtime
         .record_statement_storage_access(finalization.controls, "data", false, true);
+    if let scan::ColumnIndexUse::Unused(reason) = column_index {
+        cassie.runtime.record_column_batch_fallback(reason.as_str());
+    }
     record_projected_source_scan(cassie, spec, &source_rows, visited);
     if let (Some(breakdown), Some(started)) = (breakdown.as_deref_mut(), started) {
         breakdown.scan += started

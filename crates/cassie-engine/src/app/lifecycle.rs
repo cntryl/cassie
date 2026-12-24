@@ -412,7 +412,7 @@ impl Cassie {
                 table = %index.collection,
                 index = %index.artifact,
                 reason = %index.reason,
-                "the index is left unused: restart with a larger query memory budget, or drop and create it again"
+                "the index is left unused: drop and create it again"
             );
             let generation = self.midge.collection_generation(&index.collection)?;
             self.publication_catalog.register_maintenance_debt(

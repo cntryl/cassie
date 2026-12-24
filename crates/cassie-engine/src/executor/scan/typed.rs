@@ -1,12 +1,12 @@
 //! Controlled Midge-to-typed transport. JSON decoding remains a storage boundary.
 use super::{
-    controlled_storage_error, conversion, field_data_type, is_row_identity_column,
-    projected_field_value, try_json_to_typed_value, Cassie, CassieSession, DataType, QueryError,
-    RowDecode, SessionRowCursor, Value, DEFAULT_BATCH_SIZE,
+    controlled_storage_error, conversion, field_data_type, projected_field_value,
+    try_json_to_typed_value, Cassie, CassieSession, DataType, QueryError, RowDecode,
+    SessionRowCursor, Value, DEFAULT_BATCH_SIZE,
 };
 use crate::executor::typed_batch::TypedBatch;
 use crate::types::lanes::RawLanes;
-use crate::types::row_identity::is_identity_reference;
+use crate::types::row_identity::{is_identity_reference, is_row_identity_column};
 use crate::types::ColumnName;
 use cassie_executor::typed_read_policy::{row_lane_conversion, RowLaneConversion};
 use cassie_runtime::controls::QueryExecutionControls;

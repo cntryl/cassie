@@ -4,7 +4,7 @@
 use super::{collect_scan, AdapterTransaction, CassieError, Midge, Query, RawStorageEntry};
 use crate::catalog::IndexKind;
 
-/// An index that startup could not repair within the query memory budget.
+/// An index that startup could not repair within the memory of one repair.
 /// No query uses it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnrepairedIndex {

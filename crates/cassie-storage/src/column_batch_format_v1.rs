@@ -101,8 +101,8 @@ pub fn decode_boolean_column_chunk(
 }
 
 pub use manifest::{
-    checksum_hex, decode as decode_manifest, encode as encode_manifest, has_current_header,
-    summary_checksum, FORMAT_VERSION as MANIFEST_FORMAT_VERSION,
+    built_generation, checksum_hex, decode as decode_manifest, encode as encode_manifest,
+    has_current_header, summary_checksum, FORMAT_VERSION as MANIFEST_FORMAT_VERSION,
     SUMMARY_VERSION as MANIFEST_SUMMARY_VERSION,
 };
 

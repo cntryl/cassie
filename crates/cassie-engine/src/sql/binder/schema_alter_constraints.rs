@@ -7,6 +7,40 @@ use cassie_runtime::CassieError;
 use cassie_runtime::CatalogObjectKind;
 use cassie_runtime::DiagnosticError;
 
+/// The actions of one statement in the order in which they are bound and run.
+/// A statement that changes a column type and adds a foreign key follows
+/// PostgreSQL's passes (drops, type changes, other actions, other constraints,
+/// foreign keys), so that the key is checked, and built, on the types and values
+/// that the statement leaves behind. Other statements keep their order.
+pub(super) fn in_key_order(operations: &[AlterTableOperation]) -> Vec<AlterTableOperation> {
+    let mut ordered = operations.to_vec();
+    let changes_type = |operation: &AlterTableOperation| {
+        matches!(operation, AlterTableOperation::AlterColumnType { .. })
+    };
+    if ordered.iter().any(changes_type) && ordered.iter().any(adds_foreign_key) {
+        ordered.sort_by_key(|operation| match operation {
+            AlterTableOperation::DropColumn { .. } | AlterTableOperation::DropConstraint { .. } => {
+                0
+            }
+            AlterTableOperation::AlterColumnType { .. } => 1,
+            AlterTableOperation::AddConstraint { .. } if adds_foreign_key(operation) => 4,
+            AlterTableOperation::AddConstraint { .. } => 3,
+            _ => 2,
+        });
+    }
+    ordered
+}
+
+fn adds_foreign_key(operation: &AlterTableOperation) -> bool {
+    match operation {
+        AlterTableOperation::AddColumn { constraints, .. }
+        | AlterTableOperation::AddConstraint { constraints } => constraints
+            .iter()
+            .any(|constraint| constraint.references_table.is_some()),
+        _ => false,
+    }
+}
+
 /// Binds the constraints of `ALTER TABLE ... ADD CONSTRAINT` to stored names.
 ///
 /// Each constraint column takes the child table's declared spelling, and each
@@ -81,7 +115,8 @@ pub(super) fn bind_alter_constraint_targets(
             let column = fields.find(|field| field.name == constraint.field)?;
             Some(&column.data_type)
         });
-        bind_foreign_key_reference(constraint, &label, (table, referencing), catalog, context)?;
+        let owner = (table, referencing, Some(schema));
+        bind_foreign_key_reference(constraint, &label, owner, catalog, context)?;
     }
 
     Ok(())
@@ -227,7 +262,7 @@ pub(super) fn referenced_primary_key(
 pub(super) fn bind_foreign_key_reference(
     constraint: &mut crate::catalog::FieldConstraint,
     field_label: &str,
-    (owner, referencing): (&str, Option<&DataType>),
+    (owner, referencing, altered): (&str, Option<&DataType>, Option<&CollectionSchema>),
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
@@ -263,7 +298,15 @@ pub(super) fn bind_foreign_key_reference(
     }
 
     if let Some(referencing) = referencing {
-        let key = (reference_field.as_str(), &referenced.data_type);
+        // A key to the table itself joins the columns as the statement leaves them.
+        let referenced_type = altered
+            .filter(|_| table.eq_ignore_ascii_case(owner))
+            .and_then(|schema| {
+                let mut fields = schema.fields.iter();
+                fields.find(|entry| entry.name == reference_field)
+            })
+            .map_or(&referenced.data_type, |entry| &entry.data_type);
+        let key = (reference_field.as_str(), referenced_type);
         require_comparable_key(constraint, owner, referencing, key)?;
     }
 

@@ -34,7 +34,7 @@ use crate::catalog::{
     canonical_relation_name, is_reserved_namespace, local_name, parse_name, ParsedName,
 };
 use crate::sql::ast::IdentifierPath;
-use schema_alter_constraints::bind_alter_constraint_targets;
+use schema_alter_constraints::{bind_alter_constraint_targets, in_key_order};
 #[path = "schema_create_table.rs"]
 mod schema_create_table;
 pub(super) use schema_create_table::{
@@ -517,7 +517,7 @@ fn bind_alter_table_with_schema(
     if let AlterTableOperation::Multiple { operations } = &statement.operation {
         let mut bound_operations = Vec::with_capacity(operations.len());
         let mut working_schema = schema;
-        for operation in operations.iter().cloned() {
+        for operation in in_key_order(operations) {
             let bound = bind_alter_table_with_schema(
                 AlterTableStatement {
                     table: source_table.clone(),

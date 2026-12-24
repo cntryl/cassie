@@ -235,7 +235,7 @@ fn bind_field_references(
             schema_alter_constraints::bind_foreign_key_reference(
                 constraint,
                 field_name,
-                (table, Some(data_type)),
+                (table, Some(data_type), None),
                 catalog,
                 context,
             )?;

@@ -137,6 +137,16 @@ pub(in super::super) fn comparable_foreign_keys(
             if new_type(&child, &constraint.field).is_none() && new_type(&parent, key).is_none() {
                 continue;
             }
+            // A key that the statement removes is not left behind.
+            let own = child.eq_ignore_ascii_case(&table);
+            let name = own.then(|| constraint.foreign_key_constraint_name(&child));
+            let joined = [
+                own.then_some(constraint.field.as_str()),
+                parent.eq_ignore_ascii_case(&table).then_some(key),
+            ];
+            if drops_key(operation, name.as_deref(), joined) {
+                continue;
+            }
             let (Some(referencing), Some(referenced)) = (
                 column_type(&child, &constraint.field),
                 column_type(&parent, key),
@@ -154,6 +164,25 @@ pub(in super::super) fn comparable_foreign_keys(
         }
     }
     Ok(())
+}
+
+/// Whether the statement removes a foreign key, by the constraint `name` or
+/// with one of the columns of the altered table that the key joins.
+fn drops_key(
+    operation: &AlterTableOperation,
+    name: Option<&str>,
+    joined: [Option<&str>; 2],
+) -> bool {
+    match operation {
+        AlterTableOperation::DropConstraint { name: dropped, .. } => {
+            name.is_some_and(|name| name.eq_ignore_ascii_case(dropped))
+        }
+        AlterTableOperation::DropColumn { field, .. } => joined.contains(&Some(field.as_str())),
+        AlterTableOperation::Multiple { operations } => operations
+            .iter()
+            .any(|operation| drops_key(operation, name, joined)),
+        _ => false,
+    }
 }
 
 /// The columns that the statement gives a new type.

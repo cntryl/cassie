@@ -435,7 +435,7 @@ pub(crate) fn alter_schema(
         )
         .map_err(QueryError::from)?;
     rename_schema_descendants(cassie, session, &target_schema, &next_schema)?;
-    cassie.hydrate_catalog()?;
+    cassie.reload_catalog(crate::catalog::schema_database_name(&target_schema).as_deref())?;
     for view in &views_to_validate {
         super::schema_table_rename::validate_rewritten_view(cassie, view, "schema")?;
     }
@@ -530,8 +530,13 @@ fn prepare_schema_view_renames(
 ) -> Result<Vec<(String, crate::catalog::ViewMeta)>, QueryError> {
     let current_local = crate::catalog::local_name(current_schema);
     let next_local = crate::catalog::local_name(next_schema);
+    let database = crate::catalog::schema_database_name(current_schema);
     let mut rewrites = Vec::new();
-    for mut view in cassie.catalog.list_views() {
+    for mut view in cassie.catalog.list_views().into_iter().filter(|view| {
+        database.as_deref().is_none_or(|database| {
+            crate::catalog::relation_belongs_to_database(&view.name, database)
+        })
+    }) {
         let current_name = view.name.clone();
         let current_query = view.query.clone();
         let current_function_search_path = view.function_dependency_search_path.clone();

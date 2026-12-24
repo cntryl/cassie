@@ -65,7 +65,10 @@ pub(super) fn hidden_identities(
     catalog: &Catalog,
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
 ) -> Vec<usize> {
-    let ids = positions(fields, |field| is_legacy_id_column(&field.name));
+    // The rows of a CTE hold the identity under its own name.
+    let ids = positions(fields, |field| {
+        is_legacy_id_column(&field.name) || is_row_identity_column(&field.name)
+    });
     if ids.len() < 2 {
         return Vec::new();
     }

@@ -171,7 +171,7 @@ impl Cassie {
             )?;
         }
         if apply_defaults {
-            self.apply_domain_defaults(collection, &mut payload)?;
+            self.apply_domain_defaults(collection, &mut payload, session)?;
         }
         canonical_values::canonicalize_typed_values(&schema.fields, &mut payload);
 

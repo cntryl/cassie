@@ -615,7 +615,7 @@ fn cast_scalar(
 ) -> Result<ScalarValue, QueryError> {
     if matches!(value, ScalarValue::Null) {
         return match data_type {
-            DataType::Domain(domain) => domain_check::cast_null(domain),
+            DataType::Domain(domain) => domain_check::cast_null(domain, controls),
             _ => Ok(ScalarValue::Null),
         };
     }

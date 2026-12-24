@@ -120,11 +120,11 @@ impl Cassie {
                     .collect::<Result<BTreeSet<_>, _>>()?;
                 for table in self.catalog.list_collections_canonical() {
                     let schema = crate::catalog::relation_schema_name(&table.name);
-                    let named = table.storage_id != 0
+                    let granted = table.storage_id != 0
                         && crate::catalog::relation_belongs_to_database(&table.name, database)
                         && schemas
                             .contains(&crate::catalog::canonical_schema_name(database, &schema));
-                    if named {
+                    if granted {
                         targets.push(RoleGrantTarget::Table(table.storage_id));
                     }
                 }

@@ -678,7 +678,7 @@ impl Midge {
 
         let record: crate::catalog::ViewMeta = serde_json::from_slice(&raw)
             .map_err(|error| CassieError::Parse(format!("invalid view metadata: {error}")))?;
-        cassie_sql::definition_guard::version(record.definition_semantics_version)?;
+        cassie_sql::definition_guard::text_version(record.definition_semantics_version)?;
         Ok(Some(record))
     }
 
@@ -692,7 +692,7 @@ impl Midge {
             let Ok(record) = serde_json::from_slice::<crate::catalog::ViewMeta>(&raw_value) else {
                 continue;
             };
-            cassie_sql::definition_guard::version(record.definition_semantics_version)?;
+            cassie_sql::definition_guard::text_version(record.definition_semantics_version)?;
             out.push(record);
         }
         out.sort_by_key(|metadata| metadata.name.to_ascii_lowercase());

@@ -118,8 +118,11 @@ mod outer_id;
 pub(crate) use outer_id::typed_outer_ids;
 #[path = "binder/quoted_relations.rs"]
 mod quoted_relations;
+#[path = "binder/stored_definitions.rs"]
+mod stored_definitions;
 pub use initial::{bind, bind_with_context};
 pub(crate) use initial::{bind_initial_with_controls, bind_initial_with_declared_types};
+pub(crate) use stored_definitions::{check_projection, is_older_definition_refusal};
 
 #[path = "binder/case_unify.rs"]
 mod case_unify;

@@ -25,6 +25,7 @@ fn should_retain_owned_object_keys_through_projection_expansion_with_last_row() 
     functions.insert(
         "json_object_keys".into(),
         crate::catalog::FunctionMeta {
+            definition_semantics_version: 0,
             name: "json_object_keys".into(),
             args: vec![],
             return_type: crate::types::DataType::Text,

@@ -5,6 +5,8 @@ use super::{
     HashMap,
 };
 
+mod case_twins;
+
 /// Maps each column a `FROM` source exposes to its declared type. A derived
 /// table or CTE (declared in `ctes`) is typed by its own output columns, so a
 /// rename such as `txt AS uid` keeps `txt`'s type.
@@ -123,7 +125,10 @@ fn aliased_field_type_map(
                 .get(index)
                 .cloned()
                 .unwrap_or_else(|| super::ColumnIdentifierPath::stored_field_key(&field.name));
-            let physical = if identity && field.name == "id" {
+            // A list that stores `_id` at a position passes over the identity
+            // there, which must not type a bare `id` of an enclosing query.
+            let passed_on = column_aliases.get(index).is_some_and(|name| name == "_id");
+            let physical = if field.name == "id" && (identity || passed_on) {
                 "_id".into()
             } else {
                 super::ColumnIdentifierPath::stored_field_key(&field.name)
@@ -197,6 +202,7 @@ fn join_field_type_map(
         right_fields.remove("id");
     }
     fields.extend(right_fields);
+    case_twins::separate([left, right], ctes, catalog, parameter_types, &mut fields);
     fields
 }
 

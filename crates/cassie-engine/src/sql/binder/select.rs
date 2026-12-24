@@ -390,8 +390,14 @@ fn bind_query_source_with_lateral_fields(
                 lateral_scope,
                 context,
             )?;
-            let (source, column_aliases) =
-                super::column_list::bind(source, &alias, column_aliases, starred, catalog, scope)?;
+            let (source, column_aliases) = super::column_list::bind(
+                source,
+                &alias,
+                column_aliases,
+                starred,
+                catalog,
+                (scope, context),
+            )?;
             super::aliases::columns(&source, &column_aliases, catalog, scope)?;
             Ok(QuerySource::Aliased {
                 source: Box::new(source),
@@ -742,6 +748,9 @@ fn bind_collection_source(
         }
     }
     let resolved = resolve_relation_path(name, catalog, context)?;
+    if let Some(view) = catalog.get_view(&resolved) {
+        super::stored_definitions::check_view(&view, catalog, context)?;
+    }
     Ok(QuerySource::Collection(
         IdentifierPath::parse(&resolved).map_err(CassieError::Planner)?,
     ))

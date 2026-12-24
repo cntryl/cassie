@@ -2,10 +2,11 @@
 //!
 //! `SELECT n.* FROM n` and `SELECT * FROM n AS a` pass the identity of a table
 //! without an `id` on as a column called `id`. Beside a declared `id` that
-//! column must not stand for it in the whole row.
+//! column must not stand for it in the whole row. A view or materialized view
+//! over such a `*` passes it on too.
 
-use super::{Catalog, CommonTableExpression, CteQuery, CteScope, HashMap, QuerySource};
-use super::{SelectItem, SelectStatement};
+use super::{BindingContext, Catalog, CommonTableExpression, CteQuery, CteScope, HashMap};
+use super::{QuerySource, QueryStatement, SelectItem, SelectStatement};
 use crate::sql::projection_slot::ProjectionSlot;
 use crate::sql::ColumnIdentifierPath;
 use crate::types::row_identity::{is_legacy_id_column, is_row_identity_column};
@@ -17,6 +18,16 @@ struct Held {
     relation: Option<String>,
     name: String,
     identity: bool,
+}
+
+impl Held {
+    /// Whether the column is of the relation that `written` names.
+    fn is_of(&self, written: &str) -> bool {
+        self.relation.as_ref().is_some_and(|path| {
+            let schemas = path.strip_suffix(written);
+            schemas.is_some_and(|schemas| schemas.is_empty() || schemas.ends_with('.'))
+        })
+    }
 }
 
 /// The columns of each CTE in scope.
@@ -58,6 +69,46 @@ pub(super) fn select_positions(
 ) -> Vec<usize> {
     let held = output_columns(select, &outer_scope(scope), catalog);
     identities(held.as_deref(), width)
+}
+
+/// The positions of the hidden row identities that the view or materialized
+/// projection `name` passes on among its columns, as its query tells.
+pub(super) fn stored_positions(catalog: &Catalog, name: &str) -> Vec<usize> {
+    let (query, fields, mut context) = if let Some(view) = catalog.get_view(name) {
+        let context = super::stored_definitions::view_context(&view, BindingContext::default());
+        (view.query, view.schema.fields, context)
+    } else if let Some((collection, Some(definition))) = catalog
+        .get_materialized_projection(name)
+        .map(|projection| (projection.collection, projection.materialized))
+    {
+        let context = super::stored_definitions::projection_context(&collection);
+        (definition.query, definition.output_schema.fields, context)
+    } else {
+        return Vec::new();
+    };
+    if !fields.iter().any(|field| is_legacy_id_column(&field.name)) {
+        return Vec::new();
+    }
+    context.enforce_database_scope = true;
+    // Only a `*` passes a hidden identity on; a query that names `id` declares
+    // a column of that name.
+    let written = crate::sql::parse_statement_in_catalog(catalog, &context, &query);
+    let starred = written.is_ok_and(|parsed| {
+        matches!(&parsed.statement, QueryStatement::Select(select)
+            if super::column_list::has_star(&select.projection))
+    });
+    if !starred {
+        return Vec::new();
+    }
+    let Ok(bound) = super::stored_definitions::bind_stored(&query, catalog, &context) else {
+        return Vec::new();
+    };
+    let QueryStatement::Select(select) = &bound.statement.statement else {
+        return Vec::new();
+    };
+    let mut positions = select_positions(select, fields.len(), &CteScope::default(), catalog);
+    positions.retain(|&index| is_legacy_id_column(&fields[index].name));
+    positions
 }
 
 /// The positions of the row identities among the columns of `source` as
@@ -179,7 +230,7 @@ fn output_columns(select: &SelectStatement, outer: &Scope, catalog: &Catalog) ->
             SelectItem::Column { name, .. }
                 if ColumnIdentifierPath::is_qualified_wildcard(name) =>
             {
-                return None;
+                held.extend(relation_columns(name, &source)?);
             }
             SelectItem::Column { name, alias } => held.push(Held {
                 relation: None,
@@ -202,6 +253,20 @@ fn output_columns(select: &SelectStatement, outer: &Scope, catalog: &Catalog) ->
     Some(held)
 }
 
+/// What `relation.*` returns of a row, or `None` when no column of `source`
+/// is known to be of that relation.
+fn relation_columns(wildcard: &str, source: &[Held]) -> Option<Vec<Held>> {
+    let relation = wildcard.strip_suffix(".*")?;
+    let column = ColumnIdentifierPath::parse(&format!("{relation}.id")).ok()?;
+    let relation = relation_of(&column)?;
+    let columns = source
+        .iter()
+        .filter(|held| held.is_of(&relation))
+        .cloned()
+        .collect::<Vec<_>>();
+    (!columns.is_empty()).then_some(columns)
+}
+
 /// What `*` returns of a row: with an `id`, no column held as `_id`.
 fn starred(source: &[Held]) -> Vec<Held> {
     let has_id = source
@@ -222,8 +287,9 @@ fn source_columns(source: &QuerySource, scope: &Scope, catalog: &Catalog) -> Opt
                 (held.clone(), name.to_string())
             } else {
                 let fields = super::wildcard::relation_fields(catalog, name).ok()?;
-                let held = fields.into_iter().map(|field| Held {
-                    identity: is_row_identity_column(&field.name),
+                let passed_on = stored_positions(catalog, name);
+                let held = fields.into_iter().enumerate().map(|(index, field)| Held {
+                    identity: is_row_identity_column(&field.name) || passed_on.contains(&index),
                     ..real(field.name)
                 });
                 (held.collect(), name.to_string())
@@ -282,10 +348,7 @@ fn is_identity(name: &str, source: &[Held]) -> bool {
     }
     let relation = relation_of(&path);
     let own = source.iter().filter(|held| match &relation {
-        Some(written) => held.relation.as_ref().is_some_and(|path| {
-            let schemas = path.strip_suffix(written.as_str());
-            schemas.is_some_and(|schemas| schemas.is_empty() || schemas.ends_with('.'))
-        }),
+        Some(written) => held.is_of(written),
         None => true,
     });
     if let Some(slot) = slot {

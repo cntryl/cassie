@@ -63,7 +63,7 @@ impl<'a> Relations<'a> {
             QuerySource::Cte(query) => self
                 .queries
                 .get(query)
-                .is_some_and(|fields| names_column(fields, name)),
+                .is_some_and(|fields| names_column(fields.iter().map(|field| &field.name), name)),
             QuerySource::Aliased { column_aliases, .. } if !column_aliases.is_empty() => {
                 column_aliases
                     .iter()
@@ -87,19 +87,19 @@ impl<'a> Relations<'a> {
         if let Some(fields) = crate::sql::cte_identity::reference_name(table)
             .and_then(|query| self.queries.get(query))
         {
-            return names_column(fields, name);
+            return names_column(fields.iter().map(|field| &field.name), name);
         }
         // The table that the search path finds, not any table of the name.
         resolve_relation_path(table, self.catalog, self.context)
             .ok()
             .and_then(|resolved| self.catalog.get_schema(&resolved))
-            .is_some_and(|schema| names_column(&schema.fields, name))
+            .is_some_and(|schema| names_column(schema.fields.iter().map(|field| &field.name), name))
     }
 }
 
-fn names_column(fields: &[FieldSchema], name: &str) -> bool {
-    fields.iter().any(|field| {
-        ColumnIdentifierPath::from_field_name(&field.name)
+fn names_column<'fields>(mut fields: impl Iterator<Item = &'fields String>, name: &str) -> bool {
+    fields.any(|field| {
+        ColumnIdentifierPath::from_field_name(field)
             .lookup_key()
             .eq_ignore_ascii_case(name)
     })

@@ -51,6 +51,11 @@ pub(super) fn alter_sequence(
         return empty_command("ALTER SEQUENCE", controls);
     }
     let output = empty_command("ALTER SEQUENCE", controls)?;
+    let serial_columns = if statement.owned_by.is_some() {
+        super::sequence_default_dependents::serial_columns(cassie, &statement.name)?
+    } else {
+        Vec::new()
+    };
     let ((), updated) = cassie
         .midge
         .update_sequence(&statement.name, |metadata| {
@@ -81,6 +86,7 @@ pub(super) fn alter_sequence(
     cassie
         .catalog
         .register_sequence(canonicalize_sequence_metadata(cassie, updated));
+    super::sequence_default_dependents::release_serial_ownership(cassie, &serial_columns)?;
     Ok(output)
 }
 

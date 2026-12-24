@@ -399,6 +399,14 @@ or identity table, or a schema, still cannot advance the renamed sequence before
 `COMMIT`. Evidence:
 [`sequence_owner_renames.rs`](../crates/cassie-e2e/tests/sql_mutations/ddl/sequence_owner_renames.rs).
 
+After `ALTER SEQUENCE ... OWNED BY NONE` a sequence stays when its column or
+table is dropped, and a `SERIAL` column keeps it as a plain default. `OWNED BY`
+a column of another schema is refused with `55000`, and the owner of an identity
+sequence cannot be changed (`0A000`). A sequence that an earlier version
+detached is still dropped with its table; give it `OWNED BY NONE` again.
+Evidence:
+[`sequence_detach.rs`](../crates/cassie-e2e/tests/sql_mutations/ddl/sequence_detach.rs).
+
 ### Table schema moves
 
 `ALTER TABLE ... SET SCHEMA` moves column-owned sequences with the table,

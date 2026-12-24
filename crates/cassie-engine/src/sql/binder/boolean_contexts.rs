@@ -2,6 +2,7 @@
 mod nested_catalog_sources;
 pub(super) use nested_catalog_sources::{
     resolve_nested_cte_sources, resolve_nested_source, resolve_nested_sources,
+    retain_resolved_relations,
 };
 #[path = "null_safe_comparison.rs"]
 mod null_safe_comparison;

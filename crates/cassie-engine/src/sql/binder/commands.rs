@@ -166,7 +166,7 @@ pub(super) fn bind_update(
         &mut statement.returning_aliases,
         &qualifier,
     );
-    if joined::update_needs_joined_binding(&statement) {
+    if crate::executor::update_is_joined(&statement) {
         return joined::bind_joined_update(statement, catalog, context);
     }
     write_names::check_target_only(write_names::Write::Update(&statement), (catalog, context))?;
@@ -301,7 +301,7 @@ pub(super) fn bind_delete(
         &mut statement.returning_aliases,
         &qualifier,
     );
-    if joined::delete_needs_joined_binding(&statement) {
+    if crate::executor::delete_is_joined(&statement) {
         return joined::bind_joined_delete(statement, catalog, context);
     }
     write_names::check_target_only(write_names::Write::Delete(&statement), (catalog, context))?;

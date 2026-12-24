@@ -10,31 +10,6 @@ use super::write_names::{self, Write};
 use crate::sql::ast::{DeleteStatement, Expr, IdentifierPath, QuerySource, UpdateStatement};
 use cassie_runtime::CassieError;
 
-#[must_use]
-pub(super) fn update_needs_joined_binding(statement: &UpdateStatement) -> bool {
-    statement.from.is_some()
-        || !statement.row_subqueries.is_empty()
-        || statement.returning_aliases.is_some()
-        || statement
-            .assignments
-            .iter()
-            .any(|(_, expression)| expression.contains_subquery())
-        || statement
-            .filter
-            .as_ref()
-            .is_some_and(Expr::contains_subquery)
-}
-
-#[must_use]
-pub(super) fn delete_needs_joined_binding(statement: &DeleteStatement) -> bool {
-    statement.using.is_some()
-        || statement.returning_aliases.is_some()
-        || statement
-            .filter
-            .as_ref()
-            .is_some_and(Expr::contains_subquery)
-}
-
 fn target_only_scope(
     table: &str,
     qualifier: &str,

@@ -80,6 +80,7 @@ pub(super) fn bind_declarations(
             materialization: cte.materialization,
             search: cte.search,
             cycle: cte.cycle,
+            inherited: cte.inherited,
         };
         let declaration = binding(&bound_cte, scope, catalog, context)?;
         scope.insert(cte_key, declaration);
@@ -346,6 +347,7 @@ fn wildcard_cte_columns(
         materialization: crate::sql::ast::CteMaterialization::Default,
         search: None,
         cycle: None,
+        inherited: false,
     });
     let schema = super::super::source_schema::derived_source_schema(
         &QuerySource::Cte(cte_name.to_string()),

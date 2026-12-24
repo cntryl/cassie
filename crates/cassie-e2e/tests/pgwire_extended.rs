@@ -63,8 +63,14 @@ mod write_table_functions;
 #[path = "pgwire_extended/mutations/returning_whole_rows.rs"]
 mod returning_whole_rows;
 
+#[path = "pgwire_extended/parameters/aliased_returning_parameters.rs"]
+mod aliased_returning_parameters;
+#[path = "pgwire_extended/parameters/case_twin_outer_parameters.rs"]
+mod case_twin_outer_parameters;
 #[path = "pgwire_extended/parameters/case_twin_parameters.rs"]
 mod case_twin_parameters;
+#[path = "pgwire_extended/parameters/outer_id_parameters.rs"]
+mod outer_id_parameters;
 
 #[path = "pgwire_extended/parameters/upsert_destination.rs"]
 mod pgwire_upsert_destination;

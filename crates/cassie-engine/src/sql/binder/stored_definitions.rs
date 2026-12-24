@@ -1,8 +1,9 @@
 //! Stored definitions of an earlier version. Its column alias lists named the
-//! hidden row identity of a table without an `id` too, so a definition whose
-//! list passes over one would read other columns now and is refused. A check
-//! binds the stored text and keeps that refusal alone; other errors are left
-//! to the statement that runs the definition.
+//! hidden row identity of a table without an `id` too, and it read some names
+//! in subqueries from another relation. A definition that would read other
+//! columns now is refused. A check binds the stored text and keeps that
+//! refusal alone; other errors are left to the statement that runs the
+//! definition.
 
 use super::{BindingContext, BoundStatement, Catalog, CteScope};
 use crate::catalog::{
@@ -22,15 +23,22 @@ const OLDER: &str = "was created by an older version";
 /// Refuses the stored definition that `context` checks, if it checks one. The
 /// caller has found a column alias list over a hidden row identity.
 pub(super) fn refuse_hidden_list(context: &BindingContext) -> Result<(), CassieError> {
+    refuse(context, "read other columns through a column alias list")
+}
+
+/// Refuses the stored definition that `context` checks, if it checks one. The
+/// caller has found a name in a subquery that reads another column now.
+pub(super) fn refuse_other_reading(context: &BindingContext) -> Result<(), CassieError> {
+    refuse(context, "read another column in a subquery")
+}
+
+fn refuse(context: &BindingContext, reading: &str) -> Result<(), CassieError> {
     let Some(definition) = context.older_definitions.last() else {
         return Ok(());
     };
     Err(cassie_runtime::DiagnosticError::new(
         "0A000",
-        format!(
-            "{definition} {OLDER} and would read other columns through a column alias list; \
-             drop it and create it again"
-        ),
+        format!("{definition} {OLDER} and would {reading}; drop it and create it again"),
     )
     .into())
 }

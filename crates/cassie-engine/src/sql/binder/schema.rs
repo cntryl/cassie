@@ -59,9 +59,11 @@ pub(super) fn bind_create_view(
         )));
     }
 
-    let parsed = crate::sql::parse_statement_in_catalog(catalog, context, &statement.query)
+    let mut parsed = crate::sql::parse_statement_in_catalog(catalog, context, &statement.query)
         .map_err(|error| CassieError::InvalidQuery(error.to_string()))?;
     crate::sql::definition_guard::statement(&parsed)?;
+    // As a reader of the stored text does, so the column types agree with it.
+    super::outer_refs::qualify(&mut parsed.statement, catalog, context)?;
     // Persist the whole body text: a set operation's or WITH query's parsed
     // `raw_sql` covers only its leading SELECT.
     let body = statement

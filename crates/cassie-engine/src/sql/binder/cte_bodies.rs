@@ -11,7 +11,8 @@ use super::{
     CteQuery, ParsedStatement, QuerySource, QueryStatement, SelectStatement,
 };
 use crate::sql::ast::{
-    DeleteStatement, InsertStatement, MergeStatement, MutationSource, SelectItem, UpdateStatement,
+    DeleteStatement, IdentifierPath, InsertStatement, MergeStatement, MutationSource, SelectItem,
+    UpdateStatement,
 };
 use cassie_runtime::CassieError;
 
@@ -37,41 +38,40 @@ pub(super) fn bind_simple_body(
 /// The query whose output a CTE body exposes: the body itself, or the
 /// `RETURNING` view of a data-modifying body.
 pub(crate) fn select_view(statement: &ParsedStatement) -> Option<Cow<'_, SelectStatement>> {
-    let (table, alias, returning, joined, written) = match &statement.statement {
+    let (table, alias, returning, joined) = match &statement.statement {
         QueryStatement::Select(select) => return Some(Cow::Borrowed(select)),
         QueryStatement::Insert(insert) => (
             &insert.table,
             insert.alias.as_deref(),
             &insert.returning,
             None,
-            &insert.ctes,
         ),
         QueryStatement::Update(update) => (
             &update.table,
             update.alias.as_deref(),
             &update.returning,
-            update.from.as_ref(),
-            &update.ctes,
+            update.from.as_ref().map(|from| (from, &update.ctes)),
         ),
         QueryStatement::Delete(delete) => (
             &delete.table,
             delete.alias.as_deref(),
             &delete.returning,
-            delete.using.as_ref(),
-            &delete.ctes,
+            delete.using.as_ref().map(|using| (using, &delete.ctes)),
         ),
         QueryStatement::Merge(merge) => (
             &merge.table,
             merge.alias.as_deref(),
             &merge.returning,
-            Some(&merge.source),
-            &merge.ctes,
+            Some((&merge.source, &merge.ctes)),
         ),
         _ => return None,
     };
     if returning.is_empty() {
         return None;
     }
+    let ctes = joined.map_or_else(Vec::new, |(source, listed)| {
+        source_ctes(table, source, listed)
+    });
     let target = QuerySource::Collection(table.clone());
     let target = match alias {
         Some(alias) => QuerySource::Aliased {
@@ -81,9 +81,8 @@ pub(crate) fn select_view(statement: &ParsedStatement) -> Option<Cow<'_, SelectS
         },
         None => target,
     };
-    let (ctes, recursive) = joined.map_or_default(|joined| source_definitions(joined, written));
     let source = match joined {
-        Some(joined) => QuerySource::Join {
+        Some((joined, _)) => QuerySource::Join {
             left: Box::new(target),
             right: Box::new(joined.source.clone()),
             kind: crate::sql::ast::JoinKind::Cross,
@@ -94,8 +93,10 @@ pub(crate) fn select_view(statement: &ParsedStatement) -> Option<Cow<'_, SelectS
     };
     Some(Cow::Owned(SelectStatement {
         source,
+        recursive: ctes
+            .iter()
+            .any(|cte| matches!(cte.query, CteQuery::Recursive { .. })),
         ctes,
-        recursive,
         distinct: false,
         distinct_on: Vec::new(),
         projection: returning.iter().map(view_item).collect(),
@@ -110,20 +111,23 @@ pub(crate) fn select_view(statement: &ParsedStatement) -> Option<Cow<'_, SelectS
     }))
 }
 
-/// The `WITH` queries that the source of a write can name, and whether one is
-/// recursive. A bound write keeps them in its source query; before that they
-/// are the write's own list.
-fn source_definitions(
+/// The `WITH` queries that the joined source of a data-modifying body reads:
+/// those of the bound source, or before binding those of its statement. The
+/// target is always a table.
+fn source_ctes(
+    target: &IdentifierPath,
     source: &MutationSource,
-    written: &[CommonTableExpression],
-) -> (Vec<CommonTableExpression>, bool) {
-    if let Some(query) = &source.query {
-        return (query.ctes.clone(), query.recursive);
-    }
-    let recursive = written
+    listed: &[CommonTableExpression],
+) -> Vec<CommonTableExpression> {
+    let target = crate::sql::cte_identity::reference_name(target);
+    source
+        .query
+        .as_deref()
+        .map_or(listed, |query| query.ctes.as_slice())
         .iter()
-        .any(|cte| matches!(cte.query, CteQuery::Recursive { .. }));
-    (written.to_vec(), recursive)
+        .filter(|cte| !cte_is_modifying(cte) && Some(cte.name.as_str()) != target)
+        .cloned()
+        .collect()
 }
 
 /// `merge_action()` is a row-image column of the mutation, typed TEXT.

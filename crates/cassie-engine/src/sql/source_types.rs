@@ -5,6 +5,8 @@ use super::{
     HashMap,
 };
 
+mod case_twins;
+
 /// Maps each column a `FROM` source exposes to its declared type. A derived
 /// table or CTE (declared in `ctes`) is typed by its own output columns, so a
 /// rename such as `txt AS uid` keeps `txt`'s type.
@@ -197,6 +199,7 @@ fn join_field_type_map(
         right_fields.remove("id");
     }
     fields.extend(right_fields);
+    case_twins::separate([left, right], ctes, catalog, parameter_types, &mut fields);
     fields
 }
 

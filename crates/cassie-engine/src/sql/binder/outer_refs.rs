@@ -5,7 +5,8 @@
 //! from the innermost query outwards, before it is any table's hidden row
 //! identity; it is written with its relation. A qualifier means the relation of
 //! exactly that name, so a relation that an inner one could be taken for gets a
-//! private name.
+//! private name. The subqueries of a function body are read the same way, and
+//! there an argument `id` comes after every column.
 
 #[path = "outer_refs/aggregates.rs"]
 mod aggregates;
@@ -31,6 +32,10 @@ use cassie_runtime::CassieError;
 use columns::{joins_by_key, label, Relation, Sources};
 use twins::Renames;
 
+/// The name under which a subquery of a function body reads its argument `id`.
+/// No rewrite takes it for a row identity.
+pub(crate) const ARGUMENT_ID: &str = "__cassie_argument_id";
+
 /// The clause of a `FROM` item that sees the ones before it.
 const FROM_CLAUSE: &str = "FROM clause of their own query level";
 
@@ -41,6 +46,22 @@ pub(super) fn qualify(
     context: &BindingContext,
 ) -> Result<(), CassieError> {
     Walk::new(catalog, context, false).statement(statement)
+}
+
+/// [`qualify`] for the subqueries of `body`, an expression of a function body.
+/// With `argument`, the function has an argument `id`.
+pub(crate) fn qualify_function_body(
+    body: &mut Expr,
+    catalog: &Catalog,
+    context: &BindingContext,
+    argument: bool,
+) -> Result<(), CassieError> {
+    let mut walk = Walk {
+        argument,
+        ..Walk::new(catalog, context, false)
+    };
+    let level = walk.level(Vec::new());
+    walk.expr(body, &level)
 }
 
 /// A copy of `statement` for parameter typing, in which each such reference is
@@ -86,15 +107,21 @@ impl Level {
     }
 }
 
-/// A declared `id` column.
+/// A declared `id` column, or the argument `id` of a function.
 struct Reference {
+    /// Empty for the argument.
     qualifier: String,
     data_type: Option<DataType>,
+    argument: bool,
 }
 
 impl Reference {
     fn name(&self) -> String {
-        format!("{}.{LEGACY_ID_COLUMN}", self.qualifier)
+        if self.argument {
+            ARGUMENT_ID.to_owned()
+        } else {
+            format!("{}.{LEGACY_ID_COLUMN}", self.qualifier)
+        }
     }
 }
 
@@ -116,6 +143,8 @@ struct Walk<'a> {
     catalog: &'a Catalog,
     context: &'a BindingContext,
     typed: bool,
+    /// Whether this is the body of a function with an argument `id`.
+    argument: bool,
     /// The enclosing query levels, outermost first.
     enclosing: Vec<Level>,
     /// The `WITH` queries in view, outer ones first.
@@ -134,6 +163,7 @@ impl<'a> Walk<'a> {
             catalog,
             context,
             typed,
+            argument: false,
             enclosing: Vec::new(),
             ctes: Vec::new(),
             seen: Vec::new(),
@@ -411,7 +441,7 @@ impl<'a> Walk<'a> {
             .map(|(depth, level)| (depth, self.declared(level)))
             .find(|(_, found)| !found.is_empty());
         let Some((depth, mut found)) = nearest else {
-            return Ok(None);
+            return self.argument_reference(local);
         };
         if found.len() > 1 || self.enclosing[depth].shared {
             return Err(CassieError::AmbiguousColumn(name.to_owned()));
@@ -431,9 +461,35 @@ impl<'a> Walk<'a> {
                 reference.qualifier
             )));
         }
-        // An older version read the row identity of a relation in between, or
-        // took a column of another case for `id`.
-        let read_before = between.iter().any(|relation| {
+        self.read_past(&between)?;
+        Ok(Some(reference))
+    }
+
+    /// The argument `id` of the function whose body is walked, which a bare
+    /// `id` reads where no level declares a column of that name.
+    fn argument_reference(&mut self, local: &Level) -> Result<Option<Reference>, CassieError> {
+        if !self.argument {
+            return Ok(None);
+        }
+        let passed = self
+            .enclosing
+            .iter()
+            .chain(std::iter::once(local))
+            .flat_map(|level| self.relations(level))
+            .collect::<Vec<_>>();
+        self.read_past(&passed)?;
+        Ok(Some(Reference {
+            qualifier: String::new(),
+            data_type: None,
+            argument: true,
+        }))
+    }
+
+    /// Notes that a reference is read past `relations`. An older version read
+    /// the row identity of one of them, or took a column of another case for
+    /// `id`.
+    fn read_past(&mut self, relations: &[Relation]) -> Result<(), CassieError> {
+        let read_before = relations.iter().any(|relation| {
             relation.hidden
                 || relation
                     .columns
@@ -444,7 +500,7 @@ impl<'a> Walk<'a> {
             refuse_other_reading(self.context)?;
         }
         self.changed = true;
-        Ok(Some(reference))
+        Ok(())
     }
 
     /// The one `id` that `local` declares, written with its relation where a
@@ -510,6 +566,7 @@ impl<'a> Walk<'a> {
             found.extend(ids.map(|column| Reference {
                 qualifier: relation.qualifier.clone(),
                 data_type: column.data_type,
+                argument: false,
             }));
         }
         found

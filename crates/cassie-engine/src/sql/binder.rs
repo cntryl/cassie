@@ -116,7 +116,7 @@ mod identity_origin;
 mod initial;
 #[path = "binder/outer_refs.rs"]
 mod outer_refs;
-pub(crate) use outer_refs::typed_outer_refs;
+pub(crate) use outer_refs::{qualify_function_body, typed_outer_refs, ARGUMENT_ID};
 #[path = "binder/quoted_relations.rs"]
 mod quoted_relations;
 #[path = "binder/stored_definitions.rs"]

@@ -213,8 +213,12 @@ pub(super) fn regexp_substr(
         };
         from = next;
     }
-    // A group the pattern does not have captures nothing.
-    let group = usize::try_from(subexpression).unwrap_or(usize::MAX);
+    // Without parentheses the first subexpression is the whole match. Any
+    // other group the pattern does not have captures nothing.
+    let group = match subexpression {
+        1 if matcher.leftmost.capture_groups() == 0 => 0,
+        _ => usize::try_from(subexpression).unwrap_or(usize::MAX),
+    };
     copy(input, captures.get_group(group), controls)
 }
 

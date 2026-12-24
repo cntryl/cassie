@@ -8,7 +8,8 @@
 //! with the outer row, where a bare name could match an outer column instead.
 
 use crate::sql::ast::{
-    DeleteStatement, Expr, OrderExpr, QuerySource, SelectItem, SelectStatement, UpdateStatement,
+    DeleteStatement, Expr, IdentifierPath, OrderExpr, QuerySource, SelectItem, SelectStatement,
+    UpdateStatement,
 };
 
 /// Rewrites `select`'s own-qualified column references to bare names when its
@@ -38,7 +39,7 @@ pub(super) fn strip_select_own_qualifiers(
 }
 
 fn collection_qualifiers(
-    name: &crate::sql::ast::IdentifierPath,
+    name: &IdentifierPath,
     catalog: &super::Catalog,
     context: &super::BindingContext,
 ) -> Vec<String> {
@@ -97,9 +98,16 @@ fn collection_qualifiers(
 }
 
 /// Rewrites an `UPDATE`'s own-qualified references in its `WHERE` and
-/// `RETURNING` clauses and assignment values.
-pub(super) fn strip_update_own_qualifiers(statement: &mut UpdateStatement) {
-    let qualifiers = crate::catalog::qualifier_variants(&statement.table);
+/// `RETURNING` clauses and assignment values. `written` is the target as the
+/// statement spelled it, so schema-qualified prefixes of an unqualified target
+/// are recognized the same way `SELECT` recognizes them.
+pub(super) fn strip_update_own_qualifiers(
+    statement: &mut UpdateStatement,
+    written: &IdentifierPath,
+    catalog: &super::Catalog,
+    context: &super::BindingContext,
+) {
+    let qualifiers = collection_qualifiers(written, catalog, context);
     strip_update_qualifiers(statement, &qualifiers);
 }
 
@@ -138,9 +146,14 @@ pub(super) fn strip_update_qualifiers(statement: &mut UpdateStatement, qualifier
 }
 
 /// Rewrites a `DELETE`'s own-qualified references in its `WHERE` and
-/// `RETURNING` clauses.
-pub(super) fn strip_delete_own_qualifiers(statement: &mut DeleteStatement) {
-    let qualifiers = crate::catalog::qualifier_variants(&statement.table);
+/// `RETURNING` clauses. `written` is the target as the statement spelled it.
+pub(super) fn strip_delete_own_qualifiers(
+    statement: &mut DeleteStatement,
+    written: &IdentifierPath,
+    catalog: &super::Catalog,
+    context: &super::BindingContext,
+) {
+    let qualifiers = collection_qualifiers(written, catalog, context);
     strip_delete_qualifiers(statement, &qualifiers);
 }
 

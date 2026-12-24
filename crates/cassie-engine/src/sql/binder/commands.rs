@@ -256,8 +256,14 @@ pub(super) fn bind_update(
         context,
     )?;
 
+    let written_target = statement.table.clone();
     statement.table = IdentifierPath::parse(&table).map_err(CassieError::Planner)?;
-    super::own_qualifier::strip_update_own_qualifiers(&mut statement);
+    super::own_qualifier::strip_update_own_qualifiers(
+        &mut statement,
+        &written_target,
+        catalog,
+        context,
+    );
     bind_update_filter(&mut statement, &schema, catalog, context)?;
     Ok(statement)
 }
@@ -334,8 +340,14 @@ pub(super) fn bind_delete(
         context,
     )?;
 
+    let written_target = statement.table.clone();
     statement.table = IdentifierPath::parse(&table).map_err(CassieError::Planner)?;
-    super::own_qualifier::strip_delete_own_qualifiers(&mut statement);
+    super::own_qualifier::strip_delete_own_qualifiers(
+        &mut statement,
+        &written_target,
+        catalog,
+        context,
+    );
     super::json_predicates::rewrite_filter(statement.filter.as_mut(), &schema);
     bind_boolean_filter(
         statement.filter.as_mut(),

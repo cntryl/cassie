@@ -311,6 +311,43 @@ fn should_delete_rows_matched_on_a_column_qualified_by_its_own_table() {
 }
 
 #[test]
+fn should_update_and_delete_rows_matched_on_a_schema_qualified_column_of_an_unqualified_target() {
+    // Arrange
+    let fixture = super::support_sql_fixture::sql_fixture(
+        "schema-qualified-write-target",
+        &[
+            "CREATE TABLE users (id INT PRIMARY KEY, s TEXT)",
+            "CREATE TABLE \"Ledger\" (id INT PRIMARY KEY, s TEXT)",
+            "INSERT INTO users VALUES (1, 'a'), (2, 'c')",
+            "INSERT INTO \"Ledger\" VALUES (1, 'a'), (2, 'c')",
+        ],
+    );
+
+    // Act
+    let updated = fixture.execute("UPDATE users SET s = 'b' WHERE public.users.id = 1");
+    let deleted = fixture.execute("DELETE FROM users WHERE public.users.id = 2");
+    let quoted = fixture.execute("UPDATE \"Ledger\" SET s = 'b' WHERE public.\"Ledger\".id = 1");
+    let foreign = fixture.error("UPDATE users SET s = 'x' WHERE other.users.id = 1");
+
+    // Assert
+    assert_eq!(
+        updated.expect("schema-qualified UPDATE predicate").command(),
+        "UPDATE 1"
+    );
+    assert_eq!(
+        deleted.expect("schema-qualified DELETE predicate").command(),
+        "DELETE 1"
+    );
+    assert_eq!(
+        quoted
+            .expect("schema-qualified quoted UPDATE predicate")
+            .command(),
+        "UPDATE 1"
+    );
+    assert!(matches!(foreign, CassieError::UndefinedColumn(_)));
+}
+
+#[test]
 fn should_resolve_a_lateral_body_column_qualified_by_its_own_table() {
     // Arrange
     let (cassie, session, path) = seeded(

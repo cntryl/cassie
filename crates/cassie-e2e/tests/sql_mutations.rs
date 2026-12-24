@@ -294,6 +294,10 @@ mod support_catalog_directory;
 #[path = "sql_mutations/ddl/column_type_defaults.rs"]
 mod column_type_defaults;
 
+// The type change without USING (#2114).
+#[path = "sql_mutations/ddl/column_type_without_using.rs"]
+mod column_type_without_using;
+
 #[path = "sql_mutations/ddl/scalar_reindex_repair.rs"]
 mod scalar_reindex_repair;
 

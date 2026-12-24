@@ -4,13 +4,13 @@
     {
       "name": "ordinal_zero",
       "sql": "SELECT id,n FROM r ORDER BY 0",
-      "sqlstate": "42601",
+      "sqlstate": "42P10",
       "message_fragment": "ORDER BY position 0 is not in select list"
     },
     {
       "name": "ordinal_outside",
       "sql": "SELECT id,n FROM r ORDER BY 3",
-      "sqlstate": "42601",
+      "sqlstate": "42P10",
       "message_fragment": "ORDER BY position 3 is not in select list"
     },
     {

@@ -237,3 +237,135 @@ fn should_report_a_value_that_does_not_fit_the_new_length() {
     assert_eq!(refused, "22001");
     assert_eq!(observed(&fixture), before);
 }
+
+#[test]
+fn should_refuse_a_value_that_does_not_fit_a_length_of_the_new_type() {
+    // Arrange
+    let cases = [
+        ("TEXT[]", "'{abcdef}'", "VARCHAR(3)[]", "22001"),
+        ("TEXT[]", "'{abcdef}'", "CHAR(3)[]", "22001"),
+        ("VARCHAR(10)[]", "'{abcdef}'", "VARCHAR(3)[]", "22001"),
+        ("BIT(4)", "'1010'", "BIT(3)", "22026"),
+        ("BIT(4)", "'1010'", "BIT(6)", "22026"),
+        ("BIT(4)", "'1010'", "VARBIT(3)", "22001"),
+        ("VARBIT", "'10101'", "BIT(4)", "22026"),
+        ("BIT(4)[]", "'{1010}'", "BIT(3)[]", "22026"),
+        ("BIT(4)[]", "'{1010}'", "VARBIT(3)[]", "22001"),
+        ("NUMERIC[]", "'{12345.6}'", "NUMERIC(3,1)[]", "22003"),
+    ];
+    for (declared, literal, target, code) in cases {
+        for using in ["", " USING c"] {
+            let fixture = table(declared, literal);
+            let before = observed(&fixture);
+
+            // Act
+            let altered = state(
+                &fixture,
+                &format!("ALTER TABLE converted ALTER COLUMN c TYPE {target}{using}"),
+            );
+
+            // Assert
+            assert_eq!(altered, code, "{declared} to {target}{using}");
+            assert_eq!(observed(&fixture), before, "{declared} to {target}{using}");
+        }
+    }
+}
+
+#[test]
+fn should_keep_values_whose_excess_an_assignment_drops() {
+    // Arrange
+    let cases = [
+        ("TEXT[]", "'{\"ab  \"}'", "VARCHAR(3)[]", "{\"ab \"}"),
+        ("TEXT[]", "'{ab}'", "CHAR(3)[]", "{\"ab \"}"),
+        ("NUMERIC[]", "'{12.345}'", "NUMERIC(10,2)[]", "{12.35}"),
+        ("BIT(4)", "'1010'", "VARBIT(6)", "1010"),
+    ];
+    for (declared, literal, target, expected) in cases {
+        let fixture = table(declared, literal);
+
+        // Act
+        let altered = state(
+            &fixture,
+            &format!("ALTER TABLE converted ALTER COLUMN c TYPE {target}"),
+        );
+
+        // Assert
+        assert_eq!(altered, "accepted", "{declared} to {target}");
+        assert_eq!(
+            fixture.rows("SELECT c::text FROM converted WHERE id = 1"),
+            vec![vec![text(expected)]],
+            "{declared} to {target}"
+        );
+    }
+}
+
+#[test]
+fn should_refuse_a_default_that_does_not_fit_the_new_length() {
+    // Arrange
+    let fixture = sql_fixture(
+        "type-default-length",
+        &["CREATE TABLE bits (id INT PRIMARY KEY, c BIT(4) DEFAULT '1010')"],
+    );
+
+    // Act
+    let altered = state(&fixture, "ALTER TABLE bits ALTER COLUMN c TYPE BIT(3)");
+
+    // Assert
+    assert_eq!(altered, "22026");
+    fixture
+        .execute("INSERT INTO bits (id) VALUES (1)")
+        .expect("insert the default");
+    assert_eq!(
+        fixture.rows("SELECT c::text FROM bits"),
+        vec![vec![text("1010")]]
+    );
+}
+
+#[test]
+fn should_convert_a_timestamp_array_in_the_time_zone_of_the_session() {
+    // Arrange
+    for using in ["", " USING a", " USING a::timestamptz[]"] {
+        let fixture = sql_fixture(
+            "timestamp-array-zone",
+            &[
+                "SET TIME ZONE 'Europe/Berlin'",
+                "CREATE TABLE zoned (id INT PRIMARY KEY, \
+                 a TIMESTAMP[] DEFAULT '{\"2024-07-02 03:04:05\"}')",
+                "INSERT INTO zoned VALUES (1, '{\"2024-07-02 03:04:05\"}')",
+            ],
+        );
+
+        // Act
+        let altered = state(
+            &fixture,
+            &format!("ALTER TABLE zoned ALTER COLUMN a TYPE TIMESTAMPTZ[]{using}"),
+        );
+
+        // Assert
+        assert_eq!(altered, "accepted", "{using}");
+        fixture
+            .execute("INSERT INTO zoned (id) VALUES (2)")
+            .expect("insert the default");
+        assert_eq!(
+            fixture.rows("SELECT a::text FROM zoned ORDER BY id"),
+            vec![vec![text("{\"2024-07-02 03:04:05+02\"}")]; 2],
+            "{using}"
+        );
+    }
+}
+
+#[test]
+fn should_write_a_timestamp_array_as_text_without_a_zone() {
+    // Arrange
+    let fixture = table("TIMESTAMP(3)[]", "'{\"2024-07-02 03:04:05.123\"}'");
+
+    // Act
+    let altered = state(&fixture, "ALTER TABLE converted ALTER COLUMN c TYPE TEXT[]");
+
+    // Assert
+    assert_eq!(altered, "accepted");
+    assert_eq!(
+        fixture.rows("SELECT c::text FROM converted WHERE id = 1"),
+        vec![vec![text("{\"2024-07-02 03:04:05.123\"}")]]
+    );
+}

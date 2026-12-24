@@ -296,6 +296,27 @@ fn should_show_only_the_declared_columns_of_a_listed_with_query() {
 }
 
 #[test]
+fn should_sort_by_the_position_of_a_repeated_output_name() {
+    // Arrange
+    let fixture = sql_fixture(
+        "repeated-name-position",
+        &[
+            "CREATE TABLE s (id INT PRIMARY KEY, k INT, v INT)",
+            "INSERT INTO s VALUES (1, 10, 3), (2, 20, 2), (3, 30, 1)",
+        ],
+    );
+    let query = "SELECT k AS a, k AS a FROM s ORDER BY 2 DESC LIMIT 1";
+
+    // Act
+    let plain = fixture.rows(query);
+    let listed = fixture.rows(&format!("SELECT x, y FROM ({query}) q(x, y)"));
+
+    // Assert
+    assert_eq!(plain, vec![ints(&[30, 30])]);
+    assert_eq!(listed, vec![ints(&[30, 30])]);
+}
+
+#[test]
 fn should_sort_a_listed_derived_table_by_its_repeated_output_name() {
     // Arrange
     let fixture = sql_fixture(
@@ -313,7 +334,6 @@ fn should_sort_a_listed_derived_table_by_its_repeated_output_name() {
     let quoted = sorted(r#"SELECT k AS "A", k AS "A" FROM s ORDER BY "A" DESC LIMIT 1"#);
     let computed = sorted("SELECT k + 1 AS a, k + 1 AS a FROM s ORDER BY a DESC LIMIT 1");
     let distinct = sorted("SELECT DISTINCT k AS a, k AS a FROM s ORDER BY a DESC LIMIT 1");
-    let by_position = sorted("SELECT k AS a, k AS a FROM s ORDER BY 2 DESC LIMIT 1");
     let second_page = sorted("SELECT k AS a, k AS a FROM s ORDER BY a DESC, v LIMIT 1 OFFSET 1");
     let lateral = fixture.rows(
         "SELECT q.x, q.y FROM s, LATERAL (SELECT t.k AS a, t.k AS a FROM s t WHERE t.k <> s.k \
@@ -330,7 +350,6 @@ fn should_sort_a_listed_derived_table_by_its_repeated_output_name() {
     assert_eq!(quoted, vec![ints(&[30, 30])]);
     assert_eq!(computed, vec![ints(&[31, 31])]);
     assert_eq!(distinct, vec![ints(&[30, 30])]);
-    assert_eq!(by_position, vec![ints(&[30, 30])]);
     assert_eq!(second_page, vec![ints(&[20, 20])]);
     assert_eq!(
         lateral,

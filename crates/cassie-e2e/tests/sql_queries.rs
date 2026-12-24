@@ -160,6 +160,9 @@ mod recursive_cte_semantics;
 #[path = "sql_queries/relational/relational_semantic_correctness.rs"]
 mod relational_semantic_correctness;
 
+#[path = "sql_queries/relational/clause_subqueries.rs"]
+mod clause_subqueries;
+
 // Formerly tests/scalar_functions.rs.
 #[path = "sql_queries/functions/scalar_functions/runtime.rs"]
 mod scalar_functions;

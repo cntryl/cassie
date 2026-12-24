@@ -658,6 +658,13 @@ impl Cassie {
             }
             return Ok(execution);
         };
+        #[cfg(any(test, feature = "transport-test-hooks"))]
+        let hooked = stored_by_now(session, &physical.logical).then(|| {
+            use super::publication_hooks::{reach, PublicationPoint};
+            reach(self, PublicationPoint::After, controls)
+        });
+        #[cfg(any(test, feature = "transport-test-hooks"))]
+        let controls = hooked.as_ref().unwrap_or(controls);
         if let Some(columns) = output_columns {
             result = result.try_with_columns(controls, &columns)?;
         }
@@ -933,4 +940,16 @@ fn alter_table_effects_are_tracked(operation: &crate::sql::AlterTableOperation) 
         | AlterTableOperation::AlterColumnType { .. } => false,
         _ => true,
     }
+}
+
+/// Whether a statement's change is stored once it has run: a write outside a
+/// transaction publishes by itself.
+#[cfg(any(test, feature = "transport-test-hooks"))]
+fn stored_by_now(session: &CassieSession, logical: &crate::planner::logical::LogicalPlan) -> bool {
+    !session.is_transaction_active()
+        && (logical.command.is_some()
+            || logical
+                .ctes
+                .iter()
+                .any(crate::sql::binder::cte_bodies::cte_is_modifying))
 }

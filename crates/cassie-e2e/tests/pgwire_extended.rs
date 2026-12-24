@@ -15,6 +15,9 @@ mod repeatable_read;
 #[path = "pgwire_extended/transactions/repeatable_cancellation.rs"]
 mod repeatable_cancellation;
 
+#[path = "pgwire_extended/transactions/call_interruption.rs"]
+mod call_interruption;
+
 #[path = "pgwire_extended/ddl/ddl_cancellation.rs"]
 mod ddl_cancellation;
 

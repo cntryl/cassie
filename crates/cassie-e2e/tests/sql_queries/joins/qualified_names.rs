@@ -126,10 +126,12 @@ fn should_refuse_a_quoted_qualifier_of_another_case() {
     // Act
     let upper = fixture.execute(r#"SELECT "MIX".u FROM "Mix" JOIN i1 ON i1.id = "Mix".u"#);
     let lower = fixture.execute(r#"SELECT "mix".u FROM "Mix" JOIN i1 ON i1.id = "Mix".u"#);
+    let unquoted = fixture.execute(r#"SELECT mix.u FROM "Mix" JOIN i1 ON i1.id = "Mix".u"#);
 
     // Assert
     assert!(upper.is_err());
     assert!(lower.is_err());
+    assert!(unquoted.is_err());
 }
 
 #[test]

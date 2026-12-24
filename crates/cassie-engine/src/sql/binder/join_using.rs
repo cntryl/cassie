@@ -1,5 +1,7 @@
 //! Lower the JOIN USING name scope without discarding either physical input.
 
+pub(in crate::sql::binder) use super::relation_row::lower_join_condition;
+
 use super::super::{inference, BindingContext, DataType, Expr, HashMap, QuerySource, Schema};
 use super::{namespaces, Catalog, ColumnIdentifierPath, CteScope, SelectItem, SelectStatement};
 use crate::sql::ast::{BinaryOp, CastIdentity, JoinKind};

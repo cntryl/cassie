@@ -176,8 +176,9 @@ fn source_has_subquery(source: &QuerySource) -> bool {
             ..
         } => {
             source_has_subquery(source)
-                || rate.contains_subquery()
-                || repeatable.as_ref().is_some_and(Expr::contains_subquery)
+                || std::iter::once(rate)
+                    .chain(repeatable)
+                    .any(is_unseen_sample_argument)
         }
         QuerySource::Values { rows } => rows.iter().flatten().any(Expr::contains_subquery),
         QuerySource::TableFunction { function, form, .. } => {
@@ -188,6 +189,14 @@ fn source_has_subquery(source: &QuerySource) -> bool {
             left, right, on, ..
         } => source_has_subquery(left) || source_has_subquery(right) || on.contains_subquery(),
     }
+}
+
+/// A sample argument with a subquery, or with a column: that column belongs to
+/// a row around the query, and `split` does not look there for it.
+fn is_unseen_sample_argument(argument: &Expr) -> bool {
+    argument.any_descendant_or_self(&mut |node| {
+        matches!(node, Expr::Column(_)) || node.subquery_statement().is_some()
+    })
 }
 
 pub(super) fn parsed(select: SelectStatement) -> ParsedStatement {

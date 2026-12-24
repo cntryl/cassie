@@ -1,6 +1,6 @@
 //! Bare names of relations, which stand for their rows.
 
-use super::{Expr, Namespace, QuerySource, SelectItem, SelectStatement};
+use super::{Catalog, CteScope, Expr, Namespace, QuerySource, SelectItem, SelectStatement};
 use crate::sql::ColumnIdentifierPath;
 use cassie_runtime::CassieError;
 use std::collections::HashSet;
@@ -11,15 +11,61 @@ pub(super) fn may_be_in(select: &SelectStatement) -> bool {
     let mut names = Vec::new();
     collect_names(&select.source, &mut names);
     !names.is_empty()
-        && expressions(select).any(|expr| {
-            expr.any_descendant_or_self(
-                &mut |node| matches!(node, Expr::Column(name) if names.contains(name)),
-            )
-        })
+        && expressions(select)
+            .chain(join_conditions(&select.source))
+            .any(|expr| names_one(expr, &names))
         || select
             .projection
             .iter()
             .any(|item| matches!(item, SelectItem::Column { name, .. } if names.contains(name)))
+}
+
+fn names_one(expr: &Expr, names: &[String]) -> bool {
+    expr.any_descendant_or_self(
+        &mut |node| matches!(node, Expr::Column(name) if names.contains(name)),
+    )
+}
+
+fn join_conditions(source: &QuerySource) -> Vec<&Expr> {
+    match source {
+        QuerySource::Join {
+            left, right, on, ..
+        } => {
+            let mut conditions = join_conditions(left);
+            conditions.extend(join_conditions(right));
+            conditions.push(on);
+            conditions
+        }
+        QuerySource::TableSample { source, .. } => join_conditions(source),
+        _ => Vec::new(),
+    }
+}
+
+/// Reads the rows of relations in the condition of a join whose relations have
+/// no alias. A join with an alias reads them with its other names.
+pub(in crate::sql::binder) fn lower_join_condition(
+    source: &mut QuerySource,
+    catalog: &Catalog,
+    scope: &CteScope<'_>,
+    outer_fields: &HashSet<String>,
+) -> Result<(), CassieError> {
+    let mut names = Vec::new();
+    collect_names(source, &mut names);
+    if super::has_alias(source)
+        || !matches!(&*source, QuerySource::Join { on, .. } if names_one(on, &names))
+    {
+        return Ok(());
+    }
+    let mut spaces = Vec::new();
+    super::namespaces(source, catalog, scope, &mut spaces)?;
+    let is_row = |name: &str| cassie_binder::aliases::is_relation_row(name, &spaces, outer_fields);
+    if let QuerySource::Join { on, .. } = source {
+        if on.any_descendant_or_self(&mut |node| matches!(node, Expr::Column(name) if is_row(name)))
+        {
+            super::rewrite_with_outer(on, &spaces, false, outer_fields)?;
+        }
+    }
+    Ok(())
 }
 
 /// Makes expressions of the items of `select` that are rows of `spaces`.

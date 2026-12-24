@@ -11,8 +11,11 @@ use cassie_runtime::CassieError;
 #[path = "validation_case.rs"]
 mod case;
 use case::case_operand_family;
+
 #[path = "validation_families.rs"]
 mod families;
+#[path = "row_values.rs"]
+mod row_values;
 #[path = "validation_vector.rs"]
 mod vector;
 pub(super) use families::data_type_family;
@@ -180,7 +183,10 @@ fn expression_operand_family(
             validate_expression_operand_families(expr, field_types)?;
             Ok(Some(OperandFamily::Boolean))
         }
-        Expr::Binary { left, op, right } => binary_operand_family(left, op, right, field_types),
+        Expr::Binary { left, op, right } => {
+            row_values::validate(left, op, right, field_types)?;
+            binary_operand_family(left, op, right, field_types)
+        }
         Expr::InList { expr, values, .. } => validate_in_list_family(expr, values, field_types),
         Expr::Like {
             expr,

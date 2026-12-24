@@ -516,6 +516,8 @@ fn bind_join_source_with_lateral_fields(
     };
     super::aliases::join_using::lower_join(&mut joined, catalog, scope, context)?;
     super::aliases::lower_join_on(&mut joined, catalog, scope, lateral_scope.enclosing)?;
+    let enclosing = lateral_scope.enclosing;
+    super::aliases::join_using::lower_join_condition(&mut joined, catalog, scope, enclosing)?;
     validate_join_source(
         &mut joined,
         catalog,

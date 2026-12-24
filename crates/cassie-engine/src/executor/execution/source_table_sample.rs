@@ -1,8 +1,9 @@
 //! Row selection for the selected PostgreSQL TABLESAMPLE methods.
 
+use super::super::subquery_runs::Subqueries;
 use super::{
-    check_timeout, execute_query_source, filter, BatchRow, CteContext, Expr, QueryError,
-    QuerySource, SourceExecution, SourceExecutionEnv, Value,
+    check_timeout, execute_query_source, BatchRow, CteContext, Expr, QueryError, QuerySource,
+    SourceExecution, SourceExecutionEnv, Value,
 };
 use crate::sql::ast::TableSampleMethod;
 use crate::types::typed::TypedValue;
@@ -13,17 +14,21 @@ pub(super) fn execute(
     env: &SourceExecutionEnv<'_>,
     source: &QuerySource,
     method: TableSampleMethod,
-    rate: &Expr,
-    repeatable: Option<&Expr>,
+    (rate, repeatable): (&Expr, Option<&Expr>),
     cte_context: &mut CteContext,
+    outer_row: Option<&BatchRow>,
     qualify: bool,
 ) -> SourceExecution {
     check_timeout(env.controls)?;
+    // The arguments can name the row around the query and hold subqueries.
     let empty = BatchRow::from_projected_values(Vec::new());
-    let percentage = SamplePercentage::new(evaluate_numeric(env, rate, &empty)?)
-        .map_err(|_| invalid_percentage())?;
+    let row = outer_row.unwrap_or(&empty);
+    let arguments = std::iter::once(rate).chain(repeatable);
+    let subqueries = Subqueries::of(&QuerySource::SingleRow, arguments);
+    let percentage = evaluate_numeric(env, cte_context, &subqueries, row, rate)?;
+    let percentage = SamplePercentage::new(percentage).map_err(|_| invalid_percentage())?;
     let seed = match repeatable {
-        Some(expression) => evaluate_numeric(env, expression, &empty)?,
+        Some(expression) => evaluate_numeric(env, cte_context, &subqueries, row, expression)?,
         None => random_seed(),
     };
     let method = match method {
@@ -68,18 +73,12 @@ pub(super) fn execute(
 
 fn evaluate_numeric(
     env: &SourceExecutionEnv<'_>,
-    expression: &Expr,
+    ctes: &CteContext,
+    subqueries: &Subqueries<'_>,
     row: &BatchRow,
+    expression: &Expr,
 ) -> Result<f64, QueryError> {
-    let value = filter::evaluate_expr_value(
-        row,
-        expression,
-        env.params,
-        None,
-        env.user_functions,
-        env.session,
-        None,
-    )?;
+    let value = super::super::exists_phase::evaluate(env, ctes, subqueries, row, expression, None)?;
     match value {
         Value::Int64(value) => value.to_string().parse::<f64>().map_err(|_| {
             cassie_runtime::CassieError::InvalidParameterValue(

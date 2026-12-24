@@ -831,12 +831,9 @@ fn assert_signed_zero_index_counters(
             - time_series_counter(before, "fallback_scans"),
         0
     );
-    let expected_candidates = match (partition, after_noise) {
-        ("1.5", _) => 2,
-        (_, false) => 4,
-        (_, true) => 6,
-    };
-    let expected_point_fetches = match (partition, after_noise) {
+    // A zero narrows to no partition, so each partition is read within the
+    // range: the noise row outside it is not read.
+    let expected = match (partition, after_noise) {
         ("1.5", _) => 2,
         (_, false) => 4,
         (_, true) => 5,
@@ -844,14 +841,14 @@ fn assert_signed_zero_index_counters(
     assert_eq!(
         time_series_counter(after, "index_entries_scanned")
             - time_series_counter(before, "index_entries_scanned"),
-        expected_candidates,
+        expected,
         "preserve the signed-zero broad-candidate exception for {table}"
     );
     assert_eq!(
         time_series_counter(after, "row_point_fetches")
             - time_series_counter(before, "row_point_fetches"),
-        expected_point_fetches,
-        "out-of-range membership is counted as scanned but pruned before row fetch"
+        expected,
+        "every candidate within the range is fetched"
     );
 }
 

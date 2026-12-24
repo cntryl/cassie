@@ -18,6 +18,8 @@ const CONTROLLED_PAGE_ENTRIES: usize = 128;
 pub struct ControlledTimeSeriesIndexScanReport {
     pub hits: Vec<TimeSeriesIndexScanHit>,
     pub entries_scanned: usize,
+    /// Buckets the bounds left unread when no partition was named.
+    pub buckets_left_out: usize,
     pub generation: u64,
     pub memory: Vec<QueryMemoryReservation>,
 }
@@ -53,7 +55,7 @@ struct ControlledIndexRequest<'a> {
     index: &'a IndexMeta,
     relation_id: u64,
     index_id: u64,
-    partition_key: Option<&'a str>,
+    partitions: &'a [Option<&'a str>],
     lower_bucket_seconds: Option<i64>,
     upper_bucket_seconds: Option<i64>,
 }
@@ -102,22 +104,27 @@ impl Midge {
                 return Ok(ControlledTimeSeriesIndexScanOutcome::Fallback(reason));
             }
         };
+        let bounds = (lower_bucket_seconds, upper_bucket_seconds);
+        let partitions = partitions_to_read(&integrity.expected_counts, partition_key, bounds);
+        let buckets_left_out = if partition_key.is_some() {
+            0
+        } else {
+            integrity
+                .expected_counts
+                .keys()
+                .filter(|bucket| !is_within(bucket, bounds))
+                .count()
+        };
         let request = ControlledIndexRequest {
             index: &index,
             relation_id,
             index_id,
-            partition_key,
+            partitions: &partitions,
             lower_bucket_seconds,
             upper_bucket_seconds,
         };
         let decoded = load_controlled_hits(self, &tx, &request, controls)?;
-        if !requested_counts_match(
-            &integrity,
-            &decoded.observed_counts,
-            partition_key,
-            lower_bucket_seconds,
-            upper_bucket_seconds,
-        ) {
+        if !requested_counts_match(&integrity, &decoded.observed_counts, partition_key, bounds) {
             return Ok(ControlledTimeSeriesIndexScanOutcome::Fallback(
                 INCOMPLETE_BUCKET_MEMBERSHIP,
             ));
@@ -141,6 +148,7 @@ impl Midge {
             ControlledTimeSeriesIndexScanReport {
                 hits: decoded.hits,
                 entries_scanned,
+                buckets_left_out,
                 generation: integrity.generation,
                 memory: vec![integrity.memory, decoded.memory],
             },
@@ -457,17 +465,49 @@ fn checked_column_candidate_bytes(values: &[usize]) -> Result<usize, CassieError
     })
 }
 
+/// The first bucket start a read includes and the first it leaves out.
+type BucketBounds = (Option<i64>, Option<i64>);
+
+fn is_within(bucket: &BucketIdentity, (lower, upper): BucketBounds) -> bool {
+    lower.is_none_or(|lower| bucket.start_seconds >= lower)
+        && upper.is_none_or(|upper| bucket.start_seconds < upper)
+}
+
+/// The partitions to read between the bounds. Entries order by bucket only
+/// within one partition, so a bounded read that names none reads each
+/// partition that has a bucket there. `None` reads every entry of the index.
+fn partitions_to_read<'a>(
+    expected: &'a BTreeMap<BucketIdentity, u64>,
+    partition_key: Option<&'a str>,
+    bounds: BucketBounds,
+) -> Vec<Option<&'a str>> {
+    if matches!(bounds, (Some(lower), Some(upper)) if lower >= upper) {
+        return Vec::new();
+    }
+    if partition_key.is_some() {
+        return vec![partition_key];
+    }
+    if expected.keys().all(|bucket| is_within(bucket, bounds)) {
+        return vec![None];
+    }
+    let mut partitions = expected
+        .keys()
+        .filter(|bucket| is_within(bucket, bounds))
+        .map(|bucket| Some(bucket.partition.as_str()))
+        .collect::<Vec<_>>();
+    partitions.dedup();
+    partitions
+}
+
 fn requested_counts_match(
     integrity: &ControlledIntegrity,
     observed_counts: &BTreeMap<BucketIdentity, u64>,
     partition_key: Option<&str>,
-    lower_bucket_seconds: Option<i64>,
-    upper_bucket_seconds: Option<i64>,
+    bounds: BucketBounds,
 ) -> bool {
     for (bucket, expected) in integrity.expected_counts.iter().filter(|(bucket, _)| {
         partition_key.is_none_or(|partition| partition == bucket.partition)
-            && lower_bucket_seconds.is_none_or(|lower| bucket.start_seconds >= lower)
-            && upper_bucket_seconds.is_none_or(|upper| bucket.start_seconds < upper)
+            && is_within(bucket, bounds)
     }) {
         if observed_counts.get(bucket).copied().unwrap_or_default() != *expected {
             return false;
@@ -487,47 +527,48 @@ fn load_controlled_hits(
     let mut seen_ids = BTreeSet::new();
     let mut observed_counts = BTreeMap::<BucketIdentity, u64>::new();
     let mut hits = Vec::new();
-    controlled_scan_pages(
-        midge,
-        tx,
-        controls,
-        |start_key| controlled_hit_query(request, start_key),
-        |key, raw| {
-            let retained = key
-                .len()
-                .checked_mul(2)
-                .and_then(|bytes| bytes.checked_add(size_of::<TimeSeriesIndexScanHit>()))
-                .ok_or_else(|| {
-                    CassieError::ResourceLimit("time-series hit size overflow".to_string())
-                })?;
-            memory.try_grow(retained)?;
-            let decoded = super::decode_time_series_hits(
-                vec![(key.to_vec(), raw.to_vec())],
-                &data_prefix,
-                &request.index.name,
-            )?;
-            let hit =
-                decoded.hits.into_iter().next().ok_or_else(|| {
+    for partition in request.partitions {
+        controlled_scan_pages(
+            midge,
+            tx,
+            controls,
+            |start_key| controlled_hit_query(request, *partition, start_key),
+            |key, raw| {
+                let retained = key
+                    .len()
+                    .checked_mul(2)
+                    .and_then(|bytes| bytes.checked_add(size_of::<TimeSeriesIndexScanHit>()))
+                    .ok_or_else(|| {
+                        CassieError::ResourceLimit("time-series hit size overflow".to_string())
+                    })?;
+                memory.try_grow(retained)?;
+                let decoded = super::decode_time_series_hits(
+                    vec![(key.to_vec(), raw.to_vec())],
+                    &data_prefix,
+                    &request.index.name,
+                )?;
+                let hit = decoded.hits.into_iter().next().ok_or_else(|| {
                     CassieError::Parse("missing decoded time-series hit".to_string())
                 })?;
-            if !seen_ids.insert(hit.id.clone()) {
-                return Err(CassieError::Parse(
-                    "duplicate time-series membership id".to_string(),
-                ));
-            }
-            for (bucket, count) in decoded.observed_counts {
-                let observed = observed_counts.entry(bucket).or_default();
-                *observed = observed.saturating_add(count);
-            }
-            hits.try_reserve_exact(1).map_err(|error| {
-                CassieError::ResourceLimit(format!(
-                    "unable to retain controlled time-series hit: {error}"
-                ))
-            })?;
-            hits.push(hit);
-            Ok(())
-        },
-    )?;
+                if !seen_ids.insert(hit.id.clone()) {
+                    return Err(CassieError::Parse(
+                        "duplicate time-series membership id".to_string(),
+                    ));
+                }
+                for (bucket, count) in decoded.observed_counts {
+                    let observed = observed_counts.entry(bucket).or_default();
+                    *observed = observed.saturating_add(count);
+                }
+                hits.try_reserve_exact(1).map_err(|error| {
+                    CassieError::ResourceLimit(format!(
+                        "unable to retain controlled time-series hit: {error}"
+                    ))
+                })?;
+                hits.push(hit);
+                Ok(())
+            },
+        )?;
+    }
     Ok(ControlledHits {
         hits,
         observed_counts,
@@ -535,11 +576,15 @@ fn load_controlled_hits(
     })
 }
 
-fn controlled_hit_query(request: &ControlledIndexRequest<'_>, start_key: Option<Vec<u8>>) -> Query {
+fn controlled_hit_query(
+    request: &ControlledIndexRequest<'_>,
+    partition_key: Option<&str>,
+    start_key: Option<Vec<u8>>,
+) -> Query {
     let mut query = time_series_scan_query(
         request.relation_id,
         request.index_id,
-        request.partition_key,
+        partition_key,
         request.lower_bucket_seconds,
         request.upper_bucket_seconds,
     )

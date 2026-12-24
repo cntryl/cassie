@@ -4,6 +4,7 @@
 
 use cassie::app::{Cassie, CassieSession};
 use cassie::config::CassieRuntimeConfig;
+use cassie::types::extended::ExtendedType;
 use cassie::types::Value;
 
 use super::support_sql as support;
@@ -22,7 +23,7 @@ fn timestamp(row: usize, zone: &str) -> String {
     format!("2026-01-{day:02} {hour:02}:{minute:02}:00{zone}")
 }
 
-/// A table of `rows` events, with a time-series index of the given options.
+/// A table of `rows` events. With index options it gets a time-series index.
 fn seed(
     cassie: &Cassie,
     session: &CassieSession,
@@ -80,32 +81,49 @@ fn values(cassie: &Cassie, session: &CassieSession, sql: &str, params: &[Value])
         .collect()
 }
 
-/// The values `indexed` returns for `filter` and the index entries read for them.
+/// Typed parameters, as a client that declares their type binds them.
+fn typed(kind: ExtendedType, texts: [&str; 2]) -> [Value; 2] {
+    texts.map(|text| Value::Typed(kind.parse_text(text).expect("a timestamp")))
+}
+
+/// The values `indexed` returns for `filter`, which `plain` returns as well,
+/// and the index entries read for them.
 fn indexed_read(
     cassie: &Cassie,
     session: &CassieSession,
     filter: &str,
     params: &[Value],
 ) -> (Vec<i64>, u64) {
+    let sql = |table: &str| format!("SELECT v FROM {table} WHERE {filter} ORDER BY v");
+    let expected = values(cassie, session, &sql("plain"), params);
     let before = entries_scanned(cassie);
-    let sql = format!("SELECT v FROM indexed WHERE {filter} ORDER BY v");
-    let rows = values(cassie, session, &sql, params);
+    let rows = values(cassie, session, &sql("indexed"), params);
+    assert_eq!(rows, expected, "{filter}");
     (rows, entries_scanned(cassie) - before)
 }
 
 #[test]
 fn should_read_one_bucket_of_an_index_without_partitions() {
-    for (column_type, zone) in [("TIMESTAMP", ""), ("TIMESTAMPTZ", "+00")] {
+    let kinds = [
+        ("TIMESTAMP", "", ExtendedType::Timestamp { precision: None }),
+        (
+            "TIMESTAMPTZ",
+            "+00",
+            ExtendedType::TimestampTz { precision: None },
+        ),
+    ];
+    for (column_type, zone, kind) in kinds {
         // Arrange
         let cassie = support::new_in_memory_cassie().expect("cassie");
         cassie.startup().expect("startup");
         let session = cassie.create_session("tester", None);
         let index = Some("WITH (bucket_width = '1 hour')");
         seed(&cassie, &session, "indexed", column_type, ROWS, index);
+        seed(&cassie, &session, "plain", column_type, ROWS, None);
         let start = format!("2026-01-01 01:00:00{zone}");
         let end = format!("2026-01-01 02:00:00{zone}");
         let last = format!("2026-01-01 01:45:00{zone}");
-        let params = [Value::String(start.clone()), Value::String(end.clone())];
+        let params = typed(kind, [&start, &end]);
 
         // Act
         let literals = indexed_read(
@@ -138,6 +156,25 @@ fn should_read_one_bucket_of_an_index_without_partitions() {
 }
 
 #[test]
+fn should_bound_the_read_by_text_parameters() {
+    // Arrange
+    let cassie = support::new_in_memory_cassie().expect("cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    let index = Some("WITH (bucket_width = '1 hour')");
+    seed(&cassie, &session, "indexed", "TIMESTAMP", ROWS, index);
+    seed(&cassie, &session, "plain", "TIMESTAMP", ROWS, None);
+    let params =
+        ["2026-01-01 01:00:00", "2026-01-01 02:00:00"].map(|text| Value::String(text.to_owned()));
+
+    // Act
+    let read = indexed_read(&cassie, &session, "at >= $1 AND at < $2", &params);
+
+    // Assert
+    assert_eq!(read, (vec![4, 5, 6, 7], 4));
+}
+
+#[test]
 fn should_read_each_unnamed_partition_within_the_bounds() {
     // Arrange
     let cassie = support::new_in_memory_cassie().expect("cassie");
@@ -145,6 +182,7 @@ fn should_read_each_unnamed_partition_within_the_bounds() {
     let session = cassie.create_session("tester", None);
     let index = Some("WITH (bucket_width = '1 hour', partition_by = device)");
     seed(&cassie, &session, "indexed", "TIMESTAMP", ROWS, index);
+    seed(&cassie, &session, "plain", "TIMESTAMP", ROWS, None);
     let hour = "at >= '2026-01-01 01:00:00' AND at < '2026-01-01 02:00:00'";
 
     // Act

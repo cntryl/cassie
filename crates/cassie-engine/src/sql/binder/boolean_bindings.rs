@@ -148,16 +148,19 @@ pub(super) fn mutation_types(
     }
     let types =
         ResultTypes::for_source_with_parameters(&target, &[], catalog, context, parameter_types)?;
-    let fields = source.into_iter().flat_map(|source| &source.fields);
-    Ok(types.with_extra_fields(
-        fields
-            .map(|field| FieldSchema {
-                name: field.qualified_name(),
-                data_type: field.data_type.clone(),
-                nullable: true,
-            })
-            .collect(),
-    ))
+    let fields = source.map_or(&[][..], |source| source.fields.as_slice());
+    Ok(types
+        .with_extra_fields(
+            fields
+                .iter()
+                .map(|field| FieldSchema {
+                    name: field.qualified_name(),
+                    data_type: field.data_type.clone(),
+                    nullable: true,
+                })
+                .collect(),
+        )
+        .with_bare_source_fields(fields))
 }
 
 fn table_types(

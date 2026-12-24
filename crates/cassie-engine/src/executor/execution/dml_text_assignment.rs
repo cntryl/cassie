@@ -29,9 +29,15 @@ pub(super) fn as_text(
             let session = session.and_then(CassieSession::binding_temporal_session);
             typed.text_in(session.as_deref().unwrap_or_else(|| default_session()))
         }
-        // The elements of an enum or composite array say nothing about their
-        // type here. They stay as they are and the column refuses them.
-        Value::Array(array) if !array.elements().iter().any(holds_stored_value) => {
+        // The elements of an enum or composite array, or of a `timestamp` or
+        // `time` array, say nothing about their type here. They stay as they are
+        // and the column refuses them.
+        Value::Array(array)
+            if !array
+                .elements()
+                .iter()
+                .any(|element| holds_stored_value(element) || holds_stored_time(element)) =>
+        {
             let element_type = match array.elements().iter().find(|element| !element.is_null()) {
                 Some(Value::Bool(_)) => DataType::Boolean,
                 Some(Value::Json(_)) => DataType::Jsonb,
@@ -65,6 +71,18 @@ fn holds_stored_value(value: &Value) -> bool {
     document
         .as_object()
         .is_some_and(|object| object.keys().any(|key| key.starts_with("$cassie_")))
+}
+
+/// Whether `value` is an array element that reads as a stored `timestamp` or
+/// `time`, whose text is another one. It may also be a text that reads the same.
+fn holds_stored_time(value: &Value) -> bool {
+    use crate::types::temporal::{canonical_time, is_canonical_timestamp_text, time_text};
+    let Value::String(text) = value else {
+        return false;
+    };
+    is_canonical_timestamp_text(text)
+        || (canonical_time(text).is_ok_and(|stored| stored == *text)
+            && time_text(text).is_ok_and(|written| written != *text))
 }
 
 /// Refuses text for a whole or floating number column as `PostgreSQL` does. An

@@ -442,14 +442,9 @@ fn typed_function_arguments(
                 continue;
             }
             if let Some(kind) = types.expression_type(argument) {
-                common = cassie_binder::conditional::common_case_type(common, kind).ok_or_else(
-                    || {
-                        cassie_runtime::DiagnosticError::new(
-                            "42804",
-                            "ARRAY types cannot be matched",
-                        )
-                    },
-                )?;
+                common = common_element(common, kind).ok_or_else(|| {
+                    cassie_runtime::DiagnosticError::new("42804", "ARRAY types cannot be matched")
+                })?;
             }
         }
         if common == DataType::Null {
@@ -476,6 +471,17 @@ fn typed_function_arguments(
         }
     }
     Ok(())
+}
+
+/// The type that `ARRAY[...]` gives elements of the types `left` and `right`.
+fn common_element(left: DataType, right: DataType) -> Option<DataType> {
+    match (left, right) {
+        (DataType::Array(left), DataType::Array(right)) => {
+            common_element(*left, *right).map(|element| DataType::Array(Box::new(element)))
+        }
+        (left, right) => crate::executor::filter::temporal::arrays::common_type(&left, &right)
+            .or_else(|| cassie_binder::conditional::common_case_type(left, right)),
+    }
 }
 
 pub(super) fn cast_input(expr: &mut Expr, target: &DataType, types: &ResultTypes) {

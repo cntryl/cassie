@@ -155,6 +155,30 @@ impl ResultTypes {
         self
     }
 
+    /// Adds the columns of the source of a joined write under their bare names.
+    /// A row identity has none, and a name that is also the target's is ambiguous
+    /// and was refused before.
+    pub(super) fn with_bare_source_fields(
+        mut self,
+        fields: &[crate::sql::ast::MutationSourceField],
+    ) -> Self {
+        for field in fields.iter().filter(|field| !field.hidden) {
+            let mut bare = crate::types::FieldSchema {
+                name: field.column.clone(),
+                data_type: field.data_type.clone(),
+                nullable: true,
+            };
+            self.comparison_types
+                .extend_excluded(std::slice::from_ref(&bare));
+            // The schema holds a name as it is stored, without quotes.
+            if let Ok(column) = crate::sql::ColumnIdentifierPath::parse(&field.column) {
+                bare.name = column.declared_name();
+            }
+            self.schema.fields.push(bare);
+        }
+        self
+    }
+
     pub(super) fn with_excluded_fields(mut self, schema: &super::CollectionSchema) -> Self {
         let excluded = schema
             .fields

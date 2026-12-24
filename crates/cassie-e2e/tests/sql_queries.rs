@@ -368,3 +368,6 @@ mod keyword_boundaries;
 
 #[path = "sql_queries/joins/star_order.rs"]
 mod join_star_order;
+
+#[path = "sql_queries/joins/parenthesized_joins.rs"]
+mod join_parentheses;

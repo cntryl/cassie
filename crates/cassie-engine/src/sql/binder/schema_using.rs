@@ -81,8 +81,10 @@ fn coerce_to_column(
             _ => Ok(()),
         };
     }
+    // The type of an expression does not prove that its values keep to the
+    // modifier of the column type.
     if source == DataType::Null
-        || source.flattened() == target
+        || (source.flattened() == target && !assignment_casts::has_modifier(data_type))
         || matches!(
             target,
             DataType::Vector(_) | DataType::Composite(_) | DataType::Enum(_)
@@ -90,17 +92,16 @@ fn coerce_to_column(
     {
         return Ok(());
     }
-    // A cast to a character type would cut a long value off. The column
-    // refuses it instead, when the value is stored.
-    let cast_to = match data_type {
-        DataType::Char { .. } | DataType::Varchar { .. } => DataType::Text,
-        other => other.clone(),
-    };
+    // A cast to a length would cut a long value off or pad a short one. The
+    // column refuses it instead, when the value is stored.
+    let cast_to = assignment_casts::without_lengths(data_type);
+    let source_type = assignment_casts::timestamp_array(&source)
+        .then(|| DataType::Array(Box::new(DataType::Timestamp)));
     let value = std::mem::replace(using, Expr::Null);
     *using = Expr::Cast {
         expr: Box::new(value),
         data_type: cast_to,
-        source_type: None,
+        source_type,
         identity: CastIdentity::Scalar,
     };
     Ok(())

@@ -441,9 +441,10 @@ impl Cassie {
         Self::validate_row_constraints_in(schema.as_ref(), collection, payload, constraints)
     }
 
-    /// `NOT NULL` and `CHECK` for a caller that already holds the schema.
-    pub(super) fn validate_row_constraints_in(
-        schema: Option<&cassie_catalog::CollectionSchema>,
+    /// `NOT NULL` and `CHECK` of one row whose columns have the types of
+    /// `schema`, for a caller that already holds the schema.
+    pub(crate) fn validate_row_constraints_in(
+        schema: Option<&crate::catalog::CollectionSchema>,
         collection: &str,
         payload: &serde_json::Value,
         constraints: &[FieldConstraint],

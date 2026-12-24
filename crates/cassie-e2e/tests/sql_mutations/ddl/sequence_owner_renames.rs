@@ -276,3 +276,57 @@ fn should_own_a_quoted_column_by_its_exact_name() {
         assert_eq!(sequences(&fixture), 0, "{declaration:?}");
     }
 }
+
+#[test]
+fn should_publish_the_new_owner_when_a_schema_is_renamed_in_the_same_transaction() {
+    for (label, setup) in OWNERS {
+        // Arrange
+        let fixture = sql_fixture(&format!("sequence-owner-reload-{label}"), setup);
+        run(&fixture, &["CREATE SCHEMA s9"]);
+
+        // Act
+        run(
+            &fixture,
+            &[
+                "BEGIN",
+                "ALTER TABLE s1.t RENAME TO u",
+                "ALTER SCHEMA s9 RENAME TO s8",
+                "COMMIT",
+            ],
+        );
+
+        // Assert
+        assert!(found(&fixture, "s1.u", "a"), "{label}");
+        run(&fixture, &["DROP TABLE s1.u"]);
+        assert_eq!(sequences(&fixture), 0, "{label}");
+    }
+}
+
+#[test]
+fn should_store_the_last_owner_of_renames_that_return_to_the_first_names() {
+    for (label, setup) in OWNERS {
+        // Arrange
+        let fixture = sql_fixture(&format!("sequence-owner-return-{label}"), setup);
+        run(
+            &fixture,
+            &[
+                "CREATE SCHEMA s9",
+                "BEGIN",
+                "ALTER TABLE s1.t RENAME COLUMN a TO b",
+                "ALTER TABLE s1.t RENAME TO u",
+                "ALTER TABLE s1.u RENAME COLUMN b TO a",
+                "ALTER TABLE s1.u RENAME TO t",
+                "COMMIT",
+            ],
+        );
+
+        // Act
+        // A schema rename reads the sequences again from storage.
+        run(&fixture, &["ALTER SCHEMA s9 RENAME TO s8"]);
+
+        // Assert
+        assert!(found(&fixture, "s1.t", "a"), "{label}");
+        run(&fixture, &["DROP TABLE s1.t"]);
+        assert_eq!(sequences(&fixture), 0, "{label}");
+    }
+}

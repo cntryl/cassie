@@ -63,3 +63,33 @@ fn should_keep_the_new_owner_of_a_sequence_after_a_restart() {
     drop(cassie);
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn should_keep_a_sequence_detached_after_a_restart() {
+    // Arrange
+    let path = support::data_dir("sequence-detach-restart");
+    let (cassie, session) = open(&path);
+    for sql in [
+        "CREATE TABLE a (id SERIAL, v INTEGER)",
+        "INSERT INTO a (v) VALUES (1)",
+        "ALTER SEQUENCE a_id_seq OWNED BY NONE",
+    ] {
+        let _ = run(&cassie, &session, sql);
+    }
+    drop(session);
+    drop(cassie);
+
+    // Act
+    let (cassie, session) = open(&path);
+    let _ = run(&cassie, &session, "DROP TABLE a");
+    let next = run(&cassie, &session, "SELECT nextval('a_id_seq')");
+
+    // Assert
+    assert!(
+        matches!(next[0][0], Value::Int64(number) if number > 1),
+        "{next:?}"
+    );
+    drop(session);
+    drop(cassie);
+    let _ = std::fs::remove_dir_all(path);
+}

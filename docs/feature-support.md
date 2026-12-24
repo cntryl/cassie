@@ -373,8 +373,16 @@ table constraints, `ADD` accepts `CONSTRAINT`, `PRIMARY KEY` and
 
 `ALTER TABLE ... ALTER [COLUMN] name [SET DATA] TYPE type [USING expression]`
 converts the column, or the result of `USING`, with PostgreSQL's assignment cast.
-A type without such a cast is refused with `42804` before a row is read, and a
-value too long for a new character length with `22001`. The type of a `USING`
+A type without such a cast is refused with `42804` before a row is read. Lengths
+apply as in an assignment, inside arrays too: a value too long for a new
+`char(n)`, `varchar(n)` or `varbit(n)` is refused with `22001` and a bit string of
+another length than `bit(n)` with `22026`; neither is cut or padded. The
+column's `NOT NULL` and `CHECK` constraints apply to the converted values
+(`23502`, `23514`), and a check is compared as the new type from then on; a check
+that compares text cannot follow a column that stops holding text, or the other
+way (`42883`). A foreign key keeps types that compare, or the change is refused
+with `42804`. Rows that the transaction has inserted or updated are converted and
+checked with the stored ones. The type of a `USING`
 expression is proven only for a column, a cast and a literal other than a string;
 other expressions are converted where their inferred type allows it and are not
 refused for their type. Evidence:
@@ -390,6 +398,14 @@ again with `ALTER SEQUENCE ... OWNED BY`. A transaction that renames a `SERIAL`
 or identity table, or a schema, still cannot advance the renamed sequence before
 `COMMIT`. Evidence:
 [`sequence_owner_renames.rs`](../crates/cassie-e2e/tests/sql_mutations/ddl/sequence_owner_renames.rs).
+
+After `ALTER SEQUENCE ... OWNED BY NONE` a sequence stays when its column or
+table is dropped, and a `SERIAL` column keeps it as a plain default. `OWNED BY`
+a column of another schema is refused with `55000`, and the owner of an identity
+sequence cannot be changed (`0A000`). A sequence that an earlier version
+detached is still dropped with its table; give it `OWNED BY NONE` again.
+Evidence:
+[`sequence_detach.rs`](../crates/cassie-e2e/tests/sql_mutations/ddl/sequence_detach.rs).
 
 ### Table schema moves
 

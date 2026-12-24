@@ -16,6 +16,7 @@ pub(super) use schema_create_schema::bind_create_schema;
 mod schema_alter_constraints;
 #[path = "schema_checks.rs"]
 mod schema_checks;
+pub(crate) use schema_checks::retype_check_bounds;
 #[path = "schema_defaults.rs"]
 mod schema_defaults;
 #[path = "schema_index_options.rs"]

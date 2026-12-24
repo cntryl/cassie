@@ -1,5 +1,7 @@
 //! Source-aware scalar casts, shared by runtime and semantic constants.
 use super::{cast_scalar, DataType, QueryError, ScalarValue};
+use crate::sql::binder::assignment_casts;
+use crate::types::{extended::ExtendedType, Value};
 
 pub(super) fn scalar(
     value: &ScalarValue,
@@ -16,6 +18,9 @@ pub(super) fn scalar(
     }
     if matches!(target, DataType::Array(_)) && source == Some(target) {
         return Ok(value.clone());
+    }
+    if let Some(value) = timestamp_array_cast(value, target, source, controls)? {
+        return Ok(value);
     }
     if let Some(value) = bytea_integer_cast(value, target, source)? {
         return Ok(value);
@@ -54,6 +59,41 @@ fn text_cast(
         }
     }
     Ok(None)
+}
+
+/// The elements of a timestamp array are the text a column stores, which names
+/// UTC. An array of another type converts them as timestamps.
+fn timestamp_array_cast(
+    value: &ScalarValue,
+    target: &DataType,
+    source: Option<&DataType>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<Option<ScalarValue>, QueryError> {
+    let (DataType::Array(element), ScalarValue::Array(array)) = (target, value) else {
+        return Ok(None);
+    };
+    if !source.is_some_and(assignment_casts::timestamp_array) {
+        return Ok(None);
+    }
+    let timestamp = ExtendedType::Timestamp { precision: None };
+    let elements = array
+        .elements()
+        .iter()
+        .map(|value| {
+            let value = match value {
+                Value::String(text) => Value::Typed(
+                    timestamp
+                        .parse_text(text)
+                        .map_err(super::temporal::type_error)?,
+                ),
+                other => other.clone(),
+            };
+            super::cast_value_in(&value, element, controls)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    crate::types::SqlArray::new(array.dimensions().to_vec(), elements)
+        .map(|array| Some(ScalarValue::Array(array)))
+        .map_err(|message| cassie_runtime::CassieError::ArrayInput(message).into())
 }
 
 fn bytea_integer_cast(

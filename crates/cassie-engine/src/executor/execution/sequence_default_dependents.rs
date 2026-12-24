@@ -5,8 +5,11 @@
 //! Like PostgreSQL, dropping that sequence, or the table that owns it, is
 //! refused with `2BP01` while another table's default depends on it. `DROP
 //! TABLE ... CASCADE` instead removes those defaults.
+//!
+//! A `SERIAL` column also owns its sequence, until `ALTER SEQUENCE ... OWNED BY`
+//! gives that to the record of the sequence alone (#2174).
 use super::{Cassie, QueryError};
-use crate::catalog::name_matches;
+use crate::catalog::{name_matches, DefaultSequenceOwnership};
 use cassie_runtime::DiagnosticError;
 
 /// One column default in `table` that calls `nextval` on `sequence`.
@@ -131,6 +134,58 @@ pub(super) fn resolve_for_table(
             &dependent.table,
             &dependent.column,
         )?;
+    }
+    Ok(())
+}
+
+/// The tables and columns that have `sequence` as their `SERIAL` sequence. An
+/// identity sequence stays with its column (`0A000`).
+pub(super) fn serial_columns(
+    cassie: &Cassie,
+    sequence: &str,
+) -> Result<Vec<(String, String)>, QueryError> {
+    let mut columns = Vec::new();
+    for collection in cassie.catalog.list_collections_canonical() {
+        for constraint in cassie.catalog.get_constraints(&collection.name) {
+            if !constraint
+                .default_sequence
+                .as_deref()
+                .is_some_and(|used| name_matches(used, sequence))
+            {
+                continue;
+            }
+            if constraint.identity.is_some() {
+                return Err(QueryError::Cassie(
+                    DiagnosticError::new("0A000", "cannot change ownership of identity sequence")
+                        .into(),
+                ));
+            }
+            if constraint.default_sequence_owned.is_owned() {
+                columns.push((collection.name.clone(), constraint.field));
+            }
+        }
+    }
+    Ok(columns)
+}
+
+/// Leaves `columns` with the default they have, without owning its sequence.
+pub(super) fn release_serial_ownership(
+    cassie: &Cassie,
+    columns: &[(String, String)],
+) -> Result<(), QueryError> {
+    for (table, field) in columns {
+        let mut constraints = cassie.catalog.get_constraints(table);
+        for constraint in constraints
+            .iter_mut()
+            .filter(|constraint| constraint.field == *field)
+        {
+            constraint.default_sequence_owned = DefaultSequenceOwnership::shared();
+        }
+        cassie
+            .midge
+            .save_constraints(table, constraints.as_slice())
+            .map_err(QueryError::from)?;
+        cassie.catalog.register_constraints(table, constraints);
     }
     Ok(())
 }

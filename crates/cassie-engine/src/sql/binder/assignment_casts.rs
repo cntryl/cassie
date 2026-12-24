@@ -86,3 +86,87 @@ pub(crate) fn assignable(source: &DataType, target: &DataType) -> bool {
         _ => false,
     }
 }
+
+/// `data_type` without its lengths, at any depth. An explicit cast cuts or pads
+/// a value to a length, which an assignment refuses; the column checks it.
+pub(crate) fn without_lengths(data_type: &DataType) -> DataType {
+    match data_type {
+        DataType::Char { .. } | DataType::Varchar { .. } => DataType::Text,
+        DataType::Extended(ExtendedType::Bit { .. } | ExtendedType::VarBit { .. }) => {
+            DataType::Extended(ExtendedType::VarBit { length: None })
+        }
+        DataType::Array(element) => DataType::Array(Box::new(without_lengths(element))),
+        other => other.clone(),
+    }
+}
+
+/// Whether the type, or its elements, bound the length, precision or scale of a
+/// value.
+pub(crate) fn has_modifier(data_type: &DataType) -> bool {
+    match data_type.flattened() {
+        DataType::Array(element) => has_modifier(element),
+        DataType::Char { .. } => true,
+        DataType::Varchar { length } => length.is_some(),
+        DataType::Extended(kind) => kind.typmod() >= 0,
+        _ => false,
+    }
+}
+
+/// Whether `data_type` is an array of character elements.
+pub(crate) fn character_array(data_type: &DataType) -> bool {
+    matches!(data_type.flattened(), DataType::Array(element) if matches!(
+        element.flattened(),
+        DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
+    ))
+}
+
+/// Whether `data_type` is an array of timestamps without a time zone. Its
+/// elements are the text a column stores, which names UTC, so a conversion has
+/// to know that they are timestamps.
+pub(crate) fn timestamp_array(data_type: &DataType) -> bool {
+    matches!(data_type.flattened(), DataType::Array(element) if matches!(
+        element.flattened(),
+        DataType::Timestamp | DataType::Extended(ExtendedType::Timestamp { .. })
+    ))
+}
+
+/// Whether the type, or the domain's base, holds characters.
+pub(crate) fn character_type(data_type: &DataType) -> bool {
+    matches!(
+        data_type.flattened(),
+        DataType::Name | DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
+    )
+}
+
+/// Whether a foreign key of type `referencing` can compare with a key of type
+/// `referenced`: PostgreSQL needs an equality operator of the key's family, at
+/// most after an implicit cast of the referencing value.
+pub(crate) fn foreign_key_comparable(referencing: &DataType, referenced: &DataType) -> bool {
+    use Family::{Date, Integer, Interval, Numeric, Time, TimeTz, Timestamp, TimestampTz};
+    let (from, to) = (referencing.flattened(), referenced.flattened());
+    if from == to || (character_type(from) && character_type(to)) {
+        return true;
+    }
+    if let (DataType::Array(from), DataType::Array(to)) = (from, to) {
+        return discriminant(from.flattened()) == discriminant(to.flattened());
+    }
+    let float = |data_type: &DataType| {
+        matches!(
+            data_type,
+            DataType::Float | DataType::Extended(ExtendedType::Real)
+        )
+    };
+    match (family(from), family(to)) {
+        (Some(Integer), Some(Numeric | Family::ObjectId))
+        | (Some(Date | Timestamp | TimestampTz), Some(Date | Timestamp | TimestampTz))
+        | (Some(Time), Some(TimeTz | Interval)) => true,
+        // A float has no implicit cast to numeric.
+        (Some(Numeric), Some(Numeric)) => float(to) || !float(from),
+        (Some(Family::MacAddress), Some(Family::MacAddress)) => {
+            matches!(to, DataType::Extended(ExtendedType::Macaddr8))
+        }
+        (Some(left), Some(right)) => left == right,
+        (None, None) => discriminant(from) == discriminant(to),
+        _ => false,
+    }
+}

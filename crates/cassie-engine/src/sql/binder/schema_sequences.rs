@@ -28,8 +28,29 @@ pub(super) fn bind_create_sequence(
     statement.name = name;
     if let Some(crate::sql::ast::SequenceOwnedBy::Column { table, .. }) = &mut statement.owned_by {
         *table = super::resolve_relation_name(table, catalog, context)?;
+        require_same_schema(&statement.name, table)?;
     }
     Ok(statement)
+}
+
+/// As in PostgreSQL, a column owns only a sequence of its own schema.
+fn require_same_schema(sequence: &str, table: &str) -> Result<(), CassieError> {
+    use crate::catalog::ParsedName;
+    let schema = |name: &str| match crate::catalog::parse_name(name) {
+        Ok(
+            ParsedName::DatabaseQualified { schema, .. }
+            | ParsedName::SchemaQualified { schema, .. },
+        ) => schema,
+        _ => crate::catalog::DEFAULT_SCHEMA.to_string(),
+    };
+    if schema(sequence) != schema(table) {
+        return Err(cassie_runtime::DiagnosticError::new(
+            "55000",
+            "sequence must be in same schema as table it is linked to",
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// Resolves an existing sequence through the search path.
@@ -59,18 +80,24 @@ pub(super) fn bind_alter_sequence(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<AlterSequenceStatement, CassieError> {
-    match resolve_sequence_name(&statement.name, catalog, context)? {
-        Some(name) => statement.name = name,
-        None if statement.if_exists => {}
+    let found = match resolve_sequence_name(&statement.name, catalog, context)? {
+        Some(name) => {
+            statement.name = name;
+            true
+        }
+        None if statement.if_exists => false,
         None => {
             return Err(CassieError::CatalogObjectNotFound {
                 kind: CatalogObjectKind::Sequence,
                 name: statement.name,
             });
         }
-    }
+    };
     if let Some(crate::sql::ast::SequenceOwnedBy::Column { table, .. }) = &mut statement.owned_by {
         *table = super::resolve_relation_name(table, catalog, context)?;
+        if found {
+            require_same_schema(&statement.name, table)?;
+        }
     }
     Ok(statement)
 }

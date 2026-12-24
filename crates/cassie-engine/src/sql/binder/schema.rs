@@ -723,8 +723,10 @@ pub(super) fn validate_alter_schema(
                 ));
             }
         }
-        AlterTableOperation::DropColumn { field, .. } => {
-            validate_alter_drop_column(table, field, existing_fields)?;
+        AlterTableOperation::DropColumn {
+            field, if_exists, ..
+        } => {
+            validate_alter_drop_column(table, field, *if_exists, existing_fields)?;
         }
         AlterTableOperation::RenameColumn { from, to } => {
             validate_alter_rename_column(table, from, to, existing_fields)?;
@@ -932,6 +934,7 @@ fn validate_alter_add_constraints(
 fn validate_alter_drop_column(
     table: &str,
     field: &str,
+    if_exists: bool,
     existing_fields: &HashSet<String>,
 ) -> Result<(), CassieError> {
     let name = field.trim();
@@ -949,10 +952,10 @@ fn validate_alter_drop_column(
             "ALTER TABLE DROP COLUMN cannot remove reserved field '{name}'"
         )));
     }
-    if !existing_fields
+    let exists = existing_fields
         .iter()
-        .any(|field| crate::sql::ColumnIdentifierPath::matches_stored_field(name, field))
-    {
+        .any(|field| crate::sql::ColumnIdentifierPath::matches_stored_field(name, field));
+    if !exists && !if_exists {
         return Err(CassieError::Planner(format!(
             "ALTER TABLE '{table}' has no field '{name}'"
         )));

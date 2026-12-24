@@ -360,6 +360,15 @@ and
 Existing `RESTRICT` rejection and table/schema cascade cases remain documented
 in the tables-and-constraints support row above.
 
+### Column actions
+
+The word `COLUMN` is optional in the `ADD`, `DROP`, `RENAME` and `ALTER` actions
+of `ALTER TABLE`. `DROP [COLUMN] IF EXISTS` leaves a missing column alone. Of the
+table constraints, `ADD` accepts `CONSTRAINT`, `PRIMARY KEY` and
+`UNIQUE USING INDEX`; an unnamed `UNIQUE`, `CHECK` or `FOREIGN KEY` and
+`RENAME CONSTRAINT` are refused with `0A000`. Evidence:
+[`alter_table_bare_column.rs`](../crates/cassie-e2e/tests/sql_mutations/ddl/alter_table_bare_column.rs).
+
 ### Column type changes
 
 `ALTER TABLE ... ALTER [COLUMN] name [SET DATA] TYPE type [USING expression]`

@@ -9,9 +9,11 @@ use super::{
 use cassie_core::catalog::declarations::SequencePersistence;
 
 pub(super) fn parse_alter_column_operation(raw: &str) -> Result<AlterTableOperation, SqlError> {
-    let (field, action) = split_first_token(raw)
-        .ok_or_else(|| SqlError::new("ALTER COLUMN requires a column name".into()))?;
-    let field = parse_column_reference(&field)?;
+    let (field, action) = super::take_leading_name(raw.trim());
+    if field.is_empty() {
+        return Err(SqlError::new("ALTER COLUMN requires a column name".into()));
+    }
+    let field = parse_column_reference(field)?;
     let action = action.trim();
     let lower = action.to_ascii_lowercase();
 

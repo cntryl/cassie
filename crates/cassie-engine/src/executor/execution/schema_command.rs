@@ -495,8 +495,8 @@ fn execute_alter_table_operation(
         AlterTableOperation::DropConstraint { name, if_exists } => {
             alter_table_drop_constraint(cassie, &statement.table, name, *if_exists)
         }
-        AlterTableOperation::DropColumn { field, cascade } => {
-            alter_table_drop_column(cassie, &statement.table, field, *cascade)
+        operation @ AlterTableOperation::DropColumn { .. } => {
+            alter_table_drop_column(cassie, &statement.table, operation)
         }
         AlterTableOperation::RenameColumn { from, to } => {
             alter_table_rename_column(cassie, &statement.table, from, to)
@@ -739,6 +739,13 @@ fn build_indexes_with_held_gate(
     Ok(())
 }
 
+fn has_column(cassie: &Cassie, table: &str, field: &str) -> bool {
+    cassie
+        .catalog
+        .get_schema(table)
+        .is_some_and(|schema| schema.fields.iter().any(|stored| stored.name == field))
+}
+
 fn alter_table_drop_constraint(
     cassie: &Cassie,
     table: &str,
@@ -751,9 +758,20 @@ fn alter_table_drop_constraint(
 fn alter_table_drop_column(
     cassie: &Cassie,
     table: &str,
-    field: &str,
-    cascade: bool,
+    operation: &AlterTableOperation,
 ) -> Result<(), QueryError> {
+    let AlterTableOperation::DropColumn {
+        field,
+        cascade,
+        if_exists,
+    } = operation
+    else {
+        return Err(QueryError::General("not a DROP COLUMN action".into()));
+    };
+    let (field, cascade) = (field.as_str(), *cascade);
+    if *if_exists && !has_column(cassie, table, field) {
+        return Ok(());
+    }
     super::property_graph_dependents::reject_column_change(cassie, table, field, cascade)?;
     if !cascade {
         schema_foreign_keys::reject_referenced_column_drop(cassie, table, field)?;

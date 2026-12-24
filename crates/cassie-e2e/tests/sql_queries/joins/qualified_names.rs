@@ -135,6 +135,29 @@ fn should_refuse_a_quoted_qualifier_of_another_case() {
 }
 
 #[test]
+fn should_keep_a_quoted_table_apart_from_relations_of_its_folded_name() {
+    // Arrange
+    let fixture = sql_fixture("issue-2111-folded-name", SETUP);
+    fixture.rows("CREATE TABLE mix (k INT PRIMARY KEY, u BIGINT)");
+    fixture.rows("INSERT INTO mix VALUES (1, 99)");
+    let statements = [
+        r#"SELECT mix.u FROM "Mix" JOIN (SELECT 1 AS k, 99 AS u) mix ON mix.k = "Mix".k"#,
+        r#"WITH mix AS (SELECT 1 AS k, 99 AS u) SELECT mix.u FROM "Mix" JOIN mix ON mix.k = "Mix".k"#,
+        r#"SELECT u FROM mix WHERE EXISTS
+           (SELECT 1 FROM "Mix" JOIN i1 ON i1.id = "Mix".u WHERE mix.u = 99)"#,
+    ];
+
+    // Act
+    let actual = statements.map(|sql| (sql, fixture.rows(sql)));
+
+    // Assert
+    assert_eq!(
+        actual,
+        statements.map(|sql| (sql, vec![vec![Value::Int64(99)]]))
+    );
+}
+
+#[test]
 fn should_type_the_id_of_an_enclosing_with_query_in_a_subquery_join() {
     // Arrange
     let fixture = sql_fixture("issue-2110-enclosing", SETUP);

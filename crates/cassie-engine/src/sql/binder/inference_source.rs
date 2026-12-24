@@ -55,6 +55,20 @@ pub(in crate::sql::binder) fn infer_source_schema_with_outer(
     .map(|source| source.lookup)
 }
 
+fn infer_collection_schemas(
+    catalog: &Catalog,
+    cte_schemas: &HashMap<String, Schema>,
+    name: &crate::sql::IdentifierPath,
+    qualify: bool,
+) -> Result<SourceSchemas, CassieError> {
+    let output = collection_schema(catalog, cte_schemas, name)?;
+    let mut schemas = SourceSchemas::new(output, None);
+    if qualify {
+        append_collection_qualifiers(&schemas.output, name, &mut schemas.lookup);
+    }
+    Ok(schemas)
+}
+
 pub(super) fn infer_source_schemas(
     source: &QuerySource,
     catalog: &Catalog,
@@ -105,12 +119,7 @@ pub(super) fn infer_source_schemas(
             outer_fields,
         )?,
         QuerySource::Collection(name) => {
-            let output = collection_schema(catalog, cte_schemas, name)?;
-            let mut schemas = SourceSchemas::new(output, None);
-            if qualify {
-                append_collection_qualifiers(&schemas.output, name, &mut schemas.lookup);
-            }
-            schemas
+            infer_collection_schemas(catalog, cte_schemas, name, qualify)?
         }
         QuerySource::Cte(name) => {
             let output = cte_schemas

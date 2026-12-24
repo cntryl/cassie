@@ -277,7 +277,7 @@ fn should_admit_long_output_names_before_projection_construction() {
     }];
     let before = controls.current_query_memory_bytes();
     // Act
-    let result = reserve_projection_output_before_building(&controls, &batches, &items);
+    let result = reserve_projection_output_before_building(&controls, None, &batches, &items);
     // Assert
     assert!(matches!(
         result.map_err(cassie_runtime::CassieError::from),

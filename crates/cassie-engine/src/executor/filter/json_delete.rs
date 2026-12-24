@@ -40,7 +40,7 @@ pub(super) fn controlled_extraction(
     raw_scan::extract::evaluate(document, selector, operator, controls, owner)
 }
 
-pub(super) use raw_scan::extract::{render_part, select_part};
+pub(super) use raw_scan::extract::{render_part, select_constant, select_part, ConstantSelector};
 pub(crate) use raw_scan::extract::{Document, Selection};
 
 pub(super) fn controlled_function_extraction(

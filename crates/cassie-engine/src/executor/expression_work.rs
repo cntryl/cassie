@@ -68,7 +68,7 @@ struct Bound {
 pub(crate) fn expression_work(
     expr: &Expr,
     leaf: &dyn Fn(&Expr) -> Result<Operand, CassieError>,
-    part: &dyn Fn(&Expr) -> Result<Option<Operand>, CassieError>,
+    part: &dyn Fn(&Expr) -> Result<Option<ExpressionWork>, CassieError>,
 ) -> Result<ExpressionWork, CassieError> {
     let bound = bound(expr, leaf, part)?;
     Ok(ExpressionWork {
@@ -80,12 +80,12 @@ pub(crate) fn expression_work(
 fn bound(
     expr: &Expr,
     leaf: &dyn Fn(&Expr) -> Result<Operand, CassieError>,
-    part: &dyn Fn(&Expr) -> Result<Option<Operand>, CassieError>,
+    part: &dyn Fn(&Expr) -> Result<Option<ExpressionWork>, CassieError>,
 ) -> Result<Bound, CassieError> {
     if let Some(part) = part(expr)? {
         return Ok(Bound {
-            operands: 0,
-            result: part.add(Operand::plain(RESULT_BYTES))?,
+            operands: part.operands,
+            result: Operand::plain(part.result),
         });
     }
     let reads_values = matches!(expr, Expr::Function(_));
@@ -109,14 +109,15 @@ fn bound(
     Ok(Bound { operands, result })
 }
 
-/// The text of the part that `expr` extracts from a parsed document, if the selectors are
-/// constants. Holds for an evaluation with `controls`, which admits that part as it is written.
+/// What `expr` holds if it extracts a part of a parsed document with constant selectors: the
+/// text of that part, and its selectors. Holds for an evaluation with `controls`, which admits
+/// the part as it is written. Numbers with an exponent can be longer than bounded here.
 pub(crate) fn extracted_part<'a>(
     expr: &Expr,
     params: &[Value],
     document: &dyn Fn(&str) -> Option<&'a serde_json::Value>,
     controls: Option<&QueryExecutionControls>,
-) -> Result<Option<Operand>, CassieError> {
+) -> Result<Option<ExpressionWork>, CassieError> {
     let Some(controls) = controls else {
         return Ok(None);
     };
@@ -133,7 +134,21 @@ pub(crate) fn extracted_part<'a>(
         Selection::Missing => 0,
         Selection::Part(Document::Text(_)) | Selection::Unsupported => return Ok(None),
     };
-    Ok(Some(Operand::plain(bytes)))
+    Ok(Some(ExpressionWork {
+        operands: selector_bytes(expr, params)?,
+        result: add(bytes, RESULT_BYTES)?,
+    }))
+}
+
+/// The copies of the selectors in a chain of extractions.
+fn selector_bytes(mut expr: &Expr, params: &[Value]) -> Result<usize, CassieError> {
+    let mut bytes = 0;
+    while let Expr::Binary { left, right, .. } = expr {
+        let selector = add(own_operand(right, params)?.text, RESULT_BYTES)?;
+        bytes = add(bytes, selector)?;
+        expr = left;
+    }
+    Ok(bytes)
 }
 
 /// [`expression_work`] over the values of `row`, for an evaluation with `controls` if given.
@@ -168,7 +183,7 @@ pub(crate) fn row_expression_work<R: RowAccess + ?Sized>(
 pub(crate) fn row_function_work<R: RowAccess + ?Sized>(
     arguments: &[Expr],
     row: &R,
-    controls: &QueryExecutionControls,
+    controls: Option<&QueryExecutionControls>,
 ) -> Result<ExpressionWork, CassieError> {
     arguments.iter().try_fold(
         ExpressionWork {
@@ -176,7 +191,7 @@ pub(crate) fn row_function_work<R: RowAccess + ?Sized>(
             result: RESULT_BYTES,
         },
         |work, argument| {
-            let argument = row_expression_work(argument, &[], row, Some(controls))?;
+            let argument = row_expression_work(argument, &[], row, controls)?;
             Ok(ExpressionWork {
                 operands: add(work.operands, add(argument.operands, argument.result)?)?,
                 result: add(work.result, argument.result)?,

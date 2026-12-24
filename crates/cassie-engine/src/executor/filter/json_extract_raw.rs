@@ -173,21 +173,39 @@ pub(in crate::executor::filter) fn select_part<'a>(
     controls: &QueryExecutionControls,
 ) -> Result<Selection<'a>, crate::executor::QueryError> {
     use crate::executor::filter::ScalarValue;
-    if operator.path {
-        return match selector {
-            ScalarValue::Str(text) | ScalarValue::Json(text) => {
-                select_text_path(document, text, operator.jsonb, controls)
-            }
-            ScalarValue::Array(segments) => {
-                select_array_path(document, segments.elements(), operator.jsonb, controls)
-            }
-            _ => Ok(Selection::Unsupported),
-        };
-    }
     let selector = match selector {
-        ScalarValue::Str(key) => Selector::Key(key),
-        ScalarValue::Int(index) => Selector::Index(*index),
+        ScalarValue::Str(text) => ConstantSelector::Text(text),
+        ScalarValue::Int(index) => ConstantSelector::Index(*index),
+        ScalarValue::Json(text) if operator.path => ConstantSelector::Text(text),
+        ScalarValue::Array(segments) if operator.path => {
+            return select_array_path(document, segments.elements(), operator.jsonb, controls);
+        }
         _ => return Ok(Selection::Unsupported),
+    };
+    select_constant(document, selector, operator, controls)
+}
+
+/// A selector that is known without evaluating an expression.
+#[derive(Clone, Copy)]
+pub(in crate::executor::filter) enum ConstantSelector<'a> {
+    Text(&'a str),
+    Index(i64),
+}
+
+/// [`select_part`] for a selector that the caller only borrows.
+pub(in crate::executor::filter) fn select_constant<'a>(
+    document: Document<'a>,
+    selector: ConstantSelector<'_>,
+    operator: JsonOperator,
+    controls: &QueryExecutionControls,
+) -> Result<Selection<'a>, crate::executor::QueryError> {
+    let selector = match selector {
+        ConstantSelector::Text(text) if operator.path => {
+            return select_text_path(document, text, operator.jsonb, controls);
+        }
+        ConstantSelector::Index(_) if operator.path => return Ok(Selection::Unsupported),
+        ConstantSelector::Text(key) => Selector::Key(key),
+        ConstantSelector::Index(index) => Selector::Index(index),
     };
     let document = document.validated(controls)?;
     select_validated(document, selector, operator.jsonb, controls)

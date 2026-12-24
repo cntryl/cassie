@@ -182,6 +182,7 @@ fn execute_time_series_rows(
     }
     let mut output_memory = super::projection_handoff::ProjectionOutputMemory::admit(
         context.controls,
+        context.session,
         &batches,
         &context.plan.projection,
     )?;

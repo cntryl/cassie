@@ -9,7 +9,7 @@ use super::{
 };
 use crate::types::Value;
 use cassie_runtime::controls::QueryExecutionControls;
-use json_delete::{Document, Selection};
+use json_delete::{ConstantSelector, Document, Selection};
 
 #[cfg(test)]
 #[path = "json_extract_tree_tests.rs"]
@@ -118,6 +118,18 @@ pub(crate) fn constant_part<'a>(
     let Some(operator) = JsonOperator::of(op) else {
         return Ok(Selection::Unsupported);
     };
+    // Evaluation computes every selector, also those after a step that finds nothing.
+    let selector = match right.as_ref() {
+        Expr::StringLiteral(text) => Some(ConstantSelector::Text(text)),
+        Expr::IntegerLiteral(index) => Some(ConstantSelector::Index(*index)),
+        Expr::Null => None,
+        Expr::Param(index) => match params.get(*index) {
+            Some(Value::String(text)) => Some(ConstantSelector::Text(text)),
+            Some(Value::Int64(index)) => Some(ConstantSelector::Index(*index)),
+            _ => return Ok(Selection::Unsupported),
+        },
+        _ => return Ok(Selection::Unsupported),
+    };
     let from = match left.as_ref() {
         Expr::Column(name) => document(name).map(Document::Parsed),
         Expr::Binary {
@@ -129,20 +141,13 @@ pub(crate) fn constant_part<'a>(
         },
         _ => None,
     };
-    let selector = match right.as_ref() {
-        Expr::StringLiteral(text) => ScalarValue::Str(text.clone()),
-        Expr::IntegerLiteral(index) => ScalarValue::Int(*index),
-        Expr::Null => return Ok(from.map_or(Selection::Unsupported, |_| Selection::Missing)),
-        Expr::Param(index) => match params.get(*index) {
-            Some(Value::String(text)) => ScalarValue::Str(text.clone()),
-            Some(Value::Int64(index)) => ScalarValue::Int(*index),
-            _ => return Ok(Selection::Unsupported),
-        },
-        _ => return Ok(Selection::Unsupported),
-    };
-    from.map_or(Ok(Selection::Unsupported), |document| {
-        json_delete::select_part(document, &selector, operator, controls)
-    })
+    match (from, selector) {
+        (None, _) => Ok(Selection::Unsupported),
+        (Some(_), None) => Ok(Selection::Missing),
+        (Some(document), Some(selector)) => {
+            json_delete::select_constant(document, selector, operator, controls)
+        }
+    }
 }
 
 impl<'a, R: RowAccess + ?Sized> Extraction<'a, '_, R> {

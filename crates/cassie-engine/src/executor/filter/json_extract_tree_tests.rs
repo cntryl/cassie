@@ -1,6 +1,7 @@
 //! `->`, `->>`, `#>` and `#>>` over a parsed document (#2056): the results of the text path,
 //! without a copy of the document.
-use crate::config::CassieRuntimeLimits;
+use crate::app::{Cassie, CassieSession};
+use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use crate::executor::batch::BatchRow;
 use crate::executor::filter::json_scalar_leaf::document_copies;
 use crate::executor::filter::{
@@ -271,6 +272,83 @@ fn should_stop_an_extraction_when_its_query_is_canceled() {
     drop(owner);
 
     // Assert
-    assert!(result.is_err());
+    let error = result.expect_err("canceled").to_string();
+    assert!(error.contains("cancel"), "{error}");
     assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+fn database(budget: usize) -> (Cassie, CassieSession) {
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.query_memory_budget_bytes = budget;
+    let cassie = Cassie::new_in_memory_with_config(config).expect("cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    (cassie, session)
+}
+
+#[test]
+fn should_not_write_the_document_of_a_rollup_row_as_text() {
+    // Arrange
+    let (cassie, session) = database(10 * 1024 * 1024);
+    let run = |sql: &str| {
+        let result = cassie.execute_sql(&session, sql, vec![]);
+        result.expect("statement").rows().to_vec()
+    };
+    let query =
+        "SELECT time_bucket('1 hour', at), g ->> 'f1', g -> 'f2' ->> 'v', COUNT(*) AS total \
+                 FROM events GROUP BY time_bucket('1 hour', at), g";
+    run("CREATE TABLE events (id BIGINT PRIMARY KEY, at TIMESTAMP, g JSONB)");
+    run(&format!(
+        "INSERT INTO events VALUES (1, '2026-01-01T00:10:00', '{}')",
+        wide_document()
+    ));
+    let from_table = run(query);
+    run(
+        "CREATE ROLLUP hourly ON events USING time_bucket('1 hour', at) GROUP BY g \
+         AGGREGATES COUNT(*) AS total",
+    );
+    run("REFRESH ROLLUP hourly");
+    let plan = format!("{:?}", run(&format!("EXPLAIN {query}")));
+    let before = document_copies();
+
+    // Act
+    let from_rollup = run(query);
+
+    // Assert
+    assert!(
+        plan.contains("rollup_rewrite=postgres.public.hourly"),
+        "{plan}"
+    );
+    assert_eq!(document_copies() - before, 0);
+    assert_eq!(from_rollup, from_table);
+}
+
+#[test]
+fn should_refuse_a_selector_over_the_budget_after_a_missing_key() {
+    // Arrange
+    let (cassie, session) = database(256 * 1024);
+    let run = |sql: &str| cassie.execute_sql(&session, sql, vec![]);
+    let selector = ["k"; 16].join(" || ");
+    run("CREATE TABLE t (id BIGINT PRIMARY KEY, doc JSONB, k TEXT)").expect("table");
+    let key = "k".repeat(20_000);
+    run(&format!(
+        r#"INSERT INTO t VALUES (1, '{{"a": 1}}', '{key}')"#
+    ))
+    .expect("row");
+
+    // Act
+    let refused = [
+        format!("SELECT doc -> 'missing' ->> ({selector}) FROM t"),
+        format!("SELECT doc -> NULL ->> ({selector}) FROM t"),
+        format!("SELECT id FROM t WHERE (doc -> 'missing' ->> ({selector})) IS NULL"),
+    ]
+    .map(|sql| run(&sql).map(|result| result.rows().len()));
+    let accepted = run("SELECT doc -> 'missing' ->> k FROM t").expect("small selector");
+
+    // Assert
+    for result in refused {
+        let error = result.expect_err("over the budget").to_string();
+        assert!(error.contains("memory budget"), "{error}");
+    }
+    assert_eq!(accepted.rows(), [vec![Value::Null]]);
 }

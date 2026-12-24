@@ -1,6 +1,6 @@
 //! Authorization of `GRAPH_TABLE` sources (#1256).
 
-use super::{require_table_read, CassieSession};
+use super::{require_table_read, CassieSession, WithNames};
 use crate::sql::ast::GraphTable;
 use cassie_runtime::CassieError;
 
@@ -40,8 +40,10 @@ impl crate::app::Cassie {
         for mapped in &tables {
             require_table_read(&self.catalog, session, context, mapped)?;
         }
+        // A graph pattern takes no subquery, so it reads no `WITH` query.
+        let outside = WithNames::default();
         for expression in table.expressions() {
-            self.authorize_expression(session, context, expression)?;
+            self.authorize_expression(session, context, expression, &outside)?;
         }
         Ok(())
     }

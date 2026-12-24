@@ -68,6 +68,12 @@ mod scalar_index_bounds;
 #[path = "pgwire_extended/security/portal_authorization.rs"]
 mod portal_authorization;
 
+#[path = "pgwire_extended/security/quoted_grant_targets.rs"]
+mod quoted_grant_targets;
+
+#[path = "pgwire_extended/security/with_query_privileges.rs"]
+mod with_query_privileges;
+
 #[path = "pgwire_extended/protocol/statement_visibility.rs"]
 mod statement_visibility;
 

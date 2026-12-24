@@ -389,6 +389,7 @@ impl ConflictResolution<'_> {
             conflict_images: None,
             conflict_source: std::cell::OnceCell::new(),
             claim_row: Some(&claim_row),
+            run_once: super::RunOnce::default(),
         };
         execute_insert_conflict_update(
             &context,

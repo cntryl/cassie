@@ -167,6 +167,7 @@ fn execute_insert_payloads(
             .then_some(&conflict_images),
         conflict_source: std::cell::OnceCell::new(),
         claim_row,
+        run_once: RunOnce::default(),
     };
     let returning_schema = row_image_schema(statement, &schema);
     let result_context = DmlResultContext {
@@ -314,6 +315,7 @@ pub(super) fn insert_evaluated_row(
         conflict_images: None,
         conflict_source: std::cell::OnceCell::new(),
         claim_row: None,
+        run_once: RunOnce::default(),
     };
     let row = rows.into_iter().next().unwrap_or_default();
     execute_insert_source_row(
@@ -442,6 +444,17 @@ struct InsertExecutionContext<'a> {
     /// What the conflict intents of this statement's rows share, once one is staged.
     conflict_source: std::cell::OnceCell<std::sync::Arc<crate::app::SharedConflictSource>>,
     claim_row: Option<ClaimRow<'a>>,
+    run_once: RunOnce,
+}
+
+/// What the subqueries of `DO UPDATE` that take nothing from its rows returned:
+/// each runs once for the statement.
+#[derive(Default)]
+struct RunOnce {
+    /// Each expression with those subqueries run, by its address in the statement.
+    expressions: std::cell::RefCell<HashMap<usize, Expr>>,
+    /// The values of each such `SET (...) = (SELECT ...)`, by its position.
+    rows: std::cell::RefCell<HashMap<usize, Vec<Value>>>,
 }
 
 impl InsertExecutionContext<'_> {

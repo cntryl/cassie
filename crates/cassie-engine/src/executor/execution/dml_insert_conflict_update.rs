@@ -166,10 +166,21 @@ fn apply_row_subqueries(
     }
     let children = dml_referential_actions::ChildRows::default();
     let scope = write_scope(context, &children);
-    for assignment in row_subqueries {
-        let mut values =
-            super::super::dml_row_subquery::evaluate_row_subquery(&scope, assignment, outer)?;
-        for (column, value) in assignment.columns.iter().zip(values.take_values()) {
+    for (position, assignment) in row_subqueries.iter().enumerate() {
+        let run = context.run_once.rows.borrow().get(&position).cloned();
+        let values = if let Some(values) = run {
+            values
+        } else {
+            let values =
+                super::super::dml_row_subquery::evaluate_row_subquery(&scope, assignment, outer)?
+                    .take_values();
+            if action::takes_nothing_from_rows(context, &assignment.query) {
+                let mut run = context.run_once.rows.borrow_mut();
+                run.insert(position, values.clone());
+            }
+            values
+        };
+        for (column, value) in assignment.columns.iter().zip(values) {
             apply_update_value(payload, column, &value, context.schema, context.session)?;
         }
     }

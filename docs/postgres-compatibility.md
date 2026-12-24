@@ -90,7 +90,7 @@ Cassie does not currently expose a named database-image capability or a non-admi
 | Cancellation | Backend key data plus PostgreSQL cancel requests using process ID and secret |
 | Copy ingestion | Supported CSV `COPY FROM STDIN` workflow |
 
-A statement that names `$n` without a value for it fails with `42P02` (`there is no parameter $n`) before it reads or changes anything. This holds for simple queries, REST, the embedded API, `EXECUTE` arguments, cursors, `COPY (query)`, `COPY ... WHERE` and `CALL` arguments. NULL is a value. In `PREPARE` and in a function or procedure definition `$n` names an argument. Cassie does not pass the values of an extended-protocol request on to the query of a `DECLARE` or to the arguments of an `EXECUTE`, so both refuse a parameter there too.
+A statement that names `$n` without a value for it fails with `42P02` (`there is no parameter $n`) before it reads or changes anything. This holds for simple queries, REST, the embedded API, `EXECUTE` arguments, cursors, `COPY (query)`, `COPY ... WHERE` and `CALL` arguments. NULL is a value. In `PREPARE` and in a function or procedure definition `$n` names an argument. Over the extended protocol `DECLARE`, `CREATE TABLE AS`, `EXPLAIN CREATE TABLE ... AS` and `CALL` take bound values for their query or arguments, and a cursor keeps the values it was declared with. As in PostgreSQL, the arguments of `EXECUTE` and a view or materialized view definition take none. `Describe` of a portal also answers for the name of a SQL cursor, as server-side cursors of drivers need.
 
 ## Mutation and DDL Subset
 

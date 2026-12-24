@@ -487,6 +487,8 @@ impl Cassie {
                 authority,
                 mode,
                 wire_output: parameters.2,
+                values: &parameters.0,
+                value_types: parameters.1,
             };
             return self
                 .execute_session_object(session, statement, &parsed.raw_sql, call)

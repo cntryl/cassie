@@ -13,6 +13,7 @@ use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
 use super::{Cassie, CassieSession, QueryExplainOutput};
+use crate::runtime::{PgwireQueryAdmission, RunningQueryGuard};
 use cassie_runtime::CassieError;
 
 impl Cassie {
@@ -88,9 +89,13 @@ impl Cassie {
         mode: ExecutionMode,
         cancellation: QueryCancellationHandle,
     ) -> Result<QueryResult, CassieError> {
-        self.execute_sql_converted(session, sql, params, (mode, cancellation), |result, _| {
-            Ok(result)
-        })
+        self.execute_sql_converted(
+            session,
+            sql,
+            params,
+            (mode, (cancellation, None)),
+            |result, _| Ok(result),
+        )
     }
 
     /// # Errors
@@ -107,8 +112,31 @@ impl Cassie {
             session,
             sql,
             params,
-            (ExecutionMode::SimpleQuery, cancellation.clone()),
+            (ExecutionMode::SimpleQuery, (cancellation.clone(), None)),
             convert,
+        )
+    }
+
+    /// Runs the query of a wire `COPY ... TO`, on the worker it waited for.
+    ///
+    /// # Errors
+    /// Returns query admission, execution or interruption errors.
+    #[doc(hidden)]
+    pub fn execute_admitted_copy_query(
+        &self,
+        session: &CassieSession,
+        sql: &str,
+        (cancellation, admission): (&QueryCancellationHandle, Option<PgwireQueryAdmission>),
+    ) -> Result<QueryResult, CassieError> {
+        self.execute_sql_converted(
+            session,
+            sql,
+            Vec::new(),
+            (
+                ExecutionMode::SimpleQuery,
+                (cancellation.clone(), admission),
+            ),
+            |result, _| Ok(result),
         )
     }
 
@@ -162,11 +190,17 @@ impl Cassie {
             );
             return result;
         }
-        let Some(running) = self.runtime.try_begin_running_statement() else {
-            session.reject_operation_admission();
-            return Err(CassieError::Execution(
-                "query admission exhausted".to_owned(),
-            ));
+        // A wire COPY holds one worker while it evaluates all of its rows.
+        let running = if self.runtime.thread_holds_query_worker() {
+            None
+        } else {
+            let Some(running) = self.runtime.try_begin_running_statement() else {
+                session.reject_operation_admission();
+                return Err(CassieError::Execution(
+                    "query admission exhausted".to_owned(),
+                ));
+            };
+            Some(running)
         };
         let local_authority = authority
             .is_none()
@@ -196,15 +230,20 @@ impl Cassie {
         session: &CassieSession,
         sql: &str,
         params: Vec<Value>,
-        execution: (ExecutionMode, QueryCancellationHandle),
+        execution: (
+            ExecutionMode,
+            (QueryCancellationHandle, Option<PgwireQueryAdmission>),
+        ),
         convert: impl FnOnce(QueryResult, &QueryExecutionControls) -> Result<T, CassieError>,
     ) -> Result<T, CassieError> {
-        let started = Instant::now();
+        let (mode, (cancellation, admission)) = execution;
+        let started = admission
+            .as_ref()
+            .map_or_else(Instant::now, |admission| admission.started);
         session.note_operation_worker_started();
-        let mut controls = self
-            .runtime
-            .query_controls_with_cancellation(started, execution.1);
-        session.apply_statement_timeout(&mut controls, started);
+        let (waited_for, mut controls) =
+            self.converted_statement_controls(session, (cancellation, admission), started)?;
+        let waited_for = waited_for.map(RunningQueryGuard::on_this_thread);
         let quarantine = self.quarantined_sql_result_with_authority(session, sql, &controls);
         #[cfg(test)]
         if quarantine.is_none() {
@@ -227,7 +266,8 @@ impl Cassie {
             );
             return result;
         }
-        let Some(running) = self.runtime.try_begin_running_statement() else {
+        let Some(running) = waited_for.or_else(|| self.runtime.try_begin_running_statement())
+        else {
             session.reject_operation_admission();
             return Err(CassieError::Execution(
                 "query admission exhausted".to_owned(),
@@ -252,7 +292,7 @@ impl Cassie {
                     session,
                     sql,
                     params,
-                    execution.0,
+                    mode,
                     (&controls, Some(&authority)),
                 )
             })
@@ -270,6 +310,24 @@ impl Cassie {
             let _ = self.run_deferred_schema_cleanup();
         }
         result
+    }
+
+    /// The controls of a converted statement. A wire `COPY` has waited for its
+    /// worker before it reached this thread, and brings both along.
+    fn converted_statement_controls(
+        &self,
+        session: &CassieSession,
+        (cancellation, admission): (QueryCancellationHandle, Option<PgwireQueryAdmission>),
+        started: Instant,
+    ) -> Result<(Option<RunningQueryGuard>, QueryExecutionControls), CassieError> {
+        if admission.is_some() {
+            return self.claim_pgwire_statement(session, (&cancellation, admission));
+        }
+        let mut controls = self
+            .runtime
+            .query_controls_with_cancellation(started, cancellation);
+        session.apply_statement_timeout(&mut controls, started);
+        Ok((None, controls))
     }
 
     /// # Errors

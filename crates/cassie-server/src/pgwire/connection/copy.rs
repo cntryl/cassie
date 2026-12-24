@@ -1,3 +1,4 @@
+use super::blocking::wait_for_worker_until_shutdown;
 use super::state::SessionState;
 use super::writers::write_command_complete;
 use super::{
@@ -39,6 +40,8 @@ mod payload_owner;
 mod request;
 #[path = "copy/statement.rs"]
 pub(super) mod statement;
+#[path = "copy/to_stdout.rs"]
+mod to_stdout;
 
 #[cfg(test)]
 #[path = "copy/binding_accounting_test_hooks.rs"]
@@ -84,9 +87,10 @@ use binding::CopyFromBinding;
 use input_read::{read_admitted_copy_message, CopyReadOutcome};
 #[cfg(test)]
 use input_read::{read_copy_frontend_message, select_copy_read};
+use to_stdout::{handle_simple_copy_to_stdout, CopySource};
 
 use payload_owner::{copy_payload_exceeds_limit, CopyPayload};
-use request::{CopyDirection, CopyRequest, CopyWireFormat};
+use request::{CopyDirection, CopyRequest};
 
 pub(super) enum SimpleCopyOutcome {
     Handled,
@@ -224,12 +228,12 @@ pub(super) async fn try_handle_simple_copy_query(
                 SimpleCopyOutcome::ConnectionClosed
             }
         }
-        BoundCopyRequest::To(request, query_sql) => {
+        BoundCopyRequest::To(request, query) => {
             handle_simple_copy_to_stdout(
                 cassie,
                 session,
                 request,
-                query_sql,
+                query,
                 parameter_statuses,
                 cancellation.cloned(),
                 write_half,
@@ -353,103 +357,15 @@ fn bind_copy_to_stdout(
     cassie.authorize_role_object_access(session, &parsed.statement)?;
     Cassie::ensure_transaction_recovery(session, &parsed)?;
     session.mark_transaction_query();
-    Ok(BoundCopyRequest::To(request, query_sql))
+    Ok(BoundCopyRequest::To(
+        request,
+        (query_sql, Box::new(parsed.statement)),
+    ))
 }
 
 enum BoundCopyRequest {
     From(CopyRequest, Box<CopyStatement>, Box<CopyFromBinding>),
-    To(CopyRequest, String),
-}
-
-async fn handle_simple_copy_to_stdout(
-    cassie: Arc<Cassie>,
-    session: CassieSession,
-    request: CopyRequest,
-    query_sql: String,
-    parameter_statuses: &mut HashMap<String, String>,
-    cancellation: Option<cassie_runtime::controls::QueryCancellationHandle>,
-    write_half: &mut (impl AsyncWrite + Unpin),
-) -> SimpleCopyOutcome {
-    let session_for_query = session.clone();
-    let result = run_pgwire_blocking(cassie.clone(), "pgwire_copy_to_stdout", move |cassie| {
-        if let Some(cancellation) = cancellation.as_ref() {
-            cassie.execute_sql_with_cancellation(
-                &session_for_query,
-                &query_sql,
-                Vec::new(),
-                cancellation,
-            )
-        } else {
-            cassie.execute_sql(&session_for_query, &query_sql, Vec::new())
-        }
-    })
-    .await;
-    let result = match result {
-        Ok(result) => result,
-        Err(error) => {
-            return write_copy_error(write_half, &session, &cassie_pg_error(&error)).await
-        }
-    };
-
-    let columns = result.columns();
-    let header = output::encode_header(&request, columns);
-    if write_copy_out_response(
-        write_half,
-        columns.len(),
-        output::response_format(request.format),
-    )
-    .await
-    .is_err()
-    {
-        return SimpleCopyOutcome::ConnectionClosed;
-    }
-
-    if request.format == CopyWireFormat::Binary
-        && write_copy_data(write_half, &output::binary_header())
-            .await
-            .is_err()
-    {
-        return SimpleCopyOutcome::ConnectionClosed;
-    }
-    if let Some(header) = header {
-        if write_copy_data(write_half, &header).await.is_err() {
-            return SimpleCopyOutcome::ConnectionClosed;
-        }
-    }
-    for row in result.rows() {
-        let encoded = match output::encode_row(&request, columns, row) {
-            Ok(encoded) => encoded,
-            Err(error) => {
-                return write_copy_error(write_half, &session, &cassie_pg_error(&error)).await
-            }
-        };
-        if write_copy_data(write_half, &encoded).await.is_err() {
-            return SimpleCopyOutcome::ConnectionClosed;
-        }
-    }
-    if request.format == CopyWireFormat::Binary
-        && write_copy_data(write_half, &output::binary_trailer())
-            .await
-            .is_err()
-    {
-        return SimpleCopyOutcome::ConnectionClosed;
-    }
-    let command = format!("COPY {}", result.row_count());
-    if write_copy_done(write_half).await.is_err()
-        || write_command_complete(write_half, &command).await.is_err()
-        || super::writers::write_changed_parameter_statuses(
-            write_half,
-            &session,
-            parameter_statuses,
-        )
-        .await
-        .is_err()
-        || write_ready_for_query(write_half, &session).await.is_err()
-    {
-        SimpleCopyOutcome::ConnectionClosed
-    } else {
-        SimpleCopyOutcome::Handled
-    }
+    To(CopyRequest, CopySource),
 }
 
 #[derive(Debug, Clone)]
@@ -911,27 +827,41 @@ async fn finish_simple_copy(
 ) -> bool {
     let session_for_copy = session.clone();
     let controls_for_error = binding.controls().clone();
-    let result = super::blocking::run_pgwire_blocking_with_error(
-        Arc::clone(&cassie),
-        "pgwire_copy_from_stdin",
-        move |_cassie| {
-            #[cfg(test)]
-            let _pressure = super::wire_lifecycle_tests::copy_write_pressure::install_on_worker(
-                binding.operation.cassie_for_test(),
-            );
-            binding.operation.with_publication_scope(|controls| {
-                execute::execute_decoded_operation(
-                    &session_for_copy,
-                    &request,
-                    &binding.operation,
-                    payload.as_slice(),
-                    cancellation.as_ref(),
-                    controls,
-                )
-            })
-        },
-    )
-    .await;
+    // A WHERE clause is evaluated on a query worker, waited for like any statement.
+    let wait = cancellation
+        .as_ref()
+        .filter(|_| request.where_clause.is_some())
+        .map(|cancellation| binding.operation.wait_for_worker(cancellation));
+    let result = match wait_for_worker_until_shutdown(wait).await {
+        Ok(worker) => {
+            super::blocking::run_pgwire_blocking_with_error(
+                Arc::clone(&cassie),
+                "pgwire_copy_from_stdin",
+                move |_cassie| {
+                    #[cfg(test)]
+                    let _pressure =
+                        super::wire_lifecycle_tests::copy_write_pressure::install_on_worker(
+                            binding.operation.cassie_for_test(),
+                        );
+                    let operation = &binding.operation;
+                    operation.on_worker(worker, || {
+                        operation.with_publication_scope(|controls| {
+                            execute::execute_decoded_operation(
+                                &session_for_copy,
+                                &request,
+                                operation,
+                                payload.as_slice(),
+                                cancellation.as_ref(),
+                                controls,
+                            )
+                        })
+                    })
+                },
+            )
+            .await
+        }
+        Err(error) => Err(error.into()),
+    };
     #[cfg(test)]
     super::wire_failure_test_hooks::after_worker(&cassie, &session);
     match result {

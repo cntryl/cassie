@@ -404,7 +404,9 @@ whose deadline passes while it waits fails with the statement timeout,
 SQLSTATE `57014`. With neither timeout set, the statement waits until a worker
 frees. Cancellation and listener shutdown end a pending wait. This includes
 each Execute that reads a further page of a table through a row-limited portal,
-which also starts its own statement timeout. A pgwire
+which also starts its own statement timeout. `COPY ... TO STDOUT` waits the
+same way, as does `COPY ... FROM STDIN ... WHERE`, which holds one worker while
+it filters and stores the uploaded rows. A pgwire
 connection with an open transaction can complete or roll back that
 transaction when every SQL worker is busy. The admitted connection limit
 bounds these transaction completions.

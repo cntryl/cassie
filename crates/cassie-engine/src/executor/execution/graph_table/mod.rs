@@ -2,10 +2,10 @@
 //!
 //! Every table the pattern reads is scanned through the statement's ordinary read path, so
 //! the statement sees exactly what a scan of those tables sees. Adjacency is built per
-//! statement over the visible rows, paths are enumerated exhaustively under the pattern's
-//! mode, the selector ranks them by the documented total order, and the pattern `WHERE`
-//! and `COLUMNS` run on the selected paths. The complete result is materialized before any
-//! row leaves the source.
+//! statement over the visible rows, paths are enumerated under the pattern's mode, except
+//! those that a shortest selector is known to drop, the selector ranks them by the
+//! documented total order, and the pattern `WHERE` and `COLUMNS` run on the selected paths.
+//! The complete result is materialized before any row leaves the source.
 
 mod access;
 mod bindings;

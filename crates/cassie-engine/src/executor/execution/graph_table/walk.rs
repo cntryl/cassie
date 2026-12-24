@@ -1,10 +1,13 @@
-//! Exhaustive enumeration of the paths matching a pattern under its mode.
+//! Enumeration of the paths matching a pattern under its mode.
 //!
 //! The search is depth-first over an explicit stack, so a long finite bound cannot exhaust
 //! the thread stack. Nothing is pruned except by the rules of the pattern: label and
 //! inline-predicate mismatches, the mode's repetition rule and the quantifier bounds.
+//! A shortest selector uses the search of [`shortest`] instead where that is exact.
 //! Every visited path state, frame and retained candidate is accounted against the query
 //! memory budget, and cancellation is checked on each iteration.
+
+mod shortest;
 
 use std::collections::{HashMap, HashSet};
 use std::mem::size_of;
@@ -107,8 +110,8 @@ impl<'a> Walk<'a> {
         self.memory.shrink_to(retained.saturating_sub(bytes));
     }
 
-    /// Every path matching labels, inline predicates, quantifier bounds and the mode, before
-    /// any selector or graph-pattern `WHERE`.
+    /// The paths matching labels, inline predicates, quantifier bounds and the mode, before
+    /// any graph-pattern `WHERE`. Paths that the selector would drop may be missing.
     ///
     /// Returns the paths and the number of edge hops the search took.
     pub(super) fn run(mut self) -> Result<(Vec<Candidate>, u64), QueryError> {
@@ -131,6 +134,7 @@ impl<'a> Walk<'a> {
                 .store
                 .start_vertices(self.env, self.plan, self.eval, self.memory)?,
         };
+        let limit = shortest::limit(self.plan);
         for start in starts {
             self.env.controls.check_interruption()?;
             if !self.vertex_ok(0, start)? {
@@ -144,6 +148,8 @@ impl<'a> Walk<'a> {
             self.vertices.push(start);
             if self.plan.steps.is_empty() {
                 self.emit(0)?;
+            } else if let Some(limit) = limit {
+                self.search_by_level(limit)?;
             } else {
                 self.search()?;
             }
@@ -171,7 +177,8 @@ impl<'a> Walk<'a> {
                 }
             }
             if stack[top].list.is_none() {
-                let list = self.hops_of(step, hops)?;
+                let from = *self.vertices.last().expect("path has a vertex");
+                let list = self.hops_of(step, hops, from)?;
                 let bytes = list.capacity() * size_of::<Hop>();
                 stack[top].bytes += bytes;
                 stack[top].list = Some(list);
@@ -304,16 +311,15 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    /// The traversal choices leaving the path's last vertex in `step`, when another hop is
+    /// The traversal choices leaving the vertex `from` in `step`, when another hop is
     /// allowed. A self-loop is one step under an undirected edge, recorded as direction 1.
-    fn hops_of(&mut self, step: usize, hops: usize) -> Result<Vec<Hop>, QueryError> {
+    fn hops_of(&mut self, step: usize, hops: usize, from: usize) -> Result<Vec<Hop>, QueryError> {
         let plan = self.plan;
         let place = &plan.steps[step];
         if place.max.is_some_and(|max| hops >= max) {
             return Ok(Vec::new());
         }
         let direction = place.direction;
-        let from = *self.vertices.last().expect("path has a vertex");
         self.store
             .expand(self.env, &plan.graph, from, (direction, &place.selection))?;
         let store = &*self.store;

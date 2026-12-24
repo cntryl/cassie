@@ -145,7 +145,7 @@ fn should_write_a_table_whose_name_differs_in_case_from_its_source() {
          WHEN NOT MATCHED THEN INSERT (id, n) VALUES (cap.id, cap.n)",
         "UPDATE \"Cap\" SET n = public.cap.n FROM public.cap \
          WHERE public.\"Cap\".id = public.cap.id - 1",
-        "DELETE FROM \"Cap\" USING cap WHERE public.\"Cap\".id = public.cap.id + 1",
+        "DELETE FROM \"Cap\" USING public.cap WHERE public.\"Cap\".id = public.cap.id + 1",
     ];
     let expected = [
         "1:-1 2:-2",

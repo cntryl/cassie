@@ -107,8 +107,12 @@ impl<'a> ReturningRows<'a> {
             super::prepare_inputs(&mut rows, capacity, schema, context.controls)?;
         }
         let batches = vec![rows];
-        let mut memory =
-            ProjectionOutputMemory::admit(context.controls, &batches, context.returning)?;
+        let mut memory = ProjectionOutputMemory::admit(
+            context.controls,
+            context.session,
+            &batches,
+            context.returning,
+        )?;
         let mut projected = memory.project(context.controls, batches, |batches, charge| {
             projection::project_batches_charging(
                 batches,

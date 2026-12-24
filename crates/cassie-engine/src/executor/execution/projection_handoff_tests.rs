@@ -59,7 +59,7 @@ fn should_release_the_columns_a_projection_leaves_out() {
 
     // Act
     let memory =
-        ProjectionOutputMemory::admit(&controls, &batches, &projection).expect("admission");
+        ProjectionOutputMemory::admit(&controls, None, &batches, &projection).expect("admission");
     let mut projected = project(batches, &projection);
     memory.settle(&controls, &mut projected).expect("settle");
 
@@ -77,7 +77,7 @@ fn should_not_charge_values_twice_when_a_projection_moves_them() {
     let batches = input(&controls, 20);
 
     // Act
-    let memory = ProjectionOutputMemory::admit(&controls, &batches, &[SelectItem::Wildcard])
+    let memory = ProjectionOutputMemory::admit(&controls, None, &batches, &[SelectItem::Wildcard])
         .expect("admission");
     let mut projected = project(batches, &[SelectItem::Wildcard]);
     memory.settle(&controls, &mut projected).expect("settle");
@@ -93,7 +93,7 @@ fn should_refuse_copies_the_budget_cannot_hold_before_building_them() {
     let batches = input(&controls, 20);
 
     // Act
-    let refused = ProjectionOutputMemory::admit(&controls, &batches, &columns("body", 3));
+    let refused = ProjectionOutputMemory::admit(&controls, None, &batches, &columns("body", 3));
 
     // Assert
     assert!(matches!(
@@ -112,7 +112,7 @@ fn should_charge_an_expression_result_for_its_actual_size() {
         alias: Some("grown".into()),
     }];
     let memory =
-        ProjectionOutputMemory::admit(&controls, &batches, &projection).expect("admission");
+        ProjectionOutputMemory::admit(&controls, None, &batches, &projection).expect("admission");
     drop(batches);
     let mut projected = vec![vec![batch::BatchRow::new(vec![(
         "grown".into(),
@@ -139,7 +139,7 @@ fn should_drop_projected_rows_before_a_cancellation_returns() {
     let outside = Arc::downgrade(&batches[0][0].query_memory().expect("input lease"));
     let projection = columns("body", 2);
     let memory =
-        ProjectionOutputMemory::admit(&controls, &batches, &projection).expect("admission");
+        ProjectionOutputMemory::admit(&controls, None, &batches, &projection).expect("admission");
     let mut projected = project(batches, &projection);
     cancellation.cancel();
 
@@ -170,7 +170,7 @@ fn should_stop_projecting_when_the_results_outgrow_the_budget() {
         alias: None,
     }];
     let mut memory =
-        ProjectionOutputMemory::admit(&controls, &batches, &projection).expect("admission");
+        ProjectionOutputMemory::admit(&controls, None, &batches, &projection).expect("admission");
     let mut rows = 0;
 
     // Act
@@ -187,4 +187,34 @@ fn should_stop_projecting_when_the_results_outgrow_the_budget() {
     assert!(rows <= CHECKED_ROWS, "{rows} rows were projected");
     drop(memory);
     assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_admit_the_document_that_a_projection_without_a_session_copies() {
+    // Arrange
+    let (controls, _) = controls(1024 * 1024);
+    let session = CassieSession::new("tester".to_owned(), None)
+        .with_statement_text("SELECT 1", &controls)
+        .expect("session");
+    let document = serde_json::json!({"a": 1, "wide": "x".repeat(8 * TEXT)});
+    let row = batch::BatchRow::new(vec![("doc".into(), Value::Json(document))]);
+    let mut batches = vec![vec![row]];
+    batch::settle(&controls, &mut batches, None).expect("input row");
+    let projection = [SelectItem::Expr {
+        expr: crate::sql::parser::parse_expression("doc ->> 'a'").expect("expression"),
+        alias: None,
+    }];
+
+    // Act
+    let [with, without] = [Some(&session), None].map(|session| {
+        let before = controls.current_query_memory_bytes();
+        let memory = ProjectionOutputMemory::admit(&controls, session, &batches, &projection);
+        let admitted = controls.current_query_memory_bytes() - before;
+        drop(memory.expect("admission"));
+        admitted
+    });
+
+    // Assert
+    assert!(with < 2 * TEXT, "{with}");
+    assert!(without > with + 8 * TEXT, "{without}");
 }

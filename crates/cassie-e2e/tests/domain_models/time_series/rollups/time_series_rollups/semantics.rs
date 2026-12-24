@@ -642,3 +642,40 @@ fn should_keep_rollup_sum_of_integer_column_in_bigint() {
         ]]
     );
 }
+
+#[test]
+fn should_order_a_rollup_answer_by_the_values_it_shows_the_session() {
+    // Arrange
+    let _rollup_guard = ROLLUP_FAILPOINT_GUARD.lock().unwrap();
+    let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    let run = |sql: &str| {
+        let result = cassie.execute_sql(&session, sql, vec![]);
+        result
+            .unwrap_or_else(|error| panic!("{sql}: {error}"))
+            .rows()
+            .to_vec()
+    };
+    run("CREATE TABLE zoned (id INT PRIMARY KEY, at TIMESTAMP, seen TEXT)");
+    run("INSERT INTO zoned VALUES (1, '2026-01-01T00:10:00', '2026-07-01T02:00:00Z'), \
+         (2, '2026-01-01T00:20:00', '2026-07-01T12:00:00Z'), \
+         (3, '2026-01-01T01:20:00', '2026-07-01T22:00:00Z')");
+    run("SET TimeZone = 'America/New_York'");
+    let query = "SELECT extract(hour FROM seen::timestamptz)::int AS hour, COUNT(*) AS total \
+                 FROM zoned GROUP BY time_bucket('1 hour', at), seen ORDER BY hour";
+    let from_table = run(query);
+    run("CREATE ROLLUP zoned_hourly ON zoned USING time_bucket('1 hour', at) GROUP BY seen \
+         AGGREGATES COUNT(*) AS total");
+    run("REFRESH ROLLUP zoned_hourly");
+    let hits = cassie.metrics()["rollups"]["rewrite_hits"].as_u64();
+
+    // Act
+    let from_rollup = run(query);
+
+    // Assert
+    let hours = |hour| vec![Value::Int64(hour), Value::Int64(1)];
+    assert_eq!(from_table, [hours(8), hours(18), hours(22)]);
+    assert_eq!(from_rollup, from_table);
+    assert!(cassie.metrics()["rollups"]["rewrite_hits"].as_u64() > hits);
+}

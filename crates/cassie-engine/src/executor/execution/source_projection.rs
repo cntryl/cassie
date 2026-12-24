@@ -57,7 +57,7 @@ fn apply(
         .then(|| aggregate_exec::rewrite_aggregate_projection(&plan.projection, &plan.group_by));
     let projection = grouped_projection.as_deref().unwrap_or(&plan.projection);
     let mut output_memory = super::super::projection_handoff::ProjectionOutputMemory::admit(
-        controls, &batches, projection,
+        controls, session, &batches, projection,
     )?;
     let batches = output_memory.project(controls, batches, |batches, charge| {
         projection::project_batches_charging(

@@ -224,6 +224,7 @@ fn should_release_fresh_borrowed_projection_buffers_before_canceled_guard_drops(
         .collect::<Vec<_>>();
     let memory = super::super::super::projection_handoff::ProjectionOutputMemory::admit(
         &controls,
+        None,
         &input,
         &projection,
     )

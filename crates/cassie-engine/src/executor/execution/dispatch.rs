@@ -646,12 +646,14 @@ pub(super) fn settle_batches(
 
 pub(super) fn reserve_projection_output_before_building(
     controls: &QueryExecutionControls,
+    session: Option<&CassieSession>,
     batches: &[batch::Batch],
     projection: &[SelectItem],
 ) -> Result<cassie_runtime::controls::QueryMemoryReservation, QueryError> {
+    let evaluation = session.and_then(CassieSession::statement_execution_controls);
     controls
         .reserve_query_memory(projection_memory::output_bytes(
-            batches, projection, controls,
+            batches, projection, controls, evaluation,
         )?)
         .map_err(QueryError::from)
 }

@@ -10,6 +10,8 @@
 //! - `date_filter_aggregate`: DATE lanes compared with a DATE literal;
 //! - `hash_join_group`: fact-to-dimension hash join and `GROUP BY`;
 //! - `index_join_distinct`: an indexed join chain, then `DISTINCT` and `ORDER BY`;
+//! - `json_extract_1_field`, `json_extract_10_fields`: text fields of a 4 KB JSONB
+//!   document in each row;
 //! - `point_lookup`: one primary-key row, the fixed cost of a statement.
 //!
 //! Row shapes report rows of work per statement, so the 512-row and 2,048-row scales
@@ -23,11 +25,14 @@ use cassie_engine::app::{Cassie, CassieSession};
 use cassie_engine::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 
 const INSERT_BATCH: usize = 500;
+/// Keeps an insert of 4 KB documents below the limit on SQL text.
+const DOCUMENT_BATCH: usize = 128;
 /// The query budget of the PostgreSQL comparison's smallest profile.
 const QUERY_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 const KINDS: [&str; 4] = ["a", "b", "c", "d"];
 const DIMENSIONS: usize = 64;
 const CATEGORIES: usize = 8;
+const DOCUMENT_FIELDS: usize = 64;
 /// Days before 2025-07-01 in 2025.
 const FIRST_HALF_DAYS: usize = 181;
 
@@ -54,12 +59,14 @@ pub const SCALES: [Scale; 2] = [
 ];
 
 /// The measured shapes, with whether each reports rows (else statements).
-pub const SHAPES: [(&str, bool); 6] = [
+pub const SHAPES: [(&str, bool); 8] = [
     ("scan_filter_aggregate", true),
     ("case_aggregate", true),
     ("date_filter_aggregate", true),
     ("hash_join_group", true),
     ("index_join_distinct", true),
+    ("json_extract_1_field", true),
+    ("json_extract_10_fields", true),
     ("point_lookup", false),
 ];
 
@@ -103,6 +110,7 @@ impl Fixture {
             "CREATE TABLE link1 (id BIGINT PRIMARY KEY, src BIGINT, dst BIGINT)",
             "CREATE TABLE link2 (id BIGINT PRIMARY KEY, src BIGINT, dst BIGINT)",
             "CREATE TABLE node (id BIGINT PRIMARY KEY, name TEXT)",
+            "CREATE TABLE document (id BIGINT PRIMARY KEY, doc JSONB NOT NULL)",
             "CREATE INDEX link1_src_idx ON link1 (src)",
             "CREATE INDEX link2_src_idx ON link2 (src)",
         ] {
@@ -118,6 +126,10 @@ impl Fixture {
             "node",
             (0..rows).map(|id| format!("({id}, 'node-{id:06}')")),
         );
+        for first in (0..rows).step_by(DOCUMENT_BATCH) {
+            let batch = first..rows.min(first + DOCUMENT_BATCH);
+            self.insert("document", batch.map(document_row));
+        }
         self.insert("link1", self.link1_rows().into_iter());
         self.insert("link2", self.link2_rows().into_iter());
     }
@@ -178,6 +190,12 @@ impl Fixture {
                  JOIN link2 AS l2 ON l2.src = l1.dst \
                  JOIN node AS n ON n.id = l2.dst \
                  WHERE l1.src = 1 ORDER BY n.id, n.name"
+            }
+            "json_extract_1_field" => "SELECT doc ->> 'f0' FROM document",
+            "json_extract_10_fields" => {
+                "SELECT doc ->> 'f0', doc ->> 'f1', doc ->> 'f2', doc ->> 'f3', \
+                 doc ->> 'f4', doc ->> 'f5', doc ->> 'f6', doc ->> 'f7', \
+                 doc ->> 'f8', doc ->> 'f9' FROM document"
             }
             "point_lookup" => "SELECT amount, kind FROM fact WHERE id = 42",
             other => panic!("unknown operator shape {other}"),
@@ -281,12 +299,24 @@ impl Fixture {
                     })
                     .collect()
             }
+            "json_extract_1_field" => self.document_fields(1),
+            "json_extract_10_fields" => self.document_fields(10),
             "point_lookup" => vec![vec![
                 Expected::Integer(amount(42)),
                 Expected::Text(KINDS[42 % KINDS.len()].to_owned()),
             ]],
             other => panic!("unknown operator shape {other}"),
         }
+    }
+
+    fn document_fields(&self, fields: usize) -> Vec<Vec<Expected>> {
+        (0..self.scale.rows)
+            .map(|row| {
+                (0..fields)
+                    .map(|field| Expected::Text(document_field(row, field)))
+                    .collect()
+            })
+            .collect()
     }
 
     pub fn run(&self, shape: &str) {
@@ -343,6 +373,17 @@ fn fact_row(row: usize) -> String {
         cost(row),
         row % DIMENSIONS
     )
+}
+
+fn document_field(row: usize, field: usize) -> String {
+    format!("{row:04}-{field:02}-").repeat(6)
+}
+
+fn document_row(row: usize) -> String {
+    let fields = (0..DOCUMENT_FIELDS)
+        .map(|field| format!("\"f{field}\": \"{}\"", document_field(row, field)))
+        .collect::<Vec<_>>();
+    format!("({row}, '{{{}}}')", fields.join(", "))
 }
 
 /// The calendar date `offset` days after 2025-01-01, as `YYYY-MM-DD`.

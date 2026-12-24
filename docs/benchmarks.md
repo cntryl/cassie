@@ -351,6 +351,8 @@ outside the timer.
   - `hash_join_group`: a dimension hash join and `GROUP BY`;
   - `index_join_distinct`: an indexed join chain, then `DISTINCT` and
     `ORDER BY`;
+  - `json_extract_1_field` and `json_extract_10_fields`: one and ten text
+    fields from the 4 KB JSONB document of each row;
   - `point_lookup`: one primary-key row.
 
   The row shapes count rows of work per statement, so the cost per row

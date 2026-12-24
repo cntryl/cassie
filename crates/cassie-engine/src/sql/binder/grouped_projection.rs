@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::sql::ast::IdentifierPath;
+use crate::sql::ast::{IdentifierPath, OrderExpr};
 use crate::sql::functions::{projection_or_order_has_aggregate, window_inputs};
 use crate::sql::ColumnIdentifierPath;
 
@@ -72,9 +72,43 @@ pub(super) fn prepare(
     resolve_group_by_output_references(select, known_fields)?;
     super::grouping_indicator::validate(select)?;
     if !select.grouping_subtotal {
+        group_qualified_order_keys(&mut select.group_by, &select.order, &select.source);
         expand_primary_key_dependent_columns(select, &projection_aliases, catalog, scope)?;
     }
     Ok(projection_aliases)
+}
+
+/// A lone relation's query reads `t.v` as `v`, while ORDER BY keeps `t.v` where
+/// another output is named `v`. The groups then hold that key under both names.
+fn group_qualified_order_keys(group_by: &mut Vec<Expr>, order: &[OrderExpr], source: &QuerySource) {
+    let source = if let QuerySource::Aliased { source, .. } = source {
+        source.as_ref()
+    } else {
+        source
+    };
+    if !matches!(source, QuerySource::Collection(_) | QuerySource::Cte(_)) {
+        return;
+    }
+    for item in order {
+        let Expr::Column(name) = &item.expr else {
+            continue;
+        };
+        let Ok(path) = ColumnIdentifierPath::parse(name) else {
+            continue;
+        };
+        if !path.is_qualified() {
+            continue;
+        }
+        let field = path.field_lookup_key();
+        let grouped_bare = group_by.iter().any(|key| {
+            matches!(key, Expr::Column(key)
+                if ColumnIdentifierPath::parse(key)
+                    .is_ok_and(|key| !key.is_qualified() && key.field_lookup_key() == field))
+        });
+        if grouped_bare && !group_by.iter().any(|key| key.structurally_eq(&item.expr)) {
+            group_by.push(item.expr.clone());
+        }
+    }
 }
 
 fn resolve_group_by_output_references(
@@ -513,12 +547,15 @@ fn collect_base_relations<'a>(source: &'a QuerySource, relations: &mut Vec<BaseR
 }
 
 /// Whether ORDER BY `name` refers to an output column (an alias or an
-/// unaliased function's name) rather than an input column.
+/// unaliased function's name) rather than an input column. Only a bare name can.
 fn names_projection_output(
     select: &SelectStatement,
     projection_aliases: &HashSet<String>,
     name: &str,
 ) -> bool {
+    if ColumnIdentifierPath::parse(name).is_ok_and(|path| path.is_qualified()) {
+        return false;
+    }
     projection_aliases.contains(&ColumnIdentifierPath::reference_field_key(name))
         || select.projection.iter().any(|item| {
             matches!(item, SelectItem::Function { function, alias: None }

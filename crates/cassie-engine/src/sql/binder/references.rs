@@ -228,8 +228,10 @@ pub(super) fn validate_column_reference(
     if known_fields.contains("*") || known_fields.contains(name) {
         return Ok(());
     }
+    // Only a bare name can mean an output column: `t.id` is a column of `t`.
     if allow_projection_alias
-        && projection_aliases.contains(&crate::sql::ColumnIdentifierPath::reference_field_key(name))
+        && !ColumnIdentifierPath::parse(name).is_ok_and(|path| path.is_qualified())
+        && projection_aliases.contains(&ColumnIdentifierPath::reference_field_key(name))
     {
         return Ok(());
     }

@@ -3,6 +3,9 @@
 use super::support_read_equivalence::{sql, with_fixture, with_fixture_config};
 use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
+use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::controls::QueryExecutionControls;
+use std::time::Instant;
 
 const FEED: &str = "SELECT id FROM orders WHERE tenant = 99 AND status = 'open'";
 const ORDER: &str = "ORDER BY created_at DESC, id DESC LIMIT 25";
@@ -337,6 +340,88 @@ fn should_report_the_actual_index_work_for_a_direct_first_page() {
         );
         assert!(plan.contains("actual_fallback_reason=none"), "{plan}");
         assert_eq!(entries(&plan), 25, "{plan}");
+    });
+}
+
+#[test]
+fn should_read_only_the_requested_first_page_from_a_partial_timestamp_index() {
+    // Arrange
+    with_fixture("timestamp_first_page", |cassie, session| {
+        seed(cassie, session);
+        index(cassie, session, "created_at");
+        let query = format!("{FEED} {ORDER}");
+
+        // Act
+        let plan = analyze(cassie, session, &query);
+
+        // Assert
+        assert!(
+            plan.contains("actual_access_path=ordered_bounded_scan"),
+            "{plan}"
+        );
+        assert!(plan.contains("actual_fallback_reason=none"), "{plan}");
+        assert_eq!(entries(&plan), 25, "{plan}");
+    });
+}
+
+#[test]
+fn should_stream_the_table_after_the_ordered_walk_refuses_its_workspace() {
+    // Arrange
+    with_fixture("ordered_memory_refusal", |cassie, session| {
+        sql(
+            cassie,
+            session,
+            "CREATE TABLE measured (id BIGINT PRIMARY KEY, tick BIGINT NOT NULL)",
+        );
+        let rows = (1..=36)
+            .map(|id| format!("({id},1)"))
+            .collect::<Vec<_>>()
+            .join(",");
+        sql(
+            cassie,
+            session,
+            &format!("INSERT INTO measured VALUES {rows}"),
+        );
+        sql(
+            cassie,
+            session,
+            "CREATE INDEX measured_order ON measured (tick,id)",
+        );
+        let query = "SELECT id FROM measured WHERE tick < 1 OR (tick = 1 AND id < 36) \
+             ORDER BY tick DESC,id DESC LIMIT 1";
+        let mut limits = cassie.runtime.limits().clone();
+        limits.query_memory_budget_bytes = 10 * 1024;
+        let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+        let before = cassie.metrics();
+
+        // Act
+        let page = cassie
+            .execute_sql_with_controls(
+                session,
+                query,
+                vec![],
+                ExecutionMode::SimpleQuery,
+                &controls,
+            )
+            .expect("streaming fallback");
+        let after = cassie.metrics();
+
+        // Assert
+        assert_eq!(page.rows(), [[Value::Int64(35)]]);
+        assert_eq!(controls.request_memory().budget_refusal_revision(), 1);
+        assert_eq!(
+            after["read_paths"]["index_candidate_rows"],
+            before["read_paths"]["index_candidate_rows"]
+        );
+        assert_eq!(
+            after["read_paths"]["collection_scan_rows"]
+                .as_u64()
+                .unwrap()
+                - before["read_paths"]["collection_scan_rows"]
+                    .as_u64()
+                    .unwrap(),
+            36
+        );
     });
 }
 

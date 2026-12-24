@@ -234,67 +234,80 @@ pub(super) fn pg_constraint(
         {
             continue;
         }
-        for constraint in catalog.get_constraints(&collection.name) {
-            if constraint.primary_key {
-                rows.push(pg_constraint_row(
-                    numbers,
-                    &collection.name,
-                    &constraint.field,
-                    &pg_constraint_name(&collection.name, &constraint, ConstraintKind::PrimaryKey),
-                    "p",
-                    None,
-                    None,
-                ));
-            }
-            if constraint.unique && !constraint.primary_key {
-                rows.push(pg_constraint_row(
-                    numbers,
-                    &collection.name,
-                    &constraint.field,
-                    &pg_constraint_name(&collection.name, &constraint, ConstraintKind::Unique),
-                    "u",
-                    None,
-                    None,
-                ));
-            }
-            if constraint.check.is_some() {
-                rows.push(pg_constraint_row(
-                    numbers,
-                    &collection.name,
-                    &constraint.field,
-                    &pg_constraint_name(&collection.name, &constraint, ConstraintKind::Check),
-                    "c",
-                    None,
-                    None,
-                ));
-            }
-            if constraint.not_null {
-                rows.push(pg_constraint_row(
-                    numbers,
-                    &collection.name,
-                    &constraint.field,
-                    &not_null_constraint_name(&collection.name, &constraint.field),
-                    "n",
-                    None,
-                    None,
-                ));
-            }
-            if constraint.references_table.is_some() && constraint.references_field.is_some() {
-                rows.push(pg_constraint_row(
-                    numbers,
-                    &collection.name,
-                    &constraint.field,
-                    &pg_constraint_name(&collection.name, &constraint, ConstraintKind::ForeignKey),
-                    "f",
-                    constraint.references_table.as_deref(),
-                    constraint.references_field.as_deref(),
-                ));
-            }
-        }
+        let constraints = catalog.get_constraints(&collection.name);
+        push_table_rows(numbers, &collection.name, &constraints, &mut rows);
     }
     push_domain_constraints(catalog, current_database, &mut rows);
     rows.sort_by_key(row_sort_key);
     rows
+}
+
+/// One row for each constraint of a table; a key over several columns lists
+/// them all.
+fn push_table_rows(
+    numbers: &ColumnNumbers<'_>,
+    collection: &str,
+    constraints: &[FieldConstraint],
+    rows: &mut Vec<VirtualRow>,
+) {
+    let mut listed = BTreeSet::new();
+    for constraint in constraints {
+        for (kind, code) in [
+            (ConstraintKind::PrimaryKey, "p"),
+            (ConstraintKind::Unique, "u"),
+            (ConstraintKind::Check, "c"),
+            (ConstraintKind::ForeignKey, "f"),
+        ] {
+            let Some(name) = constraint_kind_name(collection, constraint, kind) else {
+                continue;
+            };
+            let members = if matches!(kind, ConstraintKind::Check) {
+                vec![constraint]
+            } else if listed.insert((code, name.clone())) {
+                constraint_members(constraints, collection, kind, &name)
+            } else {
+                continue;
+            };
+            rows.push(pg_constraint_row(
+                numbers, collection, &name, code, &members,
+            ));
+        }
+        if constraint.not_null {
+            let name = not_null_constraint_name(collection, &constraint.field);
+            rows.push(pg_constraint_row(
+                numbers,
+                collection,
+                &name,
+                "n",
+                &[constraint],
+            ));
+        }
+    }
+}
+
+/// The columns of the constraint `name`, in the order of its key.
+fn constraint_members<'a>(
+    constraints: &'a [FieldConstraint],
+    collection: &str,
+    kind: ConstraintKind,
+    name: &str,
+) -> Vec<&'a FieldConstraint> {
+    let mut members = constraints
+        .iter()
+        .filter(|constraint| {
+            constraint_kind_name(collection, constraint, kind).as_deref() == Some(name)
+        })
+        .collect::<Vec<_>>();
+    members.sort_by_key(|constraint| {
+        match kind {
+            ConstraintKind::PrimaryKey => constraint.primary_key_ordinal,
+            ConstraintKind::Unique => constraint.unique_ordinal,
+            ConstraintKind::ForeignKey => constraint.foreign_key_ordinal,
+            ConstraintKind::Check => None,
+        }
+        .unwrap_or(1)
+    });
+    members
 }
 
 fn domain_types(catalog: &Catalog, current_database: Option<&str>) -> Vec<DomainTypeMeta> {
@@ -405,12 +418,7 @@ fn render_constraint_definition(
     kind: ConstraintKind,
     name: &str,
 ) -> Option<String> {
-    let members = constraints
-        .iter()
-        .filter(|constraint| {
-            constraint_kind_name(collection, constraint, kind).as_deref() == Some(name)
-        })
-        .collect::<Vec<_>>();
+    let members = constraint_members(constraints, collection, kind, name);
     let fields = members
         .iter()
         .map(|constraint| constraint.field.as_str())
@@ -441,16 +449,34 @@ fn render_constraint_definition(
         }),
         ConstraintKind::ForeignKey => members.first().and_then(|constraint| {
             Some(format!(
-                "FOREIGN KEY ({fields}) REFERENCES {}({})",
+                "FOREIGN KEY ({fields}) REFERENCES {}({}){}",
                 local_name(constraint.references_table.as_deref()?),
                 members
                     .iter()
                     .filter_map(|member| member.references_field.as_deref())
                     .collect::<Vec<_>>()
-                    .join(", ")
+                    .join(", "),
+                referential_actions(constraint)
             ))
         }),
     }
+}
+
+/// The `ON UPDATE` and `ON DELETE` clauses of a foreign key, `NO ACTION` omitted.
+fn referential_actions(constraint: &FieldConstraint) -> String {
+    let mut clauses = String::new();
+    for (event, action) in [
+        ("UPDATE", &constraint.foreign_key_on_update),
+        ("DELETE", &constraint.foreign_key_on_delete),
+    ] {
+        let action = action
+            .as_deref()
+            .filter(|action| !action.eq_ignore_ascii_case("NO ACTION"));
+        if let Some(action) = action {
+            clauses.extend([" ON ", event, " ", action]);
+        }
+    }
+    clauses
 }
 
 fn constraint_value_sql(value: &serde_json::Value) -> String {
@@ -507,14 +533,15 @@ fn key_column_usage_row(
 fn pg_constraint_row(
     numbers: &ColumnNumbers<'_>,
     collection: &str,
-    field: &str,
     constraint_name: &str,
     constraint_type: &str,
-    referenced_table: Option<&str>,
-    referenced_field: Option<&str>,
+    members: &[&FieldConstraint],
 ) -> VirtualRow {
     let catalog = numbers.catalog();
-    let referenced_table = referenced_table.unwrap_or_default();
+    let referenced_table = members
+        .first()
+        .filter(|_| constraint_type == "f")
+        .and_then(|constraint| constraint.references_table.as_deref());
     let index = if matches!(constraint_type, "p" | "u") {
         catalog
             .get_index(collection, constraint_name)
@@ -534,14 +561,22 @@ fn pg_constraint_row(
         domain: 0,
         index,
         namespace: super::virtual_views_pg::namespace_oid(catalog, &namespace),
-        key: field_number(numbers, collection, field),
-        referenced: if referenced_table.is_empty() {
-            0
-        } else {
-            super::virtual_views_pg::relation_oid(catalog, referenced_table)
-        },
-        referenced_key: referenced_field
-            .and_then(|field| field_number(numbers, referenced_table, field)),
+        key: members
+            .iter()
+            .map(|constraint| field_number(numbers, collection, &constraint.field))
+            .collect(),
+        referenced: referenced_table.map_or(0, |table| {
+            super::virtual_views_pg::relation_oid(catalog, table)
+        }),
+        referenced_key: referenced_table.and_then(|table| {
+            members
+                .iter()
+                .map(|constraint| {
+                    let field = constraint.references_field.as_deref()?;
+                    field_number(numbers, table, field)
+                })
+                .collect()
+        }),
         validated: true,
     })
 }
@@ -555,9 +590,9 @@ struct ConstraintCells<'a> {
     domain: i64,
     index: i64,
     namespace: i64,
-    key: Option<i64>,
+    key: Option<Vec<i64>>,
     referenced: i64,
-    referenced_key: Option<i64>,
+    referenced_key: Option<Vec<i64>>,
     validated: bool,
 }
 
@@ -571,10 +606,10 @@ fn constraint_cells(cells: &ConstraintCells<'_>) -> VirtualRow {
         int_value("conindid", cells.index),
         int_value("conindid_oid", cells.index),
         int_value("connamespace_oid", cells.namespace),
-        key_value("conkey", cells.key),
+        key_value("conkey", cells.key.as_deref()),
         int_value("confrelid", cells.referenced),
         int_value("confrelid_oid", cells.referenced),
-        key_value("confkey", cells.referenced_key),
+        key_value("confkey", cells.referenced_key.as_deref()),
         bool_value("conenforced", true),
         bool_value("convalidated", cells.validated),
         bool_value("condeferrable", false),
@@ -596,9 +631,11 @@ fn key_array(name: &str) -> (String, DataType) {
 }
 
 /// A `smallint[]` of column numbers; `NULL` when the constraint has none.
-fn key_value(name: &str, key: Option<i64>) -> (ColumnName, Value) {
+fn key_value(name: &str, key: Option<&[i64]>) -> (ColumnName, Value) {
     let value = key
-        .and_then(|key| SqlArray::from_elements(vec![Value::Int64(key)]).ok())
+        .and_then(|key| {
+            SqlArray::from_elements(key.iter().copied().map(Value::Int64).collect()).ok()
+        })
         .map_or(Value::Null, Value::Array);
     (name.to_string().into(), value)
 }

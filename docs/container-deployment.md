@@ -27,6 +27,34 @@ the CA path. Mount the server PEM files read-only. Replace the Cassie task or po
 to load renewed certificates. During CA rotation, roll out the new root to clients
 before switching the server certificate.
 
+## Stopping the server
+
+`SIGTERM` or `SIGINT` stops Cassie in order. Both listeners stop accepting
+connections, and the server waits for the work it has admitted before it closes
+storage and exits. A pgwire session ends like this:
+
+- An idle session receives the `FATAL` error `57P01` (`terminating connection due
+  to administrator command`) at once, and the connection closes. An open
+  transaction is rolled back. A `COPY FROM STDIN` that still waits for data ends
+  the same way and stores nothing.
+- A running statement continues to its end or to its deadline
+  (`CASSIE_QUERY_TIMEOUT_MS`, or the session's `statement_timeout`). The client
+  receives the answer and then `57P01`.
+- A statement that waits for a query worker is canceled with `57014`. This
+  includes the later statements of a message with several.
+
+`57P01` tells a driver or connection pool that this was a planned stop and that it
+can connect again.
+
+A stop can therefore take as long as the longest running statement, which is 30
+seconds with the default `CASSIE_QUERY_TIMEOUT_MS`, plus the time to send its
+answer and close storage. With `CASSIE_QUERY_TIMEOUT_MS=0` there is no limit. Give
+the container a longer grace period than that: `docker stop --time`, or
+`terminationGracePeriodSeconds` in Kubernetes. Docker's default of 10 seconds is
+shorter than the default deadline. When the grace period ends first, the process
+is killed: clients lose their connection without a message, and Cassie recovers
+the committed data at the next start.
+
 ## Cloud writer lease loss
 
 In cloud mode without `CASSIE_STORAGE_WRITER_GENERATION`, Midge's terminal

@@ -12,12 +12,12 @@ cap through `CASSIE_MAX_QUERY_WORKERS`. Exhausted query permits return SQLSTATE 
 released on completion or error. A statement that waits for a row or unique key of another
 transaction gives its worker up for the wait, so more statements can be open than workers exist.
 Pgwire connections and the shared query-memory budget bound them. Such a statement keeps its
-blocking thread. The server has at most 512 of them, a fixed limit, because its thread pool starts
-before the configuration is read. Keep the sum of `CASSIE_PGWIRE_MAX_CONNECTIONS`,
-`CASSIE_REST_MAX_BLOCKING_WORKERS`, and `CASSIE_MAX_PASSWORD_AUTH_WORKERS` (328 by default) well
-below 512. Otherwise waiting statements can take every thread, and the transaction they wait for
-cannot go on until one of them is canceled or times out. These local caps do not replace capacity
-planning, tenant movement, or workload-specific benchmark thresholds.
+blocking thread, so the server allows as many threads as its limits admit work: the sum of
+`CASSIE_PGWIRE_MAX_CONNECTIONS`, `CASSIE_REST_MAX_BLOCKING_WORKERS`, and
+`CASSIE_MAX_PASSWORD_AUTH_WORKERS`, plus 32 for the server itself (360 by default). It reads these
+settings when it starts and creates a thread only when work needs one. Raising the connection limit
+therefore also raises the number of threads that many waiting statements can occupy. These local
+caps do not replace capacity planning, tenant movement, or workload-specific benchmark thresholds.
 
 ## Signal Sources
 

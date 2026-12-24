@@ -1,4 +1,5 @@
 use cassie::app::ServerOpenFailure;
+use cassie::config::CassieRuntimeLimits;
 use cassie::shutdown::Shutdown;
 use cassie::{Cassie, CassieRuntimeConfig};
 use cassie_runtime::CassieError;
@@ -52,10 +53,10 @@ fn run_process() -> Result<(), ServerFailure> {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     let allocator_outcome = resource_profile.apply_allocator_policy();
 
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| CassieError::Execution(format!("Tokio runtime setup failed: {error}")))?;
+    // The limits size the runtime. A bad configuration is reported below, once logging runs.
+    let config = CassieRuntimeConfig::from_server_env().map_err(CassieError::from);
+    let limits = config.as_ref().map(|config| config.limits.clone());
+    let runtime = server_runtime(&limits.unwrap_or_default())?;
     let traces = {
         let _runtime = runtime.enter();
         observability::init()
@@ -65,7 +66,7 @@ fn run_process() -> Result<(), ServerFailure> {
     let mut metrics = None;
 
     let result = runtime.block_on(async {
-        let mut config = CassieRuntimeConfig::from_server_env().map_err(CassieError::from)?;
+        let mut config = config?;
         let cloud_flush_cap = server_resources::configure(&mut config, &resource_profile)?;
         let data_dir =
             std::env::var("CASSIE_STORAGE_PATH").unwrap_or_else(|_| "./.cassie".to_string());
@@ -115,6 +116,15 @@ fn run_process() -> Result<(), ServerFailure> {
     observability::metrics::shutdown(metrics);
     observability::shutdown(traces);
     result
+}
+
+/// A runtime with a blocking thread for all work that `limits` admits at once.
+fn server_runtime(limits: &CassieRuntimeLimits) -> Result<tokio::runtime::Runtime, CassieError> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .max_blocking_threads(server_resources::blocking_threads(limits))
+        .build()
+        .map_err(|error| CassieError::Execution(format!("Tokio runtime setup failed: {error}")))
 }
 
 fn open_server_attempt(
@@ -335,8 +345,8 @@ fn shutdown_signal() -> Result<impl Future<Output = Result<(), CassieError>>, Ca
 #[cfg(test)]
 mod server_shutdown_tests {
     use super::{
-        process_status, run, supervise_listeners, Arc, Cassie, CassieRuntimeConfig, ExitCode,
-        Future, Pin, ServerFailure, Shutdown,
+        process_status, run, server_runtime, supervise_listeners, Arc, Cassie, CassieRuntimeConfig,
+        CassieRuntimeLimits, ExitCode, Future, Pin, ServerFailure, Shutdown,
     };
     use cassie_runtime::CassieError;
     use std::future::{pending, poll_fn, ready};
@@ -414,6 +424,31 @@ mod server_shutdown_tests {
         assert!(rest_held.is_pending(), "REST cleanup is still held");
         release_rest.send(()).expect("release REST");
         finish_supervision(rest_held, supervision).await
+    }
+
+    #[test]
+    fn should_run_the_owner_while_every_other_connection_waits() {
+        // Arrange
+        let limits = CassieRuntimeLimits {
+            pgwire_max_connections: 600,
+            ..CassieRuntimeLimits::default()
+        };
+        let runtime = server_runtime(&limits).expect("runtime");
+        let row = Arc::new(std::sync::Mutex::new(()));
+        let held = row.lock().expect("hold the row");
+
+        // Act
+        for _ in 1..limits.pgwire_max_connections {
+            let row = Arc::clone(&row);
+            runtime.spawn_blocking(move || drop(row.lock()));
+        }
+        let owner = runtime.spawn_blocking(|| ());
+        let finished =
+            runtime.block_on(async { tokio::time::timeout(HANG_GUARD, owner).await.is_ok() });
+        drop(held);
+
+        // Assert
+        assert!(finished, "the owner found no thread");
     }
 
     #[test]

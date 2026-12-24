@@ -63,6 +63,7 @@ mod response_buffer;
 mod response_write;
 #[path = "connection/result_frames.rs"]
 mod result_frames;
+mod server_stop;
 #[path = "connection/simple_execution.rs"]
 mod simple_execution;
 #[path = "connection/simple_frontend.rs"]
@@ -318,6 +319,10 @@ async fn serve_ready(
         ))
         .await
         {}
+        // Nothing runs any more, and the client still waits for an answer or for work.
+        if shutdown.is_requested() && !disconnected.load(std::sync::atomic::Ordering::Relaxed) {
+            server_stop::end_session(&mut reader, write_half).await;
+        }
     };
     tokio::pin!(dispatch);
     tokio::select! {

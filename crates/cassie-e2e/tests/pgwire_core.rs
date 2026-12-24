@@ -68,6 +68,8 @@ mod pgwire_simple_query;
 mod bound_listener;
 #[path = "pgwire_core/startup/semantics.rs"]
 mod pgwire_startup;
+#[path = "pgwire_core/startup/server_shutdown.rs"]
+mod server_shutdown;
 #[path = "pgwire_core/startup/negotiation.rs"]
 mod startup_negotiation;
 #[path = "pgwire_core/startup/protocol_3_2.rs"]

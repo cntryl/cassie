@@ -802,6 +802,8 @@ fn should_drain_admitted_pgwire_dispatch_before_listener_shutdown_completes() {
         let draining = !harness.server.is_finished();
         pause.release();
         let completed = client.through_ready().await;
+        let mut after = Vec::new();
+        client.socket.read_to_end(&mut after).await.unwrap();
         harness.stop().await;
 
         // Assert
@@ -810,6 +812,8 @@ fn should_drain_admitted_pgwire_dispatch_before_listener_shutdown_completes() {
             "listener returned while admitted cleanup was paused"
         );
         assert_row(&completed, b'9');
+        assert_eq!(after.first(), Some(&b'E'));
+        assert!(after.windows(7).any(|field| field == b"C57P01\0"));
     });
 }
 

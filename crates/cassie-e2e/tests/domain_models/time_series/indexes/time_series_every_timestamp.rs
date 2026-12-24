@@ -500,11 +500,8 @@ fn should_restore_a_database_whose_index_repair_does_not_fit() {
             vec![],
         )
         .expect("maintenance debt");
-    assert!(
-        format!("{:?}", reported.rows()).contains("time_series_repair:events_at"),
-        "{:?}",
-        reported.rows()
-    );
+    let artifact = "time_series_repair:restored.public.events_at";
+    assert_eq!(reported.rows(), [[Value::String(artifact.to_owned())]]);
     assert_eq!(
         ids(&target, &restored, "events", "at >= 'infinity'"),
         vec![401]

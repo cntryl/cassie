@@ -83,6 +83,9 @@ mod projection_repair;
 #[path = "analytics/projections/projection_verification.rs"]
 mod projection_verification;
 
+#[path = "analytics/projections/replay_constraints.rs"]
+mod replay_constraints;
+
 #[path = "analytics/projections/replay_ledger.rs"]
 mod replay_ledger;
 

@@ -50,6 +50,12 @@ mod type_text_assignment;
 #[path = "sql_mutations/types/array_text_sources.rs"]
 mod type_array_text_sources;
 
+#[path = "sql_mutations/types/array_column_casts.rs"]
+mod type_array_column_casts;
+
+#[path = "sql_mutations/types/array_common_types.rs"]
+mod type_array_common_types;
+
 #[path = "sql_mutations/conflicts/excluded_types.rs"]
 mod excluded_types;
 

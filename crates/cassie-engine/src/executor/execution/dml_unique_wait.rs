@@ -1,10 +1,14 @@
 //! Shared transaction unique-key arbitration for atomic DML commands.
 
-use super::super::dml::{RowMutation, RowWaitContext};
+use super::super::dml::{AdmittedRows, RowClaim, RowMutation, RowWaitContext};
 use super::{check_timeout, Cassie, CassieSession, FunctionMeta, HashMap, QueryError};
 use crate::sql::ast::InsertStatement;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::{CassieError, QueryResult};
+
+#[path = "dml_unique_wait/cascade_claims.rs"]
+mod cascade_claims;
+use cascade_claims::{CascadeClaims, CascadedRow};
 
 #[cfg(test)]
 #[path = "dml_unique_wait_tests.rs"]
@@ -36,23 +40,24 @@ pub(super) fn execute_atomic_insert(
             }),
             include_preimages: false,
             recheck_row_owners: false,
+            cascade: None,
         },
         execute,
     )?
     .expect("this DML does not retry row admission"))
 }
 
-pub(super) fn execute_atomic_row_dml<A>(
+pub(super) fn execute_atomic_row_dml(
     cassie: &Cassie,
     session: Option<&CassieSession>,
-    table: &str,
+    (mutation, functions): (RowMutation<'_>, &HashMap<String, FunctionMeta>),
     controls: &QueryExecutionControls,
-    admit: impl Fn(&CassieSession) -> Result<Option<A>, QueryError>,
+    admit: impl Fn(&CassieSession) -> Result<Option<AdmittedRows>, QueryError>,
     mut execute: impl FnMut(
         &Cassie,
         &CassieSession,
         &QueryExecutionControls,
-        Option<&A>,
+        Option<&AdmittedRows>,
     ) -> Result<QueryResult, QueryError>,
 ) -> Result<QueryResult, QueryError> {
     let fallback = session
@@ -65,12 +70,17 @@ pub(super) fn execute_atomic_row_dml<A>(
         let result = execute_atomic_dml_attempt(
             cassie,
             Some(session),
-            table,
+            mutation.table(),
             controls,
             AtomicDmlOptions {
                 insert_wait: None,
                 include_preimages: true,
                 recheck_row_owners: admitted.is_none() && !session.is_transaction_active(),
+                cascade: Some(CascadeClaims::new(
+                    mutation,
+                    functions,
+                    admitted.as_ref().and_then(AdmittedRows::temporary_owner),
+                )),
             },
             |cassie, working, controls| execute(cassie, working, controls, admitted.as_ref()),
         )?;
@@ -111,11 +121,12 @@ impl InsertWait<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
 struct AtomicDmlOptions<'a> {
     insert_wait: Option<InsertWait<'a>>,
     include_preimages: bool,
     recheck_row_owners: bool,
+    /// Present when the statement can run referential actions.
+    cascade: Option<CascadeClaims<'a>>,
 }
 
 fn execute_atomic_dml_attempt(
@@ -134,6 +145,7 @@ fn execute_atomic_dml_attempt(
         insert_wait,
         include_preimages,
         recheck_row_owners,
+        mut cascade,
     } = options;
     let wait_for_unique_owner = insert_wait.is_some();
     let fallback = session
@@ -182,6 +194,7 @@ fn execute_atomic_dml_attempt(
                     include_preimages,
                     arbitrate,
                     batch,
+                    cascade: cascade.as_mut(),
                 },
                 &mut execute,
             )
@@ -190,6 +203,13 @@ fn execute_atomic_dml_attempt(
         match attempt {
             AtomicDmlAttempt::Published(result) => return Ok(Some(result)),
             AtomicDmlAttempt::NeedsRowAdmission => return Ok(None),
+            AtomicDmlAttempt::Cascaded(row) => {
+                let (cascade, session) = cascade
+                    .as_ref()
+                    .zip(session)
+                    .expect("only a row change of a session runs referential actions");
+                cascade.wait(cassie, session, controls, &row)?;
+            }
             AtomicDmlAttempt::Wait {
                 pending,
                 key,
@@ -214,7 +234,7 @@ fn execute_atomic_dml_attempt(
     }
 }
 
-struct NewUniqueDml<'a> {
+struct NewUniqueDml<'a, 'statement> {
     cassie: &'a Cassie,
     session: Option<&'a CassieSession>,
     controls: &'a QueryExecutionControls,
@@ -222,10 +242,11 @@ struct NewUniqueDml<'a> {
     include_preimages: bool,
     arbitrate: bool,
     batch: crate::app::StatementMutationBatch,
+    cascade: Option<&'a mut CascadeClaims<'statement>>,
 }
 
 fn attempt_new_unique_dml(
-    request: NewUniqueDml<'_>,
+    request: NewUniqueDml<'_, '_>,
     execute: &mut impl FnMut(
         &Cassie,
         &CassieSession,
@@ -240,6 +261,7 @@ fn attempt_new_unique_dml(
         include_preimages,
         arbitrate,
         batch,
+        cascade,
     } = request;
     let statement_controls = super::super::entrypoints::working_statement_read_controls(
         cassie,
@@ -259,6 +281,11 @@ fn attempt_new_unique_dml(
         return Err(QueryError::from(cassie_runtime::CassieError::Execution(
             "session transaction changed while DML was executing".to_owned(),
         )));
+    }
+    if let Some(cascade) = cascade {
+        if let Some(row) = cascade.claim(cassie, original, controls, &batch)? {
+            return Ok(AtomicDmlAttempt::Cascaded(row));
+        }
     }
     if !arbitrate {
         cassie.publish_statement_batch(Some(original), batch, controls)?;
@@ -304,6 +331,8 @@ struct PendingUniqueDml {
 
 enum AtomicDmlAttempt {
     NeedsRowAdmission,
+    /// A referential action reached a row that another transaction owns.
+    Cascaded(CascadedRow),
     Published(QueryResult),
     Wait {
         pending: Box<PendingUniqueDml>,

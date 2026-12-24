@@ -384,6 +384,9 @@ impl PendingUpsert<'_> {
             return Ok(Publication::Blocked(blocked));
         }
         let result = result?;
+        if let Some(blocked) = self.claim_cascaded_rows(&batch)? {
+            return Ok(Publication::Blocked(blocked));
+        }
         let unused = keys.unused_claims(batch.session(), &statement.table)?;
         let written = match self.claim_written_keys(&batch)? {
             UniqueKeyClaim::Claimed(written) => written,
@@ -414,6 +417,35 @@ impl PendingUpsert<'_> {
                     .transaction_unique_waits
                     .claim_row_keys(self.owner, &statement.table, &ids)
             })
+    }
+
+    /// Claims the rows that the referential actions of the update changed
+    /// (#2026), or returns the transaction that owns one of them.
+    fn claim_cascaded_rows(
+        &self,
+        batch: &crate::app::StatementMutationBatch,
+    ) -> Result<Option<Blocked>, QueryError> {
+        let UpsertRequest {
+            cassie, controls, ..
+        } = self.request;
+        let waits = &cassie.transaction_unique_waits;
+        let rows = batch.session().take_cascaded_rows();
+        let unowned = self.identity.transaction.is_none() && !waits.has_row_owners();
+        if rows.is_empty() || unowned {
+            return Ok(None);
+        }
+        let claim = self
+            .session
+            .with_row_admission_owner(Some(self.identity), controls, |_| {
+                waits.claim_rows_of_tables(self.owner, &rows)
+            })?;
+        Ok(claim
+            .into_wait()
+            .map(|(collection, id, by, wait_id)| Blocked {
+                by,
+                wait_id,
+                on: Contended::Row { collection, id },
+            }))
     }
 
     /// Claims every unique key of the written rows, not only the arbiter's.

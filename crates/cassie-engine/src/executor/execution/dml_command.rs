@@ -1,3 +1,4 @@
+use super::dml::RowMutation;
 use super::{
     catalog, check_timeout, filter, Cassie, CassieSession, FunctionMeta, HashMap, LogicalCommand,
     ProcedureMeta, QueryError, Value, Volatility,
@@ -747,7 +748,7 @@ fn execute_update_command(
         execute_atomic_row_dml(
             cassie,
             session,
-            &statement.table,
+            (RowMutation::Update(statement), user_functions),
             controls,
             |session| {
                 super::dml::admit_update_rows(
@@ -787,7 +788,7 @@ fn execute_delete_command(
         execute_atomic_row_dml(
             cassie,
             session,
-            &statement.table,
+            (RowMutation::Delete(statement), user_functions),
             controls,
             |session| {
                 super::dml::admit_delete_rows(
@@ -827,7 +828,7 @@ fn execute_merge_command(
         execute_atomic_row_dml(
             cassie,
             session,
-            &statement.table,
+            (RowMutation::Merge(statement), user_functions),
             controls,
             |session| {
                 super::dml::admit_merge_rows(

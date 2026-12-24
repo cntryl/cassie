@@ -21,6 +21,16 @@ pub(super) struct ReferentialScope<'a> {
     pub(super) children: &'a ChildRows,
 }
 
+impl ReferentialScope<'_> {
+    /// Marks a row that an action changes. The statement claims it before it
+    /// publishes, as it claims the rows that it matched itself.
+    fn claim_with_statement(&self, table: &str, id: &str) {
+        if let Some(session) = self.session {
+            session.record_cascaded_row(table, id);
+        }
+    }
+}
+
 fn stored_value_is_sql_null(
     cassie: &Cassie,
     collection: &str,
@@ -350,6 +360,7 @@ fn apply_delete_actions(
                     check_timeout(scope.controls)?;
                     apply_delete_actions(scope, &child_table, &child.id, &child.payload, visited)?;
                     check_timeout(scope.controls)?;
+                    scope.claim_with_statement(&child_table, &child.id);
                     scope
                         .cassie
                         .delete_document_for_session(scope.session, &child_table, &child.id)
@@ -667,6 +678,7 @@ fn set_child_reference_values(
                 Some(&child.id),
             )
             .map_err(QueryError::from)?;
+        scope.claim_with_statement(child_table, &child.id);
         update_existing_row(scope, child_table, &child.id, &child.payload, payload)?;
     }
     Ok(())

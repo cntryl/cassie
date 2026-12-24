@@ -107,7 +107,7 @@ impl Tables {
         })
     }
 
-    /// Runs `delete` in an open transaction of the first session and the bump
+    /// Runs `change` in an open transaction of the first session and the bump
     /// of the child row beside it.
     fn bump_beside(&self, change: &str, end: &str) -> (bool, Outcome) {
         self.run(&self.first, "BEGIN");

@@ -414,3 +414,47 @@ fn should_fallback_when_any_segment_is_missing_and_rebuild_after_restart() {
 
     let _ = std::fs::remove_dir_all(&repaired.path);
 }
+
+#[test]
+fn should_start_while_a_column_index_cannot_be_rebuilt() {
+    // Arrange
+    let fixture = persistent_amount_fixture(
+        "column_batch_unreadable_row",
+        "column_batch_unreadable_row",
+        &[Value::Int64(3), Value::Int64(7)],
+    );
+    let (key, metadata) = metadata_entry(&fixture);
+    let mut raw =
+        encode_column_batch_manifest_for_test(&metadata).expect("encode current manifest");
+    // Older summaries are rebuilt at startup, which reads every row.
+    raw[6..8].copy_from_slice(&1_u16.to_le_bytes());
+    write_raw_value(&fixture, key, resign_manifest(raw));
+    let (row, _) = fixture
+        .cassie
+        .midge
+        .raw_scan_prefix(StorageFamily::Data, b"")
+        .expect("scan data")
+        .into_iter()
+        .find(|(_, raw)| raw.starts_with(b"CRB1"))
+        .expect("stored row");
+    write_raw_value(&fixture, row, b"CRB1 cut off".to_vec());
+
+    // Act
+    let restarted = restart_fixture(fixture);
+
+    // Assert
+    let debt = restarted
+        .cassie
+        .execute_sql(
+            &restarted.session,
+            "SELECT artifact FROM pg_catalog.pg_maintenance_debt",
+            vec![],
+        )
+        .expect("maintenance debt");
+    assert!(
+        format!("{:?}", debt.rows()).contains("column_batch"),
+        "{:?}",
+        debt.rows()
+    );
+    let _ = std::fs::remove_dir_all(&restarted.path);
+}

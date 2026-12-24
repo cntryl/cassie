@@ -190,6 +190,11 @@ impl CopyFromOperation {
     /// cancellation, as a statement does.
     ///
     /// The wait owns what it needs, so it does not borrow the operation.
+    ///
+    /// # Errors
+    ///
+    /// The wait fails if the COPY is canceled or its deadline passes before a
+    /// worker is free.
     pub fn wait_for_worker(
         &self,
         cancellation: &QueryCancellationHandle,

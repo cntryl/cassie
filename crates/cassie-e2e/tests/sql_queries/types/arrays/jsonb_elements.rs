@@ -43,7 +43,9 @@ fn should_find_rows_by_an_element_of_a_jsonb_array() {
 
     // Act
     let scanned = filters.map(find);
-    fixture.rows("CREATE INDEX documents_first ON documents ((v[1]))");
+    fixture
+        .execute("CREATE INDEX documents_first ON documents ((v[1]))")
+        .expect("setup");
     let indexed = filters.map(find);
 
     // Assert
@@ -57,8 +59,12 @@ fn should_refuse_an_equal_element_under_a_unique_index() {
     // Arrange
     let built_after = documents("issue-2093-unique-after");
     let built_before = documents("issue-2093-unique-before");
-    built_before.rows("CREATE UNIQUE INDEX documents_first ON documents ((v[1]))");
-    built_after.rows("INSERT INTO documents VALUES (3, ARRAY['1.0'::jsonb])");
+    built_before
+        .execute("CREATE UNIQUE INDEX documents_first ON documents ((v[1]))")
+        .expect("setup");
+    built_after
+        .execute("INSERT INTO documents VALUES (3, ARRAY['1.0'::jsonb])")
+        .expect("setup");
     let duplicates = [
         "INSERT INTO documents VALUES (4, ARRAY['1.0'::jsonb])",
         "INSERT INTO documents VALUES (5, ARRAY['{\"a\":1.0}'::jsonb])",
@@ -107,7 +113,9 @@ fn should_compare_jsonb_arrays_by_their_documents() {
 fn should_keep_each_written_element_a_document() {
     // Arrange
     let fixture = documents("issue-2093-writes");
-    fixture.rows("CREATE TABLE plain (id INT, v JSON[])");
+    fixture
+        .execute("CREATE TABLE plain (id INT, v JSON[])")
+        .expect("setup");
     let writes = [
         "UPDATE documents SET v[1] = '{\"b\":2}'::jsonb WHERE id = 1",
         "UPDATE documents SET v = array_append(v, '{\"c\":3}'::jsonb) WHERE id = 1",
@@ -117,7 +125,7 @@ fn should_keep_each_written_element_a_document() {
 
     // Act
     for sql in writes {
-        fixture.rows(sql);
+        fixture.execute(sql).expect("setup");
     }
     let kinds = ids(
         &fixture,

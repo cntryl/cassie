@@ -10,6 +10,18 @@ const fn is_text_oid(oid: i32) -> bool {
     matches!(oid, 18 | 19 | 25 | 1042 | 1043)
 }
 
+/// Whether a sign, a root or an absolute value gives `double precision` whatever
+/// type its operand has.
+fn returns_double(op: ast::UnaryNumericOp, operand: &ast::Expr) -> bool {
+    match op {
+        ast::UnaryNumericOp::SquareRoot | ast::UnaryNumericOp::CubeRoot => true,
+        ast::UnaryNumericOp::Absolute | ast::UnaryNumericOp::Plus => {
+            binder::unary_numeric::is_unknown_operand(operand)
+        }
+        _ => false,
+    }
+}
+
 fn array_subscript_summary(first: Summary, subscripts: &[ast::ArraySubscript]) -> Summary {
     let Some(mut data_type) = binder::parameter_data_type_for_oid(first.oid) else {
         return first;
@@ -60,20 +72,11 @@ impl Fold<'_, '_> {
             ast::Expr::NumberLiteral(_) => Ok(Summary::known(701)),
             ast::Expr::NumericLiteral(_) => Ok(Summary::known(1700)),
             ast::Expr::Column(name) => Ok(self.column_summary(frame.context, name)),
-            ast::Expr::UnaryNumeric { expr, op } => Ok(
-                if matches!(
-                    op,
-                    ast::UnaryNumericOp::SquareRoot | ast::UnaryNumericOp::CubeRoot
-                ) || matches!(
-                    op,
-                    ast::UnaryNumericOp::Absolute | ast::UnaryNumericOp::Plus
-                ) && binder::unary_numeric::is_unknown_operand(expr)
-                {
-                    Summary::known(701)
-                } else {
-                    first()
-                },
-            ),
+            ast::Expr::UnaryNumeric { expr, op } => Ok(if returns_double(*op, expr) {
+                Summary::known(701)
+            } else {
+                first()
+            }),
             ast::Expr::IntegerNegate { width, .. } => Ok(Summary::known(oid(&width.data_type()))),
             ast::Expr::Cast { data_type, .. } => Ok(Summary::known(oid(data_type))),
             ast::Expr::Collate { expr, .. } => self.expression(expr, frame),

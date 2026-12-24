@@ -33,9 +33,7 @@ pub(super) fn catalog_cast(
 ) -> Result<Option<ScalarValue>, QueryError> {
     match (value, catalog_cast_kind(target, source)) {
         (ScalarValue::Str(text), Some(CatalogCast::Resolve(kind))) => {
-            let oid = with_scope(session, |scope| {
-                scope.resolve_required(property.kind(), text)
-            })?;
+            let oid = with_scope(session, |scope| scope.resolve_required(kind, text))?;
             Ok(Some(ScalarValue::Int(i64::from(oid))))
         }
         (ScalarValue::Int(oid), Some(CatalogCast::Render(kind))) => {

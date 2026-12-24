@@ -528,7 +528,7 @@ fn should_list_installed_extensions() {
 }
 
 #[test]
-fn should_list_domains_with_their_default_and_check() {
+fn should_list_domains_with_their_default() {
     // Arrange
     let statement = LIST_DOMAINS;
 

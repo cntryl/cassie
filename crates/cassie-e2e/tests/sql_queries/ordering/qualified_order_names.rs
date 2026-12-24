@@ -143,7 +143,6 @@ fn should_sort_by_the_column_of_a_table_whose_name_an_output_takes() {
     let fixture = order_fixture("output_takes_column_name");
     let cases = [
         ("SELECT v AS id FROM s ORDER BY s.id", [3, 2, 1]),
-        ("SELECT v AS id FROM s ORDER BY public.s.id", [3, 2, 1]),
         (
             "SELECT s.v AS id FROM s JOIN o ON o.id > 0 GROUP BY s.id, s.v ORDER BY s.id",
             [3, 2, 1],

@@ -1,7 +1,7 @@
-use super::assignment_casts::{foreign_key_comparable, incomparable_foreign_key};
 use super::{
     resolve_relation_name, AlterTableOperation, BindingContext, Catalog, CollectionSchema,
 };
+use crate::sql::binder::assignment_casts::{foreign_key_comparable, incomparable_foreign_key};
 use crate::types::DataType;
 use cassie_runtime::CassieError;
 use cassie_runtime::CatalogObjectKind;

@@ -377,3 +377,6 @@ mod text_conversion;
 
 #[path = "sql_queries/types/arrays/empty_null_scale.rs"]
 mod array_empty_null_scale;
+
+#[path = "sql_queries/types/temporal/text_clock_defaults.rs"]
+mod text_clock_defaults;

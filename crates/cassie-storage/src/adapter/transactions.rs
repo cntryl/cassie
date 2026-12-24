@@ -1,7 +1,7 @@
 use super::publication::{AdapterCommitError, DatabasePublication};
 use super::{
-    collect_scan, CassieError, ColumnFamilyHandle, FamilyScope, Midge, Query, RawStorageEntry,
-    StorageFamily, TransactionMode, WriteOptions, DEFAULT_FAMILY_NAME,
+    collect_scan, CassieError, FamilyScope, Midge, Query, RawStorageEntry, StorageFamily,
+    TransactionMode, WriteOptions, DEFAULT_FAMILY_NAME,
 };
 use crate::catalog::{relation_database_name, schema_database_name};
 use cntryl_midge::ConflictPolicy;

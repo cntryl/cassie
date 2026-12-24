@@ -38,7 +38,7 @@ pub(super) fn bind_joined_update(
     let (table, schema) = resolve_target(&statement.table, "UPDATE", catalog, context)?;
     let qualifier = target_qualifier(&table, statement.alias.as_deref());
     let ctes = statement.ctes.clone();
-    let wanted = write_names::identity_references(Write::Update(&statement))?;
+    let wanted = write_names::identity_references(Write::Update(&mut statement))?;
     let scope = match statement.from.as_mut() {
         Some(source) => bind_mutation_source(
             source,
@@ -49,11 +49,13 @@ pub(super) fn bind_joined_update(
         )?,
         None => target_only_scope(&table, &qualifier, catalog, context)?,
     };
-    write_names::check(
-        Write::Update(&statement),
-        write_names::target(&table, statement.alias.as_deref(), &schema),
+    let target = write_names::target(&table, statement.alias.as_deref(), &schema);
+    let images = statement.returning_aliases.clone();
+    write_names::resolve(
+        Write::Update(&mut statement),
+        target,
         &scope.sources,
-        statement.returning_aliases.as_ref(),
+        images.as_ref(),
     )?;
     let scope = scope.with_extra_fields(row_image_fields(
         &schema,
@@ -105,7 +107,7 @@ pub(super) fn bind_joined_delete(
     let (table, schema) = resolve_target(&statement.table, "DELETE", catalog, context)?;
     let qualifier = target_qualifier(&table, statement.alias.as_deref());
     let ctes = statement.ctes.clone();
-    let wanted = write_names::identity_references(Write::Delete(&statement))?;
+    let wanted = write_names::identity_references(Write::Delete(&mut statement))?;
     let scope = match statement.using.as_mut() {
         Some(source) => bind_mutation_source(
             source,
@@ -116,11 +118,13 @@ pub(super) fn bind_joined_delete(
         )?,
         None => target_only_scope(&table, &qualifier, catalog, context)?,
     };
-    write_names::check(
-        Write::Delete(&statement),
-        write_names::target(&table, statement.alias.as_deref(), &schema),
+    let target = write_names::target(&table, statement.alias.as_deref(), &schema);
+    let images = statement.returning_aliases.clone();
+    write_names::resolve(
+        Write::Delete(&mut statement),
+        target,
         &scope.sources,
-        statement.returning_aliases.as_ref(),
+        images.as_ref(),
     )?;
     let scope = scope.with_extra_fields(row_image_fields(
         &schema,

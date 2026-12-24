@@ -374,3 +374,6 @@ mod session_zone_defaults;
 
 #[path = "sql_queries/functions/string/text_conversion.rs"]
 mod text_conversion;
+
+#[path = "sql_queries/types/arrays/empty_null_scale.rs"]
+mod array_empty_null_scale;

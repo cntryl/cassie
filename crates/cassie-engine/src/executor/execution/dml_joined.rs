@@ -312,7 +312,7 @@ pub(super) fn combined_row(
     BatchRow::with_aliases(entries, aliases).with_optional_data_types(types)
 }
 
-/// The `OLD`/`NEW` row-image entries for `RETURNING`.
+/// The `OLD`/`NEW` row-image entries for `RETURNING`, with the types of their columns.
 pub(super) fn row_image_entries(
     schema: &CollectionSchema,
     aliases: Option<&ReturningAliases>,
@@ -327,23 +327,13 @@ pub(super) fn row_image_entries(
         for field in &schema.fields {
             let value = payload
                 .and_then(|payload| payload.get(&field.name))
-                .map_or(Value::Null, |value| stored_value(field, value));
+                .map_or(Value::Null, |value| {
+                    super::stored_field_value(value, &field.data_type)
+                });
             entries.push((format!("{qualifier}.{}", field_key(field)).into(), value));
         }
     }
     entries
-}
-
-fn stored_value(field: &FieldMeta, value: &serde_json::Value) -> Value {
-    if matches!(
-        field.data_type,
-        crate::types::DataType::Json | crate::types::DataType::Jsonb
-    ) && crate::types::json::requires_document_carrier(value)
-    {
-        Value::Json(value.clone())
-    } else {
-        super::json_to_value(value)
-    }
 }
 
 /// A target row rebuilt from a stored payload, as `target_rows` reads it.

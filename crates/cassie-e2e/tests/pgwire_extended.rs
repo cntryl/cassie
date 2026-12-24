@@ -91,6 +91,8 @@ mod unaliased_sources;
 #[path = "pgwire_extended/mutations/joined_unknown_columns.rs"]
 mod prepared_joined_unknown_columns;
 
+#[path = "pgwire_extended/mutations/row_image_types.rs"]
+mod row_image_types;
 #[path = "pgwire_extended/mutations/write_table_functions.rs"]
 mod write_table_functions;
 

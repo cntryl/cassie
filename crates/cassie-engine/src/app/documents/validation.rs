@@ -32,7 +32,7 @@ impl Cassie {
         Ok(())
     }
 
-    fn validate_value_against_data_type(
+    pub(crate) fn validate_value_against_data_type(
         field: &str,
         expected: &crate::types::DataType,
         value: &serde_json::Value,

@@ -17,6 +17,9 @@ use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul, value_cl
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::{DocumentRef, RowDecode};
 
+#[path = "schema_using_default.rs"]
+mod default_change;
+
 pub(super) struct Context<'a> {
     pub(super) cassie: &'a Cassie,
     pub(super) session: Option<&'a CassieSession>,
@@ -149,6 +152,7 @@ impl Context<'_> {
         data_type: &DataType,
         using: &Expr,
     ) -> Result<(), QueryError> {
+        let default_change = self.default_change(table, field, data_type)?;
         let prepared = self.evaluate(table, field, data_type, using)?;
         let (prepared, prepared_memory) = prepared.into_parts();
         let mut writes = AccountedVec::try_new(self.controls)?;
@@ -191,6 +195,11 @@ impl Context<'_> {
         self.cassie
             .catalog
             .set_collection_field_type(table, field, data_type.clone());
+        // The column has the new type itself, without the old type's domain.
+        self.cassie
+            .catalog
+            .clear_collection_field_domain(table, field);
+        self.publish_default(table, field, default_change)?;
         for index in indexes {
             self.cassie.catalog.register_index(index);
         }

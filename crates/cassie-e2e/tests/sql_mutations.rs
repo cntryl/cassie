@@ -285,6 +285,9 @@ mod materialized_view_rename;
 #[path = "support/catalog_directory.rs"]
 mod support_catalog_directory;
 
+#[path = "sql_mutations/ddl/column_type_defaults.rs"]
+mod column_type_defaults;
+
 #[path = "sql_mutations/ddl/scalar_reindex_repair.rs"]
 mod scalar_reindex_repair;
 

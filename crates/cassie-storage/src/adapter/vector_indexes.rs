@@ -28,6 +28,8 @@ mod ivfflat;
 mod math;
 #[path = "vector_indexes/metrics.rs"]
 mod metrics;
+#[path = "vector_indexes/reload.rs"]
+mod reload;
 pub(super) use metrics::VectorIndexMaintenanceMetrics;
 #[path = "vector_retrieval.rs"]
 mod vector_retrieval;

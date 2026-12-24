@@ -292,14 +292,37 @@ mod storage_memory_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_container_limits, cgroup_memory_limit_from, cloud_runtime_flush_cap,
-        CassieRuntimeConfig, NonZeroUsize, Path,
+        apply_container_limits, blocking_threads, cgroup_memory_limit_from,
+        cloud_runtime_flush_cap, CassieRuntimeConfig, CassieRuntimeLimits, NonZeroUsize, Path,
     };
     use std::collections::BTreeMap;
     use std::io;
 
     const MIB: usize = 1024 * 1024;
     const MOUNT: &str = "12 3 0:100 /service /sys/fs/cgroup ro,nosuid - cgroup2 cgroup rw\n";
+
+    #[test]
+    fn should_allow_a_blocking_thread_for_all_work_the_limits_admit() {
+        // Arrange
+        let limits = |pgwire, rest, password| CassieRuntimeLimits {
+            pgwire_max_connections: pgwire,
+            rest_max_blocking_workers: rest,
+            max_password_auth_workers: password,
+            ..CassieRuntimeLimits::default()
+        };
+
+        // Act
+        let threads = [
+            CassieRuntimeLimits::default(),
+            limits(700, 64, 8),
+            limits(1, 2, 3),
+            limits(usize::MAX, 1, 1),
+        ]
+        .map(|limits| blocking_threads(&limits));
+
+        // Assert
+        assert_eq!(threads, [360, 804, 38, usize::MAX]);
+    }
 
     #[test]
     fn should_derive_a_positive_runtime_flush_cap_for_finite_cloud_cgroups() {

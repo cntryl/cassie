@@ -164,7 +164,7 @@ async fn handle_simple_query_copy_candidate(
         state,
         session,
         &statements[0],
-        (reader, admission.shutdown),
+        (reader, admission),
         write_half,
     )
     .instrument(trace.clone())

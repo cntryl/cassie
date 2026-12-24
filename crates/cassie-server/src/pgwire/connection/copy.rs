@@ -1,4 +1,5 @@
 use super::blocking::wait_for_worker_until_shutdown;
+use super::frontend_input::DispatchAdmission;
 use super::state::SessionState;
 use super::writers::write_command_complete;
 use super::{
@@ -7,7 +8,6 @@ use super::{
     write_ready_for_query, Arc, AsyncWrite, Cassie, CassieSession, FrontendMessage, HandshakeError,
     PgWireError, PgWireSeverity, PgwireReader, MAX_FRONTEND_MESSAGE_BYTES,
 };
-use crate::shutdown::Shutdown;
 use crate::sql::ast::CopyStatement;
 use cassie_catalog::object_identity::quote_identifier;
 use cassie_runtime::CassieError;
@@ -104,7 +104,7 @@ pub(super) async fn handle_simple_copy_candidate(
     state: &mut SessionState,
     session: &CassieSession,
     sql: &str,
-    (reader, shutdown): (&mut PgwireReader, &Shutdown),
+    (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> SimpleCopyOutcome {
     let streaming = super::simple_query::is_streaming_copy(sql);
@@ -136,7 +136,7 @@ pub(super) async fn handle_simple_copy_candidate(
         sql,
         &mut state.parameter_statuses,
         handle.as_ref(),
-        (reader, shutdown),
+        (reader, admission),
         write_half,
     )
     .await;
@@ -166,7 +166,7 @@ pub(super) async fn try_handle_simple_copy_query(
     sql: &str,
     parameter_statuses: &mut HashMap<String, String>,
     cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
-    (reader, shutdown): (&mut PgwireReader, &Shutdown),
+    (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> SimpleCopyOutcome {
     if super::simple_query::is_streaming_copy(sql) {
@@ -175,7 +175,7 @@ pub(super) async fn try_handle_simple_copy_query(
         }
     }
     if let Some(command) = parse_database_copy_command(sql) {
-        return handle_database_copy(cassie, session, command, (reader, shutdown), write_half)
+        return handle_database_copy(cassie, session, command, (reader, admission), write_half)
             .await;
     }
     let bound = match bind_copy_request(cassie.clone(), session.clone(), sql, cancellation.cloned())
@@ -218,7 +218,7 @@ pub(super) async fn try_handle_simple_copy_query(
                 session,
                 request,
                 cancellation.cloned(),
-                (reader, shutdown),
+                (reader, admission),
                 write_half,
             )
             .await
@@ -410,7 +410,7 @@ async fn handle_database_copy(
     cassie: Arc<Cassie>,
     session: CassieSession,
     command: DatabaseCopyCommand,
-    (reader, shutdown): (&mut PgwireReader, &Shutdown),
+    (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> SimpleCopyOutcome {
     let database = match &command {
@@ -438,7 +438,7 @@ async fn handle_database_copy(
             handle_database_backup(cassie, session, source, write_half).await
         }
         DatabaseCopyCommand::Restore { target } => {
-            handle_database_restore(cassie, session, target, (reader, shutdown), write_half).await
+            handle_database_restore(cassie, session, target, (reader, admission), write_half).await
         }
     }
 }
@@ -525,7 +525,7 @@ async fn handle_database_restore(
     cassie: Arc<Cassie>,
     session: CassieSession,
     target: String,
-    (reader, shutdown): (&mut PgwireReader, &Shutdown),
+    (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> SimpleCopyOutcome {
     let restore = run_pgwire_blocking(
@@ -544,22 +544,19 @@ async fn handle_database_restore(
         return SimpleCopyOutcome::ConnectionClosed;
     }
 
-    consume_database_restore(cassie, session, restore, (reader, shutdown), write_half).await
+    consume_database_restore(cassie, session, restore, (reader, admission), write_half).await
 }
 
 async fn consume_database_restore(
     cassie: Arc<Cassie>,
     session: CassieSession,
     mut restore: crate::app::DatabaseRestoreSession,
-    (reader, shutdown): (&mut PgwireReader, &Shutdown),
+    (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> SimpleCopyOutcome {
     loop {
-        let message = tokio::select! {
-            biased;
-            () = shutdown.wait() => Err(HandshakeError::Closed),
-            message = read_frontend_message(reader) => message,
-        };
+        let message = admission.read_more(read_frontend_message(reader)).await;
+        let message = message.unwrap_or(Err(HandshakeError::Closed));
         let error = match message {
             Ok(FrontendMessage::CopyData(chunk)) => {
                 match push_database_restore_chunk(cassie.clone(), restore, chunk).await {
@@ -688,7 +685,7 @@ async fn handle_simple_copy_from_stdin(
     session: CassieSession,
     request: CopyRequest,
     cancellation: Option<cassie_runtime::controls::QueryCancellationHandle>,
-    (reader, shutdown): (&mut PgwireReader, &Shutdown),
+    (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> bool {
     let mut payload = match CopyPayload::new(binding.controls()) {
@@ -702,15 +699,14 @@ async fn handle_simple_copy_from_stdin(
     };
 
     let error = loop {
-        let read = tokio::select! {
-            biased;
-            () = shutdown.wait() => return false,
-            read = read_admitted_copy_message(
-                cancellation.as_ref(),
-                binding.controls().deadline,
-                binding.controls(),
-                reader,
-            ) => read,
+        let read = read_admitted_copy_message(
+            cancellation.as_ref(),
+            binding.controls().deadline,
+            binding.controls(),
+            reader,
+        );
+        let Some(read) = admission.read_more(read).await else {
+            return false;
         };
         let (message, _frame_memory) = match read {
             CopyReadOutcome::Canceled => break cassie_pg_error(&CassieError::QueryCanceled),

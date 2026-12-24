@@ -167,3 +167,72 @@ fn should_tell_a_client_that_sends_copy_data_that_the_server_shuts_down() {
     assert_eq!(only_error(&received[0]), Some(shutdown_error()));
     assert_eq!(rows, 0);
 }
+
+#[test]
+fn should_tell_a_client_that_restores_a_database_that_the_server_shuts_down() {
+    // Arrange
+    let received = run(async {
+        let server = Server::start().await;
+        let mut restoring = server.session(&[]).await;
+        let restore = wire::simple_query_frame("RESTORE DATABASE restored FROM STDIN");
+        restoring.write_all(&restore).await.expect("start");
+        let ready = wire::read_wire_frame(&mut restoring).await;
+        assert_eq!(ready.0, b'G', "the server asks for the data");
+
+        // Act
+        server.stop(vec![restoring]).await.0
+    });
+
+    // Assert
+    assert_eq!(only_error(&received[0]), Some(shutdown_error()));
+}
+
+#[test]
+fn should_release_the_rows_of_an_open_transaction_before_the_connection_closes() {
+    // Arrange
+    let updated = run(async {
+        let server = Server::start().await;
+        let owner = server
+            .session(&[
+                "CREATE TABLE held (id INT PRIMARY KEY, v INT)",
+                "INSERT INTO held VALUES (1, 0)",
+                "BEGIN",
+                "UPDATE held SET v = 1 WHERE id = 1",
+            ])
+            .await;
+        let (mut reader, mut writer) = owner.into_split();
+
+        // Act
+        server.shutdown.request();
+        let (tag, _) = wire::read_wire_frame(&mut reader).await;
+        assert_eq!(tag, b'E', "the owner is told");
+        // The connection stays open for as long as its client keeps sending.
+        let sending = tokio::spawn(async move {
+            while writer.write_all(b"S\0\0\0\x04").await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        let cassie = Arc::clone(&server.cassie);
+        let updated = tokio::task::spawn_blocking(move || {
+            let session = cassie.create_session("root", None);
+            for sql in [
+                "SET statement_timeout = '900ms'",
+                "UPDATE held SET v = v + 10 WHERE id = 1",
+            ] {
+                cassie
+                    .execute_sql(&session, sql, vec![])
+                    .map_err(|error| format!("{sql}: {error}"))?;
+            }
+            let rows = cassie.execute_sql(&session, "SELECT v FROM held", vec![]);
+            Ok::<_, String>(rows.expect("read").rows().to_vec())
+        })
+        .await
+        .expect("writer");
+        sending.await.expect("sender");
+        server.stop(Vec::new()).await;
+        updated
+    });
+
+    // Assert
+    assert_eq!(updated, Ok(vec![vec![cassie::types::Value::Int64(10)]]));
+}

@@ -43,17 +43,30 @@ storage and exits. A pgwire session ends like this:
 - A statement that waits for a query worker is canceled with `57014`. This
   includes the later statements of a message with several.
 
+As always, a write is stored only when `ReadyForQuery` follows its answer. A
+simple query that runs at the stop still commits and sends it. The extended
+protocol, which most drivers use, commits at the `Sync` message, and the server
+reads no message after the stop. So a write that runs outside an explicit
+transaction can send its command tag, then receive `57P01`, and is rolled back.
+
 `57P01` tells a driver or connection pool that this was a planned stop and that it
 can connect again.
 
-A stop can therefore take as long as the longest running statement, which is 30
-seconds with the default `CASSIE_QUERY_TIMEOUT_MS`, plus the time to send its
-answer and close storage. With `CASSIE_QUERY_TIMEOUT_MS=0` there is no limit. Give
-the container a longer grace period than that: `docker stop --time`, or
-`terminationGracePeriodSeconds` in Kubernetes. Docker's default of 10 seconds is
-shorter than the default deadline. When the grace period ends first, the process
-is killed: clients lose their connection without a message, and Cassie recovers
-the committed data at the next start.
+A stop takes about as long as the longest running statement needs. These settings
+and statements decide the longest time:
+
+- `CASSIE_QUERY_TIMEOUT_MS`, 30 seconds by default. With `0` there is no limit.
+- `CASSIE_PGWIRE_WRITE_TIMEOUT_MS`, 10 seconds by default, for a client that stops
+  reading its answer.
+- `BACKUP DATABASE` has no deadline, and `CREATE INDEX` can run past its deadline.
+- Closing one connection takes at most one second, and all are closed at the same
+  time. Closing storage comes last.
+
+Give the container a longer grace period than that: `docker stop -t`, or
+`terminationGracePeriodSeconds` in Kubernetes. The defaults of 10 seconds for
+Docker and 30 seconds for Kubernetes are too short for the default deadline. When
+the grace period ends first, the process is killed: clients lose their connection
+without a message, and Cassie recovers the committed data at the next start.
 
 ## Cloud writer lease loss
 

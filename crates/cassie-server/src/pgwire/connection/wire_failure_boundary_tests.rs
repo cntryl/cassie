@@ -51,10 +51,7 @@ fn handle_frame<'a>(
         let (mut reader, _peer) = super::frontend_input::test_reader(frame).await;
         let shutdown = crate::shutdown::Shutdown::new();
         let disconnected = std::sync::atomic::AtomicBool::new(false);
-        let admission = super::DispatchAdmission {
-            shutdown: &shutdown,
-            disconnected: &disconnected,
-        };
+        let admission = super::DispatchAdmission::new(&shutdown, &disconnected);
         let mut output = Vec::new();
         let step = Box::pin(super::handle_ready(
             Arc::clone(cassie),
@@ -416,10 +413,7 @@ fn should_keep_the_replacement_healthy_after_an_extended_worker_error() {
             super::frontend_input::test_reader(&[b'E', 0, 0, 0, 10, b'p', 0, 0, 0, 0, 0]).await;
         let shutdown = crate::shutdown::Shutdown::new();
         let disconnected = std::sync::atomic::AtomicBool::new(false);
-        let admission = super::DispatchAdmission {
-            shutdown: &shutdown,
-            disconnected: &disconnected,
-        };
+        let admission = super::DispatchAdmission::new(&shutdown, &disconnected);
         let mut output = Vec::new();
         let mut awaiting_sync = false;
         extended::handle_frontend_message(

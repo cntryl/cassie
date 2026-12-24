@@ -4,7 +4,6 @@ use tokio::io::{AsyncBufReadExt, AsyncWrite};
 
 use super::errors::{PgWireError, PgWireSeverity};
 use super::response_buffer::flush_before_waiting;
-use super::writers::write_error_response;
 use super::PgwireReader;
 use crate::app::{CassieSession, IdleTimeoutKind};
 
@@ -14,8 +13,8 @@ pub(super) enum IdleWait {
     Tag(u8),
     /// The peer closed or the transport failed.
     Closed,
-    /// The idle limit expired and the FATAL error was sent.
-    TimedOut,
+    /// The idle limit expired. The client has not been told.
+    TimedOut(IdleTimeoutKind),
 }
 
 /// Waits for the next client byte, enforcing the session's idle limit.
@@ -33,8 +32,7 @@ pub(super) async fn wait_for_next_message(
         None => reader.fill_buf().await,
         Some((duration, kind)) => {
             let Ok(result) = tokio::time::timeout(duration, reader.fill_buf()).await else {
-                let _ = write_error_response(write_half, &timeout_error(kind)).await;
-                return IdleWait::TimedOut;
+                return IdleWait::TimedOut(kind);
             };
             result
         }
@@ -45,7 +43,7 @@ pub(super) async fn wait_for_next_message(
     }
 }
 
-fn timeout_error(kind: IdleTimeoutKind) -> PgWireError {
+pub(super) fn timeout_error(kind: IdleTimeoutKind) -> PgWireError {
     match kind {
         IdleTimeoutKind::InTransaction => PgWireError::new(
             PgWireSeverity::Fatal,

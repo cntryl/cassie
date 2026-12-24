@@ -273,11 +273,11 @@ pub(super) async fn run_connection_with_iam(
                     reader,
                     transport_close,
                     &mut write_half,
-                    &mut state,
+                    state,
                     shutdown,
                 ))
                 .await;
-                break;
+                return;
             }
             ConnectionStep::Continue(next_state) => handshake_state = next_state,
             ConnectionStep::Break => break,
@@ -292,38 +292,20 @@ async fn serve_ready(
     socket: SocketReader,
     transport_close: transport_close::TransportClose,
     write_half: &mut (impl AsyncWrite + Unpin),
-    state: &mut SessionState,
+    mut state: SessionState,
     shutdown: &crate::shutdown::Shutdown,
 ) {
     let Some(registration) = state.backend_registration.as_ref() else {
+        state.cleanup_pgwire_objects(cassie.runtime());
         return;
     };
     let notify_disconnect = registration.transport_disconnect_notifier();
     let disconnected = std::sync::atomic::AtomicBool::new(false);
-    let admission = DispatchAdmission {
-        shutdown,
-        disconnected: &disconnected,
-    };
+    let admission = DispatchAdmission::new(shutdown, &disconnected);
     let (source, sink) = tokio::io::duplex(frontend_input::LOOK_AHEAD_BYTES);
     // The bounded pipe supplies look-ahead. This buffer only peeks at the next tag.
     let mut reader = BufReader::with_capacity(1, source);
-    let dispatch = async {
-        let mut awaiting_sync = false;
-        while let ConnectionStep::Continue(_) = Box::pin(handle_ready(
-            Arc::clone(&cassie),
-            cassie.runtime(),
-            (&mut reader, &admission),
-            write_half,
-            state,
-            &mut awaiting_sync,
-        ))
-        .await
-        {}
-        // Nothing runs any more, and the client still waits for an answer or for work.
-        if shutdown.is_requested() && !disconnected.load(std::sync::atomic::Ordering::Relaxed) {
-            server_stop::end_session(&mut reader, write_half).await;
-        }
-    };
+    let dispatch = dispatch_session(&cassie, (&mut reader, &admission), write_half, state);
     tokio::pin!(dispatch);
     tokio::select! {
         biased;
@@ -333,6 +315,32 @@ async fn serve_ready(
             dispatch.await;
         }
         () = &mut dispatch => {}
+    }
+}
+
+/// Answers the messages of a session until it ends.
+async fn dispatch_session(
+    cassie: &Arc<Cassie>,
+    (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
+    write_half: &mut (impl AsyncWrite + Unpin),
+    mut state: SessionState,
+) {
+    let mut awaiting_sync = false;
+    while let ConnectionStep::Continue(_) = Box::pin(handle_ready(
+        Arc::clone(cassie),
+        cassie.runtime(),
+        (reader, admission),
+        write_half,
+        &mut state,
+        &mut awaiting_sync,
+    ))
+    .await
+    {}
+    // Rolls back an open transaction, so that nobody who waits for it waits for this client.
+    state.cleanup_pgwire_objects(cassie.runtime());
+    drop(state);
+    if admission.refused() {
+        server_stop::end_session(reader, write_half).await;
     }
 }
 
@@ -685,15 +693,20 @@ async fn handle_ready(
     state: &mut SessionState,
     awaiting_sync: &mut bool,
 ) -> ConnectionStep {
-    let Some(idle_timeout::IdleWait::Tag(next_tag)) = admission
+    let next = admission
         .read(idle_timeout::wait_for_next_message(
             reader,
             write_half,
             state.session.as_ref(),
         ))
-        .await
-    else {
-        return ConnectionStep::Break;
+        .await;
+    let next_tag = match next {
+        Some(idle_timeout::IdleWait::Tag(tag)) => tag,
+        Some(idle_timeout::IdleWait::TimedOut(kind)) => {
+            let _ = write_error_response(write_half, &idle_timeout::timeout_error(kind)).await;
+            return ConnectionStep::Break;
+        }
+        Some(idle_timeout::IdleWait::Closed) | None => return ConnectionStep::Break,
     };
     let Some(session) = state.session.clone() else {
         runtime.record_pgwire_protocol_error();

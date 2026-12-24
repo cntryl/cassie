@@ -23,6 +23,12 @@ impl WireSession {
         wire::read_frames_until_ready_within(&mut self.reader, Duration::from_secs(10)).await
     }
 
+    /// Sends `frames` and returns the answers through `ReadyForQuery`.
+    pub async fn exchange(&mut self, frames: Vec<Vec<u8>>) -> Frames {
+        wire::write_frames(&mut self.writer, frames).await;
+        wire::read_frames_until_ready_within(&mut self.reader, Duration::from_secs(10)).await
+    }
+
     /// # Panics
     /// Panics if any statement in the message reports an error.
     pub async fn rows(&mut self, sql: &str) -> Rows {

@@ -33,7 +33,9 @@ pub(super) fn catalog_cast(
 ) -> Result<Option<ScalarValue>, QueryError> {
     match (value, catalog_cast_kind(target, source)) {
         (ScalarValue::Str(text), Some(CatalogCast::Resolve(kind))) => {
-            let oid = with_scope(session, |scope| scope.resolve_required(kind, text))?;
+            let oid = with_scope(session, |scope| {
+                scope.resolve_required(property.kind(), text)
+            })?;
             Ok(Some(ScalarValue::Int(i64::from(oid))))
         }
         (ScalarValue::Int(oid), Some(CatalogCast::Render(kind))) => {
@@ -80,48 +82,11 @@ pub(crate) fn evaluate_lookup(
             // oid input all the same.
             return Some(oid_argument(name, args).map(|_| Value::Null));
         }
-        "pg_relation_is_publishable" => {
-            return Some(object_property(
-                ObjectIdKind::RegClass,
-                (name, args),
-                session,
-                ObjectScope::relation_is_publishable,
-            ));
+        function => {
+            if let Some(property) = ObjectProperty::of_function(function) {
+                return Some(object_property(property, (name, args), session));
+            }
         }
-        "pg_table_is_visible" => {
-            return Some(object_property(
-                ObjectIdKind::RegClass,
-                (name, args),
-                session,
-                ObjectScope::relation_is_visible,
-            ));
-        }
-        "pg_type_is_visible" => {
-            return Some(object_property(
-                ObjectIdKind::RegType,
-                (name, args),
-                session,
-                ObjectScope::type_is_visible,
-            ));
-        }
-        "pg_function_is_visible" => {
-            return Some(object_property(
-                ObjectIdKind::RegProc,
-                (name, args),
-                session,
-                ObjectScope::routine_is_visible,
-            ));
-        }
-        // Relation sizes are not tracked, so an existing relation has none.
-        "pg_table_size" => {
-            return Some(object_property(
-                ObjectIdKind::RegClass,
-                (name, args),
-                session,
-                |_, _| None,
-            ));
-        }
-        _ => {}
     }
     let kind = crate::sql::functions::object_lookup_kind(name)?;
     Some(lookup(kind, args.first(), session))
@@ -167,16 +132,59 @@ fn oid_argument(name: &str, args: &[Value]) -> Result<Option<u32>, QueryError> {
     Ok(Some(oid))
 }
 
-/// A property of the object an OID or a name of `kind` identifies; NULL for an
-/// OID that identifies none.
+/// What a catalog function tells about one object.
+#[derive(Clone, Copy)]
+enum ObjectProperty {
+    Publishable,
+    RelationVisible,
+    TypeVisible,
+    RoutineVisible,
+    /// Relation sizes are not tracked, so an existing relation has none.
+    Size,
+}
+
+impl ObjectProperty {
+    fn of_function(name: &str) -> Option<Self> {
+        Some(match name {
+            "pg_relation_is_publishable" => Self::Publishable,
+            "pg_table_is_visible" => Self::RelationVisible,
+            "pg_type_is_visible" => Self::TypeVisible,
+            "pg_function_is_visible" => Self::RoutineVisible,
+            "pg_table_size" => Self::Size,
+            _ => return None,
+        })
+    }
+
+    const fn kind(self) -> ObjectIdKind {
+        match self {
+            Self::Publishable | Self::RelationVisible | Self::Size => ObjectIdKind::RegClass,
+            Self::TypeVisible => ObjectIdKind::RegType,
+            Self::RoutineVisible => ObjectIdKind::RegProc,
+        }
+    }
+
+    fn read(self, scope: &ObjectScope<'_>, oid: u32) -> Option<bool> {
+        match self {
+            Self::Publishable => scope.relation_is_publishable(oid),
+            Self::RelationVisible => scope.relation_is_visible(oid),
+            Self::TypeVisible => scope.type_is_visible(oid),
+            Self::RoutineVisible => scope.routine_is_visible(oid),
+            Self::Size => None,
+        }
+    }
+}
+
+/// The property of the object that an OID or a name identifies; NULL for an OID
+/// that identifies none.
 fn object_property(
-    kind: ObjectIdKind,
+    property: ObjectProperty,
     (name, args): (&str, &[Value]),
     session: Option<&CassieSession>,
-    property: impl FnOnce(&ObjectScope<'_>, u32) -> Option<bool>,
 ) -> Result<Value, QueryError> {
     let oid = if let [Value::String(text)] = args {
-        with_scope(session, |scope| scope.resolve_required(kind, text))?
+        with_scope(session, |scope| {
+            scope.resolve_required(property.kind(), text)
+        })?
     } else {
         let Some(oid) = oid_argument(name, args)? else {
             return Ok(Value::Null);
@@ -184,7 +192,7 @@ fn object_property(
         oid
     };
     with_scope(session, |scope| {
-        Ok(property(scope, oid).map_or(Value::Null, Value::Bool))
+        Ok(property.read(scope, oid).map_or(Value::Null, Value::Bool))
     })
 }
 

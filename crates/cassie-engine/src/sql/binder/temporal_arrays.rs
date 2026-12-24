@@ -28,22 +28,17 @@ pub(super) fn assignment(expression: &mut Expr, types: &ResultTypes, target: &Da
 /// [`assignment`] for a selected column or function, which is not an expression
 /// yet.
 pub(super) fn selected(item: &mut SelectItem, types: &ResultTypes, target: &DataType) {
-    let (mut expression, alias) = match item {
-        SelectItem::Column { name, alias } => (
-            Expr::Column(name.clone()),
-            alias.clone().unwrap_or_else(|| name.clone()),
-        ),
-        SelectItem::Function { function, alias } => (
-            Expr::Function(Box::new(function.clone())),
-            alias.clone().unwrap_or_else(|| function.name.clone()),
-        ),
+    let mut expression = match item {
+        SelectItem::Column { name, .. } => Expr::Column(name.clone()),
+        SelectItem::Function { function, .. } => Expr::Function(Box::new(function.clone())),
         _ => return,
     };
     assignment(&mut expression, types, target);
     if matches!(expression, Expr::Cast { .. }) {
+        let alias = Some(item.output_name());
         *item = SelectItem::Expr {
             expr: expression,
-            alias: Some(alias),
+            alias,
         };
     }
 }

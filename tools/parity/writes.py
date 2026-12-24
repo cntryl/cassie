@@ -9,15 +9,18 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 import multiprocessing
 from queue import Empty
 from time import monotonic, perf_counter_ns
 
-from psycopg import ClientCursor, Connection, Cursor
+from psycopg import ClientCursor, Connection, errors, pq
+from psycopg._queries import PostgresQuery  # The pinned psycopg's own rewrite of `%s` and its values.
+from psycopg.adapt import Transformer
 
 from . import perf
 from .workloads.model import Workload
-from .write_cases import WRITTEN, Case, Copy, Request, expected
+from .write_cases import WRITTEN, Case, Copy, expected
 
 # Decision (#2067): write cases are reported but do not decide parity. With True, parity also needs
 # every write case to leave the right rows, and Cassie to match or beat PostgreSQL at
@@ -26,6 +29,7 @@ WRITES_DECIDE_PARITY = False
 
 FETCH_ROWS = 5000
 WORKER_TIMEOUT_SECONDS = 1800
+COPY_CHUNK_BYTES = 128 * 1024  # What psycopg's own COPY writer sends at a time.
 
 
 @dataclass(frozen=True)
@@ -57,7 +61,7 @@ def describe(error: Exception) -> str:
 
 @contextmanager
 def session(conninfo: str, arm: Arm, schema: str):
-    """A cursor that binds parameters on the server, with the arm's commit setting verified."""
+    """A cursor on a connection with the arm's commit setting verified."""
     with Connection.connect(conninfo, autocommit=True) as connection:
         cursor = connection.cursor()
         if arm.engine == "postgres":
@@ -70,29 +74,80 @@ def session(conninfo: str, arm: Arm, schema: str):
         yield cursor
 
 
-def perform(cursor: Cursor, request: Request) -> float:
-    """Send one request and check every reported row count; return its milliseconds."""
+def _require(result: pq.PGresult, status: pq.ExecStatus) -> None:
+    if result.status != status:
+        raise errors.error_from_result(result)
+
+
+def _copy(pgconn: pq.PGconn, command: bytes, chunks: list[bytes]) -> pq.PGresult:
+    """`COPY ... FROM STDIN` of bytes that are ready to send; returns its command result."""
+    _require(pgconn.exec_(command), pq.ExecStatus.COPY_IN)
+    for chunk in chunks:
+        if pgconn.put_copy_data(chunk) != 1:
+            raise RuntimeError("libpq did not take the COPY data")
+    if pgconn.put_copy_end() != 1:
+        raise RuntimeError("libpq did not end the COPY")
+    result = pgconn.get_result()
+    while pgconn.get_result() is not None:
+        pass
+    return result
+
+
+def convert(pgconn: pq.PGconn, requests) -> list[list[tuple]]:
+    """Turn requests into libpq calls on ready bytes, so that no client conversion is timed.
+
+    Each request becomes `(send, expected row count, SQL)` for each of its
+    exchanges. A statement with parameters is prepared here, once.
+    """
+    names: dict[tuple, bytes] = {}
+    converted = []
+    for request in requests:
+        exchanges = []
+        for step in request.steps:
+            if isinstance(step, Copy):
+                data = step.data.encode()
+                chunks = [data[i:i + COPY_CHUNK_BYTES] for i in range(0, len(data), COPY_CHUNK_BYTES)]
+                send = partial(_copy, pgconn, step.sql.encode(), chunks)
+            elif not step.prepare:
+                send = partial(pgconn.exec_, step.sql.encode())
+            else:
+                query = PostgresQuery(Transformer())
+                query.convert(step.sql, step.params)
+                statement = (query.query, query.types)
+                if statement not in names:
+                    names[statement] = f"w{len(names)}".encode()
+                    _require(pgconn.prepare(names[statement], query.query, query.types), pq.ExecStatus.COMMAND_OK)
+                send = partial(pgconn.exec_prepared, names[statement], query.params, query.formats)
+            exchanges.append((send, step.rows, step.sql[:60]))
+        converted.append(exchanges)
+    return converted
+
+
+def perform(exchanges: list[tuple]) -> float:
+    """Send one converted request; check every answer and return the milliseconds the exchanges took."""
     start = perf_counter_ns()
-    for step in request.steps:
-        if isinstance(step, Copy):
-            with cursor.copy(step.sql) as copy:
-                copy.write(step.data)
-        else:
-            cursor.execute(step.sql, step.params or None, prepare=step.prepare)
-        if step.rows is not None and cursor.rowcount != step.rows:
-            raise AssertionError(f"reported {cursor.rowcount} rows, expected {step.rows}: {step.sql[:60]}")
-    return (perf_counter_ns() - start) / 1_000_000
+    results = [send() for send, _, _ in exchanges]
+    elapsed = (perf_counter_ns() - start) / 1_000_000
+    for result, (_, rows, sql) in zip(results, exchanges):
+        _require(result, pq.ExecStatus.COMMAND_OK)
+        if rows is not None and result.command_tuples != rows:
+            raise AssertionError(f"reported {result.command_tuples} rows, expected {rows}: {sql}")
+    return elapsed
 
 
 def drive(conninfo: str, arm: Arm, schema: str, case: Case, connection: int, samples: int,
           ready=lambda: None) -> list[float]:
-    """Warm up one connection, wait until all are ready, then time its requests back to back."""
+    """Convert every request, warm up, wait until all connections are ready, then send
+    the timed requests back to back."""
     with session(conninfo, arm, schema) as cursor:
-        for number in range(case.warmups):
-            perform(cursor, case.request(connection, number))
+        pgconn = cursor.connection.pgconn
+        pgconn.nonblocking = 0  # Only libpq's blocking calls are used from here on.
+        requests = convert(pgconn, (case.request(connection, number)
+                                    for number in range(case.warmups + samples)))
+        for exchanges in requests[:case.warmups]:
+            perform(exchanges)
         ready()
-        return [perform(cursor, case.request(connection, number))
-                for number in range(case.warmups, case.warmups + samples)]
+        return [perform(exchanges) for exchanges in requests[case.warmups:]]
 
 
 def _worker(barrier, results, arguments: tuple) -> None:

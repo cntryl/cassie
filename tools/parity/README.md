@@ -90,13 +90,19 @@ How the cases are kept comparable:
 
 - **Fresh servers for every case and trial**, so that no case inherits another's
   data, dead rows or background work. Server start order alternates.
-- **One client and one protocol.** psycopg prepares each statement that has
-  parameters, with typed `int4` and `int8` values. `BEGIN`, `SET LOCAL` and
-  `COMMIT` use the simple protocol. The read queries are different: they bind
-  on the client and use the simple protocol only.
-- **Back to back.** Each arm sends its requests as one block, so that a server's
-  own work after a commit is part of what its next request sees. The arm that
-  goes first rotates, and over three trials each arm takes every turn once.
+- **One client and one protocol.** Each statement that has parameters is
+  prepared once per connection, with typed `int4` and `int8` values in binary.
+  `BEGIN`, `SET LOCAL` and `COMMIT` use the simple protocol. The read queries
+  are different: they bind on the client and use the simple protocol only.
+- **What a sample times.** A connection builds all its requests and converts
+  their parameters before it sends the first one. The clock covers libpq calls
+  on ready bytes: sending them and reading the answers. The client work left in
+  a sample is libpq framing and parsing the messages and one Python call for
+  each exchange. Row counts and statuses are checked after the clock stops.
+- **Back to back.** Each arm sends its requests as one block with nothing built
+  in between, so that a server's own work after a commit is part of what its
+  next request sees. The arm that goes first rotates, and over three trials
+  each arm takes every turn once.
 - **Warm-up and samples.** Each connection sends 5 untimed requests, then 100
   timed ones in each of 3 trials. `insert_1000_rows` takes 50 and
   `copy_10000_rows` 20. A `--quick` run takes 20 everywhere, in 1 trial.

@@ -126,8 +126,7 @@ def main() -> int:
 
     report["performance"] = performance(image, trials, pairs)
     passed = all(row["pass"] for data in report["performance"].values() for row in data["queries"].values())
-    report["parity"] = passed and not args.quick
-    path.write_text(json.dumps(report, indent=2) + "\n")  # The read result is kept whatever the writes do.
+    path.write_text(json.dumps(report, indent=2) + "\n")  # The reads are kept; the verdict waits for the writes.
 
     report["writes"] = write_comparison(image, CASES, trials, pairs)
     passed = passed and writes.passes(report["writes"])

@@ -383,3 +383,6 @@ mod text_clock_defaults;
 
 #[path = "sql_queries/functions/string/pattern_extraction.rs"]
 mod pattern_extraction;
+
+#[path = "sql_queries/types/arrays/jsonb_elements.rs"]
+mod array_jsonb_elements;

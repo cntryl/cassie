@@ -28,7 +28,13 @@ pub(crate) fn coerce_statement(
         parameters,
         &HashMap::new(),
         None,
-    )
+    )?;
+    super::assigned_casts::Place {
+        catalog,
+        context,
+        parameters,
+    }
+    .record(&mut statement.statement)
 }
 
 fn statement_with_outer(

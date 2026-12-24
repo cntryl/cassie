@@ -72,6 +72,7 @@ pub(super) fn parse_insert_statement(sql: &str) -> Result<ParsedStatement, SqlEr
                 alias,
                 returning_aliases,
                 ctes: Vec::new(),
+                casts: Vec::new(),
             }),
         });
     }
@@ -90,6 +91,7 @@ pub(super) fn parse_insert_statement(sql: &str) -> Result<ParsedStatement, SqlEr
             alias,
             returning_aliases,
             ctes: Vec::new(),
+            casts: Vec::new(),
         }),
     })
 }
@@ -118,6 +120,7 @@ fn default_values_insert(
             alias: None,
             returning_aliases: None,
             ctes: Vec::new(),
+            casts: Vec::new(),
         }),
     })
 }

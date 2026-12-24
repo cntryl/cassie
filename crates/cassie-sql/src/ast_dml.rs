@@ -1,6 +1,7 @@
 //! Projection DML statements: `TRUNCATE`, `MERGE`, joined mutation sources
 //! and tuple assignments.
 
+use cassie_core::types::DataType;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -37,6 +38,20 @@ pub struct TruncateStatement {
 pub struct RowSubqueryAssignment<A = ()> {
     pub columns: Vec<String>,
     pub query: Box<ParsedStatement<A>>,
+    /// Added by the binder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub casts: Vec<AssignedCast>,
+}
+
+/// The conversion of the values that a query gives to one column of a write. It
+/// runs on the rows of the finished query, which has sorted and compared the
+/// values as they are.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssignedCast {
+    /// The place of the values among the outputs of the query.
+    pub output: usize,
+    pub source: DataType,
+    pub target: DataType,
 }
 
 /// The aliases `RETURNING WITH (OLD AS o, NEW AS n)` gives the row images.

@@ -77,9 +77,9 @@ mod ast_dml;
 #[path = "ast_visit.rs"]
 mod ast_visit;
 pub use ast_dml::{
-    MergeAction, MergeClause, MergeMatch, MergeStatement, MutationSource, MutationSourceField,
-    ReturningAliases, RowSubqueryAssignment, TruncateStatement, DEFAULT_ASSIGNMENT_MARKER,
-    MERGE_ACTION_COLUMN,
+    AssignedCast, MergeAction, MergeClause, MergeMatch, MergeStatement, MutationSource,
+    MutationSourceField, ReturningAliases, RowSubqueryAssignment, TruncateStatement,
+    DEFAULT_ASSIGNMENT_MARKER, MERGE_ACTION_COLUMN,
 };
 pub use ast_query::{
     is_record_syntax_function, AggregateQuantifier, ArraySubscript, BinaryOp, Bm25Params,
@@ -309,6 +309,9 @@ pub struct InsertStatement<A = ()> {
     /// carries them; a data-modifying one runs once, from this list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ctes: Vec<CommonTableExpression<A>>,
+    /// The conversions of what the query of `source` gives, added by the binder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub casts: Vec<AssignedCast>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

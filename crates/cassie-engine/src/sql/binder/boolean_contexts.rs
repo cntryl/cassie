@@ -431,6 +431,7 @@ pub(super) fn validate_value(
     validate_selected_value(expr, types, expected, catalog, context)?;
     if let Some(expected) = expected {
         super::text_assignment::assignment(expr, types, expected);
+        super::array_assignment::assignment(expr, types, expected)?;
     }
     Ok(())
 }

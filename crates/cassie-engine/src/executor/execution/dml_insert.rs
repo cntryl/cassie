@@ -1,5 +1,6 @@
 #[path = "insert_wait_inputs.rs"]
 mod wait_inputs;
+use super::dml_assigned_casts::AssignedCasts;
 use super::dml_returning;
 use super::{
     apply_update_value, check_timeout, dml_referential_actions, execute_plan, filter,
@@ -405,7 +406,13 @@ fn insert_source_rows(
                 params,
                 controls,
             )?;
-            source_owner::from_select(rows, controls)
+            let mut source = source_owner::from_select(rows, controls)?;
+            if let Some(casts) =
+                AssignedCasts::new(&statement.casts, user_functions, session, controls)
+            {
+                casts.inserted(source.rows_mut())?;
+            }
+            Ok(source)
         }
     }
 }

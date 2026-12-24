@@ -1,4 +1,6 @@
+mod array_assignment;
 pub(crate) mod array_outputs;
+mod assigned_casts;
 pub(crate) mod assignment_casts;
 #[path = "binder/bound_checks.rs"]
 mod bound_checks;

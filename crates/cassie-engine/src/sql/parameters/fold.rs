@@ -17,6 +17,8 @@ mod array_outputs;
 mod bytea_functions;
 #[path = "fold_columns.rs"]
 mod columns;
+#[path = "fold_comparisons.rs"]
+mod comparisons;
 #[path = "fold_enum_quantified.rs"]
 mod enum_quantified;
 #[path = "fold_expressions.rs"]

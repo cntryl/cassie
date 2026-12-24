@@ -1,5 +1,6 @@
 //! Statement and operand traversal with shared scalar function input inference.
 
+use super::compared_types;
 use super::function_inputs::{
     infer_function_parameter_type_oids, infer_procedure_parameter_type_oids,
 };
@@ -330,7 +331,7 @@ pub(super) fn infer_parameter_type_oids_expr(
             infer_binary_parameter_type_oids(left, op, right, field_types, catalog, oids);
         }
         ast::Expr::InList { expr, values, .. } => {
-            infer_in_list_parameter_type_oids(expr, values, field_types, catalog, oids);
+            compared_types::infer_in_list(expr, values, field_types, catalog, oids);
         }
         expression @ ast::Expr::Like { .. } => {
             infer_like_parameter_type_oids(expression, field_types, catalog, oids);
@@ -338,7 +339,7 @@ pub(super) fn infer_parameter_type_oids_expr(
         ast::Expr::Between {
             expr, low, high, ..
         } => {
-            infer_between_parameter_type_oids([expr, low, high], field_types, catalog, oids);
+            compared_types::infer_between([expr, low, high], field_types, catalog, oids);
         }
         ast::Expr::TruthTest { expr, .. } | ast::Expr::Not { expr } => {
             infer_parameter_type_from_expected_expr(expr, &DataType::Boolean, oids);
@@ -399,8 +400,9 @@ fn infer_case_expression_parameter_types(
         }
         if let Some(data_type) = operand.and_then(|operand| column_expr_type(operand, field_types))
         {
+            let data_type = compared_types::compared_type(data_type);
             oids.without_context_demands(|oids| {
-                infer_parameter_type_from_expected_expr(when, data_type, oids);
+                infer_parameter_type_from_expected_expr(when, &data_type, oids);
             });
         }
         if let Some(operand) = operand {
@@ -413,52 +415,6 @@ fn infer_case_expression_parameter_types(
         infer_parameter_type_oids_expr(else_expr, field_types, catalog, oids);
     }
     infer_case_result_parameter_types(branches, else_expr, field_types, oids);
-}
-
-fn infer_between_parameter_type_oids(
-    [expr, low, high]: [&ast::Expr; 3],
-    field_types: &FieldTypeMap,
-    catalog: &crate::catalog::Catalog,
-    oids: &mut ParameterInference,
-) {
-    if let Some(data_type) = column_expr_type(expr, field_types) {
-        oids.without_context_demands(|oids| {
-            infer_parameter_type_from_expected_expr(low, data_type, oids);
-            infer_parameter_type_from_expected_expr(high, data_type, oids);
-        });
-    }
-    record_operand_parameter_demand(low, expr, field_types, oids);
-    record_operand_parameter_demand(high, expr, field_types, oids);
-    record_operand_parameter_demand(expr, low, field_types, oids);
-    record_operand_parameter_demand(expr, high, field_types, oids);
-    infer_parameter_type_oids_expr(expr, field_types, catalog, oids);
-    infer_parameter_type_oids_expr(low, field_types, catalog, oids);
-    infer_parameter_type_oids_expr(high, field_types, catalog, oids);
-}
-
-fn infer_in_list_parameter_type_oids(
-    expr: &ast::Expr,
-    values: &[ast::Expr],
-    field_types: &FieldTypeMap,
-    catalog: &crate::catalog::Catalog,
-    oids: &mut ParameterInference,
-) {
-    if !oids.check() {
-        return;
-    }
-    if let Some(data_type) = column_expr_type(expr, field_types) {
-        for value in values {
-            oids.without_context_demands(|oids| {
-                infer_parameter_type_from_expected_expr(value, data_type, oids);
-            });
-        }
-    }
-    infer_parameter_type_oids_expr(expr, field_types, catalog, oids);
-    for value in values {
-        record_operand_parameter_demand(value, expr, field_types, oids);
-        record_operand_parameter_demand(expr, value, field_types, oids);
-        infer_parameter_type_oids_expr(value, field_types, catalog, oids);
-    }
 }
 
 fn infer_json_extraction(
@@ -502,15 +458,7 @@ fn infer_binary_parameter_type_oids(
     if !oids.check() {
         return;
     }
-    if matches!(op, ast::BinaryOp::Quantified { .. })
-        && matches!(right, ast::Expr::Param(_))
-        && matches!(
-            binder::known_expr_type(left, field_types),
-            Some(DataType::Name)
-        )
-    {
-        let array_type = DataType::Array(Box::new(DataType::Name));
-        infer_parameter_type_from_expected_expr(right, &array_type, oids);
+    if compared_types::infer_quantified(left, op, right, field_types, oids) {
         infer_parameter_type_oids_expr(left, field_types, catalog, oids);
         infer_parameter_type_oids_expr(right, field_types, catalog, oids);
         return;
@@ -574,10 +522,12 @@ fn infer_binary_parameter_type_oids(
     oids.without_context_demands(|oids| {
         if let Some(data_type) = binder::known_expr_type(left, field_types) {
             infer_parameter_type_from_expected_expr(left, &data_type, oids);
-            infer_parameter_type_from_expected_expr(right, &data_type, oids);
+            let other = compared_types::operand_type(op, &data_type);
+            infer_parameter_type_from_expected_expr(right, &other, oids);
         }
         if let Some(data_type) = binder::known_expr_type(right, field_types) {
-            infer_parameter_type_from_expected_expr(left, &data_type, oids);
+            let other = compared_types::operand_type(op, &data_type);
+            infer_parameter_type_from_expected_expr(left, &other, oids);
             infer_parameter_type_from_expected_expr(right, &data_type, oids);
         }
     });
@@ -640,7 +590,7 @@ fn infer_json_key_operator(
     infer_parameter_type_oids_expr(right, field_types, catalog, oids);
 }
 
-fn record_operand_parameter_demand(
+pub(super) fn record_operand_parameter_demand(
     parameter: &ast::Expr,
     operand: &ast::Expr,
     field_types: &FieldTypeMap,

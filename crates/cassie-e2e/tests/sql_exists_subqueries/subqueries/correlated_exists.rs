@@ -221,6 +221,46 @@ fn should_resolve_a_deep_derived_reference_from_its_nearest_scope() {
 }
 
 #[test]
+fn should_report_the_cause_of_a_correlated_subquery_error() {
+    // Arrange
+    let fixture = sql_fixture(
+        "correlated-subquery-error-cause",
+        &[
+            "CREATE TABLE o (id INT)",
+            "CREATE TABLE i (id INT, v INT)",
+            "INSERT INTO o (id) VALUES (1)",
+            "INSERT INTO i (id, v) VALUES (1, 5)",
+        ],
+    );
+    let unknown_function = "SELECT (SELECT nofun(i.v) FROM i WHERE i.id = o.id) FROM o";
+    let unknown_operator = "SELECT (SELECT i.v + 'x'::text FROM i WHERE i.id = o.id) FROM o";
+
+    // Act
+    let function_error = fixture.error(unknown_function);
+    let operator_error = fixture.error(unknown_operator);
+    let function_message = function_error.to_string();
+    let operator_message = operator_error.to_string();
+
+    // Assert
+    assert_eq!(function_error.sql_state(), "42883");
+    assert_eq!(operator_error.sql_state(), "42883");
+    assert!(
+        function_message.contains("nofun"),
+        "message should name the function: {function_message}"
+    );
+    assert!(
+        operator_message.contains('+'),
+        "message should name the operator: {operator_message}"
+    );
+    for message in [&function_message, &operator_message] {
+        assert!(
+            !message.contains("__cassie_relation_alias_"),
+            "message must not expose an internal alias: {message}"
+        );
+    }
+}
+
+#[test]
 fn should_reject_shadowed_ancestor_columns_in_join_predicates() {
     // Arrange
     let fixture = sql_fixture("correlated-join-on-shadowed-alias", &[]);

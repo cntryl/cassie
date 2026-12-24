@@ -114,7 +114,10 @@ pub(super) fn classify(
                 }
                 return super::resolve_exists_expr(context, expr);
             }
-            Err(original) => {
+            // The independent error names the outer reference that it cannot
+            // bind, so the bind with the enclosing fields reports the subquery's
+            // own cause (for example an unknown function or operator).
+            Err(_) => {
                 check_timeout(context.controls)?;
                 if scope.is_none() {
                     *scope = Some(scope::Scope::new(context, source)?);
@@ -131,7 +134,7 @@ pub(super) fn classify(
                     {
                         Ok(expr.clone())
                     }
-                    Err(_) => Err(original),
+                    Err(error) => Err(error),
                 };
             }
         }

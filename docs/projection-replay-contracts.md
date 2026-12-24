@@ -126,6 +126,33 @@ statement-snapshot implementation and remaining limitations are described below
 - Replay payloads must already contain deterministic timestamps, generated ids, and any values derived from clocks, random sources, sequence generators, or external services.
 - Handler schema-version decisions must happen before replay. Cassie validates the resulting document against the current projection schema, but it does not run event upcasters or handler migrations.
 
+## Row Validation
+
+A replayed row passes the checks an `INSERT` of it makes: column names and
+types, domains, `NOT NULL`, `CHECK`, unique keys and foreign keys (#2031). One
+refused event fails the whole batch. No row, ledger entry or checkpoint is
+published, and `last_error` names the event.
+
+- A field the table does not have is an error.
+- A column the payload lacks takes its constant `DEFAULT`, or that of its
+  domain. A sequence, identity or clock default (`nextval`, `now()`,
+  `gen_random_uuid()`) is never evaluated, because a repeated event would store
+  another value. Such a column is NULL, which `NOT NULL` and `PRIMARY KEY`
+  refuse. An explicit value for an identity column is stored, as `COPY` stores it.
+- A vector index does not derive an embedding for a replayed row.
+- Foreign keys are checked against the rows the whole batch leaves, so the
+  events of one batch may arrive child first. Replay writes only its own table
+  and runs no `ON DELETE` or `ON UPDATE` action. A batch that removes or
+  changes a key which rows still refer to is refused, whatever action the
+  constraint declares; replay the child events first.
+
+A table without foreign keys is checked from the payload alone. A foreign key
+adds a staged copy of the batch and the lookups an explicit transaction makes at
+`COMMIT`.
+
+Rows that earlier versions replayed without these checks stay readable and are
+not checked again. A later `UPDATE` of such a row must satisfy the constraints.
+
 ## Ledger And Checkpoint Lifetime
 
 The duplicate ledger and the checkpoint of a table (source identity, source

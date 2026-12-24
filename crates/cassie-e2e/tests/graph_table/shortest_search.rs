@@ -87,7 +87,7 @@ fn differs(world: &World, sql: &str, pattern: &Pattern, keep: fn(&Path) -> bool)
 }
 
 #[test]
-fn should_choose_the_oracle_paths_for_one_quantified_edge() {
+pub(crate) fn should_choose_the_oracle_paths_for_one_quantified_edge() {
     // Arrange
     let bounded = [
         (Quantifier::one(), ""),
@@ -135,78 +135,71 @@ fn should_choose_the_oracle_paths_for_one_quantified_edge() {
     assert_eq!(mismatches, Vec::new());
 }
 
+/// A pattern of the statement and of the oracle, with what the oracle's cannot state.
+struct Chain {
+    text: String,
+    pattern: Pattern,
+    keep: fn(&Path) -> bool,
+}
+
 /// Patterns of several edges, and patterns whose elements depend on each other.
-fn chains(
-    direction: Direction,
-    before: &str,
-    after: &str,
-) -> Vec<(String, Pattern, fn(&Path) -> bool)> {
-    let edge = |quantifier| hop(direction, quantifier);
-    let one = || edge(Quantifier::one());
-    let open = |text: &str| format!("{before}[IS link]{after}{text}");
-    vec![
-        (
-            format!(
-                "(s IS node) {} (m IS node WHERE m.score > 1) {} (t IS node)",
-                open(""),
-                open("{0,2}")
+fn chains(direction: Direction, before: &str, after: &str) -> [Chain; 6] {
+    let edge = |min, max| hop(direction, Quantifier::between(min, max));
+    let to = |bound: &str| format!("{before}[IS link]{after}{bound}");
+    let one = to("");
+    [
+        Chain {
+            text: format!(
+                "(s IS node) {one} (m IS node WHERE m.score > 1) {} (t)",
+                to("{0,2}")
             ),
-            Pattern::new(any())
-                .step(one(), score_above(1))
-                .step(edge(Quantifier::between(0, 2)), any()),
-            |_| true,
-        ),
-        (
-            format!(
-                "(s IS node) {} (m IS node WHERE m.score > 2) {} (t IS node)",
-                open("{1,3}"),
-                open("")
+            pattern: Pattern::new(any())
+                .step(edge(1, 1), score_above(1))
+                .step(edge(0, 2), any()),
+            keep: |_| true,
+        },
+        Chain {
+            text: format!(
+                "(s IS node) {} (m IS node WHERE m.score > 2) {one} (t)",
+                to("{1,3}")
             ),
-            Pattern::new(any())
-                .step(edge(Quantifier::between(1, 3)), score_above(2))
-                .step(one(), any()),
-            |_| true,
-        ),
-        (
-            format!(
-                "(s IS node) {} (IS node) {} (t IS node)",
-                open("{0,2}"),
-                open("{1,2}")
-            ),
-            Pattern::new(any())
-                .step(edge(Quantifier::between(0, 2)), any())
-                .step(edge(Quantifier::between(1, 2)), any()),
-            |_| true,
-        ),
-        (
-            format!("(s IS node) {} (s IS node)", open("{1,3}")),
-            Pattern::new(any()).step(edge(Quantifier::between(1, 3)), any()),
-            |path| path.start() == path.end(),
-        ),
-        (
-            format!(
-                "(s IS node) {} (m IS node) {} (m IS node)",
-                open(""),
-                open("{1,2}")
-            ),
-            Pattern::new(any())
-                .step(one(), any())
-                .step(edge(Quantifier::between(1, 2)), any()),
-            |path| &path.vertices[1] == path.end(),
-        ),
-        (
-            format!(
+            pattern: Pattern::new(any())
+                .step(edge(1, 3), score_above(2))
+                .step(edge(1, 1), any()),
+            keep: |_| true,
+        },
+        Chain {
+            text: format!("(s IS node) {} (IS node) {} (t)", to("{0,2}"), to("{1,2}")),
+            pattern: Pattern::new(any())
+                .step(edge(0, 2), any())
+                .step(edge(1, 2), any()),
+            keep: |_| true,
+        },
+        Chain {
+            text: format!("(s IS node) {} (s IS node)", to("{1,3}")),
+            pattern: Pattern::new(any()).step(edge(1, 3), any()),
+            keep: |path| path.start() == path.end(),
+        },
+        Chain {
+            text: format!("(s IS node) {one} (m IS node) {} (m IS node)", to("{1,2}")),
+            pattern: Pattern::new(any())
+                .step(edge(1, 1), any())
+                .step(edge(1, 2), any()),
+            keep: |path| &path.vertices[1] == path.end(),
+        },
+        Chain {
+            text: format!(
                 "(s IS node) {} (t IS node WHERE t.score <> s.score)",
-                open("{0,3}")
+                to("{0,3}")
             ),
-            Pattern::new(any()).step(edge(Quantifier::between(0, 3)), any()),
-            |path| path.start() != path.end(),
-        ),
+            pattern: Pattern::new(any()).step(edge(0, 3), any()),
+            keep: |path| path.start() != path.end(),
+        },
     ]
 }
 
 #[test]
-fn should_choose_the_oracle_paths_for_edge_chains_with_repeated_variables() {
+pub(crate) fn should_choose_the_oracle_paths_for_edge_chains_with_repeated_variables() {
     // Arrange
     let modes = [
         (Mode::Walk, "WALK"),
@@ -222,10 +215,10 @@ fn should_choose_the_oracle_paths_for_edge_chains_with_repeated_variables() {
         for (mode, mode_text) in modes {
             for (direction, before, after) in DIRECTIONS {
                 for (selector, selector_text) in selectors(mode_text) {
-                    for (text, pattern, keep) in chains(direction, before, after) {
-                        let pattern = pattern.mode(mode).select(selector);
-                        let sql = format!("p = {text} {selector_text}");
-                        if differs(&world, &sql, &pattern, keep) {
+                    for chain in chains(direction, before, after) {
+                        let pattern = chain.pattern.mode(mode).select(selector);
+                        let sql = format!("p = {} {selector_text}", chain.text);
+                        if differs(&world, &sql, &pattern, chain.keep) {
                             mismatches.push((seed, sql));
                         }
                     }

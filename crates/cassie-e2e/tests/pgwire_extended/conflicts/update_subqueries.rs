@@ -102,6 +102,40 @@ const EVERY_ROW: [(&str, &str); 7] = [
     ),
 ];
 
+/// A subquery that takes nothing from the row runs once for the statement, so
+/// both rows get what it returned first. Each statement uses its own sequence:
+/// the rows of `held` and the next value of the sequence after it (#2222).
+const ONCE: [(&str, &str, &str, &str); 4] = [
+    (
+        "INSERT INTO held VALUES (1, 0), (2, 0) ON CONFLICT (id) DO UPDATE \
+         SET v = (WITH x AS (SELECT nextval('q1') AS n) SELECT n FROM x)",
+        "1=1 2=1",
+        "SELECT nextval('q1')",
+        "2",
+    ),
+    (
+        "INSERT INTO held VALUES (1, 0), (2, 0) ON CONFLICT (id) DO UPDATE \
+         SET v = (SELECT nextval('q2')) + (SELECT nextval('q2')) * 100",
+        "1=201 2=201",
+        "SELECT nextval('q2')",
+        "3",
+    ),
+    (
+        "INSERT INTO held VALUES (1, 0), (2, 0) ON CONFLICT (id) DO UPDATE \
+         SET (v) = (SELECT nextval('q3'))",
+        "1=1 2=1",
+        "SELECT nextval('q3')",
+        "2",
+    ),
+    (
+        "INSERT INTO held VALUES (1, 0), (2, 0) ON CONFLICT (id) DO UPDATE \
+         SET v = 7 WHERE held.id < (SELECT nextval('q4') + 1)",
+        "1=7 2=20",
+        "SELECT nextval('q4')",
+        "2",
+    ),
+];
+
 /// Statements PostgreSQL refuses, with its error code.
 const REFUSED: [(&str, &str); 5] = [
     (
@@ -162,6 +196,31 @@ fn should_run_a_conflict_subquery_for_every_conflicting_row() {
         let mut outcomes = Vec::new();
         for (sql, _) in EVERY_ROW {
             outcomes.push((sql, held_after(&mut session, sql).await));
+        }
+        outcomes
+    });
+
+    // Assert
+    assert_eq!(outcomes, expected);
+}
+
+#[test]
+fn should_run_an_uncorrelated_conflict_subquery_once_per_statement() {
+    // Arrange
+    let expected = ONCE.map(|(sql, held, _, next)| (sql, held.to_owned(), next.to_owned()));
+
+    // Act
+    let outcomes = with_wire_fixture(|fixture| async move {
+        let mut session = fixture.connect().await;
+        prepare(&mut session).await;
+        for sequence in ["q1", "q2", "q3", "q4"] {
+            session.rows(&format!("CREATE SEQUENCE {sequence}")).await;
+        }
+        let mut outcomes = Vec::new();
+        for (sql, _, next, _) in ONCE {
+            let held = held_after(&mut session, sql).await;
+            let value = session.rows(next).await.remove(0).remove(0);
+            outcomes.push((sql, held, value.unwrap_or_default()));
         }
         outcomes
     });

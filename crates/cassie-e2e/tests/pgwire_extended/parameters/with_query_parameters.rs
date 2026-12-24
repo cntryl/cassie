@@ -1,0 +1,115 @@
+//! Undeclared parameters beside the columns of a `WITH` query.
+
+use crate::support_wire_sessions::{with_wire_fixture, Rows};
+
+fn run(setup: &'static [&'static str], sql: &'static str, parameters: &'static [&str]) -> Rows {
+    with_wire_fixture(|fixture| async move {
+        let mut session = fixture.connect().await;
+        session
+            .rows("CREATE TABLE source (id INT PRIMARY KEY, v INT)")
+            .await;
+        session
+            .rows("INSERT INTO source VALUES (1, 100), (3, 300)")
+            .await;
+        for statement in setup {
+            session.rows(statement).await;
+        }
+        session.extended_rows(sql, parameters).await
+    })
+}
+
+fn row(value: &str) -> Rows {
+    vec![vec![Some(value.to_owned())]]
+}
+
+#[test]
+fn should_type_a_parameter_by_the_column_of_a_with_query() {
+    // Arrange
+    let statements = [
+        "WITH s AS (SELECT id, v FROM source) SELECT v FROM s WHERE id = $1",
+        "WITH s AS (SELECT id, v FROM source) SELECT s.v FROM s WHERE s.id = $1",
+        "WITH s AS (SELECT id, v FROM source) SELECT x.v FROM s x WHERE x.id = $1",
+        "WITH s(k, w) AS (SELECT id, v FROM source) SELECT w FROM s WHERE k = $1",
+        "WITH s AS (SELECT * FROM source) SELECT v FROM s WHERE id = $1",
+        "WITH s AS (SELECT id, v FROM source) \
+         SELECT s.v FROM source t JOIN s ON s.id = t.id WHERE s.id = $1",
+        "WITH RECURSIVE s(id, v) AS (SELECT id, v FROM source \
+         UNION SELECT id, v FROM s) SELECT v FROM s WHERE id = $1",
+        "WITH \"S\" AS (SELECT id, v FROM source) SELECT v FROM \"S\" WHERE \"S\".id = $1",
+    ];
+
+    // Act
+    let actual = statements.map(|sql| (sql, run(&[], sql, &["3"])));
+
+    // Assert
+    assert_eq!(actual, statements.map(|sql| (sql, row("300"))));
+}
+
+#[test]
+fn should_type_a_parameter_in_a_query_nested_below_the_with_query() {
+    // Arrange
+    let statements = [
+        "WITH s AS (SELECT id, v FROM source), t AS (SELECT v FROM s WHERE id = $1) \
+         SELECT v FROM t",
+        "WITH s AS (SELECT id, v FROM source) \
+         SELECT v FROM source WHERE id IN (SELECT id FROM s WHERE id = $1)",
+        "WITH s AS (SELECT id, v FROM source) \
+         SELECT v FROM (SELECT v FROM s WHERE id = $1) d",
+        "WITH s AS (SELECT id, v FROM source) \
+         SELECT v FROM source WHERE id < 0 UNION ALL SELECT v FROM s WHERE id = $1",
+    ];
+
+    // Act
+    let actual = statements.map(|sql| (sql, run(&[], sql, &["3"])));
+
+    // Assert
+    assert_eq!(actual, statements.map(|sql| (sql, row("300"))));
+}
+
+#[test]
+fn should_type_a_parameter_in_a_write_that_reads_a_with_query() {
+    // Arrange
+    let statements = [
+        (
+            "WITH s AS (SELECT id, v FROM source) INSERT INTO source \
+             SELECT id + 10, v FROM s WHERE id = $1 RETURNING v",
+            "300",
+        ),
+        (
+            "WITH s AS (SELECT id, v FROM source) UPDATE source SET v = 7 \
+             WHERE id IN (SELECT id FROM s WHERE id = $1) RETURNING v",
+            "7",
+        ),
+        (
+            "WITH s AS (SELECT id, v FROM source) DELETE FROM source \
+             WHERE id IN (SELECT id FROM s WHERE id = $1) RETURNING v",
+            "300",
+        ),
+    ];
+
+    // Act
+    let actual = statements.map(|(sql, _)| (sql, run(&[], sql, &["3"])));
+
+    // Assert
+    assert_eq!(actual, statements.map(|(sql, value)| (sql, row(value))));
+}
+
+#[test]
+fn should_type_a_parameter_by_the_with_query_that_hides_a_table() {
+    // Arrange
+    let setup = &[
+        "CREATE TABLE s (id TIMESTAMP PRIMARY KEY, v INT)",
+        "INSERT INTO s VALUES ('2026-01-01 00:00:00', 1)",
+    ];
+    let hidden = "WITH s AS (SELECT id, v FROM source) SELECT v FROM s WHERE id = $1";
+    let qualified = "WITH s AS (SELECT id, v FROM source) SELECT v FROM public.s WHERE id = $1";
+
+    // Act
+    let actual = (
+        run(setup, hidden, &["3"]),
+        run(setup, qualified, &["2026-01-01 00:00:00"]),
+    );
+
+    // Assert
+    assert_eq!(actual, (row("300"), row("1")));
+}

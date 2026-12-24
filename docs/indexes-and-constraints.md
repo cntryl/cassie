@@ -538,6 +538,7 @@ Multi-column UNIQUE constraints:
 Foreign key DDL lifecycle:
 
 - Constraint column lists match declared columns without regard to ASCII case and are stored with the declared spelling.
+- `REFERENCES table [(column)] [MATCH SIMPLE] [ON DELETE action] [ON UPDATE action]` on a column and `FOREIGN KEY (column) REFERENCES ...` on a table create the same constraint. Without a column list the primary key of the referenced table is used; a table without one is refused with `42704`, and one with a composite primary key with `42830`. `MATCH FULL`, `MATCH PARTIAL`, `DEFERRABLE` and `INITIALLY` are refused with `0A000`.
 - `ALTER TABLE ... ADD CONSTRAINT ... REFERENCES` resolves the referenced relation through `search_path` exactly as `CREATE TABLE` does.
 - `ALTER TABLE ... RENAME TO` and `ALTER TABLE ... RENAME COLUMN` carry every foreign key that references the renamed table or column.
 - `ALTER TABLE ... DROP COLUMN` is refused while a foreign key on another column references the dropped column; a foreign key declared on the dropped column is removed with it.

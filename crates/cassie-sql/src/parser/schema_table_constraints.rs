@@ -2,7 +2,7 @@ use super::schema_identifiers::{
     parse_column_identifier, parse_column_identifier_list, parse_identifier,
 };
 use super::schema_indexes::{parse_index_include_fields, parse_index_options};
-use super::schema_references::parse_references_target_with_rest;
+use super::schema_references::{parse_references_target, take_foreign_key_actions};
 use super::{
     parse_check_constraint, starts_with_keyword, AlterTableOperation, FieldConstraint,
     FieldDefinition, SqlError,
@@ -286,8 +286,14 @@ fn parse_table_constraint_body(
             ));
         }
         let reference = references["references".len()..].trim_start();
-        let (table, field, rest) = parse_references_target_with_rest(reference)?;
-        let (on_delete, on_update) = parse_foreign_key_actions(rest)?;
+        let (table, field, rest) = parse_references_target(reference)?;
+        let mut options = super::tokenize_schema_field(rest).into_iter().peekable();
+        let (on_delete, on_update) = take_foreign_key_actions(&mut options)?;
+        if let Some(option) = options.next() {
+            return Err(SqlError::new(format!(
+                "unsupported FOREIGN KEY option '{option}'"
+            )));
+        }
         if fields.len() != 1 {
             return Err(SqlError::new(
                 "FOREIGN KEY supports exactly one source column".into(),
@@ -295,7 +301,7 @@ fn parse_table_constraint_body(
         }
         let mut constraint = FieldConstraint::new(fields[0].clone());
         constraint.references_table = Some(table);
-        constraint.references_field = Some(field);
+        constraint.references_field = field;
         constraint.foreign_key_name = constraint_name.map(str::to_string);
         constraint.foreign_key_ordinal = Some(1);
         constraint.foreign_key_on_delete = Some(on_delete);
@@ -513,70 +519,4 @@ fn parse_parenthesized_field_list_with_rest(raw: &str) -> Result<(Vec<String>, &
 
 fn merge_field_constraint(field: &mut FieldDefinition, constraint: FieldConstraint) {
     crate::declarations::merge_constraint_set(&mut field.constraints, [constraint]);
-}
-
-fn parse_foreign_key_actions(raw: &str) -> Result<(String, String), SqlError> {
-    let tokens = super::tokenize_schema_field(raw);
-    let mut on_delete = "NO ACTION".to_string();
-    let mut on_update = "NO ACTION".to_string();
-    let mut index = 0;
-    while index < tokens.len() {
-        if !tokens[index].eq_ignore_ascii_case("on") {
-            return Err(SqlError::new(format!(
-                "unsupported FOREIGN KEY option '{}'",
-                tokens[index]
-            )));
-        }
-        index += 1;
-        let Some(target) = tokens.get(index) else {
-            return Err(SqlError::new("ON requires DELETE or UPDATE".into()));
-        };
-        index += 1;
-        let (action, consumed) = parse_foreign_key_action(&tokens[index..])?;
-        index += consumed;
-        if target.eq_ignore_ascii_case("delete") {
-            on_delete = action;
-        } else if target.eq_ignore_ascii_case("update") {
-            on_update = action;
-        } else {
-            return Err(SqlError::new("ON requires DELETE or UPDATE".into()));
-        }
-    }
-    Ok((on_delete, on_update))
-}
-
-fn parse_foreign_key_action(tokens: &[String]) -> Result<(String, usize), SqlError> {
-    let Some(first) = tokens.first() else {
-        return Err(SqlError::new("FOREIGN KEY action is missing".into()));
-    };
-    if first.eq_ignore_ascii_case("cascade") {
-        return Ok(("CASCADE".to_string(), 1));
-    }
-    if first.eq_ignore_ascii_case("restrict") {
-        return Ok(("RESTRICT".to_string(), 1));
-    }
-    if first.eq_ignore_ascii_case("no") {
-        let Some(second) = tokens.get(1) else {
-            return Err(SqlError::new("NO must be followed by ACTION".into()));
-        };
-        if second.eq_ignore_ascii_case("action") {
-            return Ok(("NO ACTION".to_string(), 2));
-        }
-    }
-    if first.eq_ignore_ascii_case("set") {
-        let Some(second) = tokens.get(1) else {
-            return Err(SqlError::new(
-                "SET must be followed by NULL or DEFAULT".into(),
-            ));
-        };
-        if second.eq_ignore_ascii_case("null") {
-            return Ok(("SET NULL".to_string(), 2));
-        }
-        if second.eq_ignore_ascii_case("default") {
-            return Ok(("SET DEFAULT".to_string(), 2));
-        }
-    }
-    Err(SqlError::new(format!(
-        "unsupported FOREIGN KEY action '{first}'"
-    )))
 }

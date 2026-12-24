@@ -58,6 +58,7 @@ pub fn bind_create_table(
     }
 
     let own_constraints = schema_checks::bind_create_checks(&mut statement.fields, context)?;
+    name_own_primary_key(&mut statement.fields, &name, &own_constraints, context)?;
     let own_unique_fields = own_unique_fields(&statement.fields, &own_constraints);
     validate_and_bind_table_fields(
         &mut statement.fields,
@@ -70,6 +71,31 @@ pub fn bind_create_table(
     requalify_serial_sequences(&mut statement, &name, catalog, context)?;
     statement.table = canonical_relation_path(&name)?;
     Ok(statement)
+}
+
+/// Names the key column of each `REFERENCES` without a column list that points
+/// at the table being created, which the catalog does not hold yet.
+fn name_own_primary_key(
+    fields: &mut [crate::sql::ast::FieldDefinition],
+    table: &str,
+    own_constraints: &[crate::catalog::FieldConstraint],
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    for constraint in fields.iter_mut().flat_map(|field| &mut field.constraints) {
+        if constraint.references_field.is_some() {
+            continue;
+        }
+        let Some(referenced) = constraint.references_table.as_deref() else {
+            continue;
+        };
+        if normalize_relation_name(referenced.trim(), context)?.eq_ignore_ascii_case(table) {
+            constraint.references_field = Some(schema_alter_constraints::referenced_primary_key(
+                table,
+                own_constraints,
+            )?);
+        }
+    }
+    Ok(())
 }
 
 fn own_unique_fields(

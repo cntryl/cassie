@@ -658,8 +658,20 @@ impl Cassie {
             }
             return Ok(execution);
         };
+        let stored = stored_by_now(session, &physical.logical);
+        #[cfg(any(test, feature = "transport-test-hooks"))]
+        let hooked = stored.then(|| {
+            use super::publication_hooks::{reach, PublicationPoint};
+            reach(self, PublicationPoint::After, controls)
+        });
+        #[cfg(any(test, feature = "transport-test-hooks"))]
+        let controls = hooked.as_ref().unwrap_or(controls);
         if let Some(columns) = output_columns {
-            result = result.try_with_columns(controls, &columns)?;
+            result = if stored {
+                result.try_with_columns(&controls.after_publication(), &columns)?
+            } else {
+                result.try_with_columns(controls, &columns)?
+            };
         }
 
         Self::validate_result_limit(&result, controls)?;
@@ -669,7 +681,11 @@ impl Cassie {
         }
 
         if let Some(key) = cache_context.cache_key.as_ref() {
-            self.observe_query_plan_usage(key, &physical, &provenance)?;
+            let observed = self.observe_query_plan_usage(key, &physical, &provenance);
+            // Saving the plan must not fail a statement that stored its change.
+            if !stored {
+                observed?;
+            }
         }
 
         Ok(PreparedPortalOutput::Fitted(result))
@@ -933,4 +949,16 @@ fn alter_table_effects_are_tracked(operation: &crate::sql::AlterTableOperation) 
         | AlterTableOperation::AlterColumnType { .. } => false,
         _ => true,
     }
+}
+
+/// Whether a statement's change is stored once it has run: a write outside a
+/// transaction publishes by itself. A deadline or a cancel that comes later
+/// may not report the statement as failed (#2117).
+fn stored_by_now(session: &CassieSession, logical: &crate::planner::logical::LogicalPlan) -> bool {
+    !session.is_transaction_active()
+        && (logical.command.is_some()
+            || logical
+                .ctes
+                .iter()
+                .any(crate::sql::binder::cte_bodies::cte_is_modifying))
 }

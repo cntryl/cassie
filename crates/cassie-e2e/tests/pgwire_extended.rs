@@ -15,6 +15,9 @@ mod repeatable_read;
 #[path = "pgwire_extended/transactions/repeatable_cancellation.rs"]
 mod repeatable_cancellation;
 
+#[path = "pgwire_extended/transactions/call_interruption.rs"]
+mod call_interruption;
+
 #[path = "pgwire_extended/ddl/ddl_cancellation.rs"]
 mod ddl_cancellation;
 
@@ -187,6 +190,9 @@ mod pgwire_result_framing;
 
 #[path = "pgwire_extended/portals/row_limited_portal.rs"]
 mod pgwire_row_limited_portal;
+
+#[path = "pgwire_extended/portals/materialized_portal.rs"]
+mod pgwire_materialized_portal;
 
 #[path = "pgwire_extended/portals/portal_wire_sequences.rs"]
 mod pgwire_portal_wire_sequences;

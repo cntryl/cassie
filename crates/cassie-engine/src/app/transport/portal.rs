@@ -101,9 +101,12 @@ pub fn open_portal_page(
     // Preserve the repeatable-read check and temporary scope before deciding
     // whether this page reuses a cursor or takes a materialized fallback.
     let _read_scope = StatementReadScope::enter(owner.as_ref());
+    // Views, system catalogs and materialized relations have no rows under
+    // their own name, so only the ordinary read path can answer for them.
     if retained.is_none()
         && (crate::catalog::virtual_views::schema(&spec.collection).is_some()
             || cassie.catalog.get_view(&spec.collection).is_some()
+            || cassie.catalog.is_materialized_projection(&spec.collection)
             || session.has_collection_changes(&spec.collection))
     {
         return Ok(PortalCursorDecision::Fallback(None));

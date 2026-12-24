@@ -115,6 +115,12 @@ impl Cassie {
         batch: StatementMutationBatch,
         controls: &QueryExecutionControls,
     ) -> Result<(), CassieError> {
+        #[cfg(any(test, feature = "transport-test-hooks"))]
+        let controls = &super::publication_hooks::reach(
+            self,
+            super::publication_hooks::PublicationPoint::Before,
+            controls,
+        );
         check_publication_controls(Some(controls))?;
         if batch.has_enclosing_transaction() {
             let original = original.ok_or_else(|| {

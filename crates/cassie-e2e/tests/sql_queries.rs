@@ -244,6 +244,9 @@ mod order_by_constant_positions;
 #[path = "sql_queries/ordering/order_by_shared_names.rs"]
 mod order_by_shared_names;
 
+#[path = "sql_queries/ordering/distinct_on_output_names.rs"]
+mod distinct_on_output_names;
+
 #[path = "sql_queries/ordering/qualified_order_names.rs"]
 mod qualified_order_names;
 

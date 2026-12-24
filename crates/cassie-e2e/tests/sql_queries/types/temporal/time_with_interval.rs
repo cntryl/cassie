@@ -214,6 +214,36 @@ fn should_join_a_time_with_an_interval() {
 }
 
 #[test]
+fn should_join_the_other_forms_of_a_time_with_an_interval() {
+    // Arrange
+    let fixture = sql_fixture(
+        "time-with-interval-forms",
+        &[
+            "CREATE DOMAIN shift AS TIME",
+            "CREATE TABLE a (id INT PRIMARY KEY, short TIME(3), start shift)",
+            "CREATE TABLE b (k INT PRIMARY KEY, v INTERVAL)",
+            "INSERT INTO a VALUES (1, '08:00:00.1234', '09:00'), (2, '10:00', '10:00')",
+            "INSERT INTO b VALUES (1, '08:00:00.123'), (2, '10 hours')",
+        ],
+    );
+
+    // Act
+    let found = [
+        read(
+            &fixture,
+            "SELECT id, k FROM a JOIN b ON short = v ORDER BY id",
+        ),
+        read(
+            &fixture,
+            "SELECT id, k FROM a JOIN b ON start = v ORDER BY id",
+        ),
+    ];
+
+    // Assert
+    assert_eq!(found, ["1:1 2:2", "2:2"]);
+}
+
+#[test]
 fn should_compare_an_indexed_time_with_an_interval() {
     // Arrange
     let setup = [SETUP, INDEXES].concat();

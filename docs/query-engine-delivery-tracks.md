@@ -77,14 +77,13 @@ finite repairs do not close #761 or complete later scalar-subquery, coercion,
 client or wire acceptance. The known #861 fixture ownership repair is already
 on main; it does not establish the prolonged wait's cause.
 
-Each runtime behavior follows local red -> green -> refactor. Publish one PR at
-a time after its required ordered local gates. Complete clean adversarial review,
-mandatory focused probes and actual repository-required GitHub rules/checks on
-the final head before guarded squash merge and issue/source readback. Under the
-user-selected local-first policy, disclose pending nonrequired hosted checks;
-they need not delay merge and must not be reported as passed. The
-[closeout policy](postgresql18-delivery.md#bundle-and-closeout-policy) retains the
-complete local and final acceptance gates. Rebase remaining worktrees after each
-accepted merge.
+Each runtime behavior follows local red -> green -> refactor. Publish a PR after
+the local check in `AGENTS.md`; several PRs may be open at the same time.
+Complete clean adversarial review, mandatory focused probes and every GitHub
+check on the final head before guarded squash merge and issue/source readback.
+A pending, failed or skipped check delays the merge. This replaces the earlier
+local-first policy and the full local run in the
+[closeout policy](postgresql18-delivery.md#bundle-and-closeout-policy). Update
+remaining worktrees after each accepted merge.
 Keep persistent-format, migration and public-contract decisions explicit and
 approved before dependent implementation.

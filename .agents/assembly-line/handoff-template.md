@@ -50,7 +50,8 @@
 | Command/check | Source identity | Start/end UTC | Result | Log/receipt |
 | --- | --- | --- | --- | --- |
 | Build | | | not run | |
-| Complete locked tests | | | not run | |
+| Affected tests | | | not run | |
+| `everyday_queries` | | | not run | |
 | Full strict Clippy | | | not run | |
 | Format check | | | not run | |
 | Touched-test policy | | | not run | |

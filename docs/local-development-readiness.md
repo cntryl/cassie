@@ -457,11 +457,12 @@ smokes once at the final checkpoint.
 - The final evidence names the exact commit, configuration, commands, results,
   and remaining limitations.
 
-At each batch boundary, run the ordered local sequence: build, locked full tests,
-strict workspace/all-target/all-feature pedantic Clippy, formatting check, and
-touched-test policy validation. Review substantial diffs with Jev and source
-inspection; turn confirmed findings into regression tests. Deliver one
-substantial PR at a time. Do not change or dispatch CI/release workflows under
+At each batch boundary, run the ordered local check in `AGENTS.md`: build,
+affected tests, `everyday_queries`, strict workspace/all-target/all-feature
+pedantic Clippy, formatting check, and test policy validation. The full test run
+on GitHub for the final head of the pull request decides. Review substantial
+diffs with Jev and source inspection; turn confirmed findings into regression
+tests. Several batches may have open pull requests at the same time. Do not change or dispatch CI/release workflows under
 the current no-dispatch direction.
 
 ## Starting Evidence

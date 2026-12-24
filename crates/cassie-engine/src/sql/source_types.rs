@@ -139,6 +139,18 @@ fn with_query(
         .then(|| ast::QuerySource::Cte(name.to_owned()))
 }
 
+/// The columns of the source of an `UPDATE` or `DELETE`, a plain table's under
+/// its qualified names too.
+pub(crate) fn mutation_source_field_type_map(
+    source: &ast::QuerySource,
+    ctes: &[ast::CommonTableExpression],
+    catalog: &crate::catalog::Catalog,
+) -> FieldTypeMap {
+    let mut fields = source_field_type_map_with_ctes(source, ctes, catalog);
+    qualify_collection_fields(source, &mut fields);
+    fields
+}
+
 /// The columns of both sides of a join, where the right side wins a bare name.
 fn join_field_type_map(
     left: &ast::QuerySource,

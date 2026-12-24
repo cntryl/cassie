@@ -11,6 +11,7 @@ mod function_diagnostics;
 mod function_inputs;
 mod inference;
 mod literal_input;
+mod mutation_sources;
 #[cfg(test)]
 mod occurrence_tests;
 mod occurrences;

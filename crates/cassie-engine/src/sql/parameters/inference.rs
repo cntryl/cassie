@@ -257,7 +257,13 @@ fn infer_update_parameter_type_oids(
     let Some(schema) = oids.mutation_target_schema(catalog, &statement.table) else {
         return;
     };
-    let field_types = field_type_map(schema.fields.iter());
+    let field_types = super::mutation_sources::field_types(
+        &schema.fields,
+        statement.from.as_ref(),
+        &statement.ctes,
+        catalog,
+        oids,
+    );
     for (index, (field, expression)) in statement.assignments.iter().enumerate() {
         let expected = field_type_for_column(&field_types, field).and_then(|field_type| {
             statement
@@ -324,7 +330,13 @@ fn infer_delete_parameter_type_oids(
     let Some(schema) = oids.mutation_target_schema(catalog, &statement.table) else {
         return;
     };
-    let field_types = field_type_map(schema.fields.iter());
+    let field_types = super::mutation_sources::field_types(
+        &schema.fields,
+        statement.using.as_ref(),
+        &statement.ctes,
+        catalog,
+        oids,
+    );
     if let Some(filter) = &statement.filter {
         infer_parameter_type_from_expected_expr(filter, &DataType::Boolean, oids);
         infer_parameter_type_oids_expr(filter, &field_types, catalog, oids);

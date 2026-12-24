@@ -1,5 +1,5 @@
 use crate::request::RequestControlState;
-use crate::statement::OrderedJoinCounts;
+use crate::statement::{OrderedJoinCounts, OrderedPage};
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -271,6 +271,25 @@ impl QueryExecutionControls {
     #[must_use]
     pub fn hybrid_fallback(&self) -> Option<&'static str> {
         self.request.statement().hybrid_fallback()
+    }
+
+    pub fn begin_ordered_page(&self) {
+        self.request.statement().begin_ordered_page();
+    }
+
+    pub fn record_page_entries(&self, entries: usize) {
+        self.request.statement().record_page_entries(entries);
+    }
+
+    pub fn record_page_path(&self, path: &'static str, rows: usize, fallback: &'static str) {
+        self.request
+            .statement()
+            .record_page_path(path, rows, fallback);
+    }
+
+    #[must_use]
+    pub fn ordered_page(&self) -> Option<OrderedPage> {
+        self.request.statement().ordered_page()
     }
 
     pub fn record_column_vector_top_k(&self) {

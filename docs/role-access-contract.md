@@ -13,9 +13,10 @@ privileges are outside this profile and reject deterministically.
 
 A role name is read as PostgreSQL reads an identifier. Quotes only delimit a
 name and keep its spelling, so `"Reader"` and `reader` are two roles; an
-unquoted name is folded to lower case. A client that logs in with capitals
-reaches the role of the lower-case name when no role has the spelling it sent,
-as it did before.
+unquoted name is folded to lower case. Spaces inside the quotes belong to the
+name, and a login name or `CASSIE_OIDC_ROLE` is not trimmed either. A client
+that logs in with capitals reaches the role of the lower-case name when no role
+has the spelling it sent, as it did before.
 
 Versions before #2134 stored a quoted name in lower case with its quotes, so
 `CREATE ROLE "MixedRole"` made a role called `"mixedrole"`. Those records are

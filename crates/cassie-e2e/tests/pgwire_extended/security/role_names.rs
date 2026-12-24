@@ -96,6 +96,51 @@ fn should_store_a_quoted_role_name_without_its_quotes() {
 }
 
 #[test]
+fn should_keep_the_spaces_of_a_quoted_role_name() {
+    // Arrange
+    let created = ["\" reader \"", "\"reader \"", "reader"];
+
+    // Act
+    let (refused, names, user, left) = with_wire_fixture(|fixture| async move {
+        let mut admin = fixture.connect().await;
+        let mut refused = Vec::new();
+        for role in created {
+            refused.extend(create_role(&mut admin, role, test_root_password()).await);
+        }
+        let names = role_names(&mut admin).await;
+        let user = logs_in_as(&fixture, " reader ", test_root_password());
+        admin.frames("DROP ROLE \" reader \"").await;
+        (refused, names, user, role_names(&mut admin).await)
+    });
+
+    // Assert
+    assert_eq!(refused, Vec::<String>::new());
+    assert_eq!(names, [" reader ", "reader", "reader ", "root"]);
+    assert_eq!(user.as_deref(), Some(" reader "));
+    assert_eq!(left, ["reader", "reader ", "root"]);
+}
+
+#[test]
+fn should_find_a_role_with_spaces_that_was_stored_with_quotes() {
+    // Arrange
+    let stored = "\" old \"";
+
+    // Act
+    let (user, refused, left) = with_wire_fixture(|fixture| async move {
+        create_stored_quoted_role(&fixture, stored, test_root_password());
+        let user = logs_in_as(&fixture, " old ", test_root_password());
+        let mut admin = fixture.connect().await;
+        let refused = refused(&mut admin, &["DROP ROLE \" old \""]).await;
+        (user, refused, role_names(&mut admin).await)
+    });
+
+    // Assert
+    assert_eq!(user.as_deref(), Some(stored));
+    assert_eq!(refused, Vec::new());
+    assert_eq!(left, ["root"]);
+}
+
+#[test]
 fn should_log_in_a_quoted_role_under_its_name() {
     // Arrange
     let created = "\"MixedRole\"";

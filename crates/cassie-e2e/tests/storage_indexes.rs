@@ -140,6 +140,8 @@ mod support_sql_fixture;
 
 #[path = "storage_indexes/read_paths/filtered_order_read.rs"]
 mod filtered_order_read;
+#[path = "storage_indexes/read_paths/ordered_cursor.rs"]
+mod ordered_cursor;
 
 #[path = "storage_indexes/types/temporal/instant_equality.rs"]
 mod types_temporal_instant_equality;

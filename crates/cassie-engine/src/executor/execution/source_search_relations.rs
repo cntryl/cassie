@@ -3,6 +3,7 @@
 //! as a query of that relation alone does.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use cassie_storage::adapter::RowDecode;
 
@@ -69,7 +70,7 @@ pub(super) fn contexts(
     cte_context: &mut CteContext,
     fields: &SearchFields,
     statistics: bool,
-) -> Result<HashMap<String, SearchContext>, QueryError> {
+) -> Result<HashMap<String, Arc<SearchContext>>, QueryError> {
     let mut contexts = HashMap::new();
     if fields.references.is_empty() || !matches!(source, QuerySource::Join { .. }) {
         return Ok(contexts);
@@ -92,15 +93,15 @@ pub(super) fn contexts(
     }
     for (position, references) in searched {
         let relation = &relations[position];
-        let context = relation_context(
+        let context = Arc::new(relation_context(
             env,
             (relation.source, &relation.table),
             cte_context,
             &references,
             statistics,
-        )?;
+        )?);
         for reference in references {
-            contexts.insert(reference.clone(), context.clone());
+            contexts.insert(reference.clone(), Arc::clone(&context));
         }
     }
     Ok(contexts)
@@ -114,7 +115,7 @@ pub(in crate::executor::execution) fn condition_settings(
     ctes: &[CommonTableExpression],
     cte_context: &mut CteContext,
     fields: &SearchFields,
-) -> Result<HashMap<String, SearchContext>, QueryError> {
+) -> Result<HashMap<String, Arc<SearchContext>>, QueryError> {
     if matches!(source, QuerySource::Join { .. }) {
         return contexts(env, source, ctes, cte_context, fields, false);
     }
@@ -123,9 +124,10 @@ pub(in crate::executor::execution) fn condition_settings(
     };
     let references = fields.references.iter().collect::<Vec<_>>();
     let context = relation_context(env, (source, &table), cte_context, &references, false)?;
+    let context = Arc::new(context);
     Ok(references
         .into_iter()
-        .map(|reference| (reference.clone(), context.clone()))
+        .map(|reference| (reference.clone(), Arc::clone(&context)))
         .collect())
 }
 
@@ -219,14 +221,18 @@ pub(super) fn relation_context(
     }
     let (batches, _) =
         execute_query_source(env, unaliased(source), cte_context, false, None, None)?;
-    Ok(SearchContext::from_rows(
-        batches.iter().flatten(),
+    let mut statistics = SearchStatistics::new(
         &text_fields,
         &options.boost,
         &options.k1,
         &options.b,
         &options.analyzer,
-    ))
+    );
+    let mut vocabulary_memory = env.controls.reserve_query_memory(0)?;
+    for row in batches.iter().flatten() {
+        vocabulary_memory.try_grow(statistics.add(row))?;
+    }
+    Ok(statistics.finish().with_memory(vocabulary_memory))
 }
 
 /// The settings of the `references` that an aggregate searches in the stored
@@ -305,5 +311,5 @@ fn stored_table_statistics(
     env.cassie
         .runtime
         .record_read_path_collection_scan(table, schema.fields.len(), rows);
-    Ok(Some(statistics.finish()))
+    Ok(Some(statistics.finish().with_memory(vocabulary_memory)))
 }

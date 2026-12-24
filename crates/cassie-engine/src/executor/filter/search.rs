@@ -1,3 +1,7 @@
+use std::sync::Arc;
+
+use cassie_runtime::controls::QueryMemoryReservation;
+
 use super::{AnalyzerConfig, Deserialize, HashMap, HashSet, Serialize, Value};
 use crate::executor::batch::RowAccess;
 use crate::types::numeric::usize_to_f64;
@@ -16,8 +20,13 @@ pub(crate) struct SearchContext {
     #[serde(skip)]
     pub(super) prepared_queries: super::search_prepared::PreparedQueryCache,
     /// Joined columns that search their own relation, keyed by the column as written.
-    #[serde(default)]
-    relations: HashMap<String, SearchContext>,
+    /// The columns of one relation share its context. Never serialized: only the
+    /// statistics of a single table are cached.
+    #[serde(skip)]
+    relations: HashMap<String, Arc<SearchContext>>,
+    /// The reserved bytes of the counted words, kept as long as the words are.
+    #[serde(skip)]
+    memory: Option<Arc<QueryMemoryReservation>>,
 }
 
 /// The bytes that a term of the vocabulary takes besides its text.
@@ -380,18 +389,25 @@ impl SearchContext {
             field_analyzer: statistics.field_analyzer.clone(),
             prepared_queries: super::search_prepared::PreparedQueryCache::default(),
             relations: HashMap::new(),
+            memory: None,
         }
     }
 
     /// `self`, with the columns of `relations` searching their own context.
-    pub(crate) fn with_relations(mut self, relations: HashMap<String, SearchContext>) -> Self {
+    pub(crate) fn with_relations(mut self, relations: HashMap<String, Arc<SearchContext>>) -> Self {
         self.relations = relations;
+        self
+    }
+
+    /// Keeps `memory`, which was reserved for the counted words, with them.
+    pub(crate) fn with_memory(mut self, memory: QueryMemoryReservation) -> Self {
+        self.memory = Some(Arc::new(memory));
         self
     }
 
     /// The context that `field` searches with.
     pub(crate) fn of_field(&self, field: &str) -> &Self {
-        self.relations.get(field).unwrap_or(self)
+        self.relations.get(field).map_or(self, Arc::as_ref)
     }
 
     pub(crate) fn from_rows<'a, I, R>(

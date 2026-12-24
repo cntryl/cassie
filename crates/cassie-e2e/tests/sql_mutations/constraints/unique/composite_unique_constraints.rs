@@ -130,6 +130,44 @@ fn should_reject_only_whole_tuple_duplicates_of_a_composite_unique_constraint() 
 }
 
 #[test]
+fn should_enforce_a_unique_constraint_that_shares_a_column_with_the_primary_key() {
+    // Arrange
+    let (cassie, session, path) = start(
+        "composite-unique-beside-key",
+        &[
+            "CREATE TABLE two (z INT, y INT, n INT, PRIMARY KEY (z, y), CONSTRAINT two_ny UNIQUE (n, y))",
+            "CREATE TABLE one (a INT, b INT, PRIMARY KEY (a, b), CONSTRAINT one_b UNIQUE (b))",
+            "INSERT INTO two (z, y, n) VALUES (1, 1, 1), (1, 2, 1), (2, 1, 2)",
+            "INSERT INTO one (a, b) VALUES (1, 1), (1, 2)",
+        ],
+    );
+
+    // Act
+    let refused = [
+        "INSERT INTO two (z, y, n) VALUES (3, 1, 1)",
+        "UPDATE two SET n = 1 WHERE z = 2",
+    ]
+    .map(|sql| violated_constraint(cassie.execute_sql(&session, sql, vec![])));
+    let one = cassie.execute_sql(&session, "INSERT INTO one (a, b) VALUES (2, 2)", vec![]);
+    let rows = ["two", "one"].map(|table| {
+        cassie
+            .execute_sql(&session, &format!("SELECT count(*) FROM {table}"), vec![])
+            .expect("count rows")
+            .rows()
+            .to_vec()
+    });
+
+    // Assert
+    assert_eq!(
+        refused.each_ref().map(Option::as_deref),
+        [Some("two_ny"), Some("two_ny")]
+    );
+    assert!(violated_constraint(one).is_some());
+    assert_eq!(rows, [int_ids(&[3]), int_ids(&[2])]);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
 fn should_manage_a_composite_unique_constraint_through_alter_table() {
     // Arrange
     let (cassie, session, path) = start(

@@ -1,10 +1,16 @@
 //! A column of a joined or derived relation searches with its table's full-text
 //! index options and scores against its table, as a query of the table alone does.
 
+use std::time::Instant;
+
 use super::support_sql as support;
 
 use cassie::app::{Cassie, CassieSession};
+use cassie::config::CassieRuntimeLimits;
 use cassie::types::Value;
+use cassie_runtime::cache::ExecutionMode;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 /// Index options, three bodies, a query and the ids that match it only with
 /// those options.
@@ -436,5 +442,66 @@ fn should_read_the_table_of_a_search_for_an_outer_word_once() {
     assert_ne!(
         answers[0], answers[1],
         "the index settings change the answer"
+    );
+}
+
+/// Holds the counted words of one table of `wide_words`, but not of two.
+const ONE_VOCABULARY: usize = 256 * 1024;
+
+/// A table of 20 texts with 100 words each that no other text has.
+fn wide_words(cassie: &Cassie, session: &CassieSession, name: &str) {
+    let bodies = (0..20)
+        .map(|row| {
+            (0..100)
+                .map(|word| format!("w{}", row * 100 + word))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>();
+    let bodies = bodies.iter().map(String::as_str).collect::<Vec<_>>();
+    table(cassie, session, name, "analyzer = 'simple'", &bodies);
+}
+
+fn within_one_vocabulary(
+    cassie: &Cassie,
+    session: &CassieSession,
+    sql: &str,
+) -> Result<usize, CassieError> {
+    let limits = CassieRuntimeLimits {
+        query_memory_budget_bytes: ONE_VOCABULARY,
+        ..CassieRuntimeLimits::default()
+    };
+    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    cassie
+        .execute_sql_with_controls(session, sql, vec![], ExecutionMode::SimpleQuery, &controls)
+        .map(|result| result.rows().len())
+}
+
+#[test]
+fn should_count_the_statistics_of_every_joined_table_against_the_budget() {
+    // Arrange
+    let cassie = support::new_in_memory_cassie().expect("cassie");
+    let session = cassie.create_session("tester", None);
+    wide_words(&cassie, &session, "wide_a");
+    wide_words(&cassie, &session, "wide_b");
+    let source = "FROM wide_a a JOIN wide_b b ON b.id = a.id";
+
+    // Act
+    let one = within_one_vocabulary(
+        &cassie,
+        &session,
+        &format!("SELECT a.id, search_score(a.body, 'w1') {source}"),
+    );
+    let both = within_one_vocabulary(
+        &cassie,
+        &session,
+        &format!("SELECT search_score(a.body, 'w1'), search_score(b.body, 'w1') {source}"),
+    );
+
+    // Assert
+    assert!(matches!(one, Ok(20)), "one table: {one:?}");
+    assert!(
+        matches!(both, Err(CassieError::ResourceLimit(_))),
+        "both tables: {both:?}"
     );
 }

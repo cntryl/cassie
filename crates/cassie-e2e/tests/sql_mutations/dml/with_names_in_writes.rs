@@ -293,6 +293,50 @@ const NESTED_CHANGES: [&str; 3] = [
      RETURNING id) SELECT * FROM u",
 ];
 
+/// Statements in which a `WITH` list inside a write reads a name of the
+/// statement's list that it defines itself, so PostgreSQL reads the outer
+/// query. A copy of the outer query cannot be put there, and the name must not
+/// fall back to the table `s`.
+const SHADOWED: [&str; 7] = [
+    "WITH s AS (SELECT id, v FROM src) UPDATE held SET v = \
+     (WITH s AS (SELECT max(v) AS v FROM s) SELECT v FROM s)",
+    "WITH s AS (SELECT id, v FROM src) DELETE FROM held WHERE id IN \
+     (WITH s AS (SELECT id FROM s WHERE v < 0) SELECT id FROM s)",
+    "WITH s AS (SELECT id, v FROM src) INSERT INTO held VALUES \
+     (3, (WITH s AS (SELECT max(v) AS v FROM s) SELECT v FROM s))",
+    "WITH s AS (SELECT id, v FROM src) INSERT INTO held VALUES (3, 0) \
+     RETURNING (WITH s AS (SELECT max(v) AS v FROM s) SELECT v FROM s)",
+    "WITH s AS (SELECT id, v FROM src) UPDATE held SET v = \
+     (WITH y AS (SELECT max(v) AS v FROM s), s AS (SELECT 5 AS v) SELECT y.v FROM y, s)",
+    "WITH s AS (SELECT id, v FROM src), u AS (UPDATE held SET v = \
+     (WITH s AS (SELECT max(v) AS v FROM s) SELECT v FROM s) RETURNING v) SELECT * FROM u",
+    "WITH s AS (SELECT id, v FROM src), u AS (WITH s AS (SELECT max(v) AS v FROM s) \
+     UPDATE held SET v = (SELECT v FROM s) RETURNING v) SELECT * FROM u",
+];
+
+/// Inner lists that redefine a name without reading the outer query, or read
+/// it under another name.
+const REDEFINED: [Case; 3] = [
+    (
+        "WITH s AS (SELECT id, v FROM src) UPDATE held SET v = \
+         (WITH s AS (SELECT 5 AS v) SELECT v FROM s) WHERE id = 1",
+        HELD,
+        &[&[1, 5], &[2, 20]],
+    ),
+    (
+        "WITH s AS (SELECT id, v FROM src) UPDATE held SET v = \
+         (WITH y AS (SELECT max(v) AS v FROM s) SELECT v FROM y) WHERE id = 1",
+        HELD,
+        &[&[1, 200], &[2, 20]],
+    ),
+    (
+        "WITH s AS (SELECT id, v FROM src) INSERT INTO held SELECT 3, \
+         (WITH s AS (SELECT max(v) AS v FROM s) SELECT v FROM s)",
+        HELD,
+        &[&[1, 10], &[2, 20], &[3, 200]],
+    ),
+];
+
 fn fixture(label: &str) -> SqlFixture {
     sql_fixture(label, &SETUP)
 }
@@ -480,6 +524,53 @@ fn should_refuse_a_data_changing_query_below_the_top_level() {
                 fixture.rows("SELECT count(*) FROM log"),
             );
             (sql, code, state)
+        })
+        .to_vec();
+
+    // Assert
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn should_refuse_an_inner_list_that_reads_a_name_it_redefines() {
+    // Arrange
+    let untouched = ints(&[&[1, 10], &[2, 20]]);
+    let expected = SHADOWED
+        .map(|sql| (sql, "0A000".to_string(), untouched.clone()))
+        .to_vec();
+
+    // Act
+    let actual = SHADOWED
+        .map(|sql| {
+            let fixture = fixture("with-names-shadowed");
+            let code = match fixture.execute(sql) {
+                Ok(_) => "accepted".to_string(),
+                Err(error) => error.sql_state().to_string(),
+            };
+            (sql, code, fixture.rows(HELD))
+        })
+        .to_vec();
+
+    // Assert
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn should_run_an_inner_list_that_redefines_a_name_of_the_statement() {
+    // Arrange
+    let expected = REDEFINED
+        .map(|(sql, _, rows)| (sql, Ok::<_, String>(ints(rows))))
+        .to_vec();
+
+    // Act
+    let actual = REDEFINED
+        .map(|(sql, check, _)| {
+            let fixture = fixture("with-names-redefined");
+            let result = fixture
+                .execute(sql)
+                .map(|_| fixture.rows(check))
+                .map_err(|error| error.to_string());
+            (sql, result)
         })
         .to_vec();
 

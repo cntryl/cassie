@@ -223,9 +223,7 @@ impl Cassie {
                 columns.len(),
             )?
         };
-        if !as_query.column_names.is_empty()
-            && as_query.column_names.len() + hidden.len() != columns.len()
-        {
+        if as_query.column_names.len() + hidden.len() > columns.len() {
             return Err(CassieError::Planner(format!(
                 "CREATE TABLE AS column list has {} names but query returns {} columns",
                 as_query.column_names.len(),
@@ -236,27 +234,31 @@ impl Cassie {
             .iter()
             .map(|column| column.name.clone())
             .collect::<Vec<_>>();
-        if as_query.column_names.is_empty() {
-            crate::sql::binder::validate_unique_output_column_names(&output_names)?;
-        } else {
-            crate::sql::binder::validate_unique_output_column_names(&as_query.column_names)?;
-        }
-        let domains = self.ctas_output_domains(&as_query.query.statement, &output_names);
+        // A shorter list names the first columns; the others keep theirs.
         let mut listed = as_query.column_names.iter();
-        columns
+        let names = output_names
             .iter()
             .enumerate()
-            .map(|(index, column)| {
-                let name = (!hidden.contains(&index))
+            .map(|(index, name)| {
+                (!hidden.contains(&index))
                     .then(|| listed.next().cloned())
                     .flatten()
                     .unwrap_or_else(|| {
-                        if column.name.is_empty() {
+                        if name.is_empty() {
                             format!("column{}", index + 1)
                         } else {
-                            column.name.clone()
+                            name.clone()
                         }
-                    });
+                    })
+            })
+            .collect::<Vec<_>>();
+        crate::sql::binder::validate_unique_output_column_names(&names)?;
+        let domains = self.ctas_output_domains(&as_query.query.statement, &output_names);
+        columns
+            .iter()
+            .zip(names)
+            .enumerate()
+            .map(|(index, (column, name))| {
                 let data_type = match domains.get(index).cloned().flatten() {
                     Some(domain) => crate::types::DataType::Domain(domain),
                     None => self

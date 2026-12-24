@@ -65,7 +65,9 @@ grant-cleanup boundary and do not qualify #833's broader acceptance.
 The role authenticated at connection startup remains the authorization
 principal for the session. Direct grants are checked at statement admission,
 including prepared Bind/Execute, pgwire COPY and every supported query or DML
-path. Schema USAGE is required to resolve relations in that schema. A table
+path. SQL `PREPARE` and `DECLARE CURSOR` check the privileges of their
+statement before anything is described, as `Parse` does; PostgreSQL checks a
+prepared statement only when it runs. Schema USAGE is required to resolve relations in that schema. A table
 operation requires its matching table privilege. SELECT is also required when
 the statement reads existing target-column values: UPDATE or DELETE predicates,
 assignments, sources, subqueries and returned target columns; INSERT query

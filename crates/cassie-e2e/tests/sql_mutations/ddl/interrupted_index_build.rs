@@ -284,7 +284,7 @@ fn should_finish_a_vector_index_once_its_rows_hold_their_embeddings() {
     });
 
     // Act
-    let _ = fixture.cassie.execute_sql_with_cancellation(
+    let build = fixture.cassie.execute_sql_with_cancellation(
         &fixture.session,
         "CREATE INDEX docs_v ON docs USING vector (embedding) WITH (source_field = body)",
         vec![],
@@ -297,7 +297,7 @@ fn should_finish_a_vector_index_once_its_rows_hold_their_embeddings() {
 
     // Assert
     assert_eq!(next, "ok");
-    assert_eq!(index, 1);
+    assert_eq!(index, 1, "{:?}", build.err());
 }
 
 #[test]

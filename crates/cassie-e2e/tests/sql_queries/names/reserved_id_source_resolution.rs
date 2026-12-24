@@ -261,7 +261,7 @@ fn should_preserve_implicit_identity_given_aliased_wildcard_ctes_when_columns_ar
         "WITH c AS (SELECT * FROM cte_identity_alias) SELECT x.id FROM c AS x",
         "WITH c AS (SELECT * FROM cte_identity_alias) SELECT id FROM c AS x",
         "WITH c AS (SELECT * FROM cte_identity_alias) SELECT x._id FROM c AS x",
-        "WITH c AS (SELECT * FROM cte_identity_alias) SELECT x.key FROM c AS x(key,label)",
+        "WITH c AS (SELECT * FROM cte_identity_alias) SELECT x._id FROM c AS x(key)",
     ];
     // Act
     let results = queries.map(|sql| cassie.execute_sql(&session, sql, vec![]));
@@ -272,7 +272,7 @@ fn should_preserve_implicit_identity_given_aliased_wildcard_ctes_when_columns_ar
     );
     let hidden = cassie.execute_sql(
         &session,
-        "WITH c AS (SELECT * FROM cte_identity_alias) SELECT x.id FROM c AS x(key,label)",
+        "WITH c AS (SELECT * FROM cte_identity_alias) SELECT x.id FROM c AS x(key)",
         vec![],
     );
     // Assert

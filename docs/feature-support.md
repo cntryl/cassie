@@ -304,6 +304,8 @@ Every stored document carries an internal identity. It is exposed under the rese
 
 A table may declare its own `id` column. When it does, `id` is an ordinary column everywhere: `SELECT`, `WHERE`, `ORDER BY`, `GROUP BY`, `UPDATE`, `DELETE`, and `ALTER TABLE DROP COLUMN` all resolve the user's stored value. When a table does not declare `id`, a bare `id` reference resolves to the internal identity, which is the long-standing default and the value `SELECT *` returns in its leading column.
 
+A column alias list (`FROM t x(a, b)`, `WITH c(a, b) AS (SELECT * ...)`, a view or `CREATE TABLE AS` column list) names the declared columns in order, as in PostgreSQL. The internal identity takes no name from the list, and a `*` over a list does not show it; `_id` still reads it. More names than declared columns are refused with `42P10`.
+
 This resolution is uniform across single-table reads, joins, set operations, derived tables, CTE references, and `INSERT ... SELECT`. A subquery or CTE that projects an explicit `id` output column passes that column to its consumer unchanged.
 
 `_id` can be named directly against a base table in a select list, `WHERE`, and `ORDER BY`, and always returns the internal identity, including on a table that declares its own `id`. `ORDER BY <indexed column>, _id` keeps the ordered scalar-index read path with the identity as a deterministic tiebreaker. A derived relation exposes only the columns it projects, so `id` or `_id` that its body does not project is an unresolvable column reference rather than NULL. In a select list, `relation.*` expands only columns visible through that source namespace, including for CTEs and derived relations; an unknown qualifier fails binding.

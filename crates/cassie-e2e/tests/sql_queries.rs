@@ -241,6 +241,9 @@ mod reserved_id_alter_table_shadowing;
 #[path = "sql_queries/ordering/order_by_ordinals.rs"]
 mod order_by_ordinals;
 
+#[path = "sql_queries/ordering/order_by_output_name.rs"]
+mod order_by_output_name;
+
 #[path = "sql_queries/grammar/identifiers/case_resolution.rs"]
 mod identifier_case_resolution;
 

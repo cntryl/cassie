@@ -291,23 +291,27 @@ fn should_restart_after_adding_a_column_given_a_small_query_budget() {
     let _ = std::fs::remove_dir_all(path);
 }
 
+/// An earlier version raised the generation without stamping the index.
+fn leave_time_series_index_behind(cassie: &Cassie) {
+    let mut behind = manifest(cassie);
+    behind["generation"] = serde_json::json!(generation(cassie, "readings") - 1);
+    cassie
+        .midge
+        .raw_put(
+            StorageFamily::Data,
+            &manifest_key(cassie),
+            &serde_json::to_vec(&behind).expect("manifest bytes"),
+        )
+        .expect("leave the time-series index behind");
+}
+
 #[test]
 fn should_start_with_indexes_left_unused_when_their_repair_does_not_fit() {
     // Arrange
     let path = support::data_dir("unrepairable-index-restart");
     let (cassie, session) = open(&path, None);
     seed(&cassie, &session);
-    // An earlier version raised the generation without stamping the index.
-    let mut behind = manifest(&cassie);
-    behind["generation"] = serde_json::json!(generation(&cassie, "readings") - 1);
-    cassie
-        .midge
-        .raw_put(
-            StorageFamily::Data,
-            &manifest_key(&cassie),
-            &serde_json::to_vec(&behind).expect("manifest bytes"),
-        )
-        .expect("leave the time-series index behind");
+    leave_time_series_index_behind(&cassie);
     let state = cassie
         .midge
         .vector_state_key_for_diagnostics(&collection(&cassie, "vecs"), "embedding")
@@ -377,6 +381,33 @@ fn should_leave_an_index_unused_when_it_cannot_be_checked() {
     let reported = format!("{reported:?}");
     assert!(reported.contains("readings_ts"), "{reported}");
     assert!(!used, "an unchecked index must not answer queries");
+    drop(session);
+    drop(cassie);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
+fn should_forget_a_refused_repair_with_its_dropped_index() {
+    // Arrange
+    let path = support::data_dir("dropped-unrepaired-index");
+    let (cassie, session) = open(&path, None);
+    seed(&cassie, &session);
+    leave_time_series_index_behind(&cassie);
+    drop(session);
+    drop(cassie);
+    let (cassie, session) = open(&path, Some(SMALL_BUDGET));
+
+    // Act
+    run_all(&cassie, &session, &["DROP INDEX readings_ts"]);
+    let reported = run(
+        &cassie,
+        &session,
+        "SELECT artifact FROM pg_catalog.pg_maintenance_debt ORDER BY artifact",
+    );
+
+    // Assert
+    let reported = format!("{reported:?}");
+    assert!(!reported.contains("readings_ts"), "{reported}");
     drop(session);
     drop(cassie);
     let _ = std::fs::remove_dir_all(path);

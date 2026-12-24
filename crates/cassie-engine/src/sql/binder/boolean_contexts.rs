@@ -431,6 +431,9 @@ pub(super) fn validate_value(
     enum_operands::validate_assignment(expr, types, expected)?;
     validate_expression(expr, types, catalog, context)?;
     super::conditional_types::validate_expression(expr, types)?;
+    if let Some(expected) = expected {
+        super::temporal_arrays::assignment(expr, types, expected);
+    }
     Ok(())
 }
 

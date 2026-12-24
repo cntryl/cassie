@@ -1,4 +1,5 @@
 //! Resolve text and BYTEA concatenation before their shared carriers are evaluated.
+use super::temporal_arrays;
 use crate::sql::ast::{BinaryOp, CastIdentity, Expr};
 use crate::types::DataType;
 use cassie_runtime::CassieError;
@@ -96,8 +97,13 @@ pub(super) fn qualify(
         .flatten()
         .find(|kind| matches!(kind, DataType::Array(_)));
     if let Some(array_type) = array_type {
-        qualify_array_operand(left, left_type, array_type);
-        qualify_array_operand(right, right_type, array_type);
+        let kinds = [left_type, right_type].into_iter().flatten();
+        let joined = temporal_arrays::joined(array_type, kinds);
+        for (operand, kind) in [(left, left_type), (right, right_type)] {
+            if !temporal_arrays::fit(operand, kind, &joined) {
+                qualify_array_operand(operand, kind, &joined);
+            }
+        }
         return;
     }
     let json_left = left_type.is_some_and(DataType::is_json);

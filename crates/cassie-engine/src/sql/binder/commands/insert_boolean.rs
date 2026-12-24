@@ -1,11 +1,11 @@
 //! Destination Boolean context for INSERT VALUES and SELECT projections.
 
-use super::super::{boolean_contexts, coalesce_results::ResultTypes};
+use super::super::{boolean_contexts, coalesce_results::ResultTypes, temporal_arrays};
 use super::{
     BindingContext, Catalog, CollectionSchema, DataType, Expr, HashMap, InsertSource, SelectItem,
 };
 use crate::sql::ast::{CommonTableExpression, InsertStatement, QuerySource, SelectStatement};
-use crate::types::Schema;
+use crate::types::{FieldSchema, Schema};
 use cassie_runtime::CassieError;
 
 pub(super) fn validate(
@@ -155,27 +155,7 @@ fn validate_select(
     )?
     .with_resolved_coalesce_domains(scope.resolved_domains);
     let ctes: Vec<_> = scope.ctes.iter().chain(&select.ctes).cloned().collect();
-    let wildcard = if select
-        .projection
-        .iter()
-        .any(|item| matches!(item, SelectItem::Wildcard))
-    {
-        let functions = crate::catalog::function_resolution::functions_for_scope(
-            &catalog.list_functions(),
-            &context.database,
-            &context.search_path,
-            context.scopes_database_objects(),
-        );
-        super::super::wildcard::wildcard_output_fields_with_parameters(
-            &select.source,
-            &ctes,
-            catalog,
-            &functions,
-            scope.parameter_types,
-        )?
-    } else {
-        Vec::new()
-    };
+    let wildcard = wildcard_fields(select, &ctes, catalog, context, scope.parameter_types)?;
     let width: usize = select
         .projection
         .iter()
@@ -192,6 +172,10 @@ fn validate_select(
         return Ok(());
     }
     boolean_contexts::validate_select_with_types(select, &types, catalog, context)?;
+    let targets = (0..width)
+        .map(|index| expected_type(index, columns, schema))
+        .collect::<Vec<_>>();
+    temporal_arrays::wildcard(&mut select.projection, &select.source, &wildcard, &targets);
     let mut index = 0;
     for item in &mut select.projection {
         if matches!(item, SelectItem::Wildcard) {
@@ -234,6 +218,36 @@ fn validate_select(
     Ok(())
 }
 
+/// The columns that `*` selects, when the projection has one.
+fn wildcard_fields(
+    select: &SelectStatement,
+    ctes: &[CommonTableExpression],
+    catalog: &Catalog,
+    context: &BindingContext,
+    parameter_types: &[i32],
+) -> Result<Vec<FieldSchema>, CassieError> {
+    if !select
+        .projection
+        .iter()
+        .any(|item| matches!(item, SelectItem::Wildcard))
+    {
+        return Ok(Vec::new());
+    }
+    let functions = crate::catalog::function_resolution::functions_for_scope(
+        &catalog.list_functions(),
+        &context.database,
+        &context.search_path,
+        context.scopes_database_objects(),
+    );
+    super::super::wildcard::wildcard_output_fields_with_parameters(
+        &select.source,
+        ctes,
+        catalog,
+        &functions,
+        parameter_types,
+    )
+}
+
 fn validate_item(
     item: &mut SelectItem,
     types: &ResultTypes,
@@ -269,7 +283,11 @@ fn validate_item(
             None => Ok(()),
         },
         SelectItem::Wildcard => Ok(()),
+    }?;
+    if let Some(expected) = expected {
+        temporal_arrays::selected(item, types, expected);
     }
+    Ok(())
 }
 
 fn validate_known_type(

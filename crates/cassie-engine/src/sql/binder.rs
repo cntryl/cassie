@@ -129,6 +129,7 @@ mod network_literals;
 mod rollup_statements;
 mod session_constants;
 mod session_dependence;
+mod temporal_arrays;
 mod typed_constants;
 pub(crate) use case_unify::coerce_parameterized_boolean_case_results;
 use rollup_statements::{

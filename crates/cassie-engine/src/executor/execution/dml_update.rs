@@ -643,6 +643,16 @@ fn apply_array_update_value(
             } else {
                 assigned.clone()
             };
+            // The array does not keep the type of a date or time, so the value
+            // is converted before it goes in.
+            let assigned = match session.and_then(CassieSession::binding_temporal_session) {
+                Some(temporal) => {
+                    crate::executor::filter::temporal::assign(&assigned, element_type, &temporal)
+                        .transpose()?
+                        .unwrap_or(assigned)
+                }
+                None => assigned,
+            };
             array_assignment::set_array_element(&mut array, index, assigned)
                 .map_err(map_array_error)?;
         }
@@ -684,8 +694,8 @@ fn apply_array_update_value(
                 .map_err(map_array_error)?;
         }
     }
-    let array =
-        super::document_elements(field, &array, &field_schema.data_type, session)?.unwrap_or(array);
+    let array = super::converted_elements(field, &array, &field_schema.data_type, session)?
+        .unwrap_or(array);
     payload.insert(field.to_string(), array.to_storage_json());
     Ok(())
 }

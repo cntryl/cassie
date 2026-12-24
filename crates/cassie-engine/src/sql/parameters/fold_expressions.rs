@@ -577,7 +577,11 @@ impl Fold<'_, '_> {
                 crate::types::DataType::Array(inner) => *inner,
                 kind => kind,
             };
-            let Some(common) = cassie_binder::conditional::common_case_type(element, kind) else {
+            // `timestamptz[] || timestamp` is a `timestamptz[]`.
+            let Some(common) =
+                crate::executor::filter::temporal::arrays::common_type(&element, &kind)
+                    .or_else(|| cassie_binder::conditional::common_case_type(element, kind))
+            else {
                 self.occurrences.undefined_function("||", 2, None)?;
                 return Ok(Some(Summary::known(0)));
             };

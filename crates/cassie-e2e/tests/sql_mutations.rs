@@ -301,6 +301,10 @@ mod column_type_without_using;
 #[path = "sql_mutations/ddl/alter_table_bare_column.rs"]
 mod alter_table_bare_column;
 
+// Constraints, staged rows and foreign keys across a type change (#2179).
+#[path = "sql_mutations/ddl/column_type_rules.rs"]
+mod column_type_rules;
+
 #[path = "sql_mutations/ddl/sequence_owner_renames.rs"]
 mod sequence_owner_renames;
 

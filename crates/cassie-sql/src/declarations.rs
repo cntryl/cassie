@@ -342,7 +342,7 @@ impl<A> FieldConstraint<A> {
         ]
         .into_iter()
         .flatten()
-        .any(|held| held.eq_ignore_ascii_case(name))
+        .any(|held| held == name)
     }
 
     pub fn clear_foreign_key(&mut self) {
@@ -571,9 +571,7 @@ fn name_new_foreign_keys<A>(
         let taken = |name: &str| {
             existing.iter().chain(earlier.iter()).any(|entry| {
                 entry.references_table.is_some()
-                    && entry
-                        .foreign_key_constraint_name(collection)
-                        .eq_ignore_ascii_case(name)
+                    && entry.foreign_key_constraint_name(collection) == name
             })
         };
         if let Some(name) = &addition.foreign_key_name {

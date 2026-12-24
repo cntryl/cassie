@@ -560,8 +560,8 @@ Compatibility notes:
 
 CHECK constraints:
 
-- A column can have several CHECKs, declared on the column, as table constraints, by `ALTER TABLE ... ADD [CONSTRAINT name] CHECK` or by `ADD COLUMN`. Each one is listed and applied to every written row. An unnamed CHECK is called `<table>_<column>_check`, and a further one of the same column `<table>_<column>_check1`, `2` and so on. A declared name that another constraint of the table has is refused with `42710`. Names are compared without regard to case, also quoted ones.
-- `DROP CONSTRAINT` removes the named CHECK only. `DROP COLUMN` removes every CHECK of the column.
+- A column can have several CHECKs, declared on the column, as table constraints, by `ALTER TABLE ... ADD [CONSTRAINT name] CHECK` or by `ADD COLUMN`. Each one is listed and applied to every written row. An unnamed CHECK is called `<table>_<column>_check`, and a further one of the same column `<table>_<column>_check1`, `2` and so on. A declared name that another constraint of the table has is refused with `42710`. Names of CHECKs and foreign keys that differ only in case are different names, as in PostgreSQL. UNIQUE and PRIMARY KEY names are names of indexes, which Cassie compares without regard to case.
+- `DROP CONSTRAINT` removes the named CHECK only. The name is compared exactly. Older versions stored an unquoted name with its capitals, so a name that differs only in case is also found when it is the only one, where PostgreSQL answers `42704`. `DROP COLUMN` removes every CHECK of the column.
 - The first unnamed CHECK of a column is named after the current table and column names, so a rename changes its name, where PostgreSQL keeps it.
 - A column holds one UNIQUE constraint. In `CREATE TABLE`, a repeated one is the same constraint under its first name, as in PostgreSQL. `ALTER TABLE ... ADD CONSTRAINT name UNIQUE` on a column that has one under another name is refused with `0A000`, where PostgreSQL adds a second constraint.
 

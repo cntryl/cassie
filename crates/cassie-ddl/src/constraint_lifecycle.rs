@@ -1,6 +1,7 @@
 //! Constraint lifecycle policy over explicit SQL and catalog declarations.
 
 use std::cell::OnceCell;
+use std::collections::BTreeSet;
 
 use cassie_core::catalog::declarations::UniqueNullPolicy;
 use cassie_core::catalog::scope::local_name;
@@ -9,7 +10,7 @@ use cassie_sql::column_identifier::ColumnIdentifierPath;
 use cassie_sql::composite_unique::{
     composite_primary_key_constraints, composite_unique_constraints,
 };
-use cassie_sql::declarations::{FieldConstraint, NotNullOwnership};
+use cassie_sql::declarations::{generated_constraint_name, FieldConstraint, NotNullOwnership};
 
 /// One catalog relation supplied in canonical order. Iterating these sets on
 /// demand lets the caller stop fetching constraints at the first dependency.
@@ -104,6 +105,67 @@ pub fn validate_constraint_index_attachment<A>(
     Ok(attached_index_name)
 }
 
+/// The name under which `table` has the constraint that dropping `requested`
+/// removes. Names are compared exactly. Older versions stored an unquoted name
+/// with its capitals, so a name that differs only in case is taken when it is
+/// the only one.
+#[must_use]
+pub fn dropped_constraint_name<A>(
+    table: &str,
+    constraints: &[FieldConstraint<A>],
+    requested: &str,
+) -> Option<String> {
+    let mut spellings = constraint_spellings(table, constraints, requested);
+    if let Some(name) = spellings.take(requested) {
+        return Some(name);
+    }
+    let only = spellings.pop_first();
+    only.filter(|_| spellings.is_empty())
+}
+
+/// The names of constraints that equal `requested` without regard to case.
+fn constraint_spellings<A>(
+    table: &str,
+    constraints: &[FieldConstraint<A>],
+    requested: &str,
+) -> BTreeSet<String> {
+    let names = ConstraintNameMatcher::ignoring_case(table, requested);
+    let mut spellings = BTreeSet::new();
+    for constraint in constraints {
+        let field = constraint.field.as_str();
+        let declared = [
+            (
+                constraint.primary_key,
+                ConstraintKind::PrimaryKey,
+                &constraint.primary_key_name,
+            ),
+            (
+                constraint.unique,
+                ConstraintKind::Unique,
+                &constraint.unique_name,
+            ),
+            (
+                constraint.check.is_some(),
+                ConstraintKind::Check,
+                &constraint.check_name,
+            ),
+            (
+                constraint.references_table.is_some(),
+                ConstraintKind::ForeignKey,
+                &constraint.foreign_key_name,
+            ),
+        ];
+        for (present, kind, name) in declared {
+            if present && names.matches(kind, field, name.as_deref()) {
+                spellings.insert(name.clone().unwrap_or_else(|| {
+                    generated_constraint_name(table, field, kind.generated_suffix())
+                }));
+            }
+        }
+    }
+    spellings
+}
+
 /// Derives state cleanup for a named constraint without performing publication.
 ///
 /// # Errors
@@ -114,7 +176,22 @@ pub fn plan_constraint_drop<A>(
     name: &str,
     if_exists: bool,
 ) -> Result<Option<ConstraintDropPlan<A>>, String> {
-    let names = ConstraintNameMatcher::new(table, name);
+    let missing = || {
+        if if_exists {
+            return Ok(None);
+        }
+        Err(format!(
+            "constraint '{name}' does not exist on collection '{table}'"
+        ))
+    };
+    let spellings = constraint_spellings(table, &constraints, name);
+    let names = if spellings.contains(name) {
+        ConstraintNameMatcher::exact(table, name)
+    } else if spellings.len() > 1 {
+        return missing();
+    } else {
+        ConstraintNameMatcher::ignoring_case(table, name)
+    };
     let dropped_index = constraint_index_to_drop(&constraints, &names);
     let mut constrained_unique_fields = Vec::new();
     let mut found = false;
@@ -165,12 +242,7 @@ pub fn plan_constraint_drop<A>(
         }
     }
     if !found {
-        if if_exists {
-            return Ok(None);
-        }
-        return Err(format!(
-            "constraint '{name}' does not exist on collection '{table}'"
-        ));
+        return missing();
     }
 
     Ok(Some(ConstraintDropPlan {
@@ -470,39 +542,69 @@ enum ConstraintKind {
     ForeignKey,
 }
 
+impl ConstraintKind {
+    /// What a generated name of this kind ends in.
+    const fn generated_suffix(self) -> &'static str {
+        match self {
+            Self::PrimaryKey => "primary_key",
+            Self::Unique => "unique",
+            Self::Check => "check",
+            Self::ForeignKey => "foreign_key",
+        }
+    }
+}
+
 struct ConstraintNameMatcher<'a> {
     table: &'a str,
     requested: &'a str,
+    /// Whether two parts of a name are the same.
+    same: fn(&[u8], &[u8]) -> bool,
     generated: Option<(ConstraintKind, &'a [u8])>,
     generated_field: OnceCell<Option<&'a [u8]>>,
 }
 
 impl<'a> ConstraintNameMatcher<'a> {
-    fn new(table: &'a str, requested: &'a str) -> Self {
+    fn exact(table: &'a str, requested: &'a str) -> Self {
+        Self::new(table, requested, |left, right| left == right)
+    }
+
+    fn ignoring_case(table: &'a str, requested: &'a str) -> Self {
+        Self::new(table, requested, <[u8]>::eq_ignore_ascii_case)
+    }
+
+    fn new(table: &'a str, requested: &'a str, same: fn(&[u8], &[u8]) -> bool) -> Self {
         // generated_constraint_name spells this as "<local table>_<field>_<kind>".
         // Only the kind can be separated by suffix because the other parts can contain underscores.
-        let suffixes: [(ConstraintKind, &[u8]); 4] = [
-            (ConstraintKind::PrimaryKey, b"_primary_key"),
-            (ConstraintKind::Unique, b"_unique"),
-            (ConstraintKind::Check, b"_check"),
-            (ConstraintKind::ForeignKey, b"_foreign_key"),
+        let kinds = [
+            ConstraintKind::PrimaryKey,
+            ConstraintKind::Unique,
+            ConstraintKind::Check,
+            ConstraintKind::ForeignKey,
         ];
-        let generated = suffixes.into_iter().find_map(|(kind, suffix)| {
+        let generated = kinds.into_iter().find_map(|kind| {
+            let suffix = kind.generated_suffix().as_bytes();
             let prefix_len = requested.len().checked_sub(suffix.len())?;
             let (prefix, tail) = requested.as_bytes().split_at(prefix_len);
-            tail.eq_ignore_ascii_case(suffix).then_some((kind, prefix))
+            let prefix = prefix.strip_suffix(b"_")?;
+            same(tail, suffix).then_some((kind, prefix))
         });
         Self {
             table,
             requested,
+            same,
             generated,
             generated_field: OnceCell::new(),
         }
     }
 
+    /// Whether a constraint that is stored as `name` is the requested one.
+    fn is(&self, name: &str) -> bool {
+        (self.same)(name.as_bytes(), self.requested.as_bytes())
+    }
+
     fn matches(&self, kind: ConstraintKind, field: &str, explicit_name: Option<&str>) -> bool {
         if let Some(name) = explicit_name {
-            return name.eq_ignore_ascii_case(self.requested);
+            return self.is(name);
         }
         let Some((requested_kind, prefix)) = self.generated else {
             return false;
@@ -515,13 +617,13 @@ impl<'a> ConstraintNameMatcher<'a> {
             .get_or_init(|| {
                 let relation = local_name(self.table);
                 let (name, field) = prefix.split_at_checked(relation.len())?;
-                if name.eq_ignore_ascii_case(relation.as_bytes()) {
+                if (self.same)(name, relation.as_bytes()) {
                     field.strip_prefix(b"_")
                 } else {
                     None
                 }
             })
-            .is_some_and(|requested_field| requested_field.eq_ignore_ascii_case(field.as_bytes()))
+            .is_some_and(|requested_field| (self.same)(requested_field, field.as_bytes()))
     }
 }
 
@@ -580,7 +682,7 @@ fn constraint_index_to_drop<A>(
 ) -> Option<String> {
     let composite_primary_key = composite_primary_key_constraints(constraints)
         .into_iter()
-        .find(|constraint| constraint.name.eq_ignore_ascii_case(names.requested))
+        .find(|constraint| names.is(&constraint.name))
         .map(|constraint| constraint.name);
     let primary_key = constraints
         .iter()
@@ -595,7 +697,7 @@ fn constraint_index_to_drop<A>(
         .map(|constraint| primary_key_index_name(names.table, constraint));
     let composite_unique = composite_unique_constraints(constraints)
         .into_iter()
-        .find(|constraint| constraint.name.eq_ignore_ascii_case(names.requested))
+        .find(|constraint| names.is(&constraint.name))
         .map(|constraint| constraint.name);
     composite_primary_key
         .or(primary_key)

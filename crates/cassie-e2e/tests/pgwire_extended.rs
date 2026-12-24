@@ -57,6 +57,9 @@ mod utility_values;
 #[path = "pgwire_extended/mutations/quoted_source_aliases.rs"]
 mod quoted_source_aliases;
 
+#[path = "pgwire_extended/mutations/qualified_quoted_tables.rs"]
+mod qualified_quoted_tables;
+
 #[path = "pgwire_extended/mutations/joined_unknown_columns.rs"]
 mod prepared_joined_unknown_columns;
 

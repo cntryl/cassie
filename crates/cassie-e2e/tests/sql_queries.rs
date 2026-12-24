@@ -182,6 +182,9 @@ mod scalar_functions;
 #[path = "sql_queries/functions/function_body_scope.rs"]
 mod function_body_scope;
 
+#[path = "sql_queries/functions/function_body_ids.rs"]
+mod function_body_ids;
+
 // Formerly tests/sql_semantic_regressions.rs.
 #[path = "sql_queries/expressions/sql_semantic_regressions.rs"]
 mod sql_semantic_regressions;

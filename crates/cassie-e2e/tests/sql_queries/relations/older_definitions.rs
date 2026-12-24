@@ -80,7 +80,7 @@ fn without_version(record: &impl serde::Serialize) -> serde_json::Value {
     value
 }
 
-fn age_function(cassie: &Cassie, name: &str) {
+pub(super) fn age_function(cassie: &Cassie, name: &str) {
     let function = cassie.catalog.get_function(name).expect("function");
     let function: cassie::catalog::FunctionMeta =
         serde_json::from_value(without_version(&function)).expect("earlier function");

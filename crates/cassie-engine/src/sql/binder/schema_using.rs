@@ -1,6 +1,6 @@
 //! Bind USING cast provenance against the current per-operation schema.
 use super::{AlterTableOperation, BindingContext, Catalog, CollectionSchema, IndexDefinition};
-use crate::sql::binder::{boolean_contexts, coalesce_results::ResultTypes};
+use crate::sql::binder::{boolean_contexts, coalesce_results::ResultTypes, temporal_arrays};
 use crate::types::FieldSchema;
 use cassie_runtime::CassieError;
 
@@ -12,7 +12,10 @@ pub(super) fn bind(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    let AlterTableOperation::AlterColumnType { using, .. } = operation else {
+    let AlterTableOperation::AlterColumnType {
+        using, data_type, ..
+    } = operation
+    else {
         return Ok(());
     };
     let local = super::local_name(table);
@@ -42,6 +45,7 @@ pub(super) fn bind(
     .with_extra_fields(fields)
     .with_resolved_coalesce_domains(true);
     boolean_contexts::validate_value(using, &types, None, catalog, context)?;
+    temporal_arrays::assignment(using, &types, data_type);
     let mut altered = schema.clone();
     super::apply_bound_alter_to_schema(&mut altered, operation);
     check_indexes(table, &altered, catalog, context)

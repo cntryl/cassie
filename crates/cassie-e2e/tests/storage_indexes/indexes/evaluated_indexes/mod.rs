@@ -16,6 +16,7 @@ mod cases;
 mod coverage;
 mod failed;
 mod retyped;
+mod revised_values;
 mod sessions;
 mod upgrade;
 mod values;

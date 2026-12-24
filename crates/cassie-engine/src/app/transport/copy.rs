@@ -1,5 +1,6 @@
 //! Engine-owned admission and publication for a decoded COPY FROM operation.
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -7,6 +8,7 @@ use crate::app::{
     Cassie, CassieSession, CopyColumn, CopyCommandOwner, CopyIngestOptions, CopyIngestResult,
     FailureAuthority,
 };
+use crate::runtime::QueryWorkerPermit;
 use crate::sql::ast::{CopyStatement, QueryStatement};
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -69,6 +71,19 @@ pub struct CopyExecutionOptions<'a> {
 
 /// Engine-side error from semantic COPY row processing.
 pub use filter::CopyWhereError as CopyOperationError;
+
+/// Refuses a `COPY ... WHERE` condition that names a parameter. A `COPY` has no
+/// values, and a `$n` in the condition would read the copied columns instead.
+///
+/// # Errors
+///
+/// Returns `42P02` for such a condition.
+pub fn check_where_parameters(predicate: &str) -> Result<(), CassieError> {
+    crate::app::query_parameters::require_values_for_text(predicate, 0)
+}
+
+/// The query worker that evaluates the WHERE clause of one COPY.
+pub struct CopyWorker(QueryWorkerPermit);
 
 /// Opaque admitted operation that pins the validated COPY target and write
 /// authority between COPY response framing and publication.
@@ -179,6 +194,42 @@ impl CopyFromOperation {
             controls,
             admission,
         })
+    }
+
+    /// Waits for a query worker under this COPY's own deadline and
+    /// cancellation, as a statement does.
+    ///
+    /// The wait owns what it needs, so it does not borrow the operation.
+    ///
+    /// # Errors
+    ///
+    /// The wait fails if the COPY is canceled or its deadline passes before a
+    /// worker is free.
+    pub fn wait_for_worker(
+        &self,
+        cancellation: &QueryCancellationHandle,
+    ) -> impl Future<Output = Result<CopyWorker, CassieError>> + Send + 'static {
+        let runtime = Arc::clone(&self.cassie.runtime);
+        let controls = self.controls.clone();
+        let cancellation = cancellation.clone();
+        async move {
+            runtime
+                .reserve_pgwire_query_worker(&controls, &cancellation)
+                .await
+                .and_then(|permit| permit.map(CopyWorker).ok_or(CassieError::QueryCanceled))
+        }
+    }
+
+    /// Runs `work` on this thread with the worker it waited for, which the
+    /// statements that `work` evaluates share.
+    pub fn on_worker<T>(&self, worker: Option<CopyWorker>, work: impl FnOnce() -> T) -> T {
+        let _running = worker.map(|CopyWorker(permit)| {
+            self.cassie
+                .runtime
+                .begin_reserved_query(permit)
+                .on_this_thread()
+        });
+        work()
     }
 
     /// Request controls associated with the operation, borrowed for decoding.
@@ -466,6 +517,7 @@ impl CopyFromOperation {
         }
         let filter_rows_memory;
         if let Some(predicate) = options.where_clause {
+            check_where_parameters(predicate)?;
             let (accepted, memory) = filter::filter_rows_for_operation(
                 &self.cassie,
                 &operation_session,

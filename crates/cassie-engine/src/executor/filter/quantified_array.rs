@@ -5,6 +5,8 @@
 //! comparison leaves the result unknown, and the empty array yields false for
 //! ANY and true for ALL.
 use super::{BinaryOp, PredicateResult, QueryError, ScalarValue};
+use crate::types::extended::temporal::ops;
+use crate::types::extended::ExtendedType;
 use cassie_runtime::controls::QueryExecutionControls;
 
 pub(super) fn evaluate(
@@ -79,7 +81,8 @@ fn elements(array: &ScalarValue) -> Result<Option<Vec<ScalarValue>>, QueryError>
 }
 
 /// An element of an untyped text array literal takes the left operand's
-/// numeric type, as the unknown literal is resolved against it.
+/// numeric type, as the unknown literal is resolved against it. A stored
+/// timestamp beside a date or time is a timestamp again.
 fn coerced(left: &ScalarValue, element: &ScalarValue) -> ScalarValue {
     let ScalarValue::Str(text) = element else {
         return element.clone();
@@ -93,8 +96,22 @@ fn coerced(left: &ScalarValue, element: &ScalarValue) -> ScalarValue {
             .trim()
             .parse::<f64>()
             .map_or_else(|_| element.clone(), ScalarValue::Float),
+        ScalarValue::Typed(typed) if ops::is_temporal(typed) => {
+            stored_timestamp(text).unwrap_or_else(|| element.clone())
+        }
         _ => element.clone(),
     }
+}
+
+/// An array holds a timestamp without a zone as the text that a column stores,
+/// which ends in `Z`. A `timestamptz` beside it reads the timestamp in the
+/// session's time zone, not as that text in UTC.
+fn stored_timestamp(text: &str) -> Option<ScalarValue> {
+    if crate::types::temporal::canonical_timestamp(text).ok()? != text {
+        return None;
+    }
+    let kind = ExtendedType::Timestamp { precision: None };
+    kind.parse_text(text).ok().map(ScalarValue::Typed)
 }
 
 fn element(value: &serde_json::Value) -> ScalarValue {

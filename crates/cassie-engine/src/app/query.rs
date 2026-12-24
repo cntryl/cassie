@@ -411,6 +411,7 @@ impl Cassie {
         };
 
         self.ensure_statement_can_execute(session, &explain, controls)?;
+        super::query_parameters::require_parameter_values(&explain, params.len())?;
         let QueryStatement::Explain(statement) = explain.statement else {
             return Err(CassieError::Execution(
                 "expected explain statement after explain wrapping".to_string(),

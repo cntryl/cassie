@@ -11,6 +11,14 @@ use tokio::net::TcpStream;
 pub type Frames = Vec<(u8, Vec<u8>)>;
 pub type Rows = Vec<Vec<Option<String>>>;
 
+/// Rows written as `first:second` separated by spaces.
+#[must_use]
+pub fn text_rows(text: &str) -> Rows {
+    text.split(' ')
+        .map(|row| row.split(':').map(|value| Some(value.to_owned())).collect())
+        .collect()
+}
+
 pub struct WireSession {
     reader: ReadHalf<TcpStream>,
     writer: WriteHalf<TcpStream>,
@@ -23,12 +31,47 @@ impl WireSession {
         wire::read_frames_until_ready_within(&mut self.reader, Duration::from_secs(10)).await
     }
 
+    /// Sends `frames` and returns the answers through `ReadyForQuery`.
+    pub async fn exchange(&mut self, frames: Vec<Vec<u8>>) -> Frames {
+        wire::write_frames(&mut self.writer, frames).await;
+        wire::read_frames_until_ready_within(&mut self.reader, Duration::from_secs(10)).await
+    }
+
+    /// The SQLSTATE that preparing and describing `sql` reports, if any.
+    pub async fn prepare_error(&mut self, sql: &str) -> Option<String> {
+        wire::write_frames(
+            &mut self.writer,
+            vec![
+                wire::parse_frame("", sql),
+                wire::describe_statement_frame(""),
+                wire::sync_frame(),
+            ],
+        )
+        .await;
+        let frames =
+            wire::read_frames_until_ready_within(&mut self.reader, Duration::from_secs(10)).await;
+        wire::error_code(&frames)
+    }
+
     /// # Panics
     /// Panics if any statement in the message reports an error.
     pub async fn rows(&mut self, sql: &str) -> Rows {
         let frames = self.frames(sql).await;
         assert_eq!(wire::error_code(&frames), None, "{sql}");
         wire::data_rows(&frames)
+    }
+
+    /// Creates a role that logs in with the test password. A failure does not
+    /// print the statement, which holds the password.
+    ///
+    /// # Panics
+    /// Panics if the role cannot be created.
+    pub async fn create_login_role(&mut self, role: &str) {
+        let password = crate::support_sql::test_root_password();
+        let frames = self
+            .frames(&format!("CREATE ROLE {role} LOGIN PASSWORD '{password}'"))
+            .await;
+        assert_eq!(wire::error_code(&frames), None, "create the role {role}");
     }
 
     /// Runs one unnamed extended-protocol statement with text parameters.
@@ -51,6 +94,39 @@ impl WireSession {
             wire::read_frames_until_ready_within(&mut self.reader, Duration::from_secs(10)).await;
         assert_eq!(wire::error_code(&frames), None, "{sql}");
         wire::data_rows(&frames)
+    }
+
+    /// Parses one statement with the declared parameter types, describes it and
+    /// runs it with text parameters. Returns the described types and the rows.
+    ///
+    /// # Panics
+    /// Panics if the statement reports an error.
+    pub async fn described_rows(
+        &mut self,
+        sql: &str,
+        declared: &[i32],
+        parameters: &[&str],
+    ) -> (Vec<i32>, Rows) {
+        wire::write_frames(
+            &mut self.writer,
+            vec![
+                wire::parse_frame_with_types("", sql, declared),
+                wire::describe_statement_frame(""),
+                wire::bind_frame("", "", parameters),
+                wire::execute_frame(""),
+                wire::sync_frame(),
+            ],
+        )
+        .await;
+        let frames =
+            wire::read_frames_until_ready_within(&mut self.reader, Duration::from_secs(10)).await;
+        assert_eq!(wire::error_code(&frames), None, "{sql}");
+        let described = frames
+            .iter()
+            .find(|(tag, _)| *tag == b't')
+            .map(|(_, payload)| wire::parse_parameter_description(payload))
+            .expect("ParameterDescription");
+        (described, wire::data_rows(&frames))
     }
 }
 

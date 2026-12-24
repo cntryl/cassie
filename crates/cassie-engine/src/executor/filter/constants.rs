@@ -285,7 +285,7 @@ fn case<R: RowAccess + ?Sized>(
             return Ok(None);
         };
         let condition = if let Some(operand) = &operand {
-            binary_scalar(operand, &BinaryOp::Eq, &condition)?
+            binary_scalar(operand, &BinaryOp::Eq, &condition, controls_of(context))?
         } else {
             condition
         };
@@ -446,7 +446,8 @@ fn between_predicate<R: RowAccess + ?Sized>(
         let right = resolve(right, row, context)?;
         match (left, right) {
             (Some(left), Some(right)) => {
-                symmetric_between::truth(binary_scalar(&left, &op, &right)?).map(Comparison::Known)
+                symmetric_between::truth(binary_scalar(&left, &op, &right, controls_of(context))?)
+                    .map(Comparison::Known)
             }
             _ => Ok(Comparison::Variable),
         }
@@ -472,6 +473,7 @@ fn between<R: RowAccess + ?Sized>(
             operand,
             &if negated { BinaryOp::Lt } else { BinaryOp::Gte },
             &low,
+            controls_of(context),
         )?),
         _ => None,
     };
@@ -484,6 +486,7 @@ fn between<R: RowAccess + ?Sized>(
             operand,
             &if negated { BinaryOp::Gt } else { BinaryOp::Lte },
             &high,
+            controls_of(context),
         )?),
         _ => None,
     };
@@ -495,6 +498,7 @@ fn between<R: RowAccess + ?Sized>(
             &first,
             &if negated { BinaryOp::Or } else { BinaryOp::And },
             &second,
+            controls_of(context),
         )
         .map(Some),
         _ => Ok(None),

@@ -13,7 +13,7 @@ use regex_automata::{
         State,
     },
     util::{captures::Captures, primitives::StateID, syntax},
-    Input, Match, MatchKind,
+    Input, Match, MatchKind, PatternID,
 };
 
 use cassie_runtime::controls::QueryExecutionControls;
@@ -98,6 +98,15 @@ impl Regex {
 
     pub fn find(&self, input: Input<'_>) -> Option<Match> {
         self.vm.find(&mut self.cache.borrow_mut(), input)
+    }
+
+    /// The number of parenthesized subexpressions.
+    pub fn capture_groups(&self) -> usize {
+        self.vm
+            .get_nfa()
+            .group_info()
+            .group_len(PatternID::ZERO)
+            .saturating_sub(1)
     }
 
     pub fn create_captures(&self) -> Captures {

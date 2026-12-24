@@ -45,7 +45,7 @@ impl Cassie {
             session,
             parsed,
             fingerprint,
-            (Vec::new(), &[], call.wire_output),
+            (call.values.to_vec(), call.value_types, call.wire_output),
             call.mode,
             (call.controls, call.authority),
         )?;
@@ -150,6 +150,20 @@ impl Cassie {
                 .ok_or_else(|| CassieError::from(SessionObjectError::missing_cursor(name)))
         })?;
         Ok(output)
+    }
+}
+
+impl CassieSession {
+    /// The result columns of the SQL cursor `name`. A cursor is a portal to
+    /// PostgreSQL, so a wire `Describe` of its name answers with them.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn sql_cursor_columns(&self, name: &str) -> Option<Vec<cassie_runtime::ColumnMeta>> {
+        self.with_session_objects(|objects| {
+            objects
+                .cursor(name)
+                .map(|cursor| cursor.result.columns().to_vec())
+        })
     }
 }
 

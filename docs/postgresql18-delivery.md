@@ -305,6 +305,9 @@ cntryl-tools validate-benchmarks --config .cntryl/repository.toml
 cntryl-tools check-module-sizes --config .cntryl/repository.toml
 ```
 
+Since 2026-12-24 this order is history: the local check in `AGENTS.md` applies,
+and every GitHub check has to pass on the final head before a merge.
+
 Then complete clean adversarial review and mandatory focused probes for Jev gap
 probability ≥0.30. Recheck actual repository-required GitHub rules/checks against
 the final head. Under the user-selected local-first policy, the complete ordered

@@ -85,7 +85,8 @@ pub(super) fn runtime<R: super::RowAccess + ?Sized>(
     evaluate(expr, low, high, *negated, |left, op, right| {
         let left = super::eval_scalar_with_context(row, left, context)?;
         let right = super::eval_scalar_with_context(row, right, context)?;
-        truth(super::binary_scalar(&left, &op, &right)?).map(Comparison::Known)
+        let controls = super::binary_expr::execution_controls(context);
+        truth(super::binary_scalar(&left, &op, &right, controls)?).map(Comparison::Known)
     })
     .map(|value| match value {
         Comparison::Known(value) => scalar(value),

@@ -11,7 +11,7 @@ Their instructions allocate ownership; they are not separate security sandboxes.
 | --- | --- | --- |
 | `coder` | Focused regression first, then smallest implementation and owning contract docs, in assigned paths | Immutable commit/range, base and tree; test and acceptance mapping; actual evidence status |
 | `review` | Source/oracle review and focused Jev questions; independent defect verification | Exact reviewed base/head/tree; questions/results; defect evidence and dispositions |
-| `assembler` | One integration worktree/branch, shared registration/schema/composition/inventory, local gate and one combined PR | Integrated review, ordered gate receipts, final-head hosted status and merge readback |
+| `assembler` | One integration worktree/branch, shared registration/schema/composition/inventory, local check and one combined PR | Integrated review, ordered check receipts, final-head hosted status and merge readback |
 
 The coordinator chooses the highest-priority available slice from the current
 GitHub backlog and canonical docs, verifies dependencies, declares file ownership
@@ -42,11 +42,13 @@ assembler and one compiler owner. Do not spawn a recursive agent tree.
    conflict resolution and shared integration edits. Before compilation, freeze
    the integrated head/tree and have review examine the complete combined diff
    and cross-change interactions. Input reviews alone do not qualify integration.
-6. Run the complete local gate once the batch is coherent, in repository order:
+6. Run the local check once the batch is coherent, in repository order. The new
+   tests run first without the fix and then with it:
 
    ```sh
    cargo build --locked --bin cassie
-   cargo test --locked
+   cargo test --locked -p <crate> --test <affected-suite> <module>
+   cargo test --locked -p cassie-e2e --test everyday_queries
    cargo clippy --workspace --all-targets --all-features -- -D warnings -D clippy::pedantic
    cargo fmt --all -- --check
    cntryl-tools validate-tests -f <each-touched-test-file>
@@ -56,11 +58,14 @@ assembler and one compiler owner. Do not spawn a recursive agent tree.
    worktree. On an observed failure, return the defect, freeze the repair,
    obtain affected review, and repeat affected checks. Never narrow strict
    Clippy, suppress lints, weaken assertions, skip suites or relabel cancellation.
-7. Assembler publishes one PR for the complete batch after local qualification.
-   Record exact validation commands and outcomes with the required PR sections.
-   Normal push/PR workflows remain enabled. Wait for actual final-head checks
-   and review readback before an authorized squash merge. Verify the merged
-   commit/tree and issue closures. No per-coder PR or tiny workflow-push loop.
+   The full test suite runs on GitHub, not here.
+7. Assembler publishes one PR for the complete batch after the local check, as a
+   draft until review and hosted checks pass. GitHub's full test run on the final
+   head decides. Several batches may have open PRs at once. Record exact
+   validation commands and outcomes with the required PR sections. Normal push/PR
+   workflows remain enabled. Wait for actual final-head checks and review readback
+   before an authorized squash merge. Verify the merged commit/tree and issue
+   closures. No per-coder PR or tiny workflow-push loop.
 
 Use isolated coder worktrees for parallel implementation. A single-coder pilot
 may use the integration worktree directly with disjoint file ownership; its
@@ -96,8 +101,8 @@ Use a prompt such as:
 
 > Run the Cassie assembly line for this documented slice: <issues and scope>.
 > Assign `coder` bounded paths, have `review` use Jev and source/oracle evidence,
-> and have `assembler` combine the changes into one PR and run the full local
-> gate only after the integrated bundle is frozen. Timebox: <deadline or none>.
+> and have `assembler` combine the changes into one PR and run the local check
+> only after the integrated bundle is frozen. Timebox: <deadline or none>.
 > Report the manifest state and exact unfinished checks at the review point.
 
 Agent definitions are in `.codex/agents/`. The coordinator remains responsible

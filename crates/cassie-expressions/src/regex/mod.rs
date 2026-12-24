@@ -30,6 +30,10 @@ mod constraints;
 
 mod matcher;
 
+mod extract;
+
+pub use extract::substring_by_pattern;
+
 use matcher::{Captures, Regex};
 
 /// Evaluates a pattern function over evaluated arguments.
@@ -51,6 +55,9 @@ pub fn evaluate(
         FunctionId::QuantifiedPattern => Some(quantified_pattern::evaluate(arguments, controls)),
         FunctionId::RegexpCount => Some(regexp_count(arguments, controls)),
         FunctionId::RegexpReplace => Some(regexp_replace(arguments, controls)),
+        FunctionId::RegexpMatch => Some(extract::regexp_match(arguments, controls)),
+        FunctionId::RegexpSplitToArray => Some(extract::regexp_split_to_array(arguments, controls)),
+        FunctionId::RegexpSubstr => Some(extract::regexp_substr(arguments, controls)),
         _ => None,
     }
 }

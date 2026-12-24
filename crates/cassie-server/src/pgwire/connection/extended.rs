@@ -341,6 +341,11 @@ async fn handle_describe(
                 .insert(prepared.id, descriptor);
         }
         DescribeTarget::Portal => {
+            if !state.portals.contains_key(&name)
+                && describe_sql_cursor(write_half, session, &name).await?
+            {
+                return Ok(());
+            }
             let portal = state
                 .portals
                 .get(&name)
@@ -379,6 +384,23 @@ async fn handle_describe(
     }
 
     Ok(())
+}
+
+/// Describes the SQL cursor `name`, which PostgreSQL lists with its portals.
+/// `false` when there is none.
+async fn describe_sql_cursor(
+    write_half: &mut (impl AsyncWrite + Unpin),
+    session: &CassieSession,
+    name: &str,
+) -> Result<bool, ExtendedQueryError> {
+    let Some(columns) = session.sql_cursor_columns(name) else {
+        return Ok(false);
+    };
+    reject_result_describe_in_failed_transaction(session, &columns)?;
+    // A `BINARY` cursor's rows are sent as text, so no format is named.
+    let row_frame = row_description_or_no_data_frame(&columns, &[], true)?;
+    write_frame(write_half, &row_frame).await?;
+    Ok(true)
 }
 
 async fn handle_close(

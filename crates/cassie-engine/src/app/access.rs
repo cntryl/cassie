@@ -1,8 +1,8 @@
 use super::{CassieSession, QueryStatement};
 use crate::catalog::RoleObjectPrivilege;
 use crate::sql::ast::{
-    CommonTableExpression, CteQuery, Expr, IdentifierPath, MutationSource, QuerySource,
-    ReturningAliases, SelectItem, SelectStatement, TableFunctionForm,
+    CteQuery, Expr, IdentifierPath, MutationSource, QuerySource, ReturningAliases, SelectItem,
+    SelectStatement,
 };
 use cassie_runtime::CassieError;
 
@@ -17,6 +17,9 @@ pub(crate) use table_privilege_checks::{
 
 #[path = "access_graph_table.rs"]
 mod graph_table;
+#[path = "access_query.rs"]
+mod query_privileges;
+use query_privileges::WithNames;
 
 impl CassieSession {
     #[doc(hidden)]
@@ -50,7 +53,9 @@ impl super::Cassie {
             return Ok(());
         }
         let context = self.binding_context_for_session(Some(session));
-        self.authorize_non_admin_statement(session, &context, statement)
+        // Check the statement with the `WITH` names the binder gives its parts.
+        let statement = crate::sql::binder::with_queries_given(statement, &self.catalog)?;
+        self.authorize_non_admin_statement(session, &context, &statement, &WithNames::default())
     }
 
     /// A row waiter can cross permission publication while its read guard is
@@ -91,15 +96,27 @@ impl super::Cassie {
         session: &CassieSession,
         context: &cassie_binder::BindingContext,
         statement: &QueryStatement,
+        names: &WithNames<'_>,
     ) -> Result<(), CassieError> {
         match statement {
-            QueryStatement::Explain(explain) => {
-                self.authorize_non_admin_statement(session, context, &explain.statement.statement)
+            QueryStatement::Explain(explain) => self.authorize_non_admin_statement(
+                session,
+                context,
+                &explain.statement.statement,
+                names,
+            ),
+            QueryStatement::Select(select) => {
+                self.authorize_select(session, context, select, names)
             }
-            QueryStatement::Select(select) => self.authorize_select(session, context, select),
-            QueryStatement::Insert(insert) => self.authorize_insert(session, context, insert),
-            QueryStatement::Update(update) => self.authorize_update(session, context, update),
-            QueryStatement::Delete(delete) => self.authorize_delete(session, context, delete),
+            QueryStatement::Insert(insert) => {
+                self.authorize_insert_within(session, context, insert, names)
+            }
+            QueryStatement::Update(update) => {
+                self.authorize_update_within(session, context, update, names)
+            }
+            QueryStatement::Delete(delete) => {
+                self.authorize_delete_within(session, context, delete, names)
+            }
             QueryStatement::Copy(copy) => {
                 self.require_table_privilege(
                     session,
@@ -116,7 +133,9 @@ impl super::Cassie {
                     false,
                 )
             }
-            QueryStatement::Merge(merge) => self.authorize_merge(session, context, merge),
+            QueryStatement::Merge(merge) => {
+                self.authorize_merge_within(session, context, merge, names)
+            }
             QueryStatement::Show(_)
             | QueryStatement::Set(_)
             | QueryStatement::Transaction(_)
@@ -131,7 +150,20 @@ impl super::Cassie {
         context: &cassie_binder::BindingContext,
         insert: &crate::sql::ast::InsertStatement,
     ) -> Result<(), CassieError> {
-        self.authorize_ctes(session, context, &insert.ctes)?;
+        let outer = WithNames::default();
+        self.authorize_insert_within(session, context, insert, &outer)
+    }
+
+    /// [`Self::authorize_insert`] for a data-modifying `WITH` body, which sees
+    /// the names before its own.
+    fn authorize_insert_within(
+        &self,
+        session: &CassieSession,
+        context: &cassie_binder::BindingContext,
+        insert: &crate::sql::ast::InsertStatement,
+        outer: &WithNames<'_>,
+    ) -> Result<(), CassieError> {
+        let names = self.authorize_write_ctes(session, context, &insert.ctes, outer)?;
         let target = insert.table.to_string();
         let target_read = self.target_row_read_context(
             context,
@@ -160,14 +192,14 @@ impl super::Cassie {
             insert.overriding == Some(crate::sql::ast::InsertOverriding::User),
         )?;
         if let crate::sql::ast::InsertSource::Select(select) = &insert.source {
-            self.authorize_select(session, context, select)?;
+            self.authorize_select(session, context, select, &names)?;
         }
         if let Some(conflict) = &insert.on_conflict {
             if let Some(predicate) = &conflict.target_predicate {
-                self.authorize_expression(session, context, predicate)?;
+                self.authorize_expression(session, context, predicate, &names)?;
             }
             for expression in &conflict.target_expressions {
-                self.authorize_expression(session, context, expression)?;
+                self.authorize_expression(session, context, expression, &names)?;
             }
             if matches!(
                 &conflict.action,
@@ -202,12 +234,12 @@ impl super::Cassie {
             {
                 for (field, expression) in assignments {
                     self.reject_sequence_default_assignment(context, &target, field, expression)?;
-                    self.authorize_expression(session, context, expression)?;
+                    self.authorize_expression(session, context, expression, &names)?;
                     target_select_required |=
                         target_read.expression_reads_target(expression, false);
                 }
                 if let Some(filter) = filter {
-                    self.authorize_expression(session, context, filter)?;
+                    self.authorize_expression(session, context, filter, &names)?;
                     target_select_required |= target_read.expression_reads_target(filter, false);
                 }
             }
@@ -216,17 +248,18 @@ impl super::Cassie {
                     session,
                     context,
                     &row_subquery.query.statement,
+                    &names,
                 )?;
             }
         }
         for expression in insert_expressions(insert) {
-            self.authorize_expression(session, context, expression)?;
+            self.authorize_expression(session, context, expression, &names)?;
         }
         target_select_required |= target_read.select_items_read_target(&insert.returning, false);
         if target_select_required {
             self.require_table_privilege(session, context, &target, RoleObjectPrivilege::Select)?;
         }
-        self.authorize_returning(session, context, &insert.returning)
+        self.authorize_returning(session, context, &insert.returning, &names)
     }
 
     pub(crate) fn authorize_update(
@@ -235,7 +268,22 @@ impl super::Cassie {
         context: &cassie_binder::BindingContext,
         update: &crate::sql::ast::UpdateStatement,
     ) -> Result<(), CassieError> {
-        self.authorize_ctes(session, context, &update.ctes)?;
+        let outer = WithNames::default();
+        self.authorize_update_within(session, context, update, &outer)
+    }
+
+    /// [`Self::authorize_update`] for a data-modifying `WITH` body, which sees
+    /// the names before its own.
+    fn authorize_update_within(
+        &self,
+        session: &CassieSession,
+        context: &cassie_binder::BindingContext,
+        update: &crate::sql::ast::UpdateStatement,
+        outer: &WithNames<'_>,
+    ) -> Result<(), CassieError> {
+        let listed = self.authorize_ctes(session, context, &update.ctes, outer)?;
+        // Only the source sees the list; a nested query holds its own copies.
+        let names = WithNames::default();
         let target = update.table.to_string();
         let target_read = self.target_row_read_context(
             context,
@@ -266,14 +314,19 @@ impl super::Cassie {
             self.require_table_privilege(session, context, &target, RoleObjectPrivilege::Select)?;
         }
         if let Some(source) = &update.from {
-            self.authorize_mutation_source(session, context, source)?;
+            self.authorize_mutation_source(session, context, source, &listed)?;
         }
         for expression in expressions {
-            self.authorize_expression(session, context, expression)?;
+            self.authorize_expression(session, context, expression, &names)?;
         }
-        self.authorize_returning(session, context, &update.returning)?;
+        self.authorize_returning(session, context, &update.returning, &names)?;
         for row_subquery in &update.row_subqueries {
-            self.authorize_non_admin_statement(session, context, &row_subquery.query.statement)?;
+            self.authorize_non_admin_statement(
+                session,
+                context,
+                &row_subquery.query.statement,
+                &names,
+            )?;
         }
         Ok(())
     }
@@ -360,7 +413,22 @@ impl super::Cassie {
         context: &cassie_binder::BindingContext,
         delete: &crate::sql::ast::DeleteStatement,
     ) -> Result<(), CassieError> {
-        self.authorize_ctes(session, context, &delete.ctes)?;
+        let outer = WithNames::default();
+        self.authorize_delete_within(session, context, delete, &outer)
+    }
+
+    /// [`Self::authorize_delete`] for a data-modifying `WITH` body, which sees
+    /// the names before its own.
+    fn authorize_delete_within(
+        &self,
+        session: &CassieSession,
+        context: &cassie_binder::BindingContext,
+        delete: &crate::sql::ast::DeleteStatement,
+        outer: &WithNames<'_>,
+    ) -> Result<(), CassieError> {
+        let listed = self.authorize_ctes(session, context, &delete.ctes, outer)?;
+        // Only the source sees the list; a nested query holds its own copies.
+        let names = WithNames::default();
         let target = delete.table.to_string();
         let target_read = self.target_row_read_context(
             context,
@@ -382,12 +450,12 @@ impl super::Cassie {
             self.require_table_privilege(session, context, &target, RoleObjectPrivilege::Select)?;
         }
         if let Some(source) = &delete.using {
-            self.authorize_mutation_source(session, context, source)?;
+            self.authorize_mutation_source(session, context, source, &listed)?;
         }
         for expression in expressions {
-            self.authorize_expression(session, context, expression)?;
+            self.authorize_expression(session, context, expression, &names)?;
         }
-        self.authorize_returning(session, context, &delete.returning)
+        self.authorize_returning(session, context, &delete.returning, &names)
     }
 
     pub(crate) fn authorize_merge(
@@ -396,7 +464,22 @@ impl super::Cassie {
         context: &cassie_binder::BindingContext,
         merge: &crate::sql::ast::MergeStatement,
     ) -> Result<(), CassieError> {
-        self.authorize_ctes(session, context, &merge.ctes)?;
+        let outer = WithNames::default();
+        self.authorize_merge_within(session, context, merge, &outer)
+    }
+
+    /// [`Self::authorize_merge`] for a data-modifying `WITH` body, which sees
+    /// the names before its own.
+    fn authorize_merge_within(
+        &self,
+        session: &CassieSession,
+        context: &cassie_binder::BindingContext,
+        merge: &crate::sql::ast::MergeStatement,
+        outer: &WithNames<'_>,
+    ) -> Result<(), CassieError> {
+        let listed = self.authorize_ctes(session, context, &merge.ctes, outer)?;
+        // Only the source sees the list; a nested query holds its own copies.
+        let names = WithNames::default();
         let target = merge.table.to_string();
         let target_read = self.target_row_read_context(
             context,
@@ -405,8 +488,8 @@ impl super::Cassie {
             merge.returning_aliases.as_ref(),
             &[],
         )?;
-        self.authorize_query_source(session, context, &merge.source.source)?;
-        self.authorize_expression(session, context, &merge.on)?;
+        self.authorize_mutation_source(session, context, &merge.source, &listed)?;
+        self.authorize_expression(session, context, &merge.on, &names)?;
         let mut target_select_required = target_read.expression_reads_target(&merge.on, true)
             || target_read.mutation_source_reads_target(&merge.source)
             || target_read.select_items_read_target(&merge.returning, true);
@@ -456,9 +539,9 @@ impl super::Cassie {
             }
         }
         for clause in &merge.clauses {
-            self.authorize_merge_clause(session, context, &target, clause)?;
+            self.authorize_merge_clause(session, context, &target, clause, &names)?;
         }
-        self.authorize_returning(session, context, &merge.returning)
+        self.authorize_returning(session, context, &merge.returning, &names)
     }
 
     fn authorize_merge_clause(
@@ -467,9 +550,10 @@ impl super::Cassie {
         context: &cassie_binder::BindingContext,
         target: &str,
         clause: &crate::sql::ast::MergeClause,
+        names: &WithNames<'_>,
     ) -> Result<(), CassieError> {
         if let Some(condition) = &clause.condition {
-            self.authorize_expression(session, context, condition)?;
+            self.authorize_expression(session, context, condition, names)?;
         }
         match &clause.action {
             crate::sql::ast::MergeAction::Update {
@@ -478,13 +562,14 @@ impl super::Cassie {
             } => {
                 for (field, expression) in assignments {
                     self.reject_sequence_default_assignment(context, target, field, expression)?;
-                    self.authorize_expression(session, context, expression)?;
+                    self.authorize_expression(session, context, expression, names)?;
                 }
                 for row_subquery in row_subqueries {
                     self.authorize_non_admin_statement(
                         session,
                         context,
                         &row_subquery.query.statement,
+                        names,
                     )?;
                 }
             }
@@ -506,195 +591,12 @@ impl super::Cassie {
                     *overriding == Some(crate::sql::ast::InsertOverriding::User),
                 )?;
                 for expression in values.iter().flatten() {
-                    self.authorize_expression(session, context, expression)?;
+                    self.authorize_expression(session, context, expression, names)?;
                 }
             }
             crate::sql::ast::MergeAction::Delete | crate::sql::ast::MergeAction::DoNothing => {}
         }
         Ok(())
-    }
-
-    fn authorize_select(
-        &self,
-        session: &CassieSession,
-        context: &cassie_binder::BindingContext,
-        select: &SelectStatement,
-    ) -> Result<(), CassieError> {
-        self.authorize_ctes(session, context, &select.ctes)?;
-        self.authorize_query_source(session, context, &select.source)?;
-        for item in &select.projection {
-            self.authorize_select_item(session, context, item)?;
-        }
-        for expression in select
-            .filter
-            .iter()
-            .chain(select.distinct_on.iter())
-            .chain(select.group_by.iter())
-            .chain(select.having.iter())
-            .chain(select.order.iter().map(|order| &order.expr))
-            .chain(select.limit.iter())
-            .chain(select.offset.iter())
-        {
-            self.authorize_expression(session, context, expression)?;
-        }
-        if let Some(set) = &select.set {
-            self.authorize_select(session, context, &set.right)?;
-        }
-        Ok(())
-    }
-
-    fn authorize_returning(
-        &self,
-        session: &CassieSession,
-        context: &cassie_binder::BindingContext,
-        items: &[SelectItem],
-    ) -> Result<(), CassieError> {
-        for item in items {
-            self.authorize_select_item(session, context, item)?;
-        }
-        Ok(())
-    }
-
-    fn authorize_select_item(
-        &self,
-        session: &CassieSession,
-        context: &cassie_binder::BindingContext,
-        item: &SelectItem,
-    ) -> Result<(), CassieError> {
-        match item {
-            SelectItem::Function { function, .. } => {
-                self.authorize_function_call(session, &function.name)?;
-                for expression in function.expressions() {
-                    self.authorize_expression(session, context, expression)?;
-                }
-            }
-            SelectItem::WindowFunction { function, .. } => {
-                self.authorize_function_call(session, &function.name)?;
-                for expression in function
-                    .args
-                    .iter()
-                    .chain(function.filter.as_deref())
-                    .chain(function.partition_by.iter())
-                    .chain(function.order_by.iter().map(|order| &order.expr))
-                {
-                    self.authorize_expression(session, context, expression)?;
-                }
-            }
-            SelectItem::Expr { expr, .. } => {
-                self.authorize_expression(session, context, expr)?;
-            }
-            SelectItem::Wildcard | SelectItem::Column { .. } => {}
-        }
-        Ok(())
-    }
-
-    fn authorize_ctes(
-        &self,
-        session: &CassieSession,
-        context: &cassie_binder::BindingContext,
-        ctes: &[CommonTableExpression],
-    ) -> Result<(), CassieError> {
-        for cte in ctes {
-            match &cte.query {
-                CteQuery::Simple(query) => {
-                    self.authorize_non_admin_statement(session, context, &query.statement)?;
-                }
-                CteQuery::Recursive {
-                    base, recursive, ..
-                } => {
-                    self.authorize_non_admin_statement(session, context, &base.statement)?;
-                    self.authorize_non_admin_statement(session, context, &recursive.statement)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn authorize_query_source(
-        &self,
-        session: &CassieSession,
-        context: &cassie_binder::BindingContext,
-        source: &QuerySource,
-    ) -> Result<(), CassieError> {
-        match source {
-            QuerySource::Collection(name) => self.require_table_privilege(
-                session,
-                context,
-                name.as_ref(),
-                RoleObjectPrivilege::Select,
-            ),
-            QuerySource::Join {
-                left, right, on, ..
-            } => {
-                self.authorize_query_source(session, context, left)?;
-                self.authorize_query_source(session, context, right)?;
-                self.authorize_expression(session, context, on)
-            }
-            QuerySource::Aliased { source, .. } => {
-                self.authorize_query_source(session, context, source)
-            }
-            QuerySource::TableSample {
-                source,
-                rate,
-                repeatable,
-                ..
-            } => {
-                self.authorize_query_source(session, context, source)?;
-                self.authorize_expression(session, context, rate)?;
-                if let Some(repeatable) = repeatable {
-                    self.authorize_expression(session, context, repeatable)?;
-                }
-                Ok(())
-            }
-            QuerySource::Subquery { select, .. } => self.authorize_select(session, context, select),
-            QuerySource::TableFunction { function, form, .. } => {
-                self.authorize_function_call(session, &function.name)?;
-                if let Some(TableFunctionForm::GraphTable(table)) = form.as_deref() {
-                    return self.authorize_graph_table(session, context, table);
-                }
-                for expression in function.expressions() {
-                    self.authorize_expression(session, context, expression)?;
-                }
-                Ok(())
-            }
-            QuerySource::Values { rows } => {
-                for expression in rows.iter().flatten() {
-                    self.authorize_expression(session, context, expression)?;
-                }
-                Ok(())
-            }
-            QuerySource::Cte(_) | QuerySource::SingleRow => Ok(()),
-        }
-    }
-
-    fn authorize_mutation_source(
-        &self,
-        session: &CassieSession,
-        context: &cassie_binder::BindingContext,
-        source: &MutationSource,
-    ) -> Result<(), CassieError> {
-        self.authorize_query_source(session, context, &source.source)
-    }
-
-    fn authorize_expression(
-        &self,
-        session: &CassieSession,
-        context: &cassie_binder::BindingContext,
-        expression: &Expr,
-    ) -> Result<(), CassieError> {
-        if let Expr::Function(function) = expression {
-            self.authorize_function_call(session, &function.name)?;
-        }
-        if let Some(statement) = expression.subquery_statement() {
-            self.authorize_non_admin_statement(session, context, &statement.statement)?;
-        }
-        let mut result = Ok(());
-        expression.for_each_child(|child| {
-            if result.is_ok() {
-                result = self.authorize_expression(session, context, child);
-            }
-        });
-        result
     }
 
     fn target_row_read_context(
@@ -921,25 +823,36 @@ impl TargetRowReadContext {
             return false;
         };
         if !path.is_qualified() {
+            let written = path.field_lookup_key();
             return !has_source
                 || self.columns.iter().any(|column| {
-                    crate::sql::ColumnIdentifierPath::matches_stored_field(
-                        &path.field_lookup_key(),
-                        column,
-                    )
-                });
+                    crate::sql::ColumnIdentifierPath::matches_stored_field(&written, column)
+                })
+                // The name of the target stands for its whole row.
+                || self.names_relation(std::slice::from_ref(&written));
         }
-        let qualifiers = path.namespace_prefix_keys();
-        self.aliases.iter().any(|alias| {
-            qualifiers
-                .iter()
-                .any(|qualifier| alias.eq_ignore_ascii_case(qualifier))
-        }) || self.relation_qualifiers.iter().any(|relation| {
-            qualifiers
-                .iter()
-                .any(|qualifier| relation.eq_ignore_ascii_case(qualifier))
-        })
+        self.names_relation(&path.namespace_prefix_keys())
     }
+
+    /// Whether one of `written` may name the target.
+    fn names_relation(&self, written: &[String]) -> bool {
+        self.aliases
+            .iter()
+            .chain(&self.relation_qualifiers)
+            .any(|relation| written.iter().any(|name| may_name(name, relation)))
+    }
+}
+
+/// Whether `written` may name `relation`. Quotes and case are ignored: a write
+/// accepts more spellings of its target than PostgreSQL does, and each of them
+/// reads the target row.
+fn may_name(written: &str, relation: &str) -> bool {
+    fn letters(name: &str) -> impl Iterator<Item = char> + '_ {
+        name.chars()
+            .filter(|character| *character != '"')
+            .map(|character| character.to_ascii_lowercase())
+    }
+    letters(written).eq(letters(relation))
 }
 
 /// Whether `written`, an exact column name or the SQL reference key of one, names

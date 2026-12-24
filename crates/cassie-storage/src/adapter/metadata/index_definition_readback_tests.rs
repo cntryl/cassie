@@ -134,7 +134,7 @@ fn should_preserve_unknown_version_before_rejecting_unsafe_index_expression() {
     for fallback in [false, true] {
         let midge = fixture();
         let mut meta = index(&midge);
-        meta.definition_semantics_version = 3;
+        meta.definition_semantics_version = 99;
         meta.expressions.push(encoded("(SELECT 1)"));
         seed(
             &midge,
@@ -150,10 +150,10 @@ fn should_preserve_unknown_version_before_rejecting_unsafe_index_expression() {
         let listed = midge.list_indexes();
         // Assert
         assert!(
-            matches!(single, Err(CassieError::Unsupported(message)) if message.contains("unknown persisted definition semantics version 3"))
+            matches!(single, Err(CassieError::Unsupported(message)) if message.contains("unknown persisted definition semantics version 99"))
         );
         assert!(
-            matches!(listed, Err(CassieError::Unsupported(message)) if message.contains("unknown persisted definition semantics version 3"))
+            matches!(listed, Err(CassieError::Unsupported(message)) if message.contains("unknown persisted definition semantics version 99"))
         );
     }
 }
@@ -208,7 +208,7 @@ fn should_prepare_a_document_write_using_only_its_collection_index_metadata() {
     midge.put_index(&local).unwrap();
     let mut foreign = index(&midge);
     foreign.collection = "other.public.readback_items".into();
-    foreign.definition_semantics_version = 3;
+    foreign.definition_semantics_version = 99;
     let mut tx = midge.begin_data_rw_tx_for(&foreign.collection).unwrap();
     tx.put(
         Midge::index_key(&foreign.collection, &foreign.name),

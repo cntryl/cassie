@@ -2,15 +2,17 @@ use cassie::sql::{parse_statement, SqlErrorKind};
 use cassie::types::Value;
 use cassie_runtime::CassieError;
 
-const PREFIX_INSERT: &str =
-    "INSERT INTO prefix_dst(flag) WITH c AS(SELECT true AS flag) SELECT flag FROM c RETURNING flag";
+const PREFIX_INSERT: &str = "INSERT INTO prefix_dst(flag) garbage WITH c AS(SELECT true AS flag) \
+                             SELECT flag FROM c RETURNING flag";
+const GARBLED_STAR_INSERT: &str = "INSERT INTO prefix_dst(flag) garbage \
+                                   WITH c AS(SELECT true AS flag) SELECT * FROM c RETURNING flag";
 
 #[test]
 fn should_reject_unconsumed_insert_target_tail() {
     // Arrange
     let inputs = [
         PREFIX_INSERT,
-        "INSERT INTO prefix_dst(flag) WITH c AS(SELECT true AS flag) SELECT * FROM c RETURNING flag",
+        GARBLED_STAR_INSERT,
         "INSERT INTO prefix_dst(flag) garbage SELECT flag FROM c",
         "INSERT INTO prefix_dst(flag) garbage VALUES (true)",
         "INSERT INTO prefix_dst(flag) /* separator */ garbage SELECT flag FROM c",
@@ -154,7 +156,7 @@ fn should_reject_insert_source_prefix_on_pgwire_without_writing() {
         let mut rejections = Vec::new();
         for sql in [
             PREFIX_INSERT,
-            "INSERT INTO prefix_dst(flag) WITH c AS(SELECT true AS flag) SELECT * FROM c RETURNING flag",
+            GARBLED_STAR_INSERT,
             "INSERT INTO prefix_dst(flag) garbage SELECT flag FROM c",
             "INSERT INTO prefix_dst(flag) garbage VALUES (true)",
         ] {

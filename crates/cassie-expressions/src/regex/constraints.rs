@@ -123,6 +123,11 @@ impl Regex {
         Ok(Some(result))
     }
 
+    /// The number of parenthesized subexpressions.
+    pub fn capture_groups(&self) -> usize {
+        self.groups.saturating_sub(1)
+    }
+
     pub fn create_captures(
         &self,
         controls: Option<&QueryExecutionControls>,

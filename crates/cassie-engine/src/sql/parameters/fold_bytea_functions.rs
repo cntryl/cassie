@@ -6,6 +6,27 @@ use crate::sql::{
 };
 use crate::types::DataType;
 impl Fold<'_, '_> {
+    /// The value and the delimiter of `string_agg` have one type: `bytea` when
+    /// either is known to be one, else `text`.
+    pub(super) fn aggregated_string_inputs(
+        &mut self,
+        metadata: Option<&functions::ScalarFunction>,
+        arity: usize,
+        frame: &Frame<'_>,
+    ) -> Result<(), ParameterAdmissionError> {
+        if !metadata.is_some_and(|metadata| metadata.id == functions::FunctionId::StringAgg) {
+            return Ok(());
+        }
+        let inputs = &self.summaries.values[frame.start..];
+        let bytea = inputs.iter().take(arity).any(|input| input.oid == 17);
+        let target = if bytea { 17 } else { 25 };
+        for input in self.summaries.values[frame.start..].iter_mut().take(arity) {
+            super::check_controls(self.controls)?;
+            self.occurrences.coerce(input, target, true)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn fixed_bytea_function(
         &mut self,
         function: &ast::FunctionCall,

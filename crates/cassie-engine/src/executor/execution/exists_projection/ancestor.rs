@@ -146,6 +146,18 @@ fn source_references(
         QuerySource::TableFunction { function, .. } => {
             expressions(context, function.expressions(), fields, scope)
         }
+        QuerySource::TableSample {
+            source,
+            rate,
+            repeatable,
+            ..
+        } => Ok(source_references(context, source, fields, scope)?
+            || expressions(
+                context,
+                std::iter::once(rate).chain(repeatable),
+                fields,
+                scope,
+            )?),
         _ => Ok(false),
     }
 }
@@ -208,6 +220,12 @@ pub(super) fn contains_nested(statement: &ParsedStatement) -> bool {
                 left, right, on, ..
             } => source(left) || source(right) || expr(on),
             QuerySource::TableFunction { function, .. } => function.expressions().any(expr),
+            QuerySource::TableSample {
+                source: value,
+                rate,
+                repeatable,
+                ..
+            } => source(value) || expr(rate) || repeatable.as_ref().is_some_and(expr),
             _ => false,
         }
     }

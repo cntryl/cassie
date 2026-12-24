@@ -287,6 +287,7 @@ impl ExecutorKernel {
                 expr: Expr::Column("score".to_string()),
                 direction: SortDirection::Desc,
                 nulls: None,
+                position: None,
             }],
             user_functions: HashMap::new(),
         }
@@ -477,6 +478,7 @@ impl SubsystemExecutorKernel {
                 expr: Expr::Column("score".to_string()),
                 direction: SortDirection::Desc,
                 nulls: None,
+                position: None,
             }],
             controls: QueryExecutionControls::from_limits(&limits, Instant::now()),
             user_functions: HashMap::new(),

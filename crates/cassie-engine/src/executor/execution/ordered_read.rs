@@ -1,7 +1,7 @@
 use super::{
-    batch, check_timeout, compare_query_values, scan, BatchRow, BinaryHeap, BinaryOp, Cassie,
-    CassieSession, CmpOrdering, CollectionSchema, DataType, Expr, FunctionMeta, HashMap,
-    LogicalPlan, QueryError, SelectItem, SortDirection, Value,
+    batch, check_timeout, compare_query_values, scan, virtual_views, BatchRow, BinaryHeap,
+    BinaryOp, Cassie, CassieSession, CmpOrdering, CollectionSchema, DataType, Expr, FunctionMeta,
+    HashMap, LogicalPlan, QueryError, SelectItem, SortDirection, Value,
 };
 use cassie_runtime::accounted::{Accounted, AccountedVec};
 use cassie_runtime::controls::QueryExecutionControls;
@@ -79,6 +79,12 @@ fn execute_ordered_column_top_k_with_projection_probe(
     mut projection_probe: impl FnMut() -> Result<(), cassie_runtime::CassieError>,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     if let Some(collection) = crate::sql::physical_collection(&plan.source) {
+        // A view has no rows of its own to read in this way.
+        if virtual_views::schema(collection).is_some()
+            || cassie.catalog.get_view(collection).is_some()
+        {
+            return Ok(None);
+        }
         if cassie
             .catalog
             .collection_storage_mode(collection)
@@ -392,6 +398,20 @@ impl OrderedRowIdPageSpec<'_> {
     }
 }
 
+/// The source column that the only `ORDER BY` item reads. An output name stands
+/// for the column it renames, before any source column of that name.
+fn ordered_source_column(plan: &LogicalPlan) -> Option<&str> {
+    let order = &plan.order.first()?.expr;
+    match crate::executor::sort::alias_item(order, &plan.projection) {
+        Some(SelectItem::Column { name, .. }) => Some(name),
+        Some(_) => None,
+        None => match order {
+            Expr::Column(name) => Some(name),
+            _ => None,
+        },
+    }
+}
+
 fn ordered_column_top_k_spec(plan: &LogicalPlan) -> Option<OrderedColumnTopKSpec<'_>> {
     if plan.command.is_some()
         || !plan.ctes.is_empty()
@@ -413,9 +433,7 @@ fn ordered_column_top_k_spec(plan: &LogicalPlan) -> Option<OrderedColumnTopKSpec
         .offset_value()
         .and_then(|offset| usize::try_from(offset).ok())
         .unwrap_or(0);
-    let Expr::Column(order_column) = &plan.order[0].expr else {
-        return None;
-    };
+    let order_column = ordered_source_column(plan)?;
     if super::projected_read::is_row_id_column(order_column) {
         return None;
     }
@@ -456,9 +474,7 @@ fn ordered_row_id_page_spec<'a>(
     }
 
     let collection = crate::sql::physical_collection(&plan.source)?;
-    let Expr::Column(order_column) = &plan.order[0].expr else {
-        return None;
-    };
+    let order_column = ordered_source_column(plan)?;
     if !super::projected_read::is_row_id_column(order_column) {
         return None;
     }

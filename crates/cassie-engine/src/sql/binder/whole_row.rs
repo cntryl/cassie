@@ -15,11 +15,17 @@ use crate::types::composite::CompositeRef;
 use crate::types::DataType;
 use cassie_runtime::CassieError;
 
+#[path = "whole_row_returning.rs"]
+mod returning;
+
 /// The table a single-table SELECT reads and the name its row is referenced by.
 struct RowScope {
     binding: String,
     row_type: CompositeRef,
     schema_types: Vec<(String, DataType)>,
+    /// The names of a column list, which read the leading columns. The row
+    /// keeps the names of the table.
+    listed: Vec<String>,
 }
 
 fn scope_for(
@@ -27,10 +33,16 @@ fn scope_for(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Option<RowScope> {
-    let (path, alias) = match &select.source {
-        QuerySource::Collection(path) => (path, None),
-        QuerySource::Aliased { source, alias, .. } => match source.as_ref() {
-            QuerySource::Collection(path) => (path, Some(alias.as_str())),
+    let (path, alias, listed) = match &select.source {
+        QuerySource::Collection(path) => (path, None, &[][..]),
+        QuerySource::Aliased {
+            source,
+            alias,
+            column_aliases,
+        } => match source.as_ref() {
+            QuerySource::Collection(path) => {
+                (path, Some(alias.as_str()), column_aliases.as_slice())
+            }
             _ => return None,
         },
         _ => return None,
@@ -44,6 +56,7 @@ fn scope_for(
     Some(RowScope {
         binding: binding.to_ascii_lowercase(),
         row_type,
+        listed: listed.to_vec(),
         schema_types: schema
             .fields
             .into_iter()
@@ -75,6 +88,7 @@ impl RowScope {
                 fields: Vec::new(),
             }),
             schema_types: Vec::new(),
+            listed: Vec::new(),
         }
     }
 
@@ -88,20 +102,33 @@ impl RowScope {
         Ok(self.expand_all_fields(&expr)?.unwrap_or_else(|| vec![item]))
     }
 
+    /// The name each column of the row is read by.
+    fn column_names(&self) -> impl Iterator<Item = String> + '_ {
+        self.row_type
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(index, field)| {
+                self.listed.get(index).map_or_else(
+                    || field.name.clone(),
+                    |name| crate::catalog::canonical_identifier_component(name),
+                )
+            })
+    }
+
     /// A column called like the table makes the bare name a column reference.
     fn names_a_column(&self) -> bool {
         self.row_type
             .fields
             .iter()
-            .any(|field| field.name.eq_ignore_ascii_case(&self.binding))
+            .map(|field| &field.name)
+            .skip(self.listed.len())
+            .chain(&self.listed)
+            .any(|name| name.eq_ignore_ascii_case(&self.binding))
     }
 
     fn columns(&self) -> Vec<Expr> {
-        self.row_type
-            .fields
-            .iter()
-            .map(|field| Expr::Column(field.name.clone()))
-            .collect()
+        self.column_names().map(Expr::Column).collect()
     }
 
     fn whole_row(&self) -> Expr {
@@ -385,9 +412,9 @@ fn output_aliases(select: &SelectStatement) -> Vec<&str> {
         .collect()
 }
 
-/// A bare name in `ORDER BY` or `GROUP BY` that matches an output alias names
-/// that output column, not the table's row (PostgreSQL resolves the alias
-/// first for `ORDER BY` and before the row for `GROUP BY`).
+/// A bare name in `ORDER BY`, `DISTINCT ON` or `GROUP BY` that matches an output
+/// alias names that output column, not the table's row (PostgreSQL resolves the
+/// alias first for the first two and before the row for `GROUP BY`).
 fn names_output_alias(expr: &Expr, aliases: &[&str]) -> bool {
     let Expr::Column(name) = expr else {
         return false;
@@ -405,11 +432,11 @@ fn mentions_in_clauses(select: &SelectStatement, bindings: &Bindings) -> bool {
             .filter
             .iter()
             .chain(select.having.iter())
-            .chain(&select.distinct_on)
             .any(|expr| mentions_whole_row(expr, bindings))
         || select
             .group_by
             .iter()
+            .chain(&select.distinct_on)
             .chain(select.order.iter().map(|order| &order.expr))
             .filter(|expr| !names_output_alias(expr, &aliases))
             .any(|expr| mentions_whole_row(expr, bindings))
@@ -429,9 +456,9 @@ fn mentions_in_unsupported_clauses(select: &SelectStatement, bindings: &Bindings
     select
         .group_by
         .iter()
+        .chain(&select.distinct_on)
         .filter(|expr| !names_output_alias(expr, &aliases))
         .chain(select.having.iter())
-        .chain(&select.distinct_on)
         .any(|expr| mentions_whole_row(expr, bindings))
         || select.projection.iter().any(|item| {
             // A window's arguments, PARTITION BY and ORDER BY are not rewritten.
@@ -534,6 +561,7 @@ pub(super) fn rewrite(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
+    returning::rewrite(&mut statement.statement, catalog, context);
     let QueryStatement::Select(select) = &mut statement.statement else {
         return Ok(());
     };

@@ -258,6 +258,7 @@ mod tests {
             (
                 "rm_f".to_owned(),
                 FunctionMeta {
+                    definition_semantics_version: 0,
                     name: "rm_f".to_owned(),
                     args: vec![FunctionArgMeta {
                         name: "a".to_owned(),
@@ -272,6 +273,7 @@ mod tests {
             (
                 "rm_g".to_owned(),
                 FunctionMeta {
+                    definition_semantics_version: 0,
                     name: "rm_g".to_owned(),
                     args: vec![FunctionArgMeta {
                         name: "a".to_owned(),
@@ -365,6 +367,7 @@ mod tests {
         let functions = [(
             "rm_value".to_owned(),
             FunctionMeta {
+                definition_semantics_version: 0,
                 name: "rm_value".to_owned(),
                 args: Vec::new(),
                 return_type: DataType::Text,
@@ -408,6 +411,7 @@ mod tests {
         let functions = [(
             "array_depth".to_owned(),
             FunctionMeta {
+                definition_semantics_version: 0,
                 name: "array_depth".to_owned(),
                 args: Vec::new(),
                 return_type: DataType::Int,

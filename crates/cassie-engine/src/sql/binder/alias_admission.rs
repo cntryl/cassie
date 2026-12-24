@@ -34,8 +34,12 @@ pub(super) fn validate(
             | QueryStatement::Merge(_)
     );
     result.map_err(|error| match error {
-        CassieError::DeferredCorrelatedResolution { name, .. } if mutation => {
-            CassieError::UndefinedColumn(name)
+        CassieError::DeferredCorrelatedResolution { qualifier, .. } if mutation => {
+            cassie_runtime::DiagnosticError::new(
+                "42P01",
+                format!("missing FROM-clause entry for table \"{qualifier}\""),
+            )
+            .into()
         }
         CassieError::DeferredCorrelatedResolution { qualifier, .. } => {
             CassieError::Planner(format!("unknown relation qualifier '{qualifier}'"))

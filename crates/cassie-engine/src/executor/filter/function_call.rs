@@ -69,7 +69,7 @@ pub(in crate::executor::filter) fn evaluate_function<R: RowAccess + ?Sized>(
         return result;
     }
 
-    let args = evaluate_argument_values(function, row, argument_context, &name)?;
+    let mut args = evaluate_argument_values(function, row, argument_context, &name)?;
 
     if name == "width_bucket"
         && context
@@ -84,6 +84,7 @@ pub(in crate::executor::filter) fn evaluate_function<R: RowAccess + ?Sized>(
         reserve_array_workspace(context, &args)?;
         return evaluate_array_constructor(function, row, args);
     }
+    super::super::text_output::render_arguments(local_name, function, row, context, &mut args);
     reserve_argument_workspace(context, &args)?;
     if name == crate::sql::ast::ROW_CONSTRUCTOR_FUNCTION {
         return Ok(evaluate_row_constructor(args));
@@ -283,6 +284,11 @@ fn evaluate_argument_values<R: RowAccess + ?Sized>(
             .unwrap_or_else(|| {
                 super::super::evaluate_expr_value_with_context(row, argument, context)
             })?;
+            let value = if name == crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION {
+                super::super::document_elements::of_constructor(argument, value)
+            } else {
+                value
+            };
             if let Some(memory) = context.memory {
                 memory.grow(cassie_runtime::memory::retained::mul(
                     super::super::cast_admission::value_workspace_bytes(&value)?,

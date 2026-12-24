@@ -17,6 +17,8 @@ mod array_outputs;
 mod bytea_functions;
 #[path = "fold_columns.rs"]
 mod columns;
+#[path = "fold_comparisons.rs"]
+mod comparisons;
 #[path = "fold_enum_quantified.rs"]
 mod enum_quantified;
 #[path = "fold_expressions.rs"]
@@ -35,6 +37,8 @@ mod subqueries;
 mod table_sources;
 #[path = "fold_temporal_functions.rs"]
 mod temporal_functions;
+#[path = "fold_with_queries.rs"]
+mod with_queries;
 
 #[derive(Clone, Copy)]
 enum Expected {
@@ -208,7 +212,7 @@ impl<'a, 'c> Fold<'a, 'c> {
             } else {
                 crate::sql::source_field_type_map_with_parameters(
                     &select.source,
-                    &select.ctes,
+                    &self.with_queries(select),
                     self.catalog,
                     &self.occurrences.slots.values,
                 )

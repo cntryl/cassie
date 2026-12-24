@@ -1,4 +1,5 @@
 //! Resolve text and BYTEA concatenation before their shared carriers are evaluated.
+use super::temporal_arrays;
 use crate::sql::ast::{BinaryOp, CastIdentity, Expr};
 use crate::types::DataType;
 use cassie_runtime::CassieError;
@@ -52,38 +53,32 @@ pub(super) fn resolve(
             "operator does not exist: jsonb || incompatible operands".into(),
         ));
     }
-    let text = |kind: &DataType| {
-        matches!(
-            kind,
-            DataType::Text | DataType::Varchar { .. } | DataType::Null
-        )
-    };
-    let supported = |kind: &DataType| {
-        text(kind)
-            || matches!(
-                kind,
-                DataType::SmallInt
-                    | DataType::Int
-                    | DataType::BigInt
-                    | DataType::Float
-                    | DataType::Boolean
-            )
-    };
-    if [left, right]
-        .into_iter()
-        .flatten()
-        .any(|kind| !supported(kind))
-    {
-        return Err(CassieError::Unsupported(
-            "concatenation for this input layout remains pending under #793/#796".into(),
-        ));
-    }
-    if left.is_some_and(|kind| !text(kind)) && right.is_some_and(|kind| !text(kind)) {
+    // `||` takes any type beside text and concatenates what both cast to.
+    if left.is_some_and(|kind| !is_text(kind)) && right.is_some_and(|kind| !is_text(kind)) {
         return Err(CassieError::Execution(
             "operator does not exist: non-text || non-text".into(),
         ));
     }
     Ok(())
+}
+
+fn is_text(data_type: &DataType) -> bool {
+    matches!(
+        data_type.flattened(),
+        DataType::Text
+            | DataType::Varchar { .. }
+            | DataType::Char { .. }
+            | DataType::Name
+            | DataType::Null
+    )
+}
+
+/// Whether `expression` is text by its type, and not a literal that takes the
+/// type of the other operand. The initial binding does not know the type of a
+/// parameter and reports `Null`, which says nothing about the overload.
+pub(super) fn is_typed_text(expression: &Expr, data_type: Option<&DataType>) -> bool {
+    !matches!(expression, Expr::StringLiteral(_) | Expr::Null)
+        && data_type.is_some_and(|kind| *kind != DataType::Null && is_text(kind))
 }
 
 /// Keep unknown literal origin until the BYTEA versus text overload is chosen.
@@ -102,12 +97,26 @@ pub(super) fn qualify(
         .flatten()
         .find(|kind| matches!(kind, DataType::Array(_)));
     if let Some(array_type) = array_type {
-        qualify_array_operand(left, left_type, array_type);
-        qualify_array_operand(right, right_type, array_type);
+        let kinds = [left_type, right_type].into_iter().flatten();
+        let joined = temporal_arrays::joined(array_type, kinds);
+        for (operand, kind) in [(left, left_type), (right, right_type)] {
+            if !temporal_arrays::fit(operand, kind, &joined) {
+                qualify_array_operand(operand, kind, &joined);
+            }
+        }
         return;
     }
     let json_left = left_type.is_some_and(DataType::is_json);
     let json_right = right_type.is_some_and(DataType::is_json);
+    // `text || jsonb` concatenates text.
+    if json_left && is_typed_text(right, right_type) {
+        cast(left, DataType::Text, left_type.cloned());
+        return;
+    }
+    if json_right && is_typed_text(left, left_type) {
+        cast(right, DataType::Text, right_type.cloned());
+        return;
+    }
     let bytea_left = left_type == Some(&DataType::Bytea);
     let bytea_right = right_type == Some(&DataType::Bytea);
     if json_left && matches!(right, Expr::StringLiteral(_)) {
@@ -143,8 +152,13 @@ pub(super) fn qualify(
 }
 
 fn qualify_array_operand(expression: &mut Expr, kind: Option<&DataType>, array: &DataType) {
-    let unknown = matches!(expression, Expr::StringLiteral(_) | Expr::Null)
-        || kind.is_none_or(|kind| *kind == DataType::Null);
+    let untyped = kind.is_none_or(|kind| *kind == DataType::Null);
+    // A parameter may be an element of the array. The pass that knows its type
+    // casts it.
+    if untyped && matches!(expression, Expr::Param(_)) {
+        return;
+    }
+    let unknown = untyped || matches!(expression, Expr::StringLiteral(_) | Expr::Null);
     let target = if unknown {
         array.clone()
     } else {

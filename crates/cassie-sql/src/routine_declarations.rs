@@ -73,6 +73,9 @@ pub struct FunctionArgMeta {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct FunctionMeta {
+    /// How the body reads: zero or `DECLARED_COLUMN_LISTS_VERSION`.
+    #[serde(default, skip_serializing_if = "crate::definition_guard::is_legacy")]
+    pub definition_semantics_version: u32,
     pub name: String,
     pub args: Vec<FunctionArgMeta>,
     pub return_type: DataType,
@@ -86,6 +89,9 @@ pub struct FunctionMeta {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ProcedureMeta {
+    /// How the body reads: zero or `DECLARED_COLUMN_LISTS_VERSION`.
+    #[serde(default, skip_serializing_if = "crate::definition_guard::is_legacy")]
+    pub definition_semantics_version: u32,
     pub name: String,
     pub args: Vec<FunctionArgMeta>,
     pub body: String,

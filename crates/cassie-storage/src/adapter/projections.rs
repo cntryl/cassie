@@ -242,7 +242,7 @@ impl Midge {
             ))
         })?;
         if let Some(definition) = &entry.materialized {
-            cassie_sql::definition_guard::version(definition.definition_semantics_version)?;
+            cassie_sql::definition_guard::text_version(definition.definition_semantics_version)?;
         }
         if !crate::catalog::relation_belongs_to_database(&entry.collection, database) {
             return Ok(());
@@ -466,7 +466,9 @@ impl Midge {
                 continue;
             };
             if let Some(definition) = &record.materialized {
-                cassie_sql::definition_guard::version(definition.definition_semantics_version)?;
+                cassie_sql::definition_guard::text_version(
+                    definition.definition_semantics_version,
+                )?;
             }
             out.push(record);
         }

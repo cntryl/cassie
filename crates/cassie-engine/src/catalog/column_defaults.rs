@@ -7,6 +7,10 @@
 //! as a canonical expression and evaluated once per inserted row. Any other
 //! expression is rejected when the DDL is parsed.
 
+use cassie_core::types::extended::temporal::calendar::USECS_PER_DAY;
+use cassie_core::types::extended::temporal::TemporalSession;
+use cassie_core::types::stored_text::stored_text;
+use cassie_core::types::typed::TypedValue;
 use cassie_core::types::DataType;
 use serde_json::Value;
 
@@ -20,7 +24,7 @@ pub fn volatile_default_accepts(expression: &str, data_type: &DataType) -> bool 
     let Some(default) = VolatileDefault::parse(expression) else {
         return false;
     };
-    let textual = matches!(data_type, DataType::Text | DataType::Varchar { .. });
+    let textual = is_textual(data_type);
     match default {
         VolatileDefault::Now
         | VolatileDefault::CurrentTimestamp
@@ -40,30 +44,58 @@ pub fn volatile_default_accepts(expression: &str, data_type: &DataType) -> bool 
     }
 }
 
-/// Evaluates a stored volatile default for one inserted row. Returns `None`
-/// when `expression` is not a volatile default (for example a `nextval`
+/// Whether an assignment to `data_type` stores the text of any value.
+fn is_textual(data_type: &DataType) -> bool {
+    matches!(
+        data_type,
+        DataType::Text | DataType::Varchar { .. } | DataType::Char { .. } | DataType::Name
+    )
+}
+
+/// Evaluates a stored volatile default for one row of a column of `data_type`,
+/// with the clock and the time zone of the statement's `session`. Returns
+/// `None` when `expression` is not a volatile default (for example a `nextval`
 /// expression, which is evaluated through its sequence).
 #[must_use]
-pub fn evaluate_volatile_default(expression: &str) -> Option<Value> {
-    match VolatileDefault::parse(expression)? {
-        VolatileDefault::Now
-        | VolatileDefault::CurrentTimestamp
-        | VolatileDefault::LocalTimestamp => {
-            let now = time::OffsetDateTime::now_utc();
-            Some(Value::String(format!(
-                "{}T{:02}:{:02}:{:02}.{:06}Z",
-                cassie_core::types::temporal::format_date(now.date()),
-                now.hour(),
-                now.minute(),
-                now.second(),
-                now.microsecond()
-            )))
+pub fn evaluate_volatile_default(
+    expression: &str,
+    data_type: &DataType,
+    session: &TemporalSession,
+) -> Option<Value> {
+    let now = session.transaction_start;
+    let local = session.zone.utc_to_local(now);
+    let clock = match VolatileDefault::parse(expression)? {
+        VolatileDefault::Now | VolatileDefault::CurrentTimestamp => TypedValue::TimestampTz(now),
+        VolatileDefault::LocalTimestamp => TypedValue::Timestamp(local),
+        VolatileDefault::CurrentDate => {
+            TypedValue::Date(i32::try_from(local.div_euclid(USECS_PER_DAY)).ok()?)
         }
-        VolatileDefault::CurrentDate => Some(Value::String(
-            cassie_core::types::temporal::format_date(time::OffsetDateTime::now_utc().date()),
-        )),
-        VolatileDefault::RandomUuid => Some(Value::String(uuid::Uuid::new_v4().to_string())),
+        VolatileDefault::RandomUuid => {
+            return Some(Value::String(uuid::Uuid::new_v4().to_string()))
+        }
+    };
+    stored_clock(clock, data_type.flattened(), session).map(Value::String)
+}
+
+/// `clock` converted as an assignment to `data_type`, in the stored spelling.
+fn stored_clock(
+    clock: TypedValue,
+    data_type: &DataType,
+    session: &TemporalSession,
+) -> Option<String> {
+    // The text that a cast of the clock gives.
+    if is_textual(data_type) {
+        return Some(clock.text_in(session));
     }
+    let clock = cassie_core::types::Value::Typed(clock);
+    let assigned = crate::executor::filter::temporal::assign(&clock, data_type, session)
+        .and_then(Result::ok)
+        .unwrap_or(clock);
+    let cassie_core::types::Value::Typed(assigned) = assigned else {
+        return None;
+    };
+    let text = assigned.text();
+    Some(stored_text(&text, data_type).unwrap_or(text))
 }
 
 /// Coerces a literal column default to the column's declared type, as
@@ -242,6 +274,7 @@ mod tests {
         coerce_default_literal, evaluate_volatile_default, parse_volatile_default_expression,
         volatile_default_accepts,
     };
+    use cassie_core::types::extended::temporal::TemporalSession;
     use cassie_core::types::DataType;
     use serde_json::{json, Value};
 
@@ -317,9 +350,13 @@ mod tests {
         // Arrange
         let expression = "gen_random_uuid()";
 
+        let session = TemporalSession::default();
+
         // Act
-        let first = evaluate_volatile_default(expression).expect("uuid default");
-        let second = evaluate_volatile_default(expression).expect("uuid default");
+        let first =
+            evaluate_volatile_default(expression, &DataType::Uuid, &session).expect("uuid default");
+        let second =
+            evaluate_volatile_default(expression, &DataType::Uuid, &session).expect("uuid default");
 
         // Assert
         assert_ne!(first, second);

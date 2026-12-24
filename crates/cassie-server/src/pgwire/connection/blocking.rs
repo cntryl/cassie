@@ -32,6 +32,21 @@ pub(super) async fn prepare_pgwire_worker(
     }
 }
 
+/// Waits for the query worker of work that is not a statement execution, such
+/// as the filter of a `COPY`. Server shutdown ends the wait.
+pub(super) async fn wait_for_worker_until_shutdown<T>(
+    wait: Option<impl std::future::Future<Output = Result<T, CassieError>>>,
+) -> Result<Option<T>, CassieError> {
+    let Some(wait) = wait else {
+        return Ok(None);
+    };
+    tokio::select! {
+        biased;
+        () = crate::pgwire::server::wait_for_query_admission_shutdown() => Err(CassieError::QueryCanceled),
+        worker = wait => worker.map(Some),
+    }
+}
+
 pub(super) async fn run_pgwire_blocking<T>(
     cassie: Arc<Cassie>,
     operation_name: &'static str,

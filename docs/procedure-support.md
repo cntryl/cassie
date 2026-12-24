@@ -10,6 +10,8 @@ It is not a stored-procedure business-logic platform.
 - A body is exactly one single Cassie SQL statement. The statement is parsed and bound when the
   procedure is created, and executed through the same resource controls and authorization checks
   as a direct statement when called.
+- A `CALL` that ends with a statement timeout or a cancel has stored nothing, as for a direct
+  statement. Once the body has stored its change, neither can fail the `CALL`.
 - Arguments have names and Cassie SQL types. Calls require the declared arity and use positional argument binding:
   `$1` refers to the first declared argument, `$2` to the second, and so on.
 - Procedure metadata and bodies persist through restart hydration. A procedure created before a

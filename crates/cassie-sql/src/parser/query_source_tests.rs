@@ -118,6 +118,34 @@ fn should_parse_table_sample_relation_aliases() {
 }
 
 #[test]
+fn should_parse_a_table_alias_before_table_sample() {
+    // Arrange
+    let standard = "public.events AS sampled (event_id) TABLESAMPLE BERNOULLI (10)";
+    let trailing = "public.events TABLESAMPLE BERNOULLI (10) AS sampled (event_id)";
+
+    // Act
+    let source = parse_query_source(standard).expect("alias before the sample parses");
+
+    // Assert
+    assert_eq!(
+        source,
+        parse_query_source(trailing).expect("alias after the sample parses")
+    );
+}
+
+#[test]
+fn should_reject_a_sampled_table_given_two_aliases() {
+    // Arrange
+    let sql = "events x TABLESAMPLE BERNOULLI (10) y";
+
+    // Act
+    let error = parse_query_source(sql).expect_err("second alias is rejected");
+
+    // Assert
+    assert_eq!(error.kind(), SqlErrorKind::Syntax);
+}
+
+#[test]
 fn should_compare_table_sample_sources_structurally() {
     // Arrange
     let same_sample =

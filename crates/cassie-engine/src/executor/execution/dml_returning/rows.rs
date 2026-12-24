@@ -148,7 +148,10 @@ impl<'a> ReturningRows<'a> {
             &self.held,
             self.held.capacity(),
         );
-        if exists_projection::contains(self.context.returning) {
+        if exists_projection::contains_routine_subquery(
+            self.context.returning,
+            self.context.user_functions,
+        ) {
             let rows = std::mem::take(&mut self.held);
             // The projection charges the rows it is given.
             self.held_memory.shrink_to(0);

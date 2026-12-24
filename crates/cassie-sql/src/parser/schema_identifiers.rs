@@ -6,6 +6,22 @@ pub(super) fn parse_relation_path(raw: &str) -> Result<IdentifierPath, SqlError>
     IdentifierPath::parse(raw).map_err(SqlError::new)
 }
 
+/// Reads a relation name and renders it so that reading it again finds the
+/// same parts: a quoted part keeps its spelling, spaces and dots.
+pub(super) fn parse_relation_name(raw: &str) -> Result<String, SqlError> {
+    let path = parse_relation_path(raw.trim())?;
+    let split_by_a_space = path.components().iter().any(|component| {
+        !component.is_delimited() && component.value().chars().any(char::is_whitespace)
+    });
+    if split_by_a_space {
+        return Err(SqlError::new(format!(
+            "invalid identifier '{}'",
+            raw.trim()
+        )));
+    }
+    Ok(path.into_string())
+}
+
 pub(in crate::parser) fn parse_identifier(raw: &str) -> Result<String, SqlError> {
     let raw = raw.trim();
     if raw.is_empty() {

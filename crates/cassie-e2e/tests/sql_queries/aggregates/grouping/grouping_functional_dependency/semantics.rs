@@ -20,7 +20,7 @@ fn should_select_primary_key_dependent_columns_when_grouping_joined_rows() {
     // Act
     let result = fixture.execute(
         "SELECT stores.store_key, stores.display_name, COUNT(sales.sale_id), SUM(sales.cents) \
-         FROM issue_804_stores AS stores(legacy_id, store_key, display_name) \
+         FROM issue_804_stores AS stores(store_key, display_name) \
          LEFT JOIN issue_804_sales AS sales \
            ON sales.store_id = stores.store_key \
          GROUP BY stores.store_key ORDER BY stores.store_key",

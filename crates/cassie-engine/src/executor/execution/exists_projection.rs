@@ -109,7 +109,9 @@ pub(super) fn classify(
                     *scope = Some(scope::Scope::new(context, source)?);
                 }
                 let fields = &scope.as_ref().expect("admitted enclosing scope").fields;
-                if ancestor::references(context, statement, fields)? {
+                if ancestor::references(context, statement, fields)?
+                    || takes_enclosing_name(context, statement, fields)
+                {
                     return Ok(expr.clone());
                 }
                 return super::resolve_exists_expr(context, expr);
@@ -145,4 +147,19 @@ pub(super) fn classify(
         }
     });
     failure.map_or(Ok(resolved), Err)
+}
+
+/// Whether a name that no level of `statement` has is a column of the rows
+/// around it. `ancestor::references` tells this for qualified names only.
+fn takes_enclosing_name(
+    context: &ExistsResolutionContext<'_>,
+    statement: &crate::sql::ast::ParsedStatement,
+    fields: &HashSet<String>,
+) -> bool {
+    super::subquery_runs::outer_names(context, statement).is_some_and(|names| {
+        names.iter().any(|name| {
+            crate::sql::ColumnIdentifierPath::parse(name)
+                .is_ok_and(|path| fields.contains(&path.lookup_key()))
+        })
+    })
 }

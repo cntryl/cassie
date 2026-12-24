@@ -312,8 +312,8 @@ fn should_return_unknown_for_incompatible_scalar_comparisons() {
     // Act
     let results = pairs.map(|(left, right)| {
         (
-            eq_value(&left, &right),
-            ordered_cmp(&left, &right, std::cmp::Ordering::is_lt),
+            eq_value(&left, &right, None),
+            ordered_cmp(&left, &right, None, std::cmp::Ordering::is_lt),
         )
     });
 
@@ -334,7 +334,7 @@ fn should_preserve_boolean_numeric_equality_coercions() {
     ];
 
     // Act
-    let results = comparisons.map(|(left, right)| eq_value(&left, &right));
+    let results = comparisons.map(|(left, right)| eq_value(&left, &right, None));
 
     // Assert
     assert_eq!(
@@ -358,8 +358,8 @@ fn should_compare_json_numbers_by_numeric_value() {
     let rounded = ScalarValue::Str("{\"k\":[1.0,9007199254740992.0]}".to_string());
 
     // Act
-    let equality = eq_value(&left, &equivalent);
-    let rounded_equality = eq_value(&left, &rounded);
+    let equality = eq_value(&left, &equivalent, None);
+    let rounded_equality = eq_value(&left, &rounded, None);
 
     // Assert
     assert_eq!(equality, Some(true));

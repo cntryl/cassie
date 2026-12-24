@@ -12,6 +12,18 @@ pub(super) fn admit(
     controls: &QueryExecutionControls,
 ) -> Result<AdmittedParameterTypes, ExtendedQueryError> {
     cassie.check_storage_statement_admission(&parsed.statement)?;
+    if matches!(
+        parsed.statement,
+        crate::sql::ast::QueryStatement::CreateMaterializedView(_)
+    ) && crate::sql::parser::max_positional_parameter(&parsed.raw_sql) > 0
+    {
+        return Err(ExtendedQueryError::sqlstate(
+            "0A000",
+            "materialized views may not be defined using bound parameters",
+        ));
+    }
+    // `DECLARE` and `CREATE TABLE AS` take the parameters of their query.
+    let parsed = crate::sql::parse_analysis::parameter_source(parsed);
     if parameter_type_oids
         .iter()
         .any(|oid| (34_000..44_000).contains(oid))

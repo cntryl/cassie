@@ -30,7 +30,7 @@ pub(super) fn cast_source_type(
         }
         return matches!(
             element.as_ref(),
-            DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
+            DataType::Name | DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
         )
         .then_some(source);
     }
@@ -53,17 +53,12 @@ pub(super) fn cast_source_type(
     ) {
         return None;
     }
-    if matches!(
-        target,
-        DataType::Text | DataType::Name | DataType::Varchar { .. }
-    ) {
-        if let Some(source @ DataType::Array(_)) = types.expression_type(expr) {
-            return Some(if assignment_casts::timestamp_array(&source) {
-                timestamps()
-            } else {
-                source
-            });
-        }
+    if let Some(source @ DataType::Array(_)) = types.expression_type(expr) {
+        return Some(if assignment_casts::timestamp_array(&source) {
+            timestamps()
+        } else {
+            source
+        });
     }
     // These selected output conversions need source identity. Unresolved
     // NUMERIC carriers must not be relabeled as proven FLOAT8, and no heap

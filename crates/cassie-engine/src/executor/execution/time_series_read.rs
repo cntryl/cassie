@@ -4,6 +4,7 @@ use super::{
     QueryError, QuerySource, Value,
 };
 use crate::catalog::CatalogQueryIndexes;
+use crate::types::TypedValue;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::time_series_indexes::{
     ControlledTimeSeriesDocumentScanOutcome, ControlledTimeSeriesIndexScanOutcome,
@@ -13,16 +14,12 @@ use cassie_storage::adapter::DocumentRef;
 use cassie_storage::adapter::QueryStorageRequest;
 use time::Duration as TimeDuration;
 
-use super::projected_read::json_to_query_value;
-
 #[path = "time_series_read/memory.rs"]
 mod memory;
 mod range;
-mod rows;
 #[cfg(test)]
 mod sort_tests;
 use range::{RangeColumn, TimestampRange};
-use rows::{document_to_row, RowNames};
 
 pub(super) fn try_execute_time_series_read(
     cassie: &Cassie,
@@ -249,15 +246,17 @@ fn finish_time_series_rows(
     Ok(Some(rows))
 }
 
-/// Orders candidates by timestamp then row id. Each sort key is extracted once
-/// per document: a comparator that re-reads the payload field would parse the
-/// column path on every comparison of an `n log n` sort.
+/// Orders candidates by the instant of their timestamp then row id. Each sort
+/// key is extracted once per document: a comparator that re-reads the payload
+/// field would parse the column path on every comparison of an `n log n` sort.
 fn sort_time_series_documents(documents: &mut Vec<DocumentRef>, timestamp_field: &str) {
     let mut keyed = std::mem::take(documents)
         .into_iter()
         .map(|document| {
             (
-                timestamp_sort_key(&document.payload, timestamp_field).into_owned(),
+                payload_field(&document.payload, timestamp_field)
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(crate::types::temporal::timestamp_instant),
                 document,
             )
         })
@@ -644,74 +643,22 @@ fn payload_field<'a>(payload: &'a serde_json::Value, field: &str) -> Option<&'a 
     crate::executor::scan::projected_field_value(payload.as_object()?, field)
 }
 
-fn timestamp_sort_key<'a>(
-    payload: &'a serde_json::Value,
-    field: &str,
-) -> std::borrow::Cow<'a, str> {
-    crate::types::temporal::timestamp_order_text(
-        payload_field(payload, field)
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default(),
-    )
-}
-
+/// The runs of rows whose timestamps share an hour or a day, as the width of
+/// the index has it.
 fn count_batch_row_buckets(
     batches: &[batch::Batch],
     timestamp_field: &str,
     index: &catalog::IndexMeta,
 ) -> usize {
-    let timestamps = batches
+    let unit = bucket_unit_micros(index);
+    batches
         .iter()
         .flatten()
-        .filter_map(|row| {
-            row.get(timestamp_field).and_then(|value| match value {
-                Value::String(value) => Some(value.clone()),
-                Value::Typed(typed) => crate::types::extended::temporal_legacy_text(typed),
-                _ => None,
-            })
-        })
-        .collect::<Vec<_>>();
-    count_ordered_buckets(
-        timestamps.iter().map(String::as_str),
-        bucket_precision(index),
-    )
-}
-
-#[derive(Clone, Copy)]
-enum BucketPrecision {
-    Hour,
-    Day,
-    Exact,
-}
-
-fn bucket_precision(index: &catalog::IndexMeta) -> BucketPrecision {
-    let Some(width) = index.options.get("bucket_width") else {
-        return BucketPrecision::Exact;
-    };
-    if width
-        .split_whitespace()
-        .any(|part| part.eq_ignore_ascii_case("hour") || part.eq_ignore_ascii_case("hours"))
-    {
-        BucketPrecision::Hour
-    } else if width
-        .split_whitespace()
-        .any(|part| part.eq_ignore_ascii_case("day") || part.eq_ignore_ascii_case("days"))
-    {
-        BucketPrecision::Day
-    } else {
-        BucketPrecision::Exact
-    }
-}
-
-fn count_ordered_buckets<'a>(
-    timestamps: impl Iterator<Item = &'a str>,
-    precision: BucketPrecision,
-) -> usize {
-    timestamps
-        .map(|timestamp| match precision {
-            BucketPrecision::Hour => timestamp.get(..13).unwrap_or(timestamp),
-            BucketPrecision::Day => timestamp.get(..10).unwrap_or(timestamp),
-            BucketPrecision::Exact => timestamp,
+        .filter_map(|row| match row.get(timestamp_field)? {
+            Value::Typed(TypedValue::Timestamp(micros) | TypedValue::TimestampTz(micros)) => {
+                Some(micros.div_euclid(unit))
+            }
+            _ => None,
         })
         .fold((None, 0usize), |(previous, count), bucket| {
             if previous == Some(bucket) {
@@ -721,4 +668,21 @@ fn count_ordered_buckets<'a>(
             }
         })
         .1
+}
+
+fn bucket_unit_micros(index: &catalog::IndexMeta) -> i64 {
+    let names = |units: [&str; 2]| {
+        index.options.get("bucket_width").is_some_and(|width| {
+            width
+                .split_whitespace()
+                .any(|part| units.iter().any(|unit| part.eq_ignore_ascii_case(unit)))
+        })
+    };
+    if names(["hour", "hours"]) {
+        3_600_000_000
+    } else if names(["day", "days"]) {
+        86_400_000_000
+    } else {
+        1
+    }
 }

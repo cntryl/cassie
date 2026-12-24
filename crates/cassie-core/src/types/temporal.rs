@@ -8,7 +8,7 @@
 //! (`YYYY-MM-DDTHH:MM:SS.ffffffZ`), so plain byte/string comparison agrees
 //! with chronological order. Every storage layout that can be opened stores
 //! that form. TEXT that looks like a timestamp is compared as text;
-//! [`timestamp_order_text`] gives a time-series read its instant.
+//! [`timestamp_instant`] gives a time-series read its instant.
 
 use std::borrow::Cow;
 

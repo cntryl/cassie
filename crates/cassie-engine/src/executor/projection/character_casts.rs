@@ -24,7 +24,7 @@ pub(super) fn required(ops: &[ProjectionOp]) -> bool {
     ops.iter().any(|op| match op {
         ProjectionOp::ScalarFunction { expr, .. } => expr.any_descendant_or_self(&mut |expr| {
             matches!(expr, crate::sql::ast::Expr::Cast { data_type: DataType::Array(element), .. }
-                if matches!(element.as_ref(), DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }))
+                if matches!(element.as_ref(), DataType::Name | DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }))
         }),
         _ => false,
     })

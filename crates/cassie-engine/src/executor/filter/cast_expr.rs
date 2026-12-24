@@ -50,7 +50,7 @@ pub(super) fn eval_cast_expr<R: RowAccess + ?Sized>(
             }),
         );
     }
-    if matches!(data_type, DataType::Array(element) if matches!(element.as_ref(), DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }))
+    if matches!(data_type, DataType::Array(element) if matches!(element.as_ref(), DataType::Name | DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }))
     {
         if let Some(memory) = context.memory {
             let input = match expr {

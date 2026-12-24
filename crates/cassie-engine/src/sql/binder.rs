@@ -243,13 +243,13 @@ use routines::{
     bind_call_procedure, bind_create_function, bind_create_procedure, bind_drop_function,
     bind_drop_procedure,
 };
+pub(crate) use schema::{
+    assigned_column, existing_index_skip, retype_check_bounds, unique_index_without_keys,
+    unique_keys_of_another_form, IndexDefinition,
+};
 use schema::{
     bind_alter_schema, bind_alter_table, bind_create_index, bind_create_table, bind_create_view,
     bind_drop_index, bind_drop_schema, bind_drop_table, bind_drop_view,
-};
-pub(crate) use schema::{
-    existing_index_skip, retype_check_bounds, unique_index_without_keys,
-    unique_keys_of_another_form, IndexDefinition,
 };
 pub(crate) use schema::{validate_and_rename_view_schema, validate_unique_output_column_names};
 use schema_sequences::{bind_create_sequence, bind_drop_sequence};

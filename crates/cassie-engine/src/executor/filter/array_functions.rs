@@ -1,5 +1,6 @@
 //! Scalar functions over the native SQL array value.
 use super::{QueryError, Value};
+use crate::executor::filter::array_operators::same_element;
 use std::fmt::Write as _;
 #[path = "array_admission.rs"]
 mod admission;
@@ -281,11 +282,9 @@ fn array_to_string(args: &[Value]) -> Result<Value, QueryError> {
             Err(invalid_call("array_to_string"))
         };
     };
-    if null_string.iter().any(Value::is_null) {
-        return Ok(Value::Null);
-    }
+    // A NULL null string skips NULL elements, like an absent one.
     let null_string = match null_string {
-        [] => None,
+        [] | [Value::Null] => None,
         [Value::String(value)] => Some(value.as_str()),
         _ => return Err(invalid_call("array_to_string")),
     };
@@ -328,17 +327,13 @@ fn string_to_array(args: &[Value]) -> Result<Value, QueryError> {
         _ => return Err(invalid_call("string_to_array")),
     };
     let parts = match delimiter {
+        // Empty text has no items, whatever separates them.
+        Value::Null | Value::String(_) if input.is_empty() => Vec::new(),
         Value::Null => input
             .chars()
             .map(|character| character.to_string())
             .collect::<Vec<_>>(),
-        Value::String(delimiter) if delimiter.is_empty() => {
-            if input.is_empty() {
-                Vec::new()
-            } else {
-                vec![input.clone()]
-            }
-        }
+        Value::String(delimiter) if delimiter.is_empty() => vec![input.clone()],
         Value::String(delimiter) => input.split(delimiter).map(str::to_owned).collect(),
         _ => return Err(invalid_call("string_to_array")),
     };
@@ -401,18 +396,11 @@ fn array_length(args: &[Value]) -> Result<Value, QueryError> {
     let (Value::Array(array), Value::Int64(dimension)) = (value, dimension) else {
         return Err(invalid_call("array_length"));
     };
-    if *dimension <= 0 {
-        return Err(cassie_runtime::CassieError::ArrayInput(
-            "array_subscript_error: dimension must be greater than zero".to_string(),
-        )
-        .into());
-    }
-    Ok(array
-        .dimensions()
-        .get(usize::try_from(*dimension - 1).unwrap_or(usize::MAX))
-        .map_or(Value::Null, |dimension| {
+    Ok(
+        dimension_at(array, *dimension).map_or(Value::Null, |dimension| {
             Value::Int64(i64::from(dimension.length))
-        }))
+        }),
+    )
 }
 
 fn array_dims(args: &[Value]) -> Result<Value, QueryError> {
@@ -448,8 +436,7 @@ fn array_bound(args: &[Value], upper: bool) -> Result<Value, QueryError> {
     let (Value::Array(array), Value::Int64(dimension)) = (value, dimension) else {
         return Err(invalid_call(name));
     };
-    let index = dimension_index(*dimension)?;
-    let Some(dimension) = array.dimensions().get(index) else {
+    let Some(dimension) = dimension_at(array, *dimension) else {
         return Ok(Value::Null);
     };
     let bound = if upper {
@@ -503,7 +490,7 @@ fn array_position(args: &[Value]) -> Result<Value, QueryError> {
         .find(|(offset, value)| {
             i64::try_from(*offset)
                 .is_ok_and(|offset| i64::from(dimension.lower_bound) + offset >= from)
-                && *value == search
+                && same_element(value, search)
         })
         .map_or(Value::Null, |(offset, _)| {
             Value::Int64(
@@ -534,7 +521,7 @@ fn array_positions(args: &[Value]) -> Result<Value, QueryError> {
     let positions = elements
         .iter()
         .enumerate()
-        .filter(|(_, value)| *value == search)
+        .filter(|(_, value)| same_element(value, search))
         .map(|(offset, _)| {
             Value::Int64(
                 i64::from(dimension.lower_bound)
@@ -614,7 +601,8 @@ fn array_sort(args: &[Value]) -> Result<Value, QueryError> {
         .into());
     }
     let descending = option_bool(rest.first(), false, "array_sort")?;
-    let nulls_first = option_bool(rest.get(1), false, "array_sort")?;
+    // NULL sorts as the largest value unless the caller says otherwise.
+    let nulls_first = option_bool(rest.get(1), descending, "array_sort")?;
     let mut elements = array.elements().to_vec();
     elements.sort_by(|left, right| match (left.is_null(), right.is_null()) {
         (true, true) => std::cmp::Ordering::Equal,
@@ -839,14 +827,14 @@ fn check_search_dimensions(array: &crate::types::SqlArray) -> Result<(), QueryEr
     Ok(())
 }
 
-fn dimension_index(dimension: i64) -> Result<usize, QueryError> {
-    if dimension <= 0 {
-        return Err(cassie_runtime::CassieError::ArrayInput(
-            "array_subscript_error: dimension must be greater than zero".into(),
-        )
-        .into());
-    }
-    usize::try_from(dimension - 1).map_err(|_| invalid_call("array dimension"))
+/// The dimension that `array` counts as `number`, from one. An array has no
+/// dimension below one.
+fn dimension_at(
+    array: &crate::types::SqlArray,
+    number: i64,
+) -> Option<&crate::types::ArrayDimension> {
+    let index = usize::try_from(number.checked_sub(1)?).ok()?;
+    array.dimensions().get(index)
 }
 
 fn invalid_call(name: &str) -> QueryError {

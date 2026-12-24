@@ -5,7 +5,7 @@
 //! Each is bound here with the columns that it can name, so that an array holds the
 //! same elements on every path to the column that stores it.
 
-use super::super::boolean_bindings::{mutation_types, row_image_fields, source_types};
+use super::super::boolean_bindings::{mutation_types, returning_types, source_types};
 use super::super::{
     coalesce_results::ResultTypes, BindingContext, Catalog, Expr, HashMap, InsertSource,
     QuerySource, QueryStatement, SelectItem,
@@ -221,21 +221,16 @@ impl Scope<'_> {
         Ok(())
     }
 
-    /// `RETURNING` also names the columns of the row before and after the write.
     fn returning(
         &self,
         returning: &mut [SelectItem],
         types: ResultTypes,
-        (table, aliases, merge): (&IdentifierPath, Option<&ReturningAliases>, bool),
+        images: (&IdentifierPath, Option<&ReturningAliases>, bool),
     ) -> Result<(), CassieError> {
         if !returning.iter().any(super::item_needed) {
             return Ok(());
         }
-        let schema = self
-            .catalog
-            .get_schema(table)
-            .ok_or_else(|| CassieError::CollectionNotFound(table.to_string()))?;
-        let types = types.with_extra_fields(row_image_fields(&schema, aliases, merge));
+        let types = returning_types(types, images, self.catalog)?;
         items(
             returning,
             &types,

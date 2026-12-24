@@ -675,6 +675,8 @@ fn apply_array_update_value(
                 .map_err(map_array_error)?;
         }
     }
+    let array =
+        super::document_elements(field, &array, &field_schema.data_type, session)?.unwrap_or(array);
     payload.insert(field.to_string(), array.to_storage_json());
     Ok(())
 }

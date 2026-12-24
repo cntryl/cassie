@@ -34,6 +34,10 @@ pub(super) fn render_arguments<R: RowAccess + ?Sized>(
     let skipped = match name {
         "concat" | "quote_nullable" => 0,
         "concat_ws" | "format" => 1,
+        "array_to_string" => {
+            render_documents(function, row, context, args);
+            return;
+        }
         _ => return,
     };
     // `quote_nullable` quotes the cast to text, which spells a boolean out.
@@ -61,6 +65,42 @@ pub(super) fn render_arguments<R: RowAccess + ?Sized>(
         };
         let declared = declared.as_ref().map(DataType::flattened);
         *value = Value::String(output(value, declared, session));
+    }
+}
+
+/// `array_to_string` writes a `jsonb` element as `jsonb` is written.
+fn render_documents<R: RowAccess + ?Sized>(
+    function: &FunctionCall,
+    row: &R,
+    context: EvalContext<'_>,
+    args: &mut [Value],
+) {
+    let (Some(expression), Some(Value::Array(array))) = (function.args.first(), args.first_mut())
+    else {
+        return;
+    };
+    if !array
+        .elements()
+        .iter()
+        .any(|element| matches!(element, Value::Json(_)))
+    {
+        return;
+    }
+    let declared =
+        crate::executor::array_order::expression_type(row, expression, context.user_functions);
+    let mut element_type = declared.as_ref().map(DataType::flattened);
+    while let Some(DataType::Array(inner)) = element_type {
+        element_type = Some(inner.flattened());
+    }
+    if element_type != Some(&DataType::Jsonb) {
+        return;
+    }
+    for element in array.elements_mut() {
+        if let Value::Json(document) = element {
+            if let Ok(text) = crate::types::jsonb_format::format(document) {
+                *element = Value::String(text);
+            }
+        }
     }
 }
 

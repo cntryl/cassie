@@ -284,6 +284,11 @@ fn evaluate_argument_values<R: RowAccess + ?Sized>(
             .unwrap_or_else(|| {
                 super::super::evaluate_expr_value_with_context(row, argument, context)
             })?;
+            let value = if name == crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION {
+                super::super::document_elements::of_constructor(argument, value)
+            } else {
+                value
+            };
             if let Some(memory) = context.memory {
                 memory.grow(cassie_runtime::memory::retained::mul(
                     super::super::cast_admission::value_workspace_bytes(&value)?,

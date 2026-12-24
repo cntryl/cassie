@@ -417,6 +417,8 @@ mod membership;
 pub use composite_cast::{assign_record, record_from_text};
 pub(crate) use functions::graph_functions;
 use membership::{eval_between_expr, eval_in_list_expr};
+#[path = "filter/document_elements.rs"]
+mod document_elements;
 #[path = "filter/domain_check.rs"]
 mod domain_check;
 #[path = "filter/enum_cast.rs"]

@@ -30,6 +30,9 @@ mod unique_validation_errors;
 #[path = "pgwire_extended/catalogs/name_arguments.rs"]
 mod name_arguments;
 
+#[path = "pgwire_extended/catalogs/psql_list_commands.rs"]
+mod psql_list_commands;
+
 #[path = "pgwire_extended/parameters/with_query_parameters.rs"]
 mod with_query_parameters;
 

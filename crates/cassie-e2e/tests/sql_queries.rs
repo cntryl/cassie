@@ -371,3 +371,6 @@ mod session_zone_forms;
 
 #[path = "sql_queries/types/temporal/session_zone_defaults.rs"]
 mod session_zone_defaults;
+
+#[path = "sql_queries/functions/string/text_conversion.rs"]
+mod text_conversion;

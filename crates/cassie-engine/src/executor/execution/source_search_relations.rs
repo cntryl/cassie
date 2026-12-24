@@ -4,14 +4,17 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cassie_storage::adapter::RowDecode;
+
 use super::super::super::fulltext_options::{fulltext_base_collection, passes_columns_through};
 use super::super::plan_inspection::SearchFields;
 use super::super::source_shape::{null_row, unaliased};
 use super::super::source_view::view_source_plan;
 use super::super::{execute_query_source, CteContext, SourceExecutionEnv};
-use super::{table_search_options, QueryError};
+use super::{table_search_options, QueryError, SearchContextOptions};
 use crate::executor::batch::BatchRow;
-use crate::executor::filter::SearchContext;
+use crate::executor::filter::{SearchContext, SearchStatistics};
+use crate::executor::scan;
 use crate::sql::ast::{CommonTableExpression, Expr, QuerySource, QueryStatement};
 use crate::sql::ColumnIdentifierPath;
 
@@ -208,9 +211,14 @@ pub(super) fn relation_context(
     if !statistics {
         return Ok(SearchContext::with_analyzers(options.analyzer));
     }
+    let text_fields = fields.into_iter().collect::<Vec<_>>();
+    if let QuerySource::Collection(name) = unaliased(source) {
+        if let Some(context) = stored_table_statistics(env, name, &text_fields, &options)? {
+            return Ok(context);
+        }
+    }
     let (batches, _) =
         execute_query_source(env, unaliased(source), cte_context, false, None, None)?;
-    let text_fields = fields.into_iter().collect::<Vec<_>>();
     Ok(SearchContext::from_rows(
         batches.iter().flatten(),
         &text_fields,
@@ -219,4 +227,67 @@ pub(super) fn relation_context(
         &options.b,
         &options.analyzer,
     ))
+}
+
+/// The statistics of a stored table, whose rows are read one at a time with
+/// only the searched columns: a write must not hold the whole table to score
+/// one row. `None` for a relation that has to be run as a query.
+fn stored_table_statistics(
+    env: &SourceExecutionEnv<'_>,
+    table: &str,
+    text_fields: &[String],
+    options: &SearchContextOptions,
+) -> Result<Option<SearchContext>, QueryError> {
+    let catalog = &env.cassie.catalog;
+    if catalog.get_view(table).is_some() || catalog.get_materialized_projection(table).is_some() {
+        return Ok(None);
+    }
+    let Some(schema) = catalog.get_schema(table) else {
+        return Ok(None);
+    };
+    let searched = schema
+        .fields
+        .iter()
+        .filter(|field| text_fields.contains(&ColumnIdentifierPath::stored_field_key(&field.name)))
+        .map(|field| field.name.clone())
+        .collect::<Vec<_>>();
+    if searched.is_empty() {
+        return Ok(None);
+    }
+    let decode = RowDecode::ProjectedHistorical(searched.clone());
+    let Some(mut cursor) = env
+        .cassie
+        .open_session_row_cursor(env.session, table, decode, env.controls)
+        .map_err(QueryError::from)?
+    else {
+        return Ok(None);
+    };
+    let template = scan::RowTemplate::projected(&searched, Some(&schema));
+    let _template_memory = env
+        .controls
+        .reserve_query_memory(template.shared_bytes()?)?;
+    let mut statistics = SearchStatistics::new(
+        text_fields,
+        &options.boost,
+        &options.k1,
+        &options.b,
+        &options.analyzer,
+    );
+    let mut vocabulary_memory = env.controls.reserve_query_memory(0)?;
+    let mut rows = 0usize;
+    while let Some(document) = cursor
+        .next_accounted_document(&env.cassie.midge, env.controls)
+        .map_err(QueryError::from)?
+    {
+        let (_row_memory, row) = scan::own_document(document.document(), &template, env.controls)?;
+        vocabulary_memory.try_grow(statistics.add(&row))?;
+        rows += 1;
+    }
+    env.cassie
+        .runtime
+        .record_statement_storage_access(env.controls, "data", false, true);
+    env.cassie
+        .runtime
+        .record_read_path_collection_scan(table, schema.fields.len(), rows);
+    Ok(Some(statistics.finish()))
 }

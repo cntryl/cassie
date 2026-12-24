@@ -150,7 +150,8 @@ pub(super) use predicate::bool_to_predicate;
 #[cfg(test)]
 pub(crate) use search::{prepare_query_terms, SingleFieldSearchContext};
 pub(crate) use search::{
-    prepare_query_terms_with_analyzer, PersistedFieldStatistics, SearchContext, SearchTermStats,
+    prepare_query_terms_with_analyzer, PersistedFieldStatistics, SearchContext, SearchStatistics,
+    SearchTermStats,
 };
 pub(crate) use search_prepared::PreparedSearch;
 pub(crate) use search_scope::{ColumnSettings, SearchScope};

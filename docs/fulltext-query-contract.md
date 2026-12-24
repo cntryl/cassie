@@ -173,9 +173,11 @@ the subquery once for each outer row instead, which is slow for large tables.
 `INSERT`, `UPDATE`, `DELETE` and `MERGE` search each column of their conditions,
 assignments and `RETURNING` items with the same options and statistics, those of
 the target or of the joined relation that has the column. The statistics are
-those of the table as the statement finds it, before it writes. A query inside a
-write, such as a subquery or the `SELECT` of `INSERT ... SELECT`, searches its
-own columns as it does on its own, also when they have the same names.
+those of the table as the statement finds it, before it writes. To count them, a
+write reads the searched columns of the whole table, one row at a time, also when
+it changes one row. A query inside a write, such as a subquery or the `SELECT` of
+`INSERT ... SELECT`, searches its own columns as it does on its own, also when
+they have the same names.
 
 ## Snippets
 

@@ -283,6 +283,9 @@ mod referencing_row_lookup;
 #[path = "sql_mutations/constraints/foreign_keys/referential_row_claims.rs"]
 mod referential_row_claims;
 
+#[path = "sql_mutations/constraints/foreign_keys/multiple_keys.rs"]
+mod foreign_key_multiple_keys;
+
 #[path = "sql_mutations/constraints/unique/unique_violation_reporting.rs"]
 mod unique_violation_reporting;
 

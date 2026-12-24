@@ -134,6 +134,13 @@ refused event fails the whole batch. No row, ledger entry or checkpoint is
 published, and `last_error` names the event.
 
 - A field the table does not have is an error.
+- An array may be nested JSON with enum members as labels. It is stored as
+  `INSERT` stores it.
+- `NaN` and `Infinity` elements of a `FLOAT[]` are refused, as `INSERT` refuses
+  them. Earlier versions stored them as NULL.
+- A composite value needs as many fields as its type has now. One built before
+  `ALTER TYPE ... ADD ATTRIBUTE` is refused, as `INSERT` refuses a record with
+  too few columns; send NULL for the new attribute.
 - A column the payload lacks takes its constant `DEFAULT`, or that of its
   domain. A sequence, identity or clock default (`nextval`, `now()`,
   `gen_random_uuid()`) is never evaluated, because a repeated event would store

@@ -26,6 +26,8 @@ pub(super) struct Reading {
     depth: usize,
     nearest: Option<usize>,
     unknown: bool,
+    /// An unqualified argument that two relations of its level declare.
+    ambiguous: Option<String>,
 }
 
 /// The columns that a plain `GROUP BY` of `select` lists, also by position or
@@ -118,25 +120,31 @@ impl Walk<'_> {
             depth,
             nearest: None,
             unknown: false,
+            ambiguous: None,
         });
         let walked = call
             .expressions_mut()
             .try_for_each(|expr| self.expr(expr, local));
         let reading = self.readings.pop();
         walked?;
-        let outer = reading
-            .filter(|reading| !reading.unknown)
-            .and_then(|reading| reading.nearest)
-            .filter(|level| *level < depth);
-        let Some(level) = outer else {
+        let Some(reading) = reading.filter(|reading| !reading.unknown) else {
+            return Ok(());
+        };
+        let Some(level) = reading.nearest.filter(|level| *level < depth) else {
             return Ok(());
         };
         match &self.enclosing[level].clause {
-            Clause::Without(clause) => Err(cassie_runtime::DiagnosticError::new(
-                "42803",
-                format!("aggregate functions are not allowed in {clause}"),
-            )
-            .into()),
+            // PostgreSQL looks up the arguments before it places the aggregate.
+            Clause::Without(clause) => Err(reading.ambiguous.map_or_else(
+                || {
+                    cassie_runtime::DiagnosticError::new(
+                        "42803",
+                        format!("aggregate functions are not allowed in {clause}"),
+                    )
+                    .into()
+                },
+                CassieError::AmbiguousColumn,
+            )),
             Clause::With(keys) if local.single && answers_alike(call, keys) => Ok(()),
             Clause::With(_) => Err(CassieError::Unsupported(
                 "an aggregate of an enclosing query is supported only over its grouping columns, \
@@ -152,7 +160,11 @@ impl Walk<'_> {
             return;
         }
         let level = self.level_of(name, local);
+        let ambiguous = level.is_some_and(|level| self.is_ambiguous(name, level, local));
         for reading in &mut self.readings {
+            if ambiguous && reading.ambiguous.is_none() {
+                reading.ambiguous = Some(name.to_owned());
+            }
             match level {
                 Some(level) if level <= reading.depth => {
                     reading.nearest = reading.nearest.max(Some(level));
@@ -161,6 +173,19 @@ impl Walk<'_> {
                 None => reading.unknown = true,
             }
         }
+    }
+
+    /// Whether `name` has no qualifier and several relations of `level` declare
+    /// it. In `ON CONFLICT DO UPDATE` the target and `excluded` both do.
+    fn is_ambiguous(&self, name: &str, level: usize, local: &Level) -> bool {
+        let level = self.enclosing.get(level).unwrap_or(local);
+        let declaring = self
+            .relations(level)
+            .iter()
+            .filter(|relation| relation.columns.iter().any(|column| column.is_named(name)))
+            .count();
+        ColumnIdentifierPath::parse(name).is_ok_and(|path| !path.is_qualified())
+            && declaring + usize::from(level.shared) > 1
     }
 
     /// The innermost level that supplies `name`, or `None` where the columns of

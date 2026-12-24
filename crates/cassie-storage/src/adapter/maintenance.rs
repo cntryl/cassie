@@ -332,6 +332,16 @@ impl Midge {
         self.commit_maintenance_debt_change(tx, &collection, target_generation)
     }
 
+    /// Records column batches that are unusable until a later rebuild.
+    pub(super) fn record_column_batch_failure(
+        &self,
+        collection: &str,
+        target_generation: u64,
+        error: &CassieError,
+    ) -> Result<(), CassieError> {
+        self.record_maintenance_failure(collection, COLUMN_BATCH_ARTIFACT, target_generation, error)
+    }
+
     fn record_maintenance_failure(
         &self,
         collection: &str,

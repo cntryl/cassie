@@ -105,9 +105,12 @@ impl Midge {
         )
     }
 
+    /// Rebuilds the column batches that are behind their rows or in an older
+    /// format. An index that cannot be checked or rebuilt is left unused and
+    /// recorded as maintenance debt.
     ///
     /// # Errors
-    /// Returns an error if index metadata or a pending batch cannot be read or reconciled.
+    /// Returns an error if the index definitions or the debt cannot be read or written.
     pub fn reconcile_column_batch_indexes(&self) -> Result<(), CassieError> {
         let indexes = self
             .list_indexes()?
@@ -118,46 +121,56 @@ impl Midge {
             let collection = self.canonical_collection_name(&index.collection);
             let write_gate = self.collection_write_gate(&collection);
             let _write_guard = write_gate.lock();
-            if self.has_column_batch_maintenance_debt(&collection)? {
+            // The index is derived from the rows, so the server starts without it.
+            if let Err(error) = self.reconcile_column_batch_index(&collection, &index) {
+                tracing::warn!(
+                    table = %collection,
+                    index = %index.name,
+                    %error,
+                    "the column index is left unused: drop and create it again"
+                );
                 let generation = self.collection_generation(&collection)?;
-                self.complete_column_batch_maintenance(&collection, generation, None)?;
+                self.record_column_batch_failure(&collection, generation, &error)?;
             }
-            let fields = index
-                .normalized_fields()
-                .iter()
-                .map(|field| {
-                    cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(field)
-                })
-                .collect::<Vec<_>>();
-            let valid = matches!(
-                self.validate_column_batch_index(
-                    &collection,
-                    &index,
-                    &fields,
-                    ValidationDepth::Source,
-                )?,
-                ColumnBatchSummaryDecision::Ready(_)
-            );
-            if !valid {
-                self.rebuild_column_batches_for_index(&index)?;
-                if let ColumnBatchSummaryDecision::Fallback(reason) = self
-                    .validate_column_batch_index(
-                        &collection,
-                        &index,
-                        &fields,
-                        ValidationDepth::Source,
-                    )?
-                {
-                    return Err(CassieError::Parse(format!(
-                        "column batch reconciliation failed: {}",
-                        reason.as_str()
-                    )));
-                }
-            } else if let Some(metadata) =
-                self.get_column_batch_metadata(&collection, &index.name)?
-            {
-                let _ = self.garbage_collect_column_batch_revisions(&index, &metadata);
+        }
+        Ok(())
+    }
+
+    fn reconcile_column_batch_index(
+        &self,
+        collection: &str,
+        index: &IndexMeta,
+    ) -> Result<(), CassieError> {
+        if self.has_column_batch_maintenance_debt(collection)? {
+            let generation = self.collection_generation(collection)?;
+            self.complete_column_batch_maintenance(collection, generation, None)?;
+        }
+        let fields = index
+            .normalized_fields()
+            .iter()
+            .map(|field| {
+                cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(field)
+            })
+            .collect::<Vec<_>>();
+        let valid = matches!(
+            self.validate_column_batch_index(collection, index, &fields, ValidationDepth::Source,)?,
+            ColumnBatchSummaryDecision::Ready(_)
+        );
+        if !valid {
+            self.rebuild_column_batches_for_index(index)?;
+            if let ColumnBatchSummaryDecision::Fallback(reason) = self.validate_column_batch_index(
+                collection,
+                index,
+                &fields,
+                ValidationDepth::Source,
+            )? {
+                return Err(CassieError::Parse(format!(
+                    "column batch reconciliation failed: {}",
+                    reason.as_str()
+                )));
             }
+        } else if let Some(metadata) = self.get_column_batch_metadata(collection, &index.name)? {
+            let _ = self.garbage_collect_column_batch_revisions(index, &metadata);
         }
         Ok(())
     }

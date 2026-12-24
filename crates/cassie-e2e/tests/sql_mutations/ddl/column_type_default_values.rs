@@ -607,7 +607,7 @@ fn should_convert_a_column_of_a_table_whose_name_needs_quotes() {
 }
 
 #[test]
-fn should_convert_a_column_that_is_named_with_its_table_and_schema() {
+fn should_convert_a_column_that_is_named_with_its_table_or_schema() {
     for table in ["plain", r#""T1""#, r#""t.x""#, r#""t""z""#] {
         for altered in [table.to_owned(), format!("public.{table}")] {
             // Arrange

@@ -29,6 +29,14 @@ pub(in crate::executor::execution) struct AdmittedUpdateRows {
     claim: Option<super::dml_row_claims::RowClaim>,
 }
 
+impl super::dml_row_claims::TemporaryOwner for AdmittedUpdateRows {
+    fn temporary_owner(&self) -> Option<uuid::Uuid> {
+        self.claim
+            .as_ref()
+            .map(super::dml_row_claims::RowClaim::owner)
+    }
+}
+
 struct PreparedUpdateRow {
     row_id: String,
     before_payload: serde_json::Value,

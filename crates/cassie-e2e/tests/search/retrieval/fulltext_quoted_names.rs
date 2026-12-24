@@ -79,25 +79,34 @@ fn has_score(rows: &[Vec<Value>]) -> bool {
     rows.iter().flatten().any(positive)
 }
 
-/// Checks that each statement scores under quoted names as under plain ones.
-fn assert_scores_as_plain_names(statements: &[&str]) {
-    // Arrange
-    let (cassie, session) = fixture();
-    for statement in statements {
-        let expected = run(&cassie, &session, &named(&PLAIN, statement));
+/// The rows of each statement under `names`.
+fn answers(
+    (cassie, session): &(Cassie, CassieSession),
+    names: &[(&str, &str)],
+    statements: &[&str],
+) -> Vec<Vec<Vec<Value>>> {
+    statements
+        .iter()
+        .map(|statement| run(cassie, session, &named(names, statement)))
+        .collect()
+}
 
-        // Act
-        let actual = run(&cassie, &session, &named(&QUOTED, statement));
-
-        // Assert
-        assert!(has_score(&expected), "{statement}: {expected:?}");
+fn assert_same_scores(
+    statements: &[&str],
+    actual: &[Vec<Vec<Value>>],
+    expected: &[Vec<Vec<Value>>],
+) {
+    for ((statement, actual), expected) in statements.iter().zip(actual).zip(expected) {
+        assert!(has_score(expected), "{statement}: {expected:?}");
         assert_eq!(actual, expected, "{statement}");
     }
 }
 
 #[test]
 fn should_score_joined_columns_whose_names_need_quotes() {
-    assert_scores_as_plain_names(&[
+    // Arrange
+    let fixture = fixture();
+    let statements = [
         "SELECT {d}.id, search_score({one}, 'amber') {join} WHERE search({one}, 'amber') ORDER BY 1",
         "SELECT {d}.id, search_score({d}.{one}, 'amber') {join} ORDER BY 1",
         "SELECT {d}.id, search_score({d}.{two}, 'amber') {join} ORDER BY 1",
@@ -106,18 +115,34 @@ fn should_score_joined_columns_whose_names_need_quotes() {
          search_score({k}.{label}, 'running') {join} ORDER BY 1",
         "SELECT {docs}.id, search_score({docs}.{one}, 'run') FROM {docs} \
          JOIN {kinds} ON {docs}.kind = {kinds}.id WHERE search({docs}.{one}, 'run')",
-    ]);
+    ];
+    let expected = answers(&fixture, &PLAIN, &statements);
+
+    // Act
+    let actual = answers(&fixture, &QUOTED, &statements);
+
+    // Assert
+    assert_same_scores(&statements, &actual, &expected);
 }
 
 #[test]
 fn should_aggregate_the_scores_of_joined_columns_whose_names_need_quotes() {
-    assert_scores_as_plain_names(&[
+    // Arrange
+    let fixture = fixture();
+    let statements = [
         "SELECT count(*), sum(search_score({d}.{one}, 'amber')) {join}",
         "SELECT count(*), max(search_score({d}.{one}, 'run')) {join} WHERE search({d}.{one}, 'run')",
         "SELECT {d}.kind, sum(search_score({d}.{one}, 'amber')) {join} GROUP BY {d}.kind ORDER BY 1",
         "SELECT sum(search_score({one}, 'amber')) FROM {docs}",
         "SELECT sum(search_score({three}, 'amber')) FROM {docs}",
-    ]);
+    ];
+    let expected = answers(&fixture, &PLAIN, &statements);
+
+    // Act
+    let actual = answers(&fixture, &QUOTED, &statements);
+
+    // Assert
+    assert_same_scores(&statements, &actual, &expected);
 }
 
 #[test]

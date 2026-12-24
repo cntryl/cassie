@@ -10,22 +10,25 @@ use cassie::types::Value;
 use crate::support_read_equivalence::sql;
 
 const COLUMNS: &str = "k INT, g INT, body TEXT, v VECTOR(3), n NUMERIC(8,2), r REAL, d DATE, \
-     ts TIMESTAMP, tz TIMESTAMPTZ, span INTERVAL, j JSONB, m mood, a INT[], c CHAR(3)[], p pair";
+     ts TIMESTAMP, tz TIMESTAMPTZ, span INTERVAL, j JSONB, m mood, a INT[], c CHAR(3)[], p pair, u UUID";
 
 const FIRST: &str = "2.5, 2.5, '2026-01-02', '2026-01-02 03:04:05', '2026-01-02 03:04:05+00', \
-     '90 minutes', '{\"a\": 1}', 'sad', '{1,2}', '{ab,c}', '(1,2.5)'";
+     '90 minutes', '{\"a\": 1}', 'sad', '{1,2}', '{ab,c}', '(1,2.5)', \
+     '00000000-0000-0000-0000-000000000001'";
 const SECOND: &str = "10, 10, '2025-01-01', '2025-01-01', '2025-01-01 00:00:00+00', '1 day', \
-     '\"x\"', 'happy', '{10}', '{b}', '(2,10)'";
+     '\"x\"', 'happy', '{10}', '{b}', '(2,10)', \
+     '00000000-0000-0000-0000-000000000002'";
 const THIRD: &str = "0.5, 0.1, '10000-01-01', '10000-01-01', '10000-01-01 00:00:00+00', \
-     '2 hours', '1.5', 'ok', '{3,NULL}', '{10}', '(3,)'";
-const NULLS: &str = "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL";
+     '2 hours', '1.5', 'ok', '{3,NULL}', '{10}', '(3,)', \
+     '00000000-0000-0000-0000-000000000003'";
+const NULLS: &str = "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL";
 
 /// The row without the word `alpha`, and the row of another group.
 pub const UNMATCHED: i64 = 5;
 pub const OTHER_GROUP: i64 = 6;
 
 /// Conditions and the rows, by `k`, for which they hold.
-pub const CONDITIONS: [(&str, &[i64]); 36] = [
+pub const CONDITIONS: [(&str, &[i64]); 37] = [
     ("n > 1", &[1, 2, 5, 6]),
     ("n = 10.00", &[2]),
     ("n * 2 > 5", &[2]),
@@ -59,6 +62,7 @@ pub const CONDITIONS: [(&str, &[i64]); 36] = [
     ("(p).a = 1", &[1, 5, 6]),
     ("(p).b > 2", &[1, 2, 5, 6]),
     ("p = '(1,2.5)'::pair", &[1, 5, 6]),
+    ("u > '00000000-0000-0000-0000-000000000001'", &[2, 3]),
     ("k > 1", &[2, 3, 4, 5, 6]),
     ("n > 1 AND d > '2025-06-01'", &[1, 5, 6]),
     ("n > 1 OR m = 'ok'", &[1, 2, 3, 5, 6]),

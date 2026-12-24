@@ -44,6 +44,7 @@ fn should_reject_direct_durable_null_safe_metadata_admission() {
     // Arrange
     let fixture = sql_fixture("null_safe_direct_metadata", &[]);
     let function = cassie::catalog::FunctionMeta {
+        definition_semantics_version: 0,
         name: "forbidden_function".into(),
         args: vec![],
         return_type: cassie::types::DataType::Boolean,
@@ -52,6 +53,7 @@ fn should_reject_direct_durable_null_safe_metadata_admission() {
         object_id: 0,
     };
     let procedure = cassie::catalog::ProcedureMeta {
+        definition_semantics_version: 0,
         name: "forbidden_procedure".into(),
         args: vec![],
         body: "SELECT NULL IS DISTINCT FROM 1 AS different".into(),
@@ -143,6 +145,7 @@ fn should_reject_null_safe_predicates_in_nested_procedure_definitions() {
     // Arrange
     let fixture = sql_fixture("null_safe_nested_definition", &[]);
     let procedure = cassie::catalog::ProcedureMeta {
+        definition_semantics_version: 0,
         name: "forbidden_nested_procedure".into(),
         args: vec![],
         body: "CREATE VIEW forbidden_nested_view AS SELECT NULL IS NOT DISTINCT FROM NULL AS same"
@@ -214,6 +217,7 @@ fn should_reject_null_safe_arguments_in_stored_procedure_calls() {
     // Arrange
     let fixture = sql_fixture("null_safe_nested_call", &[]);
     let metadata = cassie::catalog::ProcedureMeta {
+        definition_semantics_version: 0,
         name: "forbidden_nested_call".into(),
         args: vec![],
         body: "CALL other_procedure(CAST(NULL IS DISTINCT FROM 1 AS BOOLEAN))".into(),
@@ -308,6 +312,7 @@ fn should_reject_nested_default_parser_guard_before_procedure_publication() {
     // Arrange
     let fixture = sql_fixture("null_safe_nested_default_parser", &[]);
     let procedure = cassie::catalog::ProcedureMeta {
+        definition_semantics_version: 0,
         name: "forbidden_parser_default".into(),
         args: vec![],
         body: "CREATE TABLE nested_default (n BOOLEAN DEFAULT (NULL IS NOT DISTINCT FROM NULL))"
@@ -339,6 +344,7 @@ fn should_reject_nested_check_parser_guard_before_procedure_publication() {
     // Arrange
     let fixture = sql_fixture("null_safe_nested_check_parser", &[]);
     let procedure = cassie::catalog::ProcedureMeta {
+        definition_semantics_version: 0,
         name: "forbidden_parser_check".into(),
         args: vec![],
         body: "CREATE TABLE nested_check (n BIGINT CHECK (n IS DISTINCT FROM NULL))".into(),
@@ -384,6 +390,7 @@ fn should_preserve_unrelated_procedure_parser_admission() {
         let parser_error = cassie::sql::parse_statement(body).expect_err("legacy parser rejection");
         assert_eq!(parser_error.kind(), kind);
         let procedure = cassie::catalog::ProcedureMeta {
+            definition_semantics_version: 0,
             name: name.into(),
             args: vec![],
             body: body.into(),
@@ -413,6 +420,7 @@ fn should_reject_recursive_procedure_parser_guard() {
     // Arrange
     let fixture = sql_fixture("null_safe_recursive_parser_guard", &[]);
     let procedure = cassie::catalog::ProcedureMeta {
+        definition_semantics_version: 0,
         name: "forbidden_recursive_parser".into(), args: vec![],
         body: r#"CREATE PROCEDURE inner_guard() AS "CREATE TABLE nested_guard (n BOOLEAN DEFAULT (NULL IS NOT DISTINCT FROM NULL))""#.into(), object_id: 0,
 };

@@ -526,6 +526,7 @@ mod tests {
         // Arrange
         let catalog = Catalog::new();
         catalog.register_function(FunctionMeta {
+            definition_semantics_version: 0,
             name: "volatile_cache_random_value".to_owned(),
             args: Vec::<FunctionArgMeta>::new(),
             return_type: DataType::Float,

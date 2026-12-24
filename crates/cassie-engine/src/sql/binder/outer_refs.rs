@@ -168,14 +168,14 @@ impl<'a> Walk<'a> {
         walk: fn(&mut Self, &mut T) -> Result<(), CassieError>,
         rename: fn(&mut T, usize, &[String], &mut Renames) -> bool,
     ) -> Result<(), CassieError> {
-        let (nested, renamed) = (self.seen.len(), self.renames.mark());
+        let (nested, mark) = (self.seen.len(), self.renames.mark());
         walk(self, statement)?;
         let depth = self.enclosing.len();
         if rename(statement, depth, &self.seen[nested..], &mut self.renames) {
             self.changed = true;
             walk(self, statement)?;
         }
-        self.renames.restore(renamed);
+        self.renames.restore(mark);
         Ok(())
     }
 

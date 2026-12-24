@@ -303,7 +303,7 @@ fn should_keep_a_serial_default_working_in_a_text_column() {
     // Act
     run(
         &fixture,
-        "ALTER TABLE numbered ALTER COLUMN a TYPE TEXT USING a",
+        "ALTER TABLE numbered ALTER COLUMN a TYPE TEXT USING a::text",
     );
 
     // Assert

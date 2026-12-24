@@ -51,6 +51,8 @@ mod fulltext_stemming;
 mod fulltext_stop_word_defaults;
 #[path = "search/retrieval/fulltext_synonyms.rs"]
 mod fulltext_synonyms;
+#[path = "search/retrieval/fulltext_write_settings.rs"]
+mod fulltext_write_settings;
 
 // Formerly tests/search_vector.rs.
 #[path = "search/retrieval/vector.rs"]

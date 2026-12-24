@@ -36,6 +36,9 @@ mod with_query_parameters;
 #[path = "pgwire_extended/parameters/write_parameters.rs"]
 mod write_parameters;
 
+#[path = "pgwire_extended/parameters/derived_parameters.rs"]
+mod derived_parameters;
+
 #[path = "pgwire_extended/parameters/column_type_parameters.rs"]
 mod column_type_parameters;
 

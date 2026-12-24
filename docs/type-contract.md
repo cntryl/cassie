@@ -44,6 +44,10 @@ below according to the declared precision.
 | `vector`, `vector(n)` | Active database's installed vector-extension OID | -1 | One canonical identity; bare typmod -1, fixed typmod is raw dimension (1 through 16,000) |
 | `T[]` | PostgreSQL's registered array OID for supported built-in element types | -1 | Standard identity; unsupported/private element families are excluded from pgwire |
 
+An unknown literal beside a boolean is a boolean: `v = 't'`, and the array
+literal in `v = ANY ('{t,f}')` is read as `boolean[]`. The same holds for the
+string in `'t' = ANY (flags)` when `flags` is a `boolean[]`.
+
 ### Native NAME and NAME[] values
 
 `name` (OID 19, `typlen` 64) is a native scalar type for explicit casts,

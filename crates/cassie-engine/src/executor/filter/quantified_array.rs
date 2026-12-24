@@ -81,13 +81,15 @@ fn elements(array: &ScalarValue) -> Result<Option<Vec<ScalarValue>>, QueryError>
 }
 
 /// An element of an untyped text array literal takes the left operand's
-/// numeric type, as the unknown literal is resolved against it. A stored
-/// timestamp beside a date or time is a timestamp again.
+/// boolean or numeric type, as the unknown literal is resolved against it. A
+/// stored timestamp beside a date or time is a timestamp again.
 fn coerced(left: &ScalarValue, element: &ScalarValue) -> ScalarValue {
     let ScalarValue::Str(text) = element else {
         return element.clone();
     };
     match left {
+        ScalarValue::Bool(_) => crate::types::boolean::parse_text(text)
+            .map_or_else(|| element.clone(), ScalarValue::Bool),
         ScalarValue::Int(_) => text
             .trim()
             .parse::<i64>()

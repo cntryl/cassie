@@ -104,10 +104,11 @@ impl RoleMeta {
     }
 }
 
-/// The stored spelling of a role name. Names are compared exactly; SQL folds
-/// an unquoted name to lower case before it gets here.
+/// The stored spelling of a role name. Names are compared exactly, with the
+/// spaces that quotes keep; SQL folds an unquoted name to lower case before it
+/// gets here.
 pub fn normalize_role_name(name: impl AsRef<str>) -> String {
-    name.as_ref().trim().to_owned()
+    name.as_ref().to_owned()
 }
 
 /// The spelling under which an older version stored a name that was written
@@ -132,7 +133,7 @@ mod tests {
             .expect("serialize stable grant target");
 
         // Assert
-        assert_eq!(role.name, "Analyst");
+        assert_eq!(role.name, " Analyst ");
         assert_eq!(encoded["database_grants"], serde_json::json!([]));
         assert_eq!(
             target,

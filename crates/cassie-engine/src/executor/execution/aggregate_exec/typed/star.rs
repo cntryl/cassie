@@ -445,7 +445,8 @@ impl<'p> Star<'p> {
             let references = names.iter().collect::<Vec<_>>();
             let statistics = searched.needs_statistics();
             let context = stored_table_context(env, relation.collection, &references, statistics)?;
-            settings.extend(names.into_iter().map(|name| (name, context.clone())));
+            let context = Arc::new(context);
+            settings.extend(names.into_iter().map(|name| (name, Arc::clone(&context))));
         }
         Ok((!settings.is_empty()).then(|| SearchContext::default().with_relations(settings)))
     }

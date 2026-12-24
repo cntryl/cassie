@@ -158,6 +158,9 @@ pub(super) fn prepare(
         if let Some(index) = reads.iter().find(|index| !definitions.copyable[**index]) {
             return Err(definitions.refuse(*index, UNREADABLE));
         }
+        if let CteQuery::Simple(body) = &cte.query {
+            check_own_volatile(&body.statement, catalog)?;
+        }
         copied.extend(definitions.closure(reads.iter().copied()));
     }
     definitions.check_volatile(&main, copied, catalog)?;
@@ -174,6 +177,25 @@ pub(super) fn prepare(
         }
     }
     Ok(())
+}
+
+/// A data-modifying body does not run a query of its own `WITH` list once per
+/// statement either, so a volatile one may have only one reader.
+fn check_own_volatile(body: &QueryStatement, catalog: &Catalog) -> Result<(), CassieError> {
+    let own = match body {
+        QueryStatement::Insert(insert) => &insert.ctes,
+        QueryStatement::Update(update) => &update.ctes,
+        QueryStatement::Delete(delete) => &delete.ctes,
+        QueryStatement::Merge(merge) => &merge.ctes,
+        _ => return Ok(()),
+    };
+    if own.is_empty() {
+        return Ok(());
+    }
+    let definitions = Definitions::new(own.clone());
+    let reads = statement_reads(body, &definitions.list);
+    let copied = definitions.closure(reads.iter().map(|read| read.index));
+    definitions.check_volatile(&reads, copied, catalog)
 }
 
 fn list_mut(statement: &mut QueryStatement) -> Option<&mut Vec<CommonTableExpression>> {

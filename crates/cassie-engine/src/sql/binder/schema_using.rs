@@ -1,8 +1,9 @@
 //! Bind USING cast provenance against the current per-operation schema.
 use super::{AlterTableOperation, BindingContext, Catalog, CollectionSchema, IndexDefinition};
-use crate::sql::binder::{boolean_contexts, coalesce_results::ResultTypes};
-use crate::types::FieldSchema;
-use cassie_runtime::CassieError;
+use crate::sql::ast::{CastIdentity, Expr};
+use crate::sql::binder::{assignment_casts, boolean_contexts, coalesce_results::ResultTypes};
+use crate::types::{DataType, FieldSchema};
+use cassie_runtime::{CassieError, DiagnosticError};
 
 pub(super) fn bind(
     operation: &mut AlterTableOperation,
@@ -12,7 +13,12 @@ pub(super) fn bind(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    let AlterTableOperation::AlterColumnType { using, .. } = operation else {
+    let AlterTableOperation::AlterColumnType {
+        field,
+        data_type,
+        using,
+    } = operation
+    else {
         return Ok(());
     };
     let local = super::local_name(table);
@@ -41,10 +47,85 @@ pub(super) fn bind(
     )?
     .with_extra_fields(fields)
     .with_resolved_coalesce_domains(true);
+    coerce_to_column(field, data_type, using, &types)?;
     boolean_contexts::validate_value(using, &types, None, catalog, context)?;
     let mut altered = schema.clone();
     super::apply_bound_alter_to_schema(&mut altered, operation);
     check_indexes(table, &altered, catalog, context)
+}
+
+/// Casts the value of `using` to the column type, as an assignment does.
+/// PostgreSQL decides from the types alone, so it refuses a type without such a
+/// cast even for an empty table.
+fn coerce_to_column(
+    field: &str,
+    data_type: &DataType,
+    using: &mut Expr,
+    types: &ResultTypes,
+) -> Result<(), CassieError> {
+    let Some(source) = types.expression_type(using) else {
+        return Ok(());
+    };
+    let target = data_type.flattened();
+    // An untyped literal is read as the column type.
+    let untyped = matches!(using, Expr::StringLiteral(_));
+    if !untyped && source != DataType::Null && !assignment_casts::assignable(&source, data_type) {
+        // The types of other expressions are inferred, not proven.
+        return match &*using {
+            Expr::Column(_)
+            | Expr::Cast { .. }
+            | Expr::IntegerLiteral(_)
+            | Expr::NumericLiteral(_)
+            | Expr::NumberLiteral(_)
+            | Expr::BoolLiteral(_) => Err(refused(field, data_type, using)),
+            _ => Ok(()),
+        };
+    }
+    if source == DataType::Null
+        || source.flattened() == target
+        || matches!(
+            target,
+            DataType::Vector(_) | DataType::Composite(_) | DataType::Enum(_)
+        )
+    {
+        return Ok(());
+    }
+    // A cast to a character type would cut a long value off. The column
+    // refuses it instead, when the value is stored.
+    let cast_to = match data_type {
+        DataType::Char { .. } | DataType::Varchar { .. } => DataType::Text,
+        other => other.clone(),
+    };
+    let value = std::mem::replace(using, Expr::Null);
+    *using = Expr::Cast {
+        expr: Box::new(value),
+        data_type: cast_to,
+        source_type: None,
+        identity: CastIdentity::Scalar,
+    };
+    Ok(())
+}
+
+fn refused(field: &str, data_type: &DataType, using: &Expr) -> CassieError {
+    let name = data_type.type_name();
+    let diagnostic = if matches!(using, Expr::Column(column) if column == field) {
+        DiagnosticError::new(
+            "42804",
+            format!("column \"{field}\" cannot be cast automatically to type {name}"),
+        )
+        .with_hint(format!(
+            "You might need to specify \"USING {field}::{name}\"."
+        ))
+    } else {
+        DiagnosticError::new(
+            "42804",
+            format!(
+                "result of USING clause for column \"{field}\" cannot be cast automatically to type {name}"
+            ),
+        )
+        .with_hint("You might need to add an explicit cast.".to_string())
+    };
+    diagnostic.into()
 }
 
 /// Fails when an index of `table` cannot compute its keys from the types of

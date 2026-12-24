@@ -148,6 +148,9 @@ mod constraint_namespace_backing;
 #[path = "storage_indexes/indexes/column_change_index_currency.rs"]
 mod column_change_index_currency;
 
+#[path = "storage_indexes/indexes/sequence_owner_rename_restart.rs"]
+mod sequence_owner_rename_restart;
+
 #[path = "support/catalog_directory.rs"]
 mod support_catalog_directory;
 #[path = "support/constraint_namespace.rs"]

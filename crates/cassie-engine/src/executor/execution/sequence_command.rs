@@ -105,7 +105,9 @@ fn sequence_owner(
         Some(crate::sql::ast::SequenceOwnedBy::Column { table, column }) => {
             Some(crate::catalog::SequenceOwner {
                 table: table.clone(),
-                column: column.clone(),
+                // Ownership names the column exactly, without SQL quoting.
+                column: crate::sql::ColumnIdentifierPath::parse(column)
+                    .map_or_else(|_| column.clone(), |path| path.final_name().to_owned()),
             })
         }
         Some(crate::sql::ast::SequenceOwnedBy::None) | None => None,

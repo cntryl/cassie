@@ -4,8 +4,6 @@
 //! type, never by the `USING` expression, and the change is refused with
 //! `42804` when there is no such cast.
 
-use std::mem::discriminant;
-
 use super::Context;
 use crate::app::Cassie;
 use crate::catalog::{
@@ -13,7 +11,7 @@ use crate::catalog::{
 };
 use crate::executor::filter::cast_value_in;
 use crate::executor::QueryError;
-use crate::types::extended::ExtendedType;
+use crate::sql::binder::assignment_casts::{assignable, family, Family};
 use crate::types::{DataType, Value};
 use cassie_runtime::{CassieError, DiagnosticError};
 
@@ -210,87 +208,6 @@ fn refused(field: &str, data_type: &DataType) -> QueryError {
             data_type.type_name()
         ),
     )
-}
-
-/// The types between which PostgreSQL casts on assignment.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Family {
-    Integer,
-    Numeric,
-    ObjectId,
-    Date,
-    Time,
-    TimeTz,
-    Timestamp,
-    TimestampTz,
-    Interval,
-    Json,
-    Bits,
-    Network,
-    MacAddress,
-}
-
-fn family(data_type: &DataType) -> Option<Family> {
-    Some(match data_type {
-        DataType::SmallInt | DataType::Int | DataType::BigInt => Family::Integer,
-        DataType::Float | DataType::Extended(ExtendedType::Real | ExtendedType::Numeric(_)) => {
-            Family::Numeric
-        }
-        DataType::ObjectId(_) => Family::ObjectId,
-        DataType::Date | DataType::Extended(ExtendedType::Date) => Family::Date,
-        DataType::Time | DataType::Extended(ExtendedType::Time { .. }) => Family::Time,
-        DataType::Extended(ExtendedType::TimeTz { .. }) => Family::TimeTz,
-        DataType::Timestamp | DataType::Extended(ExtendedType::Timestamp { .. }) => {
-            Family::Timestamp
-        }
-        DataType::Extended(ExtendedType::TimestampTz { .. }) => Family::TimestampTz,
-        DataType::Extended(ExtendedType::Interval { .. }) => Family::Interval,
-        DataType::Json | DataType::Jsonb => Family::Json,
-        DataType::Extended(ExtendedType::Bit { .. } | ExtendedType::VarBit { .. }) => Family::Bits,
-        DataType::Extended(ExtendedType::Inet | ExtendedType::Cidr) => Family::Network,
-        DataType::Extended(ExtendedType::Macaddr | ExtendedType::Macaddr8) => Family::MacAddress,
-        _ => return None,
-    })
-}
-
-/// Whether a `source` value can be assigned to a `target` column without an
-/// explicit cast. Anything can be assigned to a character column.
-fn assignable(source: &DataType, target: &DataType) -> bool {
-    let (source, target) = (source.flattened(), target.flattened());
-    if source == target
-        || matches!(
-            target,
-            DataType::Name | DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
-        )
-    {
-        return true;
-    }
-    if let (DataType::Array(source), DataType::Array(target)) = (source, target) {
-        return assignable(source, target);
-    }
-    match (family(source), family(target)) {
-        (Some(source), Some(target)) => {
-            source == target
-                || matches!(
-                    (source, target),
-                    (Family::Integer, Family::Numeric | Family::ObjectId)
-                        | (Family::Numeric | Family::ObjectId, Family::Integer)
-                        | (Family::Date, Family::Timestamp | Family::TimestampTz)
-                        | (
-                            Family::Timestamp,
-                            Family::Date | Family::Time | Family::TimestampTz
-                        )
-                        | (
-                            Family::TimestampTz,
-                            Family::Date | Family::Time | Family::TimeTz | Family::Timestamp
-                        )
-                        | (Family::Time, Family::TimeTz | Family::Interval)
-                        | (Family::TimeTz | Family::Interval, Family::Time)
-                )
-        }
-        (None, None) => discriminant(source) == discriminant(target),
-        _ => false,
-    }
 }
 
 /// Whether a `target` column can still evaluate the volatile default

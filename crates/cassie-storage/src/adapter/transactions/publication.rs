@@ -34,10 +34,11 @@ impl StorageOverlay {
     }
 
     /// Applies this overlay to the commit transaction: the values its keys
-    /// must still have at commit, its range deletions, then its writes and
-    /// deletions. The data epoch counts the writes of every table, so it
-    /// advances from its committed value and not from the one that was
-    /// staged; the caller holds the family's epoch write lock.
+    /// must still have at commit, its range deletions, its writes and
+    /// deletions, then the new owners of renamed sequences. The data epoch
+    /// counts the writes of every table, so it advances from its committed
+    /// value and not from the one that was staged; the caller holds the
+    /// family's epoch write lock.
     ///
     /// # Errors
     /// Returns the native error from registering an assertion or staging a
@@ -63,6 +64,7 @@ impl StorageOverlay {
                 tx.delete(key.clone()).map_err(CassieError::from)?;
             }
         }
+        self.apply_sequence_owners(tx)?;
         if self.advances_data_epoch() {
             Midge::increment_data_epoch_in_tx(tx)?;
         }

@@ -188,6 +188,7 @@ impl StorageOverlay {
             ranges: self.ranges.clone(),
             sequence_cursors: Arc::clone(&self.sequence_cursors),
             restarted_sequences: self.restarted_sequences.clone(),
+            sequence_owners: self.sequence_owners.clone(),
             sequence_epochs: self.sequence_epochs.clone(),
             sequence_fork: None,
             truncate_generations: self.truncate_generations.clone(),

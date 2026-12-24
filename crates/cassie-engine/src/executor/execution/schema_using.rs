@@ -118,6 +118,9 @@ impl Context<'_> {
                     };
                     // Reject a result the target column cannot store before the
                     // rewrite deletes or retypes anything.
+                    if matches!(data_type, DataType::Char { .. } | DataType::Varchar { .. }) {
+                        Cassie::validate_value_against_data_type(field, data_type, &value)?;
+                    }
                     crate::midge::row_blob::encode_compact_value(data_type, &value)?;
                     let mut payload = document.payload;
                     let object = payload.as_object_mut().ok_or_else(|| {

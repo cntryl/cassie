@@ -116,6 +116,29 @@ impl SequenceMoveBuilder<'_> {
     }
 }
 
+/// Rewrites the owner of every sequence that `follow` changes, so that a
+/// renamed column or relation keeps its sequences.
+pub(super) fn follow_sequence_owners(
+    cassie: &Cassie,
+    follow: impl Fn(&mut crate::catalog::SequenceOwner) -> bool,
+) -> Result<(), QueryError> {
+    for mut sequence in cassie.catalog.list_sequences() {
+        let Some(owner) = sequence.owned_by.as_mut() else {
+            continue;
+        };
+        if !follow(owner) {
+            continue;
+        }
+        cassie.midge.set_renamed_sequence_owner(
+            &sequence.name,
+            sequence.object_id,
+            owner.clone(),
+        )?;
+        cassie.catalog.register_sequence(sequence);
+    }
+    Ok(())
+}
+
 /// Releases sequences owned by a table when that table is dropped.
 pub(super) fn drop_owned_table_sequences(cassie: &Cassie, table: &str) -> Result<(), QueryError> {
     for constraint in cassie
@@ -218,9 +241,13 @@ pub(super) fn rename_owned_table_sequences(cassie: &Cassie, table: &str) -> Resu
                 .into(),
             ));
         }
-        let sequence = cassie.midge.get_sequence(current_name)?.ok_or_else(|| {
+        let mut sequence = cassie.midge.get_sequence(current_name)?.ok_or_else(|| {
             QueryError::General(format!("sequence '{current_name}' does not exist"))
         })?;
+        // A column rename earlier in this transaction has not been stored yet.
+        if let Some(current) = cassie.catalog.get_sequence(current_name) {
+            sequence.owned_by = current.owned_by;
+        }
         renames.push((index, next_name, sequence));
     }
 
@@ -358,6 +385,13 @@ pub(super) fn rename_schema_sequences(
     next_schema: &str,
     relation_renames: &RelationRenames,
 ) -> Result<(), QueryError> {
+    follow_sequence_owners(cassie, |owner| {
+        let renamed = relation_renames.get(&owner.table);
+        if let Some(next) = renamed {
+            owner.table.clone_from(next);
+        }
+        renamed.is_some()
+    })?;
     let mut sequence_renames = RelationRenames::new();
     for mut sequence in cassie
         .catalog

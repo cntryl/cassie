@@ -75,6 +75,7 @@ fn should_cancel_sort_after_retaining_the_first_key() {
         expr: Expr::Column("value".to_owned()),
         direction: SortDirection::Asc,
         nulls: None,
+        position: None,
     }];
     let functions = HashMap::new();
     let eval = EvalInput {
@@ -197,6 +198,7 @@ fn should_allocate_only_actual_rows_for_a_small_heap_result_batch() {
         expr: Expr::IntegerLiteral(1),
         direction: SortDirection::Asc,
         nulls: None,
+        position: None,
     }];
     let eval = EvalInput {
         order: &order,
@@ -237,6 +239,7 @@ fn probe_backing_admission(phase: SortRetentionPhase) -> usize {
         expr: Expr::IntegerLiteral(1),
         direction: SortDirection::Asc,
         nulls: None,
+        position: None,
     }];
     let eval = EvalInput {
         order: &order,
@@ -315,6 +318,7 @@ fn probe_retained_key(phase: SortRetentionPhase, heap: bool) -> Result<(), Cassi
         },
         direction: SortDirection::Asc,
         nulls: None,
+        position: None,
     }];
     let functions = HashMap::new();
     let eval = EvalInput {

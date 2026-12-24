@@ -18,7 +18,8 @@ pub(in crate::executor::execution) fn execute_delete(
     admitted: Option<&super::dml_row_claims::AdmittedRows>,
 ) -> Result<QueryResult, QueryError> {
     check_timeout(controls)?;
-    if super::dml_joined_update::delete_is_joined(statement) {
+    super::dml_table_routines::check_delete(&cassie.catalog, user_functions, statement)?;
+    if super::dml_table_routines::delete_needs_join(statement, user_functions) {
         return super::dml_joined_update::execute_joined_delete(
             cassie,
             session,
@@ -29,8 +30,10 @@ pub(in crate::executor::execution) fn execute_delete(
             admitted,
         );
     }
-    let returning_read_controls = if super::super::exists_projection::contains(&statement.returning)
-    {
+    let returning_read_controls = if super::super::exists_projection::contains_routine_subquery(
+        &statement.returning,
+        user_functions,
+    ) {
         Some(super::dml_update::expression_read_controls(
             cassie,
             session,

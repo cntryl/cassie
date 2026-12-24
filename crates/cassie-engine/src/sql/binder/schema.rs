@@ -59,9 +59,11 @@ pub(super) fn bind_create_view(
         )));
     }
 
-    let parsed = crate::sql::parse_statement_in_catalog(catalog, context, &statement.query)
+    let mut parsed = crate::sql::parse_statement_in_catalog(catalog, context, &statement.query)
         .map_err(|error| CassieError::InvalidQuery(error.to_string()))?;
     crate::sql::definition_guard::statement(&parsed)?;
+    // As a reader of the stored text does, so the column types agree with it.
+    super::outer_refs::qualify(&mut parsed.statement, catalog, context)?;
     // Persist the whole body text: a set operation's or WITH query's parsed
     // `raw_sql` covers only its leading SELECT.
     let body = statement
@@ -76,6 +78,7 @@ pub(super) fn bind_create_view(
         ));
     };
 
+    let select_list = select.projection.clone();
     let bound = bind_select(*select, catalog, &super::CteScope::default(), context)?;
     if select_contains_parameters(&bound) {
         return Err(CassieError::Planner(
@@ -84,6 +87,12 @@ pub(super) fn bind_create_view(
     }
 
     let mut schema = infer_select_schema_with_context(&bound, catalog, context)?;
+    super::column_list::name_view_query_columns(
+        &mut statement.column_names,
+        (&select_list, &bound),
+        &schema,
+        catalog,
+    );
     validate_and_rename_view_schema(&mut schema, &statement.column_names)?;
 
     statement.name = name;

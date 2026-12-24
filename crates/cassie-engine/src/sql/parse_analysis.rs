@@ -4,7 +4,9 @@
 //! UNKNOWN parameter type coercions are normalized with the declared Parse OIDs.
 //! The temporary binding-analysis copy has its own query lease.
 use super::literal_inputs::rejects_cast_with_controls;
-use crate::sql::ast::{Expr, ParsedStatement, QueryStatement};
+use crate::sql::ast::{
+    CreateTableStatement, Expr, ParsedStatement, QueryStatement, SessionObjectStatement,
+};
 use cassie_catalog::catalog::clone_footprint::Footprint;
 pub(crate) use cassie_catalog::catalog::clone_footprint::{
     cte_clone_bytes, expression_clone_bytes, item_clone_bytes, select_clone_bytes,
@@ -18,6 +20,44 @@ use cassie_runtime::CassieError;
 mod type_functions;
 #[doc(hidden)]
 pub use type_functions::normalize as normalize_type_functions;
+
+/// The statement whose parameters a wire `Parse` of `statement` takes.
+///
+/// PostgreSQL analyzes the query of `DECLARE` and `CREATE TABLE AS`, also under
+/// `EXPLAIN`, with the parameters of the whole statement, and gives the
+/// arguments of `EXECUTE` none. Cassie explains no `DECLARE`.
+#[doc(hidden)]
+pub fn parameter_source(statement: &mut ParsedStatement) -> &mut ParsedStatement {
+    if !holds_parameter_source(&statement.statement) {
+        return statement;
+    }
+    match statement.statement {
+        QueryStatement::Explain(ref mut explain) => parameter_source(&mut explain.statement),
+        QueryStatement::SessionObject(SessionObjectStatement::DeclareCursor(ref mut declare)) => {
+            &mut declare.query
+        }
+        QueryStatement::CreateTable(CreateTableStatement {
+            as_query: Some(ref mut as_query),
+            ..
+        }) => &mut as_query.query,
+        _ => statement,
+    }
+}
+
+/// Whether `statement` takes its parameters from a query that it holds.
+fn holds_parameter_source(statement: &QueryStatement) -> bool {
+    match statement {
+        QueryStatement::Explain(explain) => {
+            matches!(explain.statement.statement, QueryStatement::CreateTable(_))
+        }
+        QueryStatement::SessionObject(SessionObjectStatement::DeclareCursor(_)) => true,
+        QueryStatement::CreateTable(CreateTableStatement {
+            as_query: Some(as_query),
+            ..
+        }) => !matches!(as_query.query.statement, QueryStatement::SessionObject(_)),
+        _ => false,
+    }
+}
 
 pub(crate) fn validate(
     parsed: &ParsedStatement,

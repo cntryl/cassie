@@ -16,7 +16,7 @@ const REVOKE: &str = "REVOKE UPDATE, DELETE ON TABLE held FROM row_writer";
 /// Writes that need row 1 of `held`, with the value it holds afterwards when
 /// the owner rolls back (`v` was 1) and when it commits (`v` is 100). `None`
 /// stands for a deleted row.
-const WRITES: [(&str, Option<&str>, Option<&str>); 5] = [
+const WRITES: [(&str, Option<&str>, Option<&str>); 6] = [
     (
         "UPDATE held SET v = v + 10 WHERE id = 1",
         Some("11"),
@@ -40,6 +40,51 @@ const WRITES: [(&str, Option<&str>, Option<&str>); 5] = [
         Some("10"),
         Some("109"),
     ),
+    (
+        "INSERT INTO held VALUES (1, 50) ON CONFLICT (id) DO UPDATE \
+         SET v = (SELECT held.v + source.v FROM source WHERE source.id = held.id)",
+        Some("10"),
+        Some("109"),
+    ),
+];
+
+/// Like `WRITES`, under a `WITH` name (#2122). Each reads `source`.
+const WITH_WRITES: [(&str, Option<&str>, Option<&str>); 6] = [
+    (
+        "WITH s AS (SELECT id, v FROM source) \
+         UPDATE held SET v = held.v + s.v FROM s WHERE s.id = held.id",
+        Some("10"),
+        Some("109"),
+    ),
+    (
+        "WITH s AS (SELECT v FROM source) \
+         UPDATE held SET v = held.v + (SELECT max(v) FROM s) WHERE id = 1",
+        Some("10"),
+        Some("109"),
+    ),
+    (
+        "WITH s AS (SELECT id FROM source) DELETE FROM held USING s WHERE held.id = s.id",
+        None,
+        None,
+    ),
+    (
+        "WITH s AS (SELECT id, v FROM source) MERGE INTO held USING s ON held.id = s.id \
+         WHEN MATCHED THEN UPDATE SET v = held.v + s.v",
+        Some("10"),
+        Some("109"),
+    ),
+    (
+        "WITH s AS (SELECT id, v FROM source) INSERT INTO held SELECT id, v FROM s \
+         ON CONFLICT (id) DO UPDATE SET v = held.v + excluded.v",
+        Some("10"),
+        Some("109"),
+    ),
+    (
+        "WITH s AS (SELECT v FROM source) INSERT INTO held VALUES (1, 0) \
+         ON CONFLICT (id) DO UPDATE SET v = held.v + (SELECT max(v) FROM s)",
+        Some("10"),
+        Some("109"),
+    ),
 ];
 
 struct Contended {
@@ -49,12 +94,8 @@ struct Contended {
 impl Contended {
     async fn new(fixture: WireFixture) -> Self {
         let mut admin = fixture.connect().await;
-        let role = format!(
-            "CREATE ROLE {ROLE} LOGIN PASSWORD '{}'",
-            test_root_password()
-        );
+        admin.create_login_role(ROLE).await;
         for sql in [
-            role.as_str(),
             "CREATE TABLE held (id INT PRIMARY KEY, v INT)",
             "CREATE TABLE source (id INT PRIMARY KEY, v INT)",
             "INSERT INTO source VALUES (1, 9)",
@@ -410,4 +451,117 @@ fn should_check_the_tables_of_a_called_function_after_the_wait() {
             (Some("42501".to_owned()), stored(Some("1")))
         )
     );
+}
+
+#[test]
+fn should_finish_the_with_write_of_a_role_after_its_wait() {
+    // Arrange
+    let data_modifying =
+        "WITH b AS (UPDATE held SET v = v + 10 WHERE id = 1 RETURNING v) SELECT v FROM b";
+    let writes = [
+        &WITH_WRITES[..],
+        &[(data_modifying, Some("11"), Some("110"))],
+    ]
+    .concat();
+    let mut expected = Vec::new();
+    for (write, rolled_back, committed) in writes.clone() {
+        expected.push((write, "ROLLBACK", (None, stored(rolled_back))));
+        expected.push((write, "COMMIT", (None, stored(committed))));
+    }
+
+    // Act
+    let outcomes = with_wire_fixture(|fixture| async move {
+        let contended = Contended::new(fixture).await;
+        let mut outcomes = Vec::new();
+        for (write, ..) in writes {
+            for end in ["ROLLBACK", "COMMIT"] {
+                let outcome = contended.outcome("held", (&[], write), &[], end).await;
+                outcomes.push((write, end, outcome));
+            }
+        }
+        outcomes
+    });
+
+    // Assert
+    assert_eq!(outcomes, expected);
+}
+
+#[test]
+fn should_refuse_a_with_write_whose_source_was_revoked_during_the_wait() {
+    // Arrange
+    let revoke = ["REVOKE SELECT ON TABLE source FROM row_writer"];
+    let writes = WITH_WRITES.map(|(write, ..)| write);
+    let refused = (Some("42501".to_owned()), stored(Some("1")));
+
+    // Act
+    let outcomes = with_wire_fixture(|fixture| async move {
+        let contended = Contended::new(fixture).await;
+        let mut outcomes = Vec::new();
+        for write in writes {
+            let outcome = contended
+                .outcome("held", (&[], write), &revoke, "ROLLBACK")
+                .await;
+            contended
+                .admin(&["GRANT SELECT ON TABLE source TO row_writer"])
+                .await;
+            outcomes.push((write, outcome));
+        }
+        outcomes
+    });
+
+    // Assert
+    assert_eq!(outcomes, writes.map(|write| (write, refused.clone())));
+}
+
+#[test]
+fn should_check_the_tables_of_a_function_a_write_calls() {
+    // Arrange
+    let writes = [
+        "UPDATE held SET v = top_source() WHERE id = 1",
+        "UPDATE held SET v = 0 WHERE id = 1 AND v < top_source()",
+        "DELETE FROM held WHERE id = 1 AND v < top_source()",
+        "INSERT INTO held VALUES (1, 50) ON CONFLICT (id) DO UPDATE SET v = top_source()",
+        "UPDATE held SET v = 2 WHERE id = 1 RETURNING top_source()",
+        "INSERT INTO held VALUES (2, top_source())",
+    ];
+    let revoke = ["REVOKE SELECT ON TABLE source FROM row_writer"];
+    let grant = ["GRANT SELECT ON TABLE source TO row_writer"];
+    let refused = (Some("42501".to_owned()), stored(Some("1")));
+
+    // Act
+    let outcomes = with_wire_fixture(|fixture| async move {
+        let contended = Contended::new(fixture).await;
+        contended
+            .admin(&["CREATE FUNCTION top_source() RETURNS INT AS '(SELECT max(v) FROM source)'"])
+            .await;
+        let mut outcomes = Vec::new();
+        for write in writes {
+            // A write that waits for no row is refused when it starts.
+            let during = if write.starts_with("INSERT INTO held VALUES (2") {
+                None
+            } else {
+                Some(
+                    contended
+                        .outcome("held", (&[], write), &revoke, "ROLLBACK")
+                        .await,
+                )
+            };
+            contended.admin(&revoke).await;
+            let mut idle = contended
+                .fixture
+                .connect_as(ROLE, test_root_password())
+                .await;
+            let before = wire::error_code(&idle.frames(write).await);
+            contended.admin(&grant).await;
+            outcomes.push((write, during, before));
+        }
+        outcomes
+    });
+
+    // Assert
+    let expected = writes.map(|write| {
+        let during = (!write.starts_with("INSERT INTO held VALUES (2")).then(|| refused.clone());
+        (write, during, Some("42501".to_owned()))
+    });
+    assert_eq!(outcomes, expected);
 }

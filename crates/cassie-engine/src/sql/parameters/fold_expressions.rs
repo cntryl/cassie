@@ -1,8 +1,26 @@
 //! Expression outputs are separate from parameter input identities.
 
+use super::super::compared_types::{compared_oid, is_comparison};
 use super::check_controls;
 use super::{Fold, Frame, ParameterAdmissionError, Summary};
 use crate::sql::{ast, binder};
+
+/// A type of the text family, which `||` joins with a value of any type.
+const fn is_text_oid(oid: i32) -> bool {
+    matches!(oid, 18 | 19 | 25 | 1042 | 1043)
+}
+
+/// Whether a sign, a root or an absolute value gives `double precision` whatever
+/// type its operand has.
+fn returns_double(op: ast::UnaryNumericOp, operand: &ast::Expr) -> bool {
+    match op {
+        ast::UnaryNumericOp::SquareRoot | ast::UnaryNumericOp::CubeRoot => true,
+        ast::UnaryNumericOp::Absolute | ast::UnaryNumericOp::Plus => {
+            binder::unary_numeric::is_unknown_operand(operand)
+        }
+        _ => false,
+    }
+}
 
 fn array_subscript_summary(first: Summary, subscripts: &[ast::ArraySubscript]) -> Summary {
     let Some(mut data_type) = binder::parameter_data_type_for_oid(first.oid) else {
@@ -54,20 +72,11 @@ impl Fold<'_, '_> {
             ast::Expr::NumberLiteral(_) => Ok(Summary::known(701)),
             ast::Expr::NumericLiteral(_) => Ok(Summary::known(1700)),
             ast::Expr::Column(name) => Ok(self.column_summary(frame.context, name)),
-            ast::Expr::UnaryNumeric { expr, op } => Ok(
-                if matches!(
-                    op,
-                    ast::UnaryNumericOp::SquareRoot | ast::UnaryNumericOp::CubeRoot
-                ) || matches!(
-                    op,
-                    ast::UnaryNumericOp::Absolute | ast::UnaryNumericOp::Plus
-                ) && binder::unary_numeric::is_unknown_operand(expr)
-                {
-                    Summary::known(701)
-                } else {
-                    first()
-                },
-            ),
+            ast::Expr::UnaryNumeric { expr, op } => Ok(if returns_double(*op, expr) {
+                Summary::known(701)
+            } else {
+                first()
+            }),
             ast::Expr::IntegerNegate { width, .. } => Ok(Summary::known(oid(&width.data_type()))),
             ast::Expr::Cast { data_type, .. } => Ok(Summary::known(oid(data_type))),
             ast::Expr::Collate { expr, .. } => self.expression(expr, frame),
@@ -105,6 +114,11 @@ impl Fold<'_, '_> {
                         frame,
                     )?;
                 }
+                if matches!(op, ast::BinaryOp::Quantified { .. }) {
+                    self.quantified_inputs(left, frame)?;
+                } else if is_comparison(op) {
+                    self.compared_inputs([left.as_ref(), right.as_ref()], frame, false)?;
+                }
                 self.binary(op, frame)
             }
             ast::Expr::Like { .. } => self.like_inputs(frame),
@@ -115,7 +129,8 @@ impl Fold<'_, '_> {
                     [expr.as_ref(), low.as_ref(), high.as_ref()],
                     frame,
                 )?;
-                self.comparison_inputs(frame)?;
+                let operands = [expr.as_ref(), low.as_ref(), high.as_ref()];
+                self.compared_inputs(operands, frame, false)?;
                 Ok(Summary::known(16))
             }
             ast::Expr::InList { expr, values, .. } => {
@@ -123,7 +138,14 @@ impl Fold<'_, '_> {
                     std::iter::once(expr.as_ref()).chain(values.iter()),
                     frame,
                 )?;
-                self.comparison_inputs(frame)?;
+                // PostgreSQL compares a single value as `=` does.
+                let list = values
+                    .iter()
+                    .filter(|value| !matches!(value, ast::Expr::Column(_)))
+                    .count()
+                    > 1;
+                let operands = std::iter::once(expr.as_ref()).chain(values.iter());
+                self.compared_inputs(operands, frame, list)?;
                 Ok(Summary::known(16))
             }
             ast::Expr::Case {
@@ -160,7 +182,7 @@ impl Fold<'_, '_> {
             };
             if matches!(summary.oid, 0 | 705) {
                 self.occurrences
-                    .coerce(summary, oid(&field.data_type), true)?;
+                    .coerce(summary, compared_oid(oid(&field.data_type)), true)?;
             }
         }
         Ok(result)
@@ -301,6 +323,19 @@ impl Fold<'_, '_> {
         else {
             return Ok(None);
         };
+        // `jsonb[] || jsonb` appends an element to the array.
+        if args.iter().any(|argument| {
+            matches!(
+                binder::parameter_data_type_for_oid(argument.oid),
+                Some(crate::types::DataType::Array(_))
+            )
+        }) {
+            return Ok(None);
+        }
+        // `text || jsonb` concatenates text.
+        if args.iter().any(|argument| is_text_oid(argument.oid)) {
+            return Ok(None);
+        }
         if args
             .iter()
             .any(|argument| !matches!(argument.oid, 0 | 705) && argument.oid != json_oid)
@@ -344,43 +379,6 @@ impl Fold<'_, '_> {
         Ok(Some(Summary::known(16)))
     }
 
-    fn name_quantified(
-        &mut self,
-        op: &ast::BinaryOp,
-        frame: &Frame<'_>,
-    ) -> Result<(), ParameterAdmissionError> {
-        if !matches!(op, ast::BinaryOp::Quantified { .. }) {
-            return Ok(());
-        }
-        let Some((left_oid, right)) = self
-            .summaries
-            .values
-            .get(frame.start)
-            .zip(self.summaries.values.get(frame.start + 1))
-            .map(|(left, right)| (left.oid, *right))
-        else {
-            return Ok(());
-        };
-        if !matches!(right.oid, 0 | 705)
-            || right.occurrence.is_none()
-            || !matches!(
-                binder::parameter_data_type_for_oid(left_oid),
-                Some(crate::types::DataType::Name)
-            )
-        {
-            return Ok(());
-        }
-        let Some(array_oid) = u32::try_from(left_oid)
-            .ok()
-            .and_then(cassie_catalog::builtin_identity::builtin_array_oid)
-            .and_then(|oid| i32::try_from(oid).ok())
-        else {
-            return Ok(());
-        };
-        self.occurrences
-            .coerce(&mut self.summaries.values[frame.start + 1], array_oid, true)
-    }
-
     fn specialized_binary(
         &mut self,
         op: &ast::BinaryOp,
@@ -396,7 +394,6 @@ impl Fold<'_, '_> {
             return Ok(Some(summary));
         }
         self.enum_quantified(op, frame)?;
-        self.name_quantified(op, frame)?;
         if matches!(
             op,
             ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Quantified { .. }
@@ -474,7 +471,7 @@ impl Fold<'_, '_> {
             }
             if args
                 .iter()
-                .all(|argument| !matches!(argument.oid, 0 | 705 | 25 | 1043))
+                .all(|argument| !matches!(argument.oid, 0 | 705) && !is_text_oid(argument.oid))
             {
                 self.occurrences.undefined_function("||", 2, None)?;
             }
@@ -589,7 +586,11 @@ impl Fold<'_, '_> {
                 crate::types::DataType::Array(inner) => *inner,
                 kind => kind,
             };
-            let Some(common) = cassie_binder::conditional::common_case_type(element, kind) else {
+            // `timestamptz[] || timestamp` is a `timestamptz[]`.
+            let Some(common) =
+                crate::executor::filter::temporal::arrays::common_type(&element, &kind)
+                    .or_else(|| cassie_binder::conditional::common_case_type(element, kind))
+            else {
                 self.occurrences.undefined_function("||", 2, None)?;
                 return Ok(Some(Summary::known(0)));
             };
@@ -697,6 +698,7 @@ impl Fold<'_, '_> {
                 .filter(|summary| summary.oid != 705)
                 .map(|summary| summary.oid)
                 .or_else(|| self.known_operand_oid(expr, frame.context))
+                .map(compared_oid)
         });
         if let Some(operand_oid) = operand_oid {
             if operand_oid == 16 {

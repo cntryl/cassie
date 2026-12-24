@@ -1,0 +1,134 @@
+//! A function body reads tables and views. The `WITH` queries of the statement
+//! that calls the function are not among them. The expected rows are those of
+//! `PostgreSQL` 18.6.
+
+use cassie::types::Value;
+
+use crate::support_sql_fixture::{sql_fixture, SqlFixture};
+
+fn scope_fixture(label: &str) -> SqlFixture {
+    sql_fixture(
+        label,
+        &[
+            "CREATE TABLE src (id INT PRIMARY KEY, v INT)",
+            "CREATE TABLE s (id INT PRIMARY KEY, v INT)",
+            "INSERT INTO src VALUES (1, 10), (2, 20)",
+            "INSERT INTO s VALUES (1, 100)",
+            "CREATE FUNCTION top_s(a INT) RETURNS INT STABLE AS '(SELECT max(v) FROM s)'",
+            "CREATE FUNCTION top_plus(a INT) RETURNS INT STABLE \
+             AS '(SELECT max(v) + a FROM s)'",
+            "CREATE FUNCTION calls_top(a INT) RETURNS INT STABLE AS 'top_s(a) + 1'",
+            "CREATE FUNCTION holds_top(a INT) RETURNS BOOLEAN STABLE \
+             AS 'EXISTS (SELECT 1 FROM s WHERE v = 100)'",
+            "CREATE VIEW top_view AS WITH s AS (SELECT id, v FROM src) \
+             SELECT top_s(1) AS x, v FROM s",
+        ],
+    )
+}
+
+fn numbers(rows: &[&[i64]]) -> Vec<Vec<Value>> {
+    rows.iter()
+        .map(|row| row.iter().copied().map(Value::Int64).collect())
+        .collect()
+}
+
+#[test]
+fn should_read_the_table_rather_than_a_with_query_in_a_function_body() {
+    // Arrange
+    let fixture = scope_fixture("function_body_queries");
+    let statements: [(&str, &[&[i64]]); 11] = [
+        (
+            "WITH s AS (SELECT id, v FROM src) SELECT top_s(1), v FROM s ORDER BY v",
+            &[&[100, 10], &[100, 20]],
+        ),
+        (
+            "WITH s AS (SELECT id, v FROM src) \
+             SELECT v FROM s WHERE top_s(1) = 100 ORDER BY v",
+            &[&[10], &[20]],
+        ),
+        (
+            "WITH s AS (SELECT id, v FROM src) \
+             SELECT v, (SELECT top_s(s.id)) FROM s ORDER BY v",
+            &[&[10, 100], &[20, 100]],
+        ),
+        (
+            "WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 3) \
+             SELECT n, top_s(n) FROM s ORDER BY n",
+            &[&[1, 100], &[2, 100], &[3, 100]],
+        ),
+        (
+            "WITH s AS (SELECT id, v FROM src) \
+             SELECT top_s(1) UNION ALL SELECT v FROM s ORDER BY 1",
+            &[&[10], &[20], &[100]],
+        ),
+        (
+            "WITH s AS (SELECT id, v FROM src) SELECT top_plus(id) FROM s ORDER BY 1",
+            &[&[101], &[102]],
+        ),
+        (
+            "WITH s AS (SELECT id, v FROM src) SELECT calls_top(1), v FROM s ORDER BY v",
+            &[&[101, 10], &[101, 20]],
+        ),
+        (
+            "WITH s AS (SELECT id, v FROM src) SELECT max(top_s(1) + v) FROM s",
+            &[&[120]],
+        ),
+        (
+            "WITH s AS (SELECT id, v FROM src) SELECT v FROM s ORDER BY top_s(1) - v",
+            &[&[20], &[10]],
+        ),
+        (
+            "SELECT x, v FROM top_view ORDER BY v",
+            &[&[100, 10], &[100, 20]],
+        ),
+        ("SELECT top_s(1) FROM src s ORDER BY 1", &[&[100], &[100]]),
+    ];
+
+    // Act
+    let rows = statements.map(|(sql, _)| fixture.rows(sql));
+    let exists =
+        fixture.rows("WITH s AS (SELECT id, v FROM src) SELECT holds_top(1), v FROM s ORDER BY v");
+
+    // Assert
+    for ((sql, expected), rows) in statements.iter().zip(rows) {
+        assert_eq!(rows, numbers(expected), "{sql}");
+    }
+    assert_eq!(
+        exists,
+        vec![
+            vec![Value::Bool(true), Value::Int64(10)],
+            vec![Value::Bool(true), Value::Int64(20)],
+        ]
+    );
+}
+
+#[test]
+fn should_read_the_table_in_a_function_that_a_write_calls() {
+    // Arrange
+    let fixture = scope_fixture("function_body_writes");
+    fixture
+        .execute("CREATE TABLE t (id INT PRIMARY KEY, v INT)")
+        .expect("create the target");
+    let writes = [
+        "WITH s AS (SELECT id, v FROM src) INSERT INTO t SELECT id, top_s(1) FROM s",
+        "WITH s AS (SELECT id, v FROM src) INSERT INTO t VALUES (3, top_s(1)), (4, 1)",
+        "WITH s AS (SELECT id, v FROM src) UPDATE t SET v = top_s(1) + 1 WHERE id = 2",
+        "WITH s AS (SELECT id, v FROM src) DELETE FROM t WHERE id = 4 AND v < top_s(1)",
+    ];
+
+    // Act
+    for sql in writes {
+        fixture.execute(sql).expect(sql);
+    }
+    let returned = fixture.rows(
+        "WITH s AS (SELECT id, v FROM src) \
+         UPDATE t SET v = 5 WHERE id = 3 RETURNING top_s(1)",
+    );
+    let aliased = fixture.rows("UPDATE t AS s SET v = top_s(1) WHERE s.id = 3 RETURNING id, v");
+    let rows = fixture.rows("SELECT id, v FROM t ORDER BY id");
+
+    // Assert
+    assert_eq!(returned, numbers(&[&[100]]));
+    assert_eq!(aliased, numbers(&[&[3, 100]]));
+    assert_eq!(rows, numbers(&[&[1, 100], &[2, 101], &[3, 100]]));
+}

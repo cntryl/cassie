@@ -51,10 +51,10 @@ mod schema_table_constraints;
 #[path = "sequence_options.rs"]
 mod sequence_options;
 use schema_fields::parse_field_definition_for_table;
-use schema_identifiers::parse_relation_path;
 pub(super) use schema_identifiers::{
     parse_column_identifier, parse_column_reference, parse_identifier,
 };
+use schema_identifiers::{parse_relation_name, parse_relation_path};
 pub(super) use schema_indexes::{
     parse_alter_index_statement, parse_create_index_statement, parse_drop_index_statement,
     parse_index_options, parse_reindex_statement,
@@ -871,7 +871,8 @@ pub(super) fn parse_object_privilege_statement(
         )
     } else if let Some(name) = lower_target.strip_prefix("table ") {
         (
-            ObjectPrivilegeTarget::Table(parse_identifier(&target_clause[6..])?),
+            // The name is read back as a path, so its quotes are kept.
+            ObjectPrivilegeTarget::Table(parse_relation_name(&target_clause[6..])?),
             name.trim(),
             &[
                 RoleObjectPrivilege::Select,

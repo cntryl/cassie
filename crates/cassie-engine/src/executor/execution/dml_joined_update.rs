@@ -17,7 +17,7 @@ use super::{
     HashMap, QueryError, ReturningRows, Value,
 };
 use crate::executor::execution::subquery_runs::Subqueries;
-use crate::sql::ast::{DeleteStatement, UpdateStatement};
+use crate::sql::ast::{DeleteStatement, SelectItem, UpdateStatement};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
@@ -27,12 +27,27 @@ type PreparedJoinedAssignments = (
 );
 use std::collections::HashSet;
 
-/// Whether an `UPDATE` executes through the joined path.
+/// Whether a subquery of `RETURNING` could read the target by its alias. Only
+/// the joined path keeps the alias; without it a relation of the target's name
+/// in the subquery takes its references.
+fn aliased_returning_sublink(alias: Option<&str>, returning: &[SelectItem]) -> bool {
+    alias.is_some()
+        && returning.iter().any(|item| match item {
+            SelectItem::Expr { expr, .. } => expr.contains_subquery(),
+            SelectItem::Function { function, .. } => {
+                function.expressions().any(Expr::contains_subquery)
+            }
+            _ => false,
+        })
+}
+
+/// Whether an `UPDATE` binds and executes through the joined path.
 #[must_use]
 pub(crate) fn update_is_joined(statement: &UpdateStatement) -> bool {
     statement.from.is_some()
         || !statement.row_subqueries.is_empty()
         || statement.returning_aliases.is_some()
+        || aliased_returning_sublink(statement.alias.as_deref(), &statement.returning)
         || statement
             .assignments
             .iter()
@@ -43,11 +58,12 @@ pub(crate) fn update_is_joined(statement: &UpdateStatement) -> bool {
             .is_some_and(Expr::contains_subquery)
 }
 
-/// Whether a `DELETE` executes through the joined path.
+/// Whether a `DELETE` binds and executes through the joined path.
 #[must_use]
 pub(crate) fn delete_is_joined(statement: &DeleteStatement) -> bool {
     statement.using.is_some()
         || statement.returning_aliases.is_some()
+        || aliased_returning_sublink(statement.alias.as_deref(), &statement.returning)
         || statement
             .filter
             .as_ref()

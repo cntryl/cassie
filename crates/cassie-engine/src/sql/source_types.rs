@@ -5,6 +5,8 @@ use super::{
     HashMap,
 };
 
+mod case_twins;
+
 /// Maps each column a `FROM` source exposes to its declared type. A derived
 /// table or CTE (declared in `ctes`) is typed by its own output columns, so a
 /// rename such as `txt AS uid` keeps `txt`'s type.
@@ -22,6 +24,8 @@ pub(crate) fn source_field_type_map_with_parameters(
     catalog: &crate::catalog::Catalog,
     parameter_types: &[i32],
 ) -> FieldTypeMap {
+    // A list that is not bound yet skips no hidden identity by itself.
+    let ctes = &binder::written_ctes(ctes, catalog);
     match source {
         ast::QuerySource::Values { rows } => values_field_type_map(rows, parameter_types),
 
@@ -29,58 +33,25 @@ pub(crate) fn source_field_type_map_with_parameters(
             source,
             alias,
             column_aliases,
-        } => {
-            let mut fields = FieldTypeMap::new();
-            let qualifier = cassie_binder::aliases::qualifier(alias);
-            let visible_qualifier = super::ColumnIdentifierPath::parse(alias)
-                .map_or_else(|_| alias.clone(), |path| path.namespace_key());
-            if let Ok((shape, identity)) = binder::wildcard_output_shape_with_parameters(
-                source,
-                ctes,
-                catalog,
-                &HashMap::new(),
-                parameter_types,
-            ) {
-                for (index, field) in shape.into_iter().enumerate() {
-                    let visible = column_aliases.get(index).cloned().unwrap_or_else(|| {
-                        super::ColumnIdentifierPath::stored_field_key(&field.name)
-                    });
-                    let physical = if identity && field.name == "id" {
-                        "_id".into()
-                    } else {
-                        super::ColumnIdentifierPath::stored_field_key(&field.name)
-                    };
-                    fields.insert(visible.clone(), field.data_type.clone());
-                    fields.insert(physical.clone(), field.data_type.clone());
-                    fields.insert(
-                        format!("{visible_qualifier}.{visible}"),
-                        field.data_type.clone(),
-                    );
-                    fields.insert(format!("{qualifier}.{physical}"), field.data_type);
-                }
-            } else if column_aliases.is_empty() {
-                if let ast::QuerySource::Collection(collection) = source.as_ref() {
-                    for (field, data_type) in pg_catalog_view_field_type_map(collection) {
-                        fields.insert(format!("{visible_qualifier}.{field}"), data_type.clone());
-                        fields.insert(format!("{qualifier}.{field}"), data_type);
-                    }
-                }
+        } => aliased_field_type_map(
+            source,
+            alias,
+            column_aliases,
+            ctes,
+            catalog,
+            parameter_types,
+        ),
+        ast::QuerySource::Collection(collection) => match with_query(source, ctes) {
+            Some(query) => {
+                source_field_type_map_with_parameters(&query, ctes, catalog, parameter_types)
             }
-            fields
-        }
-        ast::QuerySource::Collection(collection) => collection_field_type_map(collection, catalog),
+            None => collection_field_type_map(collection, catalog),
+        },
         ast::QuerySource::TableSample { source, .. } => {
             source_field_type_map_with_parameters(source, ctes, catalog, parameter_types)
         }
         ast::QuerySource::Join { left, right, .. } => {
-            let mut fields =
-                source_field_type_map_with_parameters(left, ctes, catalog, parameter_types);
-            qualify_collection_fields(left, &mut fields);
-            let mut right_fields =
-                source_field_type_map_with_parameters(right, ctes, catalog, parameter_types);
-            qualify_collection_fields(right, &mut right_fields);
-            fields.extend(right_fields);
-            fields
+            join_field_type_map(left, right, ctes, catalog, parameter_types)
         }
         ast::QuerySource::Subquery { select, .. } => {
             if let Some(schema) = binder::derived_source_schema_with_parameters(
@@ -122,6 +93,144 @@ pub(crate) fn source_field_type_map_with_parameters(
                 .collect()
         }),
         ast::QuerySource::SingleRow => FieldTypeMap::new(),
+    }
+}
+
+/// The columns of an aliased source under their visible and stored names, bare
+/// and qualified.
+fn aliased_field_type_map(
+    source: &ast::QuerySource,
+    alias: &str,
+    column_aliases: &[String],
+    ctes: &[ast::CommonTableExpression],
+    catalog: &crate::catalog::Catalog,
+    parameter_types: &[i32],
+) -> FieldTypeMap {
+    let column_aliases = &binder::written_list(source, column_aliases, ctes, catalog);
+    let bound = with_query(source, ctes);
+    let source = bound.as_ref().unwrap_or(source);
+    let mut fields = FieldTypeMap::new();
+    let qualifier = cassie_binder::aliases::qualifier(alias);
+    let visible_qualifier = super::ColumnIdentifierPath::parse(alias)
+        .map_or_else(|_| alias.to_owned(), |path| path.namespace_key());
+    if let Ok((shape, identity)) = binder::wildcard_output_shape_with_parameters(
+        source,
+        ctes,
+        catalog,
+        &HashMap::new(),
+        parameter_types,
+    ) {
+        for (index, field) in shape.into_iter().enumerate() {
+            let visible = column_aliases
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| super::ColumnIdentifierPath::stored_field_key(&field.name));
+            // A list that stores `_id` at a position passes over the identity
+            // there, which must not type a bare `id` of an enclosing query.
+            let passed_on = column_aliases.get(index).is_some_and(|name| name == "_id");
+            let physical = if field.name == "id" && (identity || passed_on) {
+                "_id".into()
+            } else {
+                super::ColumnIdentifierPath::stored_field_key(&field.name)
+            };
+            fields.insert(visible.clone(), field.data_type.clone());
+            fields.insert(physical.clone(), field.data_type.clone());
+            fields.insert(
+                format!("{visible_qualifier}.{visible}"),
+                field.data_type.clone(),
+            );
+            fields.insert(format!("{qualifier}.{physical}"), field.data_type);
+        }
+    } else if column_aliases.is_empty() {
+        if let ast::QuerySource::Collection(collection) = source {
+            for (field, data_type) in pg_catalog_view_field_type_map(collection) {
+                fields.insert(format!("{visible_qualifier}.{field}"), data_type.clone());
+                fields.insert(format!("{qualifier}.{field}"), data_type);
+            }
+        }
+    }
+    fields
+}
+
+/// The `WITH` query that an unbound name reads, which hides a table.
+fn with_query(
+    source: &ast::QuerySource,
+    ctes: &[ast::CommonTableExpression],
+) -> Option<ast::QuerySource> {
+    let ast::QuerySource::Collection(path) = source else {
+        return None;
+    };
+    let name = super::cte_identity::reference_name(path)?;
+    ctes.iter()
+        .any(|cte| cte.name == name)
+        .then(|| ast::QuerySource::Cte(name.to_owned()))
+}
+
+/// The columns of the source of an `UPDATE` or `DELETE`, a plain table's under
+/// its qualified names too.
+pub(crate) fn mutation_source_field_type_map(
+    source: &ast::QuerySource,
+    ctes: &[ast::CommonTableExpression],
+    catalog: &crate::catalog::Catalog,
+) -> FieldTypeMap {
+    let mut fields = source_field_type_map_with_ctes(source, ctes, catalog);
+    qualify_collection_fields(source, &mut fields);
+    fields
+}
+
+/// The columns of both sides of a join, where the right side wins a bare name.
+fn join_field_type_map(
+    left: &ast::QuerySource,
+    right: &ast::QuerySource,
+    ctes: &[ast::CommonTableExpression],
+    catalog: &crate::catalog::Catalog,
+    parameter_types: &[i32],
+) -> FieldTypeMap {
+    let mut fields = source_field_type_map_with_parameters(left, ctes, catalog, parameter_types);
+    qualify_collection_fields(left, &mut fields);
+    let mut right_fields =
+        source_field_type_map_with_parameters(right, ctes, catalog, parameter_types);
+    qualify_collection_fields(right, &mut right_fields);
+    // The hidden identity of one side must not type a bare `id` that
+    // names a declared column of the other.
+    let left_alone = holds_identity_alone(left, ctes, catalog);
+    let right_alone = holds_identity_alone(right, ctes, catalog);
+    if left_alone && !right_alone {
+        fields.remove("id");
+    }
+    if right_alone && !left_alone {
+        right_fields.remove("id");
+    }
+    fields.extend(right_fields);
+    case_twins::separate([left, right], ctes, catalog, parameter_types, &mut fields);
+    fields
+}
+
+/// Whether the only `id` of `source` is the hidden identity of an aliased
+/// table that declares none.
+fn holds_identity_alone(
+    source: &ast::QuerySource,
+    ctes: &[ast::CommonTableExpression],
+    catalog: &crate::catalog::Catalog,
+) -> bool {
+    match source {
+        ast::QuerySource::Aliased { source, .. } if with_query(source, ctes).is_some() => false,
+        // A list that names a column `id` declares one.
+        ast::QuerySource::Aliased { column_aliases, .. }
+            if column_aliases.iter().any(|name| name == "id") =>
+        {
+            false
+        }
+        ast::QuerySource::Aliased { source, .. } => matches!(
+            source.as_ref(),
+            ast::QuerySource::Collection(name)
+                if catalog.get_schema(name).is_some_and(|schema| !schema.declares_id())
+        ),
+        ast::QuerySource::TableSample { source, .. } => holds_identity_alone(source, ctes, catalog),
+        ast::QuerySource::Join { left, right, .. } => {
+            holds_identity_alone(left, ctes, catalog) && holds_identity_alone(right, ctes, catalog)
+        }
+        _ => false,
     }
 }
 

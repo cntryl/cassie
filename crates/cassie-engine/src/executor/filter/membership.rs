@@ -22,7 +22,7 @@ pub(super) fn eval_in_list_expr<R: RowAccess + ?Sized>(
                 let right = eval_scalar_with_context(row, value, context)?;
                 extended_ops::compare_records(&left, &right, controls)?
                     .map(std::cmp::Ordering::is_eq)
-                    .or_else(|| eq_value(&left, &right))
+                    .or_else(|| eq_value(&left, &right, controls))
             }
         };
         result = match equal {
@@ -62,12 +62,14 @@ pub(super) fn eval_between_expr<R: RowAccess + ?Sized>(
         );
     let in_range = low_order
         .map(|ordering| !ordering.is_lt())
-        .or_else(|| ordered_cmp(&value, &low_value, |ordering| !ordering.is_lt()))
+        .or_else(|| ordered_cmp(&value, &low_value, controls, |ordering| !ordering.is_lt()))
         .map_or(PredicateResult::Unknown, bool_to_predicate)
         .and(
             high_order
                 .map(|ordering| !ordering.is_gt())
-                .or_else(|| ordered_cmp(&value, &high_value, |ordering| !ordering.is_gt()))
+                .or_else(|| {
+                    ordered_cmp(&value, &high_value, controls, |ordering| !ordering.is_gt())
+                })
                 .map_or(PredicateResult::Unknown, bool_to_predicate),
         );
     if negated {

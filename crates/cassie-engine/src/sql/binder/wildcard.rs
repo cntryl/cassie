@@ -13,6 +13,7 @@ use super::inference::{
     append_source_qualifiers, infer_projection_schema_with_parameters,
     infer_source_schema_with_outer, relation_output_schema,
 };
+use super::source_schema::visible_or_declared_functions;
 use super::{
     Catalog, CommonTableExpression, CteQuery, DataType, FieldSchema, HashMap, HashSet, QuerySource,
     Schema, SelectItem, SelectStatement,
@@ -163,6 +164,8 @@ pub(crate) fn wildcard_output_shape_with_parameters(
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
     parameter_types: &[i32],
 ) -> Result<(Vec<FieldSchema>, bool), CassieError> {
+    let functions = visible_or_declared_functions(user_functions, catalog);
+    let user_functions = &*functions;
     let scope = cte_scope(
         ctes,
         &WildcardScope::new(),
@@ -204,7 +207,8 @@ pub(super) fn star_fields(
         .iter()
         .map(|(name, binding)| (name.clone(), binding.row_fields.clone()))
         .collect();
-    let functions = HashMap::new();
+    let none = HashMap::new();
+    let functions = visible_or_declared_functions(&none, catalog);
     let scope = cte_scope(&select.ctes, &outer, catalog, &functions, &[]).ok()?;
     source_fields(&select.source, &scope, catalog, &functions, &[], None)
         .ok()

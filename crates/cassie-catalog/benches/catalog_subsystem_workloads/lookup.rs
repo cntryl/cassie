@@ -191,6 +191,7 @@ fn should_label_shadowed_relations_with_their_schema(
 
 fn function(name: String, object_id: u64, data_type: DataType) -> FunctionMeta {
     FunctionMeta {
+        definition_semantics_version: 0,
         name,
         args: vec![FunctionArgMeta {
             name: "value".to_owned(),

@@ -5,10 +5,12 @@
 //! source column under its qualified `relation.column` name; its expressions are
 //! validated against the target joined to that source.
 
+use super::super::boolean_contexts::{resolve_nested_source, retain_resolved_relations};
 use super::super::{
     bind_select, coalesce_results::ResultTypes, resolve_relation_path, virtual_views, wildcard,
     BindingContext, Catalog, CollectionSchema, CteScope, Expr, HashMap, HashSet, SelectItem,
 };
+use super::write_names::{self, Write};
 use crate::sql::ast::{
     CommonTableExpression, IdentifierPath, MergeAction, MergeStatement, MutationSource,
     MutationSourceField, QuerySource, ReturningAliases, SelectStatement, TruncateStatement,
@@ -66,10 +68,33 @@ pub(super) fn resolve_target(
     Ok((resolved, schema))
 }
 
-/// The qualifier target columns carry in a joined mutation row.
+/// The qualifier target columns carry in a joined mutation row: the alias, or
+/// else the table's own name. The parser takes the quotes off a target, so a
+/// name that needs them gets them back and a reference written with them
+/// finds it.
 #[must_use]
 pub(crate) fn target_qualifier(table: &str, alias: Option<&str>) -> String {
-    alias.map_or_else(|| crate::catalog::local_name(table), str::to_string)
+    let name = alias.map_or_else(|| crate::catalog::local_name(table), str::to_string);
+    crate::catalog::canonical_identifier_component(&name)
+}
+
+/// Refuses a source relation that is known by the target's name.
+fn refuse_repeated_target(
+    fields: &[MutationSourceField],
+    qualifier: &str,
+) -> Result<(), CassieError> {
+    let written = relation_key(qualifier);
+    let Some(field) = fields.iter().find(|field| field.qualifier == written) else {
+        return Ok(());
+    };
+    Err(cassie_runtime::DiagnosticError::new(
+        "42712",
+        format!(
+            "table name \"{}\" specified more than once",
+            field.qualifier.trim_matches('"')
+        ),
+    )
+    .into())
 }
 
 fn select_over(source: QuerySource, ctes: Vec<CommonTableExpression>) -> SelectStatement {
@@ -96,6 +121,8 @@ pub(super) struct JoinedScope {
     pub(super) types: ResultTypes,
     /// Bare column names both the target and a source relation declare.
     pub(super) ambiguous: HashSet<String>,
+    /// The relations of the source.
+    pub(super) sources: Vec<write_names::Relation>,
 }
 
 impl JoinedScope {
@@ -103,6 +130,7 @@ impl JoinedScope {
         Self {
             types: self.types.with_extra_fields(fields),
             ambiguous: self.ambiguous,
+            sources: self.sources,
         }
     }
 }
@@ -112,32 +140,33 @@ impl JoinedScope {
 pub(super) fn bind_mutation_source(
     source: &mut MutationSource,
     ctes: Vec<CommonTableExpression>,
-    table: &str,
-    qualifier: &str,
+    (table, qualifier, wanted): (&str, &str, &[(String, String)]),
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<JoinedScope, CassieError> {
-    let discovered = bind_select(
-        select_over(source.source.clone(), ctes.clone()),
-        catalog,
-        &CteScope::default(),
-        context,
-    )?;
+    // The columns take their types from the source and the `WITH` queries, so
+    // the sublinks there are typed first.
+    let mut written = select_over(source.source.clone(), ctes);
+    let outer = CteScope::default();
+    super::super::subquery_types::annotate_source(&mut written, &outer, catalog, context);
+    source.source = written.source.clone();
+    let ctes = written.ctes.clone();
+    let discovered = bind_select(written, catalog, &outer, context)?;
     let mut fields = Vec::new();
-    source_leaves(&source.source, &discovered.ctes, catalog, &mut fields)?;
-    if let Some(field) = fields
-        .iter()
-        .find(|field| field.qualifier.eq_ignore_ascii_case(qualifier))
-    {
-        return Err(cassie_runtime::DiagnosticError::new(
-            "42712",
-            format!(
-                "table name \"{}\" specified more than once",
-                field.qualifier
-            ),
-        )
-        .into());
-    }
+    source_leaves(
+        &source.source,
+        &discovered.ctes,
+        (catalog, context),
+        &mut fields,
+    )?;
+    refuse_repeated_target(&fields, qualifier)?;
+    let ambiguous = catalog
+        .get_schema(table)
+        .map_or_else(HashSet::new, |schema| {
+            super::ambiguity::ambiguous_columns(&schema, &fields)
+        });
+    let scope = (catalog, context);
+    let sources = write_names::sources(&source.source, &ctes, &mut fields, wanted, scope);
     let mut select = select_over(source.source.clone(), ctes);
     select.projection = fields
         .iter()
@@ -168,47 +197,58 @@ pub(super) fn bind_mutation_source(
     });
     let types = ResultTypes::for_source(&joined, &bound.ctes, catalog, context)?
         .with_extra_fields(named.collect());
-    let ambiguous = catalog
-        .get_schema(table)
-        .map_or_else(HashSet::new, |schema| {
-            super::ambiguity::ambiguous_columns(&schema, &fields)
-        });
+    // Later typing reads the written source; have it read the same tables.
+    let found = found_relations(&source.source, &bound.ctes, (catalog, context))?;
+    retain_resolved_relations(&mut source.source, &found);
     source.query = Some(Box::new(bound));
     source.fields = fields;
-    Ok(JoinedScope { types, ambiguous })
+    Ok(JoinedScope {
+        types,
+        ambiguous,
+        sources,
+    })
+}
+
+/// `source` with each table under the name that the search path finds.
+fn found_relations(
+    source: &QuerySource,
+    ctes: &[CommonTableExpression],
+    (catalog, context): (&Catalog, &BindingContext),
+) -> Result<QuerySource, CassieError> {
+    let queries = ctes.iter().map(|cte| cte.name.clone()).collect();
+    let mut found = source.clone();
+    resolve_nested_source(&mut found, &queries, catalog, context)?;
+    Ok(found)
 }
 
 fn source_leaves(
     source: &QuerySource,
     ctes: &[CommonTableExpression],
-    catalog: &Catalog,
+    (catalog, context): (&Catalog, &BindingContext),
     out: &mut Vec<MutationSourceField>,
 ) -> Result<(), CassieError> {
+    let found = |source: &QuerySource| found_relations(source, ctes, (catalog, context));
     match source {
         QuerySource::Join { left, right, .. } => {
-            source_leaves(left, ctes, catalog, out)?;
-            source_leaves(right, ctes, catalog, out)
+            source_leaves(left, ctes, (catalog, context), out)?;
+            source_leaves(right, ctes, (catalog, context), out)
         }
         QuerySource::Aliased {
             source: inner,
             alias,
             column_aliases,
         } => {
-            let mut columns = leaf_columns(inner, ctes, catalog)?;
-            for (column, alias) in columns.iter_mut().zip(column_aliases) {
-                column.0.clone_from(alias);
+            let inner = found(inner)?;
+            let mut columns = leaf_columns(&inner, ctes, catalog)?;
+            if !column_aliases.is_empty() {
+                columns = listed_columns(&inner, columns, column_aliases, ctes, catalog);
             }
             push_leaf(out, alias, columns);
             Ok(())
         }
         QuerySource::Collection(name) => {
-            let columns = leaf_columns(source, ctes, catalog)?;
-            let qualifier = if names_cte(ctes, name) {
-                name.to_string()
-            } else {
-                crate::catalog::local_name(name)
-            };
-            push_leaf(out, &qualifier, columns);
+            let columns = leaf_columns(&found(source)?, ctes, catalog)?;
+            push_leaf(out, &collection_qualifier(name, ctes), columns);
             Ok(())
         }
         QuerySource::Cte(name) | QuerySource::TableFunction { name, .. } => {
@@ -217,16 +257,74 @@ fn source_leaves(
             Ok(())
         }
         QuerySource::Subquery { alias, .. } => {
-            let columns = leaf_columns(source, ctes, catalog)?;
+            let columns = leaf_columns(&found(source)?, ctes, catalog)?;
             push_leaf(out, alias, columns);
             Ok(())
         }
-        QuerySource::TableSample { source, .. } => source_leaves(source, ctes, catalog, out),
+        QuerySource::TableSample { source, .. } => {
+            source_leaves(source, ctes, (catalog, context), out)
+        }
         QuerySource::Values { .. } => Err(CassieError::Parse(
             "VALUES in FROM must have an alias".to_string(),
         )),
         QuerySource::SingleRow => Ok(()),
     }
+}
+
+/// The name that qualifies the columns of the table, view or `WITH` query
+/// `name` where no alias hides it. A table name that is only valid in quotes
+/// keeps them and its case, as a reference to one of its columns does.
+pub(super) fn collection_qualifier(
+    name: &IdentifierPath,
+    ctes: &[CommonTableExpression],
+) -> String {
+    if names_cte(ctes, name) {
+        return name.to_string();
+    }
+    crate::catalog::canonical_identifier_component(&crate::catalog::local_name(name))
+}
+
+/// The key that qualifies the columns of the relation `name`. A quoted name
+/// keeps its case.
+pub(super) fn relation_key(name: &str) -> String {
+    if name.starts_with('"') {
+        crate::sql::ColumnIdentifierPath::reference_field_key(name)
+    } else {
+        name.to_ascii_lowercase()
+    }
+}
+
+/// The `columns` of `source` under the names of its column list, without the
+/// hidden row identities, which take no name.
+fn listed_columns(
+    source: &QuerySource,
+    columns: Vec<(String, DataType)>,
+    names: &[String],
+    ctes: &[CommonTableExpression],
+    catalog: &Catalog,
+) -> Vec<(String, DataType)> {
+    let functions = HashMap::new();
+    let mut scope = HashMap::new();
+    for cte in ctes {
+        if let Ok(fields) = wildcard::cte_row_fields(cte, &scope, catalog, &functions) {
+            scope.insert(cte.name.clone(), fields);
+        }
+    }
+    let held = wildcard::source_row_fields(source, &scope, catalog, &functions)
+        .ok()
+        .filter(|held| held.len() == columns.len())
+        .unwrap_or_default();
+    let mut names = names.iter().filter(|name| *name != "_id");
+    columns
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| {
+            !held
+                .get(*index)
+                .is_some_and(|field| field.name.eq_ignore_ascii_case("_id"))
+        })
+        .map(|(_, (column, data_type))| (names.next().cloned().unwrap_or(column), data_type))
+        .collect()
 }
 
 fn push_leaf(
@@ -238,14 +336,15 @@ fn push_leaf(
         columns
             .into_iter()
             .map(|(column, data_type)| MutationSourceField {
-                qualifier: qualifier.to_ascii_lowercase(),
+                qualifier: relation_key(qualifier),
                 column,
                 data_type,
+                hidden: false,
             }),
     );
 }
 
-fn names_cte(ctes: &[CommonTableExpression], name: &IdentifierPath) -> bool {
+pub(super) fn names_cte(ctes: &[CommonTableExpression], name: &IdentifierPath) -> bool {
     crate::sql::cte_identity::reference_name(name)
         .is_some_and(|local| ctes.iter().any(|cte| cte.name == local))
 }
@@ -443,7 +542,8 @@ pub(super) fn bind_assignments(
                 element_type.as_ref().clone()
             };
         }
-        super::ambiguity::check_expr(expression, &scope.ambiguous, catalog)?;
+        let relations = super::ambiguity::Relations::new(catalog, context);
+        super::ambiguity::check_expr(expression, &scope.ambiguous, &relations)?;
         super::super::boolean_contexts::validate_value(
             expression,
             &scope.types,
@@ -470,7 +570,8 @@ pub(super) fn bind_predicate(
     let Some(predicate) = predicate else {
         return Ok(());
     };
-    super::ambiguity::check_expr(predicate, &scope.ambiguous, catalog)?;
+    let relations = super::ambiguity::Relations::new(catalog, context);
+    super::ambiguity::check_expr(predicate, &scope.ambiguous, &relations)?;
     super::super::boolean_contexts::validate_predicate(
         predicate,
         &scope.types,
@@ -488,7 +589,8 @@ pub(super) fn bind_returning(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    super::ambiguity::check_returning(returning, &scope.ambiguous, catalog)?;
+    let relations = super::ambiguity::Relations::new(catalog, context);
+    super::ambiguity::check_returning(returning, &scope.ambiguous, &relations)?;
     expand_returning_wildcard(returning, target, source);
     for item in returning.iter() {
         scope.types.item(item)?;
@@ -508,6 +610,37 @@ pub(super) fn names_every_column(name: &str, relation: &str) -> bool {
         })
 }
 
+/// Whether `relation.*` lists the target, and which source columns it lists. A
+/// relation that is spelled as written comes before one that differs in case.
+fn wildcard_relations<'a>(
+    name: &str,
+    target: &str,
+    source_fields: &'a [MutationSourceField],
+) -> (bool, Vec<&'a MutationSourceField>) {
+    let written = name
+        .strip_suffix(".*")
+        .and_then(|written| crate::sql::ColumnIdentifierPath::parse(written).ok())
+        .filter(|path| !path.is_qualified())
+        .map(|path| path.field_lookup_key());
+    let spelled = |key: &str| written.as_deref() == Some(key);
+    let target = relation_key(target);
+    let exact = spelled(&target) || source_fields.iter().any(|field| spelled(&field.qualifier));
+    let names = |key: &str| {
+        if exact {
+            spelled(key)
+        } else {
+            names_every_column(name, key)
+        }
+    };
+    (
+        names(&target),
+        source_fields
+            .iter()
+            .filter(|field| names(&field.qualifier))
+            .collect(),
+    )
+}
+
 /// `RETURNING *` names every target column, then every source column, and
 /// `RETURNING relation.*` those of one relation.
 fn expand_returning_wildcard(
@@ -520,13 +653,9 @@ fn expand_returning_wildcard(
     for item in returning.drain(..) {
         let (of_target, of_source) = match &item {
             SelectItem::Wildcard => (true, source_fields.iter().collect::<Vec<_>>()),
-            SelectItem::Column { name, .. } if name.ends_with(".*") => (
-                names_every_column(name, qualifier),
-                source_fields
-                    .iter()
-                    .filter(|field| names_every_column(name, &field.qualifier))
-                    .collect(),
-            ),
+            SelectItem::Column { name, .. } if name.ends_with(".*") => {
+                wildcard_relations(name, qualifier, source_fields)
+            }
             _ => (false, Vec::new()),
         };
         if !of_target && of_source.is_empty() {
@@ -541,7 +670,7 @@ fn expand_returning_wildcard(
                 alias: Some(field.name.clone()),
             });
         }
-        for field in of_source {
+        for field in of_source.into_iter().filter(|field| !field.hidden) {
             expanded.push(SelectItem::Column {
                 name: field.qualified_name(),
                 alias: Some(field.column.clone()),
@@ -564,20 +693,29 @@ pub(in crate::sql::binder) fn bind_merge(
         &qualifier,
     );
     let ctes = std::mem::take(&mut statement.ctes);
+    let wanted = write_names::identity_references(Write::Merge(&mut statement))?;
     let scope = bind_mutation_source(
         &mut statement.source,
         ctes,
-        &table,
-        &qualifier,
+        (&table, &qualifier, &wanted),
         catalog,
         context,
+    )?;
+    let target = write_names::target(&table, statement.alias.as_deref(), &schema);
+    let images = statement.returning_aliases.clone();
+    write_names::resolve(
+        Write::Merge(&mut statement),
+        target,
+        &scope.sources,
+        images.as_ref(),
     )?;
     let scope = scope.with_extra_fields(row_image_fields(
         &schema,
         statement.returning_aliases.as_ref(),
         true,
     ));
-    super::ambiguity::check_expr(&statement.on, &scope.ambiguous, catalog)?;
+    let relations = super::ambiguity::Relations::new(catalog, context);
+    super::ambiguity::check_expr(&statement.on, &scope.ambiguous, &relations)?;
     super::super::boolean_contexts::validate_predicate(
         &mut statement.on,
         &scope.types,
@@ -715,9 +853,11 @@ pub(in crate::sql::binder) fn infer_row_image_aliases(
     target_qualifier: &str,
 ) {
     if aliases.is_some()
-        || ["old", "new"]
-            .iter()
-            .any(|name| target_qualifier.eq_ignore_ascii_case(name))
+        || ["old", "new"].iter().any(|name| {
+            target_qualifier
+                .trim_matches('"')
+                .eq_ignore_ascii_case(name)
+        })
     {
         return;
     }

@@ -9,6 +9,7 @@ use super::{field_value_is_sql_null, Cassie, CassieSession};
 use crate::executor::filter::{evaluate_check, first_violation};
 use crate::types::{DomainCheck, DomainRef, DomainType, Value};
 use cassie_catalog::{CollectionSchema, FieldMeta};
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
@@ -29,18 +30,29 @@ fn payload_value(field: &FieldMeta, json: Option<&serde_json::Value>) -> Value {
         })
 }
 
-fn default_json(domain: &DomainType) -> Option<serde_json::Value> {
+fn default_json(domain: &DomainType, session: Option<&CassieSession>) -> Option<serde_json::Value> {
     let default = domain.default.as_ref()?;
     default
         .value
         .clone()
         .filter(|value| !value.is_null())
         .or_else(|| {
-            default
-                .expression
-                .as_deref()
-                .and_then(crate::catalog::evaluate_volatile_default)
+            default.expression.as_deref().and_then(|expression| {
+                crate::catalog::evaluate_volatile_default(
+                    expression,
+                    &domain.base,
+                    &Cassie::statement_clock(session),
+                )
+            })
         })
+}
+
+/// The controls of the running statement, whose temporal session a CHECK reads.
+fn check_controls(session: Option<&CassieSession>) -> Option<QueryExecutionControls> {
+    session
+        .and_then(CassieSession::statement_execution_controls)
+        .cloned()
+        .or_else(crate::midge::adapter::PublicationControlScope::current_query_controls)
 }
 
 impl Cassie {
@@ -61,6 +73,7 @@ impl Cassie {
         &self,
         collection: &str,
         payload: &mut serde_json::Value,
+        session: Option<&CassieSession>,
     ) -> Result<(), CassieError> {
         let Some(schema) = self.catalog.get_schema(collection) else {
             return Ok(());
@@ -77,7 +90,7 @@ impl Cassie {
             }
             let Some(default) = self
                 .live_domain(field)
-                .and_then(|domain| default_json(&domain))
+                .and_then(|domain| default_json(&domain, session))
             else {
                 continue;
             };
@@ -91,11 +104,12 @@ impl Cassie {
         &self,
         collection: &str,
         field: &str,
+        session: Option<&CassieSession>,
     ) -> Option<serde_json::Value> {
         let schema = self.catalog.get_schema(collection)?;
         let field = schema.fields.iter().find(|entry| entry.name == field)?;
         let domain = self.live_domain(field)?;
-        default_json(&domain)
+        default_json(&domain, session)
     }
 
     /// Enforces NOT NULL and CHECK constraints of every domain column of the
@@ -120,7 +134,8 @@ impl Cassie {
         let object = payload.as_object().ok_or_else(|| {
             CassieError::InvalidVector("document payload must be a JSON object".to_string())
         })?;
-        self.validate_row_type_domain_fields(schema, object)?;
+        let controls = check_controls(session);
+        self.validate_row_type_domain_fields(schema, object, controls.as_ref())?;
         let mut before: Option<Option<serde_json::Value>> = None;
         for field in &schema.fields {
             let Some(mut domain) = self.live_domain(field).map(|domain| (*domain).clone()) else {
@@ -148,7 +163,9 @@ impl Cassie {
                 }
             }
             let value = payload_value(field, object.get(&field.name));
-            if let Some(violation) = first_violation(&domain, &value).map_err(CassieError::from)? {
+            if let Some(violation) =
+                first_violation(&domain, &value, controls.as_ref()).map_err(CassieError::from)?
+            {
                 return Err(violation.into_error(&domain).into());
             }
         }
@@ -162,6 +179,7 @@ impl Cassie {
         &self,
         schema: &CollectionSchema,
         object: &serde_json::Map<String, serde_json::Value>,
+        controls: Option<&QueryExecutionControls>,
     ) -> Result<(), CassieError> {
         for field in &schema.fields {
             let crate::types::DataType::Composite(embedded) = &field.data_type else {
@@ -185,7 +203,7 @@ impl Cassie {
                     continue;
                 };
                 if let Some(violation) =
-                    first_violation(domain, value).map_err(CassieError::from)?
+                    first_violation(domain, value, controls).map_err(CassieError::from)?
                 {
                     return Err(violation.into_error(domain).into());
                 }
@@ -301,7 +319,7 @@ impl Cassie {
             )
             .into());
         }
-        let default = column_default.or_else(|| default_json(&domain));
+        let default = column_default.or_else(|| default_json(&domain, session));
         if populated {
             let value = default
                 .as_ref()
@@ -309,7 +327,10 @@ impl Cassie {
                 .map_or(Value::Null, |value| {
                     crate::executor::scan::json_to_typed_value(value, data_type.flattened())
                 });
-            if let Some(violation) = first_violation(&domain, &value).map_err(CassieError::from)? {
+            let controls = check_controls(session);
+            if let Some(violation) =
+                first_violation(&domain, &value, controls.as_ref()).map_err(CassieError::from)?
+            {
                 return Err(violation.into_error(&domain).into());
             }
         }
@@ -324,6 +345,7 @@ impl Cassie {
         oid: u32,
         rule: &DomainRowRule<'_>,
     ) -> Result<(), CassieError> {
+        let controls = check_controls(session);
         for (collection, column) in self.catalog.domain_columns(oid) {
             let Some(schema) = self.catalog.get_schema(&collection) else {
                 continue;
@@ -355,7 +377,9 @@ impl Cassie {
                     }
                     DomainRowRule::Check(check) => {
                         let value = payload_value(field, existing);
-                        if !evaluate_check(check, &value).map_err(CassieError::from)? {
+                        if !evaluate_check(check, &value, controls.as_ref())
+                            .map_err(CassieError::from)?
+                        {
                             return Err(DiagnosticError::new(
                                 "23514",
                                 format!(

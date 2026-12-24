@@ -2,9 +2,14 @@ use std::collections::HashSet;
 
 use super::{BindingContext, Catalog};
 use crate::sql::ast::{
-    CommonTableExpression, CteQuery, ParsedStatement, QuerySource, QueryStatement, SelectStatement,
+    CommonTableExpression, CteQuery, IdentifierPath, ParsedStatement, QuerySource, QueryStatement,
+    SelectStatement,
 };
 use cassie_runtime::CassieError;
+
+/// Which resolved relation paths replace the written ones: the written path
+/// and the resolved one.
+type Keeps = fn(&IdentifierPath, &IdentifierPath) -> bool;
 
 pub(in crate::sql::binder) fn resolve_nested_sources(
     select: &mut SelectStatement,
@@ -103,11 +108,39 @@ pub(super) fn retain_resolved_virtual_views(
     original: &mut SelectStatement,
     resolved: &SelectStatement,
 ) {
-    retain_source(&mut original.source, &resolved.source);
+    retain_select(original, resolved, |_, resolved| {
+        crate::catalog::virtual_views::schema(resolved.as_str()).is_some()
+    });
+}
+
+/// Copy the resolved path of each table of a joined source, so that what types
+/// the written source later reads the same tables. A name that needs quotes
+/// keeps its spelling, which the joined qualifiers depend on.
+pub(in crate::sql::binder) fn retain_resolved_relations(
+    original: &mut QuerySource,
+    resolved: &QuerySource,
+) {
+    retain_source(original, resolved, |written, _| {
+        written.components().iter().all(|component| {
+            crate::catalog::canonical_identifier_component(component.value()) == component.value()
+        })
+    });
+}
+
+fn retain_statement(original: &mut ParsedStatement, resolved: &ParsedStatement, keeps: Keeps) {
+    if let (QueryStatement::Select(original), QueryStatement::Select(resolved)) =
+        (&mut original.statement, &resolved.statement)
+    {
+        retain_select(original, resolved, keeps);
+    }
+}
+
+fn retain_select(original: &mut SelectStatement, resolved: &SelectStatement, keeps: Keeps) {
+    retain_source(&mut original.source, &resolved.source, keeps);
     for (original_cte, resolved_cte) in original.ctes.iter_mut().zip(&resolved.ctes) {
         match (&mut original_cte.query, &resolved_cte.query) {
             (CteQuery::Simple(original), CteQuery::Simple(resolved)) => {
-                retain_statement(original, resolved);
+                retain_statement(original, resolved, keeps);
             }
             (
                 CteQuery::Recursive {
@@ -121,33 +154,21 @@ pub(super) fn retain_resolved_virtual_views(
                     ..
                 },
             ) => {
-                retain_statement(original_base, resolved_base);
-                retain_statement(original_recursive, resolved_recursive);
+                retain_statement(original_base, resolved_base, keeps);
+                retain_statement(original_recursive, resolved_recursive, keeps);
             }
             _ => {}
         }
     }
     if let (Some(original_set), Some(resolved_set)) = (&mut original.set, &resolved.set) {
-        retain_select(&mut original_set.right, &resolved_set.right);
+        retain_select(&mut original_set.right, &resolved_set.right, keeps);
     }
 }
 
-fn retain_statement(original: &mut ParsedStatement, resolved: &ParsedStatement) {
-    if let (QueryStatement::Select(original), QueryStatement::Select(resolved)) =
-        (&mut original.statement, &resolved.statement)
-    {
-        retain_select(original, resolved);
-    }
-}
-
-fn retain_select(original: &mut SelectStatement, resolved: &SelectStatement) {
-    retain_resolved_virtual_views(original, resolved);
-}
-
-fn retain_source(original: &mut QuerySource, resolved: &QuerySource) {
+fn retain_source(original: &mut QuerySource, resolved: &QuerySource, keeps: Keeps) {
     match (original, resolved) {
         (QuerySource::Collection(original), QuerySource::Collection(resolved))
-            if crate::catalog::virtual_views::schema(resolved.as_str()).is_some() =>
+            if keeps(original, resolved) =>
         {
             *original = resolved.clone();
         }
@@ -166,7 +187,7 @@ fn retain_source(original: &mut QuerySource, resolved: &QuerySource) {
             QuerySource::TableSample {
                 source: resolved, ..
             },
-        ) => retain_source(original, resolved),
+        ) => retain_source(original, resolved, keeps),
         (
             QuerySource::Subquery {
                 select: original, ..
@@ -174,7 +195,7 @@ fn retain_source(original: &mut QuerySource, resolved: &QuerySource) {
             QuerySource::Subquery {
                 select: resolved, ..
             },
-        ) => retain_select(original, resolved),
+        ) => retain_select(original, resolved, keeps),
         (
             QuerySource::Join {
                 left: original_left,
@@ -187,8 +208,8 @@ fn retain_source(original: &mut QuerySource, resolved: &QuerySource) {
                 ..
             },
         ) => {
-            retain_source(original_left, resolved_left);
-            retain_source(original_right, resolved_right);
+            retain_source(original_left, resolved_left, keeps);
+            retain_source(original_right, resolved_right, keeps);
         }
         _ => {}
     }

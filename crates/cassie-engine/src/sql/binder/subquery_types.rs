@@ -15,7 +15,10 @@ use super::{
     BindingContext, Catalog, CteScope, DataType, Expr, HashMap, ParsedStatement, QuerySource,
     QueryStatement, Schema, SelectItem, SelectStatement,
 };
-use crate::sql::ast::{CteQuery, SubqueryExpr, SubqueryKind};
+use crate::sql::ast::{
+    CommonTableExpression, CteQuery, InsertConflictAction, InsertStatement, MergeAction,
+    MergeStatement, SubqueryExpr, SubqueryKind,
+};
 use crate::sql::SubqueryExprWidthError;
 use cassie_runtime::CassieError;
 
@@ -150,6 +153,7 @@ impl<'a> Scope<'a> {
                 if let super::InsertSource::Select(select) = &mut insert.source {
                     self.select(select, ctes, outer)?;
                 }
+                self.conflict(insert, ctes)?;
                 self.items(&mut insert.returning, ctes, &types)
             }
             QueryStatement::Update(update) => {
@@ -160,6 +164,9 @@ impl<'a> Scope<'a> {
                 if let Some(filter) = &mut update.filter {
                     self.expr(filter, ctes, &types)?;
                 }
+                for assignment in &mut update.row_subqueries {
+                    self.statement(&mut assignment.query.statement, ctes, Some(&types))?;
+                }
                 self.items(&mut update.returning, ctes, &types)
             }
             QueryStatement::Delete(delete) => {
@@ -169,8 +176,119 @@ impl<'a> Scope<'a> {
                 }
                 self.items(&mut delete.returning, ctes, &types)
             }
+            QueryStatement::Merge(merge) => self.merge(merge, ctes),
             _ => Ok(()),
         }
+    }
+
+    /// `ON CONFLICT DO UPDATE` sees the target row and the `excluded` one.
+    fn conflict(
+        &self,
+        insert: &mut InsertStatement,
+        ctes: &HashMap<String, Schema>,
+    ) -> Result<(), CassieError> {
+        let Some(clause) = &mut insert.on_conflict else {
+            return Ok(());
+        };
+        let mut scope = self.relation(&insert.table, insert.alias.as_deref());
+        let excluded = self.relation(&insert.table, Some("excluded"));
+        scope.fields.extend(excluded.fields);
+        if let InsertConflictAction::DoUpdate {
+            assignments,
+            filter,
+        } = &mut clause.action
+        {
+            for (_, expr) in assignments {
+                self.expr(expr, ctes, &scope)?;
+            }
+            if let Some(filter) = filter {
+                self.expr(filter, ctes, &scope)?;
+            }
+        }
+        for assignment in &mut clause.update_row_subqueries {
+            self.statement(&mut assignment.query.statement, ctes, Some(&scope))?;
+        }
+        Ok(())
+    }
+
+    /// `MERGE` names its target and its source together.
+    fn merge(
+        &self,
+        merge: &mut MergeStatement,
+        outer_ctes: &HashMap<String, Schema>,
+    ) -> Result<(), CassieError> {
+        if !has_sublink(merge) {
+            return Ok(());
+        }
+        // The bound source carries the list it was bound over.
+        let mut listed = match &merge.source.query {
+            Some(query) => query.ctes.clone(),
+            None => merge.ctes.clone(),
+        };
+        let mut ctes = outer_ctes.clone();
+        self.definitions(&mut listed, &mut ctes)?;
+        let mut scope = self.relation(&merge.table, merge.alias.as_deref());
+        let source = self.source_scope(&merge.source.source, &ctes, None);
+        scope.fields.extend(source.fields);
+        self.expr(&mut merge.on, &ctes, &scope)?;
+        for clause in &mut merge.clauses {
+            if let Some(condition) = &mut clause.condition {
+                self.expr(condition, &ctes, &scope)?;
+            }
+            match &mut clause.action {
+                MergeAction::Update {
+                    assignments,
+                    row_subqueries,
+                } => {
+                    for (_, expr) in assignments {
+                        self.expr(expr, &ctes, &scope)?;
+                    }
+                    for assignment in row_subqueries {
+                        let query = &mut assignment.query.statement;
+                        self.statement(query, &ctes, Some(&scope))?;
+                    }
+                }
+                MergeAction::Insert { values, .. } => {
+                    for expr in values.iter_mut().flatten() {
+                        self.expr(expr, &ctes, &scope)?;
+                    }
+                }
+                MergeAction::Delete | MergeAction::DoNothing => {}
+            }
+        }
+        self.items(&mut merge.returning, &ctes, &scope)
+    }
+
+    /// Types the `WITH` queries of a list and adds their columns to `ctes`.
+    fn definitions(
+        &self,
+        list: &mut [CommonTableExpression],
+        ctes: &mut HashMap<String, Schema>,
+    ) -> Result<(), CassieError> {
+        for cte in list {
+            match &mut cte.query {
+                CteQuery::Simple(statement) => {
+                    self.statement(&mut statement.statement, ctes, None)?;
+                }
+                CteQuery::Recursive {
+                    base, recursive, ..
+                } => {
+                    self.statement(&mut base.statement, ctes, None)?;
+                    self.statement(&mut recursive.statement, ctes, None)?;
+                }
+            }
+            let mut resolved = cte.clone();
+            let names = ctes.keys().cloned().collect();
+            let known =
+                resolve_nested_cte_sources(&mut resolved, &names, self.catalog, self.context);
+            let cte = if known.is_ok() { &resolved } else { &*cte };
+            let schema = infer_cte_schema(cte, self.catalog, ctes, &self.functions);
+            ctes.insert(
+                cte.name.clone(),
+                schema.unwrap_or_else(|_| unknown_schema()),
+            );
+        }
+        Ok(())
     }
 
     fn relation(&self, table: &crate::sql::ast::IdentifierPath, alias: Option<&str>) -> Schema {
@@ -237,29 +355,7 @@ impl<'a> Scope<'a> {
             return Ok(());
         }
         let mut ctes = outer_ctes.clone();
-        for cte in &mut select.ctes {
-            match &mut cte.query {
-                CteQuery::Simple(statement) => {
-                    self.statement(&mut statement.statement, &ctes, None)?;
-                }
-                CteQuery::Recursive {
-                    base, recursive, ..
-                } => {
-                    self.statement(&mut base.statement, &ctes, None)?;
-                    self.statement(&mut recursive.statement, &ctes, None)?;
-                }
-            }
-            let mut resolved = cte.clone();
-            let names = ctes.keys().cloned().collect();
-            let known =
-                resolve_nested_cte_sources(&mut resolved, &names, self.catalog, self.context);
-            let cte = if known.is_ok() { &resolved } else { &*cte };
-            let schema = infer_cte_schema(cte, self.catalog, &ctes, &self.functions);
-            ctes.insert(
-                cte.name.clone(),
-                schema.unwrap_or_else(|_| unknown_schema()),
-            );
-        }
+        self.definitions(&mut select.ctes, &mut ctes)?;
         self.source(&mut select.source, &ctes, outer)?;
         let scope = self.source_scope(&select.source, &ctes, outer);
         self.items(&mut select.projection, &ctes, &scope)?;

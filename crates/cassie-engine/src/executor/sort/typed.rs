@@ -2,10 +2,10 @@
 use std::mem::size_of;
 
 use super::{
-    accounting, check_query_controls, chunk_rows_controlled, output_index, output_sort_key,
-    sort_rows_by_key, sort_rows_with_controls, sort_set_rows_scalar, top_k_batches_with_context,
-    top_k_by_key, Batch, EvalInput, Expr, KeyPart, OrderExpr, RowAccess, RowKey, SelectItem,
-    SemanticValue, SortRetentionContext, Value,
+    accounting, check_query_controls, chunk_rows_controlled, output_sort_key, sort_rows_by_key,
+    sort_rows_with_controls, sort_set_rows_scalar, top_k_batches_with_context, top_k_by_key, Batch,
+    EvalInput, Expr, KeyPart, OrderExpr, RowAccess, RowKey, SelectItem, SemanticValue,
+    SortRetentionContext, Value,
 };
 use crate::executor::batch::BatchRow;
 use crate::executor::typed_batch::{relational_diagnostics, row_bridge};
@@ -223,10 +223,10 @@ impl DirectOrder {
     ) -> Result<Option<Self>, crate::executor::QueryError> {
         let mut names = 0;
         for order in eval.order {
-            match &order.expr {
-                Expr::Column(name) => names = add(names, name.len())?,
+            match (&order.expr, order.position) {
                 // The compound tail is parsed against the final output tuple.
-                Expr::IntegerLiteral(_) if set_order => {}
+                (_, Some(_)) if set_order => {}
+                (Expr::Column(name), None) => names = add(names, name.len())?,
                 _ => return Ok(None),
             }
         }
@@ -278,6 +278,7 @@ impl DirectOrder {
                 expr,
                 direction: item.direction.clone(),
                 nulls: item.nulls,
+                position: item.position,
             });
         }
         Ok(Some(Self {
@@ -297,16 +298,16 @@ fn direct_columns(
         let mut previous = None;
         for row in rows {
             check_query_controls(controls)?;
-            let index = match &order.expr {
-                Expr::IntegerLiteral(position) => {
-                    output_index(*position).filter(|index| *index < row.entries().len())
-                }
-                Expr::Column(name) => row.get(name).and_then(|value| {
+            let index = match (order.position, &order.expr) {
+                (Some(position), _) => position
+                    .index()
+                    .filter(|index| *index < row.entries().len()),
+                (None, Expr::Column(name)) => row.get(name).and_then(|value| {
                     row.entries()
                         .iter()
                         .position(|(_, cell)| std::ptr::eq(cell, value))
                 }),
-                _ => unreachable!("direct order"),
+                (None, _) => unreachable!("direct order"),
             };
             let Some(index) = index else {
                 return Ok(None);
@@ -334,7 +335,7 @@ fn direct_key(
         check_query_controls(controls)?;
         let semantic = if let Some(columns) = native {
             SemanticValue::from_value(&row.entries()[columns[index]].1)
-        } else if let Expr::IntegerLiteral(position) = order.expr {
+        } else if let Some(position) = order.position {
             let (semantic, part_memory) = output_sort_key(row, position, controls, || Ok(()))?;
             memory.absorb(part_memory);
             semantic

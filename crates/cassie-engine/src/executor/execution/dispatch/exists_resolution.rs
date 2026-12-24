@@ -182,8 +182,13 @@ pub(in crate::executor::execution) fn resolve_exists_expr_with_local_args(
             .collect(),
     )
     .with_query_memory(Some(memory));
+    // A function body reads tables, views and its arguments. The `WITH` queries
+    // of the statement that calls it are not among them.
+    let no_ctes = CteContext::new();
     let scoped = ExistsResolutionContext {
+        cte_context: &no_ctes,
         outer_row: Some(&row),
+        subqueries: None,
         ..*context
     };
     resolve_exists_expr(&scoped, expr)
@@ -381,7 +386,14 @@ pub(in crate::executor::execution) fn build_logical_plan_in_context(
     statement: &crate::sql::ast::ParsedStatement,
 ) -> Result<LogicalPlan, QueryError> {
     let bound = crate::sql::binder::bind_with_context(statement.clone(), &cassie.catalog, context)
-        .map_err(|error| QueryError::General(error.to_string()))?;
+        .map_err(|error| {
+            // The refusal of an older definition keeps its SQLSTATE.
+            if crate::sql::binder::is_older_definition_refusal(&error) {
+                QueryError::Cassie(error)
+            } else {
+                QueryError::General(error.to_string())
+            }
+        })?;
     let mut plan = crate::planner::logical::plan(&bound)
         .map_err(|error| QueryError::General(error.to_string()))?;
     crate::planner::logical::rewrite_reserved_id_references(&mut plan, &cassie.catalog);

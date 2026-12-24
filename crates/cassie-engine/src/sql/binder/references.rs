@@ -52,13 +52,17 @@ impl<'a, 'c> ReferenceScope<'a, 'c> {
         let Some(nested) = self.nested else {
             return Ok(());
         };
-        crate::sql::parse_analysis::validate_nested_copy(
+        // A check of a stored definition binds every subquery, to find the
+        // column lists in them.
+        let checking = !nested.context.older_definitions.is_empty();
+        let validated = crate::sql::parse_analysis::validate_nested_copy(
             statement,
             self.controls,
             || {
-                outer_fields
-                    .iter()
-                    .any(|field| field.starts_with("__cassie_ambiguous__."))
+                checking
+                    || outer_fields
+                        .iter()
+                        .any(|field| field.starts_with("__cassie_ambiguous__."))
             },
             |copy| {
                 if let super::QueryStatement::Select(select) = copy.statement {
@@ -73,7 +77,11 @@ impl<'a, 'c> ReferenceScope<'a, 'c> {
                 }
                 Ok(())
             },
-        )
+        );
+        match validated {
+            Err(error) if checking && !super::is_older_definition_refusal(&error) => Ok(()),
+            validated => validated,
+        }
     }
 }
 
@@ -160,7 +168,9 @@ pub(super) fn validate_order_by_references(
     scope: ReferenceScope<'_, '_>,
 ) -> Result<(), CassieError> {
     for item in order {
-        validate_expression_in_scope(&item.expr, known_fields, projection_aliases, true, scope)?;
+        // Only a bare name sorts by an output. In an expression it is a column.
+        let bare = matches!(item.expr, Expr::Column(_));
+        validate_expression_in_scope(&item.expr, known_fields, projection_aliases, bare, scope)?;
     }
     Ok(())
 }
@@ -228,8 +238,10 @@ pub(super) fn validate_column_reference(
     if known_fields.contains("*") || known_fields.contains(name) {
         return Ok(());
     }
+    // Only a bare name can mean an output column: `t.id` is a column of `t`.
     if allow_projection_alias
-        && projection_aliases.contains(&crate::sql::ColumnIdentifierPath::reference_field_key(name))
+        && !ColumnIdentifierPath::parse(name).is_ok_and(|path| path.is_qualified())
+        && projection_aliases.contains(&ColumnIdentifierPath::reference_field_key(name))
     {
         return Ok(());
     }

@@ -64,7 +64,11 @@ impl Analyzer<'_> {
                 "CTE body must be a SELECT statement".to_string(),
             ));
         };
-        let mut fields = self.select(&base, outer_ctes, None)?;
+        let mut fields = if super::super::cte_bodies::cte_is_modifying(cte) {
+            self.returning(&base, outer_ctes)?
+        } else {
+            self.select(&base, outer_ctes, None)?
+        };
         rename_cte_fields(&mut fields, cte)?;
         if let CteQuery::Recursive { recursive, .. } = &cte.query {
             let QueryStatement::Select(recursive) = &recursive.statement else {
@@ -114,6 +118,38 @@ impl Analyzer<'_> {
             fields.extend(generated.map(OutputField::from_schema));
         }
         Ok(fields)
+    }
+
+    /// The output of a data-modifying body. Binding renames the aliases of a
+    /// query, but a `RETURNING` list still names them as they were written.
+    fn returning(
+        &self,
+        view: &SelectStatement,
+        outer_ctes: &CteScope,
+    ) -> Result<OutputFields, CassieError> {
+        let mut ctes = outer_ctes.clone();
+        for cte in &view.ctes {
+            let fields = self.cte(cte, &ctes)?;
+            ctes.insert(cte.name.clone(), fields);
+        }
+        let mut source = self.source(&view.source, &ctes, None)?;
+        let mut aliases = Vec::new();
+        written_aliases(&view.source, &mut aliases);
+        for alias in aliases {
+            let bound = cassie_binder::aliases::qualifier(alias).to_ascii_lowercase();
+            let named = source
+                .lookup
+                .iter()
+                .filter_map(|field| {
+                    let column = field.name.strip_prefix(&bound)?.strip_prefix('.')?;
+                    let mut named = field.clone();
+                    named.name = format!("{}.{column}", alias.to_ascii_lowercase());
+                    Some(named)
+                })
+                .collect::<Vec<_>>();
+            source.lookup.extend(named);
+        }
+        self.project(&view.projection, &source.output, &source.lookup)
     }
 
     pub(super) fn source(
@@ -388,6 +424,21 @@ impl Analyzer<'_> {
             });
         }
         Ok(output)
+    }
+}
+
+fn written_aliases<'a>(source: &'a QuerySource, aliases: &mut Vec<&'a str>) {
+    match source {
+        QuerySource::Aliased { source, alias, .. } => {
+            aliases.push(alias);
+            written_aliases(source, aliases);
+        }
+        QuerySource::TableSample { source, .. } => written_aliases(source, aliases),
+        QuerySource::Join { left, right, .. } => {
+            written_aliases(left, aliases);
+            written_aliases(right, aliases);
+        }
+        _ => {}
     }
 }
 

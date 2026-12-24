@@ -105,12 +105,24 @@ mod references;
 #[path = "binder/scope.rs"]
 mod scope;
 use scope::CteScope;
+#[path = "binder/column_list.rs"]
+mod column_list;
+#[path = "binder/cte_field_types.rs"]
+mod cte_field_types;
 #[path = "binder/identity_origin.rs"]
 mod identity_origin;
 #[path = "binder/initial.rs"]
 mod initial;
+#[path = "binder/outer_refs.rs"]
+mod outer_refs;
+pub(crate) use outer_refs::typed_outer_refs;
+#[path = "binder/quoted_relations.rs"]
+mod quoted_relations;
+#[path = "binder/stored_definitions.rs"]
+mod stored_definitions;
 pub use initial::{bind, bind_with_context};
 pub(crate) use initial::{bind_initial_with_controls, bind_initial_with_declared_types};
+pub(crate) use stored_definitions::{check_projection, is_older_definition_refusal};
 
 #[path = "binder/case_unify.rs"]
 mod case_unify;
@@ -120,6 +132,7 @@ mod network_literals;
 mod rollup_statements;
 mod session_constants;
 mod session_dependence;
+mod temporal_arrays;
 mod typed_constants;
 pub(crate) use case_unify::coerce_parameterized_boolean_case_results;
 use rollup_statements::{
@@ -173,10 +186,17 @@ mod schema_sequences;
 mod vector_dependencies;
 #[path = "binder/whole_row.rs"]
 mod whole_row;
+#[path = "binder/with_reach.rs"]
+mod with_reach;
 pub(crate) use vector_dependencies::{data_type_uses_vector, select_uses_vector_extension};
+pub(crate) use with_reach::prepared as with_queries_given;
 #[path = "binder/view_dependencies.rs"]
 mod view_dependencies;
 pub(crate) use view_dependencies::{select_referenced_graphs, select_referenced_relations};
+#[path = "binder/order_positions.rs"]
+mod order_positions;
+#[path = "binder/output_names.rs"]
+mod output_names;
 #[path = "binder/search_field_case.rs"]
 mod search_field_case;
 #[path = "binder/select.rs"]
@@ -194,6 +214,7 @@ mod validation;
 mod wildcard;
 
 use cassie_binder::BindingContext;
+pub(crate) use column_list::{hidden_output_positions, written_ctes, written_list};
 pub(crate) use commands::validate_retention_definition;
 use commands::{
     bind_alter_retention_policy, bind_create_retention_policy, bind_create_rollup, bind_delete,
@@ -378,7 +399,7 @@ pub(crate) fn bind_with_outer_ctes(
     statement: ParsedStatement,
     catalog: &Catalog,
     context: &BindingContext,
-    outer_ctes: &HashMap<String, Vec<String>>,
+    outer_ctes: &HashMap<String, Vec<FieldSchema>>,
     outer_fields: &HashSet<String>,
 ) -> Result<BoundStatement, CassieError> {
     let outer_ctes = outer_ctes
@@ -387,15 +408,8 @@ pub(crate) fn bind_with_outer_ctes(
             (
                 name.clone(),
                 CteBinding {
-                    visible: fields.clone(),
-                    row_fields: fields
-                        .iter()
-                        .map(|name| FieldSchema {
-                            name: name.clone(),
-                            data_type: DataType::Text,
-                            nullable: true,
-                        })
-                        .collect(),
+                    visible: fields.iter().map(|field| field.name.clone()).collect(),
+                    row_fields: fields.clone(),
                     identities: Vec::new(),
                 },
             )
@@ -497,7 +511,7 @@ fn bind_runtime_route(
         ),
         RuntimeStatement::Merge(statement) => bind_catalog_statement(
             raw_sql,
-            commands::bind_merge(*statement, catalog, context).map(Box::new),
+            cte_bodies::merge(*statement, catalog, context).map(Box::new),
             QueryStatement::Merge,
         ),
         RuntimeStatement::Transaction(statement) => Ok(parsed_statement(

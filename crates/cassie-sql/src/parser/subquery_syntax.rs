@@ -15,7 +15,7 @@ pub(super) fn body(raw: &str) -> Option<&str> {
 /// `SELECT ...`, or a parenthesized query optionally followed by a set
 /// operation or ordering clause: `((SELECT 1))`, `(SELECT 1) UNION ...`.
 /// A list such as `(SELECT 1), 2` is not a query.
-fn is_query(text: &str, depth: usize) -> bool {
+pub(in crate::parser) fn is_query(text: &str, depth: usize) -> bool {
     let text = lexical::trim_separators(text);
     if depth > 32 {
         return false;

@@ -412,6 +412,20 @@ impl QueryExecutionControls {
         self.request.retire_rest_deadline_for_conversion();
     }
 
+    /// Controls for finishing the answer of a statement that already stored its
+    /// change. Neither a deadline nor a cancellation can take the change back,
+    /// so neither may report the statement as failed.
+    #[must_use]
+    pub fn after_publication(&self) -> Self {
+        let mut controls = self.clone();
+        controls.deadline = None;
+        // Not `new`, which would take a test pause armed for the next request.
+        controls.cancellation =
+            QueryCancellationHandle(RequestCancellation::new(), None, None, None);
+        controls.retire_rest_deadline_for_conversion();
+        controls
+    }
+
     #[must_use]
     pub fn request_memory(&self) -> &RequestMemory {
         self.request.memory()

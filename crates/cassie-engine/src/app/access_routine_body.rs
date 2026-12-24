@@ -3,7 +3,7 @@
 //! A user function runs with the caller's privileges, so its body may touch
 //! only what the caller could touch directly: a body that calls `nextval` or
 //! reads a table is refused for a role that could not issue that call itself.
-use super::CassieSession;
+use super::{CassieSession, WithNames};
 use cassie_runtime::CassieError;
 use std::cell::RefCell;
 
@@ -95,6 +95,7 @@ impl crate::app::Cassie {
         // The body is stored as written, so its names are found as in the text
         // of a query, also when the statement that calls it is already bound.
         let context = self.binding_context_for_session(Some(session));
-        self.authorize_expression(session, &context, &body)
+        // Nor does it see the `WITH` names of the statement that calls it.
+        self.authorize_expression(session, &context, &body, &WithNames::default())
     }
 }

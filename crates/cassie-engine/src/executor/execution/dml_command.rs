@@ -488,6 +488,8 @@ fn execute_create_function_command(
         }
 
         let metadata = FunctionMeta {
+            definition_semantics_version:
+                cassie_sql::definition_guard::DECLARED_COLUMN_LISTS_VERSION,
             name: statement.name.clone(),
             args: statement
                 .args
@@ -573,6 +575,8 @@ fn execute_create_procedure_command(
         }
 
         let metadata = ProcedureMeta {
+            definition_semantics_version:
+                cassie_sql::definition_guard::DECLARED_COLUMN_LISTS_VERSION,
             name: statement.name.clone(),
             args: statement
                 .args

@@ -199,6 +199,7 @@ impl<A> Expr<A> {
                         expr: map(&order.expr),
                         direction: order.direction.clone(),
                         nulls: order.nulls,
+                        position: order.position,
                     })
                     .collect(),
             })),

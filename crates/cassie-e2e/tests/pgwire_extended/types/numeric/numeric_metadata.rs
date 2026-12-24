@@ -339,14 +339,14 @@ fn numeric_binary_row(oid: i32, text: &[u8]) -> Vec<u8> {
 }
 
 // PostgreSQL 18.6 rejects a numeric WHERE operand with 42804. Cassie reports
-// the shared 42601 boolean-context error for direct and CTE operands of every
+// the shared 42601 boolean-context error for a direct operand of every
 // non-Boolean type (oracle-corrections.md).
 #[test]
 fn should_reject_numeric_parameters_at_implicit_boolean_sinks() {
     // Arrange
     let statements = [
         ("SELECT 1 WHERE COALESCE($1, TRUE)", "42601"),
-        ("WITH c AS (SELECT $1 AS v) SELECT 1 FROM c WHERE v", "42601"),
+        ("WITH c AS (SELECT $1 AS v) SELECT 1 FROM c WHERE v", "42804"),
         ("SELECT 1 FROM (SELECT $1 AS v) AS c WHERE v", "42804"),
     ];
     let cases = [700, 1700]

@@ -52,6 +52,7 @@ pub(super) fn validate_function_calls(
                 )
         }) {
             crate::sql::definition_guard::legacy_expression_sql(&metadata.body)?;
+            super::stored_definitions::check_function(metadata, catalog, context)?;
             continue;
         }
         if validate_pgcrypto_digest_call(&function, catalog, context)? {
@@ -101,6 +102,7 @@ pub(super) fn validate_function_calls(
             )));
         }
         crate::sql::definition_guard::legacy_expression_sql(&metadata.body)?;
+        super::stored_definitions::check_function(metadata, catalog, context)?;
     }
 
     Ok(())

@@ -82,10 +82,8 @@ fn parameter_count_query<A>(statement: &QueryStatement<A>) -> usize {
 }
 
 fn parameter_count_select<A>(statement: &ast::SelectStatement<A>) -> usize {
-    let mut count = parameter_count_query_source(&statement.source);
-    for cte in &statement.ctes {
-        count = count.max(parameter_count_cte_query(&cte.query));
-    }
+    let mut count =
+        parameter_count_query_source(&statement.source).max(parameter_count_ctes(&statement.ctes));
     for item in &statement.projection {
         count = count.max(parameter_count_select_item(item));
     }
@@ -111,6 +109,13 @@ fn parameter_count_select<A>(statement: &ast::SelectStatement<A>) -> usize {
         count = count.max(parameter_count_select(set.right.as_ref()));
     }
     count
+}
+
+fn parameter_count_ctes<A>(ctes: &[ast::CommonTableExpression<A>]) -> usize {
+    ctes.iter()
+        .map(|cte| parameter_count_cte_query(&cte.query))
+        .max()
+        .unwrap_or(0)
 }
 
 fn parameter_count_cte_query<A>(query: &ast::CteQuery<A>) -> usize {
@@ -186,7 +191,7 @@ fn parameter_count_select_item<A>(item: &ast::SelectItem<A>) -> usize {
 }
 
 fn parameter_count_insert<A>(statement: &ast::InsertStatement<A>) -> usize {
-    let mut count = 0;
+    let mut count = parameter_count_ctes(&statement.ctes);
     if let ast::InsertSource::Values(rows) = &statement.source {
         for row in rows {
             for value in row {
@@ -240,12 +245,7 @@ fn parameter_count_mutation_source<A>(source: Option<&ast::MutationSource<A>>) -
 }
 
 fn parameter_count_merge<A>(statement: &ast::MergeStatement<A>) -> usize {
-    let mut count = statement
-        .ctes
-        .iter()
-        .map(|cte| parameter_count_cte_query(&cte.query))
-        .max()
-        .unwrap_or(0)
+    let mut count = parameter_count_ctes(&statement.ctes)
         .max(parameter_count_mutation_source(Some(&statement.source)))
         .max(parameter_count_expr(&statement.on));
     for clause in &statement.clauses {
@@ -274,7 +274,8 @@ fn parameter_count_merge<A>(statement: &ast::MergeStatement<A>) -> usize {
 
 fn parameter_count_update<A>(statement: &ast::UpdateStatement<A>) -> usize {
     let mut count = parameter_count_assignments(&statement.assignments, &statement.row_subqueries)
-        .max(parameter_count_mutation_source(statement.from.as_ref()));
+        .max(parameter_count_mutation_source(statement.from.as_ref()))
+        .max(parameter_count_ctes(&statement.ctes));
     for target in &statement.array_targets {
         for subscript in &target.subscripts {
             let subscript_count = match subscript {
@@ -299,7 +300,8 @@ fn parameter_count_update<A>(statement: &ast::UpdateStatement<A>) -> usize {
 }
 
 fn parameter_count_delete<A>(statement: &ast::DeleteStatement<A>) -> usize {
-    let mut count = parameter_count_mutation_source(statement.using.as_ref());
+    let mut count = parameter_count_mutation_source(statement.using.as_ref())
+        .max(parameter_count_ctes(&statement.ctes));
     if let Some(filter) = &statement.filter {
         count = count.max(parameter_count_expr(filter));
     }

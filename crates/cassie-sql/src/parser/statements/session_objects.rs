@@ -209,6 +209,7 @@ fn parse_prepare(scanner: &mut Scanner<'_>) -> Result<SessionObjectStatement, Sq
             | QueryStatement::Insert(_)
             | QueryStatement::Update(_)
             | QueryStatement::Delete(_)
+            | QueryStatement::Merge(_)
     ) {
         return Err(SqlError::syntax(format!(
             "syntax error at or near \"{}\"",

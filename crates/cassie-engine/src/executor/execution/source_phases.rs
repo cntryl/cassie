@@ -1,9 +1,9 @@
 //! Blocking phases borrow the captured statement context and actual input rows.
 use super::super::subquery_runs::Subqueries;
 use super::{
-    aggregate_exec, attach_outer_scope, distinct_on_batches, filter, plan_uses_aggregate,
-    settle_batches, sort, window_exec, Batch, BatchRow, CteContext, Expr, LogicalPlan,
-    PhaseExecutionEnv, QueryError, SourceExecutionEnv,
+    aggregate_exec, attach_outer_scope, distinct_on_batches, distinct_on_resolving, filter,
+    plan_uses_aggregate, settle_batches, sort, window_exec, Batch, BatchRow, CteContext, Expr,
+    LogicalPlan, PhaseExecutionEnv, QueryError, SourceExecutionEnv,
 };
 
 /// The groups of `batches`, each with the outer row that they were made for.
@@ -169,15 +169,29 @@ pub(super) fn sort(
         let keys = grouped_keys
             .as_ref()
             .map_or(plan.distinct_on.as_slice(), |(keys, _)| keys.as_slice());
-        batches = distinct_on_batches(
-            batches,
-            keys,
-            env.params,
-            search,
-            env.user_functions,
-            env.session,
-            env.controls,
-        )?;
+        let has_subquery = keys.iter().any(|key| {
+            super::super::exists_correlated::contains_exists_or_routine_subquery(
+                key,
+                env.user_functions,
+            )
+        });
+        batches = if has_subquery {
+            let subqueries = Subqueries::of(&plan.source, keys);
+            let evaluate = |row: &BatchRow, expr: &Expr| {
+                super::super::exists_phase::evaluate(env, ctes, &subqueries, row, expr, search)
+            };
+            distinct_on_resolving(batches, keys, env.user_functions, env.controls, &evaluate)?
+        } else {
+            distinct_on_batches(
+                batches,
+                keys,
+                env.params,
+                search,
+                env.user_functions,
+                env.session,
+                env.controls,
+            )?
+        };
         settle_batches(env.controls, &mut batches)?;
     }
     Ok(batches)

@@ -1,8 +1,8 @@
 //! Initial binding with source scopes, before parameter-aware rewrites and planning.
 use super::{
     alias_admission, bind_boolean_parameters, bind_generated_source_inputs, bind_statement,
-    bound_indexes, conditional_bindings, subquery_types, whole_row, BindingContext, BoundStatement,
-    Catalog, CteScope, HashMap, ParsedStatement,
+    bound_indexes, conditional_bindings, outer_refs, subquery_types, whole_row, with_reach,
+    BindingContext, BoundStatement, Catalog, CteScope, HashMap, ParsedStatement,
 };
 use cassie_runtime::CassieError;
 
@@ -40,8 +40,12 @@ pub(crate) fn bind_initial_with_declared_types(
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
     declared_oids: &[i32],
 ) -> Result<BoundStatement, CassieError> {
-    alias_admission::validate(&statement, catalog, context, controls)?;
     let mut statement = statement;
+    // Before `WITH` queries are copied to their readers: a name means what it
+    // means where it is written.
+    outer_refs::qualify(&mut statement.statement, catalog, context)?;
+    with_reach::prepare(&mut statement.statement, catalog)?;
+    alias_admission::validate(&statement, catalog, context, controls)?;
     whole_row::rewrite(&mut statement, catalog, context)?;
     subquery_types::annotate_unbound(&mut statement, catalog, context);
     let scope = CteScope::new(controls, declared_oids);

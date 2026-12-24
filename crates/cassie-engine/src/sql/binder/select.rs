@@ -5,11 +5,11 @@ use super::{
     validate_expression_in_scope, validate_expression_operand_families,
     validate_expression_references, validate_functions, validate_order_by_references,
     validate_projection_references, validate_select_operand_families, virtual_views,
-    BindingContext, Catalog, CteQuery, CteScope, DataType, FieldSchema, HashMap, HashSet,
-    QuerySource, QueryStatement, Schema, SelectItem, SelectSet, SelectStatement,
+    BindingContext, Catalog, CteQuery, CteScope, DataType, HashMap, HashSet, QuerySource,
+    QueryStatement, Schema, SelectItem, SelectSet, SelectStatement,
 };
 use crate::sql::ast::IdentifierPath;
-use crate::sql::ast::JoinKind;
+use crate::sql::ast::{Expr, JoinKind, TableSampleMethod};
 use crate::types::row_identity::{
     is_legacy_id_column, is_row_identity_column, LEGACY_ID_COLUMN, ROW_IDENTITY_COLUMN,
 };
@@ -51,6 +51,7 @@ pub(super) fn bind_select_with_lateral_fields(
 
     super::values::validate_aliases(&select.source)?;
     cte_columns::preserve_implicit_qualifiers(&mut select.source, &scope);
+    super::quoted_relations::alias_quoted_tables(&mut select, catalog, &scope, context);
     super::aliases::allocate_scope(&mut select, catalog, &scope)?;
     let source = bind_query_source_with_lateral_fields(
         select.source.clone(),
@@ -65,8 +66,20 @@ pub(super) fn bind_select_with_lateral_fields(
     select.source = source;
     select.ctes = bound_ctes;
     super::aliases::join_using::lower_select(&mut select, catalog, &scope, context)?;
+    // Positions are counted over the list as written, before a name reads an output.
+    let positions = super::order_positions::written(&select, catalog, &scope)?;
+    super::aliases::order_outputs::read_output_names(
+        &mut select,
+        catalog,
+        &scope,
+        lateral_fields,
+        set.is_some(),
+    )?;
     super::aliases::lower_select(&mut select, catalog, &scope, lateral_fields, set.is_some())?;
     let own_fields = source_fields(catalog, &select.source, &scope)?;
+    if let Some(positions) = positions {
+        positions.resolve(&mut select, set.is_some(), &own_fields)?;
+    }
     let grouped_fields = (!lateral_fields.is_empty()).then(|| own_fields.clone());
     let known_fields = super::references::fields_with_outer_scope(own_fields, lateral_fields);
     if lateral_fields.is_empty() {
@@ -88,6 +101,12 @@ pub(super) fn bind_select_with_lateral_fields(
         &projection_aliases,
         super::references::ReferenceScope::new(&scope, catalog, context),
     )?;
+    // A set operation orders its result, so its keys are matched as they stand.
+    if set.is_some() {
+        validate_distinct_on_order_prefix(&select.distinct_on, &select.order)?;
+    } else {
+        super::aliases::order_outputs::order_by_distinct_keys(&mut select, &known_fields)?;
+    }
     super::boolean_contexts::validate_select(&mut select, catalog, context, outer_scope)?;
     validate_select_operand_families(&select, catalog)?;
     super::coalesce_results::validate_select(&select, catalog, context)?;
@@ -130,7 +149,34 @@ fn validate_bound_select_references(
     scope: super::references::ReferenceScope<'_, '_>,
 ) -> Result<(), CassieError> {
     validate_projection_references(&select.projection, known_fields, scope)?;
-    super::grouped_projection::validate(select, projection_aliases, own_fields)?;
+    // Grouping is checked once every name is known, so an unknown one is 42703.
+    // A name of an outer relation is not unknown: the query is bound again
+    // with the outer row, and must be grouped whatever that holds.
+    match validate_clause_references(select, known_fields, projection_aliases, scope) {
+        Err(CassieError::UndefinedColumn(name)) if names_other_relation(&name, known_fields) => {
+            let own_fields = own_fields.or(Some(known_fields));
+            super::grouped_projection::validate(select, projection_aliases, own_fields)?;
+            Err(CassieError::UndefinedColumn(name))
+        }
+        Err(error) => Err(error),
+        Ok(()) => super::grouped_projection::validate(select, projection_aliases, own_fields),
+    }
+}
+
+/// Whether `name` is qualified by a relation that has none of `fields`.
+fn names_other_relation(name: &str, fields: &HashSet<String>) -> bool {
+    name.rfind('.').is_some_and(|dot| {
+        let qualifier = &name[..=dot];
+        !fields.iter().any(|field| field.starts_with(qualifier))
+    })
+}
+
+fn validate_clause_references(
+    select: &SelectStatement,
+    known_fields: &HashSet<String>,
+    projection_aliases: &HashSet<String>,
+    scope: super::references::ReferenceScope<'_, '_>,
+) -> Result<(), CassieError> {
     validate_expression_references(
         select.filter.as_ref(),
         known_fields,
@@ -158,9 +204,7 @@ fn validate_bound_select_references(
         scope,
     )?;
     super::pagination_references::validate(select, known_fields, projection_aliases)?;
-    validate_order_by_references(&select.order, known_fields, projection_aliases, scope)?;
-    validate_distinct_on_order_prefix(&select.distinct_on, &select.order)?;
-    Ok(())
+    validate_order_by_references(&select.order, known_fields, projection_aliases, scope)
 }
 
 pub(super) fn validate_recursive_cte_shape(
@@ -196,19 +240,11 @@ pub(super) fn validate_recursive_cte_shape(
     );
     let outer_schemas = outer_scope
         .iter()
-        .map(|(name, aliases)| {
+        .map(|(name, binding)| {
             (
                 name.clone(),
                 Schema {
-                    fields: aliases
-                        .visible
-                        .iter()
-                        .map(|alias| FieldSchema {
-                            name: alias.clone(),
-                            data_type: DataType::Null,
-                            nullable: true,
-                        })
-                        .collect(),
+                    fields: binding.row_fields.clone(),
                 },
             )
         })
@@ -357,6 +393,44 @@ impl<'a> LateralScope<'a> {
     }
 }
 
+/// Binds the relation that a `TABLESAMPLE` reads, and its arguments. Those
+/// name no column of that relation, only ones of the rows around it.
+fn bind_table_sample(
+    source: QuerySource,
+    (method, rate, repeatable): (TableSampleMethod, Expr, Option<Expr>),
+    (catalog, scope, context): (&Catalog, &CteScope<'_>, &BindingContext),
+    lateral_scope: LateralScope<'_>,
+) -> Result<QuerySource, CassieError> {
+    let visible = lateral_scope.visible();
+    let references = super::references::ReferenceScope::new(scope, catalog, context);
+    for argument in std::iter::once(&rate).chain(&repeatable) {
+        validate_expression_in_scope(argument, &visible, &HashSet::new(), false, references)?;
+    }
+    let source =
+        bind_query_source_with_lateral_fields(source, catalog, scope, lateral_scope, context)?;
+    require_sampled_table(&source, catalog)?;
+    Ok(QuerySource::TableSample {
+        source: Box::new(source),
+        method,
+        rate,
+        repeatable,
+    })
+}
+
+/// A table or a materialized view holds rows to sample. A view or a `WITH`
+/// query does not.
+fn require_sampled_table(source: &QuerySource, catalog: &Catalog) -> Result<(), CassieError> {
+    match source {
+        QuerySource::Aliased { source, .. } => require_sampled_table(source, catalog),
+        QuerySource::Collection(name) if catalog.get_view(name).is_none() => Ok(()),
+        _ => Err(cassie_runtime::DiagnosticError::new(
+            "0A000",
+            "TABLESAMPLE clause can only be applied to tables and materialized views",
+        )
+        .into()),
+    }
+}
+
 fn bind_query_source_with_lateral_fields(
     source: QuerySource,
     catalog: &Catalog,
@@ -381,12 +455,21 @@ fn bind_query_source_with_lateral_fields(
             alias,
             column_aliases,
         } => {
+            let starred = super::column_list::starred(&source);
             let source = bind_query_source_with_lateral_fields(
                 *source,
                 catalog,
                 scope,
                 lateral_scope,
                 context,
+            )?;
+            let (source, column_aliases) = super::column_list::bind(
+                source,
+                &alias,
+                column_aliases,
+                starred,
+                catalog,
+                (scope, context),
             )?;
             super::aliases::columns(&source, &column_aliases, catalog, scope)?;
             Ok(QuerySource::Aliased {
@@ -400,21 +483,12 @@ fn bind_query_source_with_lateral_fields(
             method,
             rate,
             repeatable,
-        } => {
-            let source = bind_query_source_with_lateral_fields(
-                *source,
-                catalog,
-                scope,
-                lateral_scope,
-                context,
-            )?;
-            Ok(QuerySource::TableSample {
-                source: Box::new(source),
-                method,
-                rate,
-                repeatable,
-            })
-        }
+        } => bind_table_sample(
+            *source,
+            (method, rate, repeatable),
+            (catalog, scope, context),
+            lateral_scope,
+        ),
         QuerySource::Collection(name) => bind_collection_source(&name, catalog, scope, context),
         QuerySource::Cte(name) => Ok(QuerySource::Cte(name)),
         QuerySource::SingleRow => Ok(QuerySource::SingleRow),
@@ -438,6 +512,7 @@ fn bind_query_source_with_lateral_fields(
                 &visible_lateral_fields,
                 context,
             )?;
+            super::output_names::name_function_columns(&mut select.projection);
             // The enclosing query types its own expressions from this output.
             super::subquery_types::annotate_source(&mut select, scope, catalog, context);
             Ok(QuerySource::Subquery {
@@ -507,6 +582,8 @@ fn bind_join_source_with_lateral_fields(
     };
     super::aliases::join_using::lower_join(&mut joined, catalog, scope, context)?;
     super::aliases::lower_join_on(&mut joined, catalog, scope, lateral_scope.enclosing)?;
+    let enclosing = lateral_scope.enclosing;
+    super::aliases::join_using::lower_join_condition(&mut joined, catalog, scope, enclosing)?;
     validate_join_source(
         &mut joined,
         catalog,
@@ -565,7 +642,8 @@ fn validate_join_source(
             super::references::ReferenceScope::new(scope, catalog, context),
         )?;
     }
-    let field_types = crate::sql::source_field_type_map(joined, catalog);
+    let mut field_types = crate::sql::source_field_type_map(joined, catalog);
+    super::cte_field_types::add(joined, scope, &mut field_types);
     let types =
         super::coalesce_results::ResultTypes::for_cte_scope(joined, &[], catalog, context, scope)?;
     if let QuerySource::Join { on, .. } = joined {
@@ -737,6 +815,9 @@ fn bind_collection_source(
         }
     }
     let resolved = resolve_relation_path(name, catalog, context)?;
+    if let Some(view) = catalog.get_view(&resolved) {
+        super::stored_definitions::check_view(&view, catalog, context)?;
+    }
     Ok(QuerySource::Collection(
         IdentifierPath::parse(&resolved).map_err(CassieError::Planner)?,
     ))

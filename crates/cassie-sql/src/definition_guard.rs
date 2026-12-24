@@ -32,6 +32,13 @@ impl std::fmt::Display for DefinitionError {
 
 impl std::error::Error for DefinitionError {}
 
+/// The semantics version of a view, materialized projection or view, function
+/// or procedure whose column alias lists name the declared columns alone and
+/// pass over the hidden row identity of a table without an `id`. An older
+/// definition whose list passes over one named that identity too, and is
+/// refused. Indexes count their own versions: `IndexMeta`.
+pub const DECLARED_COLUMN_LISTS_VERSION: u32 = 3;
+
 const DIAGNOSTIC: &str = "IS [NOT] DISTINCT FROM is not supported in persisted definitions; legacy definition semantics do not admit this operator";
 
 #[derive(Clone, Copy)]
@@ -57,14 +64,32 @@ pub fn version(version: u32) -> Result<(), DefinitionError> {
     }
 }
 
-/// Checks that the semantics version of a persisted index is readable. Version 2
-/// belongs to indexes alone: `IndexMeta::EVALUATED_VERSION`.
+/// Checks that the semantics version of a definition stored as SQL text, a
+/// view or materialized projection, is readable.
+///
+/// # Errors
+///
+/// Returns a definition error for an unknown semantics version.
+pub fn text_version(semantics_version: u32) -> Result<(), DefinitionError> {
+    if semantics_version == DECLARED_COLUMN_LISTS_VERSION {
+        return Ok(());
+    }
+    version(semantics_version)
+}
+
+/// Checks that the semantics version of a persisted index is readable. Indexes
+/// alone have the versions of an expression or a condition, which `IndexMeta`
+/// names.
 ///
 /// # Errors
 ///
 /// Returns a definition error for an unknown semantics version.
 pub fn index_version(semantics_version: u32) -> Result<(), DefinitionError> {
-    if semantics_version == crate::catalog_declarations::IndexMeta::EVALUATED_VERSION {
+    use crate::catalog_declarations::IndexMeta;
+    if matches!(
+        semantics_version,
+        IndexMeta::EVALUATED_VERSION | IndexMeta::REVISED_VALUES_VERSION
+    ) {
         return Ok(());
     }
     version(semantics_version)
@@ -212,7 +237,7 @@ pub fn index(
 ///
 /// Returns a definition error when the requested version or syntax is unsupported.
 pub fn query(semantics_version: u32, sql: &str) -> Result<(), DefinitionError> {
-    version(semantics_version)?;
+    text_version(semantics_version)?;
     Policy(semantics_version).query_sql(sql)
 }
 

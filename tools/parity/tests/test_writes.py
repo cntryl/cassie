@@ -1,6 +1,10 @@
 import contextlib
 import csv
 import io
+import json
+from pathlib import Path
+import queue
+import tempfile
 import unittest
 from unittest import mock
 
@@ -176,6 +180,18 @@ class RunTests(unittest.TestCase):
         # Assert
         self.assertIn("reported 0 rows, expected 1", str(raised.exception))
 
+    def test_should_stop_waiting_for_a_connection_that_ended_without_a_result(self):
+        # Arrange
+        dead = mock.Mock(exitcode=1)
+        barrier, results = mock.Mock(), queue.Queue()
+
+        # Act
+        outcomes = writes._collect([dead], barrier, results)
+
+        # Assert
+        self.assertEqual(outcomes, [([], "a connection's process stopped without a result")])
+        barrier.abort.assert_called_once()
+
     def test_should_report_missing_extra_and_changed_rows(self):
         # Arrange
         wanted = [(1, "a"), (2, "b")]
@@ -298,6 +314,70 @@ class ReportTests(unittest.TestCase):
         # Assert
         self.assertIn("--write-case needs --writes-only", errors.getvalue())
         build.assert_not_called()
+
+
+class CommandTests(unittest.TestCase):
+    """The command with its servers replaced; no Docker."""
+
+    def run_command(self, results, *arguments):
+        reads = {"cpu2-mem4096": {"queries": {"cash_flow": {
+            "postgres": {"p50": 2.0, "p95": 3.0}, "cassie": {"p50": 1.0, "p95": 2.0}, "pass": True}},
+            "samples": []}}
+        correct = {"pass": True, "corpus": {"cells": 1, "failures": []}, "workloads": []}
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(output), \
+                mock.patch("sys.argv", ["tools.parity", "--cassie-image", "x", "--output", folder, *arguments]), \
+                mock.patch.multiple(command, docker=mock.DEFAULT, git=mock.MagicMock(return_value="head"),
+                                    architecture=mock.MagicMock(return_value="amd64"),
+                                    correctness=mock.MagicMock(return_value=correct),
+                                    performance=mock.MagicMock(return_value=reads),
+                                    write_comparison=mock.MagicMock(return_value=results)):
+            status = command.main()
+            reports = {path.name: json.loads(path.read_text()) for path in Path(folder).iterdir()}
+        return status, reports, output.getvalue()
+
+    def refused(self):
+        return {"insert_1_row": writes.summarize(
+            BY_NAME["insert_1_row"], [trial([], [1.0] * 20, [8.0] * 20, {"cassie": "0A000: unsupported"})])}
+
+    def test_should_keep_the_read_result_when_a_write_case_fails(self):
+        # Arrange
+        results = self.refused()
+
+        # Act
+        status, reports, printed = self.run_command(results)
+
+        # Assert
+        self.assertEqual(status, 0)
+        self.assertTrue(reports["report.json"]["parity"])
+        self.assertEqual(reports["report.json"]["writes"]["insert_1_row"]["problems"],
+                         {"cassie": "0A000: unsupported"})
+        self.assertLess(printed.index("parity PASS"), printed.index("write case"))
+
+    def test_should_fail_parity_on_a_failed_write_case_once_writes_decide(self):
+        # Arrange
+        results = self.refused()
+
+        # Act
+        with mock.patch.object(writes, "WRITES_DECIDE_PARITY", True):
+            status, reports, printed = self.run_command(results)
+
+        # Assert
+        self.assertEqual(status, 1)
+        self.assertFalse(reports["report.json"]["parity"])
+        self.assertIn("parity FAIL", printed)
+
+    def test_should_exit_with_failure_from_a_writes_only_run_with_a_failed_case(self):
+        # Arrange
+        results = self.refused()
+
+        # Act
+        status, reports, printed = self.run_command(results, "--writes-only")
+
+        # Assert
+        self.assertEqual(status, 1)
+        self.assertEqual(list(reports), ["writes.json"])
+        self.assertNotIn("parity PASS", printed)
 
 
 if __name__ == "__main__":

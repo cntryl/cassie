@@ -393,7 +393,7 @@ fn should_apply_every_check_to_a_copied_row() {
 
     // Assert
     assert!(copied.is_err());
-    assert!(fixture.rows("SELECT v FROM s").is_empty());
+    assert_eq!(fixture.rows("SELECT v FROM s"), Vec::<Vec<Value>>::new());
 }
 
 #[test]
@@ -427,7 +427,7 @@ fn should_refuse_a_commit_after_checks_were_added_beside_its_rows() {
         .cassie
         .execute_sql(&other, "SELECT v FROM s", vec![])
         .expect("read");
-    assert!(stored.rows().is_empty());
+    assert_eq!(stored.rows().len(), 0);
 }
 
 #[test]

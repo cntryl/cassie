@@ -25,15 +25,15 @@ fn read(fixture: &SqlFixture, sql: &str) -> Result<Vec<Vec<Value>>, String> {
         .map_err(|error| error.to_string())
 }
 
-fn one(value: i64) -> Result<Vec<Vec<Value>>, String> {
-    Ok(vec![vec![Value::Int64(value)]])
+fn one(value: i64) -> Vec<Vec<Value>> {
+    vec![vec![Value::Int64(value)]]
 }
 
-fn texts(values: &[&str]) -> Result<Vec<Vec<Value>>, String> {
-    Ok(values
+fn texts(values: &[&str]) -> Vec<Vec<Value>> {
+    values
         .iter()
         .map(|value| vec![Value::String((*value).to_string())])
-        .collect())
+        .collect()
 }
 
 /// The names that `information_schema.columns` shows for `table`.
@@ -66,13 +66,13 @@ fn should_name_a_view_function_column_as_postgresql_does() {
 
     // Assert
     assert_eq!(created, [Ok(()), Ok(()), Ok(())]);
-    assert_eq!(by_name, one(2));
+    assert_eq!(by_name, Ok(one(2)));
     assert_eq!(
         union,
         Ok(vec![vec![Value::Int64(1)], vec![Value::Int64(2)]])
     );
-    assert_eq!(single, texts(&["max"]));
-    assert_eq!(several, texts(&["coalesce", "upper", "btrim", "array"]));
+    assert_eq!(single, Ok(texts(&["max"])));
+    assert_eq!(several, Ok(texts(&["coalesce", "upper", "btrim", "array"])));
 }
 
 #[test]
@@ -93,9 +93,9 @@ fn should_name_a_new_table_function_column_as_postgresql_does() {
 
     // Assert
     assert_eq!(created, [Ok(()), Ok(()), Ok(())]);
-    assert_eq!(counted, one(2));
-    assert_eq!(prepared, one(1));
-    assert_eq!(names, texts(&["count"]));
+    assert_eq!(counted, Ok(one(2)));
+    assert_eq!(prepared, Ok(one(1)));
+    assert_eq!(names, Ok(texts(&["count"])));
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn should_read_a_joined_write_source_function_column_by_name() {
 
     // Assert
     for ((write, _, expected), result) in steps.into_iter().zip(results) {
-        assert_eq!(result, (Ok(()), one(expected)), "{write}");
+        assert_eq!(result, (Ok(()), Ok(one(expected))), "{write}");
     }
 }
 
@@ -183,7 +183,7 @@ fn should_keep_the_capitals_of_a_quoted_alias_in_a_new_relation() {
 
     // Assert
     assert_eq!(created, [Ok(()), Ok(())]);
-    assert_eq!(view, one(2));
-    assert_eq!(table, one(2));
-    assert_eq!(names, texts(&["MaX"]));
+    assert_eq!(view, Ok(one(2)));
+    assert_eq!(table, Ok(one(2)));
+    assert_eq!(names, Ok(texts(&["MaX"])));
 }

@@ -103,7 +103,7 @@ fn should_default_an_earlier_with_column_in_a_nested_query() {
     ];
 
     // Act
-    let found = cases.map(|(sql, _)| fixture.execute(sql).map(|result| result.rows));
+    let found = cases.map(|(sql, _)| fixture.execute(sql).map(|result| result.rows().to_vec()));
 
     // Assert
     for ((sql, expected), rows) in cases.iter().zip(found) {

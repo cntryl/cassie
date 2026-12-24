@@ -79,9 +79,9 @@ fn after_a_wait(
     let waiter = fixture.cassie.create_session("tester", None);
     std::thread::scope(|scope| {
         let reply = scope.spawn(|| fixture.cassie.execute_sql(&waiter, statement, vec![]));
-        let waited = reaches_a_wait(&fixture.cassie);
+        let blocked = reaches_a_wait(&fixture.cassie);
         fixture.execute("COMMIT").expect("commit");
-        assert!(waited, "{statement} must wait for the owner");
+        assert!(blocked, "{statement} must wait for the owner");
         reply.join().expect("waiting session")
     })
 }

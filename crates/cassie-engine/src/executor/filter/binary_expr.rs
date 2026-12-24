@@ -4,6 +4,10 @@ use super::{
     json_extract, temporal, BinaryOp, EvalContext, Expr, QueryError, RowAccess, ScalarValue,
 };
 
+#[cfg(test)]
+#[path = "json_extract_tree_tests.rs"]
+mod json_extract_tree_tests;
+
 pub(super) fn eval_binary_expr<R: RowAccess + ?Sized>(
     row: &R,
     left: &Expr,

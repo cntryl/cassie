@@ -63,8 +63,9 @@ fn outcome(frames: &Frames) -> Result<Vec<i32>, String> {
     Ok(frames
         .iter()
         .find(|(tag, _)| *tag == b't')
-        .map(|(_, payload)| wire::parse_parameter_description(payload))
-        .unwrap_or_default())
+        .map_or_else(Vec::new, |(_, payload)| {
+            wire::parse_parameter_description(payload)
+        }))
 }
 
 #[test]

@@ -162,7 +162,7 @@ impl Server {
             .into_iter()
             .filter(|(_, value)| value.starts_with(b"CRB1"))
             .collect::<Vec<_>>();
-        assert!(!rows.is_empty());
+        assert_ne!(rows.len(), 0);
         for (key, _) in rows {
             midge
                 .raw_put(StorageFamily::Data, &key, b"CRB1")

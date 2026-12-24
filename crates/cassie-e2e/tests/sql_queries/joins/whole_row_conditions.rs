@@ -160,8 +160,10 @@ fn integers(rows: &[&[Option<i64>]]) -> Vec<Vec<Value>> {
         .collect()
 }
 
-/// The first value of each row is its number, the rest are truth values.
-fn flags(rows: &[(&[Option<i64>], &[Option<bool>])]) -> Vec<Vec<Value>> {
+/// The numbers of a row, and the truth values after them.
+type Flagged<'row> = (&'row [Option<i64>], &'row [Option<bool>]);
+
+fn flags(rows: &[Flagged<'_>]) -> Vec<Vec<Value>> {
     rows.iter()
         .map(|(keys, truths)| {
             keys.iter()

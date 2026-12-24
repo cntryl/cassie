@@ -269,7 +269,7 @@ pub(super) fn parse_drop_schema_statement(sql: &str) -> Result<ParsedStatement, 
     if schema.is_empty() {
         return Err(SqlError::new("missing schema name in DROP SCHEMA".into()));
     }
-    if schema.split_whitespace().count() != 1 {
+    if parse_relation_name(schema).is_err() {
         return Err(SqlError::new(
             "DROP SCHEMA supports only a single schema name".into(),
         ));
@@ -502,6 +502,20 @@ fn parse_alter_rename_column(raw: &str) -> Result<AlterTableOperation, SqlError>
     })
 }
 
+/// Splits off the possibly qualified name at the start of `raw`, which ends at
+/// the first white space outside quotes.
+fn take_object_name(raw: &str) -> (&str, &str) {
+    let mut quoted = false;
+    let end = raw
+        .char_indices()
+        .find(|&(_, character)| {
+            quoted ^= character == '"';
+            !quoted && character.is_whitespace()
+        })
+        .map_or(raw.len(), |(index, _)| index);
+    raw.split_at(end)
+}
+
 /// Splits off the name at the start of `raw`, which quotes may hold together.
 fn take_leading_name(raw: &str) -> (&str, &str) {
     let end = if raw.starts_with('"') {
@@ -554,7 +568,7 @@ pub(super) fn parse_create_schema_statement(sql: &str) -> Result<ParsedStatement
     if schema.is_empty() {
         return Err(SqlError::new("missing schema name".into()));
     }
-    if schema.split_whitespace().count() != 1 {
+    if parse_relation_name(schema).is_err() {
         return Err(SqlError::new(
             "CREATE SCHEMA supports only one schema name".into(),
         ));
@@ -573,10 +587,14 @@ pub(super) fn parse_alter_schema_statement(sql: &str) -> Result<ParsedStatement,
     let trimmed = sql.trim().trim_end_matches(';').trim();
     let rest = trimmed[12..].trim();
 
-    let (schema, rest) = split_first_token(rest)
-        .ok_or_else(|| SqlError::new("missing schema name in ALTER SCHEMA".into()))?;
-    if schema.trim().is_empty() {
+    let (schema, rest) = take_object_name(rest);
+    if schema.is_empty() {
         return Err(SqlError::new("missing schema name in ALTER SCHEMA".into()));
+    }
+    if parse_relation_name(schema).is_err() {
+        return Err(SqlError::new(
+            "ALTER SCHEMA supports only one schema name".into(),
+        ));
     }
 
     let rest = rest.trim();
@@ -589,7 +607,7 @@ pub(super) fn parse_alter_schema_statement(sql: &str) -> Result<ParsedStatement,
     if target.is_empty() {
         return Err(SqlError::new("RENAME TO requires a schema name".into()));
     }
-    if target.split_whitespace().count() != 1 {
+    if parse_relation_name(target).is_err() {
         return Err(SqlError::new(
             "RENAME TO supports only one schema name".into(),
         ));
@@ -598,7 +616,7 @@ pub(super) fn parse_alter_schema_statement(sql: &str) -> Result<ParsedStatement,
     Ok(ParsedStatement {
         raw_sql: trimmed.to_string(),
         statement: QueryStatement::AlterSchema(AlterSchemaStatement {
-            schema: schema.clone(),
+            schema: schema.to_string(),
             operation: AlterSchemaOperation::RenameTo {
                 schema: target.to_string(),
             },

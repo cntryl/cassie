@@ -378,12 +378,27 @@ fn bind_table_sample(
     }
     let source =
         bind_query_source_with_lateral_fields(source, catalog, scope, lateral_scope, context)?;
+    require_sampled_table(&source, catalog)?;
     Ok(QuerySource::TableSample {
         source: Box::new(source),
         method,
         rate,
         repeatable,
     })
+}
+
+/// A table or a materialized view holds rows to sample. A view or a `WITH`
+/// query does not.
+fn require_sampled_table(source: &QuerySource, catalog: &Catalog) -> Result<(), CassieError> {
+    match source {
+        QuerySource::Aliased { source, .. } => require_sampled_table(source, catalog),
+        QuerySource::Collection(name) if catalog.get_view(name).is_none() => Ok(()),
+        _ => Err(cassie_runtime::DiagnosticError::new(
+            "42809",
+            "TABLESAMPLE clause can only be applied to tables and materialized views",
+        )
+        .into()),
+    }
 }
 
 fn bind_query_source_with_lateral_fields(

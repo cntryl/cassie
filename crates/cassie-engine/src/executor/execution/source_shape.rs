@@ -313,7 +313,7 @@ fn is_base_table(env: &SourceExecutionEnv<'_>, source: &QuerySource) -> bool {
         && catalog.get_materialized_projection(name).is_none()
 }
 
-fn unaliased(mut source: &QuerySource) -> &QuerySource {
+pub(super) fn unaliased(mut source: &QuerySource) -> &QuerySource {
     while let QuerySource::Aliased { source: inner, .. } = source {
         source = inner;
     }

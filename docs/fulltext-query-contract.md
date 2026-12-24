@@ -164,6 +164,11 @@ relation alone returns, however often the join repeats the row. A join condition
 searches with the same options, except that a CTE's columns use the default
 settings there.
 
+`INSERT`, `UPDATE`, `DELETE` and `MERGE` search each column of their conditions,
+assignments and `RETURNING` items with the same options and statistics, those of
+the target or of the joined relation that has the column. The statistics are
+those of the table as the statement finds it, before it writes.
+
 ## Snippets
 
 `snippet(body, q)` and `snippet(body, q, 'terms')` mark source tokens that

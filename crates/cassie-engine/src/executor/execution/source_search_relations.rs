@@ -15,7 +15,7 @@ use super::{table_search_options, QueryError, SearchContextOptions};
 use crate::executor::batch::BatchRow;
 use crate::executor::filter::{SearchContext, SearchStatistics};
 use crate::executor::scan;
-use crate::sql::ast::{CommonTableExpression, Expr, QuerySource, QueryStatement};
+use crate::sql::ast::{CommonTableExpression, Expr, IdentifierPath, QuerySource, QueryStatement};
 use crate::sql::ColumnIdentifierPath;
 
 /// The most views a searched column is followed through.
@@ -227,6 +227,20 @@ pub(super) fn relation_context(
         &options.b,
         &options.analyzer,
     ))
+}
+
+/// The settings of the `references` that an aggregate searches in the stored
+/// table `table`, which it reads without holding its rows.
+pub(in crate::executor::execution) fn stored_table_context(
+    env: &SourceExecutionEnv<'_>,
+    table: &str,
+    references: &[&String],
+    statistics: bool,
+) -> Result<SearchContext, QueryError> {
+    let source =
+        QuerySource::Collection(IdentifierPath::parse(table).map_err(QueryError::General)?);
+    let mut ctes = CteContext::new();
+    relation_context(env, (&source, table), &mut ctes, references, statistics)
 }
 
 /// The statistics of a stored table, whose rows are read one at a time with

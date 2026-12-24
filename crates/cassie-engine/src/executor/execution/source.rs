@@ -32,7 +32,9 @@ mod source_options;
 mod source_pull;
 #[path = "source_search_context.rs"]
 mod source_search_context;
-pub(in crate::executor::execution) use source_search_context::{condition_settings, WriteSearch};
+pub(in crate::executor::execution) use source_search_context::{
+    condition_settings, stored_table_context, WriteSearch,
+};
 #[path = "source_series.rs"]
 mod source_series;
 #[path = "source_set_function.rs"]
@@ -508,14 +510,7 @@ fn try_typed_aggregate(
     if let Some(rows) = aggregate_exec::typed::try_execute_star(env, plan)? {
         return Ok(Some(rows));
     }
-    aggregate_exec::typed::try_execute(
-        env.cassie,
-        env.session,
-        plan,
-        env.params,
-        env.user_functions,
-        env.controls,
-    )
+    aggregate_exec::typed::try_execute_table(env, plan)
 }
 
 /// Answers an aggregate plan from column batches or typed reads.
@@ -569,12 +564,8 @@ pub(super) fn execute_source_query_with_outer_row(
     }
     let started_at = Instant::now();
     let fulltext_fields = plan_inspection::SearchFields::for_plan(plan, env.params);
-    // The shortcuts read no search context, so they would search with other
-    // settings than those of the column.
-    if !fulltext_fields.uses_search() {
-        if let Some(rows) = try_aggregate_shortcuts(env, plan, cte_context, outer_row)? {
-            return Ok(rows);
-        }
+    if let Some(rows) = try_aggregate_shortcuts(env, plan, cte_context, outer_row)? {
+        return Ok(rows);
     }
     let loaded = source_vector_exact::load(env, plan, cte_context, outer_row)?;
     let (mut batches, text_fields) = (loaded.batches, loaded.text_fields);

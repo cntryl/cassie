@@ -10,6 +10,7 @@ use super::{
 };
 use crate::app::CassieSession;
 use crate::catalog::FunctionMeta;
+use crate::executor::filter::SearchContext;
 use crate::sql::ast::{BinaryOp, Expr, SelectItem};
 use crate::types::Value;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -38,6 +39,20 @@ impl TypedBatch {
         functions: &HashMap<String, FunctionMeta>,
         session: Option<&CassieSession>,
     ) -> Result<Self, QueryError> {
+        self.filter_searching(controls, expression, params, functions, session, None)
+    }
+
+    /// [`Self::filter`] for an expression that searches with the settings of
+    /// `search`.
+    pub(crate) fn filter_searching(
+        &self,
+        controls: &QueryExecutionControls,
+        expression: &Expr,
+        params: &[Value],
+        functions: &HashMap<String, FunctionMeta>,
+        session: Option<&CassieSession>,
+        search: Option<&SearchContext>,
+    ) -> Result<Self, QueryError> {
         check_controls(controls)?;
         let native =
             capability::expression(expression, self.schema(), params) == Capability::NativeTyped;
@@ -48,6 +63,7 @@ impl TypedBatch {
             params,
             functions,
             session,
+            search,
         };
         let bytes = owner_bytes::<Vec<usize>>(mul(self.len(), size_of::<usize>())?)?;
         let memory = controls.reserve_query_memory(bytes)?;
@@ -111,12 +127,27 @@ impl TypedBatch {
         functions: &HashMap<String, FunctionMeta>,
         session: Option<&CassieSession>,
     ) -> Result<Self, QueryError> {
+        self.project_searching(controls, projection, params, functions, session, None)
+    }
+
+    /// [`Self::project`] for expressions that search with the settings of
+    /// `search`.
+    pub(crate) fn project_searching(
+        &self,
+        controls: &QueryExecutionControls,
+        projection: &[SelectItem],
+        params: &[Value],
+        functions: &HashMap<String, FunctionMeta>,
+        session: Option<&CassieSession>,
+        search: Option<&SearchContext>,
+    ) -> Result<Self, QueryError> {
         check_controls(controls)?;
         let env = Environment {
             controls,
             params,
             functions,
             session,
+            search,
         };
         let count = projection_width(projection, self.schema().len());
         let mut scratch = controls.reserve_query_memory(mul(

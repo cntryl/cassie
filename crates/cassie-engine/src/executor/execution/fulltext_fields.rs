@@ -70,8 +70,8 @@ impl SearchFields {
         self.statistics || !self.expanded.is_empty()
     }
 
-    /// Whether a search function is called, which only the ordinary source
-    /// path evaluates with the settings of its column.
+    /// Whether a search function is called, which needs the settings of its
+    /// column.
     pub(in crate::executor::execution) fn uses_search(&self) -> bool {
         self.calls_search
     }

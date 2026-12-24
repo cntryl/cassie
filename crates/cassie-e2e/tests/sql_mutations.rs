@@ -134,6 +134,8 @@ mod with_names_in_writes;
 
 #[path = "sql_mutations/dml/outer_id_in_writes.rs"]
 mod outer_id_in_writes;
+#[path = "sql_mutations/dml/row_image_types.rs"]
+mod row_image_types;
 
 #[path = "sql_mutations/dml/outer_aggregate_writes.rs"]
 mod outer_aggregate_writes;

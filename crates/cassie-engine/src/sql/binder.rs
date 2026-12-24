@@ -116,7 +116,7 @@ mod identity_origin;
 mod initial;
 #[path = "binder/outer_refs.rs"]
 mod outer_refs;
-pub(crate) use outer_refs::typed_outer_refs;
+pub(crate) use outer_refs::{qualify_function_body, typed_outer_refs, ARGUMENT_ID};
 #[path = "binder/quoted_relations.rs"]
 mod quoted_relations;
 #[path = "binder/stored_definitions.rs"]
@@ -199,6 +199,7 @@ pub(crate) use view_dependencies::{select_referenced_graphs, select_referenced_r
 mod order_positions;
 #[path = "binder/output_names.rs"]
 mod output_names;
+pub(crate) use output_names::{name_table_columns, relation_schema};
 #[path = "binder/search_field_case.rs"]
 mod search_field_case;
 #[path = "binder/select.rs"]

@@ -13,6 +13,7 @@ use crate::sql::ast::{
     Expr, FunctionCall, InsertConflictAction, InsertSource, ParsedStatement, QueryStatement,
     SelectItem,
 };
+use crate::types::row_identity::LEGACY_ID_COLUMN;
 use cassie_runtime::CassieError;
 use cassie_sql::definition_guard::DECLARED_COLUMN_LISTS_VERSION;
 use std::collections::HashSet;
@@ -130,6 +131,12 @@ fn walk_function(
             .iter()
             .map(|argument| crate::sql::ColumnIdentifierPath::reference_field_key(&argument.name))
             .collect();
+        check_body(
+            &body,
+            catalog,
+            &checking,
+            arguments.contains(LEGACY_ID_COLUMN),
+        )?;
         check_subqueries(&queries, catalog, &checking, &arguments)?;
     }
     for call in calls {
@@ -237,6 +244,20 @@ fn check_query(
     context: &BindingContext,
 ) -> Result<(), CassieError> {
     match bind_stored(query, catalog, context) {
+        Err(error) if is_older_definition_refusal(&error) => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Refuses a function body in whose subqueries a name reads another column now.
+fn check_body(
+    body: &Expr,
+    catalog: &Catalog,
+    context: &BindingContext,
+    argument: bool,
+) -> Result<(), CassieError> {
+    let mut body = body.clone();
+    match super::outer_refs::qualify_function_body(&mut body, catalog, context, argument) {
         Err(error) if is_older_definition_refusal(&error) => Err(error),
         _ => Ok(()),
     }

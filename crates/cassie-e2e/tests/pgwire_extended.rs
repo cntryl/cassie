@@ -60,6 +60,8 @@ mod array_zone_parameters;
 #[path = "pgwire_extended/parameters/derived_parameters.rs"]
 mod derived_parameters;
 
+#[path = "pgwire_extended/parameters/calculation_parameters.rs"]
+mod calculation_parameters;
 #[path = "pgwire_extended/parameters/column_type_parameters.rs"]
 mod column_type_parameters;
 

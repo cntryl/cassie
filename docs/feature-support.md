@@ -307,7 +307,9 @@ A table may declare its own `id` column. When it does, `id` is an ordinary colum
 
 In a subquery, a bare `id` is first looked up among declared columns (of tables, derived tables, `WITH` queries, views, table functions and column alias lists), from the innermost query outwards, as PostgreSQL does. So `SELECT 1 FROM child WHERE parent_id = id` under a `parent` that declares `id` compares with `parent.id`. Only when no query in reach declares it does `id` mean the internal identity of the innermost relation; write `_id` or `child.id` to read that identity beside a declared outer `id`. It is refused with `42702` when two relations of the nearest such query declare it, and in `ON CONFLICT DO UPDATE`, where `excluded` has the column too. A derived table or `WITH` query that lists its own `id` beside a `*` passes only the declared columns of that `*`: `(SELECT n.*, 2 AS id FROM n) q` has `n`'s columns and one `id`. A column `"ID"` is another name than `id`.
 
-A view, materialized view, projection or procedure that an earlier version created, and whose subquery would now read another column (by this rule, or because a qualifier means the relation of exactly its name), is refused with `0A000` and named. Drop it and create it again; rows that are already built stay readable.
+The subqueries of a SQL function body follow the same rule, and there an argument of the function called `id` comes after every column: `parent_id = id` compares with the column `id` of a query of the body that declares one, else with the argument, else with the internal identity. Outside a subquery an `id` in a body is the argument.
+
+A view, materialized view, projection, function or procedure that an earlier version created, and whose subquery would now read another column (by this rule, or because a qualifier means the relation of exactly its name), is refused with `0A000` and named. Drop it and create it again; rows that are already built stay readable.
 
 ### Aggregates of an Enclosing Query
 

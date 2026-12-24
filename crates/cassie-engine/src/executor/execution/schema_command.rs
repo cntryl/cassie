@@ -94,9 +94,8 @@ fn create_view_gated(
         ));
     };
 
-    let mut schema =
-        crate::sql::binder::infer_select_schema_with_context(select, &cassie.catalog, &context)
-            .map_err(|error| QueryError::General(error.to_string()))?;
+    let mut schema = crate::sql::binder::relation_schema(select, &cassie.catalog, &context)
+        .map_err(|error| QueryError::General(error.to_string()))?;
     crate::sql::binder::validate_and_rename_view_schema(&mut schema, &statement.column_names)
         .map_err(QueryError::from)?;
     let mut metadata =

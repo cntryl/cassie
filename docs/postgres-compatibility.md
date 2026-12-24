@@ -132,6 +132,7 @@ and leave the table and all dependent definitions unchanged.
 
 - `ORDER BY <n>` with a bare integer sorts by the n-th output column of the select list (1-based), including after `GROUP BY` and after a set operation. A position outside the select list is an error (`ORDER BY position N is not in select list`). A position counts the columns that PostgreSQL shows, those of a `*` included and the hidden row identity of a table without an `id` column left out. An aggregate position behaves exactly like `ORDER BY <its alias>`. An output column name sorts by that column only when it is the whole `ORDER BY` item: inside an expression a name is a column of the `FROM` items or of an enclosing query, as in PostgreSQL.
 
+- A view, a materialized view, a table made by `CREATE TABLE AS`, a derived table, a `WITH` query and the source of a joined write name an unaliased function column as PostgreSQL does: `MAX(id)` makes a column `max`, and `trim(...)` one called `btrim`. A view or materialized view that an earlier version created keeps the name it stored, such as `"MAX"`, which is read with the quotes; drop it and create it again to read it as `max`. A table that an earlier version filled keeps its column too, and `ALTER TABLE ... RENAME COLUMN "MAX" TO max` renames it.
 - Column identifier components follow PostgreSQL case rules throughout DDL and query execution. Unquoted components fold to ASCII lowercase; delimited components preserve their exact spelling and match only that spelling. For example, `CREATE TABLE t (Email TEXT, "Status" TEXT)` declares `email` and `Status`: `SELECT EMAIL` resolves to `email`, `SELECT "Status"` resolves to `Status`, and `SELECT "Email"` is an undefined-column error. Delimited columns such as `"a"` and `"A"` may coexist and remain distinct across projection, predicates, grouping, ordering, DML, indexes, and constraints. Relation-name matching is outside this column-name contract.
 - Cassie does not rewrite persisted schema metadata when this contract is introduced. A pre-existing mixed-case field name remains stored with that exact spelling and can be referenced by quoting it exactly; an unquoted reference folds to lowercase and may no longer resolve to that legacy spelling.
 - Searched `CASE WHEN condition THEN value` and simple `CASE operand WHEN value THEN result` are supported, including nested expressions. Searched conditions must be Boolean; only `TRUE` selects a branch. Simple matching uses SQL equality, so `NULL` never matches. Only the selected result branch is evaluated, and an unmatched expression without `ELSE` returns `NULL`. Result types ignore `NULL` branches, widen compatible numeric branches, normalize compatible text branches, and reject incompatible families.
@@ -164,6 +165,16 @@ A parameter sent without a type takes the type PostgreSQL 18.6 gives it beside a
 - The value and the delimiter of `string_agg` are `text`, or `bytea` beside a `bytea`. A column of a catalog view keeps its type through a derived table and a `WITH` query.
 
 An `oid` parameter in text format, and a `reg*` parameter written in digits, are read as numbers. A `reg*` parameter given as a name in text format is not resolved: cast it in SQL (`$1::regclass`). Composite columns do not type a parameter.
+
+## Parameters beside calculations and dates
+
+A parameter sent without a type also takes the type PostgreSQL 18.6 gives it beside a calculation (an operator, a function, `CASE` or a scalar subquery), in queries and writes. A declared type is kept.
+
+- `v + 1 = $1` gives the type of `v + 1`, `f + n > $1` `double precision`, `count(*) = $1` `bigint`, and `(v + 1) * $1` the number type of `v + 1`. `abs` keeps the type of its argument here.
+- In date, time and interval arithmetic the operator decides: `timestamp + $1`, `timestamptz + $1` and `time + $1` take `interval`; `date - $1`, `time - $1` and `timestamp - $1` take the other operand's type; `interval + $1` and `interval - $1` take `interval`; `interval * $1`, `interval / $1` and `time * $1` take `double precision`. `date + $1` is ambiguous in PostgreSQL; Cassie keeps the column's type.
+- In a write, `column ^ $1` is `double precision`, or `numeric` beside a `numeric`.
+
+A parameter that is a function argument, as in `abs($1)` or `mod(v, $1)`, is not typed by these rules. A calculation that reads a column of an outer query, or has a quoted literal as an operand of arithmetic, does not type a parameter either. Cassie does not execute `time * double precision`.
 
 ## Function parameter inference
 

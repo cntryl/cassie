@@ -121,13 +121,7 @@ impl Cassie {
     ) -> Result<QueryResult, CassieError> {
         let (controls, authority) = scope;
         let (source_parameters, declared_oids, wire_output) = parameters;
-        let source_fingerprint = crate::runtime::sql_fingerprint(&as_query.query);
-        let columns = self.describe_parsed_statement_for_session(
-            session,
-            as_query.query.as_ref().clone(),
-            source_fingerprint,
-            declared_oids,
-        )?;
+        let columns = self.ctas_columns(session, &as_query.query, declared_oids)?;
         let fields = self.ctas_target_fields(session, as_query, &columns)?;
         let create_table = ParsedStatement {
             raw_sql: format!("CREATE TABLE {}", written_name(&target.table)),
@@ -178,6 +172,27 @@ impl Cassie {
         };
 
         command_result(&format!("SELECT {row_count}"), controls)
+    }
+
+    /// The columns of the query that fills the new table, its function columns
+    /// named as `PostgreSQL` names them.
+    fn ctas_columns(
+        &self,
+        session: &CassieSession,
+        query: &ParsedStatement,
+        declared_oids: &[i32],
+    ) -> Result<Vec<cassie_runtime::ColumnMeta>, CassieError> {
+        let (mut named, declared_oids) = match &query.statement {
+            QueryStatement::SessionObject(SessionObjectStatement::Execute(execute)) => {
+                let prepared = self.prepared_sql_query(session, execute)?;
+                // The arguments of `EXECUTE` take the place of its parameters.
+                (prepared, [].as_slice())
+            }
+            _ => (query.clone(), declared_oids),
+        };
+        crate::sql::binder::name_table_columns(&mut named.statement);
+        let fingerprint = crate::runtime::sql_fingerprint(&named);
+        self.describe_parsed_statement_for_session(session, named, fingerprint, declared_oids)
     }
 
     /// The `INSERT` that fills the new table. The text of an `INSERT` does not

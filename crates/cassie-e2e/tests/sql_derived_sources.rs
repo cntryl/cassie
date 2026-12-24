@@ -21,3 +21,6 @@ mod derived_fulltext_options;
 
 #[path = "sql_derived_sources/semantics/derived_function_names.rs"]
 mod derived_function_names;
+
+#[path = "sql_derived_sources/semantics/relation_function_names.rs"]
+mod relation_function_names;

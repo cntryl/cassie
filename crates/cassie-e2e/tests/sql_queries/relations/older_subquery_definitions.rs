@@ -5,9 +5,9 @@
 use cassie::types::Value;
 
 use super::older_definitions::{
-    age_procedure, age_projection, age_view, create_views, ints, state,
+    age_function, age_procedure, age_projection, age_view, create_views, ints, state,
 };
-use crate::support_sql_fixture::sql_fixture;
+use crate::support_sql_fixture::{sql_fixture, SqlFixture};
 
 const SETUP: &[&str] = &[
     "CREATE TABLE ot (k INT, u INT)",
@@ -149,4 +149,87 @@ fn should_keep_the_built_rows_of_an_older_view_that_would_read_other_columns() {
     assert_eq!(refused, "0A000");
     assert_eq!(kept, ints(&[10, 20, 30]));
     assert!(dropped);
+}
+
+/// Functions of which an older version read other columns, the arguments and
+/// the body of each.
+const CHANGED_FUNCTIONS: &[(&str, &str, &str)] = &[
+    (
+        "pf1",
+        "a INT",
+        "(SELECT count(*) FROM od2 WHERE EXISTS (SELECT 1 FROM ot WHERE ot.k = id))",
+    ),
+    ("pf2", "id INT", "(SELECT count(*) FROM ot WHERE k = id)"),
+    ("pf3", "a INT", "pf1(a) + 0"),
+];
+
+fn create_function(fixture: &SqlFixture, (name, arguments, body): (&str, &str, &str)) {
+    let sql = format!("CREATE FUNCTION {name}({arguments}) RETURNS BIGINT STABLE AS '{body}'");
+    fixture.execute(&sql).expect(&sql);
+}
+
+#[test]
+fn should_refuse_an_older_function_whose_subquery_would_read_another_column() {
+    // Arrange
+    let fixture = sql_fixture("older-subquery-functions", SETUP);
+    for function in CHANGED_FUNCTIONS {
+        create_function(&fixture, *function);
+    }
+    for (name, _, _) in CHANGED_FUNCTIONS {
+        age_function(&fixture.cassie, name);
+    }
+
+    // Act
+    let errors = CHANGED_FUNCTIONS
+        .iter()
+        .map(|(name, _, _)| {
+            fixture
+                .execute(&format!("SELECT {name}(1)"))
+                .map(|result| result.rows().to_vec())
+                .map_err(|error| (error.descriptor().sql_state, error.to_string()))
+        })
+        .collect::<Vec<_>>();
+
+    // Assert
+    for ((name, _, _), result) in CHANGED_FUNCTIONS.iter().zip(errors) {
+        assert!(
+            matches!(&result, Err(("0A000", message)) if message.contains("older version")),
+            "{name}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn should_run_an_older_function_whose_subquery_reads_the_same_columns() {
+    // Arrange
+    let fixture = sql_fixture("older-subquery-functions-kept", SETUP);
+    let functions = [
+        ("sf1", "a INT", "(SELECT count(*) FROM od2 WHERE u > a)"),
+        (
+            "sf2",
+            "a INT",
+            "(SELECT count(*) FROM od2 WHERE EXISTS (SELECT 1 FROM (SELECT k FROM ot) q \
+             WHERE q.k = id))",
+        ),
+        ("sf3", "id INT", "(SELECT count(*) FROM od2 WHERE id = 2)"),
+    ];
+    for function in functions {
+        create_function(&fixture, function);
+    }
+    for (name, _, _) in functions {
+        age_function(&fixture.cassie, name);
+    }
+
+    // Act
+    let rows = functions.map(|(name, _, _)| (name, fixture.rows(&format!("SELECT {name}(10)"))));
+
+    // Assert
+    assert_eq!(
+        rows,
+        [
+            ("sf1", ints(&[2])),
+            ("sf2", ints(&[2])),
+            ("sf3", ints(&[1]))
+        ]
+    );
 }

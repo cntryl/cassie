@@ -1,6 +1,6 @@
 //! Expression outputs are separate from parameter input identities.
 
-use super::super::compared_types::{compared_oid, is_comparison};
+use super::super::compared_types::compared_oid;
 use super::check_controls;
 use super::{Fold, Frame, ParameterAdmissionError, Summary};
 use crate::sql::{ast, binder};
@@ -114,11 +114,7 @@ impl Fold<'_, '_> {
                         frame,
                     )?;
                 }
-                if matches!(op, ast::BinaryOp::Quantified { .. }) {
-                    self.quantified_inputs(left, frame)?;
-                } else if is_comparison(op) {
-                    self.compared_inputs([left.as_ref(), right.as_ref()], frame, false)?;
-                }
+                self.binary_operands(op, [left.as_ref(), right.as_ref()], frame)?;
                 self.binary(op, frame)
             }
             ast::Expr::Like { .. } => self.like_inputs(frame),

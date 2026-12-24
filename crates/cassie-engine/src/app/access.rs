@@ -815,23 +815,23 @@ impl TargetRowReadContext {
             return false;
         };
         if !path.is_qualified() {
+            let written = path.field_lookup_key();
             return !has_source
                 || self.columns.iter().any(|column| {
-                    crate::sql::ColumnIdentifierPath::matches_stored_field(
-                        &path.field_lookup_key(),
-                        column,
-                    )
-                });
+                    crate::sql::ColumnIdentifierPath::matches_stored_field(&written, column)
+                })
+                // The name of the target stands for its whole row.
+                || self.names_relation(std::slice::from_ref(&written));
         }
-        let qualifiers = path.namespace_prefix_keys();
+        self.names_relation(&path.namespace_prefix_keys())
+    }
+
+    /// Whether one of `written` may name the target.
+    fn names_relation(&self, written: &[String]) -> bool {
         self.aliases
             .iter()
             .chain(&self.relation_qualifiers)
-            .any(|relation| {
-                qualifiers
-                    .iter()
-                    .any(|qualifier| may_name(qualifier, relation))
-            })
+            .any(|relation| written.iter().any(|name| may_name(name, relation)))
     }
 }
 

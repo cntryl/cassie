@@ -22,7 +22,7 @@ type Case = (&'static str, &'static str, &'static [&'static [i64]]);
 
 const HELD: &str = "SELECT id, v FROM held ORDER BY id";
 
-const NESTED_WRITES: [Case; 12] = [
+const NESTED_WRITES: [Case; 11] = [
     (
         "WITH s AS (SELECT id, v FROM src), u AS (UPDATE held SET v = s.v FROM s \
          WHERE s.id = held.id RETURNING held.id) SELECT * FROM u",
@@ -85,13 +85,6 @@ const NESTED_WRITES: [Case; 12] = [
         HELD,
         &[&[1, -1], &[2, 20]],
     ),
-    // One reader evaluates a volatile query once.
-    (
-        "WITH s AS (SELECT nextval('q') AS v) INSERT INTO held VALUES (1, 0) \
-         ON CONFLICT (id) DO UPDATE SET v = (SELECT v FROM s)",
-        "SELECT v, nextval('q') FROM held WHERE id = 1",
-        &[&[1, 2]],
-    ),
     (
         "WITH s AS (SELECT id, v FROM src) UPDATE held \
          SET v = (SELECT v FROM s WHERE s.id = held.id)",
@@ -102,7 +95,7 @@ const NESTED_WRITES: [Case; 12] = [
 
 /// Statements that name a `WITH` query where it cannot be read, and that
 /// query's name.
-const REFUSED: [(&str, &str); 6] = [
+const REFUSED: [(&str, &str); 8] = [
     (
         "WITH s AS (INSERT INTO log VALUES (7) RETURNING id), \
          b AS (INSERT INTO log SELECT id + 1 FROM s RETURNING id) SELECT * FROM b",
@@ -135,6 +128,18 @@ const REFUSED: [(&str, &str); 6] = [
          ON x.id = held.id AND EXISTS (SELECT 1 FROM s) \
          WHEN MATCHED THEN UPDATE SET v = (SELECT v FROM s)",
         "s",
+    ),
+    // One reader in a place that may run for each row would call it again.
+    (
+        "WITH s AS (SELECT nextval('q') AS v) INSERT INTO held VALUES (1, 0) \
+         ON CONFLICT (id) DO UPDATE SET v = (SELECT v FROM s)",
+        "s",
+    ),
+    // PostgreSQL refuses a data-modifying query below the top level.
+    (
+        "WITH u AS (WITH d AS (DELETE FROM held WHERE id = 1 RETURNING id) \
+         INSERT INTO log VALUES (8) RETURNING id) SELECT * FROM u",
+        "d",
     ),
 ];
 
@@ -199,3 +204,6 @@ fn should_refuse_a_write_that_cannot_read_a_with_query() {
     // Assert
     assert_eq!(actual, expected);
 }
+
+#[path = "with_names_in_writes_scopes.rs"]
+mod scopes;

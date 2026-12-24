@@ -254,6 +254,7 @@ fn relation(
         materialization: crate::sql::ast::CteMaterialization::Materialized,
         search: None,
         cycle: None,
+        inherited: false,
     })
 }
 
@@ -413,7 +414,7 @@ fn inherit(
             insert.ctes.clear();
             match &mut insert.source {
                 InsertSource::Select(select) => {
-                    select_ctes(select, relations, controls, relation_memory)?;
+                    copied_ctes(select, relations, controls, relation_memory)?;
                 }
                 InsertSource::Values(rows) => {
                     for expr in rows.iter_mut().flatten() {
@@ -463,6 +464,23 @@ fn select_ctes(
     replace(&mut select.ctes, relations, controls, relation_memory)
 }
 
+/// Replaces only the copies a nested query inherited: a definition of its own
+/// with the same name stays.
+fn copied_ctes(
+    select: &mut SelectStatement,
+    relations: &[CommonTableExpression],
+    controls: &QueryExecutionControls,
+    relation_memory: &mut AccountedVec<QueryMemoryReservation>,
+) -> Result<(), QueryError> {
+    let copies = select.ctes.iter().take_while(|cte| cte.inherited).count();
+    replace(
+        &mut select.ctes[..copies],
+        relations,
+        controls,
+        relation_memory,
+    )
+}
+
 fn statement(
     query: &mut ParsedStatement,
     relations: &[CommonTableExpression],
@@ -470,7 +488,7 @@ fn statement(
     relation_memory: &mut AccountedVec<QueryMemoryReservation>,
 ) -> Result<(), QueryError> {
     if let QueryStatement::Select(select) = &mut query.statement {
-        select_ctes(select, relations, controls, relation_memory)?;
+        copied_ctes(select, relations, controls, relation_memory)?;
     }
     Ok(())
 }
@@ -590,6 +608,7 @@ mod retained_relation_tests {
             materialization: crate::sql::ast::CteMaterialization::Materialized,
             search: None,
             cycle: None,
+            inherited: false,
         };
         let source_controls = controls_with_budget(64 * 1024);
         let mut params = AccountedVec::try_new(&source_controls).expect("parameter owner");
@@ -642,6 +661,7 @@ mod retained_relation_tests {
             materialization: crate::sql::ast::CteMaterialization::Materialized,
             search: None,
             cycle: None,
+            inherited: false,
         };
         let prototype_controls = controls_with_budget(64 * 1024);
         let mut prototype_params = AccountedVec::try_new(&prototype_controls).expect("params");

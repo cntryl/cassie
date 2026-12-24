@@ -1,179 +1,322 @@
-//! Gives data-modifying `WITH` bodies, `ON CONFLICT` and `MERGE` the queries
-//! of the statement's `WITH` list that they read, and refuses the statement
-//! where one cannot be given. A name in scope never falls back to a table.
+//! The scope of `WITH` names in a write, decided once for the privilege check
+//! and the binder. Each nested query receives copies of the definitions it
+//! reads, and a data-modifying body those it needs. Where a name cannot be read
+//! from its `WITH` query the statement is refused: a name in scope never falls
+//! back to a table.
 
-use std::collections::BTreeSet;
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashSet};
 
 use cassie_sql::with_reads::{
-    definition_reads, for_each_write_query_mut, inherit_definitions, query_reads, statement_reads,
-    WithRead,
+    definition_reads, for_each_write_query_mut, forward_reference, inherit_definitions,
+    query_reads, source_reads, Nesting,
 };
 
 use super::cte_bodies::cte_is_modifying;
-use super::{Catalog, CommonTableExpression, CteQuery, QueryStatement};
+use super::{Catalog, CommonTableExpression, CteQuery, QueryStatement, SelectStatement};
+use crate::sql::ast::MutationSource;
 use cassie_runtime::CassieError;
 
-struct Definitions {
-    list: Vec<CommonTableExpression>,
-    /// The earlier queries each definition or body reads.
-    reads: Vec<Vec<usize>>,
-    /// Whether a query can be copied to a reader: it neither modifies data
-    /// nor reads a query that does.
-    copyable: Vec<bool>,
+const HIDDEN: &str = "is hidden by another WITH query of the same name and cannot be read \
+                      here, which is not supported";
+const UNREADABLE: &str = "cannot be read here: reading a data-modifying WITH query from this \
+                          place is not supported";
+const PER_ROW: &str = "calls a volatile function and is read where it could run once for each \
+                       row, which is not supported";
+const TWICE: &str = "calls a volatile function and is read in more than one place, which is \
+                     not supported here";
+const NESTED: &str = "modifies data and is not at the top level, which is not supported";
+const FORWARD: &str = "cannot be read here: WITH RECURSIVE naming a later query is not \
+                       supported in a write";
+
+/// Where copies of definitions go.
+#[derive(Clone, Copy)]
+struct Place {
+    /// It runs at most once in the statement.
+    once: bool,
+    /// The executor replaces a data-modifying definition there with its rows.
+    replaces: bool,
 }
 
-impl Definitions {
-    fn new(list: Vec<CommonTableExpression>) -> Self {
-        let reads = list
-            .iter()
-            .enumerate()
-            .map(|(position, cte)| {
-                definition_reads(cte, &list)
-                    .into_iter()
-                    .map(|read| read.index)
-                    .filter(|index| *index < position)
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>();
-        let mut copyable = Vec::with_capacity(list.len());
-        for (cte, reads) in list.iter().zip(&reads) {
-            let shares = !cte_is_modifying(cte) && reads.iter().all(|index| copyable[*index]);
-            copyable.push(shares);
-        }
+struct Definition {
+    cte: CommonTableExpression,
+    /// The definitions that it reads. A data-modifying body carries its own.
+    reads: Vec<usize>,
+    /// It neither modifies data nor reads a query that does, so a copy returns
+    /// the same rows.
+    copyable: bool,
+    /// It calls a volatile function, itself or through what it reads.
+    volatile: bool,
+    /// The places that run it.
+    places: usize,
+}
+
+/// Every definition of a statement, addressed by the order in which it was
+/// added. A scope is a list of those addresses, in ascending order, and a later
+/// name hides an earlier one.
+struct Definitions<'a> {
+    catalog: &'a Catalog,
+    all: Vec<Definition>,
+}
+
+impl<'a> Definitions<'a> {
+    fn new(catalog: &'a Catalog) -> Self {
         Self {
-            list,
-            reads,
-            copyable,
+            catalog,
+            all: Vec::new(),
         }
     }
 
-    /// The copyable queries behind `reads`, those they read included, in the
-    /// order of the list.
-    fn needed(&self, reads: impl IntoIterator<Item = usize>) -> Vec<CommonTableExpression> {
-        self.closure(reads)
-            .into_iter()
-            .map(|index| self.list[index].clone())
+    fn names(&self, scope: &[usize]) -> Vec<&str> {
+        scope
+            .iter()
+            .map(|&id| self.all[id].cte.name.as_str())
             .collect()
     }
 
-    fn closure(&self, reads: impl IntoIterator<Item = usize>) -> BTreeSet<usize> {
-        let mut pending = reads.into_iter().collect::<Vec<_>>();
+    /// Adds the definitions of `list` to `scope`, preparing each data-modifying
+    /// body with those before it.
+    fn add(
+        &mut self,
+        list: &mut [CommonTableExpression],
+        scope: &mut Vec<usize>,
+        in_body: bool,
+    ) -> Result<(), CassieError> {
+        reject_repeated_names(list)?;
+        for cte in list {
+            let modifies = cte_is_modifying(cte);
+            if modifies {
+                if in_body {
+                    return Err(refusal(&cte.name, NESTED));
+                }
+                if let CteQuery::Simple(body) = &mut cte.query {
+                    self.body(&mut body.statement, scope)?;
+                }
+            }
+            let reads = if modifies {
+                Vec::new()
+            } else {
+                at(scope, definition_reads(cte, &self.names(scope)))
+            };
+            let copyable = !modifies && reads.iter().all(|&id| self.all[id].copyable);
+            let volatile = !modifies
+                && (crate::executor::cte_evaluates_volatile(cte, self.catalog)
+                    || reads.iter().any(|&id| self.all[id].volatile));
+            scope.push(self.all.len());
+            self.all.push(Definition {
+                cte: cte.clone(),
+                reads,
+                copyable,
+                volatile,
+                places: 0,
+            });
+        }
+        Ok(())
+    }
+
+    /// What is read through `read`.
+    fn closure(&self, read: impl IntoIterator<Item = usize>) -> BTreeSet<usize> {
+        let mut pending = read.into_iter().collect::<Vec<_>>();
         let mut found = BTreeSet::new();
-        while let Some(index) = pending.pop() {
-            if self.copyable[index] && found.insert(index) {
-                pending.extend(&self.reads[index]);
+        while let Some(id) = pending.pop() {
+            if found.insert(id) {
+                pending.extend(&self.all[id].reads);
             }
         }
         found
     }
 
-    fn refuse(&self, index: usize, reason: &str) -> CassieError {
-        CassieError::Unsupported(format!("WITH query \"{}\" {reason}", self.list[index].name))
+    /// Refuses a place that cannot take copies of `needed` beside its `own`
+    /// definitions.
+    fn check(
+        &self,
+        needed: &[usize],
+        own: &[CommonTableExpression],
+        place: Place,
+    ) -> Result<(), CassieError> {
+        let mut names = own
+            .iter()
+            .map(|cte| cte.name.as_str())
+            .collect::<HashSet<_>>();
+        for &id in needed {
+            let definition = &self.all[id];
+            let name = definition.cte.name.as_str();
+            if !names.insert(name) {
+                return Err(refusal(name, HIDDEN));
+            }
+            if !place.replaces && !definition.copyable {
+                return Err(refusal(name, UNREADABLE));
+            }
+            if !place.once && definition.volatile {
+                return Err(refusal(name, PER_ROW));
+            }
+        }
+        Ok(())
     }
 
-    /// A volatile query that several places read must run once, which a copy
-    /// does not do.
-    fn check_volatile(
-        &self,
-        main: &[WithRead],
-        copied: BTreeSet<usize>,
-        catalog: &Catalog,
+    fn count(&mut self, run: impl IntoIterator<Item = usize>) {
+        for id in run {
+            self.all[id].places += 1;
+        }
+    }
+
+    fn copies(&self, needed: &[usize]) -> Vec<CommonTableExpression> {
+        needed.iter().map(|&id| self.all[id].cte.clone()).collect()
+    }
+
+    /// Gives each query nested in a write copies of the definitions it reads.
+    fn give(
+        &mut self,
+        statement: &mut QueryStatement,
+        scope: &[usize],
+        in_body: bool,
     ) -> Result<(), CassieError> {
-        let mut readers = vec![0_usize; self.list.len()];
-        for index in main
-            .iter()
-            .map(|read| read.index)
-            .chain(self.reads.iter().flatten().copied())
-        {
-            readers[index] += 1;
-        }
-        let mut volatile: Vec<bool> = Vec::with_capacity(self.list.len());
-        for (cte, reads) in self.list.iter().zip(&self.reads) {
-            let calls =
-                !cte_is_modifying(cte) && crate::executor::cte_evaluates_volatile(cte, catalog);
-            volatile.push(calls || reads.iter().any(|index| volatile[*index]));
-        }
-        match copied
+        let mut given = Ok(());
+        for_each_write_query_mut(statement, &mut |nesting, query| {
+            if given.is_ok() {
+                let place = Place {
+                    once: matches!(nesting, Nesting::Source | Nesting::Cell),
+                    replaces: !in_body && nesting != Nesting::Other,
+                };
+                given = self.copy_into(query, scope, place);
+            }
+        });
+        given
+    }
+
+    fn copy_into(
+        &mut self,
+        query: &mut SelectStatement,
+        scope: &[usize],
+        place: Place,
+    ) -> Result<(), CassieError> {
+        // The parser copied the whole list; give what is read instead.
+        query.ctes.retain(|cte| !cte.inherited);
+        let read = at(scope, query_reads(query, &self.names(scope)));
+        let needed = self.closure(read).into_iter().collect::<Vec<_>>();
+        self.check(&needed, &query.ctes, place)?;
+        inherit_definitions(query, &self.copies(&needed));
+        self.count(needed);
+        Ok(())
+    }
+
+    /// A body sees the definitions before it and its own. Its nested queries
+    /// receive copies of those they read, and its list copies of the enclosing
+    /// ones that its source and its own definitions read.
+    fn body(
+        &mut self,
+        statement: &mut QueryStatement,
+        enclosing: &[usize],
+    ) -> Result<(), CassieError> {
+        let Some(own) = list_mut(statement) else {
+            return Ok(());
+        };
+        let mut own = std::mem::take(own);
+        own.retain(|cte| !cte.inherited);
+        let mut scope = enclosing.to_vec();
+        self.add(&mut own, &mut scope, true)?;
+        self.give(statement, &scope, true)?;
+        let read = mutation_source(statement).map_or_else(Vec::new, |source| {
+            at(&scope, source_reads(&source.source, &self.names(&scope)))
+        });
+        let run = self.closure(read.iter().copied());
+        let defined = &scope[enclosing.len()..];
+        let by_own = defined.iter().flat_map(|&id| &self.all[id].reads);
+        let needed = self
+            .closure(read.into_iter().chain(by_own.copied()))
             .into_iter()
-            .find(|index| volatile[*index] && readers[*index] > 1)
+            .filter(|id| enclosing.contains(id))
+            .collect::<Vec<_>>();
+        let place = Place {
+            once: true,
+            replaces: false,
+        };
+        self.check(&needed, &own, place)?;
+        let mut list = self.copies(&needed);
+        for cte in &mut list {
+            cte.inherited = true;
+        }
+        list.append(&mut own);
+        self.count(run);
+        if let Some(slot) = list_mut(statement) {
+            *slot = list;
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, statement: &mut QueryStatement) -> Result<(), CassieError> {
+        let Some(list) = list_mut(statement) else {
+            return Ok(());
+        };
+        let mut list = std::mem::take(list);
+        let mut scope = Vec::new();
+        self.add(&mut list, &mut scope, false)?;
+        self.give(statement, &scope, false)?;
+        // The source is bound over the whole list, and runs once.
+        let place = Place {
+            once: true,
+            replaces: !matches!(statement, QueryStatement::Merge(_)),
+        };
+        if let Some(source) = mutation_source(statement) {
+            let read = at(&scope, source_reads(&source.source, &self.names(&scope)));
+            let run = self.closure(read).into_iter().collect::<Vec<_>>();
+            self.check(&run, &[], place)?;
+            self.count(run);
+        }
+        if let Some(slot) = list_mut(statement) {
+            *slot = list;
+        }
+        Ok(())
+    }
+
+    /// A query passes its definitions on by itself; only its data-modifying
+    /// bodies need copies.
+    fn query(&mut self, select: &mut SelectStatement) -> Result<(), CassieError> {
+        let mut list = std::mem::take(&mut select.ctes);
+        let mut scope = Vec::new();
+        self.add(&mut list, &mut scope, false)?;
+        let read = at(&scope, query_reads(select, &self.names(&scope)));
+        let run = self.closure(read);
+        self.count(run);
+        select.ctes = list;
+        Ok(())
+    }
+
+    /// A volatile definition must run once, which copies do not do.
+    fn check_places(&self) -> Result<(), CassieError> {
+        match self
+            .all
+            .iter()
+            .find(|definition| definition.volatile && definition.places > 1)
         {
-            Some(index) => Err(self.refuse(
-                index,
-                "calls a volatile function and is read in more than one place, \
-                 which is not supported here",
-            )),
+            Some(definition) => Err(refusal(&definition.cte.name, TWICE)),
             None => Ok(()),
         }
     }
 }
 
-const UNREADABLE: &str = "cannot be read here: reading a data-modifying WITH query \
-                          from this place is not supported";
+/// The definitions of `scope` at the positions a walk found.
+fn at(scope: &[usize], positions: Vec<usize>) -> Vec<usize> {
+    positions
+        .into_iter()
+        .map(|position| scope[position])
+        .collect()
+}
 
-/// Rewrites the outermost statement before it is bound.
-///
-/// # Errors
-///
-/// Returns `0A000` when a `WITH` name is in scope where it cannot be read.
-pub(super) fn prepare(
-    statement: &mut QueryStatement,
-    catalog: &Catalog,
-) -> Result<(), CassieError> {
-    let list = match statement {
-        QueryStatement::Explain(explain) => {
-            return prepare(&mut explain.statement.statement, catalog);
-        }
-        QueryStatement::Insert(insert) => insert.ctes.clone(),
-        QueryStatement::Update(update) => update.ctes.clone(),
-        QueryStatement::Delete(delete) => delete.ctes.clone(),
-        QueryStatement::Merge(merge) => merge.ctes.clone(),
-        // A query passes its definitions on by itself; only its
-        // data-modifying bodies do not receive them.
-        QueryStatement::Select(select) if select.ctes.iter().any(cte_is_modifying) => {
-            select.ctes.clone()
-        }
-        _ => return Ok(()),
-    };
-    if list.is_empty() {
-        return Ok(());
-    }
-    let definitions = Definitions::new(list);
-    let main = statement_reads(statement, &definitions.list);
-    let merges = matches!(statement, QueryStatement::Merge(_));
-    let unreadable = main.iter().find(|read| {
-        !definitions.copyable[read.index] && (!read.backed || (merges && read.in_source))
-    });
-    if let Some(read) = unreadable {
-        return Err(definitions.refuse(read.index, UNREADABLE));
-    }
-    let mut copied = definitions.closure(
-        main.iter()
-            .filter(|read| !read.backed)
-            .map(|read| read.index),
-    );
-    for (cte, reads) in definitions.list.iter().zip(&definitions.reads) {
-        if !cte_is_modifying(cte) {
-            continue;
-        }
-        if let Some(index) = reads.iter().find(|index| !definitions.copyable[**index]) {
-            return Err(definitions.refuse(*index, UNREADABLE));
-        }
-        copied.extend(definitions.closure(reads.iter().copied()));
-    }
-    definitions.check_volatile(&main, copied, catalog)?;
+fn refusal(name: &str, reason: &str) -> CassieError {
+    CassieError::Unsupported(format!("WITH query \"{name}\" {reason}"))
+}
 
-    give(statement, &definitions, definitions.list.len());
-    if let Some(list) = list_mut(statement) {
-        for (position, cte) in list.iter_mut().enumerate() {
-            if !cte_is_modifying(cte) {
-                continue;
-            }
-            if let CteQuery::Simple(body) = &mut cte.query {
-                give_body(&mut body.statement, &definitions, position);
-            }
-        }
+fn reject_repeated_names(list: &[CommonTableExpression]) -> Result<(), CassieError> {
+    let mut names = HashSet::new();
+    match list.iter().find(|cte| !names.insert(cte.name.as_str())) {
+        Some(cte) => Err(cassie_runtime::DiagnosticError::new(
+            "42712",
+            format!("WITH query name \"{}\" specified more than once", cte.name),
+        )
+        .into()),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 fn list_mut(statement: &mut QueryStatement) -> Option<&mut Vec<CommonTableExpression>> {
@@ -187,37 +330,88 @@ fn list_mut(statement: &mut QueryStatement) -> Option<&mut Vec<CommonTableExpres
     }
 }
 
-/// Gives each query nested in a write the definitions before `limit` that it
-/// reads.
-fn give(statement: &mut QueryStatement, definitions: &Definitions, limit: usize) {
-    for_each_write_query_mut(statement, &mut |query| {
-        let reads = query_reads(query, &definitions.list)
-            .into_iter()
-            .map(|read| read.index)
-            .filter(|index| *index < limit);
-        inherit_definitions(query, &definitions.needed(reads));
-    });
+fn mutation_source(statement: &QueryStatement) -> Option<&MutationSource> {
+    match statement {
+        QueryStatement::Update(update) => update.from.as_ref(),
+        QueryStatement::Delete(delete) => delete.using.as_ref(),
+        QueryStatement::Merge(merge) => Some(&merge.source),
+        _ => None,
+    }
 }
 
-/// A body sees the definitions before it: its nested queries receive them, and
-/// its own list those its source reads.
-fn give_body(body: &mut QueryStatement, definitions: &Definitions, position: usize) {
-    let reads = statement_reads(body, &definitions.list);
-    give(body, definitions, position);
-    let Some(own) = list_mut(body) else {
-        return;
-    };
-    let has_own = !own.is_empty();
-    let needed = definitions.needed(
-        reads
-            .into_iter()
-            .filter(|read| read.in_source || has_own)
-            .map(|read| read.index)
-            .filter(|index| *index < position),
-    );
-    let inherited = needed
-        .into_iter()
-        .filter(|cte| !own.iter().any(|inner| inner.name == cte.name))
-        .collect::<Vec<_>>();
-    own.splice(0..0, inherited);
+fn is_write(statement: &QueryStatement) -> bool {
+    matches!(
+        statement,
+        QueryStatement::Insert(_)
+            | QueryStatement::Update(_)
+            | QueryStatement::Delete(_)
+            | QueryStatement::Merge(_)
+    )
+}
+
+/// Whether the statement has a list that some part of it does not see by itself.
+fn has_list_to_give(statement: &QueryStatement) -> bool {
+    match statement {
+        QueryStatement::Insert(insert) => !insert.ctes.is_empty(),
+        QueryStatement::Update(update) => !update.ctes.is_empty(),
+        QueryStatement::Delete(delete) => !delete.ctes.is_empty(),
+        QueryStatement::Merge(merge) => !merge.ctes.is_empty(),
+        QueryStatement::Select(select) => select.ctes.iter().any(cte_is_modifying),
+        _ => false,
+    }
+}
+
+fn rewrites(statement: &QueryStatement) -> bool {
+    match statement {
+        QueryStatement::Explain(explain) => rewrites(&explain.statement.statement),
+        _ => has_list_to_give(statement),
+    }
+}
+
+/// Rewrites the outermost statement before it is bound or checked.
+///
+/// # Errors
+///
+/// Returns `0A000` where a `WITH` name is in scope and cannot be read from its
+/// `WITH` query, and `42712` for a name that one list declares twice.
+pub(super) fn prepare(
+    statement: &mut QueryStatement,
+    catalog: &Catalog,
+) -> Result<(), CassieError> {
+    if let QueryStatement::Explain(explain) = statement {
+        return prepare(&mut explain.statement.statement, catalog);
+    }
+    let gives = has_list_to_give(statement);
+    if gives || is_write(statement) {
+        if let Some(name) = forward_reference(statement) {
+            return Err(refusal(&name, FORWARD));
+        }
+    }
+    if !gives {
+        return Ok(());
+    }
+    let mut definitions = Definitions::new(catalog);
+    match statement {
+        QueryStatement::Select(select) => definitions.query(select)?,
+        _ => definitions.write(statement)?,
+    }
+    definitions.check_places()
+}
+
+/// [`prepare`] for a check that runs on the statement as parsed, so that it
+/// sees the same names as the binder.
+///
+/// # Errors
+///
+/// Returns the errors of [`prepare`].
+pub(crate) fn prepared<'s>(
+    statement: &'s QueryStatement,
+    catalog: &Catalog,
+) -> Result<Cow<'s, QueryStatement>, CassieError> {
+    if !rewrites(statement) {
+        return Ok(Cow::Borrowed(statement));
+    }
+    let mut statement = statement.clone();
+    prepare(&mut statement, catalog)?;
+    Ok(Cow::Owned(statement))
 }

@@ -110,6 +110,9 @@ mod statement_snapshot_subqueries;
 #[path = "sql_mutations/dml/joined_column_ambiguity.rs"]
 mod joined_column_ambiguity;
 
+#[path = "sql_mutations/dml/joined_source_search_path.rs"]
+mod joined_source_search_path;
+
 #[path = "sql_mutations/dml/with_names_in_writes.rs"]
 mod with_names_in_writes;
 

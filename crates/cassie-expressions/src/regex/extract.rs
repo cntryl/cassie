@@ -201,14 +201,14 @@ pub(super) fn regexp_substr(
     };
     let mut remaining = occurrence;
     loop {
-        let Some(matched) = matcher.find(input, from, &mut captures, controls)? else {
+        let Some(span) = matcher.find(input, from, &mut captures, controls)? else {
             return Ok(Value::Null);
         };
         remaining -= 1;
         if remaining == 0 {
             break;
         }
-        let Some(next) = advance_after_match(input, matched) else {
+        let Some(next) = advance_after_match(input, span) else {
             return Ok(Value::Null);
         };
         from = next;

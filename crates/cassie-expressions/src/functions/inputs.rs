@@ -219,9 +219,11 @@ pub const fn input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
         | FunctionId::SimilarToEscape
         | FunctionId::Strpos => Some(FunctionInputSignature::Positional(&[25, 25])),
         FunctionId::SplitPart => Some(FunctionInputSignature::Positional(&[25, 25, 23])),
-        FunctionId::Replace | FunctionId::Translate => {
-            Some(FunctionInputSignature::Positional(&[25, 25, 25]))
-        }
+        FunctionId::Replace
+        | FunctionId::Translate
+        | FunctionId::RegexpLike
+        | FunctionId::RegexpMatch
+        | FunctionId::RegexpSplitToArray => Some(FunctionInputSignature::Positional(&[25, 25, 25])),
         FunctionId::Left | FunctionId::Right | FunctionId::Repeat => {
             Some(FunctionInputSignature::Positional(&[25, 23]))
         }
@@ -233,12 +235,8 @@ pub const fn input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
         FunctionId::QuantifiedPattern => {
             Some(FunctionInputSignature::Positional(&[25, 1009, 25, 16, 16]))
         }
-        FunctionId::RegexpLike => Some(FunctionInputSignature::Positional(&[25, 25, 25])),
         FunctionId::RegexpCount => Some(FunctionInputSignature::Positional(&[25, 25, 23, 25])),
         FunctionId::RegexpReplace => Some(FunctionInputSignature::RegexpReplace),
-        FunctionId::RegexpMatch | FunctionId::RegexpSplitToArray => {
-            Some(FunctionInputSignature::Positional(&[25, 25, 25]))
-        }
         FunctionId::RegexpSubstr => Some(FunctionInputSignature::Positional(&[
             25, 25, 23, 23, 25, 23,
         ])),

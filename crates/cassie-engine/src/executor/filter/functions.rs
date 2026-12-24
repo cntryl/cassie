@@ -174,14 +174,7 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
                 super::search_functions::evaluate(name, function, args, search_context, controls)
             })
             .or_else(|| evaluate_vector_function(name, function, args))
-            .or_else(|| {
-                evaluate_cast_function(
-                    name,
-                    args,
-                    controls
-                        .or_else(|| session.and_then(CassieSession::statement_execution_controls)),
-                )
-            })
+            .or_else(|| evaluate_cast_function(name, args, controls))
             .or_else(|| (name == "time_bucket").then(|| evaluate_time_bucket(args)))
     })
 }

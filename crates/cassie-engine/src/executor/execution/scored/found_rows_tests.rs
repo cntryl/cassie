@@ -14,7 +14,7 @@ fn controls() -> QueryExecutionControls {
         query_timeout_ms: 0,
         ..CassieRuntimeLimits::default()
     };
-    QueryExecutionControls::new(&limits, Instant::now())
+    QueryExecutionControls::from_limits(&limits, Instant::now())
 }
 
 fn schema() -> CollectionSchema {

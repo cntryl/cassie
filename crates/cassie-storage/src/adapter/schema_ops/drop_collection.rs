@@ -165,6 +165,7 @@ impl Midge {
         schema_tx
             .delete(Self::projection_key(name))
             .map_err(CassieError::from)?;
+        Self::delete_projection_event_ledger(&mut schema_tx, name)?;
         schema_tx
             .delete(Self::cardinality_key(name))
             .map_err(CassieError::from)?;

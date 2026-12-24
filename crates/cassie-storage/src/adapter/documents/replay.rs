@@ -38,6 +38,8 @@ impl Midge {
             crate::adapter::key_encoding::range_hash_prefix(&collection),
             crate::adapter::key_encoding::root_hash_key(&collection),
             crate::adapter::key_encoding::cardinality_key(&collection),
+            // The events that were replayed into these rows (#2030).
+            crate::adapter::key_encoding::projection_event_prefix(&collection),
         ];
         prefixes.sort();
         prefixes.dedup();

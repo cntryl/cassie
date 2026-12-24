@@ -20,6 +20,7 @@ struct OrderedReadObservation {
     join: Option<OrderedJoinCounts>,
     proof: Option<(usize, &'static str)>,
     column_vector_top_k: bool,
+    hybrid_fallback: Option<&'static str>,
 }
 
 type ExecutorCache = parking_lot::Mutex<Option<Box<dyn std::any::Any + Send>>>;
@@ -95,6 +96,20 @@ impl StatementControlState {
         self.ordered_join
             .as_ref()
             .and_then(|slot| slot.lock().proof)
+    }
+
+    /// Why hybrid search left its indexed path, for `EXPLAIN ANALYZE`.
+    pub fn record_hybrid_fallback(&self, reason: &'static str) {
+        if let Some(slot) = &self.ordered_join {
+            slot.lock().hybrid_fallback = Some(reason);
+        }
+    }
+
+    #[must_use]
+    pub fn hybrid_fallback(&self) -> Option<&'static str> {
+        self.ordered_join
+            .as_ref()
+            .and_then(|slot| slot.lock().hybrid_fallback)
     }
 
     pub fn record_column_vector_top_k(&self) {

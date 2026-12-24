@@ -72,6 +72,16 @@ pub struct CopyExecutionOptions<'a> {
 /// Engine-side error from semantic COPY row processing.
 pub use filter::CopyWhereError as CopyOperationError;
 
+/// Refuses a `COPY ... WHERE` condition that names a parameter. A `COPY` has no
+/// values, and a `$n` in the condition would read the copied columns instead.
+///
+/// # Errors
+///
+/// Returns `42P02` for such a condition.
+pub fn check_where_parameters(predicate: &str) -> Result<(), CassieError> {
+    crate::app::query_parameters::require_values_for_text(predicate, 0)
+}
+
 /// The query worker that evaluates the WHERE clause of one COPY.
 pub struct CopyWorker(QueryWorkerPermit);
 
@@ -507,6 +517,7 @@ impl CopyFromOperation {
         }
         let filter_rows_memory;
         if let Some(predicate) = options.where_clause {
+            check_where_parameters(predicate)?;
             let (accepted, memory) = filter::filter_rows_for_operation(
                 &self.cassie,
                 &operation_session,

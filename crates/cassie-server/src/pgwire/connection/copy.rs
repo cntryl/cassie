@@ -287,6 +287,9 @@ fn bind_copy_from_stdin(
         &force_not_null,
         cancellation,
     )?;
+    if let Some(predicate) = request.where_clause.as_deref() {
+        crate::app::transport::copy::check_where_parameters(predicate)?;
+    }
     let statement = operation.statement().clone();
     #[cfg(test)]
     let test_context = (

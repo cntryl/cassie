@@ -90,6 +90,8 @@ Cassie does not currently expose a named database-image capability or a non-admi
 | Cancellation | Backend key data plus PostgreSQL cancel requests using process ID and secret |
 | Copy ingestion | Supported CSV `COPY FROM STDIN` workflow |
 
+A statement that names `$n` without a value for it fails with `42P02` (`there is no parameter $n`) before it reads or changes anything. This holds for simple queries, REST, the embedded API, `EXECUTE` arguments, cursors, `COPY (query)`, `COPY ... WHERE` and `CALL` arguments. NULL is a value. In `PREPARE` and in a function or procedure definition `$n` names an argument. Cassie does not pass the values of an extended-protocol request on to the query of a `DECLARE` or to the arguments of an `EXECUTE`, so both refuse a parameter there too.
+
 ## Mutation and DDL Subset
 
 - Upsert uses `INSERT ... ON CONFLICT`. `DO NOTHING` accepts an optional target; `DO UPDATE` requires an explicit primary-key, unique-constraint, or plain unique scalar-index target and supports existing-row expressions, `excluded.<column>`, parameters, a `WHERE` filter, and `RETURNING`. A subquery there reads the data as the statement began and can name the row being updated, by the table name or its alias, and `excluded`; a column of the target named without either is refused as ambiguous.

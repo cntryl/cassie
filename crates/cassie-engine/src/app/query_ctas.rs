@@ -3,8 +3,8 @@ use std::mem::size_of;
 
 use super::{Cassie, CassieSession, QueryStatement, Value};
 use crate::sql::ast::{
-    CreateTableAsClause, CreateTableStatement, FieldDefinition, InsertSource, ParsedStatement,
-    QuerySource, SelectStatement, SessionObjectStatement,
+    CreateTableAsClause, CreateTableStatement, FieldDefinition, IdentifierPath, InsertSource,
+    ParsedStatement, QuerySource, SelectStatement, SessionObjectStatement,
 };
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
@@ -130,7 +130,7 @@ impl Cassie {
         )?;
         let fields = self.ctas_target_fields(session, as_query, &columns)?;
         let create_table = ParsedStatement {
-            raw_sql: format!("CREATE TABLE {}", target.table),
+            raw_sql: format!("CREATE TABLE {}", written_name(&target.table)),
             statement: QueryStatement::CreateTable(CreateTableStatement {
                 table: target.table.clone(),
                 fields,
@@ -188,15 +188,14 @@ impl Cassie {
         target: &CreateTableStatement,
         query: &ParsedStatement,
     ) -> Result<ParsedStatement, CassieError> {
-        let sql = format!("INSERT INTO {} {}", target.table, query.raw_sql);
+        let name = written_name(&target.table);
+        let sql = format!("INSERT INTO {name} {}", query.raw_sql);
         let select = match &query.statement {
             QueryStatement::Select(select) if !is_values_list(select, &query.raw_sql) => select,
             _ => return self.parse_statement_for_session(Some(session), &sql),
         };
-        let mut insert = self.parse_statement_for_session(
-            Some(session),
-            &format!("INSERT INTO {} SELECT 1", target.table),
-        )?;
+        let mut insert = self
+            .parse_statement_for_session(Some(session), &format!("INSERT INTO {name} SELECT 1"))?;
         if let QueryStatement::Insert(statement) = &mut insert.statement {
             statement.source = InsertSource::Select(select.clone());
             // As `WITH ... INSERT` does.
@@ -328,7 +327,8 @@ impl Cassie {
             .map(|index| format!("${index}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let insert_sql = format!("INSERT INTO {} VALUES ({placeholders})", target.table);
+        let name = written_name(&target.table);
+        let insert_sql = format!("INSERT INTO {name} VALUES ({placeholders})");
         let insert = self.parse_statement_for_session(Some(session), &insert_sql)?;
         let fingerprint = crate::runtime::sql_fingerprint(&insert);
         let mut inserted = 0_u64;
@@ -355,6 +355,19 @@ impl Cassie {
         }
         Ok(inserted)
     }
+}
+
+/// The target's name in a statement that Cassie writes itself. A name with a
+/// `$` stays quoted, so that a table called `"$1"` is not read as a parameter.
+fn written_name(table: &IdentifierPath) -> String {
+    if !table.as_str().contains('$') {
+        return table.to_string();
+    }
+    table
+        .values()
+        .map(|part| format!("\"{}\"", part.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(".")
 }
 
 /// Whether `sql` is a bare `VALUES` list, which `INSERT` reads as its rows.

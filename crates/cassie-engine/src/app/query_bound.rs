@@ -226,6 +226,7 @@ impl Cassie {
             if statement.as_query.is_some() {
                 self.ensure_session_database_access(session)?;
                 self.ensure_statement_can_execute(session, &parsed, controls)?;
+                super::query_parameters::require_parameter_values(&parsed, parameters.0.len())?;
                 if session.is_transaction_active()
                     && !matches!(&parsed.statement, QueryStatement::Transaction(_))
                 {
@@ -466,6 +467,7 @@ impl Cassie {
             crate::midge::adapter::PublicationControlScope::enter(Some(controls));
         self.ensure_session_database_access(session)?;
         self.ensure_statement_can_execute(session, &parsed, controls)?;
+        super::query_parameters::require_parameter_values(&parsed, parameters.0.len())?;
         if session.is_transaction_active()
             && !matches!(&parsed.statement, QueryStatement::Transaction(_))
         {

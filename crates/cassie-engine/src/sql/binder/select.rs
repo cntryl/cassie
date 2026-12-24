@@ -66,7 +66,11 @@ pub(super) fn bind_select_with_lateral_fields(
     select.source = source;
     select.ctes = bound_ctes;
     super::aliases::join_using::lower_select(&mut select, catalog, &scope, context)?;
+    let positions = super::order_positions::written(&select, catalog, &scope)?;
     super::aliases::lower_select(&mut select, catalog, &scope, lateral_fields, set.is_some())?;
+    if let Some(positions) = positions {
+        positions.resolve(&mut select, set.is_some())?;
+    }
     let own_fields = source_fields(catalog, &select.source, &scope)?;
     let grouped_fields = (!lateral_fields.is_empty()).then(|| own_fields.clone());
     let known_fields = super::references::fields_with_outer_scope(own_fields, lateral_fields);
@@ -442,6 +446,7 @@ fn bind_query_source_with_lateral_fields(
                 &visible_lateral_fields,
                 context,
             )?;
+            super::output_names::name_function_columns(&mut select.projection);
             // The enclosing query types its own expressions from this output.
             super::subquery_types::annotate_source(&mut select, scope, catalog, context);
             Ok(QuerySource::Subquery {

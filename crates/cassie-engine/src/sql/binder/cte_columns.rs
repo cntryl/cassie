@@ -54,6 +54,8 @@ pub(super) fn bind_declarations(
             )?,
         };
 
+        super::super::output_names::name_with_query_columns(&mut query);
+
         let (_, mut stored_aliases) = cte_column_aliases(
             &cte.name,
             &declared_aliases,

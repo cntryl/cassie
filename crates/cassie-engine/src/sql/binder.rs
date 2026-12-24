@@ -185,6 +185,10 @@ pub(crate) use vector_dependencies::{data_type_uses_vector, select_uses_vector_e
 #[path = "binder/view_dependencies.rs"]
 mod view_dependencies;
 pub(crate) use view_dependencies::{select_referenced_graphs, select_referenced_relations};
+#[path = "binder/order_positions.rs"]
+mod order_positions;
+#[path = "binder/output_names.rs"]
+mod output_names;
 #[path = "binder/search_field_case.rs"]
 mod search_field_case;
 #[path = "binder/select.rs"]

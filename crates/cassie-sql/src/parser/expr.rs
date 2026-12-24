@@ -39,6 +39,7 @@ mod unary_numeric;
 
 pub(super) use numeric_literals::is_numeric_mantissa;
 pub(super) use string_literals::unicode_identifier_prefix;
+pub(super) use subquery_syntax::is_query;
 pub(super) use subquery_syntax::output_name as subquery_output_name;
 
 pub(super) fn split_csv(s: &str) -> Vec<&str> {

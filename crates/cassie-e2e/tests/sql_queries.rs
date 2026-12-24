@@ -229,6 +229,9 @@ mod reserved_id_alter_table_shadowing;
 #[path = "sql_queries/ordering/order_by_ordinals.rs"]
 mod order_by_ordinals;
 
+#[path = "sql_queries/ordering/order_by_star_positions.rs"]
+mod order_by_star_positions;
+
 #[path = "sql_queries/grammar/identifiers/case_resolution.rs"]
 mod identifier_case_resolution;
 
@@ -380,3 +383,6 @@ mod array_empty_null_scale;
 
 #[path = "sql_queries/types/temporal/text_clock_defaults.rs"]
 mod text_clock_defaults;
+
+#[path = "sql_queries/joins/parenthesized_joins.rs"]
+mod join_parentheses;

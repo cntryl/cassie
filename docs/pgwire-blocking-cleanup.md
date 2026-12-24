@@ -32,8 +32,9 @@ blocking spawn reads and explicitly clones that resource on the async task befor
 spawning. The clone lives outside the complete operation-and-cleanup closure, so
 panic, waiter abort, disconnect and listener shutdown cannot return the slot while
 the started worker or its cleanup still runs. Queued cancellation drops the clone
-without executing a new operation or cleanup. There is no extra query permit and
-COPY WHERE retains its existing nested-query admission precedence.
+without executing a new operation or cleanup. There is no extra query permit for
+this resource. A wire `COPY` with a `WHERE` clause waits for one query worker and
+evaluates all of its rows on it.
 
 The finite bound is per configured listener: at most one blocking continuation per
 admitted connection, because the connection loop awaits its boundaries serially

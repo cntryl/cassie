@@ -113,8 +113,8 @@ fn should_let_the_owner_finish_while_a_session_waits_for_its_row() {
             let mut contention = Contention::start(1, BUMP).await;
             let mut waiter = contention.blocked(sql, 1).await;
             contention.owner_runs(&[BUMP_OTHER, "COMMIT"]).await;
-            let waited = wire::error_code(&waiter.answer().await);
-            (waited, contention.values(1).await)
+            let reply = wire::error_code(&waiter.answer().await);
+            (reply, contention.values(1).await)
         })
     });
 
@@ -139,11 +139,11 @@ fn should_let_the_owner_finish_while_more_sessions_wait_than_workers_exist() {
             }
             contention.owner_runs(&[BUMP_OTHER, "COMMIT"]).await;
             contention.owner_runs(&[BUMP_OTHER]).await;
-            let mut waited = Vec::new();
+            let mut reply = Vec::new();
             for waiter in &mut waiters {
-                waited.push(wire::error_code(&waiter.answer().await));
+                reply.push(wire::error_code(&waiter.answer().await));
             }
-            (waited, contention.values(1).await)
+            (reply, contention.values(1).await)
         })
     });
 
@@ -167,16 +167,16 @@ fn should_answer_an_unrelated_read_while_sessions_wait_for_a_row() {
         let mut reader = contention.session().await;
         let read = scalar(&reader.run("SELECT v FROM other").await);
         contention.owner_runs(&["COMMIT"]).await;
-        let waited = [first.answer().await, second.answer().await];
-        (read, waited.map(|frames| wire::error_code(&frames)))
+        let reply = [first.answer().await, second.answer().await];
+        (read, reply.map(|frames| wire::error_code(&frames)))
     };
 
     // Act
-    let (read, waited) = run(scenario);
+    let (read, reply) = run(scenario);
 
     // Assert
     assert_eq!(read, Some("0".to_owned()));
-    assert_eq!(waited, [None, None]);
+    assert_eq!(reply, [None, None]);
 }
 
 #[test]
@@ -195,14 +195,14 @@ fn should_let_the_owner_finish_while_a_session_waits_for_its_unique_key() {
             let mut contention = Contention::start(1, TAKE_KEY).await;
             let mut waiter = contention.blocked(sql, 1).await;
             contention.owner_runs(&["SELECT v FROM other", end]).await;
-            let waited = wire::error_code(&waiter.answer().await);
-            (waited, contention.values(7).await)
+            let reply = wire::error_code(&waiter.answer().await);
+            (reply, contention.values(7).await)
         })
     });
 
     // Assert
-    for ((sql, end, waited, held), outcome) in cases.into_iter().zip(outcomes) {
-        assert_eq!(outcome, (waited, values(held, "0")), "{sql}; {end}");
+    for ((sql, end, reply, held), outcome) in cases.into_iter().zip(outcomes) {
+        assert_eq!(outcome, (reply, values(held, "0")), "{sql}; {end}");
     }
 }
 
@@ -224,18 +224,18 @@ fn should_let_the_owner_publish_a_table_while_a_session_waits() {
                 contention
                     .owner_runs(&["CREATE TABLE added (id INT)", "COMMIT"])
                     .await;
-                let waited = wire::error_code(&waiter.answer().await);
-                (waited, contention.values(id).await)
+                let reply = wire::error_code(&waiter.answer().await);
+                (reply, contention.values(id).await)
             })
         })
     });
 
     // Assert
     for (workers, outcomes) in workers.iter().zip(outcomes) {
-        for ((_, sql, _, waited, held), outcome) in cases.iter().zip(outcomes) {
+        for ((_, sql, _, reply, held), outcome) in cases.iter().zip(outcomes) {
             assert_eq!(
                 outcome,
-                (waited.clone(), values(held, "0")),
+                (reply.clone(), values(held, "0")),
                 "{workers} workers: {sql}"
             );
         }
@@ -283,17 +283,17 @@ fn should_report_a_deadlock_of_two_transactions_on_one_worker() {
         contention.block(&mut waiter, BUMP, 1).await;
         let refused = wire::error_code(&contention.owner.run(BUMP_OTHER).await);
         contention.owner_runs(&["ROLLBACK"]).await;
-        let waited = wire::error_code(&waiter.answer().await);
+        let reply = wire::error_code(&waiter.answer().await);
         assert_eq!(wire::error_code(&waiter.run("COMMIT").await), None);
-        (refused, waited, contention.values(1).await)
+        (refused, reply, contention.values(1).await)
     };
 
     // Act
-    let (refused, waited, stored) = run(scenario);
+    let (refused, reply, stored) = run(scenario);
 
     // Assert
     assert_eq!(refused, code("40P01"));
-    assert_eq!(waited, None);
+    assert_eq!(reply, None);
     assert_eq!(stored, values("1", "1"));
 }
 

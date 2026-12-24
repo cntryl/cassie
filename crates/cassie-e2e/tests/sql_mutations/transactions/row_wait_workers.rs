@@ -54,13 +54,13 @@ fn should_let_an_embedded_owner_finish_while_a_session_waits_for_its_row() {
     }
 
     // Act
-    let (waiting, moved_on, committed, waited) = std::thread::scope(|scope| {
+    let (waiting, moved_on, committed, reply) = std::thread::scope(|scope| {
         let worker = scope.spawn(|| cassie.execute_sql(&waiter, BUMP, vec![]));
         let waiting = waits_without_worker(&cassie);
         let moved_on = cassie.execute_sql(&owner, "UPDATE held SET v = v + 1 WHERE id = 2", vec![]);
         let committed = cassie.execute_sql(&owner, "COMMIT", vec![]);
-        let waited = worker.join().expect("waiting session");
-        (waiting, moved_on, committed, waited)
+        let reply = worker.join().expect("waiting session");
+        (waiting, moved_on, committed, reply)
     });
     let stored = cassie
         .execute_sql(&owner, "SELECT id, v FROM held ORDER BY id", vec![])
@@ -70,7 +70,7 @@ fn should_let_an_embedded_owner_finish_while_a_session_waits_for_its_row() {
     assert!(waiting, "the second writer must wait without the worker");
     moved_on.expect("the owner's next statement gets the worker");
     committed.expect("commit");
-    waited.expect("the waiting session applies its update");
+    reply.expect("the waiting session applies its update");
     assert_eq!(
         stored.rows().to_vec(),
         vec![

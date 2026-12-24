@@ -12,6 +12,9 @@ pub(super) struct ResultTypes {
     parameter_types: Vec<i32>,
     contextual_parameters: bool,
     resolved_coalesce_domains: bool,
+    /// Set when the source names a CTE whose schema is not yet in scope, so
+    /// column types in this scope are unknown rather than absent.
+    unresolved_cte_source: bool,
     functions: std::collections::HashMap<String, crate::catalog::FunctionMeta>,
     graph: Option<crate::types::graph::GraphDescriptors>,
 }
@@ -301,6 +304,7 @@ impl ResultTypes {
                 parameter_types,
             )
         })();
+        let mut unresolved_cte_source = false;
         let schema = match infer {
             Ok(mut schema) => {
                 super::inference::append_source_qualifiers(source, catalog, &schemas, &mut schema)?;
@@ -312,6 +316,7 @@ impl ResultTypes {
             {
                 // A CTE body is bound before its enclosing CTE schemas exist.
                 // The enclosing select repeats validation with those schemas.
+                unresolved_cte_source = true;
                 Schema { fields: Vec::new() }
             }
             Err(error) => return Err(error),
@@ -350,6 +355,7 @@ impl ResultTypes {
             parameter_types: parameter_types.to_vec(),
             contextual_parameters: false,
             resolved_coalesce_domains: false,
+            unresolved_cte_source,
             graph: catalog.graph_descriptors(&context.database),
         })
     }
@@ -419,6 +425,12 @@ impl ResultTypes {
                     });
                 let mut result = DataType::Null;
                 for arg in &function.args {
+                    // An unresolved CTE column has no type here, so inference
+                    // would fall back to a default such as TEXT. The enclosing
+                    // select validates this argument with the resolved schema.
+                    if self.unresolved_cte_source && contains_column(arg) {
+                        continue;
+                    }
                     if let Some(mut arg_type) = super::inference::infer_expr_type(
                         arg,
                         &self.schema,
@@ -748,6 +760,10 @@ fn validate_nested_source(
         }
         _ => Ok(()),
     }
+}
+
+fn contains_column(expr: &Expr) -> bool {
+    matches!(expr, Expr::Column(_)) || expr.any_child(contains_column)
 }
 
 fn expression_contains_coalesce(expr: &Expr) -> bool {

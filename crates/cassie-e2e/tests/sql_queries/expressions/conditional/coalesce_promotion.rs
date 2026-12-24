@@ -97,6 +97,46 @@ fn should_preserve_coalesce_operand_evaluation_laws() {
 }
 
 #[test]
+fn should_resolve_coalesce_over_earlier_cte_aggregate() {
+    // Arrange
+    let fixture = sql_fixture(
+        "coalesce-cte-aggregate",
+        &[
+            "CREATE TABLE a (id INT PRIMARY KEY, v INT)",
+            "INSERT INTO a VALUES (1, 5), (2, 7)",
+        ],
+    );
+
+    // Act
+    let total = fixture.rows(
+        "WITH x AS (SELECT id FROM a), b AS (SELECT coalesce(max(id), 0) AS m FROM x) SELECT m FROM b",
+    );
+    let series = fixture.rows(
+        "WITH RECURSIVE x AS (SELECT id FROM a), c AS (SELECT coalesce(min(id), 0) AS i FROM x UNION ALL SELECT i + 1 FROM c WHERE i < 3) SELECT i FROM c",
+    );
+    let mismatched = fixture.error(
+        "WITH x AS (SELECT id FROM a), b AS (SELECT coalesce(max(id), 'a') AS m FROM x) SELECT m FROM b",
+    );
+
+    // Assert
+    assert_eq!(total, vec![vec![Value::Int64(2)]]);
+    assert_eq!(
+        series,
+        vec![
+            vec![Value::Int64(1)],
+            vec![Value::Int64(2)],
+            vec![Value::Int64(3)],
+        ]
+    );
+    assert!(
+        mismatched
+            .to_string()
+            .contains("incompatible COALESCE result types"),
+        "{mismatched}"
+    );
+}
+
+#[test]
 fn should_promote_coalesce_at_mutation_expression_boundaries() {
     // Arrange
     let fixture = sql_fixture(

@@ -3,6 +3,7 @@
 //! before 1 or after 9999.
 
 use cassie::app::{Cassie, CassieSession};
+use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
 use cassie_storage::adapter::StorageFamily;
 use serde_json::{json, Value as JsonValue};
@@ -426,4 +427,87 @@ fn should_rebuild_the_missing_entries_of_a_restored_database() {
     // Assert
     assert_eq!(answered, expected_answers());
     assert_eq!(counter(&cassie, "fallback_scans"), 0);
+}
+
+/// Too small to rebuild the index of 401 rows, large enough to query them.
+const SMALL_BUDGET: usize = 224 * 1024;
+
+/// Seeds `events` with an infinity row and an index that is behind its table.
+fn seed_index_behind_its_table(cassie: &Cassie, session: &CassieSession) {
+    create_table(cassie, session, "events", "TIMESTAMP");
+    run(
+        cassie,
+        session,
+        "INSERT INTO events (id, tenant, at) \
+         SELECT i, 't' || (i % 3), TIMESTAMP '2026-01-01 00:00:00' + (i || ' minutes')::interval \
+         FROM generate_series(1, 400) AS g(i)",
+    );
+    run(
+        cassie,
+        session,
+        "INSERT INTO events VALUES (401, 't1', 'infinity')",
+    );
+    create_index(
+        cassie,
+        session,
+        "events",
+        "(at) WITH (bucket_width = '1 hour', partition_by = tenant)",
+    );
+    let index = sidecar(cassie, "events");
+    let mut manifest = index.manifest;
+    let generation = manifest["generation"].as_u64().expect("generation");
+    manifest["generation"] = json!(generation - 1);
+    cassie
+        .midge
+        .raw_put(
+            StorageFamily::Data,
+            &index.manifest_key,
+            &serde_json::to_vec(&manifest).expect("encode manifest"),
+        )
+        .expect("leave the index behind");
+}
+
+#[test]
+fn should_restore_a_database_whose_index_repair_does_not_fit() {
+    // Arrange
+    let source = support::new_in_memory_cassie().expect("source");
+    source.startup().expect("startup");
+    let session = source.create_session("tester", None);
+    seed_index_behind_its_table(&source, &session);
+    let mut backup = source.begin_database_backup("postgres").expect("backup");
+    let mut image = Vec::new();
+    while let Some(chunk) = backup.next_chunk().expect("image chunk") {
+        image.extend_from_slice(&chunk);
+    }
+    let mut config =
+        support::with_test_root_password(CassieRuntimeConfig::from_env().expect("config"));
+    config.limits.query_memory_budget_bytes = SMALL_BUDGET;
+    let target = Cassie::new_in_memory_with_config(config).expect("target");
+    target.startup().expect("startup");
+
+    // Act
+    let mut restore = target.begin_database_restore("restored").expect("staging");
+    restore.push_chunk(&image).expect("image");
+    let published = restore.finish();
+
+    // Assert
+    published.expect("publish");
+    let restored = target.create_session("tester", Some("restored".to_owned()));
+    let reported = target
+        .execute_sql(
+            &restored,
+            "SELECT artifact FROM pg_catalog.pg_maintenance_debt",
+            vec![],
+        )
+        .expect("maintenance debt");
+    assert!(
+        format!("{:?}", reported.rows()).contains("time_series_repair:events_at"),
+        "{:?}",
+        reported.rows()
+    );
+    assert_eq!(
+        ids(&target, &restored, "events", "at >= 'infinity'"),
+        vec![401]
+    );
+    assert_eq!(counter(&target, "bucket_native_hits"), 0);
 }

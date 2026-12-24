@@ -242,6 +242,9 @@ mod conditional_type_diagnostics;
 #[path = "pgwire_extended/parameters/operator_resolution.rs"]
 mod parameter_operator_resolution;
 
+#[path = "pgwire_extended/parameters/concatenation.rs"]
+mod parameter_concatenation;
+
 #[path = "pgwire_extended/aggregates/windows/statistical_filter.rs"]
 mod statistical_filter_windows;
 

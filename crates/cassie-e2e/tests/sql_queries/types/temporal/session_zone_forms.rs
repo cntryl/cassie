@@ -110,6 +110,26 @@ fn should_apply_the_session_time_zone_to_quantified_comparisons() {
 }
 
 #[test]
+fn should_apply_the_session_time_zone_to_array_comparisons() {
+    // Arrange
+    let fixture = new_york("issue-2021-arrays");
+    let predicates = [
+        "at = ANY (ARRAY[local_at])",
+        "at <> ALL (ARRAY[local_at])",
+        "local_at = ANY (ARRAY[at])",
+        "at = ANY (ARRAY[TIMESTAMP '1999-01-01 00:00:00', TIMESTAMP '2025-12-31 21:00:00'])",
+        "day = ANY (ARRAY[TIMESTAMP '2025-12-31 00:00:00'])",
+        "TIMESTAMPTZ '2026-01-01 02:00:00+00' = ANY (ARRAY[TIMESTAMP '2025-12-31 21:00:00'])",
+    ];
+
+    // Act
+    let found = answers(&fixture, &predicates);
+
+    // Assert
+    assert_eq!(found, [true, false, true, true, true, true]);
+}
+
+#[test]
 fn should_apply_the_session_time_zone_to_constant_comparisons() {
     // Arrange
     let fixture = new_york("issue-2021-constants");

@@ -45,8 +45,8 @@ impl<'a> DispatchAdmission<'a> {
         (!self.disconnected.load(Ordering::Relaxed)).then_some(result)
     }
 
-    /// Reads more input of a statement that already runs. What a client sent before it left
-    /// still counts.
+    /// Reads more input of a statement that already runs. A client that has left does not end
+    /// this read, because the statement notices that itself.
     pub(super) async fn read_more<T>(&self, read: impl Future<Output = T>) -> Option<T> {
         tokio::select! {
             biased;

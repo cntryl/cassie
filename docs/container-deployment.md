@@ -43,11 +43,19 @@ storage and exits. A pgwire session ends like this:
 - A statement that waits for a query worker is canceled with `57014`. This
   includes the later statements of a message with several.
 
-As always, a write is stored only when `ReadyForQuery` follows its answer. A
-simple query that runs at the stop still commits and sends it. The extended
-protocol, which most drivers use, commits at the `Sync` message, and the server
-reads no message after the stop. So a write that runs outside an explicit
-transaction can send its command tag, then receive `57P01`, and is rolled back.
+A write is confirmed when `ReadyForQuery` follows its answer and no error came
+before it. When the connection ends without `ReadyForQuery`, the client cannot
+know the outcome and must check before it repeats the write:
+
+- A single `INSERT`, `UPDATE` or `DELETE` outside a transaction block is rolled
+  back when it uses the extended protocol, as most drivers do. It commits at the
+  `Sync` message, and the server reads no message after the stop. The client can
+  receive the command tag and then `57P01`. As a simple query it commits and is
+  confirmed.
+- A `COMMIT` or a schema change that runs at the stop takes effect, although the
+  extended protocol then sends no `ReadyForQuery`.
+- A simple query with several statements is rolled back when the stop cancels one
+  of them, also for the statements that have already sent their command tag.
 
 `57P01` tells a driver or connection pool that this was a planned stop and that it
 can connect again.
@@ -56,8 +64,10 @@ A stop takes about as long as the longest running statement needs. These setting
 and statements decide the longest time:
 
 - `CASSIE_QUERY_TIMEOUT_MS`, 30 seconds by default. With `0` there is no limit.
-- `CASSIE_PGWIRE_WRITE_TIMEOUT_MS`, 10 seconds by default, for a client that stops
-  reading its answer.
+- `CASSIE_PGWIRE_WRITE_TIMEOUT_MS` and `CASSIE_REST_WRITE_TIMEOUT_MS`, 10 seconds
+  by default, for a client that stops reading its answer. The time starts again
+  whenever the client reads something, so a client that reads a large answer
+  slowly delays the stop until it has all of it.
 - `BACKUP DATABASE` has no deadline, and `CREATE INDEX` can run past its deadline.
 - Closing one connection takes at most one second, and all are closed at the same
   time. Closing storage comes last.

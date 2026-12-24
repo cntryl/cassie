@@ -874,24 +874,8 @@ fn parse_non_subquery_source(raw: &str, lateral: bool) -> Result<QuerySource, Sq
     if let Some(source) = parse_jsonpath_table_function(raw, lateral)? {
         return Ok(source);
     }
-    if let Some((sample_position, sample_end)) =
-        super::clauses::find_top_level_keyword_span(raw, 0, "tablesample")
-    {
-        let (path, remainder) = parse_relation_path_prefix(&raw[..sample_position])?;
-        if !remainder.is_empty() {
-            return Err(SqlError::syntax(
-                "TABLESAMPLE must follow a base relation".into(),
-            ));
-        }
-        let (method, rate, repeatable, alias_tail) =
-            query_table_sample::parse_table_sample_clause(&raw[sample_end..])?;
-        let source = QuerySource::TableSample {
-            source: Box::new(QuerySource::Collection(path)),
-            method,
-            rate,
-            repeatable,
-        };
-        return relation_alias::parse(source, alias_tail);
+    if let Some(sample) = super::clauses::find_top_level_keyword_span(raw, 0, "tablesample") {
+        return query_table_sample::parse_sampled_source(raw, sample);
     }
     if let Some(open) = raw.find('(') {
         if crate::registry::functions::is_catalog_table(raw[..open].trim()) {

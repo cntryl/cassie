@@ -138,6 +138,31 @@ fn should_read_the_outer_column_in_other_clauses_of_an_aliased_subquery() {
 }
 
 #[test]
+fn should_sort_by_the_column_of_a_table_whose_name_an_output_takes() {
+    // Arrange
+    let fixture = order_fixture("output_takes_column_name");
+    let cases = [
+        ("SELECT v AS id FROM s ORDER BY s.id", [3, 2, 1]),
+        ("SELECT v AS id FROM s ORDER BY public.s.id", [3, 2, 1]),
+        (
+            "SELECT s.v AS id FROM s JOIN o ON o.id > 0 GROUP BY s.id, s.v ORDER BY s.id",
+            [3, 2, 1],
+        ),
+        ("SELECT v AS id FROM s ORDER BY id", [1, 2, 3]),
+    ];
+
+    // Act
+    let results = cases.map(|(sql, _)| fixture.rows(sql));
+    let last = fixture.rows("SELECT v AS id FROM s ORDER BY s.id DESC LIMIT 1");
+
+    // Assert
+    for ((sql, expected), rows) in cases.into_iter().zip(results) {
+        assert_eq!(rows, expected.map(|v| vec![Value::Int64(v)]), "{sql}");
+    }
+    assert_eq!(last, numbers(&[&[1]]));
+}
+
+#[test]
 fn should_sort_groups_by_a_qualified_column_whose_name_an_output_takes() {
     // Arrange
     let fixture = order_fixture("qualified_group_order");

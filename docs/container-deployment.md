@@ -43,19 +43,22 @@ storage and exits. A pgwire session ends like this:
 - A statement that waits for a query worker is canceled with `57014`. This
   includes the later statements of a message with several.
 
-A write is confirmed when `ReadyForQuery` follows its answer and no error came
-before it. When the connection ends without `ReadyForQuery`, the client cannot
-know the outcome and must check before it repeats the write:
+Outside a transaction block, a write is confirmed when `ReadyForQuery` follows its
+answer and no error came before it. Inside a block, nothing is confirmed before
+the `ReadyForQuery` of its `COMMIT`. When the connection ends without
+`ReadyForQuery`, the client cannot know the outcome and must check before it
+repeats the write:
 
-- A single `INSERT`, `UPDATE` or `DELETE` outside a transaction block is rolled
+- A single `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE` outside a block is rolled
   back when it uses the extended protocol, as most drivers do. It commits at the
   `Sync` message, and the server reads no message after the stop. The client can
   receive the command tag and then `57P01`. As a simple query it commits and is
   confirmed.
-- A `COMMIT` or a schema change that runs at the stop takes effect, although the
-  extended protocol then sends no `ReadyForQuery`.
+- A `COMMIT`, or a schema change outside a block, that runs at the stop
+  takes effect, although the extended protocol then sends no `ReadyForQuery`.
 - A simple query with several statements is rolled back when the stop cancels one
-  of them, also for the statements that have already sent their command tag.
+  of them, also for the statements that have already sent their command tag. Only
+  what a `COMMIT` in the same message has already stored stays.
 
 `57P01` tells a driver or connection pool that this was a planned stop and that it
 can connect again.

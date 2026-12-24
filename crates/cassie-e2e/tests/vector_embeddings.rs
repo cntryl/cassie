@@ -155,6 +155,11 @@ mod filtered_vector_contract;
 #[path = "vector_embeddings/filtered/filtered_vector_snapshots.rs"]
 mod filtered_vector_snapshots;
 
+#[path = "support/typed_search.rs"]
+mod support_typed_search;
+#[path = "vector_embeddings/filtered/typed_conditions.rs"]
+mod typed_conditions;
+
 #[path = "vector_embeddings/hybrid/tenant_hybrid_candidates.rs"]
 mod tenant_hybrid_candidates;
 

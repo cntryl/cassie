@@ -75,6 +75,12 @@ mod scored_field_case;
 #[path = "support/read_equivalence.rs"]
 mod support_read_equivalence;
 
+// The rows of a search have the types of the columns, on every plan.
+#[path = "support/typed_search.rs"]
+mod support_typed_search;
+#[path = "search/retrieval/typed_conditions.rs"]
+mod typed_conditions;
+
 // Incremental full-text index maintenance: equivalence, write cost, interruption.
 #[path = "search/index_lifecycle/fulltext_block_maintenance.rs"]
 mod fulltext_block_maintenance;

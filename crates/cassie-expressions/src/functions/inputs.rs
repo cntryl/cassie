@@ -51,6 +51,7 @@ pub fn aggregate_accepts_input(id: FunctionId, data_type: &DataType) -> bool {
                 | DataType::BigInt
                 | DataType::Float
                 | DataType::Text
+                | DataType::Name
                 | DataType::Char { .. }
                 | DataType::Varchar { .. }
                 | DataType::Bytea
@@ -72,6 +73,7 @@ pub fn aggregate_accepts_input(id: FunctionId, data_type: &DataType) -> bool {
             data_type,
             DataType::Null
                 | DataType::Text
+                | DataType::Name
                 | DataType::Char { .. }
                 | DataType::Varchar { .. }
                 | DataType::Bytea

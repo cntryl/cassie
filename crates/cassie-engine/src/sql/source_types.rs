@@ -30,6 +30,8 @@ pub(crate) fn source_field_type_map_with_parameters(
             alias,
             column_aliases,
         } => {
+            let bound = with_query(source, ctes);
+            let source = bound.as_ref().unwrap_or(source);
             let mut fields = FieldTypeMap::new();
             let qualifier = cassie_binder::aliases::qualifier(alias);
             let visible_qualifier = super::ColumnIdentifierPath::parse(alias)
@@ -59,7 +61,7 @@ pub(crate) fn source_field_type_map_with_parameters(
                     fields.insert(format!("{qualifier}.{physical}"), field.data_type);
                 }
             } else if column_aliases.is_empty() {
-                if let ast::QuerySource::Collection(collection) = source.as_ref() {
+                if let ast::QuerySource::Collection(collection) = source {
                     for (field, data_type) in pg_catalog_view_field_type_map(collection) {
                         fields.insert(format!("{visible_qualifier}.{field}"), data_type.clone());
                         fields.insert(format!("{qualifier}.{field}"), data_type);
@@ -68,7 +70,12 @@ pub(crate) fn source_field_type_map_with_parameters(
             }
             fields
         }
-        ast::QuerySource::Collection(collection) => collection_field_type_map(collection, catalog),
+        ast::QuerySource::Collection(collection) => match with_query(source, ctes) {
+            Some(query) => {
+                source_field_type_map_with_parameters(&query, ctes, catalog, parameter_types)
+            }
+            None => collection_field_type_map(collection, catalog),
+        },
         ast::QuerySource::TableSample { source, .. } => {
             source_field_type_map_with_parameters(source, ctes, catalog, parameter_types)
         }
@@ -123,6 +130,20 @@ pub(crate) fn source_field_type_map_with_parameters(
         }),
         ast::QuerySource::SingleRow => FieldTypeMap::new(),
     }
+}
+
+/// The `WITH` query that an unbound name reads, which hides a table.
+fn with_query(
+    source: &ast::QuerySource,
+    ctes: &[ast::CommonTableExpression],
+) -> Option<ast::QuerySource> {
+    let ast::QuerySource::Collection(path) = source else {
+        return None;
+    };
+    let name = super::cte_identity::reference_name(path)?;
+    ctes.iter()
+        .any(|cte| cte.name == name)
+        .then(|| ast::QuerySource::Cte(name.to_owned()))
 }
 
 /// Adds each column of a joined table under its qualified names too, so

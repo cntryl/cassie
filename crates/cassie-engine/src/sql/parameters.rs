@@ -14,6 +14,7 @@ mod literal_input;
 #[cfg(test)]
 mod occurrence_tests;
 mod occurrences;
+mod with_queries;
 
 use admission::{check_controls, checked_parameter_count, reserve_vector};
 #[doc(hidden)]
@@ -37,6 +38,8 @@ struct ParameterInference<'a> {
     scope: Option<&'a crate::catalog::FunctionInputScope<'a>>,
     controls: Option<&'a QueryExecutionControls>,
     failure: Option<ParameterAdmissionError>,
+    /// The `WITH` queries in scope, outer ones first.
+    with_queries: Vec<ast::CommonTableExpression>,
 }
 
 impl ParameterInference<'_> {
@@ -49,6 +52,7 @@ impl ParameterInference<'_> {
             scope: None,
             controls: None,
             failure: None,
+            with_queries: Vec::new(),
         }
     }
 
@@ -437,6 +441,7 @@ fn checked_legacy_parameter_types(
         scope: _,
         controls: _,
         failure: _,
+        with_queries: _,
     } = value;
     drop(context_demands);
     drop(demand_memory);
@@ -536,6 +541,7 @@ impl<'a> AccountedInference<'a> {
                 scope,
                 controls: Some(controls),
                 failure: None,
+                with_queries: Vec::new(),
             },
             oid_memory: oids.reservation,
             demand_memory: demands.reservation,

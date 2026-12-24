@@ -6,8 +6,8 @@ use super::function_inputs::{
 use super::{ParameterInference, UNKNOWN_PARAMETER_TYPE_OID};
 use crate::sql::ast::Expr;
 use crate::sql::{
-    ast, binder, column_expr_type, field_type_for_column, field_type_map,
-    source_field_type_map_with_ctes, FieldTypeMap, QueryStatement,
+    ast, binder, column_expr_type, field_type_for_column, field_type_map, FieldTypeMap,
+    QueryStatement,
 };
 use crate::types::DataType;
 use cassie_catalog::FieldMeta;
@@ -156,20 +156,8 @@ fn infer_select_parameter_type_oids(
     if !oids.check() {
         return;
     }
-    let field_types = source_field_type_map_with_ctes(&statement.source, &statement.ctes, catalog);
-    for cte in &statement.ctes {
-        match &cte.query {
-            ast::CteQuery::Simple(statement) => {
-                infer_parameter_type_oids_query(&statement.statement, catalog, oids);
-            }
-            ast::CteQuery::Recursive {
-                base, recursive, ..
-            } => {
-                infer_parameter_type_oids_query(&base.statement, catalog, oids);
-                infer_parameter_type_oids_query(&recursive.statement, catalog, oids);
-            }
-        }
-    }
+    let outer_with_queries = oids.with_queries.len();
+    let field_types = super::with_queries::enter(statement, catalog, oids);
     infer_source_parameter_type_oids(&statement.source, &field_types, catalog, oids);
     for item in &statement.projection {
         infer_select_item_parameter_type_oids(item, &field_types, catalog, oids);
@@ -197,6 +185,7 @@ fn infer_select_parameter_type_oids(
     if let Some(set) = &statement.set {
         infer_select_parameter_type_oids(&set.right, catalog, oids);
     }
+    oids.with_queries.truncate(outer_with_queries);
 }
 
 fn infer_source_parameter_type_oids(

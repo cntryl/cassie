@@ -614,7 +614,8 @@ impl Fold<'_, '_> {
             check_controls(self.controls)?;
             let accepted = match oid {
                 17 => matches!(summary.oid, 0 | 17 | 705),
-                25 => matches!(summary.oid, 0 | 25 | 1042 | 1043 | 705),
+                // `name` has an implicit cast to `text`, as in PostgreSQL.
+                25 => matches!(summary.oid, 0 | 19 | 25 | 1042 | 1043 | 705),
                 20 => matches!(summary.oid, 0 | 20 | 21 | 23 | 705),
                 701 => matches!(summary.oid, 0 | 20 | 21 | 23 | 700 | 701 | 705 | 1700),
                 // Float arguments reach the binder, which names the full

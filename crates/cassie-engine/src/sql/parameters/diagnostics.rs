@@ -430,6 +430,7 @@ pub(super) fn type_name(oid: i32) -> TypeName {
         20 => "bigint",
         21 => "smallint",
         23 => "integer",
+        19 => "name",
         25 => "text",
         1042 => "character",
         1043 => "character varying",

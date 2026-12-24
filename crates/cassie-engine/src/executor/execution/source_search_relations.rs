@@ -259,11 +259,13 @@ fn stored_table_statistics(
     let Some(schema) = catalog.get_schema(table) else {
         return Ok(None);
     };
+    // The decoder reads a name as a reference, which finds capitals and dots
+    // only in quotes.
     let searched = schema
         .fields
         .iter()
-        .filter(|field| text_fields.contains(&ColumnIdentifierPath::stored_field_key(&field.name)))
-        .map(|field| field.name.clone())
+        .map(|field| ColumnIdentifierPath::stored_field_key(&field.name))
+        .filter(|field| text_fields.contains(field))
         .collect::<Vec<_>>();
     if searched.is_empty() {
         return Ok(None);

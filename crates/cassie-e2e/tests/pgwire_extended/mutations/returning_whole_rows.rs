@@ -161,13 +161,16 @@ fn should_require_select_to_return_the_row_of_the_target() {
             "CREATE ROLE row_writer LOGIN PASSWORD '{}'",
             test_root_password()
         );
-        for sql in SETUP.into_iter().chain(RESET).chain([
+        for sql in SETUP.into_iter().chain(RESET) {
+            admin.rows(sql).await;
+        }
+        for sql in [
             role.as_str(),
             "GRANT CONNECT ON DATABASE postgres TO row_writer",
             "GRANT USAGE ON SCHEMA public TO row_writer",
             "GRANT SELECT ON TABLE src TO row_writer",
             "GRANT INSERT, UPDATE, DELETE ON TABLE held TO row_writer",
-        ]) {
+        ] {
             admin.rows(sql).await;
         }
         let mut writer = fixture.connect_as("row_writer", test_root_password()).await;

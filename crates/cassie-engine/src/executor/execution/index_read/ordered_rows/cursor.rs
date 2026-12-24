@@ -6,6 +6,7 @@ use crate::sql::ast::{BinaryOp, RowComparisonOp};
 use crate::sql::ColumnIdentifierPath;
 use crate::types::extended::ExtendedType;
 use crate::types::{DataType, TypedValue, Value};
+use cassie_planner::physical::conditions;
 use cassie_storage::adapter::{ScalarIndexBound, ScalarIndexScanRequest};
 
 struct Key {
@@ -115,26 +116,26 @@ fn disjunction(
     strict: &Expr,
     ties: &Expr,
 ) -> Option<(Key, Key, bool)> {
-    let (first, op) = comparison(search, strict)?;
-    if !matches!(op, BinaryOp::Lt | BinaryOp::Gt) {
-        return None;
+    // The candidate rewriter keeps a typed cast beside the comparison it
+    // derives from that cast. Use only conjuncts required by each arm, never
+    // predicates nested under another disjunction.
+    let (first, op) = conditions(strict)
+        .into_iter()
+        .filter_map(|condition| comparison(search, condition.expr))
+        .find(|(_, op)| matches!(op, BinaryOp::Lt | BinaryOp::Gt))?;
+    let mut equal = false;
+    let mut second = None;
+    for condition in conditions(ties) {
+        let Some((key, tie_op)) = comparison(search, condition.expr) else {
+            continue;
+        };
+        if tie_op == BinaryOp::Eq && key.column == first.column && key.value == first.value {
+            equal = true;
+        } else if tie_op == op && key.column != first.column {
+            second = Some(key);
+        }
     }
-    let Expr::Binary {
-        left,
-        op: BinaryOp::And,
-        right,
-    } = ties
-    else {
-        return None;
-    };
-    let a = comparison(search, left)?;
-    let b = comparison(search, right)?;
-    let ((equal, equality), (second, tie_op)) = if a.1 == BinaryOp::Eq { (a, b) } else { (b, a) };
-    (equality == BinaryOp::Eq
-        && tie_op == op
-        && equal.column == first.column
-        && equal.value == first.value)
-        .then_some((first, second, op == BinaryOp::Lt))
+    equal.then_some((first, second?, op == BinaryOp::Lt))
 }
 
 fn comparison(search: &CandidateSearch<'_>, expr: &Expr) -> Option<(Key, BinaryOp)> {
@@ -159,25 +160,33 @@ fn key(search: &CandidateSearch<'_>, field: &Expr, constant: &Expr) -> Option<Ke
     };
     let column = ColumnIdentifierPath::reference_field_key(column);
     let data_type = search.cassie.catalog.field_type(search.table, &column)?;
-    let value = match constant {
-        Expr::IntegerLiteral(n) => Value::Int64(*n),
-        Expr::StringLiteral(text) => Value::String(text.clone()),
-        Expr::Param(index) => search.params.get(*index)?.clone(),
-        _ => return None,
-    };
-    let value = match (&data_type, value) {
-        (DataType::SmallInt | DataType::Int | DataType::BigInt, Value::Int64(n)) => n.into(),
-        (DataType::Timestamp, Value::Typed(value @ TypedValue::Timestamp(_))) => {
-            date_probe_key(&data_type, &value.to_json())?
+    let value = match (&data_type, constant) {
+        (DataType::SmallInt | DataType::Int | DataType::BigInt, Expr::IntegerLiteral(n)) => {
+            (*n).into()
         }
-        (DataType::Timestamp, Value::String(text)) => {
-            let session = crate::executor::filter::temporal::session_of(Some(search.controls));
-            let value = ExtendedType::Timestamp { precision: None }
-                .parse_text_in(&text, &session)
-                .ok()?;
-            date_probe_key(&data_type, &value.to_json())?
+        (DataType::SmallInt | DataType::Int | DataType::BigInt, Expr::Param(index)) => {
+            let Value::Int64(n) = search.params.get(*index)? else {
+                return None;
+            };
+            (*n).into()
         }
+        (DataType::Timestamp, Expr::StringLiteral(text)) => timestamp_key(search, text)?,
+        (DataType::Timestamp, Expr::Param(index)) => match search.params.get(*index)? {
+            Value::Typed(value @ TypedValue::Timestamp(_)) => {
+                date_probe_key(&data_type, &value.to_json())?
+            }
+            Value::String(text) => timestamp_key(search, text)?,
+            _ => return None,
+        },
         _ => return None,
     };
     Some(Key { column, value })
+}
+
+fn timestamp_key(search: &CandidateSearch<'_>, text: &str) -> Option<serde_json::Value> {
+    let session = crate::executor::filter::temporal::session_of(Some(search.controls));
+    let value = ExtendedType::Timestamp { precision: None }
+        .parse_text_in(text, &session)
+        .ok()?;
+    date_probe_key(&DataType::Timestamp, &value.to_json())
 }

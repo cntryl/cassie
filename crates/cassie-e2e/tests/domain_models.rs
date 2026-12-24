@@ -16,6 +16,9 @@ mod time_series_indexes;
 #[path = "domain_models/time_series/indexes/time_series_every_timestamp.rs"]
 mod time_series_every_timestamp;
 
+#[path = "domain_models/time_series/indexes/time_series_bounded_reads.rs"]
+mod time_series_bounded_reads;
+
 // Formerly tests/time_series_retention.rs.
 #[path = "domain_models/time_series/retention/time_series_retention.rs"]
 mod time_series_retention;

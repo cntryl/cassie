@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::catalog::{ColumnBatchFieldSummary, ColumnBatchNumericSum, ColumnBatchRow};
 use crate::row_blob::RowSchema;
-use cassie_core::types::semantic::compare_values;
+use cassie_core::types::extended::index_key::{compare_stored_values, is_keyed_by_date};
 use cassie_core::types::{DataType, Value, Vector};
 
 pub(super) fn column_values(
@@ -93,8 +93,9 @@ fn json_to_schema_value(value: &serde_json::Value, data_type: Option<&DataType>)
 pub(super) fn compare_summary_to_json(
     summary: &Value,
     value: &serde_json::Value,
+    dated: bool,
 ) -> std::cmp::Ordering {
-    compare_values(summary, &json_to_typed_value(value))
+    compare_stored_values(summary, &json_to_typed_value(value), dated)
 }
 
 fn column_batch_field_summary(
@@ -109,6 +110,7 @@ fn column_batch_field_summary(
     let mut sum = NumericSummaryAccumulator::default();
     let mut avg_sum = 0.0_f64;
     let mut distinct = BTreeSet::new();
+    let dated = data_type.is_some_and(is_keyed_by_date);
 
     for row in rows {
         let value = row
@@ -124,13 +126,13 @@ fn column_batch_field_summary(
         let typed = json_to_schema_value(value, data_type);
         if min
             .as_ref()
-            .is_none_or(|current| compare_values(&typed, current).is_lt())
+            .is_none_or(|current| compare_stored_values(&typed, current, dated).is_lt())
         {
             min = Some(typed.clone());
         }
         if max
             .as_ref()
-            .is_none_or(|current| compare_values(&typed, current).is_gt())
+            .is_none_or(|current| compare_stored_values(&typed, current, dated).is_gt())
         {
             max = Some(typed.clone());
         }

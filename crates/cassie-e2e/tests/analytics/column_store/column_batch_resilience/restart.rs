@@ -226,6 +226,39 @@ fn should_rebuild_old_metadata_format_after_restart() {
 }
 
 #[test]
+fn should_rebuild_summaries_written_in_text_order_after_restart() {
+    // Arrange
+    let fixture = persistent_amount_fixture(
+        "column_batch_text_order",
+        "column_batch_text_order",
+        &[Value::Int64(3), Value::Int64(7)],
+    );
+    let (key, metadata) = metadata_entry(&fixture);
+    let mut raw =
+        encode_column_batch_manifest_for_test(&metadata).expect("encode current manifest");
+    // Version 1 summaries order the text of dates, which is not their time.
+    raw[6..8].copy_from_slice(&1_u16.to_le_bytes());
+    write_raw_value(&fixture, key, resign_manifest(raw));
+
+    // Act
+    let fallback =
+        sum_amount(&fixture, "column_batch_text_order").expect("older summaries fall back");
+    let metrics = fixture.cassie.metrics();
+    let repaired = restart_fixture(fixture);
+    let (_, rebuilt) = metadata_entry(&repaired);
+
+    // Assert
+    assert_eq!(fallback, vec![vec![Value::Int64(10)]]);
+    assert_eq!(
+        metrics["column_batches"]["last_fallback_reason"],
+        "summary_format_mismatch"
+    );
+    assert_eq!(rebuilt.summary_format_version, 2);
+
+    let _ = std::fs::remove_dir_all(&repaired.path);
+}
+
+#[test]
 fn should_reconcile_invalid_summary_formats_after_restart() {
     // Arrange
     let fixture = persistent_amount_fixture(

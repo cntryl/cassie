@@ -53,8 +53,8 @@ impl Midge {
         Ok(Some((key, metadata::encode_manifest(&manifest)?)))
     }
 
-    /// Like [`Self::reconcile_time_series_indexes`], but an index whose repair a
-    /// memory limit refuses is retired and named instead of failing.
+    /// Like [`Self::reconcile_time_series_indexes`], but an index whose check or
+    /// repair a memory limit refuses is retired and named instead of failing.
     ///
     /// # Errors
     /// Returns every other error of the reconciliation.
@@ -72,23 +72,20 @@ impl Midge {
             let index = self.resolved_time_series_index(&index)?;
             let gate = self.collection_write_gate(&index.collection);
             let _guard = gate.lock();
-            let mut invalid = false;
             let outcome = self
                 .validate_time_series_restart(&index, controls)
                 .and_then(|valid| {
                     if valid {
                         return Ok(());
                     }
-                    invalid = true;
                     controls.check_interruption()?;
                     super::repair::repair_time_series_restart(self, &index, controls)
                 });
             if let Err(error) = outcome {
                 let artifact = format!("time_series_repair:{}", index.name);
                 let refused = UnrepairedIndex::from_refusal(&index.collection, artifact, error)?;
-                if invalid {
-                    self.retire_time_series_index(&index)?;
-                }
+                // An index that could not be checked may lack entries as well.
+                self.retire_time_series_index(&index)?;
                 unrepaired.push(refused);
             }
         }

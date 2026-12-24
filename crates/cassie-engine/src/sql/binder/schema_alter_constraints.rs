@@ -3,6 +3,7 @@ use super::{
 };
 use cassie_runtime::CassieError;
 use cassie_runtime::CatalogObjectKind;
+use cassie_runtime::DiagnosticError;
 
 /// Binds the constraints of `ALTER TABLE ... ADD CONSTRAINT` to stored names.
 ///
@@ -181,6 +182,35 @@ fn use_declared_column_spelling(field: &mut String, schema: &CollectionSchema) {
     }
 }
 
+/// The column that `REFERENCES table` without a column list names: the primary
+/// key among the table's `constraints`.
+pub(super) fn referenced_primary_key(
+    table: &str,
+    constraints: &[crate::catalog::FieldConstraint],
+) -> Result<String, CassieError> {
+    let mut keys = constraints
+        .iter()
+        .filter(|constraint| constraint.primary_key);
+    let Some(key) = keys.next() else {
+        let table = crate::catalog::local_name(table);
+        return Err(DiagnosticError::new(
+            "42704",
+            format!("there is no primary key for referenced table \"{table}\""),
+        )
+        .into());
+    };
+    if keys.next().is_some() {
+        return Err(DiagnosticError::new(
+            "42830",
+            "number of referencing and referenced columns for foreign key disagree",
+        )
+        .into());
+    }
+    Ok(crate::sql::ColumnIdentifierPath::stored_field_key(
+        &key.field,
+    ))
+}
+
 /// Resolves a FOREIGN KEY's referenced relation and column to their stored
 /// names and checks that the column is backed by a primary or unique key.
 /// Constraints without a reference are left unchanged.
@@ -190,10 +220,7 @@ pub(super) fn bind_foreign_key_reference(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    let (Some(table), Some(reference_field)) = (
-        constraint.references_table.as_deref(),
-        constraint.references_field.as_deref(),
-    ) else {
+    let Some(table) = constraint.references_table.as_deref() else {
         return Ok(());
     };
     let table = resolve_relation_name(table, catalog, context)?;
@@ -203,11 +230,18 @@ pub(super) fn bind_foreign_key_reference(
     let referenced_schema = catalog
         .get_schema(&table)
         .ok_or_else(|| CassieError::CollectionNotFound(table.clone()))?;
+    let reference_field = match &constraint.references_field {
+        Some(field) => field.clone(),
+        None => referenced_primary_key(&table, &catalog.get_constraints(&table))?,
+    };
     let Some(reference_field) = referenced_schema
         .fields
         .iter()
         .find(|entry| {
-            crate::sql::ColumnIdentifierPath::reference_matches_stored(reference_field, &entry.name)
+            crate::sql::ColumnIdentifierPath::reference_matches_stored(
+                &reference_field,
+                &entry.name,
+            )
         })
         .map(|entry| entry.name.clone())
     else {

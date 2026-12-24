@@ -1,12 +1,14 @@
 #[cfg(test)]
 use super::parse_data_type;
 use super::schema_identifiers::parse_column_identifier;
-use super::schema_references::parse_references_target;
+use super::schema_references::{parse_references_target, take_foreign_key_actions};
 use super::{
     parse_check_constraint, parse_constant_literal, tokenize_schema_field, FieldConstraint,
     FieldDefinition, SqlError,
 };
 use crate::declarations::DefaultSequenceOwnership;
+use std::iter::Peekable;
+use std::vec::IntoIter;
 
 #[cfg(test)]
 #[path = "schema_field_nullability_tests.rs"]
@@ -41,16 +43,14 @@ pub(super) fn parse_field_definition_for_table(
     }
     let mut pending_constraint_name: Option<String> = None;
     while let Some(token) = parts.next() {
-        if apply_field_constraint(
+        apply_field_constraint(
             &token,
             &mut parts,
             &mut constraint,
             &mut pending_constraint_name,
             &mut saw_constraint,
             &mut saw_null,
-        )? {
-            break;
-        }
+        )?;
     }
 
     if constraint.identity.is_some() {
@@ -213,20 +213,19 @@ fn is_varying_type_token(token: &str) -> bool {
 
 fn apply_field_constraint(
     token: &str,
-    parts: &mut impl Iterator<Item = String>,
+    parts: &mut Peekable<IntoIter<String>>,
     constraint: &mut FieldConstraint,
     pending_constraint_name: &mut Option<String>,
     saw_constraint: &mut bool,
     saw_null: &mut bool,
-) -> Result<bool, SqlError> {
+) -> Result<(), SqlError> {
     if is_column_storage_option(token) {
         *saw_constraint = true;
-        return apply_column_storage_option(token, parts, constraint).map(|()| false);
+        return apply_column_storage_option(token, parts, constraint);
     }
     if let Some(suffix) = check_expression_suffix(token) {
-        apply_check_constraint(suffix, parts, constraint, pending_constraint_name)?;
         *saw_constraint = true;
-        return Ok(true);
+        return apply_check_constraint(suffix, parts, constraint, pending_constraint_name);
     }
     match token.to_lowercase().as_str() {
         "constraint" => {
@@ -276,16 +275,7 @@ fn apply_field_constraint(
         }
         "references" => {
             *saw_constraint = true;
-            let reference = parts.next().ok_or_else(|| {
-                SqlError::new("REFERENCES requires target table and column".into())
-            })?;
-            let (table, field) = parse_references_target(&reference)?;
-            constraint.references_table = Some(table);
-            constraint.references_field = Some(field);
-            constraint.foreign_key_name = pending_constraint_name.take();
-            constraint.foreign_key_ordinal = Some(1);
-            constraint.foreign_key_on_delete = Some("NO ACTION".to_string());
-            constraint.foreign_key_on_update = Some("NO ACTION".to_string());
+            apply_references_constraint(parts, constraint, pending_constraint_name)?;
         }
         "generated" => {
             *saw_constraint = true;
@@ -298,7 +288,28 @@ fn apply_field_constraint(
         }
         other => return Err(SqlError::new(format!("unsupported constraint '{other}'"))),
     }
-    Ok(false)
+    Ok(())
+}
+
+/// Reads an inline `REFERENCES`. The column list may touch the table name and
+/// the actions, so the rest of the declaration is read as one text and what
+/// follows the table is split into tokens again.
+fn apply_references_constraint(
+    parts: &mut Peekable<IntoIter<String>>,
+    constraint: &mut FieldConstraint,
+    pending_constraint_name: &mut Option<String>,
+) -> Result<(), SqlError> {
+    let clause = parts.by_ref().collect::<Vec<_>>().join(" ");
+    let (table, field, rest) = parse_references_target(&clause)?;
+    *parts = tokenize_schema_field(rest).into_iter().peekable();
+    let (on_delete, on_update) = take_foreign_key_actions(parts)?;
+    constraint.references_table = Some(table);
+    constraint.references_field = field;
+    constraint.foreign_key_name = pending_constraint_name.take();
+    constraint.foreign_key_ordinal = Some(1);
+    constraint.foreign_key_on_delete = Some(on_delete);
+    constraint.foreign_key_on_update = Some(on_update);
+    Ok(())
 }
 
 /// Column declaration tokens keep text next to an opening parenthesis together.
@@ -311,31 +322,33 @@ fn check_expression_suffix(token: &str) -> Option<&str> {
 
 fn apply_check_constraint(
     suffix: &str,
-    parts: &mut impl Iterator<Item = String>,
+    parts: &mut Peekable<IntoIter<String>>,
     constraint: &mut FieldConstraint,
     pending_constraint_name: &mut Option<String>,
 ) -> Result<(), SqlError> {
-    let expression = if suffix.is_empty() {
+    let mut expression = if suffix.is_empty() {
         parts
             .next()
             .ok_or_else(|| SqlError::new("CHECK requires an expression".into()))?
     } else {
         suffix.to_string()
     };
-    let remaining = parts.collect::<Vec<_>>();
-    if remaining
-        .iter()
-        .any(|token| check_expression_suffix(token).is_some())
-    {
+    if constraint.check.is_some() {
         return Err(SqlError::unsupported(
             "multiple CHECK constraints on one field are not supported".into(),
         ));
     }
-    let expression = if remaining.is_empty() {
-        expression
-    } else {
-        format!("{expression} {}", remaining.join(" "))
-    };
+    // An attribute of the CHECK stays with it, so that it is refused by name.
+    let mut ahead = parts.clone();
+    let first = ahead.next().unwrap_or_default();
+    if first.eq_ignore_ascii_case("enforced") {
+        expression = format!("{expression} {first}");
+    } else if first.eq_ignore_ascii_case("not") {
+        let second = ahead.next().unwrap_or_default();
+        if second.eq_ignore_ascii_case("valid") || second.eq_ignore_ascii_case("enforced") {
+            expression = format!("{expression} {first} {second}");
+        }
+    }
     constraint.check = Some(parse_check_constraint(&expression)?);
     constraint.definition_semantics_version = 1;
     constraint.check_name = pending_constraint_name.take();

@@ -4,6 +4,7 @@ use super::{CandidateSearch, Condition, Expr, OrderedScan};
 use crate::executor::execution::index_probe_canonicalization::date_probe_key;
 use crate::sql::ast::{BinaryOp, RowComparisonOp};
 use crate::sql::ColumnIdentifierPath;
+use crate::types::extended::ExtendedType;
 use crate::types::{DataType, TypedValue, Value};
 use cassie_storage::adapter::{ScalarIndexBound, ScalarIndexScanRequest};
 
@@ -160,6 +161,7 @@ fn key(search: &CandidateSearch<'_>, field: &Expr, constant: &Expr) -> Option<Ke
     let data_type = search.cassie.catalog.field_type(search.table, &column)?;
     let value = match constant {
         Expr::IntegerLiteral(n) => Value::Int64(*n),
+        Expr::StringLiteral(text) => Value::String(text.clone()),
         Expr::Param(index) => search.params.get(*index)?.clone(),
         _ => return None,
     };
@@ -168,7 +170,13 @@ fn key(search: &CandidateSearch<'_>, field: &Expr, constant: &Expr) -> Option<Ke
         (DataType::Timestamp, Value::Typed(value @ TypedValue::Timestamp(_))) => {
             date_probe_key(&data_type, &value.to_json())?
         }
-        (DataType::Timestamp, Value::String(text)) => date_probe_key(&data_type, &text.into())?,
+        (DataType::Timestamp, Value::String(text)) => {
+            let session = crate::executor::filter::temporal::session_of(Some(search.controls));
+            let value = ExtendedType::Timestamp { precision: None }
+                .parse_text_in(&text, &session)
+                .ok()?;
+            date_probe_key(&data_type, &value.to_json())?
+        }
         _ => return None,
     };
     Some(Key { column, value })

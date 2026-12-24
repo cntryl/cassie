@@ -121,9 +121,23 @@ pub(in crate::executor::execution) fn rows_to_read(
             if reader == Reader::Rows {
                 if let Some(query) = FirstRows::of(search, plan, filter, params) {
                     let few = query.needed.saturating_mul(2).max(FEW).min(search.most);
-                    let rows = search.first_rows(&query, conditions, few)?;
-                    if rows.is_some() {
-                        return Ok(rows);
+                    let memory = controls.request_memory();
+                    let before = memory.budget_refusal_revision();
+                    match search.first_rows(&query, conditions, few) {
+                        Err(QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(_)))
+                            if memory.budget_refusal_revision() != before =>
+                        {
+                            // Release the failed attempt and let the ordinary
+                            // reader stream the table without another probe.
+                            controls.check_interruption()?;
+                            controls.record_page_path("collection_scan", 0, "ordered_memory_limit");
+                            return Ok(None);
+                        }
+                        result => {
+                            if let Some(rows) = result? {
+                                return Ok(Some(rows));
+                            }
+                        }
                     }
                 }
             }

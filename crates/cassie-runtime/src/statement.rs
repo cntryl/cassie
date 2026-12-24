@@ -109,12 +109,9 @@ impl StatementControlState {
 
     pub fn begin_ordered_page(&self) {
         if let Some(slot) = &self.ordered_join {
-            let mut observation = slot.lock();
-            let (entries, fallback) = observation.proof.unwrap_or((0, "none"));
-            observation.page = Some(OrderedPage {
-                entries,
+            slot.lock().page = Some(OrderedPage {
                 path: "collection_scan",
-                fallback,
+                fallback: "none",
                 ..OrderedPage::default()
             });
         }

@@ -183,15 +183,7 @@ impl CandidateSearch<'_> {
             }
         }
         let Some(scan) = ordered else { return Ok(None) };
-        match self.walk(query, &scan, most) {
-            Err(QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(_))) => {
-                self.controls.check_interruption()?;
-                self.controls
-                    .record_page_path("collection_scan", 0, "ordered_memory_limit");
-                Ok(None)
-            }
-            result => result,
-        }
+        self.walk(query, &scan, most)
     }
 
     /// The name of the index that can lead to the first rows of `query`.
@@ -263,7 +255,9 @@ impl CandidateSearch<'_> {
             },
             covered: false,
             not_null_fields,
-            use_for: IndexUse::Candidates,
+            // An ordered walk needs one complete range. In particular, a
+            // FLOAT zero prefix requires the two probes used by candidates.
+            use_for: IndexUse::Rows,
         };
         let every_row = ProjectedFilteredReadSpec {
             collection: self.table.to_owned(),

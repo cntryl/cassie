@@ -72,6 +72,31 @@ impl Contended {
         Self { fixture }
     }
 
+    async fn admin(&self, statements: &[&str]) {
+        let mut admin = self.fixture.connect().await;
+        for sql in statements {
+            admin.rows(sql).await;
+        }
+    }
+
+    /// Adds the graph `social` over `people`, which the role may read.
+    async fn add_a_graph(&self) {
+        self.admin(&[
+            "CREATE TABLE people (id BIGINT PRIMARY KEY, name TEXT)",
+            "CREATE TABLE knows (id BIGINT PRIMARY KEY, a BIGINT, b BIGINT)",
+            "INSERT INTO people VALUES (41, 'x'), (42, 'y')",
+            "INSERT INTO knows VALUES (1, 41, 42)",
+            "CREATE PROPERTY GRAPH social \
+             VERTEX TABLES (people AS person KEY (id) LABEL person PROPERTIES (id, name)) \
+             EDGE TABLES (knows AS kn KEY (id) \
+             SOURCE KEY (a) REFERENCES person (id) \
+             DESTINATION KEY (b) REFERENCES person (id) \
+             LABEL knows PROPERTIES (id))",
+            "GRANT SELECT ON TABLE people TO row_writer",
+        ])
+        .await;
+    }
+
     /// Runs `write` as the role, after `before`, while an owner holds row 1 of
     /// `table`. Then runs `meanwhile` and ends the owner with `end`. Returns
     /// the error of the role's transaction and the stored values.
@@ -286,4 +311,102 @@ fn should_refuse_a_write_whose_privilege_was_revoked_during_the_wait() {
 
     // Assert
     assert_eq!(outcomes, writes.map(|write| (write, refused.clone())));
+}
+
+#[test]
+fn should_refuse_a_write_whose_graph_became_unreadable_during_the_wait() {
+    // Arrange
+    let revoke = "REVOKE SELECT ON TABLE people FROM row_writer";
+    let writes = [
+        "UPDATE held SET v = 9 FROM GRAPH_TABLE (social MATCH (p IS person) \
+         COLUMNS (p.id AS id)) AS g WHERE g.id = 41 AND held.id = 1",
+        "DELETE FROM held USING GRAPH_TABLE (social MATCH (p IS person) \
+         COLUMNS (p.id AS id)) AS g WHERE g.id = 41 AND held.id = 1",
+    ];
+    let refused = (Some("42501".to_owned()), stored(Some("1")));
+    let expected = writes.map(|write| (write, None, refused.clone()));
+
+    // Act
+    let outcomes = with_wire_fixture(|fixture| async move {
+        let contended = Contended::new(fixture).await;
+        contended.add_a_graph().await;
+        let mut outcomes = Vec::new();
+        for write in writes {
+            let grant = ["GRANT SELECT ON TABLE people TO row_writer"];
+            let (readable, _) = contended
+                .outcome("held", (&[], write), &grant, "ROLLBACK")
+                .await;
+            let unreadable = contended
+                .outcome("held", (&[], write), &[revoke], "ROLLBACK")
+                .await;
+            contended.admin(&grant).await;
+            outcomes.push((write, readable, unreadable));
+        }
+        outcomes
+    });
+
+    // Assert
+    assert_eq!(outcomes, expected);
+}
+
+#[test]
+fn should_finish_the_write_of_a_role_that_may_not_read_the_target() {
+    // Arrange
+    let write_only = ["REVOKE SELECT ON TABLE held FROM row_writer"];
+    let writes = [
+        "UPDATE held SET v = s.v FROM source s WHERE s.id = 1",
+        "UPDATE held SET v = source.v FROM source",
+        "MERGE INTO held USING source ON source.id = 1 \
+         WHEN MATCHED THEN UPDATE SET v = source.v",
+    ];
+
+    // Act
+    let outcomes = with_wire_fixture(|fixture| async move {
+        let contended = Contended::new(fixture).await;
+        let mut outcomes = Vec::new();
+        for write in writes {
+            let outcome = contended
+                .outcome("held", (&[], write), &write_only, "ROLLBACK")
+                .await;
+            outcomes.push((write, outcome));
+        }
+        outcomes
+    });
+
+    // Assert
+    assert_eq!(
+        outcomes,
+        writes.map(|write| (write, (None, stored(Some("9")))))
+    );
+}
+
+#[test]
+fn should_check_the_tables_of_a_called_function_after_the_wait() {
+    // Arrange
+    let write = "UPDATE held SET v = held.v + top_source() WHERE id = 1";
+    let revoke = ["REVOKE SELECT ON TABLE source FROM row_writer"];
+
+    // Act
+    let outcomes = with_wire_fixture(|fixture| async move {
+        let contended = Contended::new(fixture).await;
+        contended
+            .admin(&["CREATE FUNCTION top_source() RETURNS INT AS '(SELECT max(v) FROM source)'"])
+            .await;
+        let readable = contended
+            .outcome("held", (&[], write), &[], "ROLLBACK")
+            .await;
+        let unreadable = contended
+            .outcome("held", (&[], write), &revoke, "ROLLBACK")
+            .await;
+        (readable, unreadable)
+    });
+
+    // Assert
+    assert_eq!(
+        outcomes,
+        (
+            (None, stored(Some("10"))),
+            (Some("42501".to_owned()), stored(Some("1")))
+        )
+    );
 }

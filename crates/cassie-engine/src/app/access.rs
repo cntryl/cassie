@@ -873,12 +873,10 @@ impl TargetRowReadContext {
         })
     }
 
+    /// Only the source as written counts: the query that binding adds names the
+    /// columns of a single source without a qualifier, like those of the target.
     fn mutation_source_reads_target(&self, source: &MutationSource) -> bool {
-        source
-            .query
-            .as_deref()
-            .is_some_and(|query| self.select_statement_reads_target(query))
-            || self.query_source_reads_target(&source.source)
+        self.query_source_reads_target(&source.source)
     }
 
     fn query_source_reads_target(&self, source: &QuerySource) -> bool {

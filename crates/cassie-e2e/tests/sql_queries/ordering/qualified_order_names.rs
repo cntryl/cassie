@@ -15,6 +15,8 @@ fn order_fixture(label: &str) -> SqlFixture {
             "INSERT INTO s VALUES (1, 3), (2, 2), (3, 1)",
             "CREATE TABLE n (w INT, v INT)",
             "INSERT INTO n VALUES (1, 3), (2, 2), (3, 1)",
+            "CREATE TABLE k (k INT PRIMARY KEY)",
+            "INSERT INTO k VALUES (1), (2), (3)",
         ],
     )
 }
@@ -144,6 +146,7 @@ fn should_sort_groups_by_a_qualified_column_whose_name_an_output_takes() {
         "SELECT x.id AS v FROM s x GROUP BY x.id ORDER BY x.v",
         "SELECT w AS v FROM n GROUP BY w, n.v ORDER BY n.v",
         "SELECT w AS v FROM n GROUP BY w, v ORDER BY n.v",
+        "SELECT a.w AS v FROM n a JOIN k ON a.w = k.k GROUP BY w, v ORDER BY a.v",
     ];
 
     // Act

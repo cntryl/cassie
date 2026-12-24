@@ -71,24 +71,16 @@ pub(super) fn prepare(
     let projection_aliases = super::collect_projection_aliases(select);
     resolve_group_by_output_references(select, known_fields)?;
     super::grouping_indicator::validate(select)?;
+    group_qualified_order_keys(&mut select.group_by, &select.order);
     if !select.grouping_subtotal {
-        group_qualified_order_keys(&mut select.group_by, &select.order, &select.source);
         expand_primary_key_dependent_columns(select, &projection_aliases, catalog, scope)?;
     }
     Ok(projection_aliases)
 }
 
-/// A lone relation's query reads `t.v` as `v`, while ORDER BY keeps `t.v` where
-/// another output is named `v`. The groups then hold that key under both names.
-fn group_qualified_order_keys(group_by: &mut Vec<Expr>, order: &[OrderExpr], source: &QuerySource) {
-    let source = if let QuerySource::Aliased { source, .. } = source {
-        source.as_ref()
-    } else {
-        source
-    };
-    if !matches!(source, QuerySource::Collection(_) | QuerySource::Cte(_)) {
-        return;
-    }
+/// `ORDER BY t.v` can name a column that `GROUP BY v` groups. A sorted group row
+/// is read by the written name, so the groups hold the key under `t.v` as well.
+fn group_qualified_order_keys(group_by: &mut Vec<Expr>, order: &[OrderExpr]) {
     for item in order {
         let Expr::Column(name) = &item.expr else {
             continue;

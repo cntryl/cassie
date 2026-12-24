@@ -682,18 +682,30 @@ impl Midge {
         Ok(Some(record))
     }
 
+    /// The views of every database. A view is stored with its own database; a
+    /// record of another one is a copy that a schema rename of an earlier
+    /// version left behind, and is ignored.
+    ///
     /// # Errors
     ///
     /// Returns an error when validation, storage, or execution fails.
     pub fn list_views(&self) -> Result<Vec<crate::catalog::ViewMeta>, CassieError> {
-        let entries = self.scan_database_families(&Self::view_prefix())?;
-        let mut out: Vec<crate::catalog::ViewMeta> = Vec::with_capacity(entries.len());
-        for (_key, raw_value) in entries {
-            let Ok(record) = serde_json::from_slice::<crate::catalog::ViewMeta>(&raw_value) else {
-                continue;
-            };
-            cassie_sql::definition_guard::version(record.definition_semantics_version)?;
-            out.push(record);
+        let query = Query::new().prefix(Self::view_prefix().into());
+        let mut out: Vec<crate::catalog::ViewMeta> = Vec::new();
+        for database in self.database_names() {
+            let tx = self.begin_database_readonly_tx(&database)?;
+            let entries = collect_scan(tx.scan(&query).map_err(CassieError::from)?)?;
+            for (_key, raw_value) in entries {
+                let Ok(record) = serde_json::from_slice::<crate::catalog::ViewMeta>(&raw_value)
+                else {
+                    continue;
+                };
+                if !crate::catalog::relation_belongs_to_database(&record.name, &database) {
+                    continue;
+                }
+                cassie_sql::definition_guard::version(record.definition_semantics_version)?;
+                out.push(record);
+            }
         }
         out.sort_by_key(|metadata| metadata.name.to_ascii_lowercase());
         Ok(out)

@@ -144,6 +144,10 @@ mod midge_release_051;
 #[path = "storage_indexes/constraints/namespace_backing.rs"]
 mod constraint_namespace_backing;
 
+// Column changes keep indexes current and a startup repair never stops the server (#2029).
+#[path = "storage_indexes/indexes/column_change_index_currency.rs"]
+mod column_change_index_currency;
+
 #[path = "support/catalog_directory.rs"]
 mod support_catalog_directory;
 #[path = "support/constraint_namespace.rs"]

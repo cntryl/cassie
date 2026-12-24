@@ -85,7 +85,7 @@ impl Midge {
         Ok(())
     }
 
-    fn validate_time_series_restart(
+    pub(super) fn validate_time_series_restart(
         &self,
         index: &IndexMeta,
         controls: &StorageRequestContext<'_>,

@@ -128,6 +128,10 @@ mod schema_epoch_safety;
 #[path = "catalog_security/ddl/schema_operation_recovery.rs"]
 mod schema_operation_recovery;
 
+// A schema rename stays in its database (#2027).
+#[path = "catalog_security/ddl/schema_rename_databases.rs"]
+mod schema_rename_databases;
+
 #[path = "catalog_security/namespaces/udf_database_scope.rs"]
 mod udf_database_scope;
 

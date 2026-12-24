@@ -563,6 +563,8 @@ The versions of a transaction's staged rows share every row that they have in co
 
 Time-series index records and column metadata and summaries are latest-only derived sidecars. Startup audits their version, generation, counts, checksums, and source membership as applicable and rebuilds the complete sidecar when state is missing, malformed, old, or inconsistent. Cassie does not read incompatible derived formats through a compatibility branch; authoritative Midge row records remain the recovery source.
 
+Adding, dropping or renaming a column leaves every full-text, time-series and vector index current. The startup repair of a time-series or `IVFFlat` sidecar is admitted against the query memory budget. A repair that the budget refuses does not stop startup: the index is left unused, so that queries read the rows, and `pg_catalog.pg_maintenance_debt` and a warning name it (`time_series_repair:<index>`, `ivfflat_repair:<column>`). Writes do not maintain a time-series index that is behind its table. Restart with a larger `CASSIE_QUERY_MEMORY_BUDGET_BYTES`, or drop and create the index again. Every other repair error still stops startup.
+
 ## Graph Reads (v0.6.0 fast reads, #1253, #1254, #1259)
 
 Mapped property graph reads (`GRAPH_TABLE`) expand lazily from a frontier over the

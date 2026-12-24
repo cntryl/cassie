@@ -467,6 +467,28 @@ impl Midge {
         }))
     }
 
+    /// The write that moves the state of `index` from `previous` on to `next`,
+    /// when the state is current at `previous`.
+    pub(super) fn carried_fulltext_state(
+        tx: &crate::adapter::AdapterTransaction,
+        index: &IndexMeta,
+        (previous, next): (u64, u64),
+    ) -> Result<Option<(Vec<u8>, Vec<u8>)>, CassieError> {
+        let Ok((relation_id, index_id)) = Self::fulltext_storage_ids(index) else {
+            return Ok(None);
+        };
+        let key = Self::fulltext_index_key(relation_id, index_id);
+        let Some(raw) = tx.get(&key).map_err(CassieError::from)? else {
+            return Ok(None);
+        };
+        let mut metadata = codec::decode_metadata(&raw)?;
+        if metadata.version != STATE_VERSION || metadata.built_generation != previous {
+            return Ok(None);
+        }
+        metadata.built_generation = next;
+        Ok(Some((key, codec::encode_metadata(&metadata))))
+    }
+
     /// Reads only the requested term postings and matching document statistics.
     ///
     /// # Errors

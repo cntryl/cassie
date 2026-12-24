@@ -9,6 +9,8 @@ use super::{
 };
 use crate::catalog::{IndexKind, IndexMeta};
 
+#[path = "time_series_indexes/currency.rs"]
+mod currency;
 #[path = "time_series_indexes/metadata.rs"]
 mod metadata;
 #[path = "time_series_indexes/repair.rs"]
@@ -238,6 +240,11 @@ impl Midge {
         let mut puts = 0usize;
 
         for index in indexes {
+            let Some(manifest) =
+                Self::maintained_time_series_manifest_in_tx(tx, index, generation)?
+            else {
+                continue;
+            };
             let old_entry = match old_payload {
                 Some(payload) => Self::time_series_index_entry(index, id, payload)?,
                 None => None,
@@ -264,6 +271,7 @@ impl Midge {
             Self::update_time_series_metadata_in_tx(
                 tx,
                 index,
+                manifest,
                 old_entry.as_ref(),
                 new_entry.as_ref(),
                 generation,
@@ -278,25 +286,12 @@ impl Midge {
     fn update_time_series_metadata_in_tx(
         tx: &mut crate::adapter::AdapterTransaction,
         index: &IndexMeta,
+        (manifest_key, mut manifest): (Vec<u8>, TimeSeriesManifest),
         old_entry: Option<&TimeSeriesIndexEntry>,
         new_entry: Option<&TimeSeriesIndexEntry>,
         generation: u64,
     ) -> Result<(), CassieError> {
         let (relation_id, index_id) = Self::time_series_storage_ids(index)?;
-        let manifest_key = key_encoding::time_series_index_manifest_key(relation_id, index_id);
-        let mut manifest = tx
-            .get(&manifest_key)
-            .map_err(CassieError::from)?
-            .map_or_else(
-                || Ok(TimeSeriesManifest::empty(generation)),
-                |raw| metadata::decode_manifest(&raw),
-            )?;
-        if manifest.version != metadata::FORMAT_VERSION {
-            return Err(CassieError::Parse(format!(
-                "unsupported time-series manifest version {}",
-                manifest.version
-            )));
-        }
 
         if old_entry.map(|entry| &entry.key) != new_entry.map(|entry| &entry.key) {
             if let Some(old) = old_entry {

@@ -8,7 +8,7 @@ use crate::catalog::{canonical_schema_name, DEFAULT_SCHEMA};
 use crate::config::CassieRuntimeConfigError;
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::EnvironmentOpenFailure;
-use cassie_storage::adapter::QueryStorageRequest;
+use cassie_storage::adapter::{QueryStorageRequest, UnrepairedIndex};
 use std::num::NonZeroUsize;
 
 /// One server storage-open failure, before startup hydration.
@@ -369,18 +369,11 @@ impl Cassie {
             .reconcile_fulltext_indexes()
             .map_err(CassieError::from)
             .map_err(|error| CassieError::Storage(format!("full-text recovery: {error}")))?;
-        let mut restart_controls = self.runtime.query_controls(std::time::Instant::now());
-        // Startup maintenance uses the configured memory allowance without a SQL statement deadline.
-        restart_controls.deadline = None;
-        self.midge
-            .reconcile_time_series_indexes(&restart_controls.storage_request())
-            .map_err(|error| CassieError::Storage(format!("time-series recovery: {error}")))?;
-        self.midge
-            .reconcile_ivfflat_indexes(&restart_controls.storage_request())
-            .map_err(|error| CassieError::Storage(format!("IVFFlat recovery: {error}")))?;
+        let unrepaired = self.repair_indexes_at_startup()?;
 
         self.hydrate_catalog()
             .map_err(|error| CassieError::Storage(format!("catalog hydration: {error}")))?;
+        self.report_unrepaired_indexes(unrepaired)?;
         self.bootstrap_graph_schemas()?;
         self.rebuild_outdated_indexes();
         self.retry_materialized_projection_maintenance_debt()?;
@@ -389,6 +382,48 @@ impl Cassie {
         self.runtime.mark_started();
         self.runtime.record_startup(started_at.elapsed());
         self.started.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Repairs the indexes that are behind their rows. One whose repair does not
+    /// fit the query memory budget is left unused and returned.
+    fn repair_indexes_at_startup(&self) -> Result<Vec<UnrepairedIndex>, CassieError> {
+        let mut controls = self.runtime.query_controls(std::time::Instant::now());
+        // Startup maintenance uses the configured memory allowance without a SQL statement deadline.
+        controls.deadline = None;
+        let mut unrepaired = self
+            .midge
+            .reconcile_time_series_indexes_at_startup(&controls.storage_request())
+            .map_err(|error| CassieError::Storage(format!("time-series recovery: {error}")))?;
+        unrepaired.extend(
+            self.midge
+                .reconcile_ivfflat_indexes_at_startup(&controls.storage_request())
+                .map_err(|error| CassieError::Storage(format!("IVFFlat recovery: {error}")))?,
+        );
+        Ok(unrepaired)
+    }
+
+    fn report_unrepaired_indexes(
+        &self,
+        unrepaired: Vec<UnrepairedIndex>,
+    ) -> Result<(), CassieError> {
+        for index in unrepaired {
+            tracing::warn!(
+                table = %index.collection,
+                index = %index.artifact,
+                reason = %index.reason,
+                "the index is left unused: restart with a larger query memory budget, or drop and create it again"
+            );
+            let generation = self.midge.collection_generation(&index.collection)?;
+            self.catalog
+                .register_maintenance_debt(crate::catalog::MaintenanceDebtMeta::new(
+                    index.collection,
+                    index.artifact,
+                    generation,
+                    1,
+                    Some(index.reason),
+                ));
+        }
         Ok(())
     }
 

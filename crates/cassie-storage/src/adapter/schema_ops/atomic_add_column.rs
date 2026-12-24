@@ -91,11 +91,16 @@ impl Midge {
             self.prepare_add_column_backfill_operations(&collection, &field_name, default_value)?;
         let no_document_changes = operations.is_empty();
         let target_generation = if no_document_changes {
-            let target_generation = self.collection_generation(&collection)?.saturating_add(1);
+            let current_generation = self.collection_generation(&collection)?;
+            let target_generation = current_generation.saturating_add(1);
             overlay.stage_untracked(
                 Self::collection_generation_key(&collection),
                 target_generation.to_be_bytes().to_vec(),
             );
+            let generations = (current_generation, target_generation);
+            for (key, value) in self.carried_index_states(&read_tx, &collection, generations)? {
+                overlay.stage_untracked(key, value);
+            }
             Some(target_generation)
         } else {
             None

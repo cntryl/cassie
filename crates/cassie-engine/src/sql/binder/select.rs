@@ -135,7 +135,6 @@ fn validate_bound_select_references(
     scope: super::references::ReferenceScope<'_, '_>,
 ) -> Result<(), CassieError> {
     validate_projection_references(&select.projection, known_fields, scope)?;
-    super::grouped_projection::validate(select, projection_aliases, own_fields)?;
     validate_expression_references(
         select.filter.as_ref(),
         known_fields,
@@ -164,6 +163,8 @@ fn validate_bound_select_references(
     )?;
     super::pagination_references::validate(select, known_fields, projection_aliases)?;
     validate_order_by_references(&select.order, known_fields, projection_aliases, scope)?;
+    // Grouping is checked once every name is known, so an unknown one is 42703.
+    super::grouped_projection::validate(select, projection_aliases, own_fields)?;
     validate_distinct_on_order_prefix(&select.distinct_on, &select.order)?;
     Ok(())
 }
@@ -377,12 +378,27 @@ fn bind_table_sample(
     }
     let source =
         bind_query_source_with_lateral_fields(source, catalog, scope, lateral_scope, context)?;
+    require_sampled_table(&source, catalog)?;
     Ok(QuerySource::TableSample {
         source: Box::new(source),
         method,
         rate,
         repeatable,
     })
+}
+
+/// A table or a materialized view holds rows to sample. A view or a `WITH`
+/// query does not.
+fn require_sampled_table(source: &QuerySource, catalog: &Catalog) -> Result<(), CassieError> {
+    match source {
+        QuerySource::Aliased { source, .. } => require_sampled_table(source, catalog),
+        QuerySource::Collection(name) if catalog.get_view(name).is_none() => Ok(()),
+        _ => Err(cassie_runtime::DiagnosticError::new(
+            "42809",
+            "TABLESAMPLE clause can only be applied to tables and materialized views",
+        )
+        .into()),
+    }
 }
 
 fn bind_query_source_with_lateral_fields(

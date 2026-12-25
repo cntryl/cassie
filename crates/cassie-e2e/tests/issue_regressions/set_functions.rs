@@ -208,7 +208,7 @@ fn should_type_json_srfs_with_ordinality_as_bigint() {
 
 /// Refs #2373.
 #[test]
-fn should_stream_and_wrap_select_list_set_functions() {
+fn should_evaluate_set_functions_in_the_select_list() {
     // Arrange
     let mut database = Database::with(&[]);
     let script = [

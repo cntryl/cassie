@@ -87,6 +87,8 @@ fn should_accept_an_alias_without_as_after_over() {
             .types(&[20])
             .returns(&["NULL", "2"]),
         sql("SELECT a.id FROM w1 a JOIN w1 b ON row_number() OVER () = 1").fails("42P20"),
+        sql("SELECT id FROM w1 LIMIT row_number() OVER ()").fails("42P20"),
+        sql("SELECT id FROM w1 OFFSET row_number() OVER ()").fails("42P20"),
     ];
 
     // Act

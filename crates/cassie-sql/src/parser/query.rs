@@ -708,7 +708,12 @@ fn trailing_join_without_condition(raw: &str) -> Option<SourceJoinMatch> {
         .into_iter()
         .max_by_key(|join_match| join_match.end)?;
     let tail = &raw[join.end..];
-    (split_last_top_level(tail, " on ").is_none()
+    let conditional = matches!(
+        join.kind,
+        SourceJoinKind::Join(JoinKind::Inner | JoinKind::Left | JoinKind::Right | JoinKind::Full)
+    );
+    (conditional
+        && split_last_top_level(tail, " on ").is_none()
         && split_last_top_level(tail, " using ").is_none())
     .then_some(join)
 }
@@ -1029,14 +1034,17 @@ fn parse_non_subquery_source(raw: &str, lateral: bool) -> Result<QuerySource, Sq
         let function = parse_function(&raw[..=close])?
             .ok_or_else(|| SqlError::new("invalid function call in FROM".into()))?;
         let name = function.name.clone();
+        let tail = super::lexical::trim_separators(&raw[close + 1..]);
+        let ordinal_end = super::lexical::pattern_end(tail, 0, "with ordinality");
+        let with_ordinality = ordinal_end.is_some();
+        let tail = ordinal_end.map_or(tail, |end| super::lexical::trim_separators(&tail[end..]));
         let source = QuerySource::TableFunction {
             name: name.clone(),
             function,
             lateral: true,
-            with_ordinality: false,
+            with_ordinality,
             form: None,
         };
-        let tail = &raw[close + 1..];
         let aliased = relation_alias::parse(source, tail)?;
         if matches!(aliased, QuerySource::Aliased { .. }) {
             return Ok(aliased);
@@ -1045,7 +1053,11 @@ fn parse_non_subquery_source(raw: &str, lateral: bool) -> Result<QuerySource, Sq
         return Ok(QuerySource::Aliased {
             source: Box::new(aliased),
             alias: alias.clone(),
-            column_aliases: vec![alias],
+            column_aliases: if with_ordinality {
+                vec![alias, "ordinality".to_owned()]
+            } else {
+                vec![alias]
+            },
         });
     }
 

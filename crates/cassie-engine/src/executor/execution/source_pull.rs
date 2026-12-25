@@ -8,6 +8,7 @@ use super::filter::SearchContext;
 use super::plan_inspection::SearchFields;
 use super::{
     BatchRow, CteContext, Expr, JoinKind, LogicalPlan, QueryError, QuerySource, SourceExecutionEnv,
+    Value,
 };
 use cassie_runtime::controls::QueryMemoryReservation;
 
@@ -22,6 +23,7 @@ enum Cursor<'a> {
     },
     Rows(std::vec::IntoIter<BatchRow>),
     Join(Box<JoinCursor<'a>>),
+    SelectSetFunctions(Vec<Self>),
     Query(Box<QueryCursor<'a>>),
 }
 
@@ -165,6 +167,36 @@ impl<'a> Cursor<'a> {
                     _memory: memory,
                 })))
             }
+            QuerySource::TableFunction { function, .. }
+                if function
+                    .name
+                    .eq_ignore_ascii_case(crate::sql::ast::SELECT_SET_FUNCTIONS) =>
+            {
+                let mut inputs = Vec::new();
+                for argument in &function.args {
+                    let Expr::Function(call) = argument else {
+                        return Err(QueryError::General(
+                            "invalid SELECT-list set function source".into(),
+                        ));
+                    };
+                    let child = QuerySource::TableFunction {
+                        name: call.name.clone(),
+                        function: (**call).clone(),
+                        lateral: true,
+                        with_ordinality: false,
+                        form: None,
+                    };
+                    inputs.push(Self::open(
+                        env,
+                        &child,
+                        ctes,
+                        outer,
+                        false,
+                        traversal.unnamed(),
+                    )?);
+                }
+                Ok(Self::SelectSetFunctions(inputs))
+            }
             QuerySource::Subquery { select, .. } if select.ctes.is_empty() => {
                 Self::open_derived(env, source, ctes, outer, qualify, traversal)
             }
@@ -290,6 +322,24 @@ impl<'a> Cursor<'a> {
             Self::Empty => Ok(None),
             Self::Unnest(cursor) => cursor.next(env),
             Self::Series(cursor) => cursor.next(env),
+            Self::SelectSetFunctions(inputs) => {
+                let mut any = false;
+                let mut values = Vec::with_capacity(inputs.len());
+                for (index, input) in inputs.iter_mut().enumerate() {
+                    let value = input
+                        .next(env, ctes)?
+                        .and_then(|row| row.entries().first().map(|(_, value)| value.clone()));
+                    any |= value.is_some();
+                    values.push((
+                        crate::sql::table_sources::physical_name(index).into(),
+                        value.unwrap_or(Value::Null),
+                    ));
+                }
+                if !any {
+                    return Ok(None);
+                }
+                Ok(Some(BatchRow::from_projected_values(values)))
+            }
             Self::Rows(rows) => Ok(rows.next()),
             Self::Alias { inner, qualified } => inner
                 .next(env, ctes)?

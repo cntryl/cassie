@@ -197,6 +197,31 @@ fn should_type_json_srfs_with_ordinality_as_bigint() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2373.
+#[test]
+fn should_stream_and_wrap_select_list_set_functions() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT coalesce(generate_series(1, 100), 0) LIMIT 1").returns(&["1"]),
+        sql("SELECT generate_series(1, 100) + 10 AS n LIMIT 2").returns(&["11", "12"]),
+        sql("SELECT * FROM upper('a') WITH ORDINALITY AS u(v, n)")
+            .names(&["v", "n"])
+            .types(&[25, 20])
+            .returns(&["A|1"]),
+        sql("SELECT * FROM abs(-1) WITH ORDINALITY")
+            .names(&["abs", "ordinality"])
+            .types(&[23, 20])
+            .returns(&["1|1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2590.
 #[test]
 fn should_run_generate_series_with_declared_parameters() {

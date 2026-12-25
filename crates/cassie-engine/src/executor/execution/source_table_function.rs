@@ -125,7 +125,7 @@ pub(super) fn execute(
     if crate::sql::table_sources::is_json_path_query(&function.name) {
         return execute_jsonpath(env, name, function, outer, *with_ordinality, qualify);
     }
-    execute_scalar(env, name, function, outer, qualify, ctes)
+    execute_scalar(env, name, function, outer, *with_ordinality, qualify, ctes)
 }
 
 fn execute_scalar(
@@ -133,6 +133,7 @@ fn execute_scalar(
     name: &str,
     function: &crate::sql::ast::FunctionCall,
     outer: Option<&BatchRow>,
+    with_ordinality: bool,
     qualify: bool,
     ctes: &super::CteContext,
 ) -> SourceExecution {
@@ -149,10 +150,14 @@ fn execute_scalar(
     let memory = filter::EvaluationMemory::new(env.controls)?;
     let value = super::source_set_function::argument_value(env, &expression, row, ctes, &memory)?;
     let column = crate::sql::table_sources::physical_name(0);
-    let rows = vec![BatchRow::from_projected_values(vec![(
-        column.into(),
-        value,
-    )])];
+    let mut values = vec![(column.into(), value)];
+    if with_ordinality {
+        values.push((
+            crate::sql::table_sources::physical_name(1).into(),
+            Value::Int64(1),
+        ));
+    }
+    let rows = vec![BatchRow::from_projected_values(values)];
     finalize_source_batches(
         env,
         batch::chunk_rows(rows, batch::DEFAULT_BATCH_SIZE),
@@ -184,7 +189,7 @@ fn execute_select_set_functions(
             with_ordinality: false,
             form: None,
         };
-        let (batches, _) = execute(env, &child, outer, false, None, ctes)?;
+        let (batches, _) = execute(env, &child, outer, false, row_budget, ctes)?;
         let mut values = Vec::new();
         for row in batches.into_iter().flatten() {
             values.push(

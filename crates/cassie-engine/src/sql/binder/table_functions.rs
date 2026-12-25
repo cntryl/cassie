@@ -334,7 +334,7 @@ pub(super) fn columns(source: &QuerySource) -> Vec<(String, DataType)> {
             ("pending_restart".to_string(), DataType::Boolean),
         ];
     }
-    vec![(
+    let mut columns = vec![(
         crate::sql::table_sources::physical_name(0),
         super::inference::infer_expr_type(
             &Expr::Function(Box::new(function.clone())),
@@ -343,7 +343,14 @@ pub(super) fn columns(source: &QuerySource) -> Vec<(String, DataType)> {
             &[],
         )
         .unwrap_or(DataType::Null),
-    )]
+    )];
+    if *with_ordinality {
+        columns.push((
+            crate::sql::table_sources::physical_name(1),
+            DataType::BigInt,
+        ));
+    }
+    columns
 }
 
 pub(super) fn typed_columns(
@@ -428,10 +435,14 @@ pub(super) fn typed_columns(
                 parameter_types,
             )
             .unwrap_or(DataType::Null);
-            return Ok(vec![(
-                crate::sql::table_sources::physical_name(0),
-                data_type,
-            )]);
+            let mut columns = vec![(crate::sql::table_sources::physical_name(0), data_type)];
+            if *with_ordinality {
+                columns.push((
+                    crate::sql::table_sources::physical_name(1),
+                    DataType::BigInt,
+                ));
+            }
+            return Ok(columns);
         }
     }
     Ok(columns(source))

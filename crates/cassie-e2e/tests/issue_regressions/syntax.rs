@@ -289,3 +289,33 @@ fn should_keep_an_array_insert_target_after_identity_removal() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2574.
+#[test]
+fn should_refuse_an_insert_array_slice_before_execution() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE ia (id INT PRIMARY KEY, a INT[])"]);
+    let statement = sql("INSERT INTO ia (id, a[1:2]) VALUES (1, 4)").fails("0A000");
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2574.
+#[test]
+fn should_keep_cross_joins_left_associative() {
+    // Arrange
+    let mut database =
+        Database::with(&["CREATE TABLE ca (id INT)", "INSERT INTO ca VALUES (1), (2)"]);
+    let statement =
+        sql("SELECT count(*) FROM ca a CROSS JOIN ca b CROSS JOIN ca c").returns(&["8"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

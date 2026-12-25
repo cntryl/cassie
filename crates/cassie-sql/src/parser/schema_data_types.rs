@@ -64,8 +64,12 @@ pub(in crate::parser) fn parse_data_type(raw: &str) -> Result<DataType, SqlError
 }
 
 fn quoted_builtin_type(raw: &str) -> Option<String> {
-    let array = raw.ends_with("[]");
-    let base = raw.strip_suffix("[]").unwrap_or(raw).trim();
+    let mut base = raw.trim_end();
+    let mut array = false;
+    while let Some(element) = base.strip_suffix("[]") {
+        array = true;
+        base = element.trim_end();
+    }
     let path = crate::ast::IdentifierPath::parse(base).ok()?;
     if path
         .components()

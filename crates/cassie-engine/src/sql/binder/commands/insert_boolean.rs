@@ -116,6 +116,7 @@ fn validate_values(
     context: &BindingContext,
     parameter_types: &[i32],
 ) -> Result<(), CassieError> {
+    validate_insert_array_targets(array_targets, columns, schema)?;
     if rows
         .iter()
         .any(|row| row.len() != expected_width(columns, schema))
@@ -157,6 +158,7 @@ fn validate_select(
     context: &BindingContext,
     scope: &SelectScope<'_>,
 ) -> Result<(), CassieError> {
+    validate_insert_array_targets(array_targets, columns, schema)?;
     // Preserve the existing qualified-wildcard restriction and runtime error.
     if select
         .projection
@@ -240,6 +242,40 @@ fn validate_select(
     Ok(())
 }
 
+fn validate_insert_array_targets(
+    targets: &[crate::sql::ast::UpdateTarget],
+    columns: &[String],
+    schema: &CollectionSchema,
+) -> Result<(), CassieError> {
+    for target in targets {
+        let field = if columns.is_empty() {
+            schema.fields.get(target.assignment_index)
+        } else {
+            columns
+                .get(target.assignment_index)
+                .and_then(|column| schema.fields.iter().find(|field| field.name == *column))
+        };
+        if !field.is_some_and(|field| matches!(field.data_type, DataType::Array(_))) {
+            return Err(cassie_runtime::DiagnosticError::new(
+                "42804",
+                "INSERT array target is not an array".into(),
+            )
+            .into());
+        }
+        if target.subscripts.len() != 1
+            || !matches!(
+                target.subscripts.first(),
+                Some(crate::sql::ast::ArraySubscript::Index(_))
+            )
+        {
+            return Err(CassieError::Unsupported(
+                "INSERT array targets currently support one element index".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_array_subscripts(
     targets: &[crate::sql::ast::UpdateTarget],
     types: &ResultTypes,
@@ -247,6 +283,16 @@ fn validate_array_subscripts(
     context: &BindingContext,
 ) -> Result<(), CassieError> {
     for target in targets {
+        if target.subscripts.len() != 1
+            || !matches!(
+                target.subscripts.first(),
+                Some(crate::sql::ast::ArraySubscript::Index(_))
+            )
+        {
+            return Err(CassieError::Unsupported(
+                "INSERT array targets currently support one element index".into(),
+            ));
+        }
         for subscript in &target.subscripts {
             match subscript {
                 crate::sql::ast::ArraySubscript::Index(index) => {

@@ -36,6 +36,30 @@ pub(super) fn parse_select_statement(
     {
         return parse_parenthesized_with(trimmed);
     }
+
+    fn lift_set_functions_in_expr(
+        expression: &mut Expr,
+        calls: &mut Vec<Expr>,
+        labels: &mut Vec<String>,
+    ) {
+        if let Expr::Function(function) = expression {
+            if crate::registry::table_sources::is_generated(&function.name)
+                && !function
+                    .name
+                    .eq_ignore_ascii_case(crate::ast::SELECT_SET_FUNCTIONS)
+            {
+                let column = format!("srf_{}", calls.len() + 1);
+                calls.push(Expr::Function(Box::new((**function).clone())));
+                labels.push(column.clone());
+                *expression = Expr::Column(format!("__select_srf.{column}"));
+                return;
+            }
+        }
+        let _ = expression.try_visit_children_mut::<()>(|child| {
+            lift_set_functions_in_expr(child, calls, labels);
+            Ok(())
+        });
+    }
     if let Some(parts) = parentheses::split(trimmed) {
         return parentheses::parse(trimmed, parts, withs, recursive);
     }
@@ -90,13 +114,24 @@ fn parse_query_body(
     let clauses = parse_clauses(rest)?;
     let source =
         resolve_select_source(rest, &clauses, source).map_err(|error| error.within(sql, rest))?;
-    let parsed_clauses = parse_select_clauses(rest, &clauses)?;
-    let named_windows = parsed_clauses
-        .window_sql
+    let window_sql = clauses
+        .iter()
+        .enumerate()
+        .find(|(_, clause)| matches!(clause.token, ClauseToken::Recognized(Clause::Window)))
+        .map(|(index, clause)| {
+            let next = clauses
+                .get(index + 1)
+                .map_or_else(|| rest.len(), |clause| clause.position);
+            clause_value(rest, clause, next).map(|(_, value)| value.to_owned())
+        })
+        .transpose()?;
+    let named_windows = window_sql
         .as_deref()
         .map(parse_named_windows)
         .transpose()?
         .unwrap_or_default();
+    let parsed_clauses =
+        super::with_named_windows(&named_windows, || parse_select_clauses(rest, &clauses))?;
     let mut projection = if select_part.is_empty() {
         Vec::new()
     } else {
@@ -136,6 +171,8 @@ fn parse_query_body(
     })?;
     reject_window_expression(filter.as_ref(), "WHERE")?;
     reject_window_expression(having.as_ref(), "HAVING")?;
+    reject_window_expression(parsed_clauses.limit.as_ref(), "LIMIT")?;
+    reject_window_expression(parsed_clauses.offset.as_ref(), "OFFSET")?;
     for expression in &group_by {
         reject_window_expression(Some(expression), "GROUP BY")?;
     }
@@ -173,31 +210,44 @@ fn lift_select_set_functions(projection: &mut [super::SelectItem], source: &mut 
     let mut calls = Vec::new();
     let mut labels = Vec::new();
     for item in projection {
-        let super::SelectItem::Function { function, alias } = item else {
-            continue;
+        let root_output = match item {
+            super::SelectItem::Function { function, alias }
+                if crate::registry::table_sources::is_generated(&function.name) =>
+            {
+                Some(alias.clone().unwrap_or_else(|| {
+                    function
+                        .name
+                        .rsplit('.')
+                        .next()
+                        .unwrap_or(&function.name)
+                        .to_owned()
+                }))
+            }
+            _ => None,
         };
-        if !crate::registry::table_sources::is_generated(&function.name)
-            || function
-                .name
-                .eq_ignore_ascii_case(crate::ast::SELECT_SET_FUNCTIONS)
-        {
-            continue;
+        let expression = match item {
+            super::SelectItem::Function { function, .. } => {
+                Expr::Function(Box::new(function.clone()))
+            }
+            super::SelectItem::Expr { expr, .. } => expr.clone(),
+            _ => continue,
+        };
+        let mut expression = expression;
+        lift_set_functions_in_expr(&mut expression, &mut calls, &mut labels);
+        match item {
+            super::SelectItem::Function { function, alias } => {
+                if let Expr::Function(changed) = expression {
+                    *function = *changed;
+                } else {
+                    *item = super::SelectItem::Expr {
+                        expr: expression,
+                        alias: alias.take().or(root_output),
+                    };
+                }
+            }
+            super::SelectItem::Expr { expr, .. } => *expr = expression,
+            _ => unreachable!("selected expression item"),
         }
-        let output = alias.clone().unwrap_or_else(|| {
-            function
-                .name
-                .rsplit('.')
-                .next()
-                .unwrap_or(&function.name)
-                .to_owned()
-        });
-        let column = format!("srf_{}", calls.len() + 1);
-        calls.push(Expr::Function(Box::new(function.clone())));
-        labels.push(column.clone());
-        *item = super::SelectItem::Column {
-            name: format!("__select_srf.{column}"),
-            alias: Some(output),
-        };
     }
     if calls.is_empty() {
         return;

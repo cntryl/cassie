@@ -38,8 +38,9 @@ pub(super) enum Meaning {
     /// The column of this name, which has a private qualifier, and the level of
     /// its relation.
     Private(usize, String),
-    /// What it says. Holds the full name of the table where its schema tells.
-    Written(Option<String>),
+    /// What it says. Holds the full name of the table where its schema tells,
+    /// and the level that reads the table.
+    Written(Option<(usize, String)>),
     /// Nothing that its schema or a shared name decides.
     Open,
 }
@@ -179,7 +180,8 @@ impl Walk<'_> {
                 continue;
             };
             let Some(private) = item.private.as_deref().filter(|_| item.table.is_some()) else {
-                found = item.table.and_then(|path| self.full_name(path));
+                let table = item.table.and_then(|path| self.full_name(path));
+                found = table.map(|table| (depth, table));
                 break;
             };
             self.check_column(name, &path, private, level)?;
@@ -250,7 +252,7 @@ impl Walk<'_> {
             if !ColumnIdentifierPath::is_qualified_wildcard(name) {
                 continue;
             }
-            if let Meaning::Written(Some(table)) = self.meaning(name, &returned)? {
+            if let Meaning::Written(Some((_, table))) = self.meaning(name, &returned)? {
                 let table = crate::catalog::local_name(&table);
                 *name = format!("{}.*", canonical_identifier_component(&table));
             }

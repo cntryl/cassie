@@ -247,8 +247,9 @@ impl Walk<'_> {
         }
     }
 
-    /// The private name for a reference to a renamed relation, and the level of
-    /// that relation. A qualifier means the relation of exactly its name in the
+    /// The private name for a reference to a renamed relation, or the name
+    /// without its schema of a column of an enclosing query, and the level of
+    /// the relation. A qualifier means the relation of exactly its name in the
     /// innermost level that has one.
     pub(super) fn renamed(
         &mut self,
@@ -262,10 +263,13 @@ impl Walk<'_> {
         }
         match self.meaning(name, local)? {
             Meaning::Private(depth, name) => return Ok(Some((depth, name))),
-            Meaning::Written(table) => {
-                self.schemas_read.extend(table);
-                return Ok(None);
+            Meaning::Written(Some((depth, table))) => {
+                self.schemas_read.push(table);
+                let written = self.without_schema(name, depth, local);
+                self.changed |= written.is_some();
+                return Ok(written.map(|written| (depth, written)));
             }
+            Meaning::Written(None) => return Ok(None),
             Meaning::Open => {}
         }
         let Ok(path) = ColumnIdentifierPath::parse(name) else {
@@ -317,6 +321,23 @@ impl Walk<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// `name`, which says its schema, by its table alone where that means the
+    /// same column of an enclosing query. Binding a query for one row of that
+    /// query knows the columns by the names in the row, which have no schema.
+    fn without_schema(&self, name: &str, depth: usize, local: &Level) -> Option<String> {
+        let level = self.enclosing.get(depth)?;
+        let path = ColumnIdentifierPath::parse(name).ok()?;
+        let table = path.namespace_prefix_keys().pop()?;
+        let column = path.field_lookup_key();
+        let is_same = !level.repeated
+            && !self.taken_below(depth, &table, false, local)
+            && self.relations(level).iter().any(|relation| {
+                relation.qualifier == table
+                    && relation.columns.iter().any(|own| own.is_named(&column))
+            });
+        is_same.then(|| format!("{table}.{column}"))
     }
 
     /// Whether an older version could have read `name` from a level below

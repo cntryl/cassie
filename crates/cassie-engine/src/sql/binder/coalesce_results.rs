@@ -28,6 +28,7 @@ impl ColumnOrigin {
 }
 
 pub(super) struct ResultTypes {
+    pub(super) internal_char_columns: &'static [&'static str],
     controls: Option<cassie_runtime::controls::QueryExecutionControls>,
     pub(super) temporal: Option<std::sync::Arc<crate::types::extended::temporal::TemporalSession>>,
     schema: Schema,
@@ -422,6 +423,7 @@ impl ResultTypes {
             super::array_assignment::reads_relations(source, &|name| schemas.contains_key(name));
         Ok(Self {
             controls: None,
+            internal_char_columns: crate::executor::aggregate::internal_char_columns(source),
             temporal: context.temporal.clone(),
             schema,
             comparison_types,

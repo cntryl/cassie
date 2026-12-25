@@ -88,6 +88,9 @@ fn lower_type_of(function: &FunctionCall, types: &ResultTypes) -> Option<Expr> {
         }
     } else {
         let data_type = types.expression_type(argument)?;
+        let internal_char = matches!(argument, Expr::Column(name)
+            if crate::sql::ColumnIdentifierPath::parse(name).is_ok_and(|column|
+                types.internal_char_columns.contains(&column.final_name())));
         let percentile_id = match argument {
             Expr::Function(percentile) => crate::sql::functions::function(&percentile.name)
                 .map(|metadata| metadata.id)
@@ -108,7 +111,11 @@ fn lower_type_of(function: &FunctionCall, types: &ResultTypes) -> Option<Expr> {
                 .map(i64::from),
             _ => None,
         };
-        percentile_array_oid.unwrap_or_else(|| data_type.type_oid())
+        if internal_char {
+            18
+        } else {
+            percentile_array_oid.unwrap_or_else(|| data_type.type_oid())
+        }
     };
     let mut oid = Expr::IntegerLiteral(oid);
     if crate::sql::functions::contains_aggregate(argument) {

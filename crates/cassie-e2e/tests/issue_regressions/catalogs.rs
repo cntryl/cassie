@@ -88,6 +88,11 @@ fn should_give_catalog_columns_the_types_of_postgresql() {
     let mut database = Database::with(&[]);
     let script = [
         sql("SELECT pg_typeof(relkind) FROM pg_class LIMIT 1").returns(&[r#""char""#]),
+        sql("SELECT pg_typeof(c.relkind), pg_typeof(c.relpersistence) FROM pg_class AS c LIMIT 1")
+            .returns(&[r#""char"|"char""#]),
+        sql("CREATE TABLE local_kind (relkind CHAR(1))").completes("CREATE TABLE"),
+        sql("INSERT INTO local_kind VALUES ('x')").completes("INSERT 0 1"),
+        sql("SELECT pg_typeof(relkind) FROM local_kind").returns(&["character"]),
         sql("SELECT pg_typeof(attnum) FROM pg_attribute LIMIT 1").returns(&["smallint"]),
     ];
 

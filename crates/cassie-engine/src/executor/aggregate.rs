@@ -228,18 +228,39 @@ fn query_source_is_relation(source: &crate::sql::ast::QuerySource, relation: &st
     }
 }
 
-/// Apply the internal char identity only to direct `pg_attribute` columns.
+/// PostgreSQL catalog attributes with the internal one-byte "char" identity.
+pub(crate) fn internal_char_columns(
+    source: &crate::sql::ast::QuerySource,
+) -> &'static [&'static str] {
+    if query_source_is_relation(source, "pg_catalog.pg_class") {
+        &["relkind", "relpersistence", "relreplident"]
+    } else if query_source_is_relation(source, "pg_catalog.pg_attribute") {
+        &[
+            "attidentity",
+            "attgenerated",
+            "attstorage",
+            "attcompression",
+        ]
+    } else if query_source_is_relation(source, "pg_catalog.pg_type") {
+        &["typtype", "typcategory", "typdelim"]
+    } else {
+        &[]
+    }
+}
+
+/// Apply internal char identity to direct catalog columns.
 pub(crate) fn apply_pg_attribute_identity_oid(
     source: &crate::sql::ast::QuerySource,
     projection: &[SelectItem],
     columns: &mut [ColumnMeta],
 ) {
-    if !query_source_is_relation(source, "pg_catalog.pg_attribute") {
+    let names = internal_char_columns(source);
+    if names.is_empty() || query_source_is_relation(source, "pg_catalog.pg_type") {
         return;
     }
     if matches!(projection, [SelectItem::Wildcard]) {
         for column in columns {
-            if is_internal_char_attribute(&column.name) {
+            if names.contains(&column.name.as_str()) {
                 apply_internal_char_identity(column);
             }
         }
@@ -248,19 +269,12 @@ pub(crate) fn apply_pg_attribute_identity_oid(
         .any(|item| matches!(item, SelectItem::Wildcard))
     {
         for (item, column) in projection.iter().zip(columns) {
-            if matches!(item, SelectItem::Column { name, .. } if crate::sql::ColumnIdentifierPath::parse(name).is_ok_and(|name| is_internal_char_attribute(&name.implicit_output_label())))
+            if matches!(item, SelectItem::Column { name, .. } if crate::sql::ColumnIdentifierPath::parse(name).is_ok_and(|name| names.contains(&name.implicit_output_label().as_str())))
             {
                 apply_internal_char_identity(column);
             }
         }
     }
-}
-
-/// `pg_attribute` columns PostgreSQL types as the internal `"char"`.
-fn is_internal_char_attribute(name: &str) -> bool {
-    ["attidentity", "attstorage", "attcompression"]
-        .iter()
-        .any(|candidate| name.eq_ignore_ascii_case(candidate))
 }
 
 fn query_source_contains_pg_type(source: &crate::sql::ast::QuerySource) -> bool {

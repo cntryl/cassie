@@ -330,6 +330,14 @@ impl<'a> Rows<'a> {
     /// Makes `expr` read the derived table instead of the source.
     fn compute(&mut self, expr: &mut Expr) -> Result<(), SqlError> {
         let calls = first_call(expr).is_some();
+        if calls
+            && matches!(expr, Expr::Function(call) if crate::registry::table_sources::is_generated(&call.name))
+        {
+            return Err(SqlError::diagnostic(
+                "0A000",
+                "set-returning functions cannot contain window function calls".into(),
+            ));
+        }
         if calls && is_aggregate(expr) {
             return Err(SqlError::diagnostic(
                 "42803",

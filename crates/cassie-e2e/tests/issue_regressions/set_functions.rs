@@ -7,13 +7,20 @@ use crate::support_sql_script::{sql, Database};
 fn should_return_the_value_of_a_function_named_in_the_select_list() {
     // Arrange
     let mut database = Database::with(&["CREATE TABLE cap (n INT)", "INSERT INTO cap VALUES (1)"]);
-    let statement = sql("SELECT g FROM cap, generate_series(1, 1) g(i)")
-        .names(&["g"])
-        .types(&[23])
-        .returns(&["1"]);
+    let script = [
+        sql("SELECT g FROM cap, generate_series(1, 1) g(i)")
+            .names(&["g"])
+            .types(&[23])
+            .returns(&["1"]),
+        sql("SELECT g + 1 FROM generate_series(1, 2) g(i) WHERE g > 1").returns(&["3"]),
+        sql("SELECT g FROM (SELECT 1 AS i) g")
+            .types(&[2249])
+            .returns(&["(1)"]),
+        sql("SELECT g FROM (VALUES (7)) t(g), generate_series(1, 1) g(i)").returns(&["7"]),
+    ];
 
     // Act
-    let differences = database.differences(&[statement]);
+    let differences = database.differences(&script);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");
@@ -105,7 +112,9 @@ fn should_accept_a_function_of_one_value_as_a_source() {
     // Arrange
     let mut database = Database::with(&[]);
     let script = [
-        sql("SELECT * FROM current_schema()").returns(&["public"]),
+        sql("SELECT * FROM current_schema()")
+            .types(&[19])
+            .returns(&["public"]),
         sql("SELECT * FROM current_database()")
             .names(&["current_database"])
             .types(&[19])
@@ -213,6 +222,7 @@ fn should_stream_and_wrap_select_list_set_functions() {
         sql("SELECT jsonb_each('{\"a\":1}')").fails("0A000"),
         sql("SELECT unnest(ARRAY[1], ARRAY[2])").fails("0A000"),
         sql("SELECT generate_series(row_number() OVER (), 2)").fails("0A000"),
+        sql("SELECT abs(generate_series(1, row_number() OVER ()))").fails("0A000"),
         sql("SELECT * FROM upper('a') WITH ORDINALITY AS u(v, n)")
             .names(&["v", "n"])
             .types(&[25, 20])

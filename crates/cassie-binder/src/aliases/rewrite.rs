@@ -207,7 +207,10 @@ fn values_of<A>(fields: RowFields<A>) -> Vec<Expr<A>> {
 #[must_use]
 pub fn may_miss_row(name: &str, namespaces: &[Namespace]) -> bool {
     namespaces.iter().any(|namespace| {
-        namespace.nullable && !namespace.reserved_identity && namespace.is_called(name)
+        namespace.nullable
+            && !namespace.reserved_identity
+            && !namespace.function_value
+            && namespace.is_called(name)
     })
 }
 
@@ -333,7 +336,7 @@ fn row_value<A>(fields: RowFields<A>) -> Expr<A> {
 
 /// The row of the relation `name`, which is `NULL` where an outer join found
 /// no row of it.
-fn named_row<A>(
+fn named_row<A: Clone>(
     name: &str,
     namespaces: &[Namespace],
     outer_fields: &HashSet<String, impl BuildHasher>,
@@ -342,6 +345,14 @@ fn named_row<A>(
 ) -> Result<Expr<A>, AliasResolutionError> {
     let fields = relation_row_fields(name, namespaces, single, outer_fields, is_projection_slot)?
         .unwrap_or_default();
+    if let [(_, value)] = fields.as_slice() {
+        if namespaces
+            .iter()
+            .any(|space| space.function_value && space.is_called(name))
+        {
+            return Ok(value.clone());
+        }
+    }
     let row = row_value(fields);
     let Some(namespace) = namespaces
         .iter()

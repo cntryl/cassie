@@ -45,6 +45,7 @@ fn main() {
             identities: Vec::new(),
             hidden: Vec::new(),
             qualifier_only: false,
+            function_value: false,
             nullable: false,
         });
         let references = namespaces

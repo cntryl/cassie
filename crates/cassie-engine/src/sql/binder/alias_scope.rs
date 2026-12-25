@@ -61,6 +61,7 @@ pub(super) fn allocate(
             hidden: Vec::new(),
             nullable: false,
             qualifier_only: true,
+            function_value: false,
         });
         allocated.insert(name, carrier);
     }

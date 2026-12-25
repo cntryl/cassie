@@ -67,11 +67,10 @@ pub(crate) fn derived_source_schema(
     derived_source_schema_with_parameters(source, ctes, catalog, user_functions, &[])
 }
 
-/// Table functions whose output columns are typed in result metadata: the generated
-/// sources, the `cassie_graph` step and key-part relations (#1256) and
-/// `graph_weighted_paths` (#1258).
+/// Table functions whose output columns can be typed in result metadata.
 fn described_source(name: &str) -> bool {
-    crate::sql::table_sources::is_generated(name)
+    crate::sql::functions::function(name).is_some()
+        || crate::sql::table_sources::is_generated(name)
         || crate::sql::functions::graph_types::is_table_function(name)
         || crate::sql::functions::graph_weighted::is_weighted_paths(name)
 }

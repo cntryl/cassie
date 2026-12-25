@@ -203,7 +203,7 @@ impl<'a> SourceRows<'a> {
     }
 }
 
-fn is_function(source: &QuerySource) -> bool {
+pub(super) fn is_function(source: &QuerySource) -> bool {
     match source {
         QuerySource::TableFunction { .. } => true,
         QuerySource::Aliased { source, .. } => is_function(source),

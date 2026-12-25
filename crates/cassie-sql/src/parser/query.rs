@@ -869,8 +869,23 @@ fn parse_non_subquery_source(raw: &str, lateral: bool) -> Result<QuerySource, Sq
             with_ordinality,
             form: None,
         };
-        let aliased = relation_alias::parse(source, tail)?;
-        if matches!(aliased, QuerySource::Aliased { .. }) {
+        let mut aliased = relation_alias::parse(source, tail)?;
+        if let QuerySource::Aliased {
+            alias,
+            column_aliases,
+            ..
+        } = &mut aliased
+        {
+            if !name.eq_ignore_ascii_case("pg_show_all_settings")
+                && !name.eq_ignore_ascii_case("pg_catalog.pg_show_all_settings")
+            {
+                if column_aliases.is_empty() {
+                    column_aliases.push(alias.clone());
+                }
+                if with_ordinality && column_aliases.len() == 1 {
+                    column_aliases.push("ordinality".to_owned());
+                }
+            }
             return Ok(aliased);
         }
         let alias = name.rsplit('.').next().unwrap_or(&name).to_owned();

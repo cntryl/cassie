@@ -140,6 +140,7 @@ fn namespaces(
         QuerySource::Collection(name) => result.push(Namespace {
             nullable: false,
             qualifier_only: false,
+            function_value: false,
             name: name.to_string(),
             qualifier: name.to_string(),
             hidden: Vec::new(),
@@ -155,6 +156,7 @@ fn namespaces(
             result.push(Namespace {
                 nullable: false,
                 qualifier_only: false,
+                function_value: false,
                 name: name.clone(),
                 qualifier: crate::sql::cte_identity::qualifier(name),
                 hidden: Vec::new(),
@@ -165,11 +167,10 @@ fn namespaces(
         }
 
         QuerySource::TableFunction { name, .. } => {
-            result.push(plain_namespace(
-                name,
-                columns(source, &[], catalog, scope)?,
-                Vec::new(),
-            ));
+            let fields = columns(source, &[], catalog, scope)?;
+            let mut namespace = plain_namespace(name, fields, Vec::new());
+            namespace.function_value = namespace.fields.len() == 1;
+            result.push(namespace);
         }
         QuerySource::Subquery { alias, .. } => {
             let schemas = source_schemas_for(source, catalog, scope)?;
@@ -236,6 +237,7 @@ fn aliased_namespace(
     Ok(Namespace {
         nullable: false,
         qualifier_only: false,
+        function_value: matches!(source, QuerySource::TableFunction { .. }) && fields.len() == 1,
         hidden: match source {
             QuerySource::Collection(name) => crate::catalog::qualifier_variants(name),
             _ => Vec::new(),
@@ -252,6 +254,7 @@ fn plain_namespace(name: &str, fields: Vec<(String, String)>, identities: Vec<us
     Namespace {
         nullable: false,
         qualifier_only: false,
+        function_value: false,
         name: name.to_owned(),
         qualifier: name.to_owned(),
         hidden: Vec::new(),

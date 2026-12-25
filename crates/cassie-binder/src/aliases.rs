@@ -12,6 +12,8 @@ pub use rewrite::{may_miss_row, rewrite_expression};
 /// The visible and physical fields exposed by one relation in a binding scope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Namespace {
+    /// A bare alias of a single-column function denotes its value.
+    pub function_value: bool,
     /// Name accepted in a SQL qualifier before lowering.
     pub name: String,
     /// Internal row qualifier used after lowering.
@@ -296,6 +298,7 @@ mod tests {
         reserved_identity: bool,
     ) -> Namespace {
         Namespace {
+            function_value: false,
             name: name.to_owned(),
             qualifier: qualifier.to_owned(),
             fields: fields

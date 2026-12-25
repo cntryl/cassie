@@ -24,6 +24,8 @@ use std::collections::HashSet;
 
 /// One relation of a write.
 pub(super) struct Relation {
+    /// A single-column function supplies its value under its relation name.
+    function: bool,
     /// The qualifiers that name it.
     names: Vec<String>,
     /// Its columns, as they are stored.
@@ -498,6 +500,7 @@ pub(super) fn target(table: &str, alias: Option<&str>, schema: &CollectionSchema
         None => table_names(table),
     };
     Relation {
+        function: false,
         names,
         columns: schema
             .fields
@@ -581,6 +584,7 @@ fn source_relations(
         QuerySource::Values { .. } | QuerySource::SingleRow => return,
     };
     relations.push(Relation {
+        function: super::source_rows::is_function(source),
         names,
         columns: Vec::new(),
         identity,
@@ -746,6 +750,28 @@ impl Relations<'_> {
         .into())
     }
 
+    fn function_value(&self, reference: &Reference<'_>) -> Option<String> {
+        if reference.nested {
+            return None;
+        }
+        let column = ColumnIdentifierPath::parse(reference.name).ok()?;
+        if column.is_qualified()
+            || self
+                .visible(reference.reach)
+                .any(|relation| relation.declares(&column) || relation.identifies(&column))
+        {
+            return None;
+        }
+        let name = column.field_lookup_key();
+        self.joined(reference.reach).find_map(|relation| {
+            let [field] = relation.columns.as_slice() else {
+                return None;
+            };
+            (relation.function && relation.names.contains(&name))
+                .then(|| format!("{}.{field}", relation.names[0]))
+        })
+    }
+
     /// The key under which a joined row holds the column that a qualified name
     /// means. The row looks for any other spelling without its case and then by
     /// the column alone, which can be a column of another relation. A name that
@@ -775,6 +801,7 @@ fn relations<'a>(
     let aliases = aliases.unwrap_or(&default_aliases);
     let images = [&aliases.old, &aliases.new]
         .map(|alias| Relation {
+            function: false,
             names: vec![crate::catalog::canonical_identifier_component(
                 alias.trim_matches('"'),
             )],
@@ -804,6 +831,9 @@ pub(super) fn resolve(
     let queries =
         has_repeats.then(|| ambiguity::Relations::new(catalog, context).within(&scope.ctes));
     walk(write, queries, &mut |reference| {
+        if let Some(value) = relations.function_value(reference) {
+            *reference.name = value;
+        }
         relations.admit(reference)?;
         if let Some(key) = relations.row_key(reference) {
             *reference.name = key;

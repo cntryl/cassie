@@ -27,6 +27,7 @@ fn outcome(worker: &PgwireWorkerAdmission) -> String {
     match worker {
         PgwireWorkerAdmission::Reserved(_) => "reserved".to_string(),
         PgwireWorkerAdmission::CompleteTransaction => "complete transaction".to_string(),
+        PgwireWorkerAdmission::LocalTransactionControl => "local transaction control".to_string(),
         PgwireWorkerAdmission::Refused(error) => {
             format!("refused {}", error.descriptor().sql_state)
         }

@@ -20,6 +20,7 @@ pub struct PgwireQueryAdmission {
 pub(crate) enum PgwireWorkerAdmission {
     Reserved(QueryWorkerPermit),
     CompleteTransaction,
+    LocalTransactionControl,
     Refused(CassieError),
 }
 

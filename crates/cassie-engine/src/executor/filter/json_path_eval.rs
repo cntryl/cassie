@@ -261,7 +261,8 @@ fn chain(text: &str, strict: bool) -> Option<(Vec<Step>, bool)> {
                 steps.push(Step::Subscript { array, scalar });
             }
             rest = suffix;
-        } else if let Some(filter) = rest.strip_prefix('?') {
+        } else {
+            let filter = rest.strip_prefix('?')?;
             // A suffix using the root must retain the original document.
             if rest.contains('$') {
                 return None;
@@ -277,8 +278,6 @@ fn chain(text: &str, strict: bool) -> Option<(Vec<Step>, bool)> {
                 steps.push(Step::Native(accessor(rest, strict)?));
             }
             break;
-        } else {
-            return None;
         }
         rest = rest.trim_start();
     }

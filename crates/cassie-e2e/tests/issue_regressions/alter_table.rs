@@ -1,0 +1,75 @@
+//! Open issues about alter table: each test shows the right answers.
+
+use crate::support_sql_script::{sql, Database};
+
+/// Refs #2329.
+#[test]
+fn should_refuse_to_add_a_column_that_the_same_statement_drops() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE w (a INT)"]);
+    let statement = sql("ALTER TABLE w ADD COLUMN c INT, DROP COLUMN c").fails("42703");
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2332.
+#[test]
+fn should_number_the_rows_of_a_table_when_a_serial_column_is_added() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY)",
+        "INSERT INTO t VALUES (1), (2)",
+    ]);
+    let script = [
+        sql("ALTER TABLE t ADD COLUMN n SERIAL").completes("ALTER TABLE"),
+        sql("SELECT n FROM t ORDER BY n").returns(&["1", "2"]),
+        sql("INSERT INTO t (id) VALUES (3) RETURNING n").returns(&["3"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2511.
+#[test]
+fn should_choose_a_free_name_for_the_sequence_of_a_new_serial_column() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE u (x SERIAL, a INT)",
+        "ALTER TABLE u RENAME COLUMN x TO n",
+    ]);
+    let script = [
+        sql("ALTER TABLE u ADD COLUMN x SERIAL").completes("ALTER TABLE"),
+        sql("INSERT INTO u (a) VALUES (5) RETURNING n, x").returns(&["1|1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2511.
+#[test]
+fn should_refuse_to_drop_not_null_of_a_primary_key() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE k (b INT PRIMARY KEY)"]);
+    let script = [
+        sql("ALTER TABLE k ALTER COLUMN b DROP NOT NULL").fails("42P16"),
+        sql("ALTER TABLE k DROP CONSTRAINT nothere").fails("42704"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

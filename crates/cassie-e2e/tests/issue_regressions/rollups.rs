@@ -1,0 +1,112 @@
+//! Open issues about rollups: each test shows the right answers.
+
+use crate::support_sql_script::{sql, Database};
+
+/// Refs #2445.
+#[test]
+fn should_answer_from_a_rollup_as_from_its_table() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE ev (id BIGINT PRIMARY KEY, at TIMESTAMP, g JSONB, w TEXT)",
+        "INSERT INTO ev VALUES (1, '2026-01-01T00:10:00', '{\"a\":1}', 'x'), (2, \
+         '2026-01-01T00:20:00', NULL, NULL), (3, '2026-01-01T01:20:00', '{\"a\":2}', 'y')",
+        "CREATE ROLLUP r ON ev USING time_bucket('1 hour', at) GROUP BY g, w AGGREGATES \
+         COUNT(*) AS total",
+        "REFRESH ROLLUP r",
+    ]);
+    let script = [
+        sql(
+            "SELECT g IS NULL, g ? 'a', w IS NULL, COUNT(*) AS total FROM ev GROUP BY \
+             time_bucket('1 hour', at), g, w ORDER BY g",
+        )
+        .returns(&["f|t|f|1", "f|t|f|1", "t|NULL|t|1"]),
+        sql(
+            "SELECT time_bucket('1 hour', at)::text, COUNT(*) AS total FROM ev GROUP BY \
+             time_bucket('1 hour', at), g, w ORDER BY 1",
+        )
+        .returns(&[
+            "2026-01-01 00:00:00|1",
+            "2026-01-01 00:00:00|1",
+            "2026-01-01 01:00:00|1",
+        ]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2504.
+#[test]
+fn should_create_rollups_for_more_aggregates() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE a (id INT PRIMARY KEY, g TEXT, i INT, n NUMERIC(10,2), re REAL, iv \
+         INTERVAL, b BOOLEAN, at TIMESTAMPTZ)",
+        "INSERT INTO a VALUES (1, 'a', 1, 1.5, 1.5, '1 day', true, '2024-01-01')",
+    ]);
+    let script = [
+        sql(
+            "CREATE ROLLUP r1 ON a USING time_bucket('1 day', at) GROUP BY g AGGREGATES AVG(i) \
+             AS s",
+        )
+        .succeeds(),
+        sql(
+            "CREATE ROLLUP r2 ON a USING time_bucket('1 day', at) GROUP BY g AGGREGATES SUM(n) \
+             AS s",
+        )
+        .succeeds(),
+        sql(
+            "CREATE ROLLUP r3 ON a USING time_bucket('1 day', at) GROUP BY g AGGREGATES AVG(n) \
+             AS s",
+        )
+        .succeeds(),
+        sql(
+            "CREATE ROLLUP r4 ON a USING time_bucket('1 day', at) GROUP BY g AGGREGATES \
+             SUM(re) AS s",
+        )
+        .succeeds(),
+        sql(
+            "CREATE ROLLUP r5 ON a USING time_bucket('1 day', at) GROUP BY g AGGREGATES \
+             SUM(iv) AS s",
+        )
+        .succeeds(),
+        sql(
+            "CREATE ROLLUP r6 ON a USING time_bucket('1 day', at) GROUP BY g AGGREGATES \
+             bool_and(b) AS s",
+        )
+        .succeeds(),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2504.
+#[test]
+fn should_refresh_a_rollup_after_a_type_change() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE r2 (id INT PRIMARY KEY, g TEXT, n INT, at TIMESTAMPTZ)",
+        "INSERT INTO r2 VALUES (1, 'a', 1, '2024-03-10 01:00+00')",
+        "CREATE ROLLUP rr ON r2 USING time_bucket('1 day', at) GROUP BY g AGGREGATES SUM(n) AS \
+         sn",
+        "ALTER TABLE r2 ALTER COLUMN n TYPE NUMERIC(8,2)",
+    ]);
+    let script = [
+        sql("REFRESH ROLLUP rr").succeeds(),
+        sql("SELECT g, SUM(n) AS sn FROM r2 GROUP BY time_bucket('1 day', at), g")
+            .returns(&["a|1.00"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

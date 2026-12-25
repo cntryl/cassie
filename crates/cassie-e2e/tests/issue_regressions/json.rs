@@ -1,0 +1,449 @@
+//! Open issues about json: each test shows the right answers.
+
+use crate::support_sql_script::{sql, Database};
+
+/// Refs #2190.
+#[test]
+fn should_join_a_json_value_as_text_with_the_concatenation_operator() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let statement = sql(r#"SELECT '{"a":1}'::json || '{"b":2}'"#).returns(&[r#"{"a":1}{"b":2}"#]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2305.
+#[test]
+fn should_return_a_json_column_as_it_was_written() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (j JSON)",
+        r#"INSERT INTO t VALUES ('{"b": 1, "a": 2}')"#,
+    ]);
+    let statement = sql("SELECT j FROM t").returns(&[r#"{"b": 1, "a": 2}"#]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2379.
+#[test]
+fn should_return_the_text_of_a_jsonb_value_from_a_subquery_once() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT, j JSONB)",
+        r#"INSERT INTO t VALUES (1, '{"a":1}')"#,
+    ]);
+    let script = [
+        sql("SELECT (SELECT j->'a')::text FROM t").returns(&["1"]),
+        sql("SELECT (SELECT j)::text FROM t").returns(&[r#"{"a": 1}"#]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2403.
+#[test]
+fn should_name_the_keys_of_a_whole_row_by_the_columns_of_the_table() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE g (x INT, y INT)",
+        "INSERT INTO g VALUES (1, 2)",
+        "CREATE TABLE j (d JSONB)",
+        "INSERT INTO j SELECT to_jsonb(a) FROM g a(m, n)",
+    ]);
+    let script = [
+        sql("SELECT d FROM j").returns(&[r#"{"x": 1, "y": 2}"#]),
+        sql("SELECT to_jsonb(a) FROM g a(m, n)").returns(&[r#"{"x": 1, "y": 2}"#]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2529.
+#[test]
+fn should_keep_the_json_type_of_a_computed_column_of_a_derived_table() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE dp (id INT PRIMARY KEY, uid INT)",
+        "INSERT INTO dp VALUES (1, 1), (2, 1)",
+    ]);
+    let script = [
+        sql("SELECT json_agg(y.d) FROM (SELECT json_build_object('a', 1) AS d) y")
+            .returns(&[r#"[{"a" : 1}]"#]),
+        sql(r#"SELECT json_agg(y.d) FROM (SELECT '{"a":1}'::json AS d) y"#)
+            .returns(&[r#"[{"a":1}]"#]),
+        sql("SELECT y.d->>'a' FROM (SELECT json_build_object('a', 1) AS d) y").returns(&["1"]),
+        sql(r#"SELECT row_to_json(y) FROM (SELECT '{"a":1}'::json AS d) y"#)
+            .returns(&[r#"{"d":{"a":1}}"#]),
+        sql(
+            "SELECT json_build_object('k', y.d) FROM dp CROSS JOIN LATERAL (SELECT \
+             json_build_array(dp.id) AS d) y ORDER BY dp.id",
+        )
+        .returns(&[r#"{"k" : [1]}"#, r#"{"k" : [2]}"#]),
+        sql("SELECT json_agg((SELECT json_agg(x.id) FROM dp x WHERE x.uid = o.uid)) FROM dp o")
+            .returns(&["[[1, 2], [1, 2]]"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2529.
+#[test]
+fn should_keep_the_json_type_of_a_computed_column_of_a_with_query() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE dp (id INT PRIMARY KEY, uid INT)",
+        "INSERT INTO dp VALUES (1, 1), (2, 1)",
+    ]);
+    let statement = sql(
+        "WITH w AS (SELECT json_object_agg(id, uid) d FROM dp GROUP BY uid) SELECT \
+         json_agg(w.d) FROM w",
+    )
+    .returns(&[r#"[{ "1" : 1, "2" : 1 }]"#]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2529.
+#[test]
+fn should_keep_the_json_type_of_a_computed_column_of_a_view() {
+    // Arrange
+    let mut database = Database::with(&["CREATE VIEW jv AS SELECT json_build_object('a', 1) AS d"]);
+    let statement = sql("SELECT d->>'a' FROM jv").returns(&["1"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2529.
+#[test]
+fn should_store_the_json_value_of_a_derived_table_in_a_new_table() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql(
+            "CREATE TABLE st AS SELECT json_build_object('k', y.d) v FROM (SELECT \
+             json_build_array(1) AS d) y",
+        )
+        .completes("SELECT 1"),
+        sql("SELECT v FROM st").returns(&[r#"{"k" : [1]}"#]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2561.
+#[test]
+fn should_keep_json_agg_a_json_value_inside_other_functions() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO t VALUES (1, 10), (2, 20)",
+    ]);
+    let script = [
+        sql("SELECT json_build_object('total', count(*), 'rows', \
+             json_agg(json_build_object('id', id, 'n', n) ORDER BY id)) FROM t")
+        .returns(&[r#"{"total" : 2, "rows" : [{"id" : 1, "n" : 10}, {"id" : 2, "n" : 20}]}"#]),
+        sql("SELECT json_agg(n)->0 FROM t").returns(&["10"]),
+        sql("SELECT json_object_agg(id, n)->>'1' FROM t").returns(&["10"]),
+        sql("SELECT json_agg(n)::jsonb FROM t").returns(&["[10, 20]"]),
+        sql("SELECT to_json(json_agg(n)) FROM t").returns(&["[10, 20]"]),
+        sql("SELECT json_build_array(json_object_agg(id, n)) FROM t")
+            .returns(&[r#"[{ "1" : 10, "2" : 20 }]"#]),
+        sql("SELECT jsonb_build_object('a', json_agg(n)) FROM t").returns(&[r#"{"a": [10, 20]}"#]),
+        sql("SELECT json_build_object('a', json_agg(n) FILTER (WHERE n > 10)) FROM t")
+            .returns(&[r#"{"a" : [20]}"#]),
+        sql("SELECT id, json_build_object('a', json_agg(n)) FROM t GROUP BY id ORDER BY id")
+            .returns(&[r#"1|{"a" : [10]}"#, r#"2|{"a" : [20]}"#]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2561.
+#[test]
+fn should_store_json_agg_as_a_json_value() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO t VALUES (1, 10), (2, 20)",
+        "CREATE TABLE doc (id INT PRIMARY KEY, j JSONB)",
+    ]);
+    let script = [
+        sql("INSERT INTO doc SELECT 2, json_build_object('a', json_agg(n))::jsonb FROM t")
+            .completes("INSERT 0 1"),
+        sql("SELECT j FROM doc").returns(&[r#"{"a": [10, 20]}"#]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2565.
+#[test]
+fn should_read_a_jsonb_value_by_subscript() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, jb JSONB, s TEXT)",
+        "INSERT INTO t VALUES (1, '{\"a\":1,\"b\":{\"c\":\"x\"},\"d\":[1,2]}', 'abc'), (2, \
+         '{\"a\":2}', NULL)",
+    ]);
+    let script = [
+        sql("SELECT id, jb['a'], jb->'a' FROM t ORDER BY id").returns(&["1|1|1", "2|2|2"]),
+        sql("SELECT jb['b']['c'], jb['d'][0] FROM t WHERE id = 1").returns(&[r#""x"|1"#]),
+        sql("SELECT (jb -> 'b')['c'] FROM t WHERE id = 1").returns(&[r#""x""#]),
+        sql(r#"SELECT ('{"a": 1}'::jsonb)['a']"#).returns(&["1"]),
+        sql("SELECT (SELECT jb FROM t WHERE id = 1)['a']").returns(&["1"]),
+        sql("SELECT id FROM t WHERE jb['a'] = '1'").returns(&["1"]),
+        sql("DELETE FROM t WHERE id = 2 AND jb['a'] IS NULL").completes("DELETE 0"),
+        sql("UPDATE t SET jb = jb['b'] WHERE id = 1 RETURNING jb").returns(&[r#"{"c": "x"}"#]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2565.
+#[test]
+fn should_store_a_jsonb_value_by_subscript() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, jb JSONB)",
+        r#"INSERT INTO t VALUES (1, '{"a":1,"b":{"c":"x"}}')"#,
+    ]);
+    let script = [
+        sql("UPDATE t SET jb['a'] = '5' WHERE id = 1").completes("UPDATE 1"),
+        sql("SELECT jb FROM t").returns(&[r#"{"a": 5, "b": {"c": "x"}}"#]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2565.
+#[test]
+fn should_refuse_a_subscript_on_a_value_without_elements() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, j JSON, s TEXT)",
+        r#"INSERT INTO t VALUES (1, '{"a":1}', 'abc')"#,
+    ]);
+    let script = [
+        sql("SELECT s[1] FROM t").fails("42804"),
+        sql("SELECT id FROM t WHERE s[1] IS NULL").fails("42804"),
+        sql("SELECT id[1] FROM t").fails("42804"),
+        sql("SELECT j['a'] FROM t").fails("42804"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2568.
+#[test]
+fn should_leave_null_out_of_json_array() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO t VALUES (1, 10), (3, NULL)",
+    ]);
+    let script = [
+        sql("SELECT JSON_ARRAY(1, NULL, 2)").returns(&["[1, 2]"]),
+        sql("SELECT JSON_ARRAY(n, id) FROM t WHERE id = 3").returns(&["[3]"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2568.
+#[test]
+fn should_accept_the_null_clause_of_json_array() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO t VALUES (1, 10), (3, NULL)",
+    ]);
+    let script = [
+        sql("SELECT JSON_ARRAY(n, 5 NULL ON NULL) FROM t WHERE id = 3").returns(&["[null, 5]"]),
+        sql("SELECT JSON_ARRAY(n, 5 ABSENT ON NULL) FROM t WHERE id = 3").returns(&["[5]"]),
+        sql("SELECT JSON_ARRAY(n, n RETURNING jsonb) FROM t WHERE id = 1").returns(&["[10, 10]"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2578.
+#[test]
+fn should_take_a_key_from_the_result_of_a_json_function() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE ev (id INT PRIMARY KEY, data JSONB, v INT)",
+        r#"INSERT INTO ev VALUES (1, '{"a":1}', 4)"#,
+    ]);
+    let script = [
+        sql("SELECT to_jsonb(e) - 'data' FROM ev e").returns(&[r#"{"v": 4, "id": 1}"#]),
+        sql("SELECT jsonb_build_object('a', 1, 'b', 2) - 'a'").returns(&[r#"{"b": 2}"#]),
+        sql("SELECT jsonb_set(data, '{b}', '3') - 'a' FROM ev").returns(&[r#"{"b": 3}"#]),
+        sql("SELECT jsonb_strip_nulls(data) - 'a' FROM ev").returns(&["{}"]),
+        sql("SELECT coalesce(data, '{}') - 'a' FROM ev").returns(&["{}"]),
+        sql("SELECT jsonb_object_agg(id, v) - '1' FROM ev").returns(&["{}"]),
+        sql("SELECT to_jsonb(e.*) - 'data' FROM ev e").returns(&[r#"{"v": 4, "id": 1}"#]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2606.
+#[test]
+fn should_cast_a_json_null_to_null() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE ev (id INT PRIMARY KEY, data JSONB)",
+        r#"INSERT INTO ev VALUES (1, '{"n": 5}'), (2, '{"n": null}')"#,
+    ]);
+    let script = [
+        sql("SELECT id FROM ev WHERE (data->'n')::int > 3").returns(&["1"]),
+        sql(
+            "SELECT (data->'n')::smallint, (data->'n')::bigint, (data->'n')::numeric FROM ev \
+             ORDER BY id",
+        )
+        .returns(&["5|5|5", "NULL|NULL|NULL"]),
+        sql("SELECT (data->'n')::real, (data->'n')::double precision FROM ev ORDER BY id")
+            .returns(&["5|5", "NULL|NULL"]),
+        sql("SELECT ('null'::jsonb)::boolean").returns(&["NULL"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2606.
+#[test]
+fn should_round_a_json_number_that_is_cast_to_an_integer() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT ('1.50'::jsonb)::int").returns(&["2"]),
+        sql("SELECT ('1.50'::jsonb)::bigint, ('-1.50'::jsonb)::smallint").returns(&["2|-2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2614.
+#[test]
+fn should_store_sql_null_for_a_jsonb_column_with_default_null() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE j2 (id INT PRIMARY KEY, b JSONB DEFAULT NULL, js JSON DEFAULT NULL)",
+        "CREATE TABLE j3 (id INT PRIMARY KEY, b JSONB DEFAULT NULL::jsonb)",
+        "CREATE TABLE j4 (id INT PRIMARY KEY, b JSONB)",
+        "ALTER TABLE j4 ALTER COLUMN b SET DEFAULT NULL",
+        "CREATE TABLE j5 (id INT PRIMARY KEY)",
+        "ALTER TABLE j5 ADD COLUMN b JSONB DEFAULT NULL",
+    ]);
+    let script = [
+        sql("INSERT INTO j2 (id) VALUES (1)").completes("INSERT 0 1"),
+        sql("INSERT INTO j2 (id, b, js) VALUES (2, DEFAULT, DEFAULT)").completes("INSERT 0 1"),
+        sql("INSERT INTO j2 (id, b, js) VALUES (3, '1', '1')").completes("INSERT 0 1"),
+        sql("UPDATE j2 SET b = DEFAULT, js = DEFAULT WHERE id = 3").completes("UPDATE 1"),
+        sql("SELECT id, b, b IS NULL, js, js IS NULL FROM j2 ORDER BY id").returns(&[
+            "1|NULL|t|NULL|t",
+            "2|NULL|t|NULL|t",
+            "3|NULL|t|NULL|t",
+        ]),
+        sql("INSERT INTO j3 (id) VALUES (1) RETURNING b, b IS NULL").returns(&["NULL|t"]),
+        sql("INSERT INTO j4 (id) VALUES (1) RETURNING b, b IS NULL").returns(&["NULL|t"]),
+        sql("INSERT INTO j5 (id) VALUES (1) RETURNING b, b IS NULL").returns(&["NULL|t"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2614.
+#[test]
+fn should_refuse_default_null_in_a_required_jsonb_column() {
+    // Arrange
+    let mut database =
+        Database::with(&["CREATE TABLE j6 (id INT PRIMARY KEY, b JSONB NOT NULL DEFAULT NULL)"]);
+    let script = [
+        sql("INSERT INTO j6 (id) VALUES (1)").fails("23502"),
+        sql("SELECT count(*) FROM j6").returns(&["0"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

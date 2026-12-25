@@ -1,0 +1,87 @@
+//! Open issues about window: each test shows the right answers.
+
+use crate::support_sql_script::{sql, Database};
+
+/// Refs #2339.
+#[test]
+fn should_use_a_window_function_inside_an_expression() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO t VALUES (1, 3), (2, 5)",
+    ]);
+    let script = [
+        sql("SELECT id, n - lag(n) OVER (ORDER BY id) FROM t").returns(&["1|NULL", "2|2"]),
+        sql("SELECT id, 100.0 * n / sum(n) OVER () FROM t")
+            .returns(&["1|37.5000000000000000", "2|62.5000000000000000"]),
+        sql("SELECT id, coalesce(lag(n) OVER (ORDER BY id), 0) FROM t").returns(&["1|0", "2|3"]),
+        sql("SELECT id, (sum(n) OVER (ORDER BY id))::text FROM t").returns(&["1|3", "2|8"]),
+        sql(
+            "SELECT id, CASE WHEN row_number() OVER (ORDER BY id) = 1 THEN 'first' ELSE \
+             'other' END FROM t",
+        )
+        .returns(&["1|first", "2|other"]),
+        sql("SELECT id FROM t ORDER BY row_number() OVER (ORDER BY id DESC)").returns(&["2", "1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2536.
+#[test]
+fn should_accept_an_alias_without_as_after_over() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE w1 (id INT PRIMARY KEY, g INT, t TEXT)",
+        "INSERT INTO w1 VALUES (1, 1, 'a'), (2, 1, 'b')",
+    ]);
+    let script = [
+        sql("SELECT id, row_number() OVER (ORDER BY id) rn FROM w1")
+            .names(&["id", "rn"])
+            .types(&[23, 20])
+            .returns(&["1|1", "2|2"]),
+        sql(r#"SELECT row_number() OVER (ORDER BY id) "Rn" FROM w1"#)
+            .names(&["Rn"])
+            .types(&[20])
+            .returns(&["1", "2"]),
+        sql("SELECT rank() OVER w r FROM w1 WINDOW w AS (ORDER BY id)")
+            .names(&["r"])
+            .types(&[20])
+            .returns(&["1", "2"]),
+        sql("SELECT row_number() OVER (PARTITION BY a.g ORDER BY a.id) rn FROM w1 a")
+            .names(&["rn"])
+            .types(&[20])
+            .returns(&["1", "2"]),
+        sql(
+            "SELECT * FROM (SELECT id, row_number() OVER (PARTITION BY g ORDER BY id DESC) rn \
+             FROM w1) x WHERE rn = 1",
+        )
+        .returns(&["2|1"]),
+        sql("SELECT count(*) OVER () n FROM w1")
+            .names(&["n"])
+            .types(&[20])
+            .returns(&["2", "2"]),
+        sql("SELECT sum(id) OVER (ORDER BY id) total FROM w1")
+            .names(&["total"])
+            .types(&[20])
+            .returns(&["1", "3"]),
+        sql("SELECT lag(id) OVER (ORDER BY id) prev FROM w1")
+            .names(&["prev"])
+            .types(&[23])
+            .returns(&["NULL", "1"]),
+        sql("SELECT sum(id) FILTER (WHERE id > 1) OVER (ORDER BY id) c FROM w1")
+            .names(&["c"])
+            .types(&[20])
+            .returns(&["NULL", "2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

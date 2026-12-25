@@ -1,0 +1,185 @@
+//! Open issues of the wire protocol that need single messages: each test
+//! shows the right answers.
+
+use crate::support_pgwire as wire;
+use crate::support_sql_script::{sql, Database};
+use std::time::Duration;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::TcpStream;
+
+const HANG_GUARD: Duration = Duration::from_secs(20);
+const BINARY_COPY_SIGNATURE: &[u8] = b"PGCOPY\n\xff\r\n\0";
+
+struct Client {
+    runtime: tokio::runtime::Runtime,
+    reader: OwnedReadHalf,
+    writer: OwnedWriteHalf,
+}
+
+impl Client {
+    fn with(setup: &[&str]) -> Self {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("client runtime");
+        let cassie = crate::support_sql::new_in_memory_cassie().expect("in-memory server");
+        cassie.startup().expect("server startup");
+        let (reader, writer) = runtime.block_on(async {
+            let server = wire::spawn_server(cassie).await;
+            let socket = TcpStream::connect(server.addr).await.expect("connect");
+            let (mut reader, mut writer) = socket.into_split();
+            wire::complete_startup(&mut reader, &mut writer).await;
+            (reader, writer)
+        });
+        let mut client = Self {
+            runtime,
+            reader,
+            writer,
+        };
+        for statement in setup {
+            let answer = client.send(vec![wire::simple_query_frame(statement)]);
+            assert_eq!(wire::error_code(&answer), None, "setup failed: {statement}");
+        }
+        client
+    }
+
+    /// Sends `frames` and returns the answer through `ReadyForQuery`.
+    fn send(&mut self, frames: Vec<Vec<u8>>) -> Vec<(u8, Vec<u8>)> {
+        self.runtime.block_on(async {
+            wire::write_frames(&mut self.writer, frames).await;
+            wire::read_frames_until_ready_within(&mut self.reader, HANG_GUARD).await
+        })
+    }
+}
+
+/// A binary `COPY` stream with one `INT` column, without the trailer.
+fn binary_copy_of(values: &[i32]) -> Vec<u8> {
+    let mut stream = BINARY_COPY_SIGNATURE.to_vec();
+    stream.extend([0; 8]);
+    for value in values {
+        stream.extend(1_i16.to_be_bytes());
+        stream.extend(4_i32.to_be_bytes());
+        stream.extend(value.to_be_bytes());
+    }
+    stream
+}
+
+fn text(value: &str) -> Vec<Vec<Option<String>>> {
+    vec![vec![Some(value.to_owned())]]
+}
+
+/// Refs #2478.
+#[test]
+fn should_bind_a_statement_that_sql_prepared() {
+    // Arrange
+    let mut client = Client::with(&["PREPARE sq AS SELECT 1"]);
+
+    // Act
+    let answer = client.send(vec![
+        wire::bind_frame("", "sq", &[]),
+        wire::execute_frame(""),
+        wire::sync_frame(),
+    ]);
+
+    // Assert
+    assert_eq!(wire::error_code(&answer), None);
+    assert_eq!(wire::data_rows(&answer), text("1"));
+}
+
+/// Refs #2478.
+#[test]
+fn should_accept_a_parameter_of_a_composite_type() {
+    // Arrange
+    let mut client = Client::with(&[
+        "CREATE TYPE pt AS (a INT, b TEXT)",
+        "CREATE TABLE ct (id INT PRIMARY KEY, v pt)",
+        "INSERT INTO ct VALUES (1, ROW(1, 'x')), (2, ROW(2, 'y'))",
+    ]);
+    let oid = client.send(vec![wire::simple_query_frame(
+        "SELECT oid FROM pg_type WHERE typname = 'pt'",
+    )]);
+    let oid = wire::data_rows(&oid)[0][0].clone().expect("type OID");
+    let oid = oid.parse::<i32>().expect("numeric type OID");
+
+    // Act
+    let answer = client.send(vec![
+        wire::parse_frame_with_types("", "SELECT id FROM ct WHERE v = $1", &[oid]),
+        wire::bind_frame("", "", &["(2,y)"]),
+        wire::execute_frame(""),
+        wire::sync_frame(),
+    ]);
+
+    // Assert
+    assert_eq!(wire::error_code(&answer), None);
+    assert_eq!(wire::data_rows(&answer), text("2"));
+}
+
+/// Refs #2520.
+#[test]
+fn should_send_the_header_of_a_binary_copy_with_the_first_row() {
+    // Arrange
+    let mut client = Client::with(&[]);
+    let copy = "COPY (SELECT g FROM generate_series(1, 2) g) TO STDOUT (FORMAT BINARY)";
+
+    // Act
+    let answer = client.send(vec![wire::simple_query_frame(copy)]);
+
+    // Assert
+    let sizes = answer
+        .iter()
+        .filter(|(tag, _)| *tag == b'd')
+        .map(|(_, payload)| payload.len())
+        .collect::<Vec<_>>();
+    assert_eq!(sizes, [29, 10, 2]);
+}
+
+/// Refs #2550.
+#[test]
+fn should_load_a_binary_copy_that_ends_without_the_trailer() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE t (id INT PRIMARY KEY)"]);
+    let script = [
+        sql("COPY t FROM STDIN BINARY")
+            .copy_input(binary_copy_of(&[2, 3]))
+            .completes("COPY 2"),
+        sql("SELECT id FROM t ORDER BY id").returns(&["2", "3"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2540.
+#[test]
+fn should_load_a_binary_copy_of_an_array_with_two_dimensions() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE ar (v INT[])"]);
+    let dimensions = [2, 0, 23, 2, 1, 2, 1];
+    let mut array = Vec::new();
+    array.extend(dimensions.into_iter().flat_map(i32::to_be_bytes));
+    for element in 1..=4_i32 {
+        array.extend(4_i32.to_be_bytes());
+        array.extend(element.to_be_bytes());
+    }
+    let mut stream = binary_copy_of(&[]);
+    stream.extend(1_i16.to_be_bytes());
+    let length = i32::try_from(array.len()).expect("array length");
+    stream.extend(length.to_be_bytes());
+    stream.extend(array);
+    stream.extend((-1_i16).to_be_bytes());
+    let script = [
+        sql("COPY ar FROM STDIN BINARY")
+            .copy_input(stream)
+            .completes("COPY 1"),
+        sql("SELECT v FROM ar").returns(&["{{1,2},{3,4}}"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

@@ -1,0 +1,193 @@
+//! Open issues about alter type: each test shows the right answers.
+
+use crate::support_sql_script::{sql, Database};
+
+/// Refs #2176.
+#[test]
+fn should_change_a_column_to_a_domain_type() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE DOMAIN dt AS TEXT CHECK (VALUE <> 'bad')",
+        "CREATE TABLE c (x TEXT)",
+        "CREATE TABLE d (x TEXT)",
+        "INSERT INTO d VALUES ('bad')",
+    ]);
+    let script = [
+        sql("ALTER TABLE c ALTER COLUMN x TYPE dt").completes("ALTER TABLE"),
+        sql("INSERT INTO c VALUES ('bad')").fails("23514"),
+        sql("ALTER TABLE d ALTER COLUMN x TYPE dt").fails("23514"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2411.
+#[test]
+fn should_refuse_an_unknown_column_in_using_of_a_type_change() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT, c INT)",
+        "INSERT INTO t VALUES (1, 10), (2, 20)",
+    ]);
+    let script = [
+        sql("ALTER TABLE t ALTER COLUMN c TYPE TEXT USING nosuch::text").fails("42703"),
+        sql("ALTER TABLE t ALTER COLUMN c TYPE TEXT USING t.nosuch::text").fails("42703"),
+        sql("ALTER TABLE t ALTER COLUMN c TYPE BIGINT USING other.c").fails("42P01"),
+        sql("SELECT id, c FROM t ORDER BY id").returns(&["1|10", "2|20"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2412.
+#[test]
+fn should_round_a_default_when_a_column_becomes_an_integer() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE f (id INT, c DOUBLE PRECISION DEFAULT 2.5)",
+        "ALTER TABLE f ALTER COLUMN c TYPE INT",
+        "INSERT INTO f (id) VALUES (2)",
+    ]);
+    let statement = sql("SELECT c FROM f").returns(&["3"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2412.
+#[test]
+fn should_keep_the_padding_of_a_quoted_char_array_column() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE p ("Num" CHAR(4)[])"#,
+        "INSERT INTO p VALUES ('{ab,c}')",
+    ]);
+    let statement = sql(r#"SELECT "Num", octet_length("Num"::text) FROM p"#)
+        .returns(&[r#"{"ab  ","c   "}|15"#]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2412.
+#[test]
+fn should_convert_the_column_that_a_type_change_names() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE q ("Num" INT, """Num""" INT)"#,
+        "INSERT INTO q VALUES (1, 2)",
+    ]);
+    let script = [
+        sql(r#"ALTER TABLE q ALTER COLUMN "Num" TYPE TEXT USING "Num"::text"#)
+            .completes("ALTER TABLE"),
+        sql(r#"SELECT "Num", """Num""" FROM q"#).returns(&["1|2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2457.
+#[test]
+fn should_give_each_using_the_values_from_before_the_statement() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (c TEXT, d TEXT)",
+        "INSERT INTO t VALUES ('c1', 'd1')",
+    ]);
+    let script = [
+        sql(
+            "ALTER TABLE t ALTER COLUMN d TYPE TEXT USING c::text, ALTER COLUMN c TYPE TEXT \
+             USING d::text",
+        )
+        .completes("ALTER TABLE"),
+        sql("SELECT c, d FROM t").returns(&["d1|c1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2615.
+#[test]
+fn should_accept_a_shorter_varchar_when_only_the_default_is_too_long() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE v1 (id INT PRIMARY KEY, c TEXT DEFAULT 'abcdef')",
+        "INSERT INTO v1 VALUES (1, 'x')",
+    ]);
+    let script = [
+        sql("ALTER TABLE v1 ALTER COLUMN c TYPE VARCHAR(3)").completes("ALTER TABLE"),
+        sql("INSERT INTO v1 (id) VALUES (2)").fails("22001"),
+        sql("SELECT id, c FROM v1").returns(&["1|x"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2615.
+#[test]
+fn should_keep_the_default_as_written_through_type_changes() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE d1 (id INT PRIMARY KEY, c NUMERIC DEFAULT 3.14159)",
+        "CREATE TABLE d2 (id INT PRIMARY KEY, c NUMERIC(6,2) DEFAULT 3.14159)",
+    ]);
+    let script = [
+        sql("ALTER TABLE d1 ALTER COLUMN c TYPE INT").completes("ALTER TABLE"),
+        sql("ALTER TABLE d1 ALTER COLUMN c TYPE TEXT").completes("ALTER TABLE"),
+        sql("INSERT INTO d1 (id) VALUES (1) RETURNING c").returns(&["3.14159"]),
+        sql("ALTER TABLE d2 ALTER COLUMN c TYPE NUMERIC").completes("ALTER TABLE"),
+        sql("INSERT INTO d2 (id) VALUES (1) RETURNING c").returns(&["3.14159"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2615.
+#[test]
+fn should_keep_the_time_of_a_default_through_a_change_to_date() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE d3 (id INT PRIMARY KEY, c TIMESTAMP DEFAULT '2024-01-02 03:04:05')",
+    ]);
+    let script = [
+        sql("ALTER TABLE d3 ALTER COLUMN c TYPE DATE").completes("ALTER TABLE"),
+        sql("ALTER TABLE d3 ALTER COLUMN c TYPE TIMESTAMP").completes("ALTER TABLE"),
+        sql("INSERT INTO d3 (id) VALUES (1) RETURNING c").returns(&["2024-01-02 03:04:05"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

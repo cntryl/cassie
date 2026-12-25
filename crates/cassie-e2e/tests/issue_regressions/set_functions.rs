@@ -1,0 +1,201 @@
+//! Open issues about set functions: each test shows the right answers.
+
+use crate::support_sql_script::{sql, Database};
+
+/// Refs #2369.
+#[test]
+fn should_return_the_value_of_a_function_named_in_the_select_list() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE cap (n INT)", "INSERT INTO cap VALUES (1)"]);
+    let statement = sql("SELECT g FROM cap, generate_series(1, 1) g(i)")
+        .names(&["g"])
+        .types(&[23])
+        .returns(&["1"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2373.
+#[test]
+fn should_return_one_row_per_value_of_a_set_function() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE t (id INT)", "INSERT INTO t VALUES (1)"]);
+    let script = [
+        sql("SELECT 1 AS a, generate_series(1, 2)").returns(&["1|1", "1|2"]),
+        sql("SELECT 1 AS a, jsonb_array_elements('[1,2]')").returns(&["1|1", "1|2"]),
+        sql(r#"SELECT 1 AS a, jsonb_object_keys('{"a":1,"b":2}'), unnest(ARRAY[1,2])"#)
+            .returns(&["1|a|1", "1|b|2"]),
+        sql(r#"SELECT id, json_object_keys('{"a":1,"b":2}') FROM t"#).returns(&["1|a", "1|b"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2512.
+#[test]
+fn should_store_the_value_of_a_set_function() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE a (id SERIAL PRIMARY KEY, j JSONB, js JSON, t TEXT, i INT)",
+        "INSERT INTO a (t) VALUES ('base')",
+    ]);
+    let script = [
+        sql("INSERT INTO a(j) SELECT x FROM jsonb_array_elements('[1]') x RETURNING j")
+            .returns(&["1"]),
+        sql("INSERT INTO a(js) SELECT x FROM json_array_elements('[1]') x RETURNING js")
+            .returns(&["1"]),
+        sql(
+            "UPDATE a SET j = (SELECT x FROM jsonb_array_elements('[6]') x) WHERE t = 'base' \
+             RETURNING j",
+        )
+        .returns(&["6"]),
+        sql(r#"INSERT INTO a(t) SELECT x FROM jsonb_array_elements_text('["q"]') x RETURNING t"#)
+            .returns(&["q"]),
+        sql("INSERT INTO a(i) SELECT x::int FROM jsonb_array_elements('[1]') x RETURNING i")
+            .returns(&["1"]),
+        sql("INSERT INTO a(i,t) SELECT (x->>'i')::int, x->>'t' FROM \
+             jsonb_array_elements('[{\"i\":1,\"t\":\"w\"}]') x RETURNING i, t")
+        .returns(&["1|w"]),
+        sql("UPDATE a SET j = x FROM jsonb_array_elements('[5]') x WHERE t = 'base' RETURNING j")
+            .returns(&["5"]),
+        sql("CREATE TABLE cc AS SELECT x FROM jsonb_array_elements('[1]') x").completes("SELECT 1"),
+        sql("SELECT x FROM cc").returns(&["1"]),
+        sql("SELECT x FROM jsonb_array_elements('[1]') x")
+            .names(&["x"])
+            .types(&[3802])
+            .returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2523.
+#[test]
+fn should_accept_jsonb_object_keys_as_a_source() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE a (t TEXT)"]);
+    let script = [
+        sql(r#"INSERT INTO a(t) SELECT x FROM jsonb_object_keys('{"q":1}') x"#)
+            .completes("INSERT 0 1"),
+        sql(r#"SELECT x FROM jsonb_object_keys('{"q":1,"r":2}') x"#).returns(&["q", "r"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2530.
+#[test]
+fn should_accept_a_function_of_one_value_as_a_source() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT * FROM current_schema()").returns(&["public"]),
+        sql("SELECT * FROM current_database()")
+            .names(&["current_database"])
+            .types(&[19])
+            .returns(&["postgres"]),
+        sql("SELECT count(*) FROM version()").returns(&["1"]),
+        sql("SELECT count(*) FROM now()").returns(&["1"]),
+        sql("SELECT * FROM upper('a')")
+            .names(&["upper"])
+            .types(&[25])
+            .returns(&["A"]),
+        sql("SELECT * FROM abs(-1) x")
+            .names(&["x"])
+            .types(&[23])
+            .returns(&["1"]),
+        sql("SELECT n FROM length('abc') AS l(n)")
+            .names(&["n"])
+            .types(&[23])
+            .returns(&["3"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2563.
+#[test]
+fn should_return_every_match_of_jsonb_path_query() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, jb JSONB)",
+        r#"INSERT INTO t VALUES (1, '{"a":[1,2,3]}'), (2, '{"a":[]}'), (3, NULL)"#,
+    ]);
+    let script = [
+        sql("SELECT jsonb_path_query('[1,2,3]', '$[*]')").returns(&["1", "2", "3"]),
+        sql("SELECT id, jsonb_path_query(jb, '$.a[*]') FROM t").returns(&["1|1", "1|2", "1|3"]),
+        sql("CREATE TABLE ct AS SELECT jsonb_path_query('[1,2,3]', '$[*]') AS v")
+            .completes("SELECT 3"),
+        sql("SELECT count(*) FROM ct").returns(&["3"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2563.
+#[test]
+fn should_refuse_jsonb_path_query_in_a_condition() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, jb JSONB)",
+        r#"INSERT INTO t VALUES (1, '{"a":[1,2,3]}')"#,
+    ]);
+    let statement =
+        sql("SELECT id FROM t WHERE jsonb_path_query(jb, '$.a[*]') = '1'").fails("0A000");
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2590.
+#[test]
+fn should_run_generate_series_with_declared_parameters() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("PREPARE g1(int, int) AS SELECT * FROM generate_series($1, $2)").completes("PREPARE"),
+        sql("EXECUTE g1(1, 3)").returns(&["1", "2", "3"]),
+        sql(
+            "PREPARE g2(bigint, bigint, bigint) AS SELECT count(*) FROM generate_series($1, \
+             $2, $3) g",
+        )
+        .completes("PREPARE"),
+        sql("EXECUTE g2(1, 10, 2)").returns(&["5"]),
+        sql("PREPARE g4(numeric, numeric) AS SELECT * FROM generate_series($1, $2)")
+            .completes("PREPARE"),
+        sql("EXECUTE g4(1.5, 2.5)").returns(&["1.5", "2.5"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

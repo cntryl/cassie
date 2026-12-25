@@ -176,8 +176,71 @@ mod support_type_declared_null_matrix;
 
 use cassie_test_support::support_type_metadata_contract;
 
+use cassie_test_support::support_wire_sessions;
+
+use cassie_test_support::support_waiting_sessions;
+
+use cassie_test_support::support_sql_fixture;
+
 #[path = "support/values_casts.rs"]
 mod support_values_casts;
 
 #[path = "pgwire_extended/types_suite.rs"]
 mod pgwire_extended;
+
+#[path = "support/sql_script.rs"]
+mod support_sql_script;
+
+#[path = "issue_regressions/mod.rs"]
+mod issue_regressions;
+
+#[path = "issue_behavior/busy_workers.rs"]
+mod issue_behavior_busy_workers;
+
+#[path = "issue_behavior/dropped_function.rs"]
+mod issue_behavior_dropped_function;
+
+#[path = "issue_behavior/event_replay.rs"]
+mod issue_behavior_event_replay;
+
+#[path = "issue_behavior/index_builds.rs"]
+mod issue_behavior_index_builds;
+
+#[path = "issue_behavior/memory_store.rs"]
+mod issue_behavior_memory_store;
+
+#[path = "issue_behavior/old_array_values.rs"]
+mod issue_behavior_old_array_values;
+
+#[path = "issue_behavior/projections.rs"]
+mod issue_behavior_projections;
+
+#[path = "issue_behavior/protocol.rs"]
+mod issue_behavior_protocol;
+
+#[path = "issue_behavior/rest.rs"]
+mod issue_behavior_rest;
+
+#[path = "issue_behavior/restored_indexes.rs"]
+mod issue_behavior_restored_indexes;
+
+#[path = "issue_behavior/retention.rs"]
+mod issue_behavior_retention;
+
+#[path = "issue_behavior/row_waits.rs"]
+mod issue_behavior_row_waits;
+
+#[path = "issue_behavior/running_totals.rs"]
+mod issue_behavior_running_totals;
+
+#[path = "issue_behavior/server_stop.rs"]
+mod issue_behavior_server_stop;
+
+#[path = "issue_behavior/unrelated_reads.rs"]
+mod issue_behavior_unrelated_reads;
+
+#[path = "issue_behavior/upsert_race.rs"]
+mod issue_behavior_upsert_race;
+
+#[path = "issue_behavior/vector_clusters.rs"]
+mod issue_behavior_vector_clusters;

@@ -1,0 +1,77 @@
+//! Open issues about json paths: each test shows the right answers.
+
+use crate::support_sql_script::{sql, Database};
+
+/// Refs #2490.
+#[test]
+fn should_evaluate_lax_json_paths_as_postgresql_does() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE jp (id INT PRIMARY KEY, j JSONB)",
+        "INSERT INTO jp VALUES (1, '[1,2]'), (2, '{\"a\":1}'), (3, \
+         '{\"items\":[{\"qty\":1},{\"sku\":\"a\"}]}')",
+    ]);
+    let script = [
+        sql(r#"SELECT jsonb_path_query_array('[{"a":1},{}]', '$.a')"#).returns(&["[1]"]),
+        sql(r#"SELECT jsonb_path_exists('{"items":[{"sku":"a"},{"qty":1}]}', '$.items.sku')"#)
+            .returns(&["t"]),
+        sql(r#"SELECT '{"items":[{"qty":1},{"sku":"a"}]}'::jsonb @? '$.items.sku ? (@ == "a")'"#)
+            .returns(&["t"]),
+        sql(r#"SELECT json_exists(jsonb '[{"a":1},{}]', '$.a')"#).returns(&["t"]),
+        sql(r#"SELECT jsonb_path_query_array('{"a":[1,2]}', '$.**')"#)
+            .returns(&[r#"[{"a": [1, 2]}, [1, 2], 1, 2]"#]),
+        sql(r#"SELECT '{"a":[1,2]}'::jsonb @@ '$.a == 1'"#).returns(&["t"]),
+        sql(r#"SELECT '{"a":1}'::jsonb @? 'strict $.zz'"#).returns(&["NULL"]),
+        sql("DELETE FROM jp WHERE NOT (j @? '$.items.sku') RETURNING id").returns(&["1", "2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2493.
+#[test]
+fn should_accept_the_last_subscript_on_a_value_that_is_not_an_array() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE jp (id INT PRIMARY KEY, j JSONB, x INT)",
+        r#"INSERT INTO jp VALUES (1, '[1,2]', 0), (2, '{"a":1}', 0)"#,
+    ]);
+    let script = [
+        sql(r#"SELECT jsonb_path_query_array('{"a":1}', '$[last]')"#).returns(&[r#"[{"a": 1}]"#]),
+        sql("SELECT id FROM jp WHERE jsonb_path_exists(j, '$[last] ? (@ == 2)')").returns(&["1"]),
+        sql("UPDATE jp SET x = 1 WHERE jsonb_path_exists(j, '$[last] ? (@ == 2)')")
+            .completes("UPDATE 1"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2567.
+#[test]
+fn should_return_null_when_a_strict_path_fails() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, j JSONB)",
+        r#"INSERT INTO t VALUES (1, '{"a":1}'), (2, '{"a":[1,2]}')"#,
+    ]);
+    let script = [
+        sql("SELECT id, j @? 'strict $.a[*]' FROM t ORDER BY id").returns(&["1|NULL", "2|t"]),
+        sql("SELECT id FROM t WHERE NOT (j @? 'strict $.b')").returns_nothing(),
+        sql("SELECT jsonb '[1]' @? 'strict $[5]'").returns(&["NULL"]),
+        sql(r#"SELECT jsonb '["1",2]' @? '-$[*]'"#).returns(&["t"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

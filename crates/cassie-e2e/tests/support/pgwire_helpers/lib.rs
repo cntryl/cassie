@@ -35,3 +35,9 @@ pub mod support_type_metadata_contract;
 
 #[path = "../unary_numeric.rs"]
 pub mod support_unary_numeric;
+
+#[path = "../waiting_sessions.rs"]
+pub mod support_waiting_sessions;
+
+#[path = "../wire_sessions.rs"]
+pub mod support_wire_sessions;

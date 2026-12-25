@@ -1,0 +1,179 @@
+//! Open issues about checks: each test shows the right answers.
+
+use crate::support_sql_script::{sql, Database};
+
+/// Refs #2312.
+#[test]
+fn should_keep_the_first_check_when_a_column_gets_a_second_one() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE s (v INT CHECK (v > 0))",
+        "ALTER TABLE s ADD CONSTRAINT s_small CHECK (v < 10)",
+    ]);
+    let script = [
+        sql("INSERT INTO s VALUES (-5)").fails("23514"),
+        sql("INSERT INTO s VALUES (15)").fails("23514"),
+        sql(
+            "SELECT conname FROM pg_constraint WHERE conrelid = 's'::regclass AND contype = \
+             'c' ORDER BY conname",
+        )
+        .returns(&["s_small", "s_v_check"]),
+        sql("CREATE TABLE r (v INT CHECK (v > 0) CHECK (v < 10))").completes("CREATE TABLE"),
+        sql("INSERT INTO r VALUES (-5)").fails("23514"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2370.
+#[test]
+fn should_check_the_rows_of_the_transaction_that_adds_a_check() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE t (id INT)"]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("INSERT INTO t VALUES (3)").completes("INSERT 0 1"),
+        sql("ALTER TABLE t ADD CHECK (id < 3)").fails("23514"),
+        sql("COMMIT").completes("ROLLBACK"),
+        sql("SELECT * FROM t").returns_nothing(),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2370.
+#[test]
+fn should_check_the_rows_of_the_transaction_that_sets_not_null() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE r (v INT)"]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("INSERT INTO r VALUES (NULL)").completes("INSERT 0 1"),
+        sql("ALTER TABLE r ALTER COLUMN v SET NOT NULL").fails("23502"),
+        sql("COMMIT").completes("ROLLBACK"),
+        sql("SELECT count(*) FROM r").returns(&["0"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2370.
+#[test]
+fn should_not_check_a_row_that_the_transaction_deleted() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE i (v INT)", "INSERT INTO i VALUES (50)"]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("DELETE FROM i").completes("DELETE 1"),
+        sql("ALTER TABLE i ADD CONSTRAINT ic CHECK (v < 10)").completes("ALTER TABLE"),
+        sql("COMMIT").completes("COMMIT"),
+        sql("INSERT INTO i VALUES (50)").fails("23514"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2370.
+#[test]
+fn should_check_the_rows_of_the_transaction_that_adds_a_foreign_key() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE p (id INT PRIMARY KEY)",
+        "CREATE TABLE c (pid INT)",
+    ]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("INSERT INTO c VALUES (3)").completes("INSERT 0 1"),
+        sql("ALTER TABLE c ADD CONSTRAINT fk FOREIGN KEY (pid) REFERENCES p (id)").fails("23503"),
+        sql("COMMIT").completes("ROLLBACK"),
+        sql("SELECT count(*) FROM c").returns(&["0"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2371.
+#[test]
+fn should_keep_casts_in_check_rules() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE c1 (n INT, CHECK (n > 2.5::int))"]);
+    let script = [
+        sql("INSERT INTO c1 VALUES (3)").fails("23514"),
+        sql("CREATE TABLE c2 (s TEXT, CHECK (s::int > 5))").completes("CREATE TABLE"),
+        sql("INSERT INTO c2 VALUES ('4')").fails("23514"),
+        sql("CREATE TABLE c3 (t TIMESTAMP, CHECK (t::date = '2026-01-01'::date))")
+            .completes("CREATE TABLE"),
+        sql("INSERT INTO c3 VALUES ('2026-01-01 10:00')").completes("INSERT 0 1"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2371.
+#[test]
+fn should_accept_casts_or_decimal_arrays_in_defaults() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("CREATE TABLE c4 (id INT, g TEXT DEFAULT 1::text || 'x')").completes("CREATE TABLE"),
+        sql(
+            "CREATE TABLE c5 (id INT, a NUMERIC[] DEFAULT ARRAY[2.5, -2.5], b NUMERIC DEFAULT \
+             (1.5 + 1))",
+        )
+        .completes("CREATE TABLE"),
+        sql("INSERT INTO c4 (id) VALUES (1) RETURNING g").returns(&["1x"]),
+        sql("INSERT INTO c5 (id) VALUES (1) RETURNING a, b").returns(&["{2.5,-2.5}|2.5"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2456.
+#[test]
+fn should_apply_the_check_of_a_new_column_to_the_column_it_names() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, c INT)",
+        "ALTER TABLE t ADD COLUMN d INT CHECK (c > 0)",
+    ]);
+    let script = [
+        sql("INSERT INTO t VALUES (2, 6, -7)").completes("INSERT 0 1"),
+        sql("INSERT INTO t VALUES (3, -6, 7)").fails("23514"),
+        sql("ALTER TABLE t ADD COLUMN e INT CHECK (nothing > 0)").fails("42703"),
+        sql("ALTER TABLE t ADD COLUMN f INT CHECK (f > c)").completes("ALTER TABLE"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

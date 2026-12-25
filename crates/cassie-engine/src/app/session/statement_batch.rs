@@ -63,7 +63,7 @@ impl CassieSession {
             transaction: Arc::new(Mutex::new(working_state)),
             transaction_unique_waits: Arc::clone(&self.transaction_unique_waits),
             defer_unique_wait_duplicate: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            defer_foreign_keys: true,
+            defer_foreign_keys: false,
             owns_transaction_lifecycle: false,
             statement_rules: Some(Arc::default()),
             procedure_calls: Arc::new(Mutex::new(self.procedure_calls.lock().clone())),
@@ -319,6 +319,12 @@ fn same_private_outputs(
 }
 
 impl StatementMutationBatch {
+    /// SQL DML checks references after all rows and actions are staged.
+    /// Maintenance batches still need immediate row-level restrictions.
+    pub(crate) fn defer_foreign_keys(&mut self) {
+        self.session.defer_foreign_keys = true;
+    }
+
     pub(crate) fn session(&self) -> &CassieSession {
         &self.session
     }

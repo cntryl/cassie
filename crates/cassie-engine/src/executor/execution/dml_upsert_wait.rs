@@ -297,7 +297,8 @@ impl PendingUpsert<'_> {
             )?);
         }
         let prepared = self.prepared.as_ref().expect("prepared candidates");
-        let batch = cassie.new_statement_batch(Some(self.session))?;
+        let mut batch = cassie.new_statement_batch(Some(self.session))?;
+        batch.defer_foreign_keys();
         let statement_controls = super::entrypoints::working_statement_read_controls(
             cassie,
             Some(self.session),

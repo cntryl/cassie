@@ -177,9 +177,10 @@ fn execute_atomic_dml_attempt(
                 );
             }
 
-            let batch = cassie
+            let mut batch = cassie
                 .new_statement_batch(session)
                 .map_err(QueryError::from)?;
+            batch.defer_foreign_keys();
             // Leave generic ON CONFLICT and Repeatable Read mutations on
             // their existing native commit paths.
             let arbitrate = wait_for_unique_owner

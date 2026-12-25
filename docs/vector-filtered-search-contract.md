@@ -21,6 +21,14 @@ The eligible conjuncts are probed with the same exactness guard used by indexed 
 rechecked against the whole `WHERE` clause, so the residual and the index probes cannot disagree
 about membership.
 
+SQL distance operators and scalar `vector_distance` and `vector_score` produce NULL
+when either operand is NULL. A SQL operator ordering retains matching rows without
+vectors, after scored rows for ascending order and before them for descending order
+unless the query specifies a different NULL placement. A vector index contains only
+scored candidates. When those candidates cannot fill the requested operator window,
+or NULLs come first, ordinary SQL ordering supplies the result. The native two-column
+`vector_distance` retrieval form keeps its scored-only candidate contract.
+
 Hybrid statements (`hybrid_score(search_score(f, q), vector_score(v, qv))`) use the same subset
 from the equality conjuncts of `WHERE search(f, q) AND tenant = $n [AND ...]`. The `search(f, q)`
 conjunct that matches the scored text field and query is implied by hybrid scoring and is
@@ -83,6 +91,9 @@ candidate set. With a full-text index the candidates come from the persisted pos
 equality conjunct on an indexed column they are the postings restricted to `S`. The rows are
 fetched, the residual filter is rechecked, and they are scored with the corpus-wide persisted
 BM25 statistics (`0.65 * bm25 + 0.35 / (1 + L2)`).
+For a text match without a vector, the vector contribution is zero. This preserves
+the text score with or without a LIMIT. An explicit `search` predicate still excludes
+nonmatches. A scalar `hybrid_score` expression by itself does not filter its input rows.
 
 The candidate count is capped by `adaptive_max`. The rows are fetched and scored one at a time
 and only the best ids are kept, so the query memory budget is charged for the postings of the

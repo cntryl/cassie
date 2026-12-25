@@ -31,6 +31,17 @@ fn should_return_a_row_without_a_vector_from_hybrid_search() {
              >= 3 FROM d",
         )
         .returns(&["t"]),
+        sql(
+            "SELECT count(*) FROM (SELECT _id, hybrid_score(search_score(body, 'red'), \
+             vector_score(e, '[1,0]')) AS s FROM d WHERE search(body, 'red') ORDER BY s DESC \
+             LIMIT 10) x",
+        )
+        .returns(&["3"]),
+        sql(
+            "SELECT hybrid_score(search_score(body, 'red'), vector_score(e, '[1,0]')) = \
+             hybrid_score(search_score(body, 'red'), 0) FROM d WHERE id = 2",
+        )
+        .returns(&["t"]),
     ];
 
     // Act

@@ -7,6 +7,7 @@
 
 use crate::executor::filter::temporal::arrays;
 use crate::sql::ast::Expr;
+use crate::types::array::{parse_sql_text_array, ParsedTextArrayElement};
 use crate::types::extended::ExtendedType;
 use crate::types::DataType;
 
@@ -52,7 +53,8 @@ pub(super) fn of<E>(
 
 /// Whether an element leaves its length to an array of `char` or `bit`, whose
 /// columns cannot be stored without one: a NULL does, and a literal that is as
-/// long as the type says. An element that is not a literal decided the type.
+/// long as the type says, or an array of such literals. An element that is not a
+/// literal decided the type.
 fn fits(element: &Expr, kind: &DataType) -> bool {
     let text = match element {
         Expr::Null => None,
@@ -67,8 +69,18 @@ fn fits(element: &Expr, kind: &DataType) -> bool {
         DataType::Char { length } | DataType::Extended(ExtendedType::Bit { length }) => *length,
         _ => return false,
     };
+    let is_as_long =
+        |text: &str| u32::try_from(text.chars().count()).is_ok_and(|count| Some(count) == length);
     text.is_none_or(|text| {
-        u32::try_from(text.chars().count()).is_ok_and(|count| Some(count) == length)
+        if !matches!(kind.flattened(), DataType::Array(_)) {
+            return is_as_long(text);
+        }
+        parse_sql_text_array(text, &DataType::Text).is_ok_and(|array| {
+            array.flat_elements.iter().all(|element| match element {
+                ParsedTextArrayElement::SqlNull => true,
+                ParsedTextArrayElement::Value(value) => value.as_str().is_some_and(is_as_long),
+            })
+        })
     })
 }
 

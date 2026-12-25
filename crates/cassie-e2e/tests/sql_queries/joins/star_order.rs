@@ -321,9 +321,8 @@ fn should_insert_a_joined_wildcard_in_from_order() {
     let fixture = tables("star_order_insert", Some("orders"));
     fixture
         .execute(
-            "CREATE TABLE flat (o_id TEXT, amount INT, region_key INT, product_key INT, \
-             channel_key INT, name TEXT, r_id TEXT, r_key INT, r_name TEXT, \
-             p_id TEXT, p_key INT, p_name TEXT)",
+            "CREATE TABLE flat (amount INT, region_key INT, product_key INT, \
+             channel_key INT, name TEXT, r_key INT, r_name TEXT, p_key INT, p_name TEXT)",
         )
         .expect("destination");
 

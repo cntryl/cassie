@@ -196,7 +196,7 @@ fn should_keep_a_hidden_row_identity_out_of_a_column_that_is_not_named() {
         "insert_short_values_identity",
         &[
             "CREATE TABLE g (x TEXT)",
-            "CREATE TABLE h (x TEXT, y TEXT, z TEXT)",
+            "CREATE TABLE h (x TEXT, y TEXT, z TEXT DEFAULT 'none')",
             "INSERT INTO g VALUES ('x1')",
         ],
     );
@@ -205,6 +205,13 @@ fn should_keep_a_hidden_row_identity_out_of_a_column_that_is_not_named() {
     let result = fixture.execute("INSERT INTO h SELECT * FROM g");
 
     // Assert
-    assert!(result.is_err());
-    assert_eq!(fixture.rows("SELECT x FROM h"), Vec::<Vec<Value>>::new());
+    result.expect("insert");
+    assert_eq!(
+        fixture.rows("SELECT x, y, z FROM h"),
+        vec![vec![
+            Value::String("x1".to_owned()),
+            Value::Null,
+            Value::String("none".to_owned()),
+        ]]
+    );
 }

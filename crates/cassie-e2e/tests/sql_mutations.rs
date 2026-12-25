@@ -13,6 +13,17 @@ mod insert_query_sources;
 #[path = "sql_mutations/insert/short_values.rs"]
 mod insert_short_values;
 
+#[path = "sql_mutations/ddl/declared_columns.rs"]
+mod declared_columns;
+#[path = "sql_mutations/dml/declared_star_assignments.rs"]
+mod declared_star_assignments;
+#[path = "sql_mutations/insert/declared_returning.rs"]
+mod insert_declared_returning;
+#[path = "sql_mutations/insert/declared_stars.rs"]
+mod insert_declared_stars;
+#[path = "sql_mutations/insert/stored_subqueries.rs"]
+mod insert_stored_subqueries;
+
 #[path = "sql_mutations/constraints/unique/reservation_lookup.rs"]
 mod unique_reservation_lookup;
 

@@ -665,7 +665,7 @@ fn should_preserve_declared_id_metadata_after_parameterized_identity_exports() {
 }
 
 #[test]
-fn should_preserve_existing_dml_identity_names_when_an_alias_is_named_id() {
+fn should_keep_the_name_of_an_alias_id_beside_a_returned_star() {
     // Arrange
     let setup = [(
         "CREATE TABLE output_returning_id_alias (label TEXT, n INT)",
@@ -706,8 +706,8 @@ fn should_preserve_existing_dml_identity_names_when_an_alias_is_named_id() {
         assert_columns(
             &frames,
             &[
-                ("_id", 25, -1, -1),
                 ("id", 25, -1, -1),
+                ("_id", 25, -1, -1),
                 ("label", 25, -1, -1),
                 ("n", 23, 4, -1),
             ],

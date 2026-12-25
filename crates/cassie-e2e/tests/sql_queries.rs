@@ -360,6 +360,9 @@ mod column_list_names;
 #[path = "sql_queries/relations/column_list_rows.rs"]
 mod column_list_rows;
 
+#[path = "sql_queries/relations/materialized_stars.rs"]
+mod materialized_stars;
+
 #[path = "sql_queries/relations/older_definitions.rs"]
 mod older_definitions;
 

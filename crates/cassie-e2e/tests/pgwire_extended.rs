@@ -89,6 +89,8 @@ mod quoted_source_aliases;
 mod ambiguous_table_names;
 #[path = "pgwire_extended/mutations/capital_sources.rs"]
 mod capital_sources;
+#[path = "pgwire_extended/mutations/declared_stars.rs"]
+mod declared_stars;
 #[path = "pgwire_extended/mutations/qualified_quoted_tables.rs"]
 mod qualified_quoted_tables;
 #[path = "pgwire_extended/mutations/schema_references.rs"]

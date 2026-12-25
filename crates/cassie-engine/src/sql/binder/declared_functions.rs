@@ -109,12 +109,12 @@ pub(super) fn validate_argument_types(
         return Ok(());
     };
     for (argument, parameter) in function.args.iter().zip(&declaration.args) {
-        if !matches!(
-            argument,
-            Expr::StringLiteral(_) | Expr::Null | Expr::Param(_)
-        ) && types.expression_type(argument).is_some_and(|kind| {
-            !super::known_signatures::accepts_argument(&kind, &parameter.data_type)
-        }) {
+        if !matches!(argument, Expr::StringLiteral(_) | Expr::Null)
+            && types.expression_type(argument).is_some_and(|kind| {
+                kind != DataType::Null
+                    && !super::known_signatures::accepts_argument(&kind, &parameter.data_type)
+            })
+        {
             return Err(super::boolean_aggregates::undefined_function(
                 function, types,
             ));

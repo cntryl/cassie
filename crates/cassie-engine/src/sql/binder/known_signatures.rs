@@ -196,6 +196,11 @@ fn type_name(data_type: &DataType) -> Option<String> {
 
 /// User routines accept the same implicit conversions as built-in overloads.
 pub(in crate::sql::binder) fn accepts_argument(source: &DataType, target: &DataType) -> bool {
+    if let (DataType::Array(source), DataType::Array(target)) =
+        (source.flattened(), target.flattened())
+    {
+        return accepts_argument(source, target);
+    }
     match (type_name(source), type_name(target)) {
         (Some(source), Some(target)) => source == target || converts(&source, &target),
         _ => true,

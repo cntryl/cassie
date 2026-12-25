@@ -44,7 +44,6 @@ fn should_preserve_typed_row_identity_range_predicates_with_limit() {
             ("0", vec![]),
             ("NULL", vec![]),
             ("$1", vec![Value::Int64(0)]),
-            ("$1", vec![Value::Bool(true)]),
             ("$1", vec![Value::Null]),
         ] {
             for direction in ["ASC", "DESC"] {
@@ -65,30 +64,35 @@ fn should_preserve_typed_row_identity_range_predicates_with_limit() {
     });
 }
 
-/// `PostgreSQL` has no operator that compares text with a boolean.
+/// `PostgreSQL` has no operator that compares text with a boolean, whether the
+/// boolean is a literal or a parameter of that type.
 #[test]
-fn should_refuse_a_row_identity_range_against_a_boolean_literal() {
+fn should_refuse_a_row_identity_range_against_a_boolean() {
     // Arrange
     with_fixture("boolean_identity_keyset", |cassie, session| {
         sql(cassie, session, "CREATE TABLE keyset_booleans (v TEXT)");
-        let statement = "SELECT v FROM keyset_booleans WHERE _id >= true ORDER BY _id";
+        let bounds = [("true", vec![]), ("$1", vec![Value::Bool(true)])];
 
         // Act
-        let baseline = cassie
-            .execute_sql(session, statement, vec![])
-            .expect_err("text has no order against a boolean");
-        let bounded = cassie
-            .execute_sql(session, &format!("{statement} LIMIT 10"), vec![])
-            .expect_err("a limit does not add the missing operator");
+        let refusals = bounds.map(|(bound, params)| {
+            let statement =
+                format!("SELECT v FROM keyset_booleans WHERE _id >= {bound} ORDER BY _id");
+            ["", " LIMIT 10"].map(|limit| {
+                cassie
+                    .execute_sql(session, &format!("{statement}{limit}"), params.clone())
+                    .expect_err("text has no order against a boolean")
+                    .to_string()
+            })
+        });
 
         // Assert
-        assert_eq!(baseline.to_string(), bounded.to_string());
-        assert!(
-            baseline
-                .to_string()
-                .contains("must have BOOLEAN type (found Text)"),
-            "{baseline}"
-        );
+        for [baseline, bounded] in refusals {
+            assert_eq!(baseline, bounded);
+            assert!(
+                baseline.contains("must have BOOLEAN type (found Text)"),
+                "{baseline}"
+            );
+        }
     });
 }
 

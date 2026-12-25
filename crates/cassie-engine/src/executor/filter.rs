@@ -591,7 +591,7 @@ fn cast_vector_scalar(
                     "VECTOR input has invalid shape or dimension".to_string()
                 }
                 crate::vector::text::TextVectorError::Range => {
-                    "VECTOR component is outside finite f32 range".to_string()
+                    "VECTOR component is outside f32 range".to_string()
                 }
             };
             QueryError::Cassie(cassie_runtime::CassieError::InvalidVector(message))

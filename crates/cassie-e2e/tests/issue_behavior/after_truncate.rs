@@ -82,7 +82,7 @@ fn should_ignore_committed_text_and_vector_candidates_after_a_private_truncate()
 
     // Assert
     for ((private, committed), restored) in private.iter().zip(&committed).zip(&restored) {
-        assert_eq!(private.rows(), []);
+        assert_eq!(private.rows(), Vec::<Vec<Value>>::new());
         assert_eq!(committed.rows().len(), 1);
         assert_eq!(restored.rows(), committed.rows());
     }

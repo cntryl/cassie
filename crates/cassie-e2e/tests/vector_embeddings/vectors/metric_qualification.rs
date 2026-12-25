@@ -633,7 +633,7 @@ fn should_preserve_vector_window_boundary_contract() {
             .execute_sql(&session, &last, vec![])
             .expect("last representable vector window")
             .rows(),
-        []
+        Vec::<Vec<Value>>::new()
     );
     assert_eq!(
         cassie.metrics()["query"]["current_accounted_memory_bytes"],

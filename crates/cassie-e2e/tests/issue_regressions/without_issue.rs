@@ -86,6 +86,7 @@ fn should_read_the_default_of_a_column_added_in_a_repeatable_read_transaction() 
         sql("SELECT id FROM t ORDER BY id").returns(&["1", "2"]),
         sql("ALTER TABLE t ADD COLUMN c INT DEFAULT 7").completes("ALTER TABLE"),
         sql("SELECT id, n, c FROM t ORDER BY id").returns(&["1|1|7", "2|2|7"]),
+        sql("SELECT id, n, c FROM t WHERE id = 2").returns(&["2|2|7"]),
         sql("UPDATE t SET n = n + c").completes("UPDATE 2"),
         sql("COMMIT").completes("COMMIT"),
         sql("SELECT id, n, c FROM t ORDER BY id").returns(&["1|8|7", "2|9|7"]),

@@ -186,14 +186,49 @@ fn should_check_fresh_insert_uniqueness_between_candidates() {
     // Assert
     assert!(
         matches!(same_command, Err(CassieError::UniqueViolation { ref table, ref column, ref constraint })
-            if table == "postgres.public.authority_target" && column == "code" && constraint == "authority_target_code_unique"),
-        "same-command duplicates retain fresh constraint authority"
+            if table == "postgres.public.authority_target" && column == "code" && constraint == "authority_target_code_key"),
+        "same-command duplicates retain fresh constraint authority: {same_command:?}"
     );
     assert_fresh_rows(
         &fixture,
         "authority_target",
         &[("id", false), ("code", false)],
         &[],
+    );
+}
+
+#[test]
+fn should_report_the_named_unique_constraint_before_returning() {
+    // Arrange
+    let fixture = seeded();
+    sql(
+        &fixture,
+        "CREATE TABLE authority_named(id BIGINT, code BIGINT CONSTRAINT named_rule UNIQUE)",
+    );
+    sql(&fixture, "INSERT INTO authority_named VALUES(9,7)");
+
+    // Act
+    let error = fixture.cassie.execute_sql(
+        &fixture.session,
+        "INSERT INTO authority_named VALUES(1,7) \
+         RETURNING EXISTS(SELECT 1 FROM family_inner WHERE id/0=0)",
+        vec![],
+    );
+
+    // Assert
+    assert!(
+        matches!(error, Err(CassieError::UniqueViolation { ref table, ref column, ref constraint })
+            if table == "postgres.public.authority_named" && column == "code" && constraint == "named_rule"),
+        "named constraint must precede the RETURNING error: {error:?}"
+    );
+    assert_fresh_rows(
+        &fixture,
+        "authority_named",
+        &[("id", false), ("code", false)],
+        &[vec![
+            cassie::types::Value::Int64(9),
+            cassie::types::Value::Int64(7),
+        ]],
     );
 }
 
@@ -226,8 +261,8 @@ fn should_check_fresh_insert_uniqueness_before_reached_returning_error() {
     // Assert
     assert!(
         matches!(duplicate, Err(CassieError::UniqueViolation { ref table, ref column, ref constraint })
-            if table == "postgres.public.authority_target" && column == "code" && constraint == "authority_target_code_unique"),
-        "fresh preparation must report the earlier exact UNIQUE error"
+            if table == "postgres.public.authority_target" && column == "code" && constraint == "authority_target_code_key"),
+        "fresh preparation must report the earlier exact UNIQUE error: {duplicate:?}"
     );
     assert!(
         matches!(distinct, Err(CassieError::Execution(ref message)) if message == "division by zero"),

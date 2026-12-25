@@ -84,6 +84,11 @@ impl RowTemplate {
             .collect()
     }
 
+    /// The types of the row identity and then of each field, if rows carry types.
+    pub(crate) fn data_types(&self) -> Option<&[DataType]> {
+        self.types.as_deref().map(Vec::as_slice)
+    }
+
     /// Rows with only the referenced `fields`, in that order.
     pub(crate) fn projected(fields: &[String], schema: Option<&CollectionSchema>) -> Self {
         let declares_id = schema.is_some_and(CollectionSchema::declares_id);

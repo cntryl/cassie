@@ -5,12 +5,13 @@
 //! than the decoded-JSON footprint. Ranking, ties, NULL handling and diagnostics are the same
 //! [`Ranker`] the generic loop uses.
 
-use super::exact::{filter_document, ExactVectorRequest, FilterContext, FilterOutcome, Ranker};
+use super::super::found_rows::ConditionRows;
+use super::exact::{ExactVectorRequest, Ranker};
 use super::QueryError;
 use crate::app::Cassie;
 use crate::midge::row_blob::VectorColumn;
+use cassie_storage::adapter::MidgeRowCursor;
 use cassie_storage::adapter::QueryStorageRequest;
-use cassie_storage::adapter::{DocumentRef, MidgeRowCursor};
 
 /// The cursor, vector column, ranker and scanned-row counter one direct scan advances.
 pub(super) struct DirectScan<'a, 'r> {
@@ -24,7 +25,7 @@ pub(super) struct DirectScan<'a, 'r> {
 pub(super) fn rank_direct_pages(
     cassie: &Cassie,
     scan: &mut DirectScan<'_, '_>,
-    (request, context): (&ExactVectorRequest<'_>, &FilterContext<'_>),
+    (request, condition): (&ExactVectorRequest<'_>, &ConditionRows<'_>),
     page_rows: usize,
 ) -> Result<bool, QueryError> {
     let with_payload = request.filter_expr.is_some();
@@ -42,15 +43,8 @@ pub(super) fn rank_direct_pages(
         for row in rows {
             super::super::super::check_timeout(request.controls)?;
             *scan.scanned = scan.scanned.saturating_add(1);
-            if let Some(payload) = row.payload {
-                let mut document = DocumentRef {
-                    id: row.id.clone(),
-                    payload,
-                };
-                if matches!(
-                    filter_document(&mut document, request, context)?,
-                    FilterOutcome::Rejected
-                ) {
+            if let Some(payload) = &row.payload {
+                if !condition.holds(&row.id, payload)? {
                     continue;
                 }
             }

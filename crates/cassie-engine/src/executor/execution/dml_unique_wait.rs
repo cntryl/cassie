@@ -180,10 +180,7 @@ fn execute_atomic_dml_attempt(
             let mut batch = cassie.new_statement_batch(session)?;
             batch.defer_foreign_keys();
             // A plain INSERT or DO NOTHING can consume a provisional result.
-            // A row mutation also depends on seeing the target's rows.
-            batch
-                .session()
-                .note_later_write(include_preimages.then_some(table), controls)?;
+            batch.session().note_later_write(None, controls)?;
             // Leave generic ON CONFLICT and Repeatable Read mutations on
             // their existing native commit paths.
             let arbitrate = wait_for_unique_owner
@@ -196,6 +193,7 @@ fn execute_atomic_dml_attempt(
                     controls,
                     wait_for_unique_owner,
                     include_preimages,
+                    row_target: include_preimages.then_some(table),
                     arbitrate,
                     batch,
                     cascade: cascade.as_mut(),
@@ -244,6 +242,7 @@ struct NewUniqueDml<'a, 'statement> {
     controls: &'a QueryExecutionControls,
     wait_for_unique_owner: bool,
     include_preimages: bool,
+    row_target: Option<&'a str>,
     arbitrate: bool,
     batch: crate::app::StatementMutationBatch,
     cascade: Option<&'a mut CascadeClaims<'statement>>,
@@ -263,6 +262,7 @@ fn attempt_new_unique_dml(
         controls,
         wait_for_unique_owner,
         include_preimages,
+        row_target,
         arbitrate,
         batch,
         cascade,
@@ -276,6 +276,11 @@ fn attempt_new_unique_dml(
     let working_cassie = cassie.with_statement_metadata_writer(batch.session())?;
     let result = execute(&working_cassie, batch.session(), &statement_controls)?;
     check_timeout(controls)?;
+    // A zero-row UPDATE or DELETE can have missed a concurrent winner.
+    // A write to another row in this table should still survive its retry.
+    if let Some(table) = row_target.filter(|_| result.command().ends_with(" 0")) {
+        batch.session().note_later_write(Some(table), controls)?;
+    }
     let Some(original) = session else {
         return Err(QueryError::from(cassie_runtime::CassieError::Execution(
             "DML unique-key ownership requires a session".to_owned(),

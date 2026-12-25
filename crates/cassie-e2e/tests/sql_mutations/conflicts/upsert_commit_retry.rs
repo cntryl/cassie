@@ -144,6 +144,21 @@ fn should_keep_a_later_update_of_a_row_beside_the_conflicting_one() {
 }
 
 #[test]
+fn should_keep_a_later_delete_of_a_row_beside_the_conflicting_one() {
+    // Arrange
+    let race = Race::new(&[DAILY]);
+    let both = "INSERT INTO daily VALUES (7, '2026-12-23', 1), (8, '2026-12-23', 1) \
+                ON CONFLICT (tenant, day) DO UPDATE SET n = daily.n + excluded.n";
+
+    // Act
+    let committed = race.commit(&[both, "DELETE FROM daily WHERE tenant = 8"], &[COUNT]);
+
+    // Assert
+    assert_eq!(committed, Ok(()));
+    assert_eq!(race.rows(COUNTERS), [counter(7, "2026-12-23", 2)]);
+}
+
+#[test]
 fn should_keep_both_upserts_of_a_row_that_does_not_conflict() {
     // Arrange
     let race = Race::new(&[DAILY]);

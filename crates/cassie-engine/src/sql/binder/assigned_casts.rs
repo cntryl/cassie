@@ -167,6 +167,9 @@ impl Place<'_> {
             &self.context.search_path,
             self.context.scopes_database_objects(),
         );
+        if resolved.set.is_some() {
+            restore_operand_stars(&mut resolved);
+        }
         let Ok(outputs) = infer_select_schema_with_outer(
             &resolved,
             self.catalog,
@@ -180,8 +183,8 @@ impl Place<'_> {
         if outputs.fields.len() != targets.len() {
             return Ok(Vec::new());
         }
-        let mut projection_widths = Vec::with_capacity(resolved.projection.len());
-        for item in &resolved.projection {
+        let mut projection_widths = Vec::with_capacity(select.projection.len());
+        for item in &select.projection {
             let mut item_select = resolved.clone();
             item_select.projection = vec![item.clone()];
             // Only the left operand supplies projection origins. The complete
@@ -244,6 +247,23 @@ impl Place<'_> {
             }
         }
         Ok(casts)
+    }
+}
+
+/// The parser wraps a parenthesized operand in SELECT * over the inner query.
+/// Binding expands the star into named reads, but repeated anonymous outputs
+/// such as SELECT 1, 2 must still take their types by position.
+fn restore_operand_stars(operand: &mut SelectStatement) {
+    if matches!(&operand.source, QuerySource::Subquery { alias, .. } if alias == "__set_operand")
+        && operand
+            .projection
+            .iter()
+            .all(|item| matches!(item, SelectItem::Column { .. }))
+    {
+        operand.projection = vec![SelectItem::Wildcard];
+    }
+    if let Some(set) = &mut operand.set {
+        restore_operand_stars(&mut set.right);
     }
 }
 

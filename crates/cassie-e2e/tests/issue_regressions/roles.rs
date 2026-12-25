@@ -48,6 +48,8 @@ fn should_refuse_to_drop_a_role_that_still_has_rights() {
         sql("DROP ROLE rr").fails("2BP01"),
         sql("REVOKE SELECT ON z FROM rr").completes("REVOKE"),
         sql("DROP ROLE rr").completes("DROP ROLE"),
+        sql("CREATE ROLE rr").completes("CREATE ROLE"),
+        sql("SELECT has_table_privilege('rr', 'z', 'SELECT')").returns(&["f"]),
     ];
 
     // Act

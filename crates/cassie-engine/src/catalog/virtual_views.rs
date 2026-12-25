@@ -321,14 +321,15 @@ fn information_schema_rows_for(
             virtual_views_sequences::information_schema_sequences(catalog, current_database),
         ),
         "information_schema.table_constraints" => Some(
-            virtual_views_constraints::table_constraints(catalog, current_database),
+            virtual_views_constraints::table_constraints(catalog, current_database, session),
         ),
         "information_schema.key_column_usage" => Some(virtual_views_constraints::key_column_usage(
             catalog,
             current_database,
+            session,
         )),
         "information_schema.referential_constraints" => Some(
-            virtual_views_constraints::referential_constraints(catalog, current_database),
+            virtual_views_constraints::referential_constraints(catalog, current_database, session),
         ),
         _ => None,
     }

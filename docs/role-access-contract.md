@@ -116,8 +116,13 @@ source-backed question and response are retained under ignored
 and `target/v020-evidence/831-role-access/has-privilege-argument-scope-response.json`.
 The focused rejection regression is authored but unexecuted.
 
-Grant identity follows stable object identity across rename. Dropping a role,
-schema, table or database removes its grant records from the Schema family;
+Grant identity follows stable object identity across rename. A schema or table
+grant prevents `DROP ROLE` with SQLSTATE `2BP01` until the grant is revoked or
+its target is dropped. Cassie grants CONNECT on the issuing database at role
+creation and stores CONNECT rights without their origin. These rights leave
+with the role. A newly created role receives its own identity and no inherited
+object grants. Dropping a schema, table or database removes its grant records
+from the Schema family;
 transactional schema/table drops clean up only after successful database-family
 publication. Grant records for a missing identity never authorize a later
 object. Restarting the same store restores its current grant state. Database

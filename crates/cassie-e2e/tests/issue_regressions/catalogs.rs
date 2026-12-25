@@ -259,6 +259,59 @@ fn should_show_constraints_only_for_tables_the_role_may_read() {
 }
 
 #[test]
+fn should_filter_each_constraint_view_by_its_required_table_privileges() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE p (id INT PRIMARY KEY)",
+        "CREATE TABLE c (id INT REFERENCES p(id))",
+    ]);
+    database.add_login("reader");
+    let script = [
+        sql("GRANT USAGE ON SCHEMA public TO reader").completes("GRANT"),
+        sql("GRANT SELECT ON c TO reader").completes("GRANT"),
+        on(
+            "reader",
+            "SELECT table_name FROM information_schema.key_column_usage ORDER BY 1",
+        )
+        .logged_in_as("reader")
+        .returns(&["c"]),
+        on(
+            "reader",
+            "SELECT count(*) FROM information_schema.table_constraints",
+        )
+        .logged_in_as("reader")
+        .returns(&["0"]),
+        on(
+            "reader",
+            "SELECT count(*) FROM information_schema.referential_constraints",
+        )
+        .logged_in_as("reader")
+        .returns(&["0"]),
+        sql("GRANT INSERT ON c TO reader").completes("GRANT"),
+        on(
+            "reader",
+            "SELECT table_name FROM information_schema.table_constraints ORDER BY 1",
+        )
+        .logged_in_as("reader")
+        .returns(&["c"]),
+        on(
+            "reader",
+            "SELECT count(*) FROM information_schema.referential_constraints",
+        )
+        .logged_in_as("reader")
+        .returns(&["1"]),
+        sql("SELECT table_name FROM information_schema.key_column_usage ORDER BY 1")
+            .returns(&["c", "p"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+#[test]
 fn should_show_the_namespace_of_a_constraint() {
     // Arrange
     let mut database = Database::with(&["CREATE TABLE n (id INT CONSTRAINT n_key PRIMARY KEY)"]);

@@ -595,6 +595,20 @@ fn should_remove_schema_role_grants_on_drop() {
             Vec::new(),
         )
         .expect("grant public schema usage");
+    let denied = cassie
+        .execute_sql(&root, "DROP ROLE grant_cleanup", Vec::new())
+        .expect_err("schema grant blocks role removal");
+    let grants_after_refusal = cassie
+        .midge
+        .list_role_object_grants()
+        .expect("retained schema grant");
+    cassie
+        .execute_sql(
+            &root,
+            "REVOKE USAGE ON SCHEMA public FROM grant_cleanup",
+            Vec::new(),
+        )
+        .expect("revoke schema usage");
     cassie
         .execute_sql(&root, "DROP ROLE grant_cleanup", Vec::new())
         .expect("drop role");
@@ -605,6 +619,8 @@ fn should_remove_schema_role_grants_on_drop() {
 
     // Assert
     assert_eq!(grants_after_schema_drop, Vec::new());
+    assert_eq!(denied.sql_state(), "2BP01");
+    assert_eq!(grants_after_refusal.len(), 1);
     assert_eq!(grants_after_role_drop, Vec::new());
 }
 

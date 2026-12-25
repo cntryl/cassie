@@ -75,19 +75,22 @@ impl Cassie {
                 privileges: BTreeSet::default(),
             })
             .collect::<Vec<_>>();
-        let updated = self
-            .midge
-            .update_role_object_grants(&grants, privileges, enabled)
-            .map_err(|error| {
-                CassieError::Storage(format!("update role object privileges: {error}"))
-            })?;
-        for (grant, updated) in grants.iter().zip(updated) {
-            if let Some(updated) = updated {
-                self.catalog.register_role_object_grant(updated);
-            } else {
-                self.catalog.unregister_role_object_grant(grant);
+        self.with_current_role(&role, |_| {
+            let updated = self
+                .midge
+                .update_role_object_grants(&grants, privileges, enabled)
+                .map_err(|error| {
+                    CassieError::Storage(format!("update role object privileges: {error}"))
+                })?;
+            for (grant, updated) in grants.iter().zip(updated) {
+                if let Some(updated) = updated {
+                    self.catalog.register_role_object_grant(updated);
+                } else {
+                    self.catalog.unregister_role_object_grant(grant);
+                }
             }
-        }
+            Ok(())
+        })?;
         self.bump_schema_epoch_and_invalidate_query_cache()
     }
 

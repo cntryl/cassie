@@ -162,6 +162,22 @@ async fn observe(fixture: &SqlFixture, scenario: Scenario) -> Transcript {
     )
     .await;
     let first = first_page(&fixture.cassie, &mut owner, scenario).await;
+    if matches!(scenario, Scenario::MaterializedDrop) {
+        let denied = fixture
+            .cassie
+            .execute_sql(&admin, scenario.mutation(), Vec::new())
+            .expect_err("active grants protect the original role");
+        assert_eq!(denied.sql_state(), "2BP01");
+        for sql in [
+            "REVOKE SELECT ON TABLE public.wire_copy_denied FROM boundary_reader",
+            "REVOKE USAGE ON SCHEMA public FROM boundary_reader",
+        ] {
+            fixture
+                .cassie
+                .execute_sql(&admin, sql, Vec::new())
+                .expect("revoke grant");
+        }
+    }
     fixture
         .cassie
         .execute_sql(&admin, scenario.mutation(), Vec::new())

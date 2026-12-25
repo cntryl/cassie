@@ -52,6 +52,14 @@ async fn refused(admin: &mut WireSession, statements: &[&str]) -> Vec<(String, S
     refused
 }
 
+async fn revoke_schema_before_drop(admin: &mut WireSession, quoted: &str) {
+    let denied = admin.frames(&format!("DROP ROLE {quoted}")).await;
+    assert_eq!(wire::error_code(&denied).as_deref(), Some("2BP01"));
+    admin
+        .rows(&format!("REVOKE USAGE ON SCHEMA public FROM {quoted}"))
+        .await;
+}
+
 async fn role_names(admin: &mut WireSession) -> Vec<String> {
     let mut names: Vec<String> = admin
         .rows("SELECT rolname FROM pg_roles")
@@ -189,6 +197,7 @@ fn should_find_a_quoted_role_in_grant_alter_drop() {
         let alter = format!("ALTER ROLE \"MixedRole\" PASSWORD '{}'", other_password());
         let alter_error = run_with_password(&mut admin, alter).await;
         let altered = logs_in_as(&fixture, "MixedRole", &other_password());
+        revoke_schema_before_drop(&mut admin, "\"MixedRole\"").await;
         failures.extend(refused(&mut admin, &["DROP ROLE \"MixedRole\""]).await);
         (
             failures,
@@ -249,6 +258,7 @@ fn should_use_a_role_whose_name_is_no_valid_path() {
             let user = session.rows("SELECT current_user").await;
             failures.extend(refused(&mut admin, &[&revoke]).await);
             let revoked = admin.rows(&privilege).await;
+            revoke_schema_before_drop(&mut admin, quoted).await;
             failures.extend(refused(&mut admin, &[&drop]).await);
             (
                 failures,
@@ -359,11 +369,12 @@ fn should_find_a_role_stored_with_quotes_by_its_name() {
                 &[
                     "REVOKE SELECT ON TABLE src FROM mixedrole",
                     "ALTER ROLE \"MixedRole\" NOLOGIN",
-                    "DROP ROLE \"MixedRole\"",
                 ],
             )
             .await,
         );
+        revoke_schema_before_drop(&mut admin, "\"MixedRole\"").await;
+        failures.extend(refused(&mut admin, &["DROP ROLE \"MixedRole\""]).await);
         (failures, granted, role_names(&mut admin).await)
     });
 

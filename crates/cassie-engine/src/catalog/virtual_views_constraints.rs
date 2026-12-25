@@ -3,12 +3,36 @@ use std::collections::BTreeSet;
 use crate::app::CassieSession;
 use crate::catalog::{
     local_name, relation_belongs_to_database, relation_schema_name, Catalog, DomainTypeMeta,
-    FieldConstraint, IndexKind,
+    FieldConstraint, IndexKind, RoleObjectPrivilege,
 };
 use crate::types::{ColumnName, DataType, SqlArray, Value};
 
 use super::virtual_views_pg::column_numbers::ColumnNumbers;
 use super::VirtualRow;
+
+const KEY_PRIVILEGES: &[RoleObjectPrivilege] = &[
+    RoleObjectPrivilege::Select,
+    RoleObjectPrivilege::Insert,
+    RoleObjectPrivilege::Update,
+];
+const CONSTRAINT_PRIVILEGES: &[RoleObjectPrivilege] = &[
+    RoleObjectPrivilege::Insert,
+    RoleObjectPrivilege::Update,
+    RoleObjectPrivilege::Delete,
+];
+
+fn visible(
+    catalog: &Catalog,
+    database: Option<&str>,
+    session: Option<&CassieSession>,
+    table: &str,
+    privileges: &[RoleObjectPrivilege],
+) -> bool {
+    database.is_none_or(|database| relation_belongs_to_database(table, database))
+        && session.is_none_or(|session| {
+            session.can_see_constraint(catalog, database.unwrap_or("postgres"), table, privileges)
+        })
+}
 
 pub(super) fn table_constraints_schema() -> Vec<(String, DataType)> {
     vec![
@@ -73,13 +97,18 @@ pub(super) fn pg_constraint_schema() -> Vec<(String, DataType)> {
 pub(super) fn table_constraints(
     catalog: &Catalog,
     current_database: Option<&str>,
+    session: Option<&CassieSession>,
 ) -> Vec<VirtualRow> {
     let mut rows = Vec::new();
     let mut seen = BTreeSet::new();
     for collection in catalog.list_collections_canonical() {
-        if current_database
-            .is_some_and(|database| !relation_belongs_to_database(&collection.name, database))
-        {
+        if !visible(
+            catalog,
+            current_database,
+            session,
+            &collection.name,
+            CONSTRAINT_PRIVILEGES,
+        ) {
             continue;
         }
         let constraints = catalog.get_constraints(&collection.name);
@@ -129,12 +158,17 @@ pub(super) fn table_constraints(
 pub(super) fn key_column_usage(
     catalog: &Catalog,
     current_database: Option<&str>,
+    session: Option<&CassieSession>,
 ) -> Vec<VirtualRow> {
     let mut rows = Vec::new();
     for collection in catalog.list_collections_canonical() {
-        if current_database
-            .is_some_and(|database| !relation_belongs_to_database(&collection.name, database))
-        {
+        if !visible(
+            catalog,
+            current_database,
+            session,
+            &collection.name,
+            KEY_PRIVILEGES,
+        ) {
             continue;
         }
         let constraints = catalog.get_constraints(&collection.name);
@@ -176,12 +210,17 @@ pub(super) fn key_column_usage(
 pub(super) fn referential_constraints(
     catalog: &Catalog,
     current_database: Option<&str>,
+    session: Option<&CassieSession>,
 ) -> Vec<VirtualRow> {
     let mut rows = Vec::new();
     for collection in catalog.list_collections_canonical() {
-        if current_database
-            .is_some_and(|database| !relation_belongs_to_database(&collection.name, database))
-        {
+        if !visible(
+            catalog,
+            current_database,
+            session,
+            &collection.name,
+            CONSTRAINT_PRIVILEGES,
+        ) {
             continue;
         }
         for constraint in catalog.get_constraints(&collection.name) {

@@ -72,6 +72,7 @@ fn should_refuse_a_qualified_star_that_needs_a_sequence_default() {
         "INSERT INTO filled SELECT id FROM one_column",
         "INSERT INTO filled SELECT s.* FROM (SELECT o.* FROM one_column o) s",
         "WITH w AS (SELECT o.* FROM one_column o) INSERT INTO filled SELECT w.* FROM w",
+        "INSERT INTO filled SELECT o.* FROM one_column o CROSS JOIN one_column other",
     ];
 
     with_wire_fixture(|fixture| async move {

@@ -539,6 +539,23 @@ impl Cassie {
                     "cannot drop the bootstrap admin role".into(),
                 ));
             }
+            // Object grants and the role share the Schema publication guard.
+            // Check the durable records across all database families.
+            if self
+                .midge
+                .list_role_object_grants()?
+                .iter()
+                .any(|grant| grant.role_id == role.object_id && !grant.privileges.is_empty())
+            {
+                return Err(cassie_runtime::DiagnosticError::new(
+                    "2BP01",
+                    format!(
+                        "role \"{}\" cannot be dropped because some objects depend on it",
+                        role.name
+                    ),
+                )
+                .into());
+            }
             self.midge
                 .delete_role(&role.name)
                 .map_err(|error| CassieError::Storage(format!("delete role '{name}': {error}")))?;

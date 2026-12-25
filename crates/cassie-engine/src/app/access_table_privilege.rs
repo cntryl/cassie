@@ -4,6 +4,22 @@ use super::CassieSession;
 use crate::catalog::{RoleGrantTarget, RoleObjectPrivilege};
 use cassie_runtime::CassieError;
 
+impl CassieSession {
+    /// Visibility of catalog rows for a table already named by the catalog.
+    pub(crate) fn can_see_constraint(
+        &self,
+        catalog: &crate::catalog::Catalog,
+        database: &str,
+        table: &str,
+        privileges: &[RoleObjectPrivilege],
+    ) -> bool {
+        !session_is_unprivileged(catalog, self)
+            || privileges.iter().any(|privilege| {
+                resolved_table_privilege(catalog, database, self, table, *privilege).is_ok()
+            })
+    }
+}
+
 /// Whether `session` holds `privilege` on `relation`: schema `USAGE` plus the
 /// table grant. Shared by statement authorization and by functions that read a
 /// table on the caller's behalf.

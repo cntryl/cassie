@@ -181,7 +181,10 @@ impl super::Cassie {
         self.reject_implicit_sequence_defaults(
             context,
             &target,
-            (&insert.columns, listless_width(insert)),
+            (
+                &insert.columns,
+                listless_width(insert, &self.catalog, context),
+            ),
             |index| match &insert.source {
                 crate::sql::ast::InsertSource::Values(rows) => rows
                     .iter()
@@ -859,11 +862,24 @@ fn may_name(written: &str, relation: &str) -> bool {
 }
 
 /// How many values a row of `insert` has, where that is known before it runs.
-fn listless_width(insert: &crate::sql::ast::InsertStatement) -> Option<usize> {
+fn listless_width(
+    insert: &crate::sql::ast::InsertStatement,
+    catalog: &crate::catalog::Catalog,
+    context: &cassie_binder::BindingContext,
+) -> Option<usize> {
     match &insert.source {
         crate::sql::ast::InsertSource::Values(rows) => rows.first().map(Vec::len),
         crate::sql::ast::InsertSource::Select(select) => {
-            (!crate::sql::binder::has_star(&select.projection)).then_some(select.projection.len())
+            if !crate::sql::binder::has_star(&select.projection) {
+                return Some(select.projection.len());
+            }
+            // The privilege check runs before wildcard expansion. Count only
+            // the visible projected fields, including qualified stars and CTEs.
+            // If the shape cannot be resolved, no sequence column is proven supplied.
+            Some(
+                crate::sql::binder::infer_select_schema_with_context(select, catalog, context)
+                    .map_or(0, |schema| schema.fields.len()),
+            )
         }
     }
 }

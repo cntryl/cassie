@@ -748,7 +748,7 @@ pub(in crate::parser) fn parse_reindex_statement(sql: &str) -> Result<ParsedStat
         )));
     }
 
-    let name = super::schema_identifiers::parse_identifier(raw_name)?;
+    let name = super::schema_identifiers::parse_relation_name(raw_name)?;
     let target = if object == "index" {
         crate::ast::ReindexTarget::Index {
             collection: String::new(),

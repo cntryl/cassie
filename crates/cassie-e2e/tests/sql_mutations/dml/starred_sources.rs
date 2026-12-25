@@ -763,7 +763,7 @@ const BOTH_IDS: [(&str, &str); 9] = [
 ];
 
 #[test]
-fn should_write_from_a_source_with_a_hidden_and_a_declared_id() {
+fn should_write_from_a_source_with_a_hidden_id_beside_a_declared_id() {
     // Arrange
     let expected = expected(&BOTH_IDS);
 

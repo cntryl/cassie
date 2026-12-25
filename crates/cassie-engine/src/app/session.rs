@@ -116,6 +116,10 @@ pub struct CassieSession {
     transaction_unique_waits: Arc<Mutex<Option<Arc<super::TransactionUniqueWaits>>>>,
     #[serde(skip)]
     defer_unique_wait_duplicate: Arc<AtomicBool>,
+    /// A statement fork or a modifying WITH body checks its references only
+    /// after the complete statement has run.
+    #[serde(skip)]
+    pub(crate) defer_foreign_keys: bool,
     #[serde(skip)]
     owns_transaction_lifecycle: bool,
     /// Present only in the fork that runs one statement.
@@ -391,6 +395,7 @@ impl CassieSession {
             })),
             transaction_unique_waits: Arc::default(),
             defer_unique_wait_duplicate: Arc::new(AtomicBool::new(false)),
+            defer_foreign_keys: false,
             owns_transaction_lifecycle: true,
             statement_rules: None,
             procedure_calls: Arc::new(Mutex::new(Vec::new())),

@@ -63,6 +63,7 @@ impl CassieSession {
             transaction: Arc::new(Mutex::new(working_state)),
             transaction_unique_waits: Arc::clone(&self.transaction_unique_waits),
             defer_unique_wait_duplicate: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            defer_foreign_keys: true,
             owns_transaction_lifecycle: false,
             statement_rules: Some(Arc::default()),
             procedure_calls: Arc::new(Mutex::new(self.procedure_calls.lock().clone())),

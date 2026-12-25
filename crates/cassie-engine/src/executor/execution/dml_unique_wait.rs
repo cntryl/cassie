@@ -349,6 +349,11 @@ fn attempt_unique_dml_publication(
     mut pending: PendingUniqueDml,
     wait_for_unique_owner: bool,
 ) -> Result<AtomicDmlAttempt, QueryError> {
+    // An enclosing transaction publishes through the unique-key claim below
+    // instead of the ordinary statement publication path.
+    if pending.batch.has_enclosing_transaction() && !original.defer_foreign_keys {
+        cassie.validate_statement_foreign_keys(pending.batch.session())?;
+    }
     #[cfg(test)]
     tests::before_unique_publication();
     let waits = &cassie.transaction_unique_waits;

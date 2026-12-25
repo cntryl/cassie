@@ -18,6 +18,38 @@ type ParentKeys = KeyedMap<crate::types::semantic::SemanticKey, serde_json::Valu
 type RemovedParentKeys = BTreeMap<(String, String, String), (FieldConstraint, ParentKeys)>;
 
 impl Cassie {
+    /// Evaluate immediate foreign keys on the final statement image. The
+    /// query's read snapshot can predate every write of a modifying WITH.
+    pub(crate) fn validate_statement_foreign_keys(
+        &self,
+        session: &CassieSession,
+    ) -> Result<(), CassieError> {
+        let _read = super::StatementReadScope::enter(None);
+        let _overlay = super::SessionReadScope::enter(None);
+        self.validate_staged_foreign_keys(session)?;
+        self.validate_staged_parent_references(session)
+            .map_err(|error| {
+                let CassieError::ForeignKeyViolation {
+                    constraint,
+                    table,
+                    referenced_table,
+                    referenced_column,
+                    ..
+                } = error
+                else {
+                    return error;
+                };
+                CassieError::Execution(
+                    cassie_mutations::write::referential_action::referenced_row_message(
+                        &constraint,
+                        &table,
+                        &referenced_table,
+                        &referenced_column,
+                    ),
+                )
+            })
+    }
+
     fn canonical_referential_name(&self, name: &str) -> String {
         self.catalog
             .get_schema(name)

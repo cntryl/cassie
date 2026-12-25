@@ -139,7 +139,9 @@ impl Cassie {
             apply_defaults,
             exclude_id,
         )?;
-        self.validate_foreign_keys_for_session(session, collection, &payload, &constraints)?;
+        if !session.is_some_and(|session| session.defer_foreign_keys) {
+            self.validate_foreign_keys_for_session(session, collection, &payload, &constraints)?;
+        }
         Ok(payload)
     }
 

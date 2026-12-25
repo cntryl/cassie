@@ -22,6 +22,11 @@ pub(super) struct ReferentialScope<'a> {
 }
 
 impl ReferentialScope<'_> {
+    fn defers_no_action(&self) -> bool {
+        self.session
+            .is_some_and(|session| session.defer_foreign_keys)
+    }
+
     /// Marks a row that an action changes. The statement claims it before it
     /// publishes, as it claims the rows that it matched itself.
     fn claim_with_statement(&self, table: &str, id: &str) {
@@ -223,6 +228,7 @@ fn find_delete_restriction(
                 }
             }
             ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault => {}
+            ForeignKeyAction::NoAction if scope.defers_no_action() => {}
             refused @ (ForeignKeyAction::NoAction | ForeignKeyAction::Restrict) => {
                 return Ok(Some(referenced_row_error(
                     refused,
@@ -384,6 +390,7 @@ fn apply_delete_actions(
                     update,
                 )?;
             }
+            ForeignKeyAction::NoAction if scope.defers_no_action() => {}
             refused @ (ForeignKeyAction::NoAction | ForeignKeyAction::Restrict) => {
                 return Err(referenced_row_error(
                     refused,
@@ -454,6 +461,7 @@ fn assert_referenced_values_can_change(
             ForeignKeyAction::Cascade
             | ForeignKeyAction::SetNull
             | ForeignKeyAction::SetDefault => {}
+            ForeignKeyAction::NoAction if scope.defers_no_action() => {}
             refused @ (ForeignKeyAction::NoAction | ForeignKeyAction::Restrict) => {
                 return Err(referenced_row_error(
                     refused,

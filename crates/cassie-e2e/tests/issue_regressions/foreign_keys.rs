@@ -121,6 +121,29 @@ fn should_send_only_the_error_of_a_refused_set_default() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2384.
+#[test]
+fn should_refuse_a_restricted_delete_before_cascading_the_same_child() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE p (id INT PRIMARY KEY)",
+        "CREATE TABLE c (a INT REFERENCES p(id) ON DELETE CASCADE, \
+         b INT REFERENCES p(id) ON DELETE RESTRICT)",
+        "INSERT INTO p VALUES (1)",
+        "INSERT INTO c VALUES (1, 1)",
+    ]);
+    let script = [
+        sql("DELETE FROM p WHERE id = 1").fails("23001"),
+        sql("SELECT * FROM c").returns(&["1|1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2407.
 #[test]
 fn should_run_foreign_key_actions_on_a_column_with_capitals() {
@@ -269,6 +292,28 @@ fn should_check_foreign_keys_after_all_parts_of_a_with_statement() {
              (SELECT id FROM x)",
         )
         .completes("DELETE 1"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2509.
+#[test]
+fn should_reject_an_orphan_at_the_end_of_a_writing_with_statement() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE p (id INT PRIMARY KEY)",
+        "CREATE TABLE c (id INT REFERENCES p(id))",
+    ]);
+    let script = [
+        sql("WITH x AS (INSERT INTO c VALUES (1) RETURNING id) INSERT INTO p VALUES (2)")
+            .fails("23503"),
+        sql("SELECT count(*) FROM p").returns(&["0"]),
+        sql("SELECT count(*) FROM c").returns(&["0"]),
     ];
 
     // Act

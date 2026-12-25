@@ -48,11 +48,8 @@ pub(super) fn run(
 ) -> Result<Option<QueryResult>, QueryError> {
     let listed = owned_ctes(&plan.logical);
     // A query runs its list itself unless one of the definitions modifies data.
-    let runs_list = if plan.logical.command.is_some() {
-        listed.iter().any(cte_runs_once)
-    } else {
-        listed.iter().any(cte_is_modifying)
-    };
+    let modifies = listed.iter().any(cte_is_modifying);
+    let runs_list = modifies || (plan.logical.command.is_some() && listed.iter().any(cte_runs_once));
     if !runs_list {
         return Ok(None);
     }
@@ -64,7 +61,22 @@ pub(super) fn run(
         #[cfg(test)]
         CassieSession::observe_owned_transaction_start_for_test();
     }
-    let result = execute(inputs, plan);
+    let result = if let Some(session) = inputs.session.filter(|_| modifies) {
+        let mut working = session.clone();
+        working.defer_foreign_keys = true;
+        let scoped = StatementInputs {
+            session: Some(&working),
+            ..*inputs
+        };
+        execute(&scoped, plan).and_then(|result| {
+            if !session.defer_foreign_keys {
+                inputs.cassie.validate_statement_foreign_keys(session)?;
+            }
+            Ok(result)
+        })
+    } else {
+        execute(inputs, plan)
+    };
     let Some(session) = inputs.session.filter(|_| owns_transaction) else {
         return result.map(Some);
     };

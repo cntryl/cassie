@@ -122,6 +122,9 @@ impl Cassie {
             controls,
         );
         check_publication_controls(Some(controls))?;
+        if !original.is_some_and(|session| session.defer_foreign_keys) {
+            self.validate_statement_foreign_keys(batch.session())?;
+        }
         if batch.has_enclosing_transaction() {
             let original = original.ok_or_else(|| {
                 CassieError::Execution(

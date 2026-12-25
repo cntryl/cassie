@@ -785,7 +785,7 @@ impl Midge {
     ///
     /// Returns an error when the catalog value is malformed.
     pub(crate) fn load_database_from_tx(
-        tx: &cntryl_midge::Transaction,
+        tx: &super::AdapterTransaction,
         name: &str,
     ) -> Result<Option<DatabaseMeta>, CassieError> {
         let Some(raw) = tx

@@ -31,6 +31,9 @@ mod truncate_publication;
 #[path = "truncate_concurrency.rs"]
 mod truncate_concurrency;
 
+#[path = "truncate_visibility.rs"]
+mod truncate_visibility;
+
 fn visible_materialized_view(cassie: &Cassie, session: &CassieSession) -> Vec<Vec<Value>> {
     cassie
         .execute_sql(

@@ -652,7 +652,7 @@ impl Midge {
         Ok(parsed)
     }
 
-    fn load_databases(tx: &cntryl_midge::Transaction) -> Result<Vec<String>, CassieError> {
+    fn load_databases(tx: &AdapterTransaction) -> Result<Vec<String>, CassieError> {
         let Some(raw) = tx.get(&Self::databases_key()).map_err(CassieError::from)? else {
             return Ok(Vec::new());
         };

@@ -65,6 +65,7 @@ pub(crate) struct TimedWriteTransport<T> {
     inner: T,
     idle_timeout: Duration,
     write_deadline: Option<Pin<Box<tokio::time::Sleep>>>,
+    timed_out: bool,
 }
 
 impl<T> TimedWriteTransport<T> {
@@ -73,7 +74,17 @@ impl<T> TimedWriteTransport<T> {
             inner,
             idle_timeout: idle_timeout.max(Duration::from_millis(1)),
             write_deadline: None,
+            timed_out: false,
         }
+    }
+
+    /// The peer has part of what was written before a timeout. Anything sent after that would
+    /// be read as the rest of it, and waiting for the same peer again would only cost time.
+    fn check_open(&self) -> io::Result<()> {
+        if self.timed_out {
+            return Err(write_timeout());
+        }
+        Ok(())
     }
 
     fn pending_or_timed_out(&mut self, context: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -82,10 +93,8 @@ impl<T> TimedWriteTransport<T> {
             .get_or_insert_with(|| Box::pin(tokio::time::sleep(self.idle_timeout)));
         if deadline.as_mut().poll(context).is_ready() {
             self.write_deadline = None;
-            Poll::Ready(Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "transport write idle timeout",
-            )))
+            self.timed_out = true;
+            Poll::Ready(Err(write_timeout()))
         } else {
             Poll::Pending
         }
@@ -94,6 +103,10 @@ impl<T> TimedWriteTransport<T> {
     fn completed(&mut self) {
         self.write_deadline = None;
     }
+}
+
+fn write_timeout() -> io::Error {
+    io::Error::new(io::ErrorKind::TimedOut, "transport write idle timeout")
 }
 
 impl<T: AsyncRead + Unpin> AsyncRead for TimedWriteTransport<T> {
@@ -113,6 +126,7 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for TimedWriteTransport<T> {
         buffer: &[u8],
     ) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
+        this.check_open()?;
         match Pin::new(&mut this.inner).poll_write(context, buffer) {
             Poll::Ready(result) => {
                 this.completed();
@@ -127,6 +141,7 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for TimedWriteTransport<T> {
 
     fn poll_flush(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
         let this = self.get_mut();
+        this.check_open()?;
         match Pin::new(&mut this.inner).poll_flush(context) {
             Poll::Ready(result) => {
                 this.completed();
@@ -138,6 +153,7 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for TimedWriteTransport<T> {
 
     fn poll_shutdown(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
         let this = self.get_mut();
+        this.check_open()?;
         match Pin::new(&mut this.inner).poll_shutdown(context) {
             Poll::Ready(result) => {
                 this.completed();
@@ -151,7 +167,7 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for TimedWriteTransport<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::AsyncWriteExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[test]
     fn should_retry_transient_accept_errors_but_propagate_permanent_ones() {
@@ -198,6 +214,32 @@ mod tests {
 
             // Assert
             assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        });
+    }
+    #[test]
+    fn should_send_nothing_more_after_a_write_has_timed_out() {
+        // Arrange
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let (stream, mut reader) = tokio::io::duplex(1);
+            let mut writer = TimedWriteTransport::new(stream, Duration::from_millis(10));
+            let cut = writer.write_all(b"ab").await;
+
+            // Act
+            let first = reader.read_u8().await.expect("the byte before the timeout");
+            let next = writer.write_all(b"c").await;
+            drop(writer);
+            let mut rest = Vec::new();
+            reader.read_to_end(&mut rest).await.expect("end of input");
+
+            // Assert
+            assert!(cut.is_err());
+            assert_eq!(first, b'a');
+            assert!(next.is_err());
+            assert_eq!(rest, b"");
         });
     }
 }

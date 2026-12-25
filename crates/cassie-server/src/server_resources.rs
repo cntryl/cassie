@@ -1,3 +1,4 @@
+use cassie::config::CassieRuntimeLimits;
 use cassie::CassieRuntimeConfig;
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::Midge;
@@ -12,6 +13,10 @@ const NOMINAL_CONNECTION_BYTES: usize = 2 * 1024 * 1024;
 const AUTH_WORKER_MEMORY_SHARE: usize = 128 * 1024 * 1024;
 /// Shared query memory set aside for each worker a container may run.
 const TYPICAL_QUERY_BYTES: usize = 10 * 1024 * 1024;
+
+/// Blocking threads for work that no connection asks for: opening and closing storage,
+/// operator feedback, TLS identities, files and name lookups.
+const SERVER_THREADS: usize = 32;
 
 #[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
 mod allocator;
@@ -35,6 +40,22 @@ impl ServerResourceProfile {
     pub(super) fn apply_allocator_policy(&self) -> allocator::ArenaOutcome {
         allocator::ArenaOutcome::apply(self)
     }
+}
+
+/// The most blocking threads that the server needs at once.
+///
+/// A connection runs one statement at a time, and a statement that waits for another
+/// transaction keeps its thread. With fewer threads than statements, the waiting ones can
+/// hold all of them, and the transaction they wait for cannot go on. The runtime starts a
+/// thread only when it needs one, so a high limit costs nothing by itself.
+pub(super) fn blocking_threads(limits: &CassieRuntimeLimits) -> usize {
+    [
+        limits.pgwire_max_connections,
+        limits.rest_max_blocking_workers,
+        limits.max_password_auth_workers,
+    ]
+    .into_iter()
+    .fold(SERVER_THREADS, usize::saturating_add)
 }
 
 pub(super) fn configure(
@@ -271,14 +292,37 @@ mod storage_memory_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_container_limits, cgroup_memory_limit_from, cloud_runtime_flush_cap,
-        CassieRuntimeConfig, NonZeroUsize, Path,
+        apply_container_limits, blocking_threads, cgroup_memory_limit_from,
+        cloud_runtime_flush_cap, CassieRuntimeConfig, CassieRuntimeLimits, NonZeroUsize, Path,
     };
     use std::collections::BTreeMap;
     use std::io;
 
     const MIB: usize = 1024 * 1024;
     const MOUNT: &str = "12 3 0:100 /service /sys/fs/cgroup ro,nosuid - cgroup2 cgroup rw\n";
+
+    #[test]
+    fn should_allow_a_blocking_thread_for_all_work_the_limits_admit() {
+        // Arrange
+        let limits = |pgwire, rest, password| CassieRuntimeLimits {
+            pgwire_max_connections: pgwire,
+            rest_max_blocking_workers: rest,
+            max_password_auth_workers: password,
+            ..CassieRuntimeLimits::default()
+        };
+
+        // Act
+        let threads = [
+            CassieRuntimeLimits::default(),
+            limits(700, 64, 8),
+            limits(1, 2, 3),
+            limits(usize::MAX, 1, 1),
+        ]
+        .map(|limits| blocking_threads(&limits));
+
+        // Assert
+        assert_eq!(threads, [360, 804, 38, usize::MAX]);
+    }
 
     #[test]
     fn should_derive_a_positive_runtime_flush_cap_for_finite_cloud_cgroups() {

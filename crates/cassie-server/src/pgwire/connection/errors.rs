@@ -135,6 +135,16 @@ impl PgWireError {
         Self::new(PgWireSeverity::Error, "28000", message)
     }
 
+    /// What PostgreSQL tells a session that ends because the server stops. Connection pools
+    /// know by its code that they can connect again.
+    pub(super) fn server_shutdown() -> Self {
+        Self::new(
+            PgWireSeverity::Fatal,
+            "57P01",
+            "terminating connection due to administrator command",
+        )
+    }
+
     pub(super) fn too_many_connections() -> Self {
         Self::new(PgWireSeverity::Fatal, "53300", "too many connections")
     }

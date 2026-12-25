@@ -109,10 +109,7 @@ async fn handle_frame(
     let (mut reader, _peer) = super::frontend_input::test_reader(frame).await;
     let shutdown = crate::shutdown::Shutdown::new();
     let disconnected = std::sync::atomic::AtomicBool::new(false);
-    let admission = super::DispatchAdmission {
-        shutdown: &shutdown,
-        disconnected: &disconnected,
-    };
+    let admission = super::DispatchAdmission::new(&shutdown, &disconnected);
     let mut output = Vec::new();
     let step = Box::pin(super::handle_ready(
         Arc::clone(cassie),

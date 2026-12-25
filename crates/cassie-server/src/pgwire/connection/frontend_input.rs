@@ -12,22 +12,53 @@ pub(super) const LOOK_AHEAD_BYTES: usize = 4 * 1024;
 pub(super) type PgwireReader = BufReader<DuplexStream>;
 
 pub(super) struct DispatchAdmission<'a> {
-    pub(super) shutdown: &'a Shutdown,
-    pub(super) disconnected: &'a AtomicBool,
+    shutdown: &'a Shutdown,
+    disconnected: &'a AtomicBool,
+    /// The server stops and reads nothing more, while the client waits for it.
+    refused: AtomicBool,
 }
 
-impl DispatchAdmission<'_> {
+impl<'a> DispatchAdmission<'a> {
+    pub(super) fn new(shutdown: &'a Shutdown, disconnected: &'a AtomicBool) -> Self {
+        Self {
+            shutdown,
+            disconnected,
+            refused: AtomicBool::new(false),
+        }
+    }
+
+    /// Whether the session ended because the server stops. It did not when a write failed,
+    /// when the client left, or when the session had a fatal error of its own.
+    pub(super) fn refused(&self) -> bool {
+        self.refused.load(Ordering::Relaxed)
+    }
+
+    /// Reads the next message, unless the server stops or the client is gone.
     pub(super) async fn read<T>(&self, read: impl Future<Output = T>) -> Option<T> {
         if self.disconnected.load(Ordering::Relaxed) {
             return None;
         }
-        let result = tokio::select! {
+        let result = self.read_more(read).await?;
+        if self.shutdown.is_requested() {
+            return self.refuse();
+        }
+        (!self.disconnected.load(Ordering::Relaxed)).then_some(result)
+    }
+
+    /// Reads more input of a statement that already runs. A client that has left does not end
+    /// this read, because the statement notices that itself.
+    pub(super) async fn read_more<T>(&self, read: impl Future<Output = T>) -> Option<T> {
+        tokio::select! {
             biased;
-            () = self.shutdown.wait() => return None,
-            result = read => result,
-        };
-        (!self.shutdown.is_requested() && !self.disconnected.load(Ordering::Relaxed))
-            .then_some(result)
+            () = self.shutdown.wait() => self.refuse(),
+            result = read => Some(result),
+        }
+    }
+
+    fn refuse<T>(&self) -> Option<T> {
+        let connected = !self.disconnected.load(Ordering::Relaxed);
+        self.refused.store(connected, Ordering::Relaxed);
+        None
     }
 }
 
@@ -125,10 +156,7 @@ mod tests {
             .expect("runtime");
         let shutdown = Shutdown::new();
         let disconnected = AtomicBool::new(false);
-        let admission = DispatchAdmission {
-            shutdown: &shutdown,
-            disconnected: &disconnected,
-        };
+        let admission = DispatchAdmission::new(&shutdown, &disconnected);
 
         // Act
         let frame = runtime.block_on(admission.read(async {

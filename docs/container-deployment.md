@@ -27,6 +27,60 @@ the CA path. Mount the server PEM files read-only. Replace the Cassie task or po
 to load renewed certificates. During CA rotation, roll out the new root to clients
 before switching the server certificate.
 
+## Stopping the server
+
+`SIGTERM` or `SIGINT` stops Cassie in order. Both listeners stop accepting
+connections, and the server waits for the work it has admitted before it closes
+storage and exits. A pgwire session ends like this:
+
+- An idle session receives the `FATAL` error `57P01` (`terminating connection due
+  to administrator command`) at once, and the connection closes. An open
+  transaction is rolled back. A `COPY FROM STDIN` that still waits for data ends
+  the same way and stores nothing.
+- A running statement continues to its end or to its deadline
+  (`CASSIE_QUERY_TIMEOUT_MS`, or the session's `statement_timeout`). The client
+  receives the answer and then `57P01`.
+- A statement that waits for a query worker is canceled with `57014`. This
+  includes the later statements of a message with several.
+
+Outside a transaction block, a write is confirmed when `ReadyForQuery` follows its
+answer and no error came before it. Inside a block, nothing is confirmed before
+the `ReadyForQuery` of its `COMMIT`. When the connection ends without
+`ReadyForQuery`, the client cannot know the outcome and must check before it
+repeats the write:
+
+- A single `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE` outside a block is rolled
+  back when it uses the extended protocol, as most drivers do. It commits at the
+  `Sync` message, and the server reads no message after the stop. The client can
+  receive the command tag and then `57P01`. As a simple query it commits and is
+  confirmed.
+- A `COMMIT`, or a schema change outside a block, that runs at the stop
+  takes effect, although the extended protocol then sends no `ReadyForQuery`.
+- A simple query with several statements is rolled back when the stop cancels one
+  of them, also for the statements that have already sent their command tag. Only
+  what a `COMMIT` in the same message has already stored stays.
+
+`57P01` tells a driver or connection pool that this was a planned stop and that it
+can connect again.
+
+A stop takes about as long as the longest running statement needs. These settings
+and statements decide the longest time:
+
+- `CASSIE_QUERY_TIMEOUT_MS`, 30 seconds by default. With `0` there is no limit.
+- `CASSIE_PGWIRE_WRITE_TIMEOUT_MS` and `CASSIE_REST_WRITE_TIMEOUT_MS`, 10 seconds
+  by default, for a client that stops reading its answer. The time starts again
+  whenever the client reads something, so a client that reads a large answer
+  slowly delays the stop until it has all of it.
+- `BACKUP DATABASE` has no deadline, and `CREATE INDEX` can run past its deadline.
+- Closing one connection takes at most one second, and all are closed at the same
+  time. Closing storage comes last.
+
+Give the container a longer grace period than that: `docker stop -t`, or
+`terminationGracePeriodSeconds` in Kubernetes. The defaults of 10 seconds for
+Docker and 30 seconds for Kubernetes are too short for the default deadline. When
+the grace period ends first, the process is killed: clients lose their connection
+without a message, and Cassie recovers the committed data at the next start.
+
 ## Cloud writer lease loss
 
 In cloud mode without `CASSIE_STORAGE_WRITER_GENERATION`, Midge's terminal

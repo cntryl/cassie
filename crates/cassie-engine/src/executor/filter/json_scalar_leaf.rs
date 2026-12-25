@@ -59,6 +59,17 @@ pub(super) fn from_column<R: RowAccess + ?Sized>(
     }
 }
 
+/// The result of a function that returns a JSON document.
+pub(super) fn from_function(
+    value: Value,
+    context: EvalContext<'_>,
+) -> Result<ScalarValue, QueryError> {
+    match value {
+        Value::String(document) => Ok(ScalarValue::Json(document)),
+        value => super::json_concat::into_json_document(from_value(&value, context)?),
+    }
+}
+
 pub(super) fn from_value(
     value: &Value,
     context: EvalContext<'_>,

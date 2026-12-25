@@ -1,6 +1,6 @@
 //! Result types of concatenation, CASE branches and date/time expressions.
 use super::super::common_element::concatenated;
-use super::{infer_expr_type, BinaryOp, DataType, Expr, FunctionCall, HashMap, Schema};
+use super::{infer_expr_type, DataType, Expr, FunctionCall, HashMap, Schema};
 
 /// The result type of a date/time builtin, unless a user function shadows it.
 pub(super) fn temporal_function_type(
@@ -22,48 +22,31 @@ pub(super) fn temporal_function_type(
 }
 
 /// The result type of date/time arithmetic (`date + int`, `timestamp - timestamp`, ...).
-pub(super) fn temporal_arithmetic_type(
-    (left, op, right): (&Expr, &BinaryOp, &Expr),
-    source_schema: &Schema,
-    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
-    parameter_types: &[i32],
-) -> Option<DataType> {
-    let left_type = infer_expr_type(left, source_schema, user_functions, parameter_types);
-    let right_type = infer_expr_type(right, source_schema, user_functions, parameter_types);
-    crate::sql::functions::temporal_binary_type(op, left_type.as_ref(), right_type.as_ref())
-}
-
 pub(super) fn infer_concatenation_type(
     left: &Expr,
     right: &Expr,
-    source_schema: &Schema,
-    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
-    parameter_types: &[i32],
+    operands: [Option<DataType>; 2],
 ) -> Option<DataType> {
-    infer_concatenation_result_type(left, right, source_schema, user_functions, parameter_types)
+    infer_concatenation_result_type(left, right, &operands)
         .map(super::super::array_outputs::unmodified_result)
 }
 
 fn infer_concatenation_result_type(
     left: &Expr,
     right: &Expr,
-    source_schema: &Schema,
-    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
-    parameter_types: &[i32],
+    operands: &[Option<DataType>; 2],
 ) -> Option<DataType> {
-    let operands = [
-        infer_expr_type(left, source_schema, user_functions, parameter_types),
-        infer_expr_type(right, source_schema, user_functions, parameter_types),
-    ];
-    if matches!(right, Expr::StringLiteral(_)) {
-        if let Some(Some(DataType::Array(element))) = operands.first() {
-            return Some(DataType::Array(element.clone()));
-        }
-    }
-    if matches!(left, Expr::StringLiteral(_)) {
-        if let Some(Some(DataType::Array(element))) = operands.get(1) {
-            return Some(DataType::Array(element.clone()));
-        }
+    // A quoted literal takes the type of the other operand.
+    let typed = match (left, right) {
+        (_, Expr::StringLiteral(_)) => operands.first(),
+        (Expr::StringLiteral(_), _) => operands.get(1),
+        _ => None,
+    };
+    if let Some(Some(
+        kind @ (DataType::Array(_) | DataType::Json | DataType::Jsonb | DataType::Bytea),
+    )) = typed
+    {
+        return Some(kind.clone());
     }
     if operands
         .iter()

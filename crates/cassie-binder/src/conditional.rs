@@ -58,14 +58,8 @@ pub fn common_case_type(left: DataType, right: DataType) -> Option<DataType> {
     if let Some(common) = cassie_core::types::extended::numeric_types::common(&left, &right) {
         return Some(common);
     }
-    if matches!(
-        &left,
-        DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
-    ) && matches!(
-        &right,
-        DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
-    ) {
-        return Some(DataType::Text);
+    if let (Some(left), Some(_)) = (unbounded_text(&left), unbounded_text(&right)) {
+        return Some(left);
     }
     if is_integer_or_float(&left) && is_integer_or_float(&right) {
         if left == DataType::Float || right == DataType::Float {
@@ -83,6 +77,17 @@ pub fn common_case_type(left: DataType, right: DataType) -> Option<DataType> {
         return Some(common);
     }
     None
+}
+
+/// A character type without its length. Each of them converts to each other, so
+/// the first one is the common type.
+fn unbounded_text(data_type: &DataType) -> Option<DataType> {
+    match data_type {
+        DataType::Text | DataType::Name => Some(data_type.clone()),
+        DataType::Varchar { .. } => Some(DataType::Varchar { length: None }),
+        DataType::Char { .. } => Some(DataType::Char { length: None }),
+        _ => None,
+    }
 }
 
 /// Returns whether a function uses conditional expression result typing.

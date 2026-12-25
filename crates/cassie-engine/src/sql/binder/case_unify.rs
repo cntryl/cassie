@@ -187,7 +187,8 @@ pub(super) fn unify_select_case_results(
             })
             .collect(),
     };
-    let unify = |expr: &mut Expr| *expr = unify_case_results(expr, &schema);
+    let type_of = |expr: &Expr| infer_expr_type(expr, &schema, &HashMap::new(), &[]);
+    let unify = |expr: &mut Expr| *expr = unify_case_results(expr, &type_of);
     for item in &mut select.projection {
         match item {
             SelectItem::Expr { expr, .. } => unify(expr),
@@ -233,8 +234,9 @@ fn map_results(case: &Expr, change: impl Fn(&Expr) -> Expr) -> Expr {
     }
 }
 
-fn unify_case_results(expr: &Expr, schema: &Schema) -> Expr {
-    let expr = expr.map_children(|child| unify_case_results(child, schema));
+/// Converts the results of every CASE in `expr` to their common type.
+pub(super) fn unify_case_results(expr: &Expr, type_of: &dyn Fn(&Expr) -> Option<DataType>) -> Expr {
+    let expr = expr.map_children(|child| unify_case_results(child, type_of));
     let Expr::Case {
         branches,
         else_expr,
@@ -247,14 +249,15 @@ fn unify_case_results(expr: &Expr, schema: &Schema) -> Expr {
         if matches!(result, Expr::StringLiteral(_)) {
             Some(DataType::Null)
         } else {
-            infer_expr_type(result, schema, &HashMap::new(), &[])
+            type_of(result)
         }
     };
+    // The value of ELSE comes first, as in PostgreSQL.
     let results = || {
-        branches
-            .iter()
-            .map(|(_, then)| then)
-            .chain(else_expr.as_deref())
+        else_expr
+            .as_deref()
+            .into_iter()
+            .chain(branches.iter().map(|(_, then)| then))
     };
     let has_boolean = results().any(|result| result_type(result) == Some(DataType::Boolean));
     if has_boolean {

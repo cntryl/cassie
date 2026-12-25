@@ -21,6 +21,17 @@ pub(super) fn cast_to_text(value: &ScalarValue) -> Option<String> {
     }
 }
 
+/// The text that a cast of an `inet` value gives. It names the netmask, which
+/// the output form of a single address leaves out.
+pub(super) fn netmask_text(value: &ScalarValue) -> Option<String> {
+    match value {
+        ScalarValue::Typed(crate::types::typed::TypedValue::Inet(address)) => Some(
+            crate::types::extended::network::format_network(*address, true),
+        ),
+        _ => None,
+    }
+}
+
 /// Replaces each argument that the function `name` writes out with its text.
 /// NULL stays NULL. The format string and the separator stay as they are,
 /// because both have to be text.

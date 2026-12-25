@@ -6,6 +6,9 @@ use crate::types::{
     Value,
 };
 
+#[path = "jsonb_casts.rs"]
+mod jsonb_casts;
+
 pub(super) fn scalar(
     value: &ScalarValue,
     target: &DataType,
@@ -15,8 +18,8 @@ pub(super) fn scalar(
     if *target == DataType::Name {
         return name(value, source, controls);
     }
-    if let Some(value) = json_scalar_cast(value, target, source, controls)? {
-        return Ok(value);
+    if let Some(value) = jsonb_casts::cast(value, source, target, controls) {
+        return value;
     }
     if let Some(value) = super::temporal::arrays::cast(value, target, source, controls) {
         return value;
@@ -54,62 +57,6 @@ pub(super) fn scalar(
     cast_scalar(value, target, controls)
 }
 
-fn json_scalar_cast(
-    value: &ScalarValue,
-    target: &DataType,
-    source: Option<&DataType>,
-    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
-) -> Result<Option<ScalarValue>, QueryError> {
-    if !source.is_some_and(DataType::is_json) {
-        return Ok(None);
-    }
-    if matches!(
-        target,
-        DataType::Text | DataType::Varchar { .. } | DataType::Json | DataType::Jsonb
-    ) {
-        return Ok(None);
-    }
-    let input = match value {
-        ScalarValue::Json(input) | ScalarValue::Str(input) => input,
-        ScalarValue::Null => return Ok(Some(ScalarValue::Null)),
-        _ => return Ok(None),
-    };
-    let document: serde_json::Value = serde_json::from_str(input)
-        .map_err(|error| QueryError::General(format!("cannot cast JSON value: {error}")))?;
-    if document.is_null() {
-        return Ok(Some(ScalarValue::Null));
-    }
-    if let serde_json::Value::Number(number) = &document {
-        if matches!(
-            target,
-            DataType::SmallInt
-                | DataType::Int
-                | DataType::BigInt
-                | DataType::Float
-                | DataType::Extended(
-                    crate::types::extended::ExtendedType::Numeric(_)
-                        | crate::types::extended::ExtendedType::Real
-                )
-        ) {
-            let parsed = crate::types::extended::numeric::parse_text(&number.to_string()).map_err(
-                |error| QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error)),
-            )?;
-            return super::cast_scalar(
-                &ScalarValue::Typed(crate::types::typed::TypedValue::Numeric(parsed)),
-                target,
-                controls,
-            )
-            .map(Some);
-        }
-    }
-    if let serde_json::Value::Bool(value) = document {
-        if *target == DataType::Boolean {
-            return Ok(Some(ScalarValue::Bool(value)));
-        }
-    }
-    Ok(None)
-}
-
 /// The text of the value, cut to the length of a name. A boolean has a cast of
 /// its own to `TEXT` but not to a name, which gets its output form.
 fn name(
@@ -119,6 +66,9 @@ fn name(
 ) -> Result<ScalarValue, QueryError> {
     let text = match value {
         ScalarValue::Bool(value) => ScalarValue::Str(if *value { "t" } else { "f" }.to_owned()),
+        ScalarValue::Typed(typed @ crate::types::typed::TypedValue::Inet(_)) => {
+            ScalarValue::Str(typed.text())
+        }
         value => scalar(value, &DataType::Text, source, controls)?,
     };
     cast_scalar(&text, &DataType::Name, controls)
@@ -130,20 +80,22 @@ fn text_cast(
     source: Option<&DataType>,
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Option<ScalarValue>, QueryError> {
-    if source == Some(&DataType::Jsonb)
-        && matches!(target, DataType::Text | DataType::Varchar { .. })
-    {
+    // A `varchar(n)` cuts the text that the same cast to `text` gives.
+    if !matches!(target, DataType::Text | DataType::Varchar { length: None }) {
+        return Ok(None);
+    }
+    if source == Some(&DataType::Jsonb) {
         return jsonb_text(value, controls).map(Some);
     }
-    if matches!(target, DataType::Text | DataType::Varchar { .. }) {
-        if let Some(formatted) = format_array_text(value, source, controls) {
-            return Ok(Some(formatted));
-        }
-        if matches!(value, ScalarValue::Json(_)) || source == Some(&DataType::Json) {
-            let validate =
-                source != Some(&DataType::Json) || !matches!(value, ScalarValue::Json(_));
-            return json_text(value, controls, validate).map(Some);
-        }
+    if let Some(text) = super::text_output::netmask_text(value) {
+        return Ok(Some(ScalarValue::Str(text)));
+    }
+    if let Some(formatted) = format_array_text(value, source, controls) {
+        return Ok(Some(formatted));
+    }
+    if matches!(value, ScalarValue::Json(_)) || source == Some(&DataType::Json) {
+        let validate = source != Some(&DataType::Json) || !matches!(value, ScalarValue::Json(_));
+        return json_text(value, controls, validate).map(Some);
     }
     Ok(None)
 }
@@ -473,22 +425,6 @@ pub(super) fn numeric_literal(
         return crate::types::float_input::parse(input)
             .map(ScalarValue::Float)
             .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::FloatInput(error)));
-    }
-    match target {
-        DataType::Text | DataType::Varchar { length: None } => {
-            return Ok(ScalarValue::Str(input.into()))
-        }
-        DataType::Varchar {
-            length: Some(length),
-        } => {
-            return Ok(ScalarValue::Str(
-                input
-                    .chars()
-                    .take(usize::try_from(*length).unwrap_or(usize::MAX))
-                    .collect(),
-            ))
-        }
-        _ => {}
     }
     let value = crate::types::extended::numeric::parse_text(input)
         .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error)))?;

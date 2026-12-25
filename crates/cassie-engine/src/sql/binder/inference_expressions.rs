@@ -12,14 +12,12 @@ fn infer_case_result_type(
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
     parameter_types: &[i32],
 ) -> Option<DataType> {
+    // The value of ELSE comes first, as in PostgreSQL.
     let mut result = DataType::Null;
-    for (_, value) in branches {
-        result = common_case_type(
-            result,
-            infer_expr_type(value, source_schema, user_functions, parameter_types)?,
-        )?;
-    }
-    if let Some(value) = else_expr {
+    for value in else_expr
+        .into_iter()
+        .chain(branches.iter().map(|(_, value)| value))
+    {
         result = common_case_type(
             result,
             infer_expr_type(value, source_schema, user_functions, parameter_types)?,
@@ -212,96 +210,78 @@ fn infer_binary_type(
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
     parameter_types: &[i32],
 ) -> Option<DataType> {
-    super::super::extended_inference::binary_type(
-        left,
-        op,
-        right,
-        source_schema,
-        user_functions,
-        parameter_types,
-    )
-    .or_else(|| match op {
-        BinaryOp::Typed { .. }
-        | BinaryOp::Quantified { .. }
-        | BinaryOp::JsonbCompare { .. }
-        | BinaryOp::And
-        | BinaryOp::Or
-        | BinaryOp::Eq
-        | BinaryOp::NotEq
-        | BinaryOp::IsDistinctFrom
-        | BinaryOp::IsNotDistinctFrom
-        | BinaryOp::Lt
-        | BinaryOp::Lte
-        | BinaryOp::Gt
-        | BinaryOp::Gte
-        | BinaryOp::Like
-        | BinaryOp::JsonPathExists
-        | BinaryOp::JsonPathMatch => Some(DataType::Boolean),
-        BinaryOp::JsonbKeyExists | BinaryOp::JsonbKeyExistsAny | BinaryOp::JsonbKeyExistsAll => {
-            Some(DataType::Boolean)
-        }
-        BinaryOp::JsonbDeletePath => {
-            infer_expr_type(left, source_schema, user_functions, parameter_types)
+    // Each operand is inferred at most once. A chain of operators would repeat
+    // the work of its first operand at every level otherwise.
+    let left_type = std::cell::LazyCell::new(|| {
+        infer_expr_type(left, source_schema, user_functions, parameter_types)
+    });
+    let right_type = std::cell::LazyCell::new(|| {
+        infer_expr_type(right, source_schema, user_functions, parameter_types)
+    });
+    super::super::extended_inference::binary_type(op, || left_type.as_ref(), || right_type.as_ref())
+        .or_else(|| match op {
+            BinaryOp::Typed { .. }
+            | BinaryOp::Quantified { .. }
+            | BinaryOp::JsonbCompare { .. }
+            | BinaryOp::And
+            | BinaryOp::Or
+            | BinaryOp::Eq
+            | BinaryOp::NotEq
+            | BinaryOp::IsDistinctFrom
+            | BinaryOp::IsNotDistinctFrom
+            | BinaryOp::Lt
+            | BinaryOp::Lte
+            | BinaryOp::Gt
+            | BinaryOp::Gte
+            | BinaryOp::Like
+            | BinaryOp::JsonPathExists
+            | BinaryOp::JsonPathMatch => Some(DataType::Boolean),
+            BinaryOp::JsonbKeyExists
+            | BinaryOp::JsonbKeyExistsAny
+            | BinaryOp::JsonbKeyExistsAll => Some(DataType::Boolean),
+            BinaryOp::JsonbDeletePath => left_type
+                .clone()
                 .filter(DataType::is_json)
-                .or(Some(DataType::Jsonb))
-        }
-        BinaryOp::JsonExtract { as_text, .. } => Some(if *as_text {
-            DataType::Text
-        } else {
-            infer_expr_type(left, source_schema, user_functions, parameter_types)
-                .filter(DataType::is_json)
-                .unwrap_or(DataType::Jsonb)
-        }),
-        BinaryOp::Sub
-            if infer_expr_type(left, source_schema, user_functions, parameter_types)
-                .is_some_and(|kind| kind.is_json()) =>
-        {
-            infer_expr_type(left, source_schema, user_functions, parameter_types)
-        }
-        BinaryOp::Power => Some(power_type(
-            left,
-            right,
-            source_schema,
-            user_functions,
-            parameter_types,
-        )),
-        BinaryOp::Concat => types::infer_concatenation_type(
-            left,
-            right,
-            source_schema,
-            user_functions,
-            parameter_types,
-        ),
-        BinaryOp::ByteaConcat => Some(DataType::Bytea),
-        BinaryOp::Bitwise { operation } if operation.is_shift() => {
-            infer_expr_type(left, source_schema, user_functions, parameter_types)
-        }
-        BinaryOp::Integer { width, .. } => Some(width.data_type()),
-        BinaryOp::Add
-        | BinaryOp::Sub
-        | BinaryOp::Mul
-        | BinaryOp::Div
-        | BinaryOp::Modulo
-        | BinaryOp::Bitwise { .. } => types::temporal_arithmetic_type(
-            (left, op, right),
-            source_schema,
-            user_functions,
-            parameter_types,
-        )
-        .or_else(|| {
-            Some(arithmetic_type(
+                .or(Some(DataType::Jsonb)),
+            BinaryOp::JsonExtract { as_text, .. } => Some(if *as_text {
+                DataType::Text
+            } else {
+                left_type
+                    .clone()
+                    .filter(DataType::is_json)
+                    .unwrap_or(DataType::Jsonb)
+            }),
+            BinaryOp::Sub if left_type.as_ref().is_some_and(DataType::is_json) => left_type.clone(),
+            BinaryOp::Power => Some(power_type(left_type.as_ref(), right_type.as_ref())),
+            BinaryOp::Concat => types::infer_concatenation_type(
                 left,
                 right,
-                matches!(op, BinaryOp::Modulo),
-                source_schema,
-                user_functions,
-                parameter_types,
-            ))
-        }),
-        BinaryOp::PgvectorCosine | BinaryOp::PgvectorL2 | BinaryOp::PgvectorDot => {
-            Some(DataType::Float)
-        }
-    })
+                [left_type.clone(), right_type.clone()],
+            ),
+            BinaryOp::ByteaConcat => Some(DataType::Bytea),
+            BinaryOp::Bitwise { operation } if operation.is_shift() => left_type.clone(),
+            BinaryOp::Integer { width, .. } => Some(width.data_type()),
+            BinaryOp::Add
+            | BinaryOp::Sub
+            | BinaryOp::Mul
+            | BinaryOp::Div
+            | BinaryOp::Modulo
+            | BinaryOp::Bitwise { .. } => crate::sql::functions::temporal_binary_type(
+                op,
+                left_type.as_ref(),
+                right_type.as_ref(),
+            )
+            .or_else(|| {
+                Some(arithmetic_type(
+                    left_type.as_ref(),
+                    right_type.as_ref(),
+                    matches!(op, BinaryOp::Modulo),
+                ))
+            }),
+            BinaryOp::PgvectorCosine | BinaryOp::PgvectorL2 | BinaryOp::PgvectorDot => {
+                Some(DataType::Float)
+            }
+        })
 }
 
 /// PostgreSQL types an integer literal as `int4` when it fits and `int8`

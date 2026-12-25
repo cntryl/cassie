@@ -6,6 +6,7 @@
 
 use super::{CassieSession, DataType, QueryError, Value};
 use crate::types::extended::temporal::{default_session, ops};
+use crate::types::typed::TypedValue;
 
 /// The text of `value` when it is assigned to a character column and is not
 /// already stored as its text. A date or time is written in the session's
@@ -22,9 +23,16 @@ pub(super) fn as_text(
         return Ok(None);
     }
     let text = match value {
+        Value::Bool(flag) if *data_type.flattened() == DataType::Name => {
+            if *flag { "t" } else { "f" }.to_owned()
+        }
         Value::Bool(flag) => flag.to_string(),
         Value::Int64(integer) => integer.to_string(),
         Value::Float64(float) => crate::types::float_text::format(*float),
+        // The cast to `text` names the netmask, which the output form leaves out.
+        Value::Typed(TypedValue::Inet(address)) => {
+            crate::types::extended::network::format_network(*address, true)
+        }
         Value::Typed(typed) if ops::is_temporal(typed) || !typed.to_json().is_string() => {
             let session = session.and_then(CassieSession::binding_temporal_session);
             typed.text_in(session.as_deref().unwrap_or_else(|| default_session()))

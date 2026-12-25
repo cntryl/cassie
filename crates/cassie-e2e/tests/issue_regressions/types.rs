@@ -35,7 +35,9 @@ fn should_write_large_numbers_or_single_addresses_as_postgresql_does() {
     // Arrange
     let mut database = Database::with(&[]);
     let script = [
-        sql("SELECT (1e15)::text, (1e20)::text").returns(&["1e+15|1e+20"]),
+        sql("SELECT 1e15::float8::text, 1e20::float8::text").returns(&["1e+15|1e+20"]),
+        sql("SELECT (1e15)::text, (1e20)::text, 1.50::text")
+            .returns(&["1000000000000000|100000000000000000000|1.50"]),
         sql("SELECT '192.168.0.1'::inet::text").returns(&["192.168.0.1/32"]),
     ];
 

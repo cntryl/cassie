@@ -1,26 +1,12 @@
 //! Result types of operators and functions over the `numeric` family.
-use super::{infer_expr_type, DataType, Expr, FunctionCall, HashMap, Schema};
+use super::{infer_expr_type, DataType, FunctionCall, HashMap, Schema};
 
 pub(super) const NUMERIC: DataType =
     DataType::Extended(crate::types::extended::ExtendedType::Numeric(None));
 
 /// `^`: `numeric` when an exact operand selects it, else `double precision`.
-pub(super) fn power_type(
-    left: &Expr,
-    right: &Expr,
-    source_schema: &Schema,
-    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
-    parameter_types: &[i32],
-) -> DataType {
-    numeric_family_arithmetic(
-        left,
-        right,
-        true,
-        source_schema,
-        user_functions,
-        parameter_types,
-    )
-    .unwrap_or(DataType::Float)
+pub(super) fn power_type(left: Option<&DataType>, right: Option<&DataType>) -> DataType {
+    numeric_family_arithmetic(left, right, true).unwrap_or(DataType::Float)
 }
 
 /// Result types of `power`, `avg` and the math functions, which depend on
@@ -94,48 +80,27 @@ pub(super) fn numeric_function_type(
 /// `+ - * / %` and bitwise result types: the numeric family first, then
 /// Cassie's integer/float carriers.
 pub(super) fn arithmetic_type(
-    left: &Expr,
-    right: &Expr,
+    left: Option<&DataType>,
+    right: Option<&DataType>,
     modulo: bool,
-    source_schema: &Schema,
-    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
-    parameter_types: &[i32],
 ) -> DataType {
-    if let Some(data_type) = numeric_family_arithmetic(
-        left,
-        right,
-        modulo,
-        source_schema,
-        user_functions,
-        parameter_types,
-    ) {
+    if let Some(data_type) = numeric_family_arithmetic(left, right, modulo) {
         return data_type;
     }
-    let left_type = infer_expr_type(left, source_schema, user_functions, parameter_types);
-    let right_type = infer_expr_type(right, source_schema, user_functions, parameter_types);
-    left_type
-        .as_ref()
-        .and_then(crate::types::IntegerWidth::from_data_type)
-        .zip(
-            right_type
-                .as_ref()
-                .and_then(crate::types::IntegerWidth::from_data_type),
-        )
+    left.and_then(crate::types::IntegerWidth::from_data_type)
+        .zip(right.and_then(crate::types::IntegerWidth::from_data_type))
         .map_or(DataType::Float, |(left, right)| left.max(right).data_type())
 }
 
 /// The result type when an arithmetic operand is `numeric` or `real`.
 fn numeric_family_arithmetic(
-    left: &Expr,
-    right: &Expr,
+    left: Option<&DataType>,
+    right: Option<&DataType>,
     power_or_modulo: bool,
-    source_schema: &Schema,
-    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
-    parameter_types: &[i32],
 ) -> Option<DataType> {
-    let left = infer_expr_type(left, source_schema, user_functions, parameter_types)
-        .unwrap_or(DataType::Null);
-    let right = infer_expr_type(right, source_schema, user_functions, parameter_types)
-        .unwrap_or(DataType::Null);
-    crate::types::extended::numeric_types::arithmetic(&left, &right, power_or_modulo)
+    crate::types::extended::numeric_types::arithmetic(
+        left.unwrap_or(&DataType::Null),
+        right.unwrap_or(&DataType::Null),
+        power_or_modulo,
+    )
 }

@@ -2,28 +2,24 @@
 //! `pg_lsn` operands, so described result OIDs match PostgreSQL.
 use std::collections::HashMap;
 
-use crate::sql::ast::{BinaryOp, Expr, FunctionCall};
+use crate::sql::ast::{BinaryOp, FunctionCall};
 use crate::types::extended::operations;
 use crate::types::{DataType, Schema};
 
 type Functions = HashMap<String, crate::catalog::FunctionMeta>;
 
 /// The result type of `left op right` when an operand is an owned family.
-pub(super) fn binary_type(
-    left: &Expr,
+pub(super) fn binary_type<'a>(
     op: &BinaryOp,
-    right: &Expr,
-    schema: &Schema,
-    functions: &Functions,
-    parameters: &[i32],
+    left: impl FnOnce() -> Option<&'a DataType>,
+    right: impl FnOnce() -> Option<&'a DataType>,
 ) -> Option<DataType> {
     let operator = op.typed_operator()?;
-    let left = super::inference::infer_expr_type(left, schema, functions, parameters)?;
-    let right = super::inference::infer_expr_type(right, schema, functions, parameters)?;
-    if !operations::handles(&left) && !operations::handles(&right) {
+    let (left, right) = (left()?, right()?);
+    if !operations::handles(left) && !operations::handles(right) {
         return None;
     }
-    operations::operator_type(operator, &left, &right)
+    operations::operator_type(operator, left, right)
 }
 
 /// Whether `name` is `substring`/`substr`, whose BYTEA overload returns BYTEA.

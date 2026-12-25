@@ -32,12 +32,12 @@ mod operand_checks;
 use operand_checks::{
     validate_between_expression, validate_collation_pair, validate_concatenation_comparison,
 };
-#[path = "known_casts.rs"]
-mod known_casts;
 #[path = "comparison_operands.rs"]
 mod comparison_operands;
 #[path = "enum_operands.rs"]
 mod enum_operands;
+#[path = "known_casts.rs"]
+mod known_casts;
 pub(super) use enum_operands::type_support_arguments;
 #[path = "math_signatures.rs"]
 mod math_signatures;

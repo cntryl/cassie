@@ -170,7 +170,9 @@ fn concatenate_text(
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> ScalarValue {
     let text = |value: &ScalarValue| {
-        super::composite_cast::session_text(value, controls).or_else(|| cast_to_text(value))
+        super::composite_cast::session_text(value, controls)
+            .or_else(|| super::text_output::netmask_text(value))
+            .or_else(|| cast_to_text(value))
     };
     match (text(left), text(right)) {
         (Some(mut left), Some(right)) => {

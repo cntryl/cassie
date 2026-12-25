@@ -506,6 +506,10 @@ impl ResultTypes {
                     });
                 let mut result = DataType::Null;
                 for arg in &function.args {
+                    // A quoted literal takes the type of the other arguments.
+                    if matches!(arg, Expr::StringLiteral(_)) {
+                        continue;
+                    }
                     if let Some(mut arg_type) = super::inference::infer_expr_type(
                         arg,
                         &self.schema,

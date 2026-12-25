@@ -22,10 +22,10 @@ pub(super) fn coerce_statement(
             let target = (&update.table, update.alias.as_deref(), update.from.as_ref());
             let types = super::boolean_bindings::mutation_types(target, catalog, context, &[])?;
             for (_, expr) in &mut update.assignments {
-                coerce_expression(expr, &types, catalog, context)?;
+                coerce_written(expr, &types, catalog, context)?;
             }
             if let Some(expr) = &mut update.filter {
-                coerce_expression(expr, &types, catalog, context)?;
+                coerce_written(expr, &types, catalog, context)?;
             }
             coerce_items(&mut update.returning, &types, catalog, context)?;
         }
@@ -37,7 +37,7 @@ pub(super) fn coerce_statement(
             );
             let types = super::boolean_bindings::mutation_types(target, catalog, context, &[])?;
             if let Some(expr) = &mut delete.filter {
-                coerce_expression(expr, &types, catalog, context)?;
+                coerce_written(expr, &types, catalog, context)?;
             }
             coerce_items(&mut delete.returning, &types, catalog, context)?;
         }
@@ -46,7 +46,7 @@ pub(super) fn coerce_statement(
             match &mut insert.source {
                 super::InsertSource::Values(rows) => {
                     for expr in rows.iter_mut().flatten() {
-                        coerce_expression(expr, &types, catalog, context)?;
+                        coerce_written(expr, &types, catalog, context)?;
                     }
                 }
                 super::InsertSource::Select(select) => {
@@ -66,10 +66,10 @@ pub(super) fn coerce_statement(
                     let conflict_types =
                         table_types(&insert.table, catalog, context)?.with_excluded_fields(&schema);
                     for (_, expr) in assignments {
-                        coerce_expression(expr, &conflict_types, catalog, context)?;
+                        coerce_written(expr, &conflict_types, catalog, context)?;
                     }
                     if let Some(expr) = filter {
-                        coerce_expression(expr, &conflict_types, catalog, context)?;
+                        coerce_written(expr, &conflict_types, catalog, context)?;
                     }
                 }
             }
@@ -78,6 +78,32 @@ pub(super) fn coerce_statement(
         _ => {}
     }
     Ok(())
+}
+
+/// An expression of a write, which no query binds. The literals among its CASE
+/// and COALESCE results take the type of the other results here.
+fn coerce_written(
+    expr: &mut Expr,
+    types: &ResultTypes,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    coerce_expression(expr, types, catalog, context)?;
+    *expr = super::case_unify::unify_case_results(expr, &|expr| types.expression_type(expr));
+    type_coalesce_literals(expr, types);
+    Ok(())
+}
+
+fn type_coalesce_literals(expr: &mut Expr, types: &ResultTypes) {
+    let _ = expr.try_visit_children_mut(|child| {
+        type_coalesce_literals(child, types);
+        Ok::<(), std::convert::Infallible>(())
+    });
+    if let Expr::Function(function) = expr {
+        cassie_binder::conditional::coerce_coalesce(function, true, |argument| {
+            types.expression_type(argument)
+        });
+    }
 }
 
 fn table_types(

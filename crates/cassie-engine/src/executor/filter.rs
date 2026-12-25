@@ -935,6 +935,9 @@ fn evaluate_function_scalar<R: RowAccess + ?Sized>(
 ) -> Result<ScalarValue, QueryError> {
     #[cfg(test)]
     JSON_FUNCTION_CALL_COUNT.with(|count| count.set(count.get().saturating_add(1)));
+    if let Some(selected) = coalesce::json_argument(function, row, context) {
+        return selected;
+    }
     let value = evaluate_function(function, row, context)?;
     let json_return = context
         .user_functions
@@ -948,16 +951,9 @@ fn evaluate_function_scalar<R: RowAccess + ?Sized>(
             )
         });
     if json_return && !matches!(value, Value::Null) {
-        return function_json_result(value, context);
+        return json_scalar_leaf::from_function(value, context);
     }
     Ok(scalar_from_value(&value))
-}
-
-fn function_json_result(value: Value, context: EvalContext<'_>) -> Result<ScalarValue, QueryError> {
-    match value {
-        Value::String(document) => Ok(ScalarValue::Json(document)),
-        value => json_concat::into_json_document(json_scalar_leaf::from_value(&value, context)?),
-    }
 }
 
 fn eval_is_null_expr<R: RowAccess + ?Sized>(

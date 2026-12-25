@@ -331,7 +331,12 @@ pub(super) fn bind(
     else {
         return Ok((source, names));
     };
-    if !hidden.is_empty() {
+    // Earlier definitions counted the physical identity even though the
+    // current output schema omits it. Check provenance before aligning names.
+    if !hidden.is_empty()
+        || (!context.older_definitions.is_empty()
+            && !super::aliases::source_identity_positions(&source, catalog, scope)?.is_empty())
+    {
         super::stored_definitions::refuse_hidden_list(context)?;
     }
     if is_spread(&names, columns.len(), &hidden) {

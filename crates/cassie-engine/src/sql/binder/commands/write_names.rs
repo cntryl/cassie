@@ -17,7 +17,7 @@ use crate::sql::ast::{
     ReturningAliases, RowSubqueryAssignment, SelectStatement, UpdateStatement,
 };
 use crate::sql::ColumnIdentifierPath;
-use crate::types::row_identity::is_identity_reference;
+use crate::types::row_identity::{is_identity_reference, is_row_identity_column};
 use crate::types::DataType;
 use cassie_runtime::CassieError;
 use std::collections::HashSet;
@@ -28,9 +28,15 @@ pub(super) struct Relation {
     names: Vec<String>,
     /// Its columns, as they are stored.
     columns: Vec<String>,
-    /// For a stored table whose hidden row identity can be read, whether it
-    /// declares `id` itself.
-    declares_id: Option<bool>,
+    /// Stored relations can expose `_id`. Only a target without a declared
+    /// `id` also admits the legacy alias.
+    identity: Option<Identity>,
+}
+
+#[derive(Clone, Copy)]
+enum Identity {
+    Explicit,
+    WithLegacyAlias,
 }
 
 impl Relation {
@@ -59,8 +65,12 @@ impl Relation {
 
     /// Whether `column` is the hidden row identity of a stored table.
     fn identifies(&self, column: &ColumnIdentifierPath) -> bool {
-        self.declares_id
-            .is_some_and(|declares| is_identity_reference(&column.field_lookup_key(), declares))
+        let name = column.field_lookup_key();
+        match self.identity {
+            Some(Identity::Explicit) => is_row_identity_column(&name),
+            Some(Identity::WithLegacyAlias) => is_identity_reference(&name, false),
+            None => false,
+        }
     }
 }
 
@@ -494,11 +504,16 @@ pub(super) fn target(table: &str, alias: Option<&str>, schema: &CollectionSchema
             .iter()
             .map(|field| field.name.clone())
             .collect(),
-        declares_id: Some(schema.declares_id()),
+        identity: Some(if schema.declares_id() {
+            Identity::Explicit
+        } else {
+            Identity::WithLegacyAlias
+        }),
     }
 }
 
-/// The qualified references a write makes to a row identity.
+/// A write source exposes only the explicitly named physical identity, never
+/// the legacy `id` fallback. A declared `id` arrives with the other columns.
 pub(super) fn identity_references(write: Write<'_>) -> Result<Vec<(String, String)>, CassieError> {
     let mut found = Vec::new();
     walk(write, None, &mut |reference| {
@@ -507,7 +522,7 @@ pub(super) fn identity_references(write: Write<'_>) -> Result<Vec<(String, Strin
         };
         let field = column.field_lookup_key();
         if let Some(qualifier) = qualifier(&column) {
-            if is_identity_reference(&field, false) && !reference.inner.contains(&qualifier) {
+            if is_row_identity_column(&field) && !reference.inner.contains(&qualifier) {
                 found.push((qualifier, field));
             }
         }
@@ -517,7 +532,7 @@ pub(super) fn identity_references(write: Write<'_>) -> Result<Vec<(String, Strin
 }
 
 /// The items of a write's source: the qualifiers that mean each, the first
-/// being that of its columns, and for a stored table whether it declares `id`.
+/// being that of its columns, and whether it is a stored table.
 fn source_relations(
     source: &QuerySource,
     ctes: &[CommonTableExpression],
@@ -525,7 +540,7 @@ fn source_relations(
     relations: &mut Vec<Relation>,
 ) {
     let scope = (catalog, context);
-    let (names, declares_id) = match source {
+    let (names, identity) = match source {
         QuerySource::Join { left, right, .. } => {
             source_relations(left, ctes, scope, relations);
             source_relations(right, ctes, scope, relations);
@@ -544,8 +559,7 @@ fn source_relations(
                 QuerySource::Collection(name) => stored_table(name, ctes, catalog, context),
                 _ => None,
             };
-            let declares = table.map(|(_, schema)| schema.declares_id());
-            (vec![relation_key(alias)], declares)
+            (vec![relation_key(alias)], table.map(|_| Identity::Explicit))
         }
         QuerySource::Collection(name) => {
             let local = crate::catalog::local_name(name);
@@ -557,7 +571,7 @@ fn source_relations(
                 names.extend(table_names(&resolved));
             }
             let table = stored_table(name, ctes, catalog, context);
-            (names, table.map(|(_, schema)| schema.declares_id()))
+            (names, table.map(|_| Identity::Explicit))
         }
         QuerySource::Cte(name) | QuerySource::TableFunction { name, .. } => {
             let exact = crate::catalog::canonical_identifier_component(name);
@@ -569,7 +583,7 @@ fn source_relations(
     relations.push(Relation {
         names,
         columns: Vec::new(),
-        declares_id,
+        identity,
     });
 }
 
@@ -600,12 +614,10 @@ pub(super) fn sources(
             .collect();
     }
     for (qualifier, column) in wanted {
-        let Some(relation) = relations.iter().find(|relation| {
-            relation.names.contains(qualifier)
-                && relation
-                    .declares_id
-                    .is_some_and(|declares| is_identity_reference(column, declares))
-        }) else {
+        let Some(relation) = relations
+            .iter()
+            .find(|relation| relation.names.contains(qualifier) && relation.identity.is_some())
+        else {
             continue;
         };
         let qualifier = &relation.names[0];
@@ -755,7 +767,7 @@ fn relations<'a>(
                 alias.trim_matches('"'),
             )],
             columns: target.columns.clone(),
-            declares_id: target.declares_id,
+            identity: target.identity,
         })
         .into();
     Relations {
@@ -829,7 +841,7 @@ pub(in crate::sql::binder) fn check_table_expression(
     schema: &CollectionSchema,
 ) -> Result<(), CassieError> {
     let target = Relation {
-        declares_id: None,
+        identity: None,
         ..target(table, None, schema)
     };
     let relations = relations(target, &[], None);

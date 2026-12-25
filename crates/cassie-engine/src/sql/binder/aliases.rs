@@ -278,7 +278,7 @@ fn columns_with_id(
         .collect())
 }
 
-fn source_identity_positions(
+pub(super) fn source_identity_positions(
     source: &QuerySource,
     catalog: &Catalog,
     scope: &CteScope<'_>,
@@ -333,7 +333,7 @@ fn namespace_fields(schemas: &super::inference::SourceSchemas) -> Vec<(String, S
         .collect()
 }
 
-fn source_schemas(scope: &CteScope<'_>) -> HashMap<String, crate::types::Schema> {
+pub(super) fn source_schemas(scope: &CteScope<'_>) -> HashMap<String, crate::types::Schema> {
     scope
         .iter()
         .map(|(name, binding)| {

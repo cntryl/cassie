@@ -410,6 +410,31 @@ fn should_refuse_the_hidden_id_of_the_source_of_an_update() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2535.
+#[test]
+fn should_refuse_the_hidden_id_of_a_merge_source_before_updating_rows() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE g (x INT)",
+        "INSERT INTO g VALUES (1)",
+        "CREATE TABLE k (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO k VALUES (1, 0), (2, 0)",
+    ]);
+    let script = [
+        sql("MERGE INTO k USING g a ON a.id IS NOT NULL WHEN MATCHED THEN UPDATE SET n = 1")
+            .fails("42703"),
+        sql("MERGE INTO k USING (SELECT * FROM g) a ON a.id IS NOT NULL WHEN MATCHED THEN UPDATE SET n = 1")
+            .fails("42703"),
+        sql("SELECT id, n FROM k ORDER BY id").returns(&["1|0", "2|0"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2605.
 #[test]
 fn should_accept_a_table_star_beside_an_own_id_column() {

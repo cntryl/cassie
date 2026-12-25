@@ -281,7 +281,11 @@ pub(super) fn cte_column_aliases(
         return Ok((declared.to_vec(), declared.to_vec()));
     }
     let hidden = hidden_columns(query, starred, visible.len(), scope, catalog);
-    if !hidden.is_empty() {
+    if !hidden.is_empty()
+        || (starred
+            && !context.older_definitions.is_empty()
+            && passes_identity(query, catalog, scope)?)
+    {
         super::super::stored_definitions::refuse_hidden_list(context)?;
     }
     if super::super::column_list::is_spread(declared, visible.len(), &hidden) {
@@ -297,6 +301,31 @@ pub(super) fn cte_column_aliases(
     }
     let stored = super::super::column_list::spread(&visible, &hidden, declared);
     Ok((stored.clone(), stored))
+}
+
+/// Inspect physical provenance for the older-definition guard. The visible
+/// CTE columns no longer include the identity that older lists named.
+fn passes_identity(
+    query: &CteQuery,
+    catalog: &Catalog,
+    scope: &CteScope<'_>,
+) -> Result<bool, CassieError> {
+    let statement = match query {
+        CteQuery::Simple(statement) => statement,
+        CteQuery::Recursive { base, .. } => base,
+    };
+    let Some(select) = super::super::cte_bodies::select_view(statement) else {
+        return Ok(false);
+    };
+    let fields = super::super::inference::infer_select_source_fields(
+        &select,
+        catalog,
+        &super::super::aliases::source_schemas(scope),
+        &HashMap::new(),
+        scope.declared_oids,
+        None,
+    )?;
+    Ok(fields.iter().any(|field| field.hidden))
 }
 
 /// The positions of the hidden row identities among the `width` columns of the

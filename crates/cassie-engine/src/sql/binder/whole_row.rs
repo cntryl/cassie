@@ -413,13 +413,9 @@ fn mentions_whole_row(expr: &Expr, bindings: &Bindings) -> bool {
 
 fn item_mentions_whole_row(item: &SelectItem, bindings: &Bindings) -> bool {
     match item {
-        SelectItem::Column { name, .. } => {
-            is_whole_row(bindings, name)
-                || bindings.iter().any(|(binding, _)| {
-                    name.strip_suffix(".*")
-                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(binding))
-                })
-        }
+        // A qualified projection star expands to separate columns, including
+        // in each operand of a set operation.
+        SelectItem::Column { name, .. } => is_whole_row(bindings, name),
         SelectItem::Function { function, .. } => {
             mentions_whole_row(&Expr::Function(Box::new(function.clone())), bindings)
         }

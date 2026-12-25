@@ -217,11 +217,16 @@ fn infer_source_schemas_with_ctes(
             let visible_qualifier = crate::sql::ColumnIdentifierPath::parse(alias)
                 .map_or_else(|_| alias.to_owned(), |path| path.namespace_key());
             let mut visible_index = 0;
+            let names_id = listed.iter().any(|name| name == "id");
             let fields = inner
                 .fields
                 .into_iter()
                 .map(|mut field| {
-                    if !field.hidden {
+                    if field.hidden && names_id && field.lookup_visible {
+                        // The column list names a declared field `id`. Keep
+                        // the physical key reachable only through `_id`.
+                        field.visible.clone_from(&field.physical);
+                    } else if !field.hidden {
                         if let Some(name) = listed.get(visible_index) {
                             field.visible = super::super::commands::stored_spelling(name);
                         }

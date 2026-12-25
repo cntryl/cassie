@@ -33,6 +33,7 @@ mod projections;
 mod protocol;
 mod retention;
 mod returning;
+mod review_findings;
 mod roles;
 mod rollups;
 mod routines;

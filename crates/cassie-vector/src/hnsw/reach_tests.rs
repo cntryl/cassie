@@ -228,6 +228,34 @@ fn should_reach_every_row_of_a_clustered_set_through_single_writes() {
     }
 }
 
+/// With three links per node, a delete can withdraw the last path to a neighbor.
+#[test]
+fn should_reach_every_row_after_deletes_from_a_graph_with_few_links() {
+    // Arrange
+    let metric = DistanceMetric::L2;
+    let rows = 120;
+    let mut lost = Vec::new();
+
+    // Act
+    for seed in 0..60 {
+        let mut maintained = Maintained::new(metric);
+        maintained.options.m = 3;
+        for (id, values) in clustered(rows, seed).iter().enumerate() {
+            maintained.write(None, Some(&record(id, values, metric)));
+        }
+        for id in (0..rows).step_by(3) {
+            maintained.write(Some(&format!("doc-{id:04}")), None);
+        }
+        let missing = unreachable(&maintained.graph);
+        if missing > 0 {
+            lost.push((seed, missing));
+        }
+    }
+
+    // Assert
+    assert!(lost.is_empty(), "seeds and the rows they lose: {lost:?}");
+}
+
 #[test]
 fn should_find_the_nearest_rows_of_each_cluster() {
     // Arrange

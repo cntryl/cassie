@@ -131,15 +131,15 @@ fn should_preserve_wildcard_output_identity_in_scoped_sources() {
     let statements = [
         (
             "SELECT * FROM output_plain_source",
-            vec![("id", 25, -1, -1), ("label", 25, -1, -1), ("n", 23, 4, -1)],
+            vec![("label", 25, -1, -1), ("n", 23, 4, -1)],
         ),
         (
             "WITH c AS (SELECT * FROM output_plain_source) SELECT * FROM c",
-            vec![("id", 25, -1, -1), ("label", 25, -1, -1), ("n", 23, 4, -1)],
+            vec![("label", 25, -1, -1), ("n", 23, 4, -1)],
         ),
         (
             "SELECT * FROM (SELECT * FROM output_plain_source) AS d",
-            vec![("id", 25, -1, -1), ("label", 25, -1, -1), ("n", 23, 4, -1)],
+            vec![("label", 25, -1, -1), ("n", 23, 4, -1)],
         ),
         (
             "WITH c AS (SELECT label, n FROM output_plain_source) SELECT * FROM c",
@@ -215,18 +215,6 @@ fn assert_scoped_wildcard_rows(
                 Some("37".to_string()),
                 Some("stored".to_string())
             ]],
-            "{sql}"
-        );
-    } else if columns[0].0 == "id" && columns[0].1 == 25 {
-        assert!(
-            rows[0][0]
-                .as_ref()
-                .is_some_and(|identity| !identity.is_empty()),
-            "{sql}"
-        );
-        assert_eq!(
-            &rows[0][1..],
-            &[Some("alpha".to_string()), Some("7".to_string())],
             "{sql}"
         );
     } else if columns[0].0 == "id" {
@@ -440,7 +428,7 @@ fn assert_parameter_oid(frames: &fixture::Frames, expected: i32) {
 }
 
 #[test]
-fn should_preserve_dml_wildcard_identity_names_across_wire_surfaces() {
+fn should_return_only_declared_columns_for_dml_wildcards_across_wire_surfaces() {
     // Arrange
     let setup = [(
         "CREATE TABLE output_returning_wildcard (label TEXT, n INT)",
@@ -452,93 +440,72 @@ fn should_preserve_dml_wildcard_identity_names_across_wire_surfaces() {
             "alpha",
             "7",
             true,
-            "_id",
         ),
         (
             "INSERT INTO output_returning_wildcard (label, n) VALUES ('beta', 8) RETURNING *",
             "beta",
             "8",
             false,
-            "_id",
         ),
         (
             "SELECT * FROM output_returning_wildcard WHERE label = 'alpha'",
             "alpha",
             "7",
             true,
-            "id",
         ),
         (
             "SELECT * FROM output_returning_wildcard WHERE label = 'alpha'",
             "alpha",
             "7",
             false,
-            "id",
         ),
         (
             "UPDATE output_returning_wildcard SET n = 9 WHERE label = 'alpha' RETURNING *",
             "alpha",
             "9",
             true,
-            "_id",
         ),
         (
             "UPDATE output_returning_wildcard SET n = 10 WHERE label = 'beta' RETURNING *",
             "beta",
             "10",
             false,
-            "_id",
         ),
         (
             "DELETE FROM output_returning_wildcard WHERE label = 'alpha' RETURNING *",
             "alpha",
             "9",
             true,
-            "_id",
         ),
         (
             "DELETE FROM output_returning_wildcard WHERE label = 'beta' RETURNING *",
             "beta",
             "10",
             false,
-            "_id",
         ),
     ];
     let cycles = cases
         .iter()
-        .map(|(sql, _, _, describe, _)| fixture::execute_cycle(sql, None, 0, *describe))
+        .map(|(sql, _, _, describe)| fixture::execute_cycle(sql, None, 0, *describe))
         .collect();
 
     // Act
     let batches = fixture::run_cycles("type-output-returning-wildcard-name", &setup, cycles);
 
     // Assert
-    let mut identities = std::collections::HashMap::new();
-    for ((sql, label, number, describe, identity_name), frames) in cases.into_iter().zip(batches) {
+    for ((sql, label, number, describe), frames) in cases.into_iter().zip(batches) {
         assert_eq!(wire::error_code(&frames), None, "{sql}");
         fixture::assert_success(&frames);
         assert_columns(
             &frames,
-            &[
-                (identity_name, 25, -1, -1),
-                ("label", 25, -1, -1),
-                ("n", 23, 4, -1),
-            ],
+            &[("label", 25, -1, -1), ("n", 23, 4, -1)],
             0,
             2 * usize::from(describe),
         );
         let rows = wire::data_rows(&frames);
         assert_eq!(rows.len(), 1, "{sql}");
-        assert_eq!(rows[0].len(), 3, "{sql}");
-        let identity = rows[0][0].as_ref().expect("returned internal identity");
-        assert!(!identity.is_empty(), "{sql}");
-        if let Some(previous) = identities.get(label) {
-            assert_eq!(identity, previous, "{sql}");
-        } else {
-            identities.insert(label, identity.clone());
-        }
         assert_eq!(
-            &rows[0][1..],
+            rows[0],
             &[Some(label.to_string()), Some(number.to_string())],
             "{sql}"
         );
@@ -775,12 +742,7 @@ fn should_preserve_dml_wildcard_results_with_boolean_parameters() {
         fixture::assert_success(&frames);
         assert_columns(
             &frames,
-            &[
-                ("_id", 25, -1, -1),
-                ("label", 25, -1, -1),
-                ("gate", 16, 1, -1),
-                ("n", 23, 4, -1),
-            ],
+            &[("label", 25, -1, -1), ("gate", 16, 1, -1), ("n", 23, 4, -1)],
             format,
             2 * usize::from(describe),
         );
@@ -789,9 +751,7 @@ fn should_preserve_dml_wildcard_results_with_boolean_parameters() {
         }
         let rows = wire::data_rows(&frames);
         assert_eq!(rows.len(), 1, "{sql}");
-        assert_eq!(rows[0].len(), 4, "{sql}");
-        let identity = rows[0][0].as_ref().expect("wildcard identity");
-        assert!(!identity.is_empty(), "{sql}");
+        assert_eq!(rows[0].len(), 3, "{sql}");
         let gate = match (value, format) {
             (Some(true), 1) => Some(&b"\x01"[..]),
             (Some(false), 1) => Some(&b"\0"[..]),
@@ -804,12 +764,7 @@ fn should_preserve_dml_wildcard_results_with_boolean_parameters() {
         } else {
             &b"7"[..]
         };
-        let expected = literal_output_payload(&[
-            Some(identity.as_bytes()),
-            Some(b"parameter"),
-            gate,
-            Some(number),
-        ]);
+        let expected = literal_output_payload(&[Some(b"parameter"), gate, Some(number)]);
         assert_eq!(fixture::data_row_payloads(&frames), vec![expected], "{sql}");
     }
 }

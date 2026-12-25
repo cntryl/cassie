@@ -464,9 +464,10 @@ fn should_fall_back_for_wildcard_projection_query_without_changing_results() {
 
         // Assert
         assert_eq!(result.rows().len(), 1);
-        assert_eq!(result.rows()[0][0], Value::String("d1".to_string()));
-        assert_eq!(result.rows()[0][1], Value::String("alpha".to_string()));
-        assert_eq!(result.rows()[0][2], Value::Int64(7));
+        assert_eq!(
+            result.rows()[0],
+            [Value::String("alpha".to_string()), Value::Int64(7)]
+        );
 
         let _ = std::fs::remove_dir_all(path);
     });

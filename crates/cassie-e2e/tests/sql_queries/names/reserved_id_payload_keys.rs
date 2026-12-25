@@ -26,6 +26,10 @@ fn should_not_widen_wildcard_rows_with_a_stray_id_payload_key() {
         .execute_sql(&session, "SELECT * FROM stray_id_rows", vec![])
         .expect("wildcard select");
 
+    let identity = cassie
+        .execute_sql(&session, "SELECT _id FROM stray_id_rows", vec![])
+        .expect("explicit identity");
+
     // Assert
     assert_eq!(
         selected.rows().len(),
@@ -44,6 +48,6 @@ fn should_not_widen_wildcard_rows_with_a_stray_id_payload_key() {
         selected.rows()[0]
     );
     // The dropped column's stored 42 must not resurface as the identity.
-    assert_ne!(selected.rows()[0][0], Value::Int64(42));
-    assert_eq!(selected.rows()[0][1], Value::String("alice".to_string()));
+    assert!(matches!(&identity.rows()[0][0], Value::String(id) if !id.is_empty()));
+    assert_eq!(selected.rows()[0], [Value::String("alice".to_string())]);
 }

@@ -21,15 +21,15 @@ fn should_preserve_projected_wildcard_identity_at_the_core_result_boundary() {
     let cases = [
         (
             "SELECT * FROM core_wildcard_plain",
-            vec!["id", "label", "n"],
+            vec!["label", "n"],
         ),
         (
             "WITH c AS (SELECT * FROM core_wildcard_plain) SELECT * FROM c",
-            vec!["id", "label", "n"],
+            vec!["label", "n"],
         ),
         (
             "SELECT * FROM (SELECT * FROM core_wildcard_plain) AS d",
-            vec!["id", "label", "n"],
+            vec!["label", "n"],
         ),
         (
             "WITH c AS (SELECT label, n FROM core_wildcard_plain) SELECT * FROM c",
@@ -61,8 +61,6 @@ fn should_preserve_projected_wildcard_identity_at_the_core_result_boundary() {
         .collect::<Vec<_>>();
 
     // Assert
-    let identity = outputs[0].rows()[0][0].clone();
-    assert!(matches!(&identity, Value::String(value) if !value.is_empty()));
     for ((sql, names), output) in cases.into_iter().zip(outputs) {
         assert_eq!(
             output
@@ -76,11 +74,6 @@ fn should_preserve_projected_wildcard_identity_at_the_core_result_boundary() {
         assert_eq!(output.rows().len(), 1, "{sql}");
         assert_eq!(output.rows()[0].len(), output.columns().len(), "{sql}");
         let expected = match names.as_slice() {
-            ["id", "label", "n"] => vec![
-                identity.clone(),
-                Value::String("alpha".to_string()),
-                Value::Int64(7),
-            ],
             ["label", "n"] => vec![Value::String("alpha".to_string()), Value::Int64(7)],
             ["id", "label"] => vec![Value::Int64(37), Value::String("stored".to_string())],
             ["label", "n", "id", "label"] => vec![

@@ -295,12 +295,13 @@ fn should_execute_insert_returning_wildcard() {
             .unwrap();
 
         // Assert
-        assert_eq!(inserted.columns()[0].name, "_id");
-        assert_eq!(inserted.columns()[1].name, "title");
-        assert_eq!(inserted.columns()[2].name, "body");
-        assert!(matches!(&inserted.rows()[0][0], Value::String(id) if !id.is_empty()));
-        assert_eq!(inserted.rows()[0][1], Value::String("alpha".to_string()));
-        assert_eq!(inserted.rows()[0][2], Value::String("first".to_string()));
+        assert_eq!(inserted.columns().len(), 2);
+        assert_eq!(inserted.columns()[0].name, "title");
+        assert_eq!(inserted.columns()[1].name, "body");
+        assert_eq!(
+            inserted.rows()[0],
+            [Value::String("alpha".to_string()), Value::String("first".to_string())]
+        );
 
         let _ = std::fs::remove_dir_all(path);
     });

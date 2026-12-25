@@ -76,12 +76,12 @@ fn should_expand_wildcard_in_schema_order_given_row_limited_portal_with_explicit
     let frames = &answers[0];
     assert_eq!(
         support::row_description_names(frames),
-        vec!["id", "title", "score", "score"]
+        vec!["title", "score", "score"]
     );
     let rows = support::data_rows(frames);
     assert_eq!(rows.len(), 1);
     assert_eq!(
-        rows[0][1..].to_vec(),
+        rows[0],
         vec![
             Some("c".to_string()),
             Some("3.5".to_string()),

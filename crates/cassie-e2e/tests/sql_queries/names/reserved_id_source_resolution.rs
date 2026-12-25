@@ -51,7 +51,7 @@ fn should_resolve_id_to_the_internal_identity_in_every_source_shape() {
     let cte = cassie
         .execute_sql(
             &session,
-            "WITH c AS (SELECT * FROM reserved_id_left) SELECT id FROM c",
+            "WITH c AS (SELECT id, * FROM reserved_id_left) SELECT id FROM c",
             vec![],
         )
         .expect("cte reference");
@@ -245,7 +245,7 @@ fn should_drop_a_declared_id_column_but_never_the_internal_identity() {
 }
 
 #[test]
-fn should_preserve_implicit_identity_given_aliased_wildcard_ctes_when_columns_are_qualified() {
+fn should_expose_only_explicit_identity_in_aliased_ctes() {
     // Arrange
     let cassie = support::new_in_memory_cassie().expect("memory fixture");
     cassie.startup().expect("startup");
@@ -262,40 +262,37 @@ fn should_preserve_implicit_identity_given_aliased_wildcard_ctes_when_columns_ar
         "WITH c AS (SELECT * FROM cte_identity_alias) SELECT id FROM c AS x",
         "WITH c AS (SELECT * FROM cte_identity_alias) SELECT x._id FROM c AS x",
         "WITH c AS (SELECT * FROM cte_identity_alias) SELECT x._id FROM c AS x(key)",
+        "WITH c AS (SELECT * FROM cte_identity_alias) SELECT x.id FROM c AS x(key)",
     ];
+
     // Act
     let results = queries.map(|sql| cassie.execute_sql(&session, sql, vec![]));
-    let wildcard = cassie.execute_sql(
-        &session,
-        "WITH c AS (SELECT * FROM cte_identity_alias) SELECT * FROM c AS x",
-        vec![],
-    );
-    let hidden = cassie.execute_sql(
-        &session,
-        "WITH c AS (SELECT * FROM cte_identity_alias) SELECT x.id FROM c AS x(key)",
-        vec![],
-    );
+    let wildcard = cassie
+        .execute_sql(
+            &session,
+            "WITH c AS (SELECT * FROM cte_identity_alias) SELECT * FROM c AS x",
+            vec![],
+        )
+        .expect("wildcard CTE shape");
+    let explicit = cassie
+        .execute_sql(
+            &session,
+            "WITH c AS (SELECT _id AS id, * FROM cte_identity_alias) SELECT x.id FROM c AS x",
+            vec![],
+        )
+        .expect("explicit identity");
+
     // Assert
     for (sql, result) in queries.into_iter().zip(results) {
-        let result = result.expect(sql);
-        assert_eq!(result.rows(), vec![vec![Value::String(identity.clone())]]);
-        assert_eq!(result.columns()[0].type_oid, 25);
+        assert_eq!(
+            result.expect_err(sql).descriptor().sql_state,
+            "42703",
+            "{sql}"
+        );
     }
-    let wildcard = wildcard.expect("wildcard CTE shape");
-    assert_eq!(
-        wildcard.rows(),
-        vec![vec![Value::String(identity), Value::String("a".into())]]
-    );
-    assert_eq!(
-        wildcard
-            .columns()
-            .iter()
-            .map(|column| column.name.as_str())
-            .collect::<Vec<_>>(),
-        ["id", "label"]
-    );
-    assert!(matches!(
-        hidden,
-        Err(cassie_runtime::CassieError::UndefinedColumn(_))
-    ));
+    assert_eq!(wildcard.rows(), vec![vec![Value::String("a".into())]]);
+    assert_eq!(wildcard.columns().len(), 1);
+    assert_eq!(wildcard.columns()[0].name, "label");
+    assert_eq!(explicit.rows(), vec![vec![Value::String(identity)]]);
+    assert_eq!(explicit.columns()[0].type_oid, 25);
 }

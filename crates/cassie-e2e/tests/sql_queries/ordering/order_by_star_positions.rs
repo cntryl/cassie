@@ -1,5 +1,5 @@
 //! `ORDER BY <position>` counts the columns that `*` stands for. A table that
-//! declares no `id` adds its row identity to them, which no position counts.
+//! declares no `id` contributes only its declared columns.
 
 use cassie::types::Value;
 
@@ -27,15 +27,6 @@ fn noted(rows: &[(i64, &str)]) -> Vec<Vec<Value>> {
     rows.iter()
         .map(|(v, w)| vec![Value::Int64(*v), Value::String((*w).to_string())])
         .collect()
-}
-
-/// The rows of `sql` without the leading row identity of `nid`.
-fn without_identity(fixture: &SqlFixture, sql: &str) -> Vec<Vec<Value>> {
-    let mut rows = fixture.rows(sql);
-    for row in &mut rows {
-        row.remove(0);
-    }
-    rows
 }
 
 #[test]
@@ -128,7 +119,7 @@ fn should_pass_over_the_row_identity_when_counting_positions() {
     // Act
     let results = cases
         .clone()
-        .map(|(sql, _)| without_identity(&fixture, sql));
+        .map(|(sql, _)| fixture.rows(sql));
 
     // Assert
     for ((sql, expected), rows) in cases.into_iter().zip(results) {
@@ -203,7 +194,7 @@ fn should_sort_by_a_starred_or_grouped_column_whose_name_an_output_takes() {
     let fixture = position_fixture("star_positions_grouped");
 
     // Act
-    let starred = without_identity(&fixture, "SELECT *, v AS w FROM nid ORDER BY 2 DESC");
+    let starred = fixture.rows("SELECT *, v AS w FROM nid ORDER BY 2 DESC");
     let grouped = fixture.rows("SELECT w, count(*) AS w FROM nid GROUP BY w ORDER BY 1 DESC");
 
     // Assert

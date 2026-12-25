@@ -52,10 +52,10 @@ fn should_accept_matching_wildcard_set_widths() {
     let fixture = width_fixture("set_width_wildcard_match");
 
     // Act
-    let star_left = fixture.rows("SELECT * FROM sf UNION SELECT id, a, b FROM se");
+    let star_left = fixture.rows("SELECT * FROM sf UNION SELECT a, b FROM se");
     let star_both = fixture.rows("SELECT * FROM se UNION ALL SELECT * FROM sf");
 
     // Assert
     let widths: Vec<usize> = star_left.iter().chain(&star_both).map(Vec::len).collect();
-    assert_eq!(widths, vec![3, 3]);
+    assert_eq!(widths, vec![2, 2]);
 }

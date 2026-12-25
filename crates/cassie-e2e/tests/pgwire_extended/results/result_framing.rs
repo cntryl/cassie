@@ -372,7 +372,7 @@ fn should_describe_every_joined_column_given_wildcard_over_left_join() {
     // Assert
     assert_eq!(
         support::row_description_names(&frames),
-        vec!["id", "k", "name", "id", "k", "total"]
+        vec!["k", "name", "k", "total"]
     );
     assert_rows_match_description(&frames);
 }

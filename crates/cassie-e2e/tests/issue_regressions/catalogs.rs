@@ -122,6 +122,8 @@ fn should_require_connect_for_database_size_by_name_and_oid() {
         sql("SELECT pg_database_size(NULL::name), pg_database_size(NULL::oid)")
             .returns(&["|"]),
         sql("SELECT pg_database_size(0::oid)").fails("42704"),
+        sql("SELECT pg_database_size('ANALYTICS')").fails("3D000"),
+        sql("SELECT has_database_privilege('ANALYTICS', 'CONNECT')").fails("3D000"),
     ];
 
     // Act

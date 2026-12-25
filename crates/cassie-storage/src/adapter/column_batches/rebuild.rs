@@ -39,10 +39,7 @@ fn column_batch_metadata_retained_bytes(
     let mut bytes = size_of::<ColumnBatchMetadata>();
     bytes = add(bytes, metadata.collection.capacity())?;
     bytes = add(bytes, metadata.index_name.capacity())?;
-    bytes = add(
-        bytes,
-        mul(metadata.fields.capacity(), size_of::<String>())?,
-    )?;
+    bytes = add(bytes, mul(metadata.fields.capacity(), size_of::<String>())?)?;
     for field in &metadata.fields {
         bytes = add(bytes, field.capacity())?;
     }
@@ -63,7 +60,7 @@ fn column_batch_segment_retained_bytes(
     segment: &super::ColumnBatchSegmentMeta,
     include_inline: bool,
 ) -> Result<usize, CassieError> {
-    use cassie_core::request::accounted::retained::{add, mul, value_clone_bytes};
+    use cassie_core::request::accounted::retained::{add, value_clone_bytes};
     use std::mem::size_of;
 
     let mut bytes = if include_inline {
@@ -153,7 +150,9 @@ impl Midge {
                 std::mem::size_of::<super::DocumentRef>()
                     .saturating_add(std::mem::size_of::<crate::adapter::QueryMemoryReservation>()),
             )
-            .ok_or_else(|| CassieError::ResourceLimit("column segment directory overflow".into()))?;
+            .ok_or_else(|| {
+                CassieError::ResourceLimit("column segment directory overflow".into())
+            })?;
         let _directory = controls.reserve_query_memory(directory_bytes)?;
         let mut metadata_memory = controls.reserve_query_memory(0)?;
         let mut cursor = self.open_controlled_ordered_row_cursor(
@@ -180,9 +179,7 @@ impl Midge {
         let mut source_row_count = 0usize;
         let mut segment_id = 0u64;
 
-        while let Some(accounted) = cursor
-            .next_accounted_document(self, controls)?
-        {
+        while let Some(accounted) = cursor.next_accounted_document(self, controls)? {
             let (document, memory) = accounted.into_parts();
             documents.push(document);
             segment_memories.push(memory);
@@ -204,9 +201,9 @@ impl Midge {
                 )?;
                 documents.drain(..segment_size);
                 segment_memories.drain(..segment_size);
-                segment_id = segment_id.checked_add(1).ok_or_else(|| {
-                    CassieError::ResourceLimit("too many column segments".into())
-                })?;
+                segment_id = segment_id
+                    .checked_add(1)
+                    .ok_or_else(|| CassieError::ResourceLimit("too many column segments".into()))?;
             }
         }
         if !documents.is_empty() {
@@ -301,12 +298,12 @@ impl Midge {
         let bytes = encoded
             .fields
             .values()
-            .try_fold(encoded.row_ids.len(), |total, value| total.checked_add(value.len()))
+            .try_fold(encoded.row_ids.len(), |total, value| {
+                total.checked_add(value.len())
+            })
             .ok_or_else(|| CassieError::ResourceLimit("column segment size overflow".into()))?;
         if bytes > source_bytes.saturating_mul(4).saturating_add(4096) {
-            workspace.try_grow(
-                bytes - source_bytes.saturating_mul(4).saturating_add(4096),
-            )?;
+            workspace.try_grow(bytes - source_bytes.saturating_mul(4).saturating_add(4096))?;
         }
         let (relation_id, index_id) = Self::column_batch_storage_ids(index)?;
         let mut tx = self.begin_data_rw_tx_for(&index.collection)?;

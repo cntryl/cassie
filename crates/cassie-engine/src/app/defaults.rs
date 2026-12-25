@@ -95,7 +95,7 @@ fn expression_default(
         None,
     )
     .map_err(CassieError::from)?;
-    crate::executor::execution::dml::value_to_json_for_field(field, &value, &data_type, session)
+    crate::executor::value_to_json_for_field(field, &value, &data_type, session)
         .map(Some)
         .map_err(CassieError::from)
 }

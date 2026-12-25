@@ -52,7 +52,11 @@ pub(super) fn alter_sequence(
         if statement.if_exists && !cassie.catalog.sequence_exists(&statement.name) {
             return Ok(output);
         }
-        super::schema_sequence_rename::rename_sequence(cassie, &statement.name, next)?;
+        super::schema_command::schema_sequence_rename::rename_sequence(
+            cassie,
+            &statement.name,
+            next,
+        )?;
         return Ok(output);
     }
     if statement.if_exists && !cassie.catalog.sequence_exists(&statement.name) {
@@ -372,7 +376,7 @@ pub(super) fn alter_column_set_not_null(
         constraint.not_null = true;
         constraint.not_null_ownership = constraint.not_null_ownership.with_explicit();
     });
-    super::schema_constraint_helpers::assign_constraint_identities(
+    super::schema_command::schema_constraint_helpers::assign_constraint_identities(
         cassie,
         table,
         &existing,

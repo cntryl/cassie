@@ -94,12 +94,10 @@ fn all_columns(
             return alias_semantics::ordered_fields(fields, aliases)
                 .map_err(alias_resolution_error);
         }
-        QuerySource::TableFunction { .. } => {
-            super::select::table_function_columns(source)
-                .into_iter()
-                .map(|(name, _)| name)
-                .collect()
-        }
+        QuerySource::TableFunction { .. } => super::select::table_function_columns(source)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect(),
         QuerySource::SingleRow => Vec::new(),
         QuerySource::Join { .. } => {
             return Err(CassieError::Planner(

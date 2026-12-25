@@ -390,9 +390,7 @@ impl CassieSession {
         let admission_rejected = authority.owner.lock().admission_rejected;
         if admission_rejected {
             let transaction = self.transaction.lock();
-            if transaction.implicit
-                && transaction.status != super::SessionTransactionStatus::Idle
-            {
+            if transaction.implicit && transaction.status != super::SessionTransactionStatus::Idle {
                 self.rollback_transaction_locked(transaction);
             }
             return;

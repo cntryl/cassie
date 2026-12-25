@@ -106,6 +106,8 @@ fn retention_text_before(raw: &str, cutoff: OffsetDateTime) -> Option<bool> {
     match raw {
         "-infinity" => Some(true),
         "infinity" => Some(false),
-        _ => parse_timestamp(raw).ok().map(|timestamp| timestamp < cutoff),
+        _ => parse_timestamp(raw)
+            .ok()
+            .map(|timestamp| timestamp < cutoff),
     }
 }

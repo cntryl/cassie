@@ -325,13 +325,7 @@ fn sort_partition_observing(
     context: &WindowExecutionContext<'_>,
     mut observe_key: impl FnMut(usize),
 ) -> Result<(), QueryError> {
-    let _ = sort_partition_observing_order(
-        rows,
-        function,
-        indices,
-        context,
-        &mut observe_key,
-    )?;
+    let _ = sort_partition_observing_order(rows, function, indices, context, &mut observe_key)?;
     Ok(())
 }
 
@@ -476,8 +470,7 @@ fn frame_prefix(
     controls: &QueryExecutionControls,
 ) -> Result<FramePositions, QueryError> {
     let admission = controls.reserve_query_memory(0)?;
-    let (mut positions, memory) =
-        cassie_runtime::memory::owned::try_reserve_vec(end, &admission)?;
+    let (mut positions, memory) = cassie_runtime::memory::owned::try_reserve_vec(end, &admission)?;
     for position in 0..end {
         controls.check_interruption()?;
         positions.push(position);

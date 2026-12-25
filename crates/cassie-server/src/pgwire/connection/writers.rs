@@ -196,12 +196,15 @@ pub(super) async fn write_simple_query_result(
     if returns_rows {
         ensure_row_widths(rows, columns)?;
     }
-    let formats = columns.iter().any(|column| column.format_code == 1).then(|| {
-        columns
-            .iter()
-            .map(|column| column.format_code)
-            .collect::<Vec<_>>()
-    });
+    let formats = columns
+        .iter()
+        .any(|column| column.format_code == 1)
+        .then(|| {
+            columns
+                .iter()
+                .map(|column| column.format_code)
+                .collect::<Vec<_>>()
+        });
     let formats = formats.as_deref().unwrap_or_default();
     let mut frames =
         QueryResultFrames::try_new(&result, rows, formats).map_err(io::Error::other)?;

@@ -47,7 +47,8 @@ pub(super) fn select(
             exclusion: WindowFrameExclusion::NoOthers,
         })
     );
-    let unique_default_order = function.frame.is_none() && proves_unique_order_key(function, source);
+    let unique_default_order =
+        function.frame.is_none() && proves_unique_order_key(function, source);
     if !explicit_cumulative && !unique_default_order {
         return Ok(None);
     }
@@ -71,14 +72,13 @@ fn provably_integer_sum(
     let (Some(row), [argument]) = (rows.first(), function.args.as_slice()) else {
         return false;
     };
-    crate::executor::array_order::expression_type(row, argument, context.user_functions).is_some_and(
-        |data_type| {
+    crate::executor::array_order::expression_type(row, argument, context.user_functions)
+        .is_some_and(|data_type| {
             matches!(
                 data_type,
                 DataType::SmallInt | DataType::Int | DataType::BigInt
             )
-        },
-    )
+        })
 }
 
 fn proves_unique_order_key(

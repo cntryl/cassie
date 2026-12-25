@@ -5,7 +5,6 @@
 //! `42804` when there is no such cast.
 
 use super::Context;
-use crate::app::Cassie;
 use crate::catalog::{
     volatile_default_accepts, FieldConstraint, SequenceOptions, SequenceParameters,
 };

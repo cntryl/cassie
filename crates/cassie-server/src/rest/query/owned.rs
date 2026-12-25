@@ -327,12 +327,7 @@ fn convert_array(
         return Ok(serde_json::Value::Array(Vec::new()));
     }
     let mut cursor = 0;
-    convert_array_dimension(
-        value.dimensions(),
-        value.elements(),
-        &mut cursor,
-        controls,
-    )
+    convert_array_dimension(value.dimensions(), value.elements(), &mut cursor, controls)
 }
 
 fn convert_array_dimension(

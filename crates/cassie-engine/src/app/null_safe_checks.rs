@@ -6,7 +6,7 @@ use crate::types::{DataType, Value};
 use cassie_runtime::CassieError;
 use std::collections::HashMap;
 
-pub(super) fn evaluate(
+pub(in crate::app) fn evaluate(
     value: &serde_json::Value,
     check: &ConstraintCheck,
     expression: &Expr,

@@ -121,9 +121,8 @@ fn prepare_verification(
                 .mismatch_count
                 .saturating_add(report.missing_count)
                 .saturating_add(report.stale_count);
-            version.verification.unverifiable_ranges = report
-                .missing_count
-                .saturating_add(report.stale_count);
+            version.verification.unverifiable_ranges =
+                report.missing_count.saturating_add(report.stale_count);
             version.verification.failure_reason = report.last_error.clone();
         }
     }

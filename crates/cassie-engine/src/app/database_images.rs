@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::Cassie;
-use cassie_runtime::CassieError;
-use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::StagedDatabaseFamily;
 
 mod restore_publication;
@@ -488,16 +488,10 @@ impl DatabaseRestoreSession {
             .ok_or_else(|| CassieError::ResourceLimit("restore catalog entry overflow".into()))?;
         let required_capacity = self.catalog_entries.len().saturating_add(1);
         let (next_capacity, growth) = if required_capacity > self.catalog_entries.capacity() {
-            let next = self
-                .catalog_entries
-                .capacity()
-                .saturating_mul(2)
-                .max(4);
+            let next = self.catalog_entries.capacity().saturating_mul(2).max(4);
             let growth = next
                 .checked_sub(self.catalog_entries.capacity())
-                .and_then(|entries| {
-                    entries.checked_mul(std::mem::size_of::<(Vec<u8>, Vec<u8>)>())
-                })
+                .and_then(|entries| entries.checked_mul(std::mem::size_of::<(Vec<u8>, Vec<u8>)>()))
                 .ok_or_else(|| {
                     CassieError::ResourceLimit("restore catalog directory overflow".into())
                 })?;
@@ -505,9 +499,9 @@ impl DatabaseRestoreSession {
         } else {
             (self.catalog_entries.capacity(), 0)
         };
-        let admission = retained
-            .checked_add(growth)
-            .ok_or_else(|| CassieError::ResourceLimit("restore catalog admission overflow".into()))?;
+        let admission = retained.checked_add(growth).ok_or_else(|| {
+            CassieError::ResourceLimit("restore catalog admission overflow".into())
+        })?;
         if self.catalog_memory.bytes().saturating_add(admission) > MAX_IMAGE_CATALOG_BYTES {
             return Err(CassieError::ResourceLimit(
                 "restore catalog exceeds the admitted image catalog limit".into(),
@@ -527,7 +521,8 @@ impl DatabaseRestoreSession {
             self.catalog_memory.try_grow(retained)?;
         }
         self.catalog_count = self.catalog_count.saturating_add(1);
-        let reserved = self.catalog_entries.capacity() >= self.catalog_entries.len().saturating_add(1);
+        let reserved =
+            self.catalog_entries.capacity() >= self.catalog_entries.len().saturating_add(1);
         if !reserved {
             return Err(CassieError::ResourceLimit(
                 "allocator exceeded admitted restore catalog directory".into(),

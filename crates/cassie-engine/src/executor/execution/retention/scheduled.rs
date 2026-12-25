@@ -174,9 +174,7 @@ fn stage_and_publish_window(
             .catalog
             .get_retention_policy(&policy_name)
             .ok_or_else(|| {
-                QueryError::General(
-                    "scheduled retention policy disappeared mid-window".to_owned(),
-                )
+                QueryError::General("scheduled retention policy disappeared mid-window".to_owned())
             })?;
     }
 }
@@ -345,8 +343,7 @@ fn account_retention_row(
         staged.skipped = increment(staged.skipped)?;
         return Ok(());
     };
-    let Some(expired) = super::explicit_scan::retention_json_before(value, delete_before)
-    else {
+    let Some(expired) = super::explicit_scan::retention_json_before(value, delete_before) else {
         staged.skipped = increment(staged.skipped)?;
         return Ok(());
     };

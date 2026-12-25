@@ -146,9 +146,7 @@ fn should_reserve_json_heap_before_rest_conversion_parses_the_text() {
     let view = source
         .try_clone_for_query(&requester)
         .expect("request admission");
-    let old_estimate = document
-        .len()
-        .saturating_add(8 * 1024);
+    let old_estimate = document.len().saturating_add(8 * 1024);
     let available = requester
         .current_query_memory_bytes()
         .checked_add(old_estimate);

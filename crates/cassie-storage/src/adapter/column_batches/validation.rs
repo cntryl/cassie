@@ -190,9 +190,7 @@ impl Midge {
             for index in indexes {
                 controls.check_interruption()?;
                 let collection = self.canonical_collection_name(&index.collection);
-                if let Err(error) =
-                    self.rebuild_staged_column_batch_index(&index, controls)
-                {
+                if let Err(error) = self.rebuild_staged_column_batch_index(&index, controls) {
                     let generation = self.collection_generation(&collection)?;
                     self.record_column_batch_failure(&collection, generation, &error)?;
                 }

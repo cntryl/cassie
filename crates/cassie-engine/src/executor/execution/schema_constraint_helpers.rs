@@ -52,7 +52,7 @@ pub(in crate::executor::execution) fn name_constraints(
     })
 }
 
-pub(super) fn assign_constraint_identities(
+pub(in crate::executor::execution) fn assign_constraint_identities(
     cassie: &Cassie,
     table: &str,
     existing: &[FieldConstraint],
@@ -137,7 +137,7 @@ pub(super) fn assign_constraint_identities(
     Ok(())
 }
 
-pub(super) fn reject_constraint_relation_name_collisions(
+pub(in crate::executor::execution) fn reject_constraint_relation_name_collisions(
     cassie: &Cassie,
     table: &str,
     existing: &[FieldConstraint],

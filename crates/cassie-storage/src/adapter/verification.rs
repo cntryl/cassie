@@ -456,14 +456,8 @@ impl Midge {
         .map_err(|error| {
             CassieError::Storage(format!("canonical row hash decode failed: {error:?}"))
         })?;
-        let record = compute_row_hash_record(
-            collection,
-            collection,
-            None,
-            row_schema,
-            row_id,
-            &canonical,
-        );
+        let record =
+            compute_row_hash_record(collection, collection, None, row_schema, row_id, &canonical);
         write_row_hash_record_to_tx(tx, &record)
     }
 

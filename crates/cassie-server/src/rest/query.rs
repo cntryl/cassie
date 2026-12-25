@@ -130,9 +130,7 @@ pub(crate) fn execute_converted<T>(
     let parsed = cassie.parse_statement_for_session(Some(session), &request.sql)?;
     if matches!(
         parsed.statement,
-        QueryStatement::Transaction(_)
-            | QueryStatement::Set(_)
-            | QueryStatement::SessionObject(_)
+        QueryStatement::Transaction(_) | QueryStatement::Set(_) | QueryStatement::SessionObject(_)
     ) {
         return Err(CassieError::Unsupported(
             "REST query requests cannot persist session state across requests".to_owned(),

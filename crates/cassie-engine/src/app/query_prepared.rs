@@ -47,9 +47,12 @@ impl Cassie {
         name: &str,
     ) -> Result<Option<PgwireSqlPrepared>, CassieError> {
         let Some((query, parameter_types)) = session.with_session_objects(|objects| {
-            objects
-                .prepared(name)
-                .map(|prepared| (Arc::clone(&prepared.body_sql), prepared.parameter_types.clone()))
+            objects.prepared(name).map(|prepared| {
+                (
+                    Arc::clone(&prepared.body_sql),
+                    prepared.parameter_types.clone(),
+                )
+            })
         }) else {
             return Ok(None);
         };
@@ -70,12 +73,15 @@ impl Cassie {
                         database,
                         &data_type,
                     )
-                    .ok_or_else(|| CassieError::Planner(format!("type \"{name}\" does not exist")))?
+                    .ok_or_else(|| {
+                        CassieError::Planner(format!("type \"{name}\" does not exist"))
+                    })?
                 } else {
                     data_type.type_oid()
                 };
-                i32::try_from(oid)
-                    .map_err(|_| CassieError::Parse(format!("type \"{name}\" has no wire identity")))
+                i32::try_from(oid).map_err(|_| {
+                    CassieError::Parse(format!("type \"{name}\" has no wire identity"))
+                })
             })
             .collect::<Result<Vec<_>, CassieError>>()?;
         Ok(Some(PgwireSqlPrepared {

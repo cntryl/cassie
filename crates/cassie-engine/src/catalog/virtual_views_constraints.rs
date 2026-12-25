@@ -522,7 +522,7 @@ fn render_constraint_definition(
         ConstraintKind::ForeignKey => members.first().and_then(|constraint| {
             Some(format!(
                 "FOREIGN KEY ({fields}) REFERENCES {}({}){}",
-                format_constraint_identifier(local_name(constraint.references_table.as_deref()?)),
+                format_constraint_identifier(&local_name(constraint.references_table.as_deref()?)),
                 members
                     .iter()
                     .filter_map(|member| member.references_field.as_deref())

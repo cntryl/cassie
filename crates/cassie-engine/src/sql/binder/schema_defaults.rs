@@ -206,6 +206,6 @@ fn fold_constant_default(
         None,
     )
     .map_err(CassieError::from)?;
-    crate::executor::execution::dml::value_to_json_for_field("DEFAULT", &value, data_type, None)
+    crate::executor::value_to_json_for_field("DEFAULT", &value, data_type, None)
         .map_err(CassieError::from)
 }

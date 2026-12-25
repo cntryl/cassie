@@ -52,8 +52,7 @@ pub(super) async fn handle_simple_copy_to_stdout(
             }
         }
     }
-    let mut binary_prefix = (request.format == CopyWireFormat::Binary)
-        .then(output::binary_header);
+    let mut binary_prefix = (request.format == CopyWireFormat::Binary).then(output::binary_header);
     for row in result.rows() {
         let encoded = match output::encode_row(&request, columns, row) {
             Ok(encoded) => encoded,

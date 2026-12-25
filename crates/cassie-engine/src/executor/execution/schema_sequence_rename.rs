@@ -142,7 +142,7 @@ pub(super) fn follow_sequence_owners(
 }
 
 /// Renames one sequence while retaining its OID, cursor and ownership.
-pub(super) fn rename_sequence(
+pub(in crate::executor::execution) fn rename_sequence(
     cassie: &Cassie,
     current: &str,
     next: &str,

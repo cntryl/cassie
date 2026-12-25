@@ -501,10 +501,10 @@ fn bind_alter_table_with_schema(
     let source_table = statement.table.clone();
     if let AlterTableOperation::RenameTo { table: next } = &mut statement.operation {
         if let Some(sequence) =
-            schema_sequences::resolve_sequence_name(&source_table, catalog, context)?
+            super::schema_sequences::resolve_sequence_name(&source_table, catalog, context)?
         {
-            statement.table = canonical_relation_path(sequence)?;
-            *next = schema_sequences::bind_sequence_rename_target(
+            statement.table = canonical_relation_path(&sequence)?;
+            *next = super::schema_sequences::bind_sequence_rename_target(
                 statement.table.as_str(),
                 next,
                 catalog,

@@ -172,17 +172,15 @@ impl CassieSession {
     #[must_use]
     pub fn sql_cursor_columns(&self, name: &str) -> Option<Vec<cassie_runtime::ColumnMeta>> {
         self.with_session_objects(|objects| {
-            objects
-                .cursor(name)
-                .map(|cursor| {
-                    let mut columns = cursor.result.columns().to_vec();
-                    if cursor.options.binary {
-                        for column in &mut columns {
-                            column.format_code = 1;
-                        }
+            objects.cursor(name).map(|cursor| {
+                let mut columns = cursor.result.columns().to_vec();
+                if cursor.options.binary {
+                    for column in &mut columns {
+                        column.format_code = 1;
                     }
-                    columns
-                })
+                }
+                columns
+            })
         })
     }
 }

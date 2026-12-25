@@ -797,8 +797,9 @@ fn seed_same_second_timestamp_tables(cassie: &Cassie, session: &cassie::app::Cas
                 )
                 .expect("create timestamp scalar index");
         }
-        // Chronological order is 5, 1, 3, 2, 4, 6: whole-second and
-        // fractional instants share the 12:00:00 second.
+        // Chronological order is 5, 1, 3, 2, 6, 4: whole-second and
+        // fractional times share the 12:00:00 second. A `timestamp` has no
+        // zone and ignores the offset, so row 4 is at 13:00:00.75.
         for (seq, ts) in [
             (1, "2024-01-01T12:00:00Z"),
             (2, "2024-01-01T12:00:00.500000Z"),
@@ -845,10 +846,10 @@ fn should_preserve_same_second_timestamp_order_across_index_paths() {
             let session = cassie.create_session("tester", None);
             seed_same_second_timestamp_tables(&cassie, &session);
             let cases = [
-                ("ORDER BY ts ASC", vec![5, 1, 3, 2, 4, 6]),
-                ("ORDER BY ts DESC", vec![6, 4, 2, 3, 1, 5]),
+                ("ORDER BY ts ASC", vec![5, 1, 3, 2, 6, 4]),
+                ("ORDER BY ts DESC", vec![4, 6, 2, 3, 1, 5]),
                 ("ORDER BY ts ASC LIMIT 2", vec![5, 1]),
-                ("ORDER BY ts DESC LIMIT 2", vec![6, 4]),
+                ("ORDER BY ts DESC LIMIT 2", vec![4, 6]),
                 ("WHERE ts > '2024-01-01T12:00:00Z' ORDER BY seq", vec![2, 3, 4, 6]),
                 ("WHERE ts >= '2024-01-01T12:00:00Z' ORDER BY seq", vec![1, 2, 3, 4, 6]),
                 ("WHERE ts < '2024-01-01T12:00:00.5Z' ORDER BY seq", vec![1, 3, 5]),
@@ -857,7 +858,7 @@ fn should_preserve_same_second_timestamp_order_across_index_paths() {
                 ("WHERE ts = '2024-01-01T12:00:00.25Z' ORDER BY seq", vec![3]),
                 (
                     "WHERE ts > '2024-01-01T12:00:00Z' AND ts < '2024-01-01T12:00:01Z' ORDER BY seq",
-                    vec![2, 3, 4],
+                    vec![2, 3],
                 ),
             ];
 
@@ -896,7 +897,7 @@ fn should_preserve_same_second_timestamp_order_across_index_paths() {
                 min_max.rows(),
                 vec![vec![
                     Value::String("2024-01-01 12:00:00".to_string()),
-                    Value::String("2024-01-01 12:00:00.75".to_string()),
+                    Value::String("2024-01-01 12:00:00.5".to_string()),
                 ]]
             );
             let Value::String(plan) = &explain.rows()[0][0] else {

@@ -301,4 +301,6 @@ fn should_keep_the_columns_of_an_earlier_materialized_view() {
         wider.is_err(),
         "the rows have one more column than the view: {wider:?}"
     );
+    assert_eq!(viewed(&fixture, "m"), ["id", "a", "b"]);
+    assert_eq!(fixture.rows("SELECT id, a, b FROM m"), read);
 }

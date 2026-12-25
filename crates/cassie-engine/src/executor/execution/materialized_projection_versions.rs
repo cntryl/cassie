@@ -51,7 +51,7 @@ pub(super) fn repair_materialized_projection_version(
         user_functions,
         controls,
     ) {
-        Ok(()) => {
+        Ok(_) => {
             if was_active {
                 if let Some(version) = metadata
                     .versions
@@ -145,7 +145,7 @@ pub(super) fn build_projection_version(
         user_functions,
         controls,
     ) {
-        Ok(()) => {
+        Ok(_) => {
             persist_projection_metadata(cassie, metadata)?;
             Ok(output)
         }

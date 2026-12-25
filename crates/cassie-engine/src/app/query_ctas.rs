@@ -56,7 +56,7 @@ impl Cassie {
             ));
         };
         if statement.if_not_exists && scoped.catalog.relation_exists(&bound_target.table) {
-            return command_result("SELECT 0", controls);
+            return command_result("CREATE TABLE AS", controls);
         }
         // CALL holds the catalog while its body runs, so the publication of
         // this statement could never start. A procedure stored by an earlier
@@ -150,33 +150,32 @@ impl Cassie {
             mode,
             (controls, authority),
         )?;
-        let row_count = if as_query.with_data {
-            if matches!(
-                &as_query.query.statement,
-                QueryStatement::SessionObject(SessionObjectStatement::Execute(_))
-            ) {
-                self.execute_prepared_ctas_rows(
-                    session,
-                    target,
-                    as_query,
-                    (source_parameters, declared_oids, wire_output),
-                    mode,
-                    (controls, authority),
-                )?
-            } else {
-                let insert = self.ctas_insert(session, target, &as_query.query)?;
-                let inserted = self.execute_bound_statement_for_operation(
-                    session,
-                    insert.clone(),
-                    crate::runtime::sql_fingerprint(&insert),
-                    (source_parameters, declared_oids, wire_output),
-                    mode,
-                    (controls, authority),
-                )?;
-                affected_rows(&inserted)
-            }
+        if !as_query.with_data {
+            return command_result("CREATE TABLE AS", controls);
+        }
+        let row_count = if matches!(
+            &as_query.query.statement,
+            QueryStatement::SessionObject(SessionObjectStatement::Execute(_))
+        ) {
+            self.execute_prepared_ctas_rows(
+                session,
+                target,
+                as_query,
+                (source_parameters, declared_oids, wire_output),
+                mode,
+                (controls, authority),
+            )?
         } else {
-            0
+            let insert = self.ctas_insert(session, target, &as_query.query)?;
+            let inserted = self.execute_bound_statement_for_operation(
+                session,
+                insert.clone(),
+                crate::runtime::sql_fingerprint(&insert),
+                (source_parameters, declared_oids, wire_output),
+                mode,
+                (controls, authority),
+            )?;
+            affected_rows(&inserted)
         };
 
         command_result(&format!("SELECT {row_count}"), controls)

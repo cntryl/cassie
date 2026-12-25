@@ -32,6 +32,12 @@ fn should_answer_create_table_as_with_the_tags_of_postgresql() {
     let script = [
         sql("CREATE TABLE b AS SELECT * FROM a WITH NO DATA").completes("CREATE TABLE AS"),
         sql("CREATE MATERIALIZED VIEW m AS SELECT * FROM a").completes("SELECT 2"),
+        sql("CREATE MATERIALIZED VIEW empty_m AS SELECT * FROM a WHERE id < 0")
+            .completes("SELECT 0"),
+        sql("CREATE MATERIALIZED VIEW IF NOT EXISTS m AS SELECT * FROM a")
+            .completes("CREATE MATERIALIZED VIEW"),
+        sql("CREATE TABLE IF NOT EXISTS b AS SELECT * FROM a").completes("CREATE TABLE AS"),
+        sql("SELECT count(*) FROM b").returns(&["0"]),
         sql("CREATE MATERIALIZED VIEW n AS SELECT * FROM a WITH NO DATA")
             .completes("CREATE MATERIALIZED VIEW"),
     ];

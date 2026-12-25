@@ -178,7 +178,7 @@ fn create_materialized_relation(
             .require_definition_version(definition.definition_semantics_version)
             .map_err(QueryError::from)?;
     }
-    let output = empty_command(command_tag, controls)?;
+    let mut output = empty_command(command_tag, controls)?;
     let build_before_publish = with_data
         && matches!(
             initial_materialization,
@@ -197,11 +197,14 @@ fn create_materialized_relation(
             }
 
             if build_before_publish {
-                if let Err(error) =
-                    build_active_version(cassie, &mut metadata, user_functions, controls)
-                {
-                    discard_unpublished_output(cassie, &metadata);
-                    return Err(error);
+                let built = build_active_version(cassie, &mut metadata, user_functions, controls)
+                    .and_then(|count| super::command_output::counted("SELECT", count, controls));
+                match built {
+                    Ok(result) => output = result,
+                    Err(error) => {
+                        discard_unpublished_output(cassie, &metadata);
+                        return Err(error);
+                    }
                 }
             }
 
@@ -412,7 +415,7 @@ fn refresh_materialized_projection_gated(
     set_projection_building(cassie, &mut metadata)?;
 
     match build_active_version(cassie, &mut metadata, user_functions, controls) {
-        Ok(()) => {
+        Ok(_) => {
             cassie
                 .runtime
                 .record_materialized_projection_refresh(metadata.collection.clone());
@@ -733,7 +736,7 @@ fn build_active_version(
     metadata: &mut catalog::ProjectionMeta,
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
-) -> Result<(), QueryError> {
+) -> Result<u64, QueryError> {
     let active = metadata
         .active_version
         .clone()
@@ -744,9 +747,9 @@ fn build_active_version(
                 .map(|version| version.version_id.clone())
         })
         .ok_or_else(|| QueryError::General("projection has no versions".into()))?;
-    build_specific_version(cassie, None, metadata, &active, user_functions, controls)?;
+    let count = build_specific_version(cassie, None, metadata, &active, user_functions, controls)?;
     activate_built_version(metadata, &active);
-    Ok(())
+    Ok(count)
 }
 
 pub(super) fn build_specific_version(
@@ -756,7 +759,7 @@ pub(super) fn build_specific_version(
     version_id: &str,
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
-) -> Result<(), QueryError> {
+) -> Result<u64, QueryError> {
     let materialized = metadata.materialized.clone().ok_or_else(|| {
         QueryError::General(format!(
             "materialized projection '{}' is missing definition",
@@ -858,7 +861,7 @@ pub(super) fn build_specific_version(
         metadata.collection.clone(),
         metadata.verification.state != catalog::ProjectionVerificationState::Verified,
     );
-    Ok(())
+    Ok(root.row_count)
 }
 
 fn rename_rebuilt_output(schema: &mut Schema, stored: &Schema) -> Result<(), QueryError> {

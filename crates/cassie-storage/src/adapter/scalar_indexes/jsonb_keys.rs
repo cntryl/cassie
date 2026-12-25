@@ -177,7 +177,11 @@ impl Midge {
     ) -> Result<(), CassieError> {
         if index.jsonb_key_version() == Some("1") {
             let rows = self.scan_rows_for_rebuild(&index.collection, RowDecode::Full)?;
-            self.validate_unique_index_rows(index, &rows)?;
+            self.validate_unique_index_rows_with(
+                index,
+                &rows,
+                self.value_hooks().duplicate_index_diagnostic,
+            )?;
             self.require_jsonb_index_key_layout()?;
         }
         Ok(())

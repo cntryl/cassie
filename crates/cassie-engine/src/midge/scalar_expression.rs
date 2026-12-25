@@ -81,16 +81,7 @@ pub(crate) fn duplicate_index_diagnostic(index: &IndexMeta, row: StoredRow<'_>) 
             .join(", ");
     let mut values = fields
         .iter()
-        .map(|field| {
-            row.payload.get(field).map_or_else(
-                || "null".to_owned(),
-                |value| {
-                    value
-                        .as_str()
-                        .map_or_else(|| value.to_string(), str::to_owned)
-                },
-            )
-        })
+        .map(|field| duplicate_column_text(row, field))
         .collect::<Vec<_>>();
     for expression in &index.expressions {
         let value = match evaluate_expression(&index.name, expression, row) {
@@ -105,7 +96,7 @@ pub(crate) fn duplicate_index_diagnostic(index: &IndexMeta, row: StoredRow<'_>) 
             Value::String(value) => value,
             Value::Typed(value) => value.text(),
             Value::Json(value) => value.to_string(),
-            Value::Array(value) => value.to_storage_json().to_string(),
+            Value::Array(value) => value.to_nested_json().to_string(),
             Value::Vector(value) => format!("{:?}", value.values),
         });
     }
@@ -118,6 +109,31 @@ pub(crate) fn duplicate_index_diagnostic(index: &IndexMeta, row: StoredRow<'_>) 
             values.join(", ")
         )),
         hint: None,
+    }
+}
+
+fn duplicate_column_text(row: StoredRow<'_>, field: &str) -> String {
+    let Some(value) = row.payload.get(field) else {
+        return "null".to_owned();
+    };
+    match row
+        .schema
+        .active_field(field)
+        .map(|field| field.data_type.flattened())
+    {
+        Some(DataType::Array(element)) => {
+            let array = cassie_core::types::SqlArray::from_storage_json(value);
+            array
+                .ok()
+                .and_then(|array| cassie_core::types::array_value::format_text(&array, element))
+                .unwrap_or_else(|| value.to_string())
+        }
+        Some(DataType::Jsonb) => {
+            cassie_core::types::jsonb_format::format(value).unwrap_or_else(|_| value.to_string())
+        }
+        _ => value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned),
     }
 }
 

@@ -198,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn should_keep_a_completed_read_and_refuse_when_shutdown_wins_the_same_poll() {
+    fn should_finish_a_ready_read_when_shutdown_wins_the_same_poll() {
         // Arrange
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()

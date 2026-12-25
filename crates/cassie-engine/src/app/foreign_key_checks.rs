@@ -207,25 +207,21 @@ impl Cassie {
         let mut found = vec![false; references.len()];
         let mut lookups = super::foreign_key_lookup::ReferenceLookups::new(self, session);
         for (index, reference) in references.references.iter().enumerate() {
-            let latest_schema = extra_schema
-                .filter(|_| crate::catalog::name_matches(collection, &reference.referenced_table));
+            let latest_schema = extra_schema.filter(|schema| {
+                crate::catalog::name_matches(&schema.collection, &reference.referenced_table)
+            });
             let value = latest_schema.map_or_else(
                 || self.canonical_referenced_value(reference),
                 |schema| Self::canonical_referenced_value_in(reference, Some(schema)),
             );
-            if self.extra_rows_hold_reference(
-                collection,
-                reference,
-                &value,
-                extra_rows,
-                extra_schema,
-            ) {
+            if self.extra_rows_hold_reference(reference, &value, extra_rows, latest_schema) {
                 found[index] = true;
                 continue;
             }
-            let authoritative_replacement = extra_rows
-                .iter()
-                .any(|(table, _)| crate::catalog::name_matches(table, &reference.referenced_table));
+            let authoritative_replacement = latest_schema.is_some()
+                || extra_rows.iter().any(|(table, _)| {
+                    crate::catalog::name_matches(table, &reference.referenced_table)
+                });
             if !authoritative_replacement {
                 if let Some(held) = lookups.holds(
                     &reference.referenced_table,
@@ -257,9 +253,11 @@ impl Cassie {
         }
 
         for (table, mut pending) in pending_by_table {
-            let authoritative_replacement = extra_rows
-                .iter()
-                .any(|(row_table, _)| crate::catalog::name_matches(row_table, table));
+            let authoritative_replacement = extra_schema
+                .is_some_and(|schema| crate::catalog::name_matches(&schema.collection, table))
+                || extra_rows
+                    .iter()
+                    .any(|(row_table, _)| crate::catalog::name_matches(row_table, table));
             let columns = pending
                 .keys()
                 .map(|(column, _)| *column)
@@ -295,7 +293,6 @@ impl Cassie {
 
     fn extra_rows_hold_reference(
         &self,
-        collection: &str,
         reference: &ForeignKeyReference,
         value: &serde_json::Value,
         extra_rows: &[(String, serde_json::Value)],
@@ -306,16 +303,13 @@ impl Cassie {
                 && payload
                     .get(&reference.referenced_column)
                     .is_some_and(|held| {
-                        let schema = extra_schema
-                            .filter(|_| crate::catalog::name_matches(table, collection))
-                            .cloned()
-                            .or_else(|| self.catalog.get_schema(table));
-                        column_value_key(schema.as_ref(), &reference.referenced_column, held)
-                            == column_value_key(
-                                schema.as_ref(),
-                                &reference.referenced_column,
-                                value,
-                            )
+                        let stored = extra_schema
+                            .is_none()
+                            .then(|| self.catalog.get_schema(table))
+                            .flatten();
+                        let schema = extra_schema.or(stored.as_ref());
+                        column_value_key(schema, &reference.referenced_column, held)
+                            == column_value_key(schema, &reference.referenced_column, value)
                     })
         })
     }

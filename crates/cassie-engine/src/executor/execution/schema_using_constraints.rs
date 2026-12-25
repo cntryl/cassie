@@ -3,6 +3,7 @@
 //! key needs types that compare.
 
 use super::Context;
+use crate::app::foreign_key_checks::ForeignKeyReferences;
 use crate::app::Cassie;
 use crate::catalog::FieldConstraint;
 use crate::executor::QueryError;
@@ -36,6 +37,59 @@ impl Retyped {
 }
 
 impl Context<'_> {
+    /// The rewritten table supplies the only valid parent rows. Read children
+    /// through the transaction overlay so a staged deletion or replacement
+    /// supersedes its stored version. Self references are checked with the
+    /// other outbound constraints of the rewritten table.
+    pub(super) fn validate_inbound_references(
+        &self,
+        parent: &CollectionSchema,
+        rows: &[(String, serde_json::Value)],
+        changed: &[&str],
+    ) -> Result<(), QueryError> {
+        if changed.is_empty() {
+            return Ok(());
+        }
+        let catalog = &self.cassie.catalog;
+        for child in catalog.list_collections_canonical() {
+            self.controls.check_interruption()?;
+            if child.name == parent.collection {
+                continue;
+            }
+            let mut keys = catalog.get_constraints(&child.name);
+            keys.retain(|key| {
+                key.references_field
+                    .as_deref()
+                    .is_some_and(|field| changed.contains(&field))
+                    && key.references_table.as_deref().is_some_and(|table| {
+                        catalog
+                            .get_schema(table)
+                            .is_some_and(|schema| schema.collection == parent.collection)
+                    })
+            });
+            if keys.is_empty() {
+                continue;
+            }
+            let schema = catalog.get_schema(&child.name);
+            let mut references = ForeignKeyReferences::default();
+            let batches =
+                self.cassie
+                    .scan_documents_batched_for_session(self.session, &child.name, 1024)?;
+            for document in batches.into_iter().flatten() {
+                self.controls.check_interruption()?;
+                references.collect(&child.name, &keys, &document.payload, schema.as_ref())?;
+            }
+            self.cassie.validate_foreign_key_references_with_rows(
+                self.session,
+                &child.name,
+                &references,
+                rows,
+                Some(parent),
+            )?;
+        }
+        Ok(())
+    }
+
     /// Fails when the new type is a domain that refuses the converted value.
     pub(super) fn verify_domain(
         &self,

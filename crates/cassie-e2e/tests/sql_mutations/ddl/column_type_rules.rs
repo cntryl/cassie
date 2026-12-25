@@ -212,3 +212,187 @@ fn should_refuse_a_type_that_a_self_referencing_key_cannot_compare() {
     // Assert
     assert_eq!((one_side, both_sides), ("42804", "accepted"));
 }
+
+#[test]
+fn should_check_both_retyped_ends_of_a_self_reference_together() {
+    for changes in [
+        "ALTER id TYPE BIGINT USING id + 10, ALTER boss TYPE BIGINT USING boss + 10",
+        "ALTER boss TYPE BIGINT USING boss + 10, ALTER id TYPE BIGINT USING id + 10",
+    ] {
+        // Arrange
+        let fixture = sql_fixture(
+            "type-rules-self-pair",
+            &[
+                "CREATE TABLE staff (id INT PRIMARY KEY, boss INT REFERENCES staff(id))",
+                "INSERT INTO staff VALUES (1, 1)",
+            ],
+        );
+
+        // Act
+        let altered = state(&fixture, &format!("ALTER TABLE staff {changes}"));
+
+        // Assert
+        assert_eq!(altered, "accepted", "{changes}");
+        assert_eq!(
+            fixture.rows("SELECT id, boss FROM staff"),
+            [[Value::Int64(11), Value::Int64(11)]]
+        );
+        assert_eq!(state(&fixture, "INSERT INTO staff VALUES (12, 1)"), "23503");
+    }
+}
+
+#[test]
+fn should_reject_a_retyped_self_reference_when_the_final_key_is_missing() {
+    // Arrange
+    let fixture = sql_fixture(
+        "type-rules-self-missing",
+        &[
+            "CREATE TABLE staff (id INT PRIMARY KEY, boss INT REFERENCES staff(id))",
+            "INSERT INTO staff VALUES (1, 1)",
+        ],
+    );
+
+    // Act
+    let altered = state(
+        &fixture,
+        "ALTER TABLE staff ALTER id TYPE BIGINT USING id + 10, ALTER boss TYPE BIGINT USING boss + 11",
+    );
+
+    // Assert
+    assert_eq!(altered, "23503");
+    assert_eq!(
+        fixture.rows("SELECT id, boss, pg_typeof(id)::text, pg_typeof(boss)::text FROM staff"),
+        [[
+            Value::Int64(1),
+            Value::Int64(1),
+            text("integer"),
+            text("integer")
+        ]]
+    );
+}
+
+#[test]
+fn should_report_the_child_when_retyping_either_end_breaks_a_foreign_key() {
+    // Arrange
+    let fixture = sql_fixture("type-rules-inbound", &[]);
+    fixture
+        .cassie
+        .startup()
+        .expect("initialize database namespaces");
+    run(
+        &fixture,
+        &[
+            "CREATE TABLE parent (id INT PRIMARY KEY)",
+            "CREATE TABLE child (pid INT CONSTRAINT child_link REFERENCES parent(id))",
+            "INSERT INTO parent VALUES (12)",
+            "INSERT INTO child VALUES (12)",
+        ],
+    );
+
+    // Act
+    let errors = [
+        fixture.error("ALTER TABLE child ALTER pid TYPE BIGINT USING pid + 10"),
+        fixture.error("ALTER TABLE parent ALTER id TYPE BIGINT USING id + 30"),
+    ];
+
+    // Assert
+    for error in errors {
+        let cassie_runtime::CassieError::ForeignKeyViolation {
+            table,
+            column,
+            constraint,
+            referenced_table,
+            referenced_column,
+        } = error
+        else {
+            panic!("expected the child reference to fail: {error:?}");
+        };
+        assert_eq!(table, "postgres.public.child");
+        assert_eq!(column, "pid");
+        assert_eq!(constraint, "child_link");
+        assert_eq!(referenced_table, "postgres.public.parent");
+        assert_eq!(referenced_column, "id");
+    }
+    assert_eq!(
+        fixture.rows("SELECT id, pg_typeof(id)::text FROM parent"),
+        [[Value::Int64(12), text("integer")]]
+    );
+    assert_eq!(
+        fixture.rows("SELECT pid, pg_typeof(pid)::text FROM child"),
+        [[Value::Int64(12), text("integer")]]
+    );
+}
+
+#[test]
+fn should_check_only_the_transaction_visible_child_rows_during_a_retype() {
+    // Arrange
+    let fixture = sql_fixture(
+        "type-rules-staged-child",
+        &[
+            "CREATE TABLE parent (id INT PRIMARY KEY)",
+            "CREATE TABLE child (id INT PRIMARY KEY, pid INT REFERENCES parent(id))",
+            "INSERT INTO parent VALUES (1), (2), (12)",
+            "INSERT INTO child VALUES (1, 1), (2, 1)",
+        ],
+    );
+    run(
+        &fixture,
+        &[
+            "BEGIN",
+            "DELETE FROM child WHERE id = 1",
+            "UPDATE child SET pid = 2 WHERE id = 2",
+        ],
+    );
+
+    // Act
+    run(
+        &fixture,
+        &[
+            "ALTER TABLE child ALTER pid TYPE BIGINT USING pid + 10",
+            "COMMIT",
+        ],
+    );
+
+    // Assert
+    assert_eq!(
+        fixture.rows("SELECT id, pid FROM child"),
+        [[Value::Int64(2), Value::Int64(12)]]
+    );
+}
+
+#[test]
+fn should_check_parent_retypes_against_staged_child_inserts_and_deletes() {
+    // Arrange
+    let fixture = sql_fixture(
+        "type-rules-parent-staged",
+        &[
+            "CREATE TABLE parent (id INT PRIMARY KEY)",
+            "CREATE TABLE child (id INT PRIMARY KEY, pid INT REFERENCES parent(id))",
+            "INSERT INTO parent VALUES (12)",
+            "INSERT INTO child VALUES (1, 12), (2, 12)",
+        ],
+    );
+    let retype = "ALTER TABLE parent ALTER id TYPE BIGINT USING id + 30";
+    run(
+        &fixture,
+        &[
+            "BEGIN",
+            "DELETE FROM child WHERE id = 1",
+            "UPDATE child SET pid = NULL WHERE id = 2",
+            "SAVEPOINT before_child",
+            "INSERT INTO child VALUES (3, 12)",
+        ],
+    );
+
+    // Act
+    let rejected = state(&fixture, retype);
+    run(&fixture, &["ROLLBACK TO before_child", retype, "COMMIT"]);
+
+    // Assert
+    assert_eq!(rejected, "23503");
+    assert_eq!(fixture.rows("SELECT id FROM parent"), [[Value::Int64(42)]]);
+    assert_eq!(
+        fixture.rows("SELECT id, pid FROM child"),
+        [[Value::Int64(2), Value::Null]]
+    );
+}

@@ -51,6 +51,8 @@ pub(super) struct PreparedUsing {
     data_type: DataType,
     stored: Prepared,
     staged: Vec<(String, Prepared)>,
+    /// A multi-action ALTER checks the keys on its combined final image.
+    references_prechecked: bool,
 }
 
 pub(super) struct Context<'a> {
@@ -82,6 +84,7 @@ impl Context<'_> {
                     data_type: data_type.clone(),
                     stored,
                     staged,
+                    references_prechecked: true,
                 };
                 preview.retype(field, data_type, &rewrite.retyped.constraints);
                 self.validate_preview(&using, &preview)?;
@@ -91,11 +94,19 @@ impl Context<'_> {
                 preview.apply(operation)?;
             }
         }
-        self.validate_final_preview(&preview)?;
+        let changed = prepared
+            .iter()
+            .map(|using| using.field.as_str())
+            .collect::<Vec<_>>();
+        self.validate_final_preview(&preview, &changed)?;
         Ok(prepared)
     }
 
-    fn validate_final_preview(&self, preview: &Preview<'_>) -> Result<(), QueryError> {
+    fn validate_final_preview(
+        &self,
+        preview: &Preview<'_>,
+        changed: &[&str],
+    ) -> Result<(), QueryError> {
         let rows = self
             .cassie
             .scan_documents_batched_for_session(self.session, preview.table, 1024)
@@ -111,7 +122,13 @@ impl Context<'_> {
             preview.collect(&payload, &keys, &mut references)?;
             payloads.push(payload);
         }
-        self.validate_references(preview.table, &preview.schema, &references, payloads)
+        self.validate_references(
+            preview.table,
+            &preview.schema,
+            &references,
+            payloads,
+            changed,
+        )
     }
 
     fn validate_preview(
@@ -135,17 +152,15 @@ impl Context<'_> {
             let changes = changes.as_slice().iter();
             changes.map(move |(id, payload)| preview.row(collection, id, payload.clone()))
         });
-        let rows = stored
+        // Check each converted value now. The other end of a foreign key
+        // can still change before this statement's final preview.
+        for payload in stored
             .chain(changed)
-            .filter(|payload| preview.has_every_default(payload))
-            .collect::<Vec<_>>();
-        let mut references = ForeignKeyReferences::default();
-        let keys = preview.changed_keys();
-        for payload in &rows {
-            preview.check(payload)?;
-            preview.collect(payload, &keys, &mut references)?;
+            .filter(|row| preview.has_every_default(row))
+        {
+            preview.check(&payload)?;
         }
-        self.validate_references(preview.table, &preview.schema, &references, rows)
+        Ok(())
     }
 
     fn validate_references(
@@ -154,20 +169,20 @@ impl Context<'_> {
         schema: &CollectionSchema,
         references: &ForeignKeyReferences,
         rows: Vec<serde_json::Value>,
+        changed: &[&str],
     ) -> Result<(), QueryError> {
         let rows = rows
             .into_iter()
             .map(|payload| (table.to_owned(), payload))
             .collect::<Vec<_>>();
-        self.cassie
-            .validate_foreign_key_references_with_rows(
-                self.session,
-                table,
-                references,
-                &rows,
-                Some(schema),
-            )
-            .map_err(QueryError::from)
+        self.cassie.validate_foreign_key_references_with_rows(
+            self.session,
+            table,
+            references,
+            &rows,
+            Some(schema),
+        )?;
+        self.validate_inbound_references(schema, &rows, changed)
     }
 
     fn rewrite<'a>(
@@ -421,6 +436,7 @@ impl Context<'_> {
             data_type: data_type.clone(),
             stored,
             staged,
+            references_prechecked: false,
         };
         self.apply_prepared(table, prepared, &mut Preserved::default())
     }
@@ -436,6 +452,7 @@ impl Context<'_> {
             data_type,
             stored,
             staged,
+            references_prechecked,
         } = prepared;
         let default_change = self.default_change(table, &field, data_type.flattened())?;
         let (mut prepared, prepared_memory) = stored.into_parts();
@@ -469,7 +486,8 @@ impl Context<'_> {
             });
         }
         let rows = self.rewritten_rows(table, &field, &writes, &staged, preserved)?;
-        let (retyped, indexes) = self.validate_rewritten(table, &field, &data_type, rows)?;
+        let (retyped, indexes) =
+            self.validate_rewritten(table, &field, &data_type, rows, references_prechecked)?;
         self.controls.check_interruption()?;
         for (id, _) in &writes {
             self.cassie
@@ -547,6 +565,7 @@ impl Context<'_> {
         field: &str,
         data_type: &DataType,
         rows: Vec<serde_json::Value>,
+        references_prechecked: bool,
     ) -> Result<(constraints::Retyped, Vec<IndexMeta>), QueryError> {
         let schema = self
             .cassie
@@ -561,11 +580,6 @@ impl Context<'_> {
             Cassie::validate_row_constraints_in(schema, table, payload, &constraints)?;
         }
         let indexes = self.indexes_with_type(table, field, data_type, &rows.iter())?;
-        let mut references = ForeignKeyReferences::default();
-        constraints.retain(|constraint| preview::key_joins(constraint, table, field));
-        for payload in &rows {
-            references.collect(table, &constraints, payload, schema)?;
-        }
         for index in indexes.iter().filter(|index| index.unique) {
             let definition = self.cassie.index_key_definition_with_type(
                 table,
@@ -590,7 +604,14 @@ impl Context<'_> {
                 keys.push(key);
             }
         }
-        self.validate_references(table, &retyped.schema, &references, rows)?;
+        if !references_prechecked {
+            let mut references = ForeignKeyReferences::default();
+            constraints.retain(|constraint| preview::key_joins(constraint, table, field));
+            for payload in &rows {
+                references.collect(table, &constraints, payload, schema)?;
+            }
+            self.validate_references(table, &retyped.schema, &references, rows, &[field])?;
+        }
         Ok((retyped, indexes))
     }
 

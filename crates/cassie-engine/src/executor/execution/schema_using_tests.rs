@@ -76,6 +76,29 @@ fn should_retain_using_output_admission_until_prepared_values_are_released() {
 }
 
 #[test]
+fn should_refuse_a_drop_of_a_column_added_in_the_same_alter_table() {
+    // Arrange
+    let (session, cassie) = fixture();
+
+    // Act
+    let error = cassie
+        .execute_sql(
+            &session,
+            "ALTER TABLE char_using ADD COLUMN c INT, DROP COLUMN c",
+            vec![],
+        )
+        .expect_err("the column was absent when the statement began");
+
+    // Assert
+    assert_eq!(error.sql_state(), "42703");
+    assert_unmodified(&cassie, &session);
+    let missing = cassie
+        .execute_sql(&session, "SELECT c FROM char_using", vec![])
+        .expect_err("the added column was never published");
+    assert_eq!(missing.sql_state(), "42703");
+}
+
+#[test]
 fn should_reject_using_padding_before_any_rewrite_mutation() {
     // Arrange
     let (session, cassie) = fixture();

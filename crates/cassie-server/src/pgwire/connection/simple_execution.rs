@@ -234,7 +234,7 @@ async fn execute_simple_statement(
                         |registration| transactions::ActiveQuery {
                             registration,
                             controls,
-                            completion,
+                            completion: completion.map(Box::new),
                         },
                     )))
                 }

@@ -105,7 +105,7 @@ fn should_give_catalog_columns_the_types_of_postgresql() {
 
 /// Refs #2352.
 #[test]
-fn should_require_connect_for_database_size_by_name_and_oid() {
+fn should_require_connect_for_both_database_size_overloads() {
     // Arrange
     let mut database = Database::with(&["CREATE DATABASE analytics"]);
     database.add_login("reader");
@@ -135,7 +135,7 @@ fn should_require_connect_for_database_size_by_name_and_oid() {
 
 /// Refs #2419.
 #[test]
-fn should_resolve_privileges_by_object_oid_for_admin_and_reader() {
+fn should_resolve_privileges_by_object_oid_for_each_role() {
     // Arrange
     let mut database = Database::with(&["CREATE TABLE a (n INT)"]);
     database.add_login("reader");

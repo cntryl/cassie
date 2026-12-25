@@ -47,7 +47,7 @@ fn should_keep_the_search_scores_of_other_sessions_beside_a_truncated_table() {
 /// A committed posting list is also private to the original rows when a
 /// transaction has replaced the table with an empty generation.
 #[test]
-fn should_ignore_committed_text_and_vector_candidates_after_a_private_truncate() {
+fn should_ignore_committed_search_candidates_after_a_private_truncate() {
     // Arrange
     let config = crate::support_sql::with_test_root_password(CassieRuntimeConfig::default());
     let cassie = Cassie::new_in_memory_with_config(config).expect("memory server");

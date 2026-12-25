@@ -109,7 +109,7 @@ fn should_convert_the_column_that_a_type_change_names() {
 
 /// Refs #2412.
 #[test]
-fn should_resolve_quoted_using_inputs_by_their_own_names_and_types() {
+fn should_resolve_each_quoted_using_input_by_its_declared_column() {
     // Arrange
     let mut database = Database::with(&[
         r#"CREATE TABLE q ("Num" INT, """Num""" CHAR(3)[], result TEXT)"#,

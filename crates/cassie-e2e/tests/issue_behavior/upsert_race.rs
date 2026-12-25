@@ -70,7 +70,7 @@ fn should_apply_a_later_update_to_the_row_that_won_the_key() {
 
 /// Refs #2102.
 #[test]
-fn should_keep_the_winner_and_discard_a_dependent_write_on_a_lost_upsert() {
+fn should_discard_a_dependent_write_on_a_lost_upsert() {
     // Arrange
     let fixture = sql_fixture("issue-upsert-race-refused", &SETUP);
     let other = fixture.cassie.create_session("other", None);

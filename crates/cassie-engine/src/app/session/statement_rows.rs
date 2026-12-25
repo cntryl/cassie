@@ -188,7 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn should_reuse_row_claims_on_retry_and_preserve_the_previous_writer() {
+    fn should_preserve_the_previous_writers_row_claims_on_retry() {
         // Arrange
         let controls = controls(4096);
         let mut session = CassieSession::new("root".into(), None);

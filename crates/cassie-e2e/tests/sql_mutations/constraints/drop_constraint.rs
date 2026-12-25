@@ -141,13 +141,13 @@ fn should_keep_reservation_when_primary_key_remains_after_unique_drop() {
     cassie.startup().expect("startup");
     let session = cassie.create_session("tester", None);
     for sql in [
-            "CREATE TABLE drop_unique_keep_primary (id TEXT, CONSTRAINT id_pk PRIMARY KEY (id))",
-            "ALTER TABLE drop_unique_keep_primary ADD CONSTRAINT id_uq UNIQUE (id)",
-            "INSERT INTO drop_unique_keep_primary (id) VALUES ('same')",
-            "ALTER TABLE drop_unique_keep_primary DROP CONSTRAINT id_uq",
-        ] {
-            cassie.execute_sql(&session, sql, vec![]).expect(sql);
-        }
+        "CREATE TABLE drop_unique_keep_primary (id TEXT, CONSTRAINT id_pk PRIMARY KEY (id))",
+        "ALTER TABLE drop_unique_keep_primary ADD CONSTRAINT id_uq UNIQUE (id)",
+        "INSERT INTO drop_unique_keep_primary (id) VALUES ('same')",
+        "ALTER TABLE drop_unique_keep_primary DROP CONSTRAINT id_uq",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect(sql);
+    }
 
     // Act
     let duplicate = cassie.execute_sql(

@@ -178,7 +178,7 @@ fn should_type_every_single_character_catalog_column() {
 }
 
 #[test]
-fn should_distinguish_catalog_character_columns_in_joins_and_report_type_alignment() {
+fn should_preserve_catalog_character_types_across_joined_sources() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE ordinary (relkind TEXT)",
@@ -199,7 +199,7 @@ fn should_distinguish_catalog_character_columns_in_joins_and_report_type_alignme
 }
 
 #[test]
-fn should_report_textual_array_and_jsonb_keys_when_a_unique_index_is_built() {
+fn should_report_native_key_text_when_a_unique_index_is_built() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE d (a INT[], j JSONB)",

@@ -361,7 +361,7 @@ fn should_check_only_the_transaction_visible_child_rows_during_a_retype() {
 }
 
 #[test]
-fn should_check_parent_retypes_against_staged_child_inserts_and_deletes() {
+fn should_check_parent_retypes_against_visible_child_rows() {
     // Arrange
     let fixture = sql_fixture(
         "type-rules-parent-staged",

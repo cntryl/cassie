@@ -249,7 +249,7 @@ fn age(fixture: &SqlFixture) {
 }
 
 #[test]
-fn should_keep_explicit_identity_columns_and_shadowing_ctes_in_insert_sources() {
+fn should_respect_explicit_columns_in_insert_sources_with_historical_views() {
     // Arrange
     let fixture = sql_fixture("declared_columns_older_source_identity", SETUP);
     age(&fixture);

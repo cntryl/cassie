@@ -405,7 +405,7 @@ fn should_keep_the_other_sessions_row_when_the_proposed_row_was_deleted() {
 }
 
 #[test]
-fn should_refuse_commit_when_the_conflicting_key_was_deleted_and_proposed_again() {
+fn should_refuse_commit_when_a_deleted_conflicting_key_is_proposed_again() {
     // Arrange
     let race = Race::new(&[DAILY]);
 

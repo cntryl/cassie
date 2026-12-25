@@ -98,7 +98,7 @@ pub(super) struct ActiveQuery {
     pub(super) registration: PgwireQueryCancellationGuard,
     pub(super) controls: QueryExecutionControls,
     /// The statement's encoded tag, which waits for successful publication.
-    pub(super) completion: Option<OwnedFrameStorage>,
+    pub(super) completion: Option<Box<OwnedFrameStorage>>,
 }
 
 /// Whether a query's implicit transaction commits on the statement's own
@@ -165,7 +165,7 @@ pub(super) fn finish_commit_trace(trace: Option<tracing::Span>, error: Option<&C
 async fn write_held_tag(
     write_half: &mut (impl AsyncWrite + Unpin),
     trace: Option<tracing::Span>,
-    completion: Option<OwnedFrameStorage>,
+    completion: Option<Box<OwnedFrameStorage>>,
 ) -> Result<(), std::io::Error> {
     let mut written = Ok(());
     if let Some(completion) = completion {

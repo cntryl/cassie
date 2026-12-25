@@ -296,9 +296,12 @@ run against these additions:
   `dattablespace` identifies `pg_default` in `pg_tablespace`, which lists
   `pg_default` and `pg_global`. `shobj_description(oid, name)` returns NULL
   for shared objects. `pg_database_size` takes a name or an OID and needs
-  CONNECT on the database. The published Midge API does not give the size of its
-  files, so the result is the sum of the stored keys and values. It is not the
-  space on disk, and every call reads the whole database.
+  CONNECT on the database. It sums the live key and value bytes in that
+  database's Midge family using the same units as the
+  [capacity report](capacity-management.md). Each call scans the family and
+  uses the statement snapshot when it covers that database. Other families
+  and physical file sizes are outside this measurement. The published Midge
+  API provides no per-database physical size.
 - `pg_attribute` has `attstattarget` (-1) and `attacl` (NULL); `pg_constraint`
   has `contypid`, `connoinherit`, `conislocal` and `coninhcount`, lists domain
   CHECK constraints, and types `conkey` and `confkey` as `smallint[]`.

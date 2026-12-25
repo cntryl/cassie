@@ -153,7 +153,7 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
 ) -> ConnectionStep {
     let trace_parent = state.pending_trace_parent.take();
     let Some(message) = admission
-        .read(read_accounted_frontend_message(
+        .read_started(read_accounted_frontend_message(
             reader,
             &state.portal_memory_controls,
         ))
@@ -164,6 +164,7 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
     let (message, body_memory) = match message {
         Ok(message) => message,
         Err(FrontendReadError::Frame(HandshakeError::Closed)) => return ConnectionStep::Break,
+        Err(_) if admission.refused() => return ConnectionStep::Break,
         Err(error) => {
             return reject_frontend_read(runtime, write_half, state, awaiting_sync, session, error)
                 .await;

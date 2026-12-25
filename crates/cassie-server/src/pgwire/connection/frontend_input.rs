@@ -39,10 +39,19 @@ impl<'a> DispatchAdmission<'a> {
 
     /// Reads the next message, unless the server stops or the client is gone.
     pub(super) async fn read<T>(&self, read: impl Future<Output = T>) -> Option<T> {
+        if self.refused() {
+            return None;
+        }
+        self.read_started(read).await
+    }
+
+    /// Complete a frame whose tag was already read. When shutdown wins that
+    /// poll, only a Sync can reach here. Never wait for missing payload bytes.
+    pub(super) async fn read_started<T>(&self, read: impl Future<Output = T>) -> Option<T> {
         if self.disconnected.load(Ordering::Relaxed) {
             return None;
         }
-        let result = self.read_more(read).await?;
+        let result = self.poll_read(read).await?;
         if self.shutdown.is_requested() {
             self.mark_refused();
         }
@@ -55,6 +64,10 @@ impl<'a> DispatchAdmission<'a> {
         if self.refused() {
             return None;
         }
+        self.poll_read(read).await
+    }
+
+    async fn poll_read<T>(&self, read: impl Future<Output = T>) -> Option<T> {
         tokio::select! {
             biased;
             result = read => {

@@ -33,7 +33,7 @@ fn should_answer_from_the_table_after_a_truncate() {
 
 /// Refs #2600.
 #[test]
-fn should_verify_fractional_timestamps_and_nondefault_array_bounds() {
+fn should_verify_a_projection_of_fractional_timestamps_with_bounded_arrays() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE t (id INT PRIMARY KEY, a TIMESTAMP, i INT[])",

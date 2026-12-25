@@ -149,7 +149,7 @@ fn should_sort_a_materialized_view_by_the_type_of_each_column() {
 
 /// Refs #2503.
 #[test]
-fn should_distinguish_json_documents_and_sql_null_after_refresh() {
+fn should_distinguish_json_documents_from_sql_null_after_refresh() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE n (id INT PRIMARY KEY, j JSON, b JSONB)",

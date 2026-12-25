@@ -193,7 +193,7 @@ fn should_refuse_arguments_as_the_pattern_functions_do() {
 }
 
 #[test]
-fn should_preserve_the_greedy_and_non_greedy_groups_of_one_match() {
+fn should_preserve_each_capture_in_a_match_with_mixed_quantifiers() {
     // Arrange
     let fixture = patterns("issue-2136-mixed-quantifiers");
 

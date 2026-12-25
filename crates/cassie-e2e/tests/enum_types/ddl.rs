@@ -342,7 +342,7 @@ fn should_reject_an_enum_as_a_domain_base_type_with_sqlstate_0a000() {
 }
 
 #[test]
-fn should_convert_a_column_to_an_enum_and_an_enum_array_with_using() {
+fn should_convert_a_column_to_an_enum_array_via_an_enum_with_using() {
     // Arrange
     let fixture = fixture_with_state("enum_alter_column_type");
     fixture

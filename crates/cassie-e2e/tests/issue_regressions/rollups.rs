@@ -40,7 +40,7 @@ fn should_answer_from_a_rollup_as_from_its_table() {
 
 /// Refs #2445.
 #[test]
-fn should_keep_sql_null_and_jsonb_null_in_separate_rollup_groups() {
+fn should_group_sql_null_separately_from_jsonb_null_in_a_rollup() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE ev (id INT PRIMARY KEY, at TIMESTAMP, g JSONB)",

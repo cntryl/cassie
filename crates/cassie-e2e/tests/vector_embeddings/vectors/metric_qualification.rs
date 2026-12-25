@@ -624,6 +624,15 @@ fn should_preserve_vector_window_boundary_contract() {
     .expect("overflow body");
     assert!(cassie::rest::search::vector_search(&cassie, "vectors", &body).is_err());
     assert!(cassie.execute_sql(&session,"SELECT _id, vector_distance(embedding,'[0,0,0]') AS distance FROM vectors ORDER BY distance LIMIT 9223372036854775807 OFFSET 9223372036854775807",vec![]).is_err());
+    let limit = "SELECT _id, vector_distance(embedding, '[0,0,0]') AS distance FROM vectors \
+                 ORDER BY distance LIMIT 1 OFFSET 9223372036854775807";
+    assert!(cassie.execute_sql(&session, limit, vec![]).is_err());
+    let last = limit.replace("9223372036854775807", "9223372036854775806");
+    assert!(cassie
+        .execute_sql(&session, &last, vec![])
+        .expect("last representable vector window")
+        .rows()
+        .is_empty());
     assert_eq!(
         cassie.metrics()["query"]["current_accounted_memory_bytes"],
         0

@@ -183,6 +183,25 @@ impl StorageScopeGuard {
     }
 }
 
+impl Midge {
+    /// Runs `operation` with writes that take effect at once, as those of a DML
+    /// statement do, also within a DDL statement of a transaction. It still
+    /// reads what the transaction has staged.
+    pub(crate) fn with_immediate_writes<T>(&self, operation: impl FnOnce() -> T) -> T {
+        let _scope = self
+            .has_staged_transactional_ddl_scope()
+            .then(|| ACTIVE_STORAGE_SCOPE.with(|current| current.borrow().clone()))
+            .flatten()
+            .map(|scope| {
+                StorageScopeGuard::enter(ActiveStorageScope {
+                    stage_writes: false,
+                    ..scope
+                })
+            });
+        operation()
+    }
+}
+
 impl Drop for StorageScopeGuard {
     fn drop(&mut self) {
         ACTIVE_STORAGE_SCOPE.with(|current| current.replace(self.previous.take()));

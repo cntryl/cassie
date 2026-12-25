@@ -1,6 +1,6 @@
 //! The word `COLUMN` in an `ALTER TABLE` action is optional (#2173).
 
-use crate::parser::{parse_statement, QueryStatement};
+use crate::parser::{parse_statement, QueryStatement, SqlErrorKind};
 
 /// The parsed action of `ALTER TABLE probe {action}` as text.
 fn parsed(action: &str) -> String {
@@ -69,5 +69,79 @@ fn should_read_a_name_that_begins_like_a_clause_as_a_column_name() {
     // Assert
     for (action, actual, expected) in parsed {
         assert!(actual.starts_with(expected), "{action}: {actual}");
+    }
+}
+
+#[test]
+fn should_parse_the_new_name_of_a_constraint() {
+    // Arrange
+    let actions = [
+        ("RENAME CONSTRAINT Old TO nEw", "old", "new"),
+        ("rename constraint \"A b\" to \"c.D\"", "A b", "c.D"),
+        ("RENAME CONSTRAINT total TO tomorrow", "total", "tomorrow"),
+    ];
+
+    // Act
+    let parsed = actions.map(|(action, from, to)| {
+        let expected = format!("RenameConstraint {{ from: {from:?}, to: {to:?} }}");
+        (action, parsed(action), expected)
+    });
+
+    // Assert
+    for (action, actual, expected) in parsed {
+        assert_eq!(actual, expected, "{action}");
+    }
+}
+
+#[test]
+fn should_refuse_a_constraint_rename_with_another_shape() {
+    // Arrange
+    let actions = [
+        "RENAME CONSTRAINT a",
+        "RENAME CONSTRAINT a b",
+        "RENAME CONSTRAINT a TO",
+        "RENAME CONSTRAINT TO b",
+        "RENAME CONSTRAINT a TO b c",
+        "RENAME CONSTRAINT a TO b.c",
+        "RENAME CONSTRAINT \"a\".x TO b",
+        "RENAME CONSTRAINT a TO (b)",
+        "RENAME CONSTRAINT a TO b, ADD x INT",
+    ];
+
+    // Act
+    let kinds = actions.map(|action| {
+        parse_statement(&format!("ALTER TABLE probe {action}"))
+            .err()
+            .map(|error| (action, error.kind()))
+    });
+
+    // Assert
+    assert_eq!(
+        kinds,
+        actions.map(|action| Some((action, SqlErrorKind::Syntax)))
+    );
+}
+
+#[test]
+fn should_leave_the_name_of_an_unnamed_constraint_open() {
+    // Arrange
+    let actions = [
+        "ADD UNIQUE (a, b)",
+        "ADD CHECK (a > 0)",
+        "ADD FOREIGN KEY (a) REFERENCES p (id)",
+    ];
+
+    // Act
+    let parsed = actions.map(parsed);
+
+    // Assert
+    for (action, actual) in actions.iter().zip(parsed) {
+        assert!(actual.starts_with("AddConstraint"), "{action}: {actual}");
+        for name in ["unique_name", "check_name", "foreign_key_name"] {
+            assert!(
+                actual.contains(&format!("{name}: None")),
+                "{action}: {actual}"
+            );
+        }
     }
 }

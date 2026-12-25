@@ -32,6 +32,25 @@ impl Cassie {
         Ok(())
     }
 
+    /// `value` in the form that a row stores it in `field`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the column cannot hold the value.
+    pub(crate) fn stored_field_value(
+        field: &cassie_catalog::FieldMeta,
+        value: serde_json::Value,
+    ) -> Result<serde_json::Value, CassieError> {
+        let mut payload = serde_json::json!({ field.name.as_str(): value });
+        super::canonical_values::canonicalize_typed_values(
+            std::slice::from_ref(field),
+            &mut payload,
+        );
+        let value = payload[field.name.as_str()].take();
+        Self::validate_value_against_data_type(&field.name, &field.data_type, &value)?;
+        Ok(value)
+    }
+
     pub(crate) fn validate_value_against_data_type(
         field: &str,
         expected: &crate::types::DataType,

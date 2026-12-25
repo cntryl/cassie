@@ -823,7 +823,8 @@ fn validate_alter_command<A: Clone>(
         }
         AlterTableOperation::AddConstraint { .. }
         | AlterTableOperation::AddUniqueConstraintUsingIndex { .. }
-        | AlterTableOperation::DropConstraint { .. } => {
+        | AlterTableOperation::DropConstraint { .. }
+        | AlterTableOperation::RenameConstraint { .. } => {
             validate_alter_constraint_command(&statement.operation)?;
         }
         AlterTableOperation::DropColumn { field, .. } => {

@@ -394,6 +394,14 @@ impl SequenceMeta {
         Ok(value)
     }
 
+    /// `count` calls of `nextval`, applied in place.
+    ///
+    /// # Errors
+    /// Returns `2200H` when a non-cycling sequence is exhausted.
+    pub fn advance_by(&mut self, count: usize) -> Result<Vec<i64>, SequenceError> {
+        (0..count).map(|_| self.advance()).collect()
+    }
+
     /// `setval`, applied in place.
     ///
     /// # Errors

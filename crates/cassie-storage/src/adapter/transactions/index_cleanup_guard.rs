@@ -5,8 +5,9 @@ use crate::adapter::schema_cleanup::{
 };
 use crate::adapter::CassieError;
 use crate::adapter::{QueryMemoryReservation, StorageRequestContext};
-use crate::catalog::IndexMeta;
+use crate::catalog::{canonical_relation_name, IndexMeta};
 use cassie_core::request::accounted::allocation::try_reserve_vec;
+use cntryl_lexkey::LexKey;
 
 struct IndexEntry<'a> {
     metadata: guard_decode::Decoded<IndexMeta>,
@@ -226,58 +227,110 @@ impl<'a> IndexCleanupCommitGuard<'a> {
                 }
                 PendingSchemaCleanupAction::View { .. } => continue,
             };
-            let mut matched = None;
-            for entry in &self.indexes {
+            self.validate_index_marker(table, index, controls)?;
+        }
+        Ok(())
+    }
+
+    /// Checks that a staged index cleanup still finds the definition that the
+    /// transaction read, or that the transaction removed it as well.
+    fn validate_index_marker(
+        &self,
+        table: &str,
+        index: &str,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<(), CassieError> {
+        let mut matched = None;
+        for entry in &self.indexes {
+            controls.check_interruption()?;
+            let metadata = &entry.metadata.value;
+            if guard_decode::names_match(&metadata.collection, table, Some(controls))?
+                && same_index(&metadata.name, index, controls)?
+            {
+                if matched.is_some() {
+                    return Err(CassieError::Unsupported(
+                        "staged index cleanup target is ambiguous".to_owned(),
+                    ));
+                }
+                matched = Some(entry);
+            }
+        }
+        let Some(entry) = matched else {
+            // The index had this table name only inside the transaction, and a
+            // later DROP COLUMN or DROP TABLE removed its definition (#2328).
+            for source in &self.sources {
                 controls.check_interruption()?;
-                let metadata = &entry.metadata.value;
-                if guard_decode::names_match(&metadata.collection, table, Some(controls))?
-                    && (guard_decode::names_match(&metadata.name, index, Some(controls))?
-                        || guard_decode::names_match(index, &metadata.name, Some(controls))?)
+                if guard_decode::names_match(&source.collection, table, Some(controls))?
+                    && same_index(&source.name, index, controls)?
                 {
-                    if matched.is_some() {
-                        return Err(CassieError::Unsupported(
-                            "staged index cleanup target is ambiguous".to_owned(),
-                        ));
-                    }
-                    matched = Some(entry);
+                    return self.require_removed_index(index, controls);
                 }
             }
-            let entry = matched.ok_or_else(|| {
-                CassieError::Unsupported(
-                    "staged index cleanup lost its metadata witness".to_owned(),
-                )
-            })?;
-            match &entry.change.expected {
-                ExpectedStorageValue::Missing => {}
-                ExpectedStorageValue::Present(expected) => {
-                    let actual = entry.change.value.as_deref().ok_or_else(|| {
-                        CassieError::Unsupported(
-                            "staged index cleanup lost its metadata".to_owned(),
-                        )
-                    })?;
-                    if expected.len() != actual.len() {
-                        return Err(CassieError::Unsupported(
-                            "staged index cleanup metadata changed".to_owned(),
-                        ));
-                    }
-                    for (left, right) in expected.chunks(4096).zip(actual.chunks(4096)) {
-                        controls.check_interruption()?;
-                        if left != right {
-                            return Err(CassieError::Unsupported(
-                                "staged index cleanup metadata changed".to_owned(),
-                            ));
-                        }
-                    }
-                }
-                ExpectedStorageValue::Untracked => {
-                    return Err(CassieError::Unsupported(
-                        "staged index cleanup requires a retained metadata preimage".to_owned(),
-                    ))
-                }
+            return Err(CassieError::Unsupported(
+                "staged index cleanup lost its metadata witness".to_owned(),
+            ));
+        };
+        match &entry.change.expected {
+            ExpectedStorageValue::Missing => Ok(()),
+            ExpectedStorageValue::Present(expected) => match entry.change.value.as_deref() {
+                Some(actual) => require_same_metadata(expected, actual, controls),
+                // COMMIT still compares the definition with the one that is
+                // removed here.
+                None => self.require_removed_index(index, controls),
+            },
+            ExpectedStorageValue::Untracked => Err(CassieError::Unsupported(
+                "staged index cleanup requires a retained metadata preimage".to_owned(),
+            )),
+        }
+    }
+
+    /// Refuses a cleanup whose index lives on under another table name: the
+    /// cleanup would not find it.
+    fn require_removed_index(
+        &self,
+        index: &str,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<(), CassieError> {
+        for entry in &self.indexes {
+            controls.check_interruption()?;
+            if entry.change.value.is_some()
+                && same_index(&entry.metadata.value.name, index, controls)?
+            {
+                return Err(CassieError::Unsupported(
+                    "staged index cleanup lost its metadata".to_owned(),
+                ));
             }
         }
         Ok(())
     }
+}
+
+/// Whether two index names are the same, with or without a schema.
+fn same_index(
+    left: &str,
+    right: &str,
+    controls: &StorageRequestContext<'_>,
+) -> Result<bool, CassieError> {
+    Ok(guard_decode::names_match(left, right, Some(controls))?
+        || guard_decode::names_match(right, left, Some(controls))?)
+}
+
+fn require_same_metadata(
+    expected: &[u8],
+    actual: &[u8],
+    controls: &StorageRequestContext<'_>,
+) -> Result<(), CassieError> {
+    let changed = || CassieError::Unsupported("staged index cleanup metadata changed".to_owned());
+    if expected.len() != actual.len() {
+        return Err(changed());
+    }
+    for (left, right) in expected.chunks(4096).zip(actual.chunks(4096)) {
+        controls.check_interruption()?;
+        if left != right {
+            return Err(changed());
+        }
+    }
+    Ok(())
 }
 
 fn copy_name(name: &str, controls: &StorageRequestContext<'_>) -> Result<String, CassieError> {
@@ -328,7 +381,21 @@ fn count_staged_targets(
     Ok((index_count, marker_count, source_count))
 }
 
-/// Resolves the retained collection witness for a staged index-source deletion.
+/// Reads the table and index name back from an index key. `None` when these
+/// names do not lead to the same key.
+fn index_key_names(key: &[u8]) -> Option<(String, String)> {
+    let prefix = super::super::key_encoding::index_prefix();
+    let names = std::str::from_utf8(key.strip_prefix(prefix.as_slice())?).ok()?;
+    let mut names = names.split(char::from(LexKey::SEPARATOR));
+    let collection = canonical_relation_name(names.next()?, names.next()?, names.next()?);
+    let index = names.next()?;
+    (names.next().is_none() && Midge::index_key(&collection, index) == key)
+        .then(|| (collection, index.to_owned()))
+}
+
+/// Resolves the collection of a staged index-source deletion from the other
+/// staged index entries, or from the key when the table had that name only
+/// inside this transaction (#2333).
 fn missing_index_source(
     indexes: &[IndexEntry<'_>],
     key: &[u8],
@@ -348,11 +415,23 @@ fn missing_index_source(
             found = Some((collection, suffix));
         }
     }
-    let (collection, suffix) = found.ok_or_else(|| {
-        CassieError::Unsupported(
-            "staged index source has no retained collection witness".to_owned(),
-        )
-    })?;
+    let _names_memory = controls.reserve_query_memory(key.len().saturating_mul(2))?;
+    let named = if found.is_none() {
+        index_key_names(key)
+    } else {
+        None
+    };
+    let (collection, suffix) = found
+        .or_else(|| {
+            named
+                .as_ref()
+                .map(|(collection, name)| (collection.as_str(), name.as_bytes()))
+        })
+        .ok_or_else(|| {
+            CassieError::Unsupported(
+                "staged index source has no retained collection witness".to_owned(),
+            )
+        })?;
     controls.check_interruption()?;
     let name = std::str::from_utf8(suffix).map_err(|_| {
         CassieError::Unsupported("staged index source name is not UTF-8".to_owned())
@@ -373,4 +452,29 @@ fn missing_index_source(
         name: name_copy,
         _memory: memory,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{index_key_names, Midge};
+
+    #[test]
+    fn should_read_the_names_back_from_an_index_key() {
+        // Arrange
+        let names = [
+            ("postgres.public.k_old", "k1_pkey"),
+            ("postgres.public.\"K1\"", "K1_pkey"),
+            ("postgres.\"s.1\".\"a \"\"b\"", "i.v"),
+        ];
+
+        // Act
+        let read = names.map(|(table, index)| index_key_names(&Midge::index_key(table, index)));
+
+        // Assert
+        assert_eq!(
+            read,
+            names.map(|(table, index)| Some((table.to_owned(), index.to_owned())))
+        );
+        assert_eq!(index_key_names(b"another key"), None);
+    }
 }

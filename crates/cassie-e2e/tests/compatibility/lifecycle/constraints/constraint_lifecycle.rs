@@ -97,23 +97,23 @@ fn should_reject_check_validation_without_mutating_catalog() {
 }
 
 #[test]
-fn should_reject_check_constraint_rename_without_mutating_catalog() {
+fn should_rename_a_check_constraint_in_the_catalog() {
     // Arrange
     let runtime = current_thread_runtime();
     runtime.block_on(async {
-        let server = CompatibilityServer::start("named_check_rename_unsupported").await;
+        let server = CompatibilityServer::start("named_check_rename").await;
         let (client, connection) = server.connect().await;
         create_named_check_fixture(&client).await;
 
         // Act
-        let rename_error = client
+        client
             .batch_execute(
                 "ALTER TABLE compat_check_lifecycle \
                  RENAME CONSTRAINT compat_check_lifecycle_name \
                  TO compat_check_lifecycle_renamed",
             )
             .await
-            .expect_err("CHECK constraint rename remains unsupported");
+            .expect("rename the CHECK constraint");
         let original_constraints: i64 = client
             .query_one(
                 "SELECT count(*) FROM pg_catalog.pg_constraint \
@@ -121,7 +121,7 @@ fn should_reject_check_constraint_rename_without_mutating_catalog() {
                 &[],
             )
             .await
-            .expect("inspect the original constraint after the rejected rename")
+            .expect("look for the old name after the rename")
             .get(0);
         let renamed_constraints: i64 = client
             .query_one(
@@ -130,13 +130,12 @@ fn should_reject_check_constraint_rename_without_mutating_catalog() {
                 &[],
             )
             .await
-            .expect("check that the rejected rename published no new name")
+            .expect("look for the new name after the rename")
             .get(0);
 
         // Assert
-        assert_eq!(db_error(&rename_error).code().code(), "0A000");
-        assert_eq!(original_constraints, 1);
-        assert_eq!(renamed_constraints, 0);
+        assert_eq!(original_constraints, 0);
+        assert_eq!(renamed_constraints, 1);
 
         drop(client);
         server.shutdown(connection).await;

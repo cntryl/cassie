@@ -65,6 +65,22 @@ impl Midge {
         Self::load_collection_generation_from_tx(&tx, &collection)
     }
 
+    /// The generation of the last commit that wrote `collection`. Unlike
+    /// [`Self::collection_generation`] it leaves out the changes and the table
+    /// names that the active transaction has staged.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the persisted generation is malformed or cannot be read.
+    pub fn committed_collection_generation(&self, collection: &str) -> Result<u64, CassieError> {
+        let collection = self.canonical_collection_name(collection);
+        let database = crate::catalog::relation_database_name(&collection)
+            .unwrap_or_else(|| self.default_database.clone());
+        let tx =
+            self.begin_raw_database_adapter_tx(&database, cntryl_midge::TransactionMode::ReadOnly)?;
+        Self::load_collection_generation_from_tx(&tx, &collection)
+    }
+
     pub(in crate::adapter) fn load_collection_generation_from_tx(
         tx: &crate::adapter::AdapterTransaction,
         collection: &str,

@@ -298,10 +298,17 @@ impl<A> FieldConstraint<A> {
     }
 
     /// Follows a rename of the column stored as `current`, returning whether
-    /// this constraint belongs to it.
+    /// this record names it.
     pub fn rename_column(&mut self, current: &str, next: &str) -> bool {
+        let mut changed = false;
+        for covered in &mut self.constraint_index_include_fields {
+            if covered == current {
+                next.clone_into(covered);
+                changed = true;
+            }
+        }
         if self.field != current {
-            return false;
+            return changed;
         }
         next.clone_into(&mut self.field);
         if let Some(check) = self.check.as_mut() {
@@ -355,7 +362,8 @@ impl<A> FieldConstraint<A> {
     }
 
     /// Whether a constraint of this record goes by `name`.
-    fn holds_name(&self, collection: &str, name: &str) -> bool {
+    #[must_use]
+    pub fn holds_name(&self, collection: &str, name: &str) -> bool {
         let check = self
             .check
             .is_some()
@@ -760,6 +768,11 @@ fn merge_constraint<A>(existing: &mut FieldConstraint<A>, next: FieldConstraint<
         NotNullOwnership::PrimaryKey | NotNullOwnership::ExplicitAndPrimaryKey
     ) {
         existing.not_null_ownership = existing.not_null_ownership.with_primary_key();
+    }
+    // A column holds one UNIQUE constraint, which keeps the index it has.
+    if next.unique && !existing.unique {
+        existing.constraint_index_include_fields = next.constraint_index_include_fields;
+        existing.constraint_index_options = next.constraint_index_options;
     }
     existing.unique |= next.unique;
     if next.unique_null_policy == cassie_core::catalog::declarations::UniqueNullPolicy::NotDistinct

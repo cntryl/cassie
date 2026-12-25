@@ -44,6 +44,16 @@ pub fn volatile_default_accepts(expression: &str, data_type: &DataType) -> bool 
     }
 }
 
+/// Whether the volatile default `expression` gives each row of one statement a
+/// value of its own.
+#[must_use]
+pub fn volatile_default_varies_by_row(expression: &str) -> bool {
+    matches!(
+        VolatileDefault::parse(expression),
+        Some(VolatileDefault::RandomUuid)
+    )
+}
+
 /// Whether an assignment to `data_type` stores the text of any value.
 fn is_textual(data_type: &DataType) -> bool {
     matches!(

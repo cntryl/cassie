@@ -133,32 +133,53 @@ fn delete_every_row(
         .collection_truncate_ranges(table)
         .map_err(QueryError::from)?;
     working.discard_staged_writes_for_relation(table)?;
-    // The latest committed write generation is this truncate's linearization
-    // point: rows committed before it are visible and deleted, and COMMIT
-    // rejects a pending truncate once a later write advanced it (#1921).
     let collection = cassie.midge.canonical_collection_name(table);
+    let storage_id = cassie.catalog.collection_storage_id(table);
     let overlay = working
         .transaction_storage_overlay()
         .map_err(QueryError::from)?;
-    let generation = {
+    let committed = {
         let _fresh = crate::app::StatementReadScope::enter(None);
         // The checkpoint of the replayed events goes with the rows (#2030).
         cassie
             .midge
             .stage_replay_state_reset(&overlay, &collection)
             .map_err(QueryError::from)?;
-        cassie
-            .midge
-            .collection_generation(&collection)
-            .map_err(QueryError::from)?
+        committed_generation(cassie, storage_id)?
     };
     let mut overlay = overlay.lock();
     overlay.stage_truncate(ranges);
-    overlay.record_truncate_generation(&collection, generation);
-    if let Some(storage_id) = cassie.catalog.collection_storage_id(table) {
+    if let Some((published, generation)) = committed {
+        overlay.record_truncate_generation(&published, generation);
+    }
+    if let Some(storage_id) = storage_id {
         overlay.record_truncated_relation(storage_id);
     }
     Ok(())
+}
+
+/// The latest committed write generation is a truncate's linearization point:
+/// rows committed before it are visible and deleted, and COMMIT rejects a
+/// pending truncate once a later write advanced it (#1921).
+///
+/// Other sessions write to the published table, which this transaction may have
+/// renamed or altered, so the generation is read under the published name
+/// (#2333). A table that the transaction created has no other writer.
+fn committed_generation(
+    cassie: &Cassie,
+    storage_id: Option<u64>,
+) -> Result<Option<(String, u64)>, QueryError> {
+    let Some(published) =
+        storage_id.and_then(|id| cassie.publication_catalog.collection_name_by_storage_id(id))
+    else {
+        return Ok(None);
+    };
+    let published = cassie.midge.canonical_collection_name(&published);
+    let generation = cassie
+        .midge
+        .committed_collection_generation(&published)
+        .map_err(QueryError::from)?;
+    Ok(Some((published, generation)))
 }
 
 /// Sequences owned by a column of one of `tables`, including identity sequences.

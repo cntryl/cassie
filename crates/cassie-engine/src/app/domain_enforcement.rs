@@ -58,12 +58,7 @@ fn check_controls(session: Option<&CassieSession>) -> Option<QueryExecutionContr
 impl Cassie {
     /// The current descriptor of the domain `field` was declared with.
     fn live_domain(&self, field: &FieldMeta) -> Option<DomainRef> {
-        let snapshot = field.domain.as_ref()?;
-        Some(
-            self.catalog
-                .get_domain_type_by_oid(snapshot.oid)
-                .map_or_else(|| snapshot.clone(), |meta| meta.descriptor()),
-        )
+        Some(self.current_domain(field.domain.as_ref()?))
     }
 
     /// Fills columns that are absent from `payload` and whose domain has a
@@ -299,10 +294,7 @@ impl Cassie {
         let Some(snapshot) = data_type.domain() else {
             return Ok(column_default);
         };
-        let domain = self
-            .catalog
-            .get_domain_type_by_oid(snapshot.oid)
-            .map_or_else(|| snapshot.clone(), |meta| meta.descriptor());
+        let domain = self.current_domain(snapshot);
         let populated = self
             .scan_documents_batched_for_session(session, table, 1)?
             .into_iter()
@@ -328,20 +320,44 @@ impl Cassie {
         }
         let default = column_default.or_else(|| default_json(&domain, session));
         if populated {
-            let value = default
-                .as_ref()
-                .filter(|value| !value.is_null())
-                .map_or(Value::Null, |value| {
-                    crate::executor::scan::json_to_typed_value(value, data_type.flattened())
-                });
-            let controls = check_controls(session);
+            let value = default.as_ref().unwrap_or(&serde_json::Value::Null);
+            self.check_added_domain_values(session, data_type, [value])?;
+        }
+        Ok(default)
+    }
+
+    /// Checks the `values` that rows get in a new column of type `data_type`
+    /// against its domain, if it has one.
+    pub(crate) fn check_added_domain_values<'a>(
+        &self,
+        session: Option<&CassieSession>,
+        data_type: &crate::types::DataType,
+        values: impl IntoIterator<Item = &'a serde_json::Value>,
+    ) -> Result<(), CassieError> {
+        let Some(domain) = data_type.domain().map(|domain| self.current_domain(domain)) else {
+            return Ok(());
+        };
+        let controls = check_controls(session);
+        for value in values {
+            let value = if value.is_null() {
+                Value::Null
+            } else {
+                crate::executor::scan::json_to_typed_value(value, data_type.flattened())
+            };
             if let Some(violation) =
                 first_violation(&domain, &value, controls.as_ref()).map_err(CassieError::from)?
             {
                 return Err(violation.into_error(&domain).into());
             }
         }
-        Ok(default)
+        Ok(())
+    }
+
+    /// The descriptor that the catalog has now for the domain `declared`.
+    fn current_domain(&self, declared: &DomainRef) -> DomainRef {
+        self.catalog
+            .get_domain_type_by_oid(declared.oid)
+            .map_or_else(|| declared.clone(), |meta| meta.descriptor())
     }
 
     /// Checks every stored value of every column declared with the domain

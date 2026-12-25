@@ -3,7 +3,7 @@ use super::super::{
     key_encoding, CassieError, DocumentWriteBatchOptions, DocumentWriteOp, FieldConstraint,
     FieldSchema, Midge, ProjectionMeta, RowSchema, Schema, StorageOverlay,
 };
-use super::PendingFieldAdd;
+use super::{AddedColumnValues, PendingFieldAdd};
 
 impl StorageOverlay {
     pub(crate) fn stage_untracked(&mut self, key: Vec<u8>, value: Vec<u8>) {
@@ -31,28 +31,7 @@ impl Midge {
         &self,
         collection: &str,
         field: FieldSchema,
-        default_value: Option<serde_json::Value>,
-        constraints: &[FieldConstraint<A>],
-        sequences: &[crate::catalog::SequenceMeta],
-    ) -> Result<(), CassieError> {
-        self.alter_collection_add_column_atomically_with_values(
-            collection,
-            field,
-            default_value,
-            None,
-            constraints,
-            sequences,
-        )
-    }
-
-    /// # Errors
-    /// Returns an error when schema validation, per-row backfill, or atomic publication fails.
-    pub fn alter_collection_add_column_atomically_with_values<A: Clone>(
-        &self,
-        collection: &str,
-        field: FieldSchema,
-        default_value: Option<serde_json::Value>,
-        per_row_values: Option<&std::collections::BTreeMap<String, serde_json::Value>>,
+        values: &AddedColumnValues,
         constraints: &[FieldConstraint<A>],
         sequences: &[crate::catalog::SequenceMeta],
     ) -> Result<(), CassieError> {
@@ -108,12 +87,8 @@ impl Midge {
             sequences,
         )?;
 
-        let operations = self.prepare_add_column_backfill_operations(
-            &collection,
-            &field_name,
-            default_value,
-            per_row_values,
-        )?;
+        let operations =
+            self.prepare_add_column_backfill_operations(&collection, &field_name, values)?;
         let no_document_changes = operations.is_empty();
         let target_generation = if no_document_changes {
             let current_generation = self.collection_generation(&collection)?;
@@ -191,37 +166,32 @@ impl Midge {
         &self,
         collection: &str,
         field_name: &str,
-        default_value: Option<serde_json::Value>,
-        per_row_values: Option<&std::collections::BTreeMap<String, serde_json::Value>>,
+        values: &AddedColumnValues,
     ) -> Result<Vec<DocumentWriteOp>, CassieError> {
         let mut operations = Vec::new();
-        if per_row_values.is_some() || default_value.as_ref().is_some_and(|value| !value.is_null())
+        if values.are_null() {
+            return Ok(operations);
+        }
+        for document in self
+            .scan_documents_batched(collection, 256)?
+            .into_iter()
+            .flatten()
         {
-            for batch in self.scan_documents_batched(collection, 256)? {
-                for document in batch {
-                    let mut payload = document.payload;
-                    let object = payload.as_object_mut().ok_or_else(|| {
-                        CassieError::InvalidVector("document must be object".to_string())
-                    })?;
-                    if object.contains_key(field_name) {
-                        continue;
-                    }
-                    let value = per_row_values
-                        .and_then(|values| values.get(&document.id))
-                        .or(default_value.as_ref())
-                        .ok_or_else(|| {
-                            CassieError::Execution(format!(
-                                "row '{}' has no value for added column '{field_name}'",
-                                document.id
-                            ))
-                        })?;
-                    object.insert(field_name.to_string(), value.clone());
-                    operations.push(DocumentWriteOp::Put {
-                        id: document.id,
-                        payload,
-                    });
-                }
+            let Some(value) = values.of_row(&document.id) else {
+                continue;
+            };
+            let mut payload = document.payload;
+            let object = payload
+                .as_object_mut()
+                .ok_or_else(|| CassieError::InvalidVector("document must be object".to_string()))?;
+            if object.contains_key(field_name) {
+                continue;
             }
+            object.insert(field_name.to_string(), value.clone());
+            operations.push(DocumentWriteOp::Put {
+                id: document.id,
+                payload,
+            });
         }
         Ok(operations)
     }

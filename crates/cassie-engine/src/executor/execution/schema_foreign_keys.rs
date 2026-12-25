@@ -14,12 +14,16 @@ pub(super) fn reject_referenced_constraint_drop(
 ) -> Result<(), QueryError> {
     let relations = relation_constraint_sets(cassie, None);
     if let Some(dependency) = ddl::referenced_constraint_dependency(table, fields, relations) {
-        return Err(QueryError::General(format!(
+        return Err(still_referenced(format!(
             "cannot drop constraint '{name}' because foreign key on '{}' depends on it",
             dependency.collection
         )));
     }
     Ok(())
+}
+
+fn still_referenced(message: String) -> QueryError {
+    QueryError::Cassie(cassie_runtime::DiagnosticError::new("2BP01", message).into())
 }
 
 /// Refuses to drop a table while a FOREIGN KEY on another table references it.
@@ -28,7 +32,7 @@ pub(super) fn reject_referenced_table_drop(cassie: &Cassie, table: &str) -> Resu
     let Some(dependency) = ddl::referenced_table_dependency(table, relations) else {
         return Ok(());
     };
-    Err(QueryError::General(format!(
+    Err(still_referenced(format!(
         "cannot drop table '{table}' because foreign key '{}' on '{}' depends on it",
         dependency.constraint_name, dependency.collection
     )))
@@ -48,6 +52,9 @@ pub(super) fn drop_referencing_foreign_keys_on_column(
     table: &str,
     field: &str,
 ) -> Result<(), QueryError> {
+    for (key, _) in lost_keys(cassie, table, field) {
+        drop_referencing_foreign_keys(cassie, table, Some(&key))?;
+    }
     drop_referencing_foreign_keys(cassie, table, Some(field))
 }
 
@@ -101,17 +108,47 @@ pub(super) fn reject_referenced_unique_index_drop(
     )))
 }
 
-/// Refuses to drop a column while a FOREIGN KEY declared on another column references it.
+/// Refuses to drop a column while a FOREIGN KEY declared on another column references it
+/// or a key whose index covers it.
 pub(super) fn reject_referenced_column_drop(
     cassie: &Cassie,
     table: &str,
     field: &str,
 ) -> Result<(), QueryError> {
     let relations = relation_constraint_sets(cassie, None);
-    let Some(dependency) = ddl::referenced_column_dependency(table, field, relations) else {
-        return Ok(());
-    };
-    Err(QueryError::Cassie(
+    if let Some(dependency) = ddl::referenced_column_dependency(table, field, relations) {
+        return Err(dependent_foreign_key(
+            table,
+            field,
+            &dependency,
+            &format!("column {field} of table {table}"),
+        ));
+    }
+    for (key, index) in lost_keys(cassie, table, field) {
+        // A foreign key on the dropped column goes with it.
+        let relations = relation_constraint_sets(cassie, None).map(|mut relation| {
+            if relation.collection.eq_ignore_ascii_case(table) {
+                relation.constraints.retain(|constraint| {
+                    !crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
+                });
+            }
+            relation
+        });
+        if let Some(dependency) = ddl::referenced_constraint_dependency(table, &[key], relations) {
+            let index = format!("index {index}");
+            return Err(dependent_foreign_key(table, field, &dependency, &index));
+        }
+    }
+    Ok(())
+}
+
+fn dependent_foreign_key(
+    table: &str,
+    field: &str,
+    dependency: &ddl::ForeignKeyDependency,
+    needed: &str,
+) -> QueryError {
+    QueryError::Cassie(
         cassie_runtime::DiagnosticError::new(
             "2BP01",
             format!(
@@ -119,12 +156,21 @@ pub(super) fn reject_referenced_column_drop(
             ),
         )
         .with_detail(format!(
-            "constraint {} on table {} depends on column {field} of table {table}",
+            "constraint {} on table {} depends on {needed}",
             dependency.constraint_name, dependency.collection
         ))
         .with_hint("Use DROP ... CASCADE to drop the dependent objects too.")
         .into(),
-    ))
+    )
+}
+
+/// The keys that `table` loses with a column that their index covers (#2328).
+fn lost_keys(cassie: &Cassie, table: &str, field: &str) -> Vec<(String, String)> {
+    ddl::unique_keys_lost_with_covered_column(
+        field,
+        &cassie.catalog.get_constraints(table),
+        &cassie.catalog.list_indexes(table),
+    )
 }
 
 /// Removes every rule of a dropped column and publishes the table's new

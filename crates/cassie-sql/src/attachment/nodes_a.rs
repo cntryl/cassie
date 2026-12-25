@@ -56,6 +56,9 @@ impl MapAttachment for AlterTableOperation<()> {
             Self::DropConstraint { name, if_exists } => {
                 AlterTableOperation::<B>::DropConstraint { name, if_exists }
             }
+            Self::RenameConstraint { from, to } => {
+                AlterTableOperation::<B>::RenameConstraint { from, to }
+            }
             Self::DropColumn {
                 field,
                 cascade,

@@ -1,7 +1,9 @@
 //! Scalar index metadata rename without rewriting stored index entries.
+use super::schema_constraint_helpers::taken_constraint_name;
 use super::{empty_command, Cassie, QueryError};
 use crate::catalog::{local_name, FieldConstraint, IndexKind, IndexMeta};
 use crate::sql::ast::AlterIndexStatement;
+use cassie_ddl::constraint_lifecycle as ddl;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 use cassie_runtime::CatalogObjectKind;
@@ -58,40 +60,56 @@ fn rename_gated(
                 "ALTER INDEX RENAME supports scalar indexes only".into(),
             ));
         }
-        if cassie.catalog.relation_exists(new_name)
-            || cassie.catalog.all_indexes_snapshot().iter().any(|other| {
-                let Some(owner) = active_owner(cassie, other) else {
-                    return false;
-                };
-                let scoped = scoped_index_name(&owner, &other.name);
-                cassie.midge.canonical_collection_name(&scoped)
-                    == cassie.midge.canonical_collection_name(new_name)
-            })
-        {
-            return Err(CassieError::CatalogObjectAlreadyExists {
-                kind: CatalogObjectKind::Index,
-                name: new_name.to_string(),
-            });
-        }
+        require_free_name(cassie, new_name)?;
         let mut constraints = cassie.catalog.get_constraints(&collection);
-        rename_constraint_ownership(&mut constraints, &index, &collection, new_name)?;
+        follow_index(&mut constraints, &index, &collection, new_name)?;
         controls.check_interruption()?;
-        let mut updated = cassie
-            .midge
-            .rename_index_and_constraints_with_held_collection_gate(
-                &collection,
-                &index.name,
-                new_name,
-                &constraints,
-            )?;
-        cassie.catalog.unregister_index(&collection, &index.name);
-        updated.collection.clone_from(&collection);
-        cassie.catalog.register_index(updated);
-        cassie
-            .catalog
-            .register_constraints(&collection, constraints);
-        Ok(())
+        store(cassie, &collection, &index.name, new_name, constraints)
     })
+}
+
+/// Refuses the scoped name `new_name` when a relation or an index has it (`42P07`).
+pub(super) fn require_free_name(cassie: &Cassie, new_name: &str) -> Result<(), CassieError> {
+    if cassie.catalog.relation_exists(new_name)
+        || cassie.catalog.all_indexes_snapshot().iter().any(|other| {
+            let Some(owner) = active_owner(cassie, other) else {
+                return false;
+            };
+            let scoped = scoped_index_name(&owner, &other.name);
+            cassie.midge.canonical_collection_name(&scoped)
+                == cassie.midge.canonical_collection_name(new_name)
+        })
+    {
+        return Err(CassieError::CatalogObjectAlreadyExists {
+            kind: CatalogObjectKind::Index,
+            name: new_name.to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// Renames the index `current` of `collection`, whose write gate is held, and
+/// stores the `constraints`, which use the new name already.
+pub(super) fn store(
+    cassie: &Cassie,
+    collection: &str,
+    current: &str,
+    new_name: &str,
+    constraints: Vec<FieldConstraint>,
+) -> Result<(), CassieError> {
+    let mut updated = cassie
+        .midge
+        .rename_index_and_constraints_with_held_collection_gate(
+            collection,
+            current,
+            new_name,
+            &constraints,
+        )?;
+    cassie.catalog.unregister_index(collection, current);
+    updated.collection = collection.to_owned();
+    cassie.catalog.register_index(updated);
+    cassie.catalog.register_constraints(collection, constraints);
+    Ok(())
 }
 
 fn active_owner(cassie: &Cassie, index: &IndexMeta) -> Option<String> {
@@ -111,59 +129,37 @@ fn active_owner(cassie: &Cassie, index: &IndexMeta) -> Option<String> {
     Some(projection.collection)
 }
 
-fn rename_constraint_ownership(
+/// Gives the constraint that `index` backs, if there is one, its new name too.
+fn follow_index(
     constraints: &mut [FieldConstraint],
     index: &IndexMeta,
     collection: &str,
     new_name: &str,
 ) -> Result<(), CassieError> {
-    let old = local_name(&index.name);
-    let new = local_name(new_name);
-    let owns_constraint = |constraint: &FieldConstraint| {
-        (constraint.primary_key || constraint.unique)
-            && (constraint.unique_constraint_name(collection) == old
-                || constraint
-                    .constraint_index_name
-                    .as_ref()
-                    .is_some_and(|name| name == &index.name))
-    };
-    if constraints.iter().any(owns_constraint)
-        && constraints.iter().any(|constraint| {
-            !owns_constraint(constraint)
-                && [
-                    constraint.primary_key_name.as_ref(),
-                    constraint.unique_name.as_ref(),
-                    constraint.check_name.as_ref(),
-                    constraint.foreign_key_name.as_ref(),
-                ]
-                .into_iter()
-                .flatten()
-                .any(|name| name == &new)
-        })
-    {
-        return Err(cassie_runtime::DiagnosticError::new(
-            "42710",
-            format!("constraint '{new}' already exists"),
-        )
-        .into());
-    }
-    for constraint in constraints {
-        if owns_constraint(constraint) {
-            if constraint.primary_key {
-                constraint.primary_key_name = Some(new.clone());
-            } else {
-                constraint.unique_name = Some(new.clone());
+    let next = local_name(new_name);
+    let backs_constraint =
+        ddl::rename_constraint_of_index(collection, constraints, &local_name(&index.name), &next)
+            .map_err(|_| taken_constraint_name(collection, &next, "42710"))?;
+    if backs_constraint {
+        for constraint in constraints {
+            let names = [&constraint.primary_key_name, &constraint.unique_name];
+            if names.into_iter().flatten().any(|name| *name == next) {
+                constraint.constraint_index_name = Some(new_name.to_string());
             }
-            constraint.constraint_index_name = Some(new_name.to_string());
         }
     }
     Ok(())
 }
 
 fn scoped_index_name(owner: &str, name: &str) -> String {
+    name_beside(owner, local_name(name))
+}
+
+/// The name of an index `local` of the table `owner`, with the table's schema.
+pub(super) fn name_beside(owner: &str, local: String) -> String {
     let path =
         crate::sql::ast::IdentifierPath::parse(owner).expect("catalog owner is a valid name");
     let mut parts = path.values().map(str::to_owned).collect::<Vec<_>>();
-    *parts.last_mut().expect("owner has a local component") = local_name(name);
+    *parts.last_mut().expect("owner has a local component") = local;
     crate::sql::ast::IdentifierPath::from_values(parts).into_string()
 }

@@ -211,8 +211,7 @@ pub(super) fn prepare_create_table_sequences(
 
 pub(super) fn prepare_add_column_sequences(
     cassie: &Cassie,
-    table: &str,
-    field: &str,
+    owner: &crate::catalog::SequenceOwner,
     data_type: &crate::types::DataType,
     constraints: &[crate::catalog::FieldConstraint],
 ) -> Result<Vec<crate::catalog::SequenceMeta>, QueryError> {
@@ -231,11 +230,8 @@ pub(super) fn prepare_add_column_sequences(
                     .into(),
                 ));
             }
-            let mut metadata = crate::catalog::SequenceMeta::new(sequence, data_type.clone());
-            metadata.owned_by = Some(crate::catalog::SequenceOwner {
-                table: table.to_owned(),
-                column: field.to_owned(),
-            });
+            let mut metadata = identity_sequence(sequence, data_type, constraint)?;
+            metadata.owned_by = Some(owner.clone());
             created.push(metadata);
         } else if !stored_sequence_exists(cassie, sequence) {
             return Err(QueryError::General(format!(
@@ -250,15 +246,15 @@ pub(super) fn persist_created_sequences(
     cassie: &Cassie,
     sequences: Vec<crate::catalog::SequenceMeta>,
 ) -> Result<(), QueryError> {
-    let sequences = prepare_created_sequences(cassie, sequences)?;
-    persist_prepared_sequences(cassie, &sequences)
+    store_created_sequences(cassie, prepare_created_sequences(cassie, sequences)?)
 }
 
-pub(super) fn persist_prepared_sequences(
+/// Stores and publishes `sequences`, which have their identity already.
+pub(super) fn store_created_sequences(
     cassie: &Cassie,
-    sequences: &[crate::catalog::SequenceMeta],
+    sequences: Vec<crate::catalog::SequenceMeta>,
 ) -> Result<(), QueryError> {
-    for sequence in sequences {
+    for sequence in &sequences {
         cassie
             .midge
             .put_sequence(sequence)

@@ -43,13 +43,22 @@ pub(in crate::executor::execution) fn name_constraints(
         })
     });
     crate::catalog::name_new_constraints(table, existing, additions).map_err(|name| {
-        let relation = crate::catalog::local_name(table);
-        cassie_runtime::CassieError::from(cassie_runtime::DiagnosticError::new(
-            if duplicate_key_name { "42P07" } else { "42710" },
-            format!("constraint \"{name}\" for relation \"{relation}\" already exists"),
-        ))
-        .into()
+        let code = if duplicate_key_name { "42P07" } else { "42710" };
+        taken_constraint_name(table, &name, code).into()
     })
+}
+
+pub(super) fn taken_constraint_name(
+    table: &str,
+    name: &str,
+    code: &'static str,
+) -> cassie_runtime::CassieError {
+    let relation = crate::catalog::local_name(table);
+    cassie_runtime::DiagnosticError::new(
+        code,
+        format!("constraint \"{name}\" for relation \"{relation}\" already exists"),
+    )
+    .into()
 }
 
 pub(in crate::executor::execution) fn assign_constraint_identities(
@@ -295,6 +304,11 @@ pub(super) fn alter_table_drop_constraint(
     if_exists: bool,
 ) -> Result<(), QueryError> {
     let mut constraints = cassie.catalog.get_constraints(table);
+    if let Some(field) = ddl::not_null_constraint_column(table, &constraints, name) {
+        return crate::executor::execution::column_storage_command::drop_not_null(
+            cassie, table, field,
+        );
+    }
     assign_constraint_identities(cassie, table, &[], &mut constraints)?;
     let plan =
         ddl::plan_constraint_drop(table, constraints, name, if_exists).map_err(|message| {
@@ -302,7 +316,7 @@ pub(super) fn alter_table_drop_constraint(
                 cassie_runtime::DiagnosticError::new("42704", message),
             ))
         })?;
-    let Some(mut plan) = plan else {
+    let Some(plan) = plan else {
         return Ok(());
     };
     super::schema_foreign_keys::reject_referenced_constraint_drop(
@@ -311,6 +325,43 @@ pub(super) fn alter_table_drop_constraint(
         name,
         &plan.constrained_unique_fields,
     )?;
+    for index in save_without_constraint(cassie, table, plan)? {
+        drop_constraint_index(cassie, table, &index)?;
+    }
+    Ok(())
+}
+
+/// Drops the UNIQUE constraints whose index covers `field`, which is about to
+/// be dropped. Dropping the column removes the indexes.
+pub(super) fn drop_constraints_covering(
+    cassie: &Cassie,
+    table: &str,
+    field: &str,
+) -> Result<(), QueryError> {
+    let covering = ddl::unique_constraints_covering(
+        table,
+        field,
+        &cassie.catalog.get_constraints(table),
+        &cassie.catalog.list_indexes(table),
+    );
+    for name in covering {
+        let constraints = cassie.catalog.get_constraints(table);
+        let plan = ddl::plan_constraint_drop(table, constraints, &name, true)
+            .map_err(QueryError::General)?;
+        if let Some(plan) = plan {
+            save_without_constraint(cassie, table, plan)?;
+        }
+    }
+    Ok(())
+}
+
+/// Saves the rules that a constraint drop leaves and releases the reservations
+/// of its values. Returns the indexes that no constraint needs any more.
+fn save_without_constraint(
+    cassie: &Cassie,
+    table: &str,
+    mut plan: ddl::ConstraintDropPlan<crate::sql::SubqueryOutcome>,
+) -> Result<Vec<String>, QueryError> {
     let removed_indexes =
         ddl::prune_constraint_metadata(table, &mut plan.remaining_constraints, plan.dropped_index);
     crate::executor::execution::property_graph_dependents::reject_unbacked_keys(
@@ -337,11 +388,7 @@ pub(super) fn alter_table_drop_constraint(
     cassie
         .catalog
         .register_constraints(table, plan.remaining_constraints);
-
-    for index in &removed_indexes {
-        drop_constraint_index(cassie, table, index)?;
-    }
-    Ok(())
+    Ok(removed_indexes)
 }
 
 /// Builds the indexes that back new constraints, then saves the constraints with

@@ -1,6 +1,7 @@
 pub mod cardinality;
 pub use cassie_catalog::catalog::collections;
 pub mod column_defaults;
+mod generated_names;
 pub use cassie_catalog::catalog::column_storage;
 #[cfg(test)]
 #[path = "function_input_tests.rs"]
@@ -25,6 +26,7 @@ pub use cassie_catalog::catalog::indexes;
 pub use cassie_catalog::catalog::maintenance;
 pub use cassie_catalog::catalog::metadata;
 pub(crate) use controlled_name::trim_checked as trim_catalog_name_controlled;
+pub(crate) use generated_names::generated_object_name;
 pub(crate) use query_indexes::CatalogQueryIndexes;
 pub mod rest_catalog;
 pub use cassie_catalog::catalog::object_comment;
@@ -62,7 +64,7 @@ pub use collections::{
 };
 pub use column_defaults::{
     coerce_default_literal, evaluate_volatile_default, parse_volatile_default_expression,
-    volatile_default_accepts,
+    volatile_default_accepts, volatile_default_varies_by_row,
 };
 pub use column_storage::{ColumnCompression, ColumnStorage, ColumnStorageSetting};
 pub use composite_types::{CompositeTypeMeta, COMPOSITE_TYPE_FORMAT_VERSION};

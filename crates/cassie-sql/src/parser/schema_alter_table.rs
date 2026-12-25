@@ -42,8 +42,8 @@ pub(super) fn parse_alter_table_operation(
         if let Some(end) = pattern_end(rest, 0, "to") {
             return parse_rename_table(rest[end..].trim());
         }
-        if starts_with_keyword(rest, "constraint") {
-            return Err(unsupported());
+        if let Some(end) = pattern_end(rest, 0, "constraint") {
+            return parse_rename_constraint(&rest[end..]);
         }
         return parse_rename_column(without_column_keyword(rest));
     }
@@ -102,6 +102,14 @@ fn parse_several(
             "ALTER TABLE SET ACCESS METHOD cannot be combined with other actions".to_string(),
         ));
     }
+    if operations
+        .iter()
+        .any(|operation| matches!(operation, AlterTableOperation::RenameConstraint { .. }))
+    {
+        return Err(SqlError::syntax(
+            "RENAME CONSTRAINT cannot be combined with other actions".into(),
+        ));
+    }
     Ok(AlterTableOperation::Multiple { operations })
 }
 
@@ -117,16 +125,13 @@ fn parse_set_access_method(raw: &str) -> Result<AlterTableOperation, SqlError> {
     Ok(AlterTableOperation::SetAccessMethod { access_method })
 }
 
-/// `ADD` of the constraint forms that are supported; the others are refused.
+/// `ADD` of a table constraint; `EXCLUDE` is refused.
 fn parse_add_table_constraint(raw: &str, rest: &str) -> Result<AlterTableOperation, SqlError> {
-    if ["constraint", "primary key", "unique using index", "check"]
-        .iter()
-        .any(|form| starts_with_keyword(rest, form))
-    {
-        return parse_add_constraint(raw)
-            .map_err(|error| schema_constraint_diagnostics::primary_key_timing_error(raw, error));
+    if starts_with_keyword(rest, "exclude") {
+        return Err(unsupported());
     }
-    Err(unsupported())
+    parse_add_constraint(raw)
+        .map_err(|error| schema_constraint_diagnostics::primary_key_timing_error(raw, error))
 }
 
 /// `raw` is what follows `ADD [COLUMN]`.
@@ -151,6 +156,37 @@ fn parse_drop_constraint(raw: &str) -> Result<AlterTableOperation, SqlError> {
         ));
     }
     Ok(AlterTableOperation::DropConstraint { name, if_exists })
+}
+
+/// `raw` is what follows `RENAME CONSTRAINT`.
+fn parse_rename_constraint(raw: &str) -> Result<AlterTableOperation, SqlError> {
+    let name = |raw: &str| {
+        // One name, which only quotes let hold other characters.
+        let is_name = raw.starts_with('"')
+            || !raw.is_empty()
+                && raw
+                    .chars()
+                    .all(|part| part.is_alphanumeric() || matches!(part, '_' | '$'));
+        if is_name {
+            parse_identifier(raw)
+        } else {
+            Err(SqlError::syntax(format!("invalid constraint name '{raw}'")))
+        }
+    };
+    let (from, rest) = take_leading_name(raw.trim());
+    let rest = rest.trim_start();
+    let end = pattern_end(rest, 0, "to")
+        .ok_or_else(|| SqlError::syntax("RENAME CONSTRAINT requires TO".into()))?;
+    let (to, trailing) = take_leading_name(rest[end..].trim());
+    if !trailing.is_empty() {
+        return Err(SqlError::syntax(
+            "RENAME CONSTRAINT supports only one new name".into(),
+        ));
+    }
+    Ok(AlterTableOperation::RenameConstraint {
+        from: name(from)?,
+        to: name(to)?,
+    })
 }
 
 /// `raw` is what follows `DROP [COLUMN]`.

@@ -313,7 +313,9 @@ impl Catalog {
         out
     }
 
-    pub(crate) fn collection_name_by_storage_id(&self, id: u64) -> Option<String> {
+    /// The name of the table that has the storage identity `id`.
+    #[must_use]
+    pub fn collection_name_by_storage_id(&self, id: u64) -> Option<String> {
         let collections = self.state.collections().read();
         // Like the stable listing sort, keep the first map entry when keys tie.
         collections

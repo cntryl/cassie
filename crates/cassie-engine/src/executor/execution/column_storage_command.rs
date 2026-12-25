@@ -22,24 +22,7 @@ pub(super) fn alter_column_flag(
             super::sequence_command::alter_column_set_not_null(cassie, session, table, field)
         }
         AlterTableOperation::AlterColumnDropNotNull { field } => {
-            if cassie
-                .catalog
-                .get_constraints(table)
-                .iter()
-                .any(|constraint| {
-                    crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
-                        && constraint.primary_key
-                })
-            {
-                return Err(QueryError::Cassie(CassieError::from(
-                    cassie_runtime::DiagnosticError::new(
-                        "42P16",
-                        format!("column \"{field}\" is in a primary key"),
-                    ),
-                )));
-            }
-            super::property_graph_dependents::reject_key_nullable(cassie, table, field)?;
-            super::sequence_command::alter_column_drop_not_null(cassie, table, field)
+            drop_not_null(cassie, table, field)
         }
         AlterTableOperation::AlterColumnStorage { field, setting } => {
             alter_column_storage(cassie, table, field, *setting)
@@ -48,6 +31,28 @@ pub(super) fn alter_column_flag(
             "unsupported ALTER COLUMN operation".to_owned(),
         )),
     }
+}
+
+/// Drops the `NOT NULL` constraint of a column that no key needs.
+pub(super) fn drop_not_null(cassie: &Cassie, table: &str, field: &str) -> Result<(), QueryError> {
+    if cassie
+        .catalog
+        .get_constraints(table)
+        .iter()
+        .any(|constraint| {
+            crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
+                && constraint.primary_key
+        })
+    {
+        return Err(QueryError::Cassie(CassieError::from(
+            cassie_runtime::DiagnosticError::new(
+                "42P16",
+                format!("column \"{field}\" is in a primary key"),
+            ),
+        )));
+    }
+    super::property_graph_dependents::reject_key_nullable(cassie, table, field)?;
+    super::sequence_command::alter_column_drop_not_null(cassie, table, field)
 }
 
 fn alter_column_storage(

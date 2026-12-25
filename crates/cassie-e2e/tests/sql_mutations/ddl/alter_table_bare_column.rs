@@ -204,17 +204,15 @@ fn should_keep_the_meaning_of_the_actions_on_constraints() {
     );
     let duplicate_key = state(&fixture, "INSERT INTO held VALUES (1, 2)");
     let duplicate_value = state(&fixture, "INSERT INTO held VALUES (2, 1)");
-    let unsupported = [
-        "ALTER TABLE held ADD UNIQUE (t)",
-        "ALTER TABLE held ADD FOREIGN KEY (t) REFERENCES held (id)",
-        "ALTER TABLE held RENAME CONSTRAINT held_t TO renamed",
-    ]
-    .map(|sql| state(&fixture, sql));
+    let second_unique = state(&fixture, "ALTER TABLE held ADD UNIQUE (t)");
     let unchanged = columns(&fixture, "held");
     let later = refused(
         &fixture,
         &[
-            "ALTER TABLE held DROP CONSTRAINT held_t",
+            "ALTER TABLE held ADD FOREIGN KEY (t) REFERENCES held (id)",
+            "ALTER TABLE held RENAME CONSTRAINT held_t TO renamed",
+            "ALTER TABLE held DROP CONSTRAINT renamed",
+            "ALTER TABLE held DROP CONSTRAINT held_t_key",
             "INSERT INTO held VALUES (2, 1)",
             "ALTER TABLE held DROP CONSTRAINT IF EXISTS held_t",
             "ALTER TABLE held RENAME TO moved",
@@ -224,7 +222,7 @@ fn should_keep_the_meaning_of_the_actions_on_constraints() {
     // Assert
     assert_eq!(failures, Vec::<String>::new());
     assert_eq!((duplicate_key, duplicate_value), ("23505", "23505"));
-    assert_eq!(unsupported, ["0A000"; 3]);
+    assert_eq!(second_unique, "accepted");
     assert_eq!(unchanged, names(&["id", "t"]));
     assert_eq!(later, Vec::<String>::new());
     assert_eq!(

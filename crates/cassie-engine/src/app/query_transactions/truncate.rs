@@ -47,7 +47,7 @@ impl TruncateFence {
         midge: &cassie_storage::adapter::Midge,
     ) -> Result<(), CassieError> {
         for (collection, observed) in &self.generations {
-            if midge.collection_generation(collection)? != *observed {
+            if midge.committed_collection_generation(collection)? != *observed {
                 return Err(CassieError::Transaction {
                     kind: TransactionErrorKind::SerializationFailure,
                     message: format!(

@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
 use super::{Cassie, CassieSession, FieldConstraint};
+use crate::catalog::{SequenceError, SequenceMeta};
 use crate::types::extended::temporal::TemporalSession;
 use crate::types::DataType;
+use cassie_catalog::FieldMeta;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
@@ -24,31 +26,11 @@ pub(super) fn apply_default_values(
         }
 
         if let Some(sequence) = constraint.default_sequence.as_deref() {
-            if let Some(session) = session {
-                session.admit_sequence_projection_effect()?;
-            }
-            let value = app.midge.with_sequence_update_gate(sequence, || {
-                let (value, updated) =
-                    app.midge.update_sequence_retrying(sequence, |metadata| {
-                        metadata.advance().map_err(Into::into)
-                    })?;
-                let history = session.map_or(Ok(()), |session| {
-                    session.record_sequence_value(&updated.name, updated.object_id, value, true)
-                });
-                if !app.midge.is_private_sequence(&updated)? {
-                    app.publication_catalog.update_sequence_cursor(&updated);
-                    if let Some(session) = session {
-                        session.mirror_published_sequence_cursor(&updated);
-                    }
-                }
-                history?;
-                Ok::<_, CassieError>(value)
-            })?;
-            let value = if is_character_column(app, collection, &constraint.field) {
-                serde_json::Value::String(value.to_string())
-            } else {
-                serde_json::Value::Number(value.into())
-            };
+            let value = app.advance_sequence(session, sequence, SequenceMeta::advance)?;
+            let value = sequence_value(
+                value,
+                is_character_column(app, collection, &constraint.field),
+            );
             object.insert(constraint.field.clone(), value);
         } else if let Some(default) = &constraint.default_value {
             object.insert(constraint.field.clone(), default.clone());
@@ -104,20 +86,83 @@ fn expression_default(
 /// `ALTER COLUMN ... TYPE TEXT` on a serial column.
 fn is_character_column(app: &Cassie, collection: &str, field: &str) -> bool {
     app.catalog.inspect_collection_schema(collection, |schema| {
-        schema.fields.iter().any(|entry| {
-            entry.name == field
-                && matches!(
-                    entry.data_type,
-                    DataType::Name
-                        | DataType::Text
-                        | DataType::Char { .. }
-                        | DataType::Varchar { .. }
-                )
-        })
+        schema
+            .fields
+            .iter()
+            .any(|entry| entry.name == field && is_character_type(&entry.data_type))
     }) == Some(true)
 }
 
+fn is_character_type(data_type: &DataType) -> bool {
+    matches!(
+        data_type,
+        DataType::Name | DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
+    )
+}
+
+fn sequence_value(value: i64, as_text: bool) -> serde_json::Value {
+    if as_text {
+        serde_json::Value::String(value.to_string())
+    } else {
+        serde_json::Value::Number(value.into())
+    }
+}
+
 impl Cassie {
+    /// Moves the stored `sequence` with `advance` and records where it stands
+    /// as the value that `session` drew last.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the sequence cannot advance or be stored.
+    pub(crate) fn advance_sequence<T>(
+        &self,
+        session: Option<&CassieSession>,
+        sequence: &str,
+        advance: impl Fn(&mut SequenceMeta) -> Result<T, SequenceError>,
+    ) -> Result<T, CassieError> {
+        if let Some(session) = session {
+            session.admit_sequence_projection_effect()?;
+        }
+        self.midge.with_sequence_update_gate(sequence, || {
+            let (drawn, updated) = self.midge.update_sequence_retrying(sequence, |metadata| {
+                advance(metadata).map_err(Into::into)
+            })?;
+            let history = session.map_or(Ok(()), |session| {
+                session.record_sequence_value(
+                    &updated.name,
+                    updated.object_id,
+                    updated.current_value,
+                    true,
+                )
+            });
+            if !self.midge.is_private_sequence(&updated)? {
+                self.publication_catalog.update_sequence_cursor(&updated);
+                if let Some(session) = session {
+                    session.mirror_published_sequence_cursor(&updated);
+                }
+            }
+            history?;
+            Ok::<_, CassieError>(drawn)
+        })
+    }
+
+    /// `values` of a sequence as a new column `field` stores them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the column cannot hold a value.
+    pub(crate) fn stored_sequence_values(
+        field: &FieldMeta,
+        values: Vec<i64>,
+    ) -> Result<Vec<serde_json::Value>, CassieError> {
+        let as_text = is_character_type(&field.data_type);
+        values
+            .into_iter()
+            .map(|value| Self::stored_field_value(field, sequence_value(value, as_text)))
+            .collect()
+    }
+
     /// The temporal view in which defaults read the clock: the one installed
     /// for the running statement, else the session's, else UTC now.
     pub(crate) fn statement_clock(session: Option<&CassieSession>) -> Arc<TemporalSession> {

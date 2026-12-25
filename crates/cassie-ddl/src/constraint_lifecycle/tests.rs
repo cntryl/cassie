@@ -500,14 +500,14 @@ fn should_match_only_the_canonical_generated_name_for_a_quoted_table() {
     let table = r#"store.public."Café.Orders""#;
     let mut unique = FieldConstraint::new("café_id_");
     unique.unique = true;
-    let matching_name = "CAFé.ORDERS_CAFé_ID__UNIQUE";
+    let matching_name = "CAFé.ORDERS_CAFé_ID__KEY";
     let wrong_names = [
-        "store.public.café.orders_café_id__unique",
-        "CAFÉ.ORDERS_CAFé_ID__UNIQUE",
-        "CAFé.ORDERS_CAFÉ_ID__UNIQUE",
-        "café.orders_café_id_unique",
-        "café.orders-café_id__unique",
-        "unique",
+        "store.public.café.orders_café_id__key",
+        "CAFÉ.ORDERS_CAFé_ID__KEY",
+        "CAFé.ORDERS_CAFÉ_ID__KEY",
+        "café.orders_café_id_key",
+        "café.orders-café_id__key",
+        "key",
     ];
 
     // Act
@@ -520,7 +520,7 @@ fn should_match_only_the_canonical_generated_name_for_a_quoted_table() {
     // Assert
     assert_eq!(
         plan.dropped_index.as_deref(),
-        Some("Café.Orders_café_id__unique")
+        Some("Café.Orders_café_id__key")
     );
     assert_eq!(plan.constrained_unique_fields, ["café_id_"]);
     unique.unique = false;
@@ -549,17 +549,15 @@ fn should_drop_only_the_generated_constraint_kind_requested() {
     let mut without_primary = constraint.clone();
     without_primary.primary_key = false;
     without_primary.primary_key_ordinal = None;
+    without_primary.not_null = true;
+    without_primary.not_null_ownership = NotNullOwnership::Explicit;
     let mut without_foreign = constraint.clone();
     without_foreign.clear_foreign_key();
     let mut without_check = constraint.clone();
     without_check.check = None;
     let cases = [
-        (
-            "ORDERS_PARENT_ID_PRIMARY_KEY",
-            without_primary,
-            Some("orders_pkey"),
-        ),
-        ("ORDERS_PARENT_ID_FOREIGN_KEY", without_foreign, None),
+        ("ORDERS_PKEY", without_primary, Some("orders_pkey")),
+        ("ORDERS_PARENT_ID_FKEY", without_foreign, None),
         ("ORDERS_PARENT_ID_CHECK", without_check, None),
     ];
 
@@ -569,12 +567,8 @@ fn should_drop_only_the_generated_constraint_kind_requested() {
             .expect("valid drop")
             .expect("matching constraint exists")
     });
-    let misses = [
-        "orders_parent_id_foreign key",
-        "orders_parent_id_foreign_kéy",
-        "KEY",
-    ]
-    .map(|name| plan_constraint_drop(table, vec![constraint.clone()], name, true));
+    let misses = ["orders_parent_id fkey", "orders_parent_id_fkéy", "KEY"]
+        .map(|name| plan_constraint_drop(table, vec![constraint.clone()], name, true));
 
     // Assert
     for ((name, remaining, index), plan) in cases.into_iter().zip(plans) {
@@ -602,15 +596,10 @@ fn should_match_inactive_generated_constraints_given_raw_table_fallback() {
     constraint.unique_null_policy = UniqueNullPolicy::NotDistinct;
 
     // Act
-    let plan = plan_constraint_drop(
-        table,
-        vec![constraint.clone()],
-        "RAW..ORDERS__UNIQUE",
-        false,
-    )
-    .expect("valid drop")
-    .expect("generated names can match inactive declarations");
-    let miss = plan_constraint_drop(table, vec![constraint.clone()], "orders__unique", true);
+    let plan = plan_constraint_drop(table, vec![constraint.clone()], "RAW..ORDERS__KEY", false)
+        .expect("valid drop")
+        .expect("generated names can match inactive declarations");
+    let miss = plan_constraint_drop(table, vec![constraint.clone()], "orders__key", true);
 
     // Assert
     constraint.unique_null_policy = UniqueNullPolicy::Distinct;
@@ -625,19 +614,14 @@ fn should_preserve_primary_index_precedence_given_a_matching_explicit_unique_ali
     // Arrange
     let mut primary = FieldConstraint::new("id");
     primary.primary_key = true;
-    let unique = unique_constraint("email", "orders_id_primary_key");
+    let unique = unique_constraint("email", "orders_pkey");
     let constraints = vec![primary, unique];
 
     // Act
-    let plan = plan_constraint_drop(
-        "orders",
-        constraints.clone(),
-        "orders_id_primary_key",
-        false,
-    )
-    .expect("valid drop")
-    .expect("the generated and explicit names match");
-    let miss = plan_constraint_drop("orders", constraints, "orders_email_unique", true);
+    let plan = plan_constraint_drop("orders", constraints.clone(), "orders_pkey", false)
+        .expect("valid drop")
+        .expect("the generated and explicit names match");
+    let miss = plan_constraint_drop("orders", constraints, "orders_email_key", true);
 
     // Assert
     assert_eq!(plan.dropped_index.as_deref(), Some("orders_pkey"));
@@ -711,4 +695,62 @@ fn should_not_choose_between_two_names_that_differ_in_case() {
         refused.expect_err("two names match"),
         "constraint 'abc' does not exist on collection 'orders'"
     );
+}
+
+fn covering(name: &str, key: &str, covered: &str) -> IndexMeta {
+    let mut index = index(name, key, true);
+    index.include_fields = vec![covered.to_string()];
+    index
+}
+
+#[test]
+fn should_name_the_unique_constraints_whose_index_covers_a_column() {
+    // Arrange
+    let mut renamed = unique_constraint("b", "ignored");
+    renamed.unique_name = None;
+    renamed.constraint_index_include_fields = vec!["y".to_string()];
+    let constraints = [
+        unique_constraint("a", "orders_u"),
+        renamed,
+        unique_constraint("c", "orders_plain"),
+    ];
+    let indexes = [
+        covering("ORDERS_U", "a", "y"),
+        covering("before_the_rename_b_key", "b", "y"),
+        index("orders_plain", "c", true),
+        // Another index on the key of a constraint does not tie it to `y`.
+        covering("orders_i", "c", "y"),
+    ];
+
+    // Act
+    let names = ["y", "a", "z"]
+        .map(|field| unique_constraints_covering("orders", field, &constraints, &indexes));
+
+    // Assert
+    assert_eq!(names[0], ["orders_u", "orders_b_key"]);
+    assert_eq!(names[1], Vec::<String>::new());
+    assert_eq!(names[2], Vec::<String>::new());
+}
+
+#[test]
+fn should_list_the_keys_that_go_with_a_covered_column() {
+    // Arrange
+    let mut primary = FieldConstraint::new("d");
+    primary.primary_key = true;
+    let mut partial = index("orders_partial", "a", true);
+    partial.predicate = Some("a > 0".to_string());
+    let indexes = [
+        covering("orders_a", "a", "y"),
+        partial,
+        index("orders_plain", "a", false),
+        covering("orders_c", "c", "y"),
+        index("orders_c_too", "c", true),
+        covering("orders_d", "d", "y"),
+    ];
+
+    // Act
+    let keys = unique_keys_lost_with_covered_column("y", &[primary], &indexes);
+
+    // Assert
+    assert_eq!(keys, [("a".to_string(), "orders_a".to_string())]);
 }

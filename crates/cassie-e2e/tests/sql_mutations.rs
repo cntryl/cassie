@@ -229,6 +229,9 @@ mod dml_statement_atomicity;
 #[path = "sql_mutations/constraints/foreign_keys/foreign_key_concurrency.rs"]
 mod foreign_key_concurrency;
 
+#[path = "sql_mutations/constraints/constraint_names.rs"]
+mod constraint_names;
+
 #[path = "sql_mutations/constraints/numeric_check_equality.rs"]
 mod numeric_check_equality;
 
@@ -483,8 +486,19 @@ mod index_column_names;
 #[path = "sql_mutations/ddl/interrupted_index_build.rs"]
 mod interrupted_index_build;
 
+// A default that gives every existing row its own value (#2332).
+#[path = "sql_mutations/ddl/added_sequence_columns.rs"]
+mod added_sequence_columns;
+
+// A column that goes together with an index that uses it (#2328).
+#[path = "sql_mutations/ddl/covered_column_drops.rs"]
+mod covered_column_drops;
 #[path = "sql_mutations/ddl/drop_column_rules.rs"]
 mod drop_column_rules;
+
+// TRUNCATE and renames of one table in one transaction (#2333).
+#[path = "sql_mutations/ddl/indexed_table_swaps.rs"]
+mod indexed_table_swaps;
 #[path = "sql_mutations/ddl/interrupted_unique_constraint.rs"]
 mod interrupted_unique_constraint;
 #[path = "sql_mutations/ddl/rebuild_swap_restart.rs"]
@@ -501,5 +515,9 @@ mod type_assigned_float_integers;
 #[path = "sql_mutations/types/fraction_casts.rs"]
 mod type_fraction_casts;
 
+#[path = "sql_mutations/ddl/sequence_owners.rs"]
+mod sequence_owners;
+#[path = "sql_mutations/transactions/truncate_after_ddl.rs"]
+mod truncate_after_ddl;
 #[path = "sql_mutations/types/assigned_number_arrays.rs"]
 mod type_assigned_number_arrays;

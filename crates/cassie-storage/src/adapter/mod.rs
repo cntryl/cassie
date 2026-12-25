@@ -513,6 +513,7 @@ mod schema_cleanup;
 #[doc(hidden)]
 pub use schema_cleanup::{live::LivePendingSchemaCleanup, PendingSchemaCleanup};
 mod schema_ops;
+pub use schema_ops::AddedColumnValues;
 mod schema_write_control;
 #[doc(hidden)]
 pub use schema_write_control::{

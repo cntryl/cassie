@@ -26,6 +26,8 @@ mod using;
 
 #[path = "schema_command/add_column.rs"]
 mod add_column;
+#[path = "constraint_names.rs"]
+mod constraint_names;
 #[path = "scalar_index_rename.rs"]
 mod scalar_index_rename;
 #[path = "schema_constraint_helpers.rs"]
@@ -408,8 +410,6 @@ pub(super) fn alter_table(
         )?;
         return Ok(output);
     }
-    let staged_default =
-        session.and_then(|session| staged_add_column_default(cassie, session, statement));
     let row_type_identity = cassie
         .catalog
         .get_collection(&statement.table)
@@ -429,15 +429,6 @@ pub(super) fn alter_table(
     let _completion = crate::midge::adapter::PublicationControlScope::terminal_completion();
     if let Some(storage_id) = row_type_identity {
         super::type_alter::refresh_relation_row_type(cassie, storage_id)?;
-    }
-    if let Some(session) = session {
-        follow_staged_columns(session, &statement.table, &statement.operation)
-            .map_err(QueryError::from)?;
-    }
-    if let (Some(session), Some((field, default_value))) = (session, staged_default) {
-        session
-            .apply_literal_default_to_staged_rows(&statement.table, &field, &default_value)
-            .map_err(QueryError::from)?;
     }
     if let Some(session) = session {
         match &statement.operation {
@@ -493,7 +484,6 @@ fn atomic_autocommit_alter(
         {
             super::type_alter::refresh_relation_row_type(&working, storage_id)?;
         }
-        follow_staged_columns(session, &statement.table, &statement.operation)?;
         Ok::<_, QueryError>(())
     })();
     if let Err(error) = result {
@@ -572,17 +562,18 @@ fn execute_alter_table_operation(
                 if_not_exists: *if_not_exists,
             },
         ),
-        AlterTableOperation::AddConstraint { constraints } => {
-            alter_table_add_constraint(cassie, session, &statement.table, constraints)
+        operation @ (AlterTableOperation::AddConstraint { .. }
+        | AlterTableOperation::AddUniqueConstraintUsingIndex { .. }
+        | AlterTableOperation::DropConstraint { .. }
+        | AlterTableOperation::RenameConstraint { .. }) => {
+            alter_table_constraint(cassie, session, &statement.table, operation)
         }
-        AlterTableOperation::AddUniqueConstraintUsingIndex { .. } => Err(QueryError::General(
-            "UNIQUE USING INDEX was not resolved by the SQL binder".to_string(),
-        )),
-        AlterTableOperation::DropConstraint { name, if_exists } => {
-            alter_table_drop_constraint(cassie, &statement.table, name, *if_exists)
-        }
-        operation @ AlterTableOperation::DropColumn { .. } => {
-            alter_table_drop_column(cassie, &statement.table, operation)
+        operation @ AlterTableOperation::DropColumn { field, .. } => {
+            alter_table_drop_column(cassie, &statement.table, operation)?;
+            if let Some(session) = session {
+                session.drop_staged_column(&statement.table, field)?;
+            }
+            Ok(())
         }
         AlterTableOperation::RenameColumn { from, to } => {
             alter_table_rename_column(cassie, &statement.table, from, to)
@@ -594,12 +585,8 @@ fn execute_alter_table_operation(
             alter_table_set_schema(cassie, session, &statement.table, schema)
         }
         AlterTableOperation::SetAccessMethod { access_method } => {
-            access_method_conversion::set_access_method(
-                cassie,
-                &statement.table,
-                access_method,
-                controls,
-            )
+            let table = &statement.table;
+            access_method_conversion::set_access_method(cassie, table, access_method, controls)
         }
         AlterTableOperation::AlterColumnSetDefault {
             field,
@@ -641,82 +628,26 @@ fn execute_alter_table_operation(
     }
 }
 
-/// Applies to the staged rows what `ALTER TABLE` did to their columns. A
-/// single `ADD COLUMN` is covered by [`staged_add_column_default`].
-fn follow_staged_columns(
-    session: &CassieSession,
+fn alter_table_constraint(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
     table: &str,
     operation: &AlterTableOperation,
-) -> Result<(), cassie_runtime::CassieError> {
+) -> Result<(), QueryError> {
     match operation {
-        AlterTableOperation::DropColumn { field, .. } => session.drop_staged_column(table, field),
-        AlterTableOperation::Multiple { operations } => {
-            for operation in operations {
-                follow_staged_columns(session, table, operation)?;
-                if let AlterTableOperation::AddColumn {
-                    field,
-                    constraints,
-                    if_not_exists: false,
-                    ..
-                } = operation
-                {
-                    if let Some(default_value) = literal_default(field, constraints) {
-                        session.apply_literal_default_to_staged_rows(
-                            table,
-                            field,
-                            &default_value,
-                        )?;
-                    }
-                }
-            }
-            Ok(())
+        AlterTableOperation::AddConstraint { constraints } => {
+            alter_table_add_constraint(cassie, session, table, constraints)
         }
-        _ => Ok(()),
+        AlterTableOperation::DropConstraint { name, if_exists } => {
+            alter_table_drop_constraint(cassie, table, name, *if_exists)
+        }
+        AlterTableOperation::RenameConstraint { from, to } => {
+            constraint_names::rename_constraint(cassie, table, from, to)
+        }
+        _ => Err(QueryError::General(
+            "UNIQUE USING INDEX was not resolved by the SQL binder".to_string(),
+        )),
     }
-}
-
-fn literal_default(
-    field: &str,
-    constraints: &[crate::catalog::FieldConstraint],
-) -> Option<serde_json::Value> {
-    constraints
-        .iter()
-        .find(|constraint| {
-            crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
-        })
-        .and_then(|constraint| constraint.default_value.clone())
-}
-
-fn staged_add_column_default(
-    cassie: &Cassie,
-    session: &CassieSession,
-    statement: &AlterTableStatement,
-) -> Option<(String, serde_json::Value)> {
-    if !session.is_transaction_active() {
-        return None;
-    }
-    let AlterTableOperation::AddColumn {
-        field,
-        constraints,
-        if_not_exists,
-        ..
-    } = &statement.operation
-    else {
-        return None;
-    };
-    if *if_not_exists
-        && cassie
-            .catalog
-            .get_schema(&statement.table)
-            .is_some_and(|schema| {
-                schema.fields.iter().any(|existing| {
-                    crate::sql::ColumnIdentifierPath::same_stored_field(&existing.name, field)
-                })
-            })
-    {
-        return None;
-    }
-    literal_default(field, constraints).map(|default_value| (field.clone(), default_value))
 }
 
 fn alter_table_add_constraint(
@@ -737,6 +668,7 @@ fn alter_table_add_constraint(
         .with_collection_write_gates(&gated_collections, || {
             let existing = cassie.catalog.get_constraints(table);
             schema_constraint_helpers::name_composite_primary_key(table, &mut additions);
+            constraint_names::name_added_constraint(cassie, table, &mut additions)?;
             if additions.iter().any(|constraint| constraint.primary_key)
                 && existing.iter().any(|constraint| constraint.primary_key)
             {
@@ -903,6 +835,7 @@ fn alter_table_drop_column(
     if cascade {
         schema_foreign_keys::drop_referencing_foreign_keys_on_column(cassie, table, field)?;
     }
+    schema_constraint_helpers::drop_constraints_covering(cassie, table, field)?;
     for view in dependent_views {
         drop_stored_view(cassie, &view)?;
     }

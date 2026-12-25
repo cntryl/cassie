@@ -848,6 +848,9 @@ impl Midge {
 
     /// Serializes a SQL sequence update through its catalog cursor publication.
     ///
+    /// The update belongs to no transaction, so another session never draws the
+    /// same value, not even while a DDL statement stages its other writes.
+    ///
     /// # Errors
     /// Returns the operation error or an error produced while acquiring the sequence gate.
     pub fn with_sequence_update_gate<T, E: From<CassieError>>(
@@ -857,6 +860,7 @@ impl Midge {
     ) -> Result<T, E> {
         let canonical = self.canonical_collection_name(sequence);
         let sequences = [canonical];
+        let operation = || self.with_immediate_writes(operation);
         if let Some(controls) = NativePublicationControlScope::current_request_controls() {
             let context = controls.context();
             self.with_transaction_write_gates(&sequences, false, &context, operation)

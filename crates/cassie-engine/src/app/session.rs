@@ -79,7 +79,7 @@ use super::BTreeMap;
 use super::{normalize_role_name, Arc, Mutex, Serialize, TransactionIsolation};
 use crate::catalog::{Catalog, DEFAULT_SCHEMA};
 use cassie_runtime::CassieError;
-use cassie_storage::adapter::StorageOverlay;
+use cassie_storage::adapter::{AddedColumnValues, StorageOverlay};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use uuid::Uuid;
@@ -723,13 +723,15 @@ impl CassieSession {
             .collect()
     }
 
-    pub(crate) fn apply_literal_default_to_staged_rows(
+    /// Gives the staged rows of `collection` their `values` of the column
+    /// `field` that `ADD COLUMN` has added.
+    pub(crate) fn fill_added_column_in_staged_rows(
         &self,
         collection: &str,
         field: &str,
-        default_value: &serde_json::Value,
+        values: &AddedColumnValues,
     ) -> Result<(), CassieError> {
-        if !self.is_transaction_active() || default_value.is_null() {
+        if !self.is_transaction_active() || values.are_null() {
             return Ok(());
         }
 
@@ -743,6 +745,9 @@ impl CassieSession {
                 let TransactionRowChange::Upsert(payload) = change else {
                     continue;
                 };
+                let Some(value) = values.of_row(id) else {
+                    continue;
+                };
                 let Some(object) = payload.as_object() else {
                     return Err(CassieError::Execution(format!(
                         "staged row '{id}' in '{staged_collection}' is not a JSON object"
@@ -754,11 +759,11 @@ impl CassieSession {
                 let _scratch = controls
                     .as_ref()
                     .map(|controls| {
-                        write_memory::reserve_default_clone(controls, payload, field, default_value)
+                        write_memory::reserve_default_clone(controls, payload, field, value)
                     })
                     .transpose()?;
                 let mut object = object.clone();
-                object.insert(field.to_owned(), default_value.clone());
+                object.insert(field.to_owned(), value.clone());
                 self.stage_document_write(
                     staged_collection,
                     id.clone(),

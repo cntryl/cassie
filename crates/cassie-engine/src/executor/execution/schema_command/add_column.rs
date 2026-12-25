@@ -2,6 +2,11 @@ use super::{catalog, refresh_table_cardinality_stats, Cassie, QueryError};
 use crate::app::CassieSession;
 use crate::types::{DataType, FieldSchema};
 use cassie_runtime::CassieError;
+use cassie_storage::adapter::AddedColumnValues;
+
+#[path = "added_column_default.rs"]
+mod added_column_default;
+use added_column_default::AddedDefault;
 
 /// The column of an `ALTER TABLE ... ADD COLUMN`.
 pub(super) struct NewColumn<'a> {
@@ -19,8 +24,7 @@ struct AddColumnContext<'a> {
     existing: bool,
     atomic_storage: bool,
     sequences: &'a [crate::catalog::SequenceMeta],
-    default_value: Option<serde_json::Value>,
-    per_row_values: std::collections::BTreeMap<String, serde_json::Value>,
+    default: AddedDefault<'a>,
 }
 
 pub(super) fn alter_table_add_column(
@@ -70,60 +74,34 @@ pub(super) fn alter_table_add_column(
         && !cassie_storage::adapter::Midge::legacy_field_add_failure_injected();
     let sequences = super::super::sequence_command::prepare_add_column_sequences(
         cassie,
-        table,
-        field,
+        &crate::catalog::SequenceOwner {
+            table: table.to_string(),
+            column: field.to_string(),
+        },
         data_type,
         constraints,
     )?;
-    // A volatile default is evaluated once and backfilled like PostgreSQL.
-    let default_value = constraints
-        .iter()
-        .find(|constraint| {
-            crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
-        })
-        .and_then(|constraint| {
-            constraint.default_value.clone().or_else(|| {
-                constraint
-                    .default_expression
-                    .as_deref()
-                    .and_then(|expression| {
-                        crate::catalog::evaluate_volatile_default(
-                            expression,
-                            data_type,
-                            &Cassie::statement_clock(session),
-                        )
-                    })
-            })
-        });
     let mut gated_collections = vec![table.to_string()];
     gated_collections.extend(
         constraints
             .iter()
             .filter_map(|constraint| constraint.references_table.clone()),
     );
-    let sequences = if sequences.is_empty() {
-        sequences
-    } else {
-        super::super::sequence_command::prepare_created_sequences(cassie, sequences)?
+    let context = AddColumnContext {
+        session,
+        table,
+        column,
+        field_schema,
+        existing,
+        atomic_storage,
+        sequences: &sequences,
+        default: AddedDefault::of_column(column, session),
     };
     #[cfg(test)]
     tests::observe_before_add_column_gate();
     cassie
         .midge
         .with_collection_write_gates(&gated_collections, || {
-            let (sequences, per_row_values) =
-                prepare_owned_sequence_backfill(cassie, session, table, sequences, data_type)?;
-            let context = AddColumnContext {
-                session,
-                table,
-                column,
-                field_schema,
-                existing,
-                atomic_storage,
-                sequences: &sequences,
-                default_value,
-                per_row_values,
-            };
             apply_add_column_under_gates(cassie, &context)
         })?;
     Ok(())
@@ -220,45 +198,53 @@ fn apply_add_column_under_gates(
         ..
     } = *context.column;
     let merged_constraints = merged_column_constraints(cassie, context)?;
-    let default_value = cassie.domain_add_column_default(
-        context.session,
-        context.table,
-        data_type,
-        context.default_value.clone(),
-    )?;
+    let same_value = match &context.default {
+        AddedDefault::Same(value) => cassie.domain_add_column_default(
+            context.session,
+            context.table,
+            data_type,
+            value.clone(),
+        )?,
+        AddedDefault::ByRow(_) => None,
+    };
     let resumed = if context.existing {
         cassie
             .midge
             .resume_pending_field_add_matching(
                 context.table,
                 &context.field_schema,
-                default_value.as_ref(),
+                same_value.as_ref(),
             )
             .map_err(QueryError::from)?
     } else {
         false
     };
     if resumed {
-        return finish_resumed_field_add(cassie, context, &merged_constraints);
+        finish_resumed_field_add(cassie, context, &merged_constraints)?;
+        return fill_staged_rows(context, &AddedColumnValues::Same(same_value));
     }
     if if_not_exists && context.existing {
         return Ok(());
     }
-    let sequence_metadata = context.sequences.to_vec();
-    add_column_to_storage(
+    let mut sequences = super::super::sequence_command::prepare_created_sequences(
         cassie,
-        context.session,
-        context.table,
-        context.column,
-        default_value,
-        context.atomic_storage,
-        &merged_constraints,
-        &sequence_metadata,
-        &context.per_row_values,
+        context.sequences.to_vec(),
     )?;
+    let values = match &context.default {
+        AddedDefault::Same(_) => AddedColumnValues::Same(same_value),
+        AddedDefault::ByRow(default) => default.values(
+            cassie,
+            context.session,
+            context.table,
+            context.column,
+            &mut sequences,
+        )?,
+    };
+    add_column_to_storage(cassie, context, &values, &merged_constraints, &sequences)?;
+    record_drawn_values(context.session, &sequences);
 
     if context.atomic_storage {
-        super::super::sequence_command::register_created_sequences(cassie, sequence_metadata);
+        super::super::sequence_command::register_created_sequences(cassie, sequences);
         if !constraints.is_empty() {
             cassie
                 .catalog
@@ -275,7 +261,7 @@ fn apply_add_column_under_gates(
         }
         Ok(())
     } else {
-        super::super::sequence_command::persist_prepared_sequences(cassie, context.sequences)?;
+        super::super::sequence_command::store_created_sequences(cassie, sequences)?;
         if !constraints.is_empty() {
             cassie
                 .midge
@@ -285,159 +271,43 @@ fn apply_add_column_under_gates(
                 .catalog
                 .register_constraints(context.table, merged_constraints);
         }
-        if !context.per_row_values.is_empty() {
-            backfill_owned_sequence_values(cassie, context)?;
-        }
         add_constraint_indexes(cassie, context)?;
+        fill_staged_rows(context, &values)?;
         refresh_table_cardinality_stats(cassie, context.table)
     }
 }
 
-fn backfill_owned_sequence_values(
-    cassie: &Cassie,
+/// Gives the rows that the transaction has staged their values, too.
+fn fill_staged_rows(
     context: &AddColumnContext<'_>,
+    values: &AddedColumnValues,
 ) -> Result<(), QueryError> {
-    let documents = cassie
-        .scan_documents_batched_for_session(context.session, context.table, 1024)
-        .map_err(QueryError::from)?;
-    for document in documents.into_iter().flatten() {
-        let Some(value) = context.per_row_values.get(&document.id) else {
-            continue;
-        };
-        let mut payload = document.payload;
-        payload
-            .as_object_mut()
-            .ok_or_else(|| QueryError::General("added column row is not an object".to_owned()))?
-            .insert(context.column.field.to_owned(), value.clone());
-        let payload = cassie
-            .prepare_document_write_for_session(
-                context.session,
-                context.table,
-                payload,
-                false,
-                Some(&document.id),
-            )
-            .map_err(QueryError::from)?;
-        cassie
-            .put_prepared_document_for_session(context.session, context.table, document.id, payload)
-            .map_err(QueryError::from)?;
+    if let Some(session) = context.session {
+        session.fill_added_column_in_staged_rows(context.table, context.column.field, values)?;
     }
     Ok(())
 }
 
-fn prepare_owned_sequence_backfill(
-    cassie: &Cassie,
+/// Lets `currval` and `lastval` see the values that the rows took from the
+/// new `sequences`.
+fn record_drawn_values(
     session: Option<&CassieSession>,
-    table: &str,
-    mut sequences: Vec<crate::catalog::SequenceMeta>,
-    data_type: &DataType,
-) -> Result<
-    (
-        Vec<crate::catalog::SequenceMeta>,
-        std::collections::BTreeMap<String, serde_json::Value>,
-    ),
-    QueryError,
-> {
-    if sequences.is_empty() {
-        return Ok((sequences, std::collections::BTreeMap::new()));
-    }
-    let sequence = sequences.first_mut().expect("one owned sequence");
-    let documents = cassie
-        .scan_documents_batched_for_session(session, table, 1024)
-        .map_err(QueryError::from)?;
-    let mut values = std::collections::BTreeMap::new();
-    for document in documents.into_iter().flatten() {
-        let value = sequence
-            .advance()
-            .map_err(CassieError::from)
-            .map_err(QueryError::from)?;
-        let value = if matches!(
-            data_type,
-            DataType::Name | DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
+    sequences: &[crate::catalog::SequenceMeta],
+) {
+    let Some(session) = session else {
+        return;
+    };
+    for sequence in sequences.iter().filter(|sequence| sequence.is_called) {
+        if let Err(error) = session.record_sequence_value(
+            &sequence.name,
+            sequence.object_id,
+            sequence.current_value,
+            true,
         ) {
-            serde_json::Value::String(value.to_string())
-        } else {
-            serde_json::Value::Number(value.into())
-        };
-        values.insert(document.id, value);
-    }
-    Ok((sequences, values))
-}
-
-fn validate_added_column_rows(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    table: &str,
-    constraints: &[crate::catalog::FieldConstraint],
-    added: crate::app::AddedColumnDefault<'_>,
-    per_row_values: &std::collections::BTreeMap<String, serde_json::Value>,
-) -> Result<(), QueryError> {
-    if per_row_values.is_empty() {
-        return cassie
-            .validate_existing_rows_after_added_column(session, table, constraints, Some(added))
-            .map_err(QueryError::from);
-    }
-    let schema = cassie.catalog.get_schema(table);
-    for document in cassie
-        .scan_documents_batched_for_session(session, table, 1024)
-        .map_err(QueryError::from)?
-        .into_iter()
-        .flatten()
-    {
-        let Some(value) = per_row_values.get(&document.id) else {
-            continue;
-        };
-        let mut payload = document.payload;
-        payload
-            .as_object_mut()
-            .ok_or_else(|| QueryError::General("added column row is not an object".to_owned()))?
-            .insert(added.field.to_owned(), value.clone());
-        Cassie::validate_row_constraints_in(schema.as_ref(), table, &payload, constraints)?;
-    }
-    Ok(())
-}
-
-fn validate_added_column_foreign_keys(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    table: &str,
-    constraints: &[crate::catalog::FieldConstraint],
-    added: Option<crate::app::AddedColumnDefault<'_>>,
-    per_row_values: &std::collections::BTreeMap<String, serde_json::Value>,
-) -> Result<(), QueryError> {
-    if per_row_values.is_empty() {
-        return cassie
-            .validate_existing_foreign_key_rows_after_added_column(
-                session,
-                table,
-                constraints,
-                added,
-            )
-            .map_err(QueryError::from);
-    }
-    let schema = cassie.catalog.get_schema(table);
-    let mut references = crate::app::foreign_key_checks::ForeignKeyReferences::default();
-    for document in cassie
-        .scan_documents_batched_for_session(session, table, 1024)
-        .map_err(QueryError::from)?
-        .into_iter()
-        .flatten()
-    {
-        let Some(value) = per_row_values.get(&document.id) else {
-            continue;
-        };
-        let mut payload = document.payload;
-        if let Some(object) = payload.as_object_mut() {
-            object.insert(
-                added.expect("serial added column").field.to_owned(),
-                value.clone(),
-            );
+            // The column is stored with its values.
+            tracing::warn!(sequence = %sequence.name, %error, "last value of the added column was not recorded");
         }
-        references.collect(table, constraints, &payload, schema.as_ref())?;
     }
-    cassie
-        .validate_foreign_key_references(session, table, &references)
-        .map_err(QueryError::from)
 }
 
 /// Backs the constraints of the added column with an index, as they are when
@@ -476,7 +346,7 @@ fn finish_resumed_field_add(
     );
     // Legacy pending records predate the atomic metadata bundle and contain no
     // constraint or sequence facts, so complete the original continuation.
-    super::super::sequence_command::persist_prepared_sequences(cassie, context.sequences)?;
+    super::super::sequence_command::persist_created_sequences(cassie, context.sequences.to_vec())?;
     if !context.column.constraints.is_empty() {
         cassie
             .midge
@@ -486,9 +356,6 @@ fn finish_resumed_field_add(
             .catalog
             .register_constraints(context.table, merged_constraints.to_vec());
     }
-    if !context.per_row_values.is_empty() {
-        backfill_owned_sequence_values(cassie, context)?;
-    }
     add_constraint_indexes(cassie, context)?;
     refresh_table_cardinality_stats(cassie, context.table)
 }
@@ -496,60 +363,44 @@ fn finish_resumed_field_add(
 /// Adds the column after validating its backfill and constraints.
 fn add_column_to_storage(
     cassie: &Cassie,
-    session: Option<&CassieSession>,
-    table: &str,
-    column: &NewColumn<'_>,
-    default_value: Option<serde_json::Value>,
-    atomic_storage: bool,
+    context: &AddColumnContext<'_>,
+    values: &AddedColumnValues,
     merged_constraints: &[crate::catalog::FieldConstraint],
     sequences: &[crate::catalog::SequenceMeta],
-    per_row_values: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Result<(), QueryError> {
+    let table = context.table;
     let NewColumn {
-        field,
-        data_type,
-        constraints,
-        ..
-    } = *column;
-    // Existing rows receive the default, so validate the constraints
-    // against that value before anything is committed.
-    let backfilled = default_value.clone().unwrap_or(serde_json::Value::Null);
-    let added = crate::app::AddedColumnDefault {
-        field,
-        value: &backfilled,
-    };
-    validate_added_column_rows(cassie, session, table, constraints, added, per_row_values)?;
-    validate_added_column_foreign_keys(
-        cassie,
+        field, constraints, ..
+    } = *context.column;
+    // The rows receive the default, so validate the constraints against their
+    // values before anything is committed.
+    let added = Some(crate::app::AddedColumnDefault { field, values });
+    let session = context.session;
+    cassie.validate_existing_rows_after_added_column(session, table, constraints, added)?;
+    cassie.validate_existing_foreign_key_rows_after_added_column(
         session,
         table,
         constraints,
-        Some(added),
-        per_row_values,
+        added,
     )?;
 
-    let field_schema = FieldSchema {
-        name: field.to_string(),
-        data_type: data_type.clone(),
-        nullable: true,
-    };
-    if atomic_storage {
+    let field_schema = context.field_schema.clone();
+    if context.atomic_storage {
         cassie
             .midge
-            .alter_collection_add_column_atomically_with_values(
+            .alter_collection_add_column_atomically(
                 table,
                 field_schema.clone(),
-                default_value,
-                (!per_row_values.is_empty()).then_some(per_row_values),
+                values,
                 merged_constraints,
                 sequences,
             )
             .map_err(|error| QueryError::General(error.to_string()))?;
     } else {
-        let altered = cassie.midge.alter_collection_add_column_with_default(
+        let altered = cassie.midge.alter_collection_add_column_with_values(
             table,
             field_schema.clone(),
-            default_value,
+            values,
         );
         // A transaction-local schema overlay is published by the session later.
         if altered.is_err()

@@ -1,3 +1,5 @@
+#[path = "schema_ops/added_column_values.rs"]
+mod added_column_values;
 #[path = "schema_ops/atomic_add_column.rs"]
 mod atomic_add_column;
 #[path = "schema_ops/copy_identity.rs"]
@@ -20,6 +22,7 @@ use super::{
 mod schema_ops_field_maintenance;
 #[path = "schema_ops_helpers.rs"]
 mod schema_ops_helpers;
+pub use added_column_values::AddedColumnValues;
 use schema_ops_helpers::PendingFieldDrop;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -268,17 +271,21 @@ impl Midge {
         collection: &str,
         field: FieldSchema,
     ) -> Result<(), CassieError> {
-        self.alter_collection_add_column_with_default(collection, field, None)
+        self.alter_collection_add_column_with_values(
+            collection,
+            field,
+            &AddedColumnValues::Same(None),
+        )
     }
 
     ///
     /// # Errors
-    /// Returns an error when the field definition or default is invalid, or the change cannot be persisted.
-    pub fn alter_collection_add_column_with_default(
+    /// Returns an error when the field definition or a value is invalid, or the change cannot be persisted.
+    pub fn alter_collection_add_column_with_values(
         &self,
         collection: &str,
         field: FieldSchema,
-        default_value: Option<serde_json::Value>,
+        values: &AddedColumnValues,
     ) -> Result<(), CassieError> {
         let collection_storage = self.canonical_collection_name(collection);
         let collection = collection_storage.as_str();
@@ -330,7 +337,7 @@ impl Midge {
                 .ok_or_else(|| {
                     CassieError::Execution("added field missing from updated schema".to_string())
                 })?,
-            default_value,
+            default_value: values.recorded_default(),
             target_generation,
         };
         tx.put(
@@ -343,7 +350,7 @@ impl Midge {
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         check_field_add_failure_point()?;
-        self.complete_field_add_data(&pending)?;
+        self.complete_field_add_with_values(&pending, values)?;
         self.clear_pending_field_add(collection, &field_name)
     }
 
@@ -720,9 +727,16 @@ impl Midge {
     }
 
     fn complete_field_add_data(&self, pending: &PendingFieldAdd) -> Result<(), CassieError> {
-        if let Some(default_value) = pending.default_value.as_ref() {
-            self.backfill_added_field_default(pending, default_value)?;
-        }
+        let recorded = AddedColumnValues::Same(pending.default_value.clone());
+        self.complete_field_add_with_values(pending, &recorded)
+    }
+
+    fn complete_field_add_with_values(
+        &self,
+        pending: &PendingFieldAdd,
+        values: &AddedColumnValues,
+    ) -> Result<(), CassieError> {
+        self.backfill_added_field(pending, values)?;
         let current_generation = self.collection_generation(&pending.collection)?;
         let generation = current_generation.max(pending.target_generation);
         let mut data_tx = self.begin_data_rw_tx_for(&pending.collection)?;
@@ -755,12 +769,12 @@ impl Midge {
         self.complete_projection_hash_maintenance(&pending.collection, generation, 0)
     }
 
-    fn backfill_added_field_default(
+    fn backfill_added_field(
         &self,
         pending: &PendingFieldAdd,
-        default_value: &serde_json::Value,
+        values: &AddedColumnValues,
     ) -> Result<(), CassieError> {
-        if default_value.is_null() {
+        if values.are_null() {
             return Ok(());
         }
 
@@ -770,6 +784,9 @@ impl Midge {
         for batch in self.scan_documents_batched(&pending.collection, 256)? {
             let mut operations = Vec::new();
             for document in batch {
+                let Some(value) = values.of_row(&document.id) else {
+                    continue;
+                };
                 let mut payload = document.payload;
                 let Some(object) = payload.as_object_mut() else {
                     return Err(CassieError::Parse(format!(
@@ -780,7 +797,7 @@ impl Midge {
                 if object.contains_key(&pending.field.name) {
                     continue;
                 }
-                object.insert(pending.field.name.clone(), default_value.clone());
+                object.insert(pending.field.name.clone(), value.clone());
                 operations.push(DocumentWriteOp::Put {
                     id: document.id,
                     payload,

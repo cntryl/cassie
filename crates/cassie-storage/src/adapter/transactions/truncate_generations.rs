@@ -9,8 +9,10 @@ use super::StorageOverlay;
 
 impl StorageOverlay {
     /// Records the committed write generation `collection` had when this
-    /// transaction truncated it. `collection` is the storage-canonical name:
-    /// generation keys keep quoted identifiers' case, so it is stored exactly.
+    /// transaction truncated it. `collection` is the storage-canonical name
+    /// that other sessions know the table by, whatever name this transaction
+    /// gave it. Generation keys keep quoted identifiers' case, so it is stored
+    /// exactly.
     /// A later truncate of the same table replaces the earlier observation,
     /// because that statement deletes every row it can see.
     pub fn record_truncate_generation(&mut self, collection: &str, generation: u64) {

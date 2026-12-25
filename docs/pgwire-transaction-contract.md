@@ -674,6 +674,14 @@ snapshot holds them. A portal that is opened after the truncate takes the
 ordinary read path instead of a direct storage cursor. Evidence:
 [`truncate_visibility.rs`](../crates/cassie-e2e/tests/sql_mutations/transactions/truncate_visibility.rs)
 and [`row_limited_portal.rs`](../crates/cassie-e2e/tests/pgwire_extended/portals/row_limited_portal.rs).
+For [#2333](https://github.com/cntryl/cassie/issues/2333), a transaction can
+also rename or alter a table, or its schema, and then truncate it. The recorded
+write generation is the committed one under the name that other sessions use, so
+the transaction's own changes do not count as a concurrent write. A name that a
+table with an index has only inside the transaction, as in a swap of two tables,
+does not stop the commit. Evidence:
+[`truncate_after_ddl.rs`](../crates/cassie-e2e/tests/sql_mutations/transactions/truncate_after_ddl.rs) and
+[`indexed_table_swaps.rs`](../crates/cassie-e2e/tests/sql_mutations/ddl/indexed_table_swaps.rs).
 
 An unchanged foreign key or a recognized sequence default on an existing
 table still contributes its target schema to the dependency check. It permits

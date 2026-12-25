@@ -99,8 +99,8 @@ impl Cassie {
         )
     }
 
-    /// Validates existing rows against FOREIGN KEY constraints, treating
-    /// `added` as the value each row will hold for a column being added.
+    /// Validates the rows that `session` sees against FOREIGN KEY constraints,
+    /// treating `added` as the value each row will hold for a column being added.
     pub(crate) fn validate_existing_foreign_key_rows_after_added_column(
         &self,
         session: Option<&CassieSession>,
@@ -122,9 +122,13 @@ impl Cassie {
             .into_iter()
             .flatten()
         {
-            if let (Some(default), Some(object)) = (added, document.payload.as_object()) {
+            let value = added.and_then(|default| {
+                let value = default.values.of_row(&document.id)?;
+                Some((default.field, value))
+            });
+            if let (Some((field, value)), Some(object)) = (value, document.payload.as_object()) {
                 let mut payload = object.clone();
-                payload.insert(default.field.to_string(), default.value.clone());
+                payload.insert(field.to_string(), value.clone());
                 references.collect(
                     collection,
                     constraints,

@@ -329,7 +329,7 @@ This resolution is uniform across single-table reads, joins, set operations, der
 
 `_id` can be named directly against a base table in a select list, `WHERE`, and `ORDER BY`, and always returns the internal identity, including on a table that declares its own `id`. `ORDER BY <indexed column>, _id` keeps the ordered scalar-index read path with the identity as a deterministic tiebreaker. A derived relation exposes only the columns it projects, so `id` or `_id` that its body does not project is an unresolvable column reference rather than NULL. In a select list, `relation.*` expands only columns visible through that source namespace, including for CTEs and derived relations; an unknown qualifier fails binding.
 
-Adding an `id` column with `ALTER TABLE ... ADD COLUMN id ...` switches a bare `id` on that table from the internal identity to the new column. Without a default, rows written before the change read as NULL; with a literal default, those rows receive the coerced default value. `_id` is unaffected.
+Adding an `id` column with `ALTER TABLE ... ADD COLUMN id ...` switches a bare `id` on that table from the internal identity to the new column. Without a default, rows written before the change read as NULL; with a default, those rows receive its value. `_id` is unaffected.
 
 REST document endpoints report the internal identity as `"id"` in their JSON body. That field is the SQL `_id` of the row, not a declared `id` column.
 
@@ -372,6 +372,10 @@ does not apply, including serialization through transaction resolution.
 `ALTER TABLE ... DROP COLUMN` removes every rule of the column: `NOT NULL`, the
 default, each `CHECK` and foreign key, its `PRIMARY KEY` or `UNIQUE` constraint
 and every multi-column one that has it, identity, and the sequences it owns. A
+`UNIQUE` constraint whose index only covers the column (`INCLUDE`) goes with it
+too. While a foreign key needs that key, the statement is refused with `2BP01`,
+and with `CASCADE` the foreign key is dropped. A table that lost its covered
+column to an earlier version keeps the constraint until `DROP CONSTRAINT`. A
 column that is added again under the name has none of them. While another
 default uses such a sequence, the statement is refused with `2BP01`, and with
 `CASCADE` that default is dropped. An earlier version left rules of dropped
@@ -393,10 +397,20 @@ in the tables-and-constraints support row above.
 
 The word `COLUMN` is optional in the `ADD`, `DROP`, `RENAME` and `ALTER` actions
 of `ALTER TABLE`. `DROP [COLUMN] IF EXISTS` leaves a missing column alone. Of the
-table constraints, `ADD` accepts `CONSTRAINT`, `PRIMARY KEY` and
-`UNIQUE USING INDEX`; an unnamed `UNIQUE`, `CHECK` or `FOREIGN KEY` and
-`RENAME CONSTRAINT` are refused with `0A000`. Evidence:
-[`alter_table_bare_column.rs`](../crates/cassie-e2e/tests/sql_mutations/ddl/alter_table_bare_column.rs).
+table constraints, `ADD` accepts `PRIMARY KEY`, `UNIQUE`, `UNIQUE USING INDEX`,
+`CHECK` and `FOREIGN KEY`, with or without a name; `EXCLUDE` is refused with
+`0A000`. `ADD` gives an unnamed one PostgreSQL's name, `<table>_<columns>_key`,
+`_check` or `_fkey` with a number when the schema has that name, and a later
+rename of the table or column keeps it.
+
+`RENAME CONSTRAINT name TO name` renames a primary key, `UNIQUE`, `CHECK` or
+foreign key, and the index of a key with it. A missing constraint is `42704`, a
+name that another constraint of the table has `42710`, and for a key the name of
+another relation `42P07`. The name of a `NOT NULL` constraint is not stored, so
+renaming one is refused with `0A000`. Evidence:
+[`alter_table_bare_column.rs`](../crates/cassie-e2e/tests/sql_mutations/ddl/alter_table_bare_column.rs)
+and
+[`constraint_names.rs`](../crates/cassie-e2e/tests/sql_mutations/constraints/constraint_names.rs).
 
 ### Column type changes
 
@@ -416,6 +430,24 @@ expression is proven only for a column, a cast and a literal other than a string
 other expressions are converted where their inferred type allows it and are not
 refused for their type. Evidence:
 [`column_type_without_using.rs`](../crates/cassie-e2e/tests/sql_mutations/ddl/column_type_without_using.rs).
+
+### Defaults of an added column
+
+`ALTER TABLE ... ADD COLUMN` gives every row that the table has a value of the
+default, as PostgreSQL 18.6 does. `SERIAL`, identity columns with their
+sequence options and `DEFAULT nextval('q')` number the rows, and the next
+`INSERT` continues. `DEFAULT gen_random_uuid()` gives each row its own value.
+Rows that the transaction has inserted, changed or deleted count as it sees
+them, for `NOT NULL`, `UNIQUE`, `CHECK` and foreign keys too. When a value does
+not fit the column, nothing is added.
+
+Values of a sequence that existed before belong to no transaction: `ROLLBACK`
+does not return them, and no other session gets the same ones. That holds for
+`nextval` in `ALTER COLUMN ... TYPE ... USING` too. Unlike in PostgreSQL, a
+sequence that ends before every row has a number keeps its position. A column
+that an earlier version added with `DEFAULT nextval('q')` keeps NULL in the rows
+of that time. Evidence:
+[`added_sequence_columns.rs`](../crates/cassie-e2e/tests/sql_mutations/ddl/added_sequence_columns.rs).
 
 ### Sequence ownership
 

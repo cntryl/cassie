@@ -139,18 +139,14 @@ pub(super) fn parse_add_constraint(raw: &str) -> Result<AlterTableOperation, Sql
         .get(..3)
         .filter(|prefix| prefix.eq_ignore_ascii_case("add"))
         .map_or_default(|_| raw[3..].trim_start());
-    if starts_with_keyword(body, "primary key")
-        || starts_with_keyword(body, "unique")
-        || starts_with_keyword(body, "check")
-    {
-        return Ok(AlterTableOperation::AddConstraint {
-            constraints: parse_table_constraint_body(body, None, false)?,
-        });
-    }
     if starts_with_keyword(body, "unique using index") {
         return parse_unique_using_index(body, None);
     }
-    Err(SqlError::new("ADD requires a constraint clause".into()))
+    // The executor names the constraint, since it knows which names are taken.
+    let allow_timing = starts_with_keyword(body, "unique");
+    Ok(AlterTableOperation::AddConstraint {
+        constraints: parse_table_constraint_body(body, None, allow_timing)?,
+    })
 }
 
 fn parse_unique_using_index(

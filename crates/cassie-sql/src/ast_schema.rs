@@ -38,6 +38,10 @@ pub enum AlterTableOperation<A = ()> {
         name: String,
         if_exists: bool,
     },
+    RenameConstraint {
+        from: String,
+        to: String,
+    },
     DropColumn {
         field: String,
         #[serde(default)]

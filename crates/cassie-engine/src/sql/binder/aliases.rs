@@ -62,15 +62,28 @@ fn all_columns(
                     "relation alias list has more names than source columns".into(),
                 ));
             }
-            return alias_semantics::ordered_fields(
-                binding
-                    .visible
-                    .iter()
-                    .zip(&binding.row_fields)
-                    .map(|(name, row)| (name.as_str(), row.name.as_str())),
-                aliases,
-            )
-            .map_err(alias_resolution_error);
+            let mut visible = 0;
+            return Ok(binding
+                .row_fields
+                .iter()
+                .enumerate()
+                .map(|(index, row)| {
+                    let name = if binding.identities.contains(&index) {
+                        format!("\0cassie_hidden_{}", row.name)
+                    } else {
+                        let name = aliases
+                            .get(visible)
+                            .cloned()
+                            .unwrap_or_else(|| binding.visible[visible].clone());
+                        visible += 1;
+                        name
+                    };
+                    (
+                        ColumnIdentifierPath::stored_field_key(&name),
+                        ColumnIdentifierPath::stored_field_key(&row.name),
+                    )
+                })
+                .collect());
         }
         QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
             return all_columns(source, aliases, catalog, scope);
@@ -118,7 +131,35 @@ fn namespaces(
                     "duplicate relation alias '{name}'"
                 )));
             }
-            let fields = columns(source, column_aliases, catalog, scope)?;
+            let cte_binding = match source.as_ref() {
+                QuerySource::Cte(name) => scope.get(name),
+                _ => None,
+            };
+            let (fields, identities, reserved_identity) = if let Some(binding) = cte_binding {
+                (
+                    columns(source, column_aliases, catalog, scope)?,
+                    binding.identities.clone(),
+                    false,
+                )
+            } else {
+                let aliased = QuerySource::Aliased {
+                    source: source.clone(),
+                    alias: alias.clone(),
+                    column_aliases: column_aliases.clone(),
+                };
+                let schemas = source_schemas_for(&aliased, catalog, scope)?;
+                let identities = schemas
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, field)| field.hidden.then_some(index))
+                    .collect();
+                let reserved_identity = schemas
+                    .fields
+                    .iter()
+                    .any(|field| field.hidden && field.lookup_visible);
+                (namespace_fields(&schemas), identities, reserved_identity)
+            };
             result.push(Namespace {
                 nullable: false,
                 qualifier_only: false,
@@ -128,9 +169,9 @@ fn namespaces(
                 },
                 name,
                 qualifier: alias_semantics::qualifier(alias),
-                identities: Vec::new(),
+                identities,
                 fields,
-                reserved_identity: false,
+                reserved_identity,
             });
         }
         QuerySource::Join {
@@ -165,13 +206,16 @@ fn namespaces(
         }),
         QuerySource::Cte(name) => {
             let fields = columns(source, &[], catalog, scope)?;
+            let identities = scope
+                .get(name)
+                .map_or_else(Vec::new, |binding| binding.identities.clone());
             result.push(Namespace {
                 nullable: false,
                 qualifier_only: false,
                 name: name.clone(),
                 qualifier: crate::sql::cte_identity::qualifier(name),
                 hidden: Vec::new(),
-                identities: Vec::new(),
+                identities,
                 fields,
                 reserved_identity: false,
             });
@@ -190,15 +234,20 @@ fn namespaces(
             });
         }
         QuerySource::Subquery { alias, .. } => {
-            let fields = columns(source, &[], catalog, scope)?;
+            let schemas = source_schemas_for(source, catalog, scope)?;
             result.push(Namespace {
                 nullable: false,
                 qualifier_only: false,
                 name: alias.clone(),
                 qualifier: alias.clone(),
                 hidden: Vec::new(),
-                identities: Vec::new(),
-                fields,
+                identities: schemas
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, field)| field.hidden.then_some(index))
+                    .collect(),
+                fields: namespace_fields(&schemas),
                 reserved_identity: false,
             });
         }
@@ -250,6 +299,38 @@ fn source_identity_positions(
         .enumerate()
         .filter_map(|(index, field)| field.hidden.then_some(index))
         .collect())
+}
+
+fn source_schemas_for(
+    source: &QuerySource,
+    catalog: &Catalog,
+    scope: &CteScope<'_>,
+) -> Result<super::inference::SourceSchemas, CassieError> {
+    let ctes = source_schemas(scope);
+    super::inference::infer_source_schemas(
+        source,
+        catalog,
+        &ctes,
+        &HashMap::new(),
+        false,
+        scope.declared_oids,
+        None,
+    )
+}
+
+fn namespace_fields(schemas: &super::inference::SourceSchemas) -> Vec<(String, String)> {
+    schemas
+        .fields
+        .iter()
+        .map(|field| {
+            let visible = if field.hidden && !field.lookup_visible {
+                format!("\0cassie_hidden_{}", field.physical)
+            } else {
+                field.visible.clone()
+            };
+            (visible, field.physical.clone())
+        })
+        .collect()
 }
 
 fn source_schemas(scope: &CteScope<'_>) -> HashMap<String, crate::types::Schema> {

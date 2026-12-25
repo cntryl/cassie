@@ -4,27 +4,42 @@
 //! of relation qualifiers. Output schemas and expression-lookup schemas are
 //! projections of that shape; they must not independently invent identities or
 //! column spellings.
-use super::{infer_select_schema_with_outer, relation_output_schema};
+use super::relation_output_schema;
 use super::{Catalog, DataType, FieldSchema, HashMap, QuerySource, Schema};
 use cassie_runtime::CassieError;
 
+pub(in crate::sql::binder) const HIDDEN_SOURCE_IDENTITY: &str = "\0cassie_hidden_source_identity";
+
 #[derive(Clone, Debug)]
-pub(super) struct SourceField {
-    pub(super) visible: String,
-    pub(super) physical: String,
-    pub(super) hidden: bool,
-    pub(super) qualifiers: Vec<String>,
-    pub(super) data_type: DataType,
-    pub(super) nullable: bool,
+pub(in crate::sql::binder) struct SourceField {
+    pub(in crate::sql::binder) visible: String,
+    pub(in crate::sql::binder) physical: String,
+    pub(in crate::sql::binder) hidden: bool,
+    pub(in crate::sql::binder) lookup_visible: bool,
+    pub(in crate::sql::binder) qualifiers: Vec<String>,
+    pub(in crate::sql::binder) data_type: DataType,
+    pub(in crate::sql::binder) nullable: bool,
 }
 
 impl SourceField {
-    fn from_field(field: FieldSchema, qualifiers: Vec<String>) -> Self {
+    pub(in crate::sql::binder) fn from_field(field: FieldSchema, qualifiers: Vec<String>) -> Self {
+        if field.name == HIDDEN_SOURCE_IDENTITY {
+            return Self {
+                visible: crate::types::row_identity::LEGACY_ID_COLUMN.to_owned(),
+                physical: crate::types::row_identity::ROW_IDENTITY_COLUMN.to_owned(),
+                hidden: true,
+                lookup_visible: false,
+                qualifiers,
+                data_type: field.data_type,
+                nullable: field.nullable,
+            };
+        }
         let physical = crate::sql::ColumnIdentifierPath::stored_field_key(&field.name);
         Self {
             visible: field.name,
             physical,
             hidden: false,
+            lookup_visible: true,
             qualifiers,
             data_type: field.data_type,
             nullable: field.nullable,
@@ -40,10 +55,10 @@ impl SourceField {
     }
 }
 
-pub(super) struct SourceSchemas {
-    pub(super) fields: Vec<SourceField>,
-    pub(super) output: Schema,
-    pub(super) lookup: Schema,
+pub(in crate::sql::binder) struct SourceSchemas {
+    pub(in crate::sql::binder) fields: Vec<SourceField>,
+    pub(in crate::sql::binder) output: Schema,
+    pub(in crate::sql::binder) lookup: Schema,
 }
 
 impl SourceSchemas {
@@ -120,6 +135,7 @@ fn infer_collection_schemas(
             visible: crate::types::row_identity::LEGACY_ID_COLUMN.to_owned(),
             physical: crate::types::row_identity::ROW_IDENTITY_COLUMN.to_owned(),
             hidden: true,
+            lookup_visible: true,
             qualifiers: qualifiers.clone(),
             data_type: DataType::Text,
             nullable: true,
@@ -134,10 +150,32 @@ fn infer_collection_schemas(
     Ok(SourceSchemas::new(fields, qualify))
 }
 
-pub(super) fn infer_source_schemas(
+pub(in crate::sql::binder) fn infer_source_schemas(
     source: &QuerySource,
     catalog: &Catalog,
     cte_schemas: &HashMap<String, Schema>,
+    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
+    qualify: bool,
+    parameter_types: &[i32],
+    outer_fields: Option<&Schema>,
+) -> Result<SourceSchemas, CassieError> {
+    infer_source_schemas_with_ctes(
+        source,
+        catalog,
+        cte_schemas,
+        None,
+        user_functions,
+        qualify,
+        parameter_types,
+        outer_fields,
+    )
+}
+
+fn infer_source_schemas_with_ctes(
+    source: &QuerySource,
+    catalog: &Catalog,
+    cte_schemas: &HashMap<String, Schema>,
+    cte_fields: Option<&HashMap<String, Vec<SourceField>>>,
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
     qualify: bool,
     parameter_types: &[i32],
@@ -157,10 +195,11 @@ pub(super) fn infer_source_schemas(
             alias,
             column_aliases,
         } => {
-            let inner = infer_source_schemas(
+            let inner = infer_source_schemas_with_ctes(
                 source,
                 catalog,
                 cte_schemas,
+                cte_fields,
                 user_functions,
                 false,
                 parameter_types,
@@ -168,7 +207,8 @@ pub(super) fn infer_source_schemas(
             )?;
             let listed =
                 super::super::column_list::written_list(source, column_aliases, &[], catalog);
-            if listed.len() > inner.fields.len() {
+            let visible_width = inner.fields.iter().filter(|field| !field.hidden).count();
+            if listed.len() > visible_width {
                 return Err(CassieError::Planner(
                     "relation alias list has more names than source columns".into(),
                 ));
@@ -176,14 +216,16 @@ pub(super) fn infer_source_schemas(
             let qualifier = cassie_binder::aliases::qualifier(alias);
             let visible_qualifier = crate::sql::ColumnIdentifierPath::parse(alias)
                 .map_or_else(|_| alias.to_owned(), |path| path.namespace_key());
+            let mut visible_index = 0;
             let fields = inner
                 .fields
                 .into_iter()
-                .filter(|field| !field.hidden)
-                .enumerate()
-                .map(|(index, mut field)| {
-                    if let Some(name) = listed.get(index) {
-                        field.visible.clone_from(name);
+                .map(|mut field| {
+                    if !field.hidden {
+                        if let Some(name) = listed.get(visible_index) {
+                            field.visible.clone_from(name);
+                        }
+                        visible_index += 1;
                     }
                     field.qualifiers = vec![qualifier.clone(), visible_qualifier.clone()];
                     field
@@ -191,19 +233,47 @@ pub(super) fn infer_source_schemas(
                 .collect();
             SourceSchemas::new(fields, true)
         }
-        QuerySource::TableSample { source, .. } => infer_source_schemas(
+        QuerySource::TableSample { source, .. } => infer_source_schemas_with_ctes(
             source,
             catalog,
             cte_schemas,
+            cte_fields,
             user_functions,
             qualify,
             parameter_types,
             outer_fields,
         )?,
+        QuerySource::Collection(name)
+            if crate::sql::cte_identity::reference_name(name)
+                .and_then(|name| cte_fields.and_then(|fields| fields.get(name)))
+                .is_some() =>
+        {
+            let local = crate::sql::cte_identity::reference_name(name)
+                .expect("CTE collection branch has a local name");
+            let mut fields = cte_fields.expect("CTE collection branch has fields")[local].clone();
+            for field in &mut fields {
+                field.qualifiers = crate::catalog::qualifier_variants(name);
+            }
+            SourceSchemas::new(fields, qualify)
+        }
         QuerySource::Collection(name) => {
             infer_collection_schemas(catalog, cte_schemas, name, qualify)?
         }
         QuerySource::Cte(name) => {
+            if let Some(fields) = cte_fields.and_then(|fields| fields.get(name)) {
+                let qualifier = crate::sql::cte_identity::qualifier(name);
+                return Ok(SourceSchemas::new(
+                    fields
+                        .iter()
+                        .cloned()
+                        .map(|mut field| {
+                            field.qualifiers = vec![qualifier.clone(), name.clone()];
+                            field
+                        })
+                        .collect(),
+                    qualify,
+                ));
+            }
             let output = cte_schemas
                 .get(name)
                 .cloned()
@@ -230,6 +300,7 @@ pub(super) fn infer_source_schemas(
                 visible: name.clone(),
                 physical: crate::sql::ColumnIdentifierPath::stored_field_key(&name),
                 hidden: false,
+                lookup_visible: true,
                 qualifiers: qualifiers.clone(),
                 data_type,
                 nullable: true,
@@ -242,7 +313,7 @@ pub(super) fn infer_source_schemas(
             select,
             lateral,
         } => {
-            let output = infer_select_schema_with_outer(
+            let fields = infer_select_source_fields(
                 select,
                 catalog,
                 cte_schemas,
@@ -250,10 +321,12 @@ pub(super) fn infer_source_schemas(
                 parameter_types,
                 if *lateral { outer_fields } else { None },
             )?;
-            let fields = output
-                .fields
+            let fields = fields
                 .into_iter()
-                .map(|field| SourceField::from_field(field, vec![alias.clone()]))
+                .map(|mut field| {
+                    field.qualifiers = vec![alias.clone()];
+                    field
+                })
                 .collect();
             SourceSchemas::new(fields, true)
         }
@@ -262,6 +335,7 @@ pub(super) fn infer_source_schemas(
             right,
             catalog,
             cte_schemas,
+            cte_fields,
             user_functions,
             parameter_types,
             outer_fields,
@@ -270,19 +344,152 @@ pub(super) fn infer_source_schemas(
     Ok(inferred)
 }
 
+pub(in crate::sql::binder) fn infer_select_source_fields(
+    select: &super::SelectStatement,
+    catalog: &Catalog,
+    outer_ctes: &HashMap<String, Schema>,
+    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
+    parameter_types: &[i32],
+    outer_fields: Option<&Schema>,
+) -> Result<Vec<SourceField>, CassieError> {
+    let mut cte_schemas = outer_ctes.clone();
+    let mut cte_fields = HashMap::new();
+    for cte in &select.ctes {
+        let query = match &cte.query {
+            super::CteQuery::Simple(statement) => statement,
+            super::CteQuery::Recursive { base, .. } => base,
+        };
+        if let Some(body) = super::cte_bodies::select_view(query) {
+            let mut fields = infer_select_source_fields(
+                body,
+                catalog,
+                &cte_schemas,
+                user_functions,
+                parameter_types,
+                outer_fields,
+            )?;
+            if !cte.aliases.is_empty() && !cte.aliases.iter().any(|alias| alias == "*") {
+                let mut visible = 0;
+                for field in &mut fields {
+                    if field.hidden {
+                        continue;
+                    }
+                    if let Some(alias) = cte.aliases.get(visible) {
+                        field.visible.clone_from(alias);
+                    }
+                    visible += 1;
+                }
+            }
+            cte_fields.insert(cte.name.clone(), fields);
+        }
+        let schema = super::infer_cte_schema_with_parameters(
+            cte,
+            catalog,
+            &cte_schemas,
+            user_functions,
+            parameter_types,
+        )?;
+        cte_schemas.insert(cte.name.clone(), schema);
+    }
+    let source = infer_source_schemas_with_ctes(
+        &select.source,
+        catalog,
+        &cte_schemas,
+        Some(&cte_fields),
+        user_functions,
+        false,
+        parameter_types,
+        outer_fields,
+    )?;
+    let mut lookup = source.lookup.clone();
+    append_source_qualifiers(&select.source, catalog, &cte_schemas, &mut lookup)?;
+    if let Some(outer) = outer_fields {
+        lookup.fields.extend(outer.fields.iter().cloned());
+    }
+    let mut fields = Vec::new();
+    for item in &select.projection {
+        if matches!(item, super::SelectItem::Wildcard) {
+            fields.extend(source.fields.iter().cloned().map(|mut field| {
+                if field.hidden {
+                    field.lookup_visible = false;
+                }
+                field
+            }));
+            continue;
+        }
+        if let super::SelectItem::Column { name, .. } = item {
+            if crate::sql::ColumnIdentifierPath::is_qualified_wildcard(name) {
+                let Ok(path) = crate::sql::ColumnIdentifierPath::parse(name) else {
+                    continue;
+                };
+                let qualifier = path.namespace_qualifier().unwrap_or_default();
+                fields.extend(
+                    source
+                        .fields
+                        .iter()
+                        .filter(|field| {
+                            field
+                                .qualifiers
+                                .iter()
+                                .any(|candidate| candidate == &qualifier)
+                        })
+                        .cloned()
+                        .map(|mut field| {
+                            if field.hidden {
+                                field.lookup_visible = false;
+                            }
+                            field
+                        }),
+                );
+                continue;
+            }
+        }
+        let schema = super::infer_projection_schema_with_parameters(
+            std::slice::from_ref(item),
+            &lookup,
+            user_functions,
+            parameter_types,
+        );
+        fields.extend(
+            schema
+                .fields
+                .into_iter()
+                .map(|field| SourceField::from_field(field, Vec::new())),
+        );
+    }
+    if let Some(set) = &select.set {
+        let right = infer_select_source_fields(
+            &set.right,
+            catalog,
+            &cte_schemas,
+            user_functions,
+            parameter_types,
+            outer_fields,
+        )?;
+        for (left, right) in fields.iter_mut().zip(right) {
+            if let Some(data_type) = super::resolved_set_type(&left.data_type, &right.data_type) {
+                left.data_type = data_type;
+            }
+        }
+    }
+    Ok(fields)
+}
+
 fn infer_join_source_schemas(
     left: &QuerySource,
     right: &QuerySource,
     catalog: &Catalog,
     cte_schemas: &HashMap<String, Schema>,
+    cte_fields: Option<&HashMap<String, Vec<SourceField>>>,
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
     parameter_types: &[i32],
     outer_fields: Option<&Schema>,
 ) -> Result<SourceSchemas, CassieError> {
-    let mut left_schema = infer_source_schemas(
+    let mut left_schema = infer_source_schemas_with_ctes(
         left,
         catalog,
         cte_schemas,
+        cte_fields,
         user_functions,
         true,
         parameter_types,
@@ -293,10 +500,11 @@ fn infer_join_source_schemas(
     if let Some(outer) = outer_fields {
         lateral_scope.fields.extend(outer.fields.iter().cloned());
     }
-    let right_schema = infer_source_schemas(
+    let right_schema = infer_source_schemas_with_ctes(
         right,
         catalog,
         cte_schemas,
+        cte_fields,
         user_functions,
         true,
         parameter_types,
@@ -343,6 +551,9 @@ pub(in crate::sql::binder) fn append_source_qualifiers(
 fn lookup_schema(fields: &[SourceField], qualify: bool) -> Schema {
     let mut lookup = Vec::new();
     for field in fields {
+        if field.hidden && !field.lookup_visible {
+            continue;
+        }
         push_lookup(&mut lookup, field, &field.physical);
         if field.visible != field.physical || !field.hidden {
             push_lookup(&mut lookup, field, &field.visible);
@@ -380,7 +591,7 @@ fn push_lookup(fields: &mut Vec<FieldSchema>, source: &SourceField, name: &str) 
 
 #[cfg(test)]
 mod tests {
-    use super::infer_source_schemas;
+    use super::{infer_select_source_fields, infer_source_schemas};
     use crate::catalog::Catalog;
     use crate::sql::ast::QuerySource;
     use crate::types::DataType;
@@ -433,5 +644,66 @@ mod tests {
             .fields
             .iter()
             .any(|field| field.name == "items.id"));
+    }
+
+    #[test]
+    fn should_preserve_hidden_provenance_through_alias_and_derived_star() {
+        // Arrange
+        let catalog = Catalog::new();
+        catalog.register_collection("items", vec![("name".into(), DataType::Text)]);
+        let parsed = crate::sql::parse_statement("SELECT * FROM (SELECT * FROM items) AS source")
+            .expect("derived select");
+        let crate::sql::ast::QueryStatement::Select(select) = parsed.statement else {
+            panic!("expected SELECT");
+        };
+
+        // Act
+        let fields = infer_select_source_fields(
+            &select,
+            &catalog,
+            &HashMap::new(),
+            &HashMap::new(),
+            &[],
+            None,
+        )
+        .expect("derived source fields");
+
+        // Assert
+        assert_eq!(fields.len(), 2);
+        assert!(fields[0].hidden);
+        assert!(!fields[0].lookup_visible);
+        assert_eq!(fields[1].visible, "name");
+        assert!(!fields[1].hidden);
+    }
+
+    #[test]
+    fn should_preserve_hidden_provenance_through_a_cte_star() {
+        // Arrange
+        let catalog = Catalog::new();
+        catalog.register_collection("items", vec![("name".into(), DataType::Text)]);
+        let parsed = crate::sql::parse_statement(
+            "WITH source AS (SELECT * FROM items) SELECT * FROM source",
+        )
+        .expect("CTE select");
+        let crate::sql::ast::QueryStatement::Select(select) = parsed.statement else {
+            panic!("expected SELECT");
+        };
+
+        // Act
+        let fields = infer_select_source_fields(
+            &select,
+            &catalog,
+            &HashMap::new(),
+            &HashMap::new(),
+            &[],
+            None,
+        )
+        .expect("CTE source fields");
+
+        // Assert
+        assert_eq!(fields.len(), 2);
+        assert!(fields[0].hidden);
+        assert!(!fields[0].lookup_visible);
+        assert_eq!(fields[1].visible, "name");
     }
 }

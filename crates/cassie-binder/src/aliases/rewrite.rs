@@ -150,13 +150,14 @@ fn relation_row_fields<A>(
     fields
         .iter()
         .enumerate()
-        // The identity of a table without an `id` is no column of its row, also
-        // after the `*` of a derived table has passed it on as `id`.
+        // Identity provenance is authoritative: a spelling such as `_id` can
+        // also be a real derived output, while a passed physical identity is
+        // never a column of the SQL row.
         .filter(|(index, (visible, physical))| {
             let held_as_identity =
                 physical == "_id" && (namespace.reserved_identity || visible == "id");
             let passed_on = has_declared_id && visible == "id" && is_identity(*index);
-            !(held_as_identity || passed_on)
+            !(is_identity(*index) || held_as_identity || passed_on)
         })
         .map(|(index, (visible, physical))| {
             let column = || {

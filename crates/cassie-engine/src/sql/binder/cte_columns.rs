@@ -178,24 +178,35 @@ pub(super) fn binding(
         .iter()
         .map(|(name, binding)| (name.clone(), binding.row_fields.clone()))
         .collect();
-    let row_fields = super::super::wildcard::cte_row_fields_with_parameters(
+    let source_fields = super::super::wildcard::cte_source_fields_with_parameters(
         cte,
         &row_scope,
         catalog,
         &functions,
         scope.declared_oids,
     )?;
+    let row_fields = source_fields
+        .iter()
+        .map(|field| crate::types::FieldSchema {
+            name: if field.hidden {
+                super::super::inference::HIDDEN_SOURCE_IDENTITY.to_owned()
+            } else {
+                field.visible.clone()
+            },
+            data_type: field.data_type.clone(),
+            nullable: field.nullable,
+        })
+        .collect::<Vec<_>>();
     let visible = row_fields
         .iter()
-        .map(|field| field.name.clone())
+        .enumerate()
+        .filter_map(|(index, field)| (!source_fields[index].hidden).then(|| field.name.clone()))
         .collect::<Vec<_>>();
-    if visible.len() != row_fields.len() {
-        return Err(CassieError::Planner(
-            "CTE output columns do not match row shape".into(),
-        ));
-    }
-    let identities =
-        super::super::identity_origin::cte_positions(cte, row_fields.len(), scope, catalog);
+    let identities = source_fields
+        .iter()
+        .enumerate()
+        .filter_map(|(index, field)| field.hidden.then_some(index))
+        .collect();
     Ok(super::super::CteBinding {
         visible,
         row_fields,

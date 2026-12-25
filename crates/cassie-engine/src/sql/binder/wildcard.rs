@@ -75,6 +75,60 @@ pub(super) fn cte_row_fields_with_parameters(
     Ok(resolved.get(&cte.name).cloned().unwrap_or_default())
 }
 
+pub(super) fn cte_source_fields_with_parameters(
+    cte: &CommonTableExpression,
+    scope: &WildcardScope,
+    catalog: &Catalog,
+    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
+    parameter_types: &[i32],
+) -> Result<Vec<super::inference::SourceField>, CassieError> {
+    let statement = match &cte.query {
+        CteQuery::Simple(statement) => statement,
+        CteQuery::Recursive { base, .. } => base,
+    };
+    let select = super::cte_bodies::select_view(statement)
+        .ok_or_else(|| CassieError::Planner("CTE body must be a SELECT statement".into()))?;
+    let outer = lookup_cte_schemas(scope);
+    let mut fields = super::inference::infer_select_source_fields(
+        &select,
+        catalog,
+        &outer,
+        user_functions,
+        parameter_types,
+        None,
+    )?;
+    if !cte.aliases.is_empty() && !cte.aliases.iter().any(|alias| alias == "*") {
+        let mut visible = 0;
+        for field in &mut fields {
+            if field.hidden {
+                continue;
+            }
+            if let Some(alias) = cte.aliases.get(visible) {
+                field.visible.clone_from(alias);
+            }
+            visible += 1;
+        }
+    }
+    let mut output = fields
+        .iter()
+        .filter(|field| !field.hidden)
+        .map(|field| FieldSchema {
+            name: field.visible.clone(),
+            data_type: field.data_type.clone(),
+            nullable: field.nullable,
+        })
+        .collect::<Vec<_>>();
+    let before = output.len();
+    append_generated_cte_fields(cte, &mut output, user_functions)?;
+    fields.extend(
+        output
+            .into_iter()
+            .skip(before)
+            .map(|field| super::inference::SourceField::from_field(field, vec![cte.name.clone()])),
+    );
+    Ok(fields)
+}
+
 /// Returns the visible fields `SELECT *` over `source` yields, in row order.
 ///
 /// # Errors

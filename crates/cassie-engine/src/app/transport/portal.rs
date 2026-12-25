@@ -4,7 +4,7 @@ use crate::app::StatementReadScope;
 use crate::app::{Cassie, CassieSession, PortalReadSpec};
 use crate::executor::batch::BatchRow;
 use crate::runtime::PgwireQueryAdmission;
-use crate::sql::ast::{ParsedStatement, QueryStatement, SelectItem, SelectStatement};
+use crate::sql::ast::{ParsedStatement, QueryStatement, SelectItem};
 use crate::types::row_identity::{is_identity_reference, ROW_IDENTITY_COLUMN};
 use crate::types::Value;
 use cassie_runtime::controls::{QueryCancellationHandle, QueryExecutionControls};
@@ -187,12 +187,12 @@ pub fn fetch_portal_page(
         &controls.storage_request(),
     )?;
     let has_more = documents.has_more();
-    let QueryStatement::Select(select) = &parsed.statement else {
+    if !matches!(&parsed.statement, QueryStatement::Select(_)) {
         return Err(CassieError::Execution(
             "streaming portal requires a select statement".to_owned(),
         ));
-    };
-    let result = portal_document_result(cassie, &page.spec, select, columns, documents, controls)?;
+    }
+    let result = portal_document_result(cassie, &page.spec, columns, documents, controls)?;
     let peak_bytes = controls.peak_query_memory_bytes();
     Ok((
         RetainedPortal {
@@ -207,7 +207,6 @@ pub fn fetch_portal_page(
 fn portal_document_result(
     cassie: &Cassie,
     spec: &PortalReadSpec,
-    select: &SelectStatement,
     columns: &[ColumnMeta],
     mut documents: cassie_storage::adapter::AccountedDocumentPage,
     controls: &QueryExecutionControls,
@@ -222,7 +221,7 @@ fn portal_document_result(
     // Identifier parsing and lookup builders allocate bounded scratch during
     // both the sizing pass and conversion, so admit it before either runs.
     let _identifiers =
-        controls.reserve_query_memory(portal_identifier_bytes(spec, select, schema.as_ref())?)?;
+        controls.reserve_query_memory(portal_identifier_bytes(spec, schema.as_ref())?)?;
     let rows = crate::executor::scan::RowTemplate::projected(&spec.source_fields, schema.as_ref());
     let _rows_memory = controls.reserve_query_memory(rows.shared_bytes()?)?;
     while let Some(document) = documents.pop_document() {
@@ -230,14 +229,17 @@ fn portal_document_result(
         let (_projection, row) =
             crate::executor::scan::own_document(document.document(), &rows, controls)
                 .map_err(CassieError::from)?;
-        builder.try_push_values(portal_projection_values(select, &row, schema.as_ref()))?;
+        builder.try_push_values(portal_projection_values(
+            &spec.projection,
+            &row,
+            schema.as_ref(),
+        ))?;
     }
     builder.finish()
 }
 
 fn portal_identifier_bytes(
     spec: &PortalReadSpec,
-    select: &SelectStatement,
     schema: Option<&cassie_catalog::CollectionSchema>,
 ) -> Result<usize, CassieError> {
     use cassie_runtime::memory::retained::{add, mul};
@@ -254,7 +256,7 @@ fn portal_identifier_bytes(
         .map(String::len)
         .max()
         .unwrap_or(0);
-    let projection_longest = select
+    let projection_longest = spec
         .projection
         .iter()
         .filter_map(|item| match item {
@@ -275,12 +277,12 @@ fn portal_identifier_bytes(
 }
 
 fn portal_projection_values<'a>(
-    select: &'a SelectStatement,
+    projection: &'a [SelectItem],
     row: &'a BatchRow,
     schema: Option<&'a cassie_catalog::CollectionSchema>,
 ) -> impl Iterator<Item = &'a Value> + Clone {
     let schema_has_id = schema.is_some_and(cassie_catalog::CollectionSchema::declares_id);
-    select.projection.iter().flat_map(move |item| {
+    projection.iter().flat_map(move |item| {
         let wildcard = matches!(item, SelectItem::Wildcard)
             || matches!(item, SelectItem::Column { name, .. }
                 if crate::sql::ColumnIdentifierPath::is_qualified_wildcard(name));
@@ -334,7 +336,7 @@ mod relation_shape_tests {
         };
 
         // Act
-        let values = portal_projection_values(&select, &row, None).collect::<Vec<_>>();
+        let values = portal_projection_values(&select.projection, &row, None).collect::<Vec<_>>();
 
         // Assert
         assert_eq!(values, [&Value::String("row-1".to_owned())]);
@@ -364,7 +366,8 @@ mod relation_shape_tests {
         };
 
         // Act
-        let values = portal_projection_values(&select, &row, Some(&schema)).collect::<Vec<_>>();
+        let values =
+            portal_projection_values(&select.projection, &row, Some(&schema)).collect::<Vec<_>>();
 
         // Assert
         assert_eq!(values, [&Value::String("Ada".to_owned())]);

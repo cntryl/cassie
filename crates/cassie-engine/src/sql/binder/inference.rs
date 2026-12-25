@@ -126,9 +126,10 @@ impl ProjectionMode {
 
 #[path = "inference_source.rs"]
 mod source;
-pub(super) use source::{
-    append_source_qualifiers, infer_source_schema_with_outer, infer_source_schema_with_parameters,
-    infer_source_schemas,
+pub(in crate::sql::binder) use source::{
+    append_source_qualifiers, infer_select_source_fields, infer_source_schema_with_outer,
+    infer_source_schema_with_parameters, infer_source_schemas, SourceField, SourceSchemas,
+    HIDDEN_SOURCE_IDENTITY,
 };
 
 pub(super) fn infer_source_output(

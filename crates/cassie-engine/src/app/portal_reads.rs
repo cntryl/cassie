@@ -2,9 +2,10 @@ use super::{Cassie, CassieSession};
 use crate::sql::ast::{QuerySource, SelectItem};
 use cassie_runtime::CassieError;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) struct PortalReadSpec {
     pub(crate) collection: String,
+    pub(crate) projection: Vec<SelectItem>,
     pub(crate) source_fields: Vec<String>,
     pub(crate) includes_wildcard: bool,
     pub(crate) traversal: cassie_storage::adapter::RowTraversal<'static>,
@@ -18,6 +19,17 @@ impl Cassie {
     ) -> Result<Option<PortalReadSpec>, CassieError> {
         let controls = self.runtime.query_controls(std::time::Instant::now());
         let physical = self.compile_physical_plan(parsed, Some(session), Some(&controls))?;
+        if physical.logical.filter.is_some()
+            || !physical.logical.order.is_empty()
+            || !physical.logical.group_by.is_empty()
+            || physical.logical.having.is_some()
+            || physical.logical.distinct
+            || !physical.logical.distinct_on.is_empty()
+            || physical.logical.offset.is_some()
+            || physical.logical.set.is_some()
+        {
+            return Ok(None);
+        }
         let QuerySource::Collection(collection) = &physical.logical.source else {
             return Ok(None);
         };
@@ -56,6 +68,7 @@ impl Cassie {
         }
         Ok(Some(PortalReadSpec {
             collection: collection.to_string(),
+            projection: physical.logical.projection,
             source_fields,
             includes_wildcard,
             traversal: if physical.logical.limit_value().is_some()
@@ -156,14 +169,10 @@ mod tests {
                 )
                 .expect("ordered query"),
             )
-            .expect("ordered spec")
-            .expect("cursor");
+            .expect("ordered spec");
 
         // Assert
-        assert_eq!(
-            ordered.traversal,
-            cassie_storage::adapter::RowTraversal::CompleteSource
-        );
+        assert!(ordered.is_none());
         assert_eq!(
             full.traversal,
             cassie_storage::adapter::RowTraversal::CompleteSource
@@ -172,5 +181,38 @@ mod tests {
             bounded.traversal,
             cassie_storage::adapter::RowTraversal::VisitedRows
         );
+    }
+
+    #[test]
+    fn should_retain_bound_positional_alias_projection_for_portals() {
+        // Arrange
+        let cassie =
+            Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default())
+                .expect("memory Cassie");
+        cassie.startup().expect("startup");
+        let session = cassie.create_session("tester", None);
+        cassie
+            .execute_sql(
+                &session,
+                "CREATE TABLE portal_alias (first_col TEXT, second_col INT)",
+                vec![],
+            )
+            .expect("create table");
+        let parsed =
+            crate::sql::parse_statement("SELECT item.renamed FROM portal_alias item(k, renamed)")
+                .expect("parse alias query");
+
+        // Act
+        let spec = cassie
+            .resolve_portal_read_spec(&session, parsed)
+            .expect("resolve portal read")
+            .expect("streamable spec");
+
+        // Assert
+        assert_eq!(spec.source_fields, ["second_col"]);
+        assert!(matches!(
+            &spec.projection,
+            [SelectItem::Column { name, .. }] if name == "second_col"
+        ));
     }
 }

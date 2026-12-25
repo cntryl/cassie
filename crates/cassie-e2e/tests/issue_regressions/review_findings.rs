@@ -157,3 +157,24 @@ fn should_type_every_single_character_catalog_column() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+#[test]
+fn should_distinguish_catalog_character_columns_in_joins_and_report_type_alignment() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE ordinary (relkind TEXT)",
+        "INSERT INTO ordinary VALUES ('user')",
+    ]);
+    let script = [
+        sql("SELECT pg_typeof(c.relkind), pg_typeof(o.relkind) FROM pg_class c CROSS JOIN ordinary o LIMIT 1")
+            .returns(&[r#""char"|text"#]),
+        sql("SELECT typname, typalign FROM pg_type WHERE typname IN ('bool', 'int2', 'int4', 'int8', '_int8', 'uuid') ORDER BY typname")
+            .returns(&["_int8|d", "bool|c", "int2|s", "int4|i", "int8|d", "uuid|c"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

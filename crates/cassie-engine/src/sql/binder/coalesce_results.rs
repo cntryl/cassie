@@ -40,7 +40,6 @@ pub(super) struct ResultTypes {
     functions: std::collections::HashMap<String, crate::catalog::FunctionMeta>,
     graph: Option<crate::types::graph::GraphDescriptors>,
     origin: ColumnOrigin,
-    is_write: bool,
     pub(super) untyped: super::source_bindings::Untyped,
     /// The source columns of a write that are only an untyped `NULL`.
     untyped_nulls: std::collections::HashSet<String>,
@@ -72,7 +71,6 @@ impl ResultTypes {
     /// The types of a write whose joined source reads only stored relations when
     /// `reads_relations` is set.
     pub(super) fn of_write(mut self, reads_relations: bool) -> Self {
-        self.is_write = true;
         self.origin = ColumnOrigin::of(reads_relations && self.reads_relations());
         self
     }
@@ -80,12 +78,6 @@ impl ResultTypes {
     /// Whether each column has the type that a stored relation declares.
     pub(super) const fn reads_relations(&self) -> bool {
         matches!(self.origin, ColumnOrigin::Relations)
-    }
-
-    /// Whether the text of a column can stand for a type that is not known where a
-    /// write constructs an array.
-    pub(super) const fn guesses_text(&self) -> bool {
-        self.is_write && !self.reads_relations()
     }
 
     pub(super) fn with_resolved_coalesce_domains(mut self, resolved: bool) -> Self {
@@ -198,7 +190,6 @@ impl ResultTypes {
             .extend(outer.schema.fields.iter().cloned());
         self.comparison_types.extend_outer(&outer.comparison_types);
         self.origin = ColumnOrigin::of(self.reads_relations() && outer.reads_relations());
-        self.is_write |= outer.is_write;
         self
     }
 
@@ -433,7 +424,6 @@ impl ResultTypes {
             schema,
             comparison_types,
             origin: ColumnOrigin::of(reads_relations),
-            is_write: false,
             untyped: super::source_bindings::Untyped::default(),
             cte_schemas: schemas,
             percentile_array_functions,

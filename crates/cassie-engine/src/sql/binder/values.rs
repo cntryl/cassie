@@ -111,6 +111,7 @@ pub(crate) fn bind_input_types(
     statement: &mut crate::sql::ast::ParsedStatement,
     oids: &[i32],
 ) -> Result<(), CassieError> {
+    super::source_bindings::array_parameters::carry(statement, oids);
     parameters::bind(statement, oids)
 }
 fn validate(

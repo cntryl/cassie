@@ -151,6 +151,9 @@ impl<'a> Scope<'a> {
                 self.statement(&mut explain.statement.statement, ctes, outer)
             }
             QueryStatement::Insert(insert) => {
+                let mut listed = ctes.clone();
+                self.definitions(&mut insert.ctes, &mut listed)?;
+                let ctes = &listed;
                 let types = self.relation(&insert.table, insert.alias.as_deref());
                 if let super::InsertSource::Values(rows) = &mut insert.source {
                     for expr in rows.iter_mut().flatten() {
@@ -164,7 +167,14 @@ impl<'a> Scope<'a> {
                 self.items(&mut insert.returning, ctes, &types)
             }
             QueryStatement::Update(update) => {
-                let types = self.relation(&update.table, update.alias.as_deref());
+                let mut listed = ctes.clone();
+                self.definitions(&mut update.ctes, &mut listed)?;
+                let ctes = &listed;
+                let mut types = self.relation(&update.table, update.alias.as_deref());
+                if let Some(from) = &mut update.from {
+                    self.source(&mut from.source, ctes, None)?;
+                    types.fields.extend(self.source_scope(&from.source, ctes, None).fields);
+                }
                 for (_, expr) in &mut update.assignments {
                     self.expr(expr, ctes, &types)?;
                 }
@@ -177,7 +187,14 @@ impl<'a> Scope<'a> {
                 self.items(&mut update.returning, ctes, &types)
             }
             QueryStatement::Delete(delete) => {
-                let types = self.relation(&delete.table, delete.alias.as_deref());
+                let mut listed = ctes.clone();
+                self.definitions(&mut delete.ctes, &mut listed)?;
+                let ctes = &listed;
+                let mut types = self.relation(&delete.table, delete.alias.as_deref());
+                if let Some(using) = &mut delete.using {
+                    self.source(&mut using.source, ctes, None)?;
+                    types.fields.extend(self.source_scope(&using.source, ctes, None).fields);
+                }
                 if let Some(filter) = &mut delete.filter {
                     self.expr(filter, ctes, &types)?;
                 }
@@ -228,12 +245,13 @@ impl<'a> Scope<'a> {
             return Ok(());
         }
         // The bound source carries the list it was bound over.
-        let mut listed = match &merge.source.query {
-            Some(query) => query.ctes.clone(),
-            None => merge.ctes.clone(),
+        let listed = match &mut merge.source.query {
+            Some(query) => &mut query.ctes,
+            None => &mut merge.ctes,
         };
         let mut ctes = outer_ctes.clone();
-        self.definitions(&mut listed, &mut ctes)?;
+        self.definitions(listed, &mut ctes)?;
+        self.source(&mut merge.source.source, &ctes, None)?;
         let mut scope = self.relation(&merge.table, merge.alias.as_deref());
         let source = self.source_scope(&merge.source.source, &ctes, None);
         scope.fields.extend(source.fields);

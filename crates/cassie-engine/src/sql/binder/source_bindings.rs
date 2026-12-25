@@ -16,6 +16,8 @@ use cassie_runtime::CassieError;
 
 #[path = "source_bindings_writes.rs"]
 mod writes;
+#[path = "array_parameters.rs"]
+pub(super) mod array_parameters;
 
 /// Which elements of `ARRAY[...]` stay as they are when the type of their value is
 /// not known before the statement runs, such as that of a parameter which the
@@ -485,17 +487,8 @@ fn constructed_element(
         }
         types.expression_type(element).unwrap_or(DataType::Null)
     };
-    let common = common_element::of(elements, usage, |element| {
-        Ok::<_, CassieError>(type_of(element))
-    })?;
-    if common.is_some() || !types.guesses_text() {
-        return Ok(common);
-    }
     common_element::of(elements, usage, |element| {
-        Ok(match type_of(element) {
-            DataType::Text => DataType::Null,
-            known => known,
-        })
+        Ok::<_, CassieError>(type_of(element))
     })
 }
 
@@ -524,27 +517,11 @@ fn is_kept(
             .is_some_and(|kind| !matches!(kind, DataType::Null | DataType::Text))
 }
 
-/// Whether the type of an element is not known, or is only that of a calculation
-/// with a value whose type is not known.
+/// A subquery or derived column with a concrete text type participates in the
+/// common type like any other known operand.
 fn is_untyped(element: &Expr, types: &ResultTypes) -> bool {
     !matches!(element, Expr::Null | Expr::StringLiteral(_))
-        && (reads_untyped(element, types)
-            || matches!(types.expression_type(element), None | Some(DataType::Null)))
-}
-
-/// Whether an expression reads a column or a subquery that has no type, or that
-/// can be text only for want of one.
-fn reads_untyped(expr: &Expr, types: &ResultTypes) -> bool {
-    let can_be_guessed = match expr {
-        Expr::Cast { .. } => return false,
-        Expr::Column(_) => types.guesses_text(),
-        Expr::Subquery(_) => true,
-        _ => return expr.any_child(|child| reads_untyped(child, types)),
-    };
-    match types.expression_type(expr) {
-        None | Some(DataType::Null) => true,
-        Some(kind) => can_be_guessed && kind == DataType::Text,
-    }
+        && matches!(types.expression_type(element), None | Some(DataType::Null))
 }
 
 /// Whether an expression is an array that is constructed, also when it is cast.

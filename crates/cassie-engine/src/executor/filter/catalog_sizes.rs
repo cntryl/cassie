@@ -21,7 +21,7 @@ pub(super) fn evaluate(name: &str, args: &[Value]) -> Option<Result<Value, Query
                 Ok(Value::String(pretty_numeric(numeric)))
             }
             _ => Err(CassieError::Unsupported(
-                "size helper requires its selected text/bigint signature; NUMERIC formatting remains pending under #793/#817".into(),
+                "size helper requires its selected text, bigint or numeric signature".into(),
             ).into()),
         }
     })())

@@ -136,7 +136,7 @@ pub(crate) fn assignment(
     if character_type(target) {
         let needs_cast = source
             .as_ref()
-            .is_some_and(|source| source != target && assignable(source, target))
+            .is_some_and(|source| source != target)
             || matches!(expression, Expr::StringLiteral(_));
         if needs_cast {
             cast_assignment(expression, target, source);

@@ -290,7 +290,8 @@ impl Cassie {
         let _publication_read = super::publication_intent::StatementCatalogReadScope::enter(
             &self.catalog_publication,
             direct_row_statement,
-        );
+            controls,
+        )?;
         self.execute_bound_catalog_with_spill_offer(
             session,
             parsed,

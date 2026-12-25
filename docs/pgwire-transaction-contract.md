@@ -556,6 +556,15 @@ retain their existing version checks. Other ALTER operations retain staged
 execution that allows observers to read the committed catalog while a
 conversion is in flight.
 
+A setup, and the first statement of a REPEATABLE READ transaction, take the
+publication guard exclusively, so they wait for every statement that runs. New
+statements are held back for 250 ms, which lets the running ones end and the
+waiting one start. A statement that outlasts this time delays only the waiting
+one: new statements run beside it until it has ended. Then they are held back
+again, for twice as long, up to five seconds. So statements that overlap without
+a pause cannot keep a setup waiting forever
+([#2001](https://github.com/cntryl/cassie/issues/2001)).
+
 An idle Simple Query may carry exactly two statements: a non-CTAS
 `CREATE TABLE` followed by a scalar `CREATE INDEX` on the same normalized
 identifier path. Equivalent quoted and unquoted spellings identify the same

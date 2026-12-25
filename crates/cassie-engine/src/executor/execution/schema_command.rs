@@ -230,10 +230,7 @@ fn drop_view_target(
         }
         return Err(QueryError::General(format!("view '{name}' does not exist")));
     };
-    let dependents = super::view_dependents::with_transitive_dependents(
-        cassie,
-        super::view_dependents::views_reading(cassie, &view.name),
-    );
+    let dependents = dependent_views_for_drop(cassie, &view.name, None);
     let blocking = dependents
         .iter()
         .filter(|dependent| {
@@ -251,7 +248,9 @@ fn drop_view_target(
     }
     for dependent in blocking {
         // A listed view not yet reached is dropped by its own turn.
-        if cassie.catalog.get_view(&dependent.name).is_some() {
+        if cassie.catalog.get_view(&dependent.name).is_some()
+            || cassie.catalog.is_sql_materialized_view(&dependent.name)
+        {
             drop_stored_view(cassie, &dependent)?;
         }
     }
@@ -309,11 +308,7 @@ fn drop_table_target(
         cascade,
         dropped_together,
     )?;
-    let mut direct = super::view_dependents::views_reading(cassie, table);
-    direct.extend(super::view_dependents::materialized_views_reading(
-        cassie, table, None,
-    ));
-    let dependent_views = super::view_dependents::with_transitive_dependents(cassie, direct);
+    let dependent_views = dependent_views_for_drop(cassie, table, None);
     if !cascade && !dependent_views.is_empty() {
         return Err(dependent_object_error("table", table, &dependent_views));
     }
@@ -358,6 +353,32 @@ fn drop_table_target(
         .map_err(|error| QueryError::General(error.to_string()))?;
 
     Ok(())
+}
+
+fn dependent_views_for_drop(
+    cassie: &Cassie,
+    relation: &str,
+    column: Option<&str>,
+) -> Vec<crate::catalog::ViewMeta> {
+    use super::view_dependents::{materialized_views_reading, views_reading, views_using_column};
+    let mut all = column.map_or_else(
+        || views_reading(cassie, relation),
+        |field| views_using_column(cassie, relation, field),
+    );
+    all.extend(materialized_views_reading(cassie, relation, column));
+    let mut next = 0;
+    while next < all.len() {
+        let name = &all[next].name;
+        let mut children = views_reading(cassie, name);
+        children.extend(materialized_views_reading(cassie, name, None));
+        for child in children {
+            if all.iter().all(|known| known.name != child.name) {
+                all.push(child);
+            }
+        }
+        next += 1;
+    }
+    all
 }
 
 fn drop_stored_view(cassie: &Cassie, view: &crate::catalog::ViewMeta) -> Result<(), QueryError> {
@@ -777,13 +798,7 @@ fn alter_table_drop_column(
     if !cascade {
         schema_foreign_keys::reject_referenced_column_drop(cassie, table, field)?;
     }
-    let mut direct = super::view_dependents::views_using_column(cassie, table, field);
-    direct.extend(super::view_dependents::materialized_views_reading(
-        cassie,
-        table,
-        Some(field),
-    ));
-    let dependent_views = super::view_dependents::with_transitive_dependents(cassie, direct);
+    let dependent_views = dependent_views_for_drop(cassie, table, Some(field));
     if !cascade && !dependent_views.is_empty() {
         return Err(dependent_object_error("column", field, &dependent_views));
     }

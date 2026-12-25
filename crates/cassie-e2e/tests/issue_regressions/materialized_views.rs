@@ -299,6 +299,52 @@ fn should_refuse_to_drop_what_a_materialized_view_uses() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2508.
+#[test]
+fn should_follow_a_renamed_column_in_a_materialized_scalar_subquery() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (k INT)",
+        "INSERT INTO t VALUES (7)",
+        "CREATE MATERIALIZED VIEW mv AS SELECT (SELECT t.k FROM t LIMIT 1) AS a",
+    ]);
+    let script = [
+        sql("ALTER TABLE t RENAME COLUMN k TO moved").completes("ALTER TABLE"),
+        sql("ALTER TABLE t ADD COLUMN k INT DEFAULT 99").completes("ALTER TABLE"),
+        sql("REFRESH MATERIALIZED VIEW mv").completes("REFRESH MATERIALIZED VIEW"),
+        sql("SELECT a FROM mv").returns(&["7"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2508.
+#[test]
+fn should_drop_a_materialized_view_reached_through_a_plain_view() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (k INT)",
+        "CREATE VIEW v AS SELECT k FROM t",
+        "CREATE MATERIALIZED VIEW mv AS SELECT k FROM v",
+    ]);
+    let script = [
+        sql("DROP VIEW v").fails("2BP01"),
+        sql("DROP TABLE t CASCADE").completes("DROP TABLE"),
+        sql("SELECT * FROM v").fails("42P01"),
+        sql("SELECT * FROM mv").fails("42P01"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2613.
 #[test]
 fn should_keep_columns_apart_that_differ_only_in_case() {

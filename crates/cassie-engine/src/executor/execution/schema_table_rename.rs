@@ -255,6 +255,20 @@ fn prepare_column_view_renames(
         };
         let mut qualifiers = std::collections::BTreeSet::new();
         collect_target_qualifiers(cassie, &select.source, &target, &mut qualifiers);
+        // A scalar SELECT without a surrounding FROM owns its own qualifier.
+        // Do not flatten aliases across sibling or shadowing query scopes.
+        if let [crate::sql::ast::SelectItem::Expr { expr, .. }] = select.projection.as_slice() {
+            let scalar = expr.subquery_statement().filter(|_| {
+                matches!(select.source, crate::sql::ast::QuerySource::SingleRow)
+                    && select.ctes.is_empty()
+                    && select.set.is_none()
+            });
+            if let Some(crate::sql::ast::QueryStatement::Select(inner)) =
+                scalar.map(|statement| &statement.statement)
+            {
+                collect_target_qualifiers(cassie, &inner.source, &target, &mut qualifiers);
+            }
+        }
         let references = crate::sql::binder::select_referenced_relations(&select);
         let unqualified_safe = references.iter().all(|written| {
             let Some(collection) = cassie.catalog.get_collection(written) else {

@@ -82,13 +82,17 @@ pub(super) fn qualify_search(function: &mut FunctionCall, types: &ResultTypes) {
     };
     let array_type = types.expression_type(array);
     if is_padded_array(array_type.as_ref()) {
-        let value_type = types.expression_type(value);
-        search_value(value, value_type.as_ref());
+        // The array decides the type here, so a TEXT value is a CHAR too.
+        let value_type = match types.expression_type(value) {
+            Some(DataType::Text) => Some(DataType::Varchar { length: None }),
+            other => other,
+        };
+        canonicalize(value, value_type.as_ref(), false);
         without_blanks(array, array_type);
     }
 }
 
-/// Converts a value that is compared with the elements of a `CHAR` array.
+/// Converts a value that an operator compares with the elements of a `CHAR` array.
 fn search_value(value: &mut Expr, value_type: Option<&DataType>) {
     let text =
         matches!(value_type, Some(DataType::Text)) && !matches!(value, Expr::StringLiteral(_));

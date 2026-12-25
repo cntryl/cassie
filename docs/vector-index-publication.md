@@ -206,7 +206,9 @@ the unrelated collection is scanned, hydrated, read or rewritten.
   that node drops the link back. It prefers a link that another of its links
   covers, and whose other end shares a neighbor with it, so both stay connected.
   If no link has such an end, the dropped node is linked to the nearest neighbor
-  of the overflowing node that has room. A full build keeps the same rules, so
+  of the overflowing node that has room. If no such link is available, the
+  incoming link is withdrawn. An isolated new node splits a link at its
+  nearest neighbor into two symmetric links through the new node. A full build keeps the same rules, so
   the in-links of any node are exactly the nodes in its own lists.
 - **Update** of a changed vector is a delete followed by an insert. An unchanged
   vector writes nothing.
@@ -248,14 +250,14 @@ A nonempty graph that might have to lower its entry-point layer without counts
 uses the existing rebuild path. The optional JSON field requires no layout
 migration. Older readers ignore it, and IVFFlat summaries omit it.
 
-Graph version 2 marks graphs that were linked by the selection above. The layout
-is that of version 1. Startup rebuilds each graph of version 1 from the rows of
-its table before a client connects, which takes as long as creating the index.
-If the rebuild fails, the server starts and the log names the index. A graph of
-version 1 in a restored database is rebuilt by the first write to its table or by
-the next start. Until then, searches read all rows and report
-`unsupported-graph-version`. An earlier Cassie version does the same with a graph
-of version 2.
+Graph version 3 preserves connections when neighbors have no spare links. The
+layout is that of version 1. Startup rebuilds graphs of versions 1 and 2 and
+retries missing publications from the rows of their tables. The work uses the
+configured query memory budget. A refused rebuild leaves the index unused and
+records maintenance debt for the next restart or repair. An older graph in a
+restored database is rebuilt by the first write to its table or by the next
+start. Until then, searches read all rows and report `unsupported-graph-version`
+or `missing-graph`. Earlier Cassie releases fall back on graph version 3.
 
 A rebuilt graph estimated at 256
 KiB or less is written inside the commit. A larger one is unpublished in the

@@ -32,7 +32,7 @@ impl Directory {
     }
 
     /// Stores a table whose graph has the version before the current one and no links.
-    fn with_old_graph(label: &str) -> Self {
+    fn with_old_graph(label: &str, version: u32) -> Self {
         let directory = Self(crate::support_sql::data_dir(label));
         let cassie = directory.open(None);
         cassie.startup().expect("first start");
@@ -53,7 +53,7 @@ impl Directory {
             .expect("read the index")
             .and_then(|index| index.metadata.hnsw_graph)
             .expect("graph of the index");
-        graph.version = 1;
+        graph.version = version;
         for node in &mut graph.nodes {
             node.layers[0].clear();
         }
@@ -98,7 +98,7 @@ fn index_searches(cassie: &Cassie) -> Option<u64> {
 fn should_finish_an_interrupted_graph_rebuild_at_the_next_start() {
     // Arrange
     let _guard = document_write_failure_point_test_guard();
-    let directory = Directory::with_old_graph("vector_rebuild_interrupted");
+    let directory = Directory::with_old_graph("vector_rebuild_interrupted", 2);
     {
         let interrupted = directory.open(None);
         set_vector_batch_size_for_tests(Some(8));
@@ -126,7 +126,7 @@ fn should_finish_an_interrupted_graph_rebuild_at_the_next_start() {
 #[test]
 fn should_keep_a_graph_rebuild_within_the_query_memory_budget() {
     // Arrange
-    let directory = Directory::with_old_graph("vector_rebuild_budget");
+    let directory = Directory::with_old_graph("vector_rebuild_budget", 1);
 
     // Act
     let restarted = directory.open(Some(1_024));

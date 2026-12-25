@@ -151,6 +151,6 @@ budgets. Fixtures live in `tests/support/vector_filtered.rs` and reuse
 
 Fixture note: HNSW graphs of version 1 could leave regions unreachable when vectors were inserted
 in distance order or over a strong density gradient. The fixtures insert in an order unrelated to
-distance and use constant density. [Version 2](vector-index-publication.md#hnsw-write-maintenance)
-links in different directions to avoid this, but does not prove it, so the strategy still detects
+distance and use constant density. [Version 3](vector-index-publication.md#hnsw-write-maintenance)
+links in different directions and preserves connections on saturated nodes. The strategy still detects
 and labels the reach-limited case instead of returning an underfilled page.

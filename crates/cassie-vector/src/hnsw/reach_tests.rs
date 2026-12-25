@@ -106,6 +106,7 @@ fn unreachable(graph: &HnswGraphState) -> usize {
 struct Maintained {
     nodes: BTreeMap<String, HnswGraphNode>,
     graph: HnswGraphState,
+    options: HnswIndexOptions,
 }
 
 impl Maintained {
@@ -113,6 +114,7 @@ impl Maintained {
         Self {
             nodes: BTreeMap::new(),
             graph: build_graph(Vec::new(), &OPTIONS, DIMENSIONS, metric),
+            options: OPTIONS,
         }
     }
 
@@ -124,7 +126,7 @@ impl Maintained {
             row_count: self.graph.row_count,
             source_fingerprint: self.graph.source_fingerprint,
             metric: self.graph.metric,
-            options: OPTIONS,
+            options: self.options.clone(),
         };
         let mut writer = GraphMaintainer::new(seed, |id: &str| {
             Ok::<_, MaintainError<()>>(nodes.get(id).cloned())
@@ -148,6 +150,32 @@ impl Maintained {
         self.graph.row_count = maintained.row_count;
         self.graph.source_fingerprint = maintained.source_fingerprint;
         self.graph.nodes = self.nodes.values().cloned().collect();
+    }
+}
+
+#[test]
+fn should_keep_all_duplicate_vectors_reachable_when_their_neighbors_are_full() {
+    // Arrange
+    let metric = DistanceMetric::L2;
+    let records = (0..32)
+        .map(|id| record(id, &[1.0; DIMENSIONS], metric))
+        .collect::<Vec<_>>();
+
+    // Act
+    for m in [2, 8] {
+        let mut maintained = Maintained::new(metric);
+        maintained.options.m = m;
+        let built = build_graph(records.clone(), &maintained.options, DIMENSIONS, metric);
+        for record in &records {
+            maintained.write(None, Some(record));
+        }
+        maintained.write(Some(&records[5].id), None);
+
+        // Assert
+        for graph in [&built, &maintained.graph] {
+            assert_eq!(graph_validity_violation(graph, m), None);
+            assert_eq!(unreachable(graph), 0, "m = {m}");
+        }
     }
 }
 

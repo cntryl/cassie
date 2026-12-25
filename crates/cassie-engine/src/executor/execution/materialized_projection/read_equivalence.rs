@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::{plan_projection_query, projection_binding_context, Cassie, HashMap};
+use super::{plan_projection_query, projection_binding_context, Cassie};
 use crate::executor::execution::{QuerySource, SelectItem};
 
 pub(in crate::executor::execution) fn preserves_base_columns(
@@ -11,7 +11,7 @@ pub(in crate::executor::execution) fn preserves_base_columns(
     needed: &BTreeSet<String>,
 ) -> bool {
     let context = projection_binding_context(cassie, None, Some(projection_name));
-    let Ok(built) = plan_projection_query(cassie, query, &HashMap::new(), &context) else {
+    let Ok(built) = plan_projection_query(cassie, query, None, &context) else {
         return false;
     };
     let plan = built.logical;

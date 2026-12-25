@@ -8,9 +8,11 @@ use cassie_runtime::controls::QueryExecutionControls;
 use child_rows::{referencing_rows, ParentKey};
 
 mod child_rows;
+mod key_changes;
 
 pub(crate) use child_rows::index_finds_reference;
 pub(super) use child_rows::ChildRows;
+pub(super) use key_changes::KeyChanges;
 
 /// The statement that changes rows, with what it has found of their children.
 #[derive(Clone, Copy)]
@@ -561,6 +563,8 @@ fn apply_referenced_update_actions(
     Ok(())
 }
 
+/// Updates one row and runs the actions of its changed keys at once. A statement
+/// that writes several rows defers them with [`KeyChanges`].
 pub(super) fn update_existing_row(
     scope: &ReferentialScope<'_>,
     table: &str,
@@ -569,17 +573,54 @@ pub(super) fn update_existing_row(
     after: serde_json::Value,
 ) -> Result<cassie_storage::adapter::DocumentRef, QueryError> {
     assert_referenced_values_can_change(scope, table, before, &after)?;
-    if let Some(session) = scope
+    preflight_update(scope, table, before, &after)?;
+    let document = write_updated_row(scope, table, row_id, after)?;
+    apply_referenced_update_actions(scope, table, before, &document.payload)?;
+    Ok(document)
+}
+
+/// Checks that the transaction can write `table` and every table that an action
+/// of the update changes.
+fn preflight_update(
+    scope: &ReferentialScope<'_>,
+    table: &str,
+    before: &serde_json::Value,
+    after: &serde_json::Value,
+) -> Result<(), QueryError> {
+    if !scope
+        .session
+        .is_some_and(CassieSession::is_transaction_active)
+    {
+        return Ok(());
+    }
+    let mut collections = BTreeSet::from([table.to_string()]);
+    preflight_update_actions(scope, table, before, after, &mut collections)?;
+    preflight_collections(scope, collections)
+}
+
+fn preflight_collections(
+    scope: &ReferentialScope<'_>,
+    collections: BTreeSet<String>,
+) -> Result<(), QueryError> {
+    let Some(session) = scope
         .session
         .filter(|session| session.is_transaction_active())
-    {
-        let mut collections = BTreeSet::from([table.to_string()]);
-        preflight_update_actions(scope, table, before, &after, &mut collections)?;
-        let collections = collections.into_iter().collect::<Vec<_>>();
-        session
-            .preflight_transaction_collections(&collections)
-            .map_err(QueryError::from)?;
-    }
+    else {
+        return Ok(());
+    };
+    let collections = collections.into_iter().collect::<Vec<_>>();
+    session
+        .preflight_transaction_collections(&collections)
+        .map_err(QueryError::from)
+}
+
+/// Stores the new version of a row and returns it as it was stored.
+fn write_updated_row(
+    scope: &ReferentialScope<'_>,
+    table: &str,
+    row_id: &str,
+    after: serde_json::Value,
+) -> Result<cassie_storage::adapter::DocumentRef, QueryError> {
     scope
         .cassie
         .put_prepared_document_for_session(scope.session, table, row_id.to_string(), after)
@@ -594,7 +635,6 @@ pub(super) fn update_existing_row(
     scope
         .children
         .changed(scope.cassie, table, row_id, &document.payload);
-    apply_referenced_update_actions(scope, table, before, &document.payload)?;
     Ok(document)
 }
 

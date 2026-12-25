@@ -44,6 +44,7 @@ struct MergeRun<'a> {
     subqueries: Subqueries<'a>,
     modified: HashSet<usize>,
     affected: usize,
+    keys: super::dml_referential_actions::KeyChanges,
     returning: ReturningRows<'a>,
 }
 
@@ -147,6 +148,7 @@ pub(in crate::executor::execution) fn execute_merge(
         subqueries: merge_subqueries(statement, &prepared_row_subqueries),
         modified: HashSet::new(),
         affected: 0,
+        keys: super::dml_referential_actions::KeyChanges::default(),
         returning,
     };
     if let Some(join) = join {
@@ -154,8 +156,7 @@ pub(in crate::executor::execution) fn execute_merge(
     } else {
         run.apply_initial_pairs()?;
     }
-    let affected = run.affected;
-    run.returning.finish(affected)
+    run.finish()
 }
 
 /// Whether the foreign keys of `table` lead back to it, through other tables
@@ -284,6 +285,13 @@ fn prepare_merge_row_subqueries(
 }
 
 impl<'a> MergeRun<'a> {
+    /// Runs the actions of the keys that the written rows changed.
+    fn finish(self) -> Result<QueryResult, QueryError> {
+        self.keys
+            .run_actions(&self.scope.referential(), self.target.table)?;
+        self.returning.finish(self.affected)
+    }
+
     fn apply_initial_pairs(&mut self) -> Result<(), QueryError> {
         let matches = match_rows(
             &self.scope,
@@ -540,6 +548,7 @@ impl<'a> MergeRun<'a> {
                         row_subqueries: &self.prepared_row_subqueries[clause_index],
                         subqueries: &self.subqueries,
                     },
+                    &mut self.keys,
                 )?
                 else {
                     return Ok(());

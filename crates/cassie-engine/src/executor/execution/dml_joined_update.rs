@@ -88,12 +88,14 @@ pub(super) struct RowChange<'a> {
 
 /// Applies the values of `change`, evaluated against `row`, to the
 /// stored target row `row_id`; `None` when the row is no longer visible.
+/// The caller runs the referential actions of `keys` when it has written all rows.
 pub(super) fn update_target_row(
     scope: &ExecutionScope<'_>,
     target: &JoinedTarget<'_>,
     row_id: &str,
     row: &BatchRow,
     change: &RowChange<'_>,
+    keys: &mut dml_referential_actions::KeyChanges,
 ) -> Result<Option<UpdatedRow>, QueryError> {
     check_timeout(scope.controls)?;
     let RowChange {
@@ -181,7 +183,7 @@ pub(super) fn update_target_row(
             Some(row_id),
         )
         .map_err(QueryError::from)?;
-    let document = dml_referential_actions::update_existing_row(
+    let document = keys.update_row(
         &scope.referential(),
         target.table,
         row_id,
@@ -374,6 +376,7 @@ fn apply_joined_update(
         subqueries: &subqueries,
     };
     let mut updated = 0usize;
+    let mut keys = dml_referential_actions::KeyChanges::default();
     for (target_index, source_index) in first_matches(matches, targets.len())
         .into_iter()
         .enumerate()
@@ -390,7 +393,9 @@ fn apply_joined_update(
             Vec::new(),
         );
         let row_id = row_id_from_batch_row(&targets[target_index])?;
-        let Some(updated_row) = update_target_row(scope, target, &row_id, &row, &change)? else {
+        let Some(updated_row) =
+            update_target_row(scope, target, &row_id, &row, &change, &mut keys)?
+        else {
             continue;
         };
         updated += 1;
@@ -410,6 +415,7 @@ fn apply_joined_update(
             ))?;
         }
     }
+    keys.run_actions(&scope.referential(), target.table)?;
     Ok(updated)
 }
 

@@ -222,12 +222,16 @@ fn update_matched_rows(
     };
     if rows_are_independent(context)? {
         for row in matched_rows {
-            apply_update_row(
-                context,
-                &scope,
-                prepare_update_row(context, row)?,
-                returning,
-            )?;
+            let prepared = prepare_update_row(context, row)?;
+            apply_update_row(context, prepared, returning, |id, before, after| {
+                dml_referential_actions::update_existing_row(
+                    &scope,
+                    &context.statement.table,
+                    id,
+                    before,
+                    after,
+                )
+            })?;
         }
         return Ok(());
     }
@@ -238,13 +242,16 @@ fn update_matched_rows(
         memory.try_grow(prepared.retained_bytes()?)?;
         prepared_rows.push(prepared);
     }
+    let mut keys = dml_referential_actions::KeyChanges::default();
     for prepared in prepared_rows {
         // The written row is charged where it is staged.
         let written = prepared.retained_bytes()?;
-        apply_update_row(context, &scope, prepared, returning)?;
+        apply_update_row(context, prepared, returning, |id, before, after| {
+            keys.update_row(&scope, &context.statement.table, id, before, after)
+        })?;
         memory.shrink_to(memory.bytes().saturating_sub(written));
     }
-    Ok(())
+    keys.run_actions(&scope, &context.statement.table)
 }
 
 fn update_schema(cassie: &Cassie, table: &str) -> Result<CollectionSchema, QueryError> {
@@ -848,20 +855,19 @@ fn array_index(value: &Value) -> Result<i32, QueryError> {
     Ok(index)
 }
 
+/// Stores a prepared row with `write` and answers `RETURNING` for it.
 fn apply_update_row(
     context: &PrepareUpdateContext<'_>,
-    scope: &dml_referential_actions::ReferentialScope<'_>,
     prepared: PreparedUpdateRow,
     returning: &mut ReturningRows<'_>,
+    write: impl FnOnce(
+        &str,
+        &serde_json::Value,
+        serde_json::Value,
+    ) -> Result<cassie_storage::adapter::DocumentRef, QueryError>,
 ) -> Result<(), QueryError> {
     check_timeout(context.controls)?;
-    let document = dml_referential_actions::update_existing_row(
-        scope,
-        &context.statement.table,
-        &prepared.row_id,
-        &prepared.before_payload,
-        prepared.payload,
-    )?;
+    let document = write(&prepared.row_id, &prepared.before_payload, prepared.payload)?;
     if returning.is_wanted() {
         returning.push(inserted_row_to_batch_row(
             &prepared.row_id,

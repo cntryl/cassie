@@ -711,3 +711,65 @@ fn should_refuse_the_hidden_row_id_of_a_starred_source() {
     assert_eq!(refused, HIDDEN_IDS.map(|write| (write, true)));
     assert_eq!(text(&fixture.rows(HELD)), "1|a,2|b,3|c");
 }
+
+/// Writes over a source with the hidden row id of one table and a declared
+/// `id` of another, each with what `HELD` returns after it.
+const BOTH_IDS: [(&str, &str); 9] = [
+    (
+        "DELETE FROM held USING (SELECT 2 AS t, g.*, u.* FROM g, unnest(ARRAY[2]) u(id)) a \
+         WHERE held.id = a.t",
+        "1|a,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT 2 AS t, v.*, g.* FROM g, (VALUES (2)) v(id)) a \
+         WHERE held.id = a.t",
+        "1|a,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT 2 AS t, g.*, u.* FROM g, generate_series(1, 2) u(id)) a \
+         WHERE held.id = 1",
+        "2|b,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT 2 AS t, q.*, r.* FROM (SELECT g.* FROM g) q, \
+         (SELECT k.* FROM held k) r) a WHERE held.id = a.t",
+        "1|a,3|c",
+    ),
+    (
+        "WITH w AS (SELECT g.* FROM g), z AS (SELECT k.* FROM held k) \
+         DELETE FROM held USING (SELECT 2 AS t, w.*, z.* FROM w, z) a WHERE held.id = a.t",
+        "1|a,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT g.*, u.* FROM g, unnest(ARRAY[2]) u(id)) a \
+         WHERE held.id = a.id",
+        "1|a,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT v.*, g.* FROM g, (VALUES (3)) v(id)) a \
+         WHERE held.id = a.id",
+        "1|a,2|b",
+    ),
+    (
+        "UPDATE held SET n = 'v' || a.id FROM (SELECT g.*, v.* FROM g, (VALUES (3)) v(id)) a \
+         WHERE held.id = 1",
+        "1|v3,2|b,3|c",
+    ),
+    (
+        "MERGE INTO held USING (SELECT g.*, v.* FROM g, (VALUES (2)) v(id) WHERE g.y = 1) a \
+         ON held.id = a.id WHEN MATCHED THEN UPDATE SET n = 'm'",
+        "1|a,2|m,3|c",
+    ),
+];
+
+#[test]
+fn should_write_from_a_source_with_a_hidden_and_a_declared_id() {
+    // Arrange
+    let expected = expected(&BOTH_IDS);
+
+    // Act
+    let found = outcomes("starred-source-both-ids", HELD, &BOTH_IDS);
+
+    // Assert
+    assert_eq!(found, expected);
+}

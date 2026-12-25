@@ -665,6 +665,15 @@ truncate a table and then drop, alter or re-create it. A key the pending
 truncate's range already deletes records no committed preimage when later DDL
 writes it, because the range deletion itself asserts none. Concurrent row
 writes and concurrent DDL on that table still return `40001`.
+For [#2598](https://github.com/cntryl/cassie/issues/2598), later statements of
+the transaction see none of the deleted rows, in both isolation levels. A
+READ COMMITTED statement opens a storage snapshot that applies the range
+deletions. A REPEATABLE READ statement keeps the snapshot of its transaction and
+leaves the truncated ranges out of every read. Its other tables stay as the
+snapshot holds them. A portal that is opened after the truncate takes the
+ordinary read path instead of a direct storage cursor. Evidence:
+[`truncate_visibility.rs`](../crates/cassie-e2e/tests/sql_mutations/transactions/truncate_visibility.rs)
+and [`row_limited_portal.rs`](../crates/cassie-e2e/tests/pgwire_extended/portals/row_limited_portal.rs).
 
 An unchanged foreign key or a recognized sequence default on an existing
 table still contributes its target schema to the dependency check. It permits

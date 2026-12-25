@@ -24,6 +24,12 @@ impl StorageOverlay {
         self.truncated_relations.insert(storage_id);
     }
 
+    /// Whether this transaction truncated the table with `storage_id`.
+    #[must_use]
+    pub fn truncates_relation(&self, storage_id: u64) -> bool {
+        self.truncated_relations.contains(&storage_id)
+    }
+
     /// Storage identities of the tables cleared by a pending truncate.
     pub(crate) fn truncated_relations(&self) -> impl Iterator<Item = u64> + '_ {
         self.truncated_relations.iter().copied()

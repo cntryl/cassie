@@ -123,7 +123,11 @@ pub fn open_portal_page(
         && (crate::catalog::virtual_views::schema(&spec.collection).is_some()
             || cassie.catalog.get_view(&spec.collection).is_some()
             || cassie.catalog.is_materialized_projection(&spec.collection)
-            || session.has_collection_changes(&spec.collection))
+            || session.has_collection_changes(&spec.collection)
+            || cassie
+                .catalog
+                .collection_storage_id(&spec.collection)
+                .is_some_and(|table| session.has_truncated(table)))
     {
         return Ok(PortalCursorDecision::Fallback(None));
     }

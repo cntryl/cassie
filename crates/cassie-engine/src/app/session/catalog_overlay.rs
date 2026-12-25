@@ -360,6 +360,15 @@ impl CassieSession {
         self.transaction.lock().storage_overlay.lock().clone()
     }
 
+    /// Whether this transaction truncated the table with `storage_id`.
+    pub(crate) fn has_truncated(&self, storage_id: u64) -> bool {
+        self.transaction
+            .lock()
+            .storage_overlay
+            .lock()
+            .truncates_relation(storage_id)
+    }
+
     pub(crate) fn transaction_private_outputs(&self) -> Option<Arc<PrivateOutputs>> {
         self.transaction.lock().private_outputs.clone()
     }

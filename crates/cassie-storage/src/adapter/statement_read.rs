@@ -24,6 +24,8 @@ thread_local! {
 struct ScopedNativeRead {
     snapshot: Arc<NativeStatementSnapshot>,
     checkpoint_storage: Option<Arc<super::CheckpointStorageSnapshot>>,
+    /// The snapshot without the rows that this transaction truncated.
+    truncated: Option<Arc<super::AdapterTransaction>>,
     _command_memory: Option<Arc<RequestMemoryReservation>>,
 }
 
@@ -313,6 +315,10 @@ impl NativeStatementSnapshot {
     pub fn accounted_bytes(&self) -> usize {
         self.memory.bytes()
     }
+
+    pub(super) fn transaction(&self) -> &super::AdapterTransaction {
+        &self.tx
+    }
 }
 
 /// Installs a native snapshot in the current thread for existing storage reads.
@@ -339,6 +345,12 @@ impl NativeStatementReadScope {
     ) -> Self {
         let next = snapshot.map(|snapshot| ScopedNativeRead {
             snapshot: Arc::clone(snapshot),
+            truncated: checkpoint_storage
+                .as_ref()
+                .and_then(|staged| {
+                    super::AdapterTransaction::without_truncated_rows(snapshot, staged)
+                })
+                .map(Arc::new),
             checkpoint_storage,
             _command_memory: command_memory,
         });
@@ -398,7 +410,7 @@ impl std::ops::Deref for DataReadTransaction {
 
     fn deref(&self) -> &Self::Target {
         if let Some(owner) = &self.shared {
-            &owner.snapshot.tx
+            owner.truncated.as_deref().unwrap_or(&owner.snapshot.tx)
         } else {
             self.fresh
                 .as_ref()

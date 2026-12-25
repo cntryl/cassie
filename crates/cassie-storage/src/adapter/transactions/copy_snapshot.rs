@@ -1,9 +1,10 @@
 //! Admitted immutable storage overlay for a COPY command owner.
 
+use super::truncated_view::TruncatedPart;
 use super::{Arc, CassieError, ExpectedStorageValue, StorageMutation, StorageOverlay};
 use crate::adapter::{QueryMemoryReservation, StorageRequestContext};
 use cassie_core::request::accounted::retained::{add, mul};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::mem::size_of;
 
 // A full internal B-tree node per entry bounds sparse trees and node splits.
@@ -19,8 +20,22 @@ pub struct CopyStorageSnapshot {
 #[derive(Debug)]
 pub struct CheckpointStorageSnapshot {
     changes: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
-    ranges: BTreeSet<(Vec<u8>, Vec<u8>)>,
+    ranges: Vec<StagedRange>,
     _memory: QueryMemoryReservation,
+}
+
+#[derive(Debug)]
+struct StagedRange {
+    start: Vec<u8>,
+    end: Vec<u8>,
+    /// Deleted by a `TRUNCATE`, not by a schema change.
+    truncated: bool,
+}
+
+impl StagedRange {
+    fn holds(&self, key: &[u8]) -> bool {
+        self.start.as_slice() <= key && key < self.end.as_slice()
+    }
 }
 
 /// A staged change to one checkpoint-visible key.
@@ -40,8 +55,27 @@ impl CheckpointStorageSnapshot {
         }
         self.ranges
             .iter()
-            .any(|(start, end)| start.as_slice() <= key && key < end.as_slice())
+            .any(|range| range.holds(key))
             .then_some(StagedCheckpointChange::Deleted)
+    }
+
+    fn truncated(&self) -> impl Iterator<Item = &StagedRange> {
+        self.ranges.iter().filter(|range| range.truncated)
+    }
+
+    pub(super) fn truncates_any(&self) -> bool {
+        self.truncated().next().is_some()
+    }
+
+    pub(super) fn truncates(&self, key: &[u8]) -> bool {
+        self.truncated().any(|range| range.holds(key))
+    }
+
+    pub(super) fn truncated_part(&self, query: &crate::adapter::Query) -> TruncatedPart {
+        let ranges = self
+            .truncated()
+            .map(|range| (range.start.as_slice(), range.end.as_slice()));
+        super::truncated_view::truncated_part(ranges, query)
     }
 
     pub(crate) fn entries(&self) -> impl Iterator<Item = (&[u8], Option<&[u8]>)> {
@@ -107,12 +141,17 @@ impl StorageOverlay {
                 }
             }
         }
-        let mut ranges = BTreeSet::new();
-        for (start, end) in &self.ranges {
+        let mut ranges = Vec::new();
+        for range in &self.ranges {
             controls.check_interruption()?;
+            let (start, end) = range;
             bytes = add(bytes, add(NODE_BYTES, start.len())?)?;
             bytes = add(bytes, add(NODE_BYTES, end.len())?)?;
-            ranges.insert((copy_bytes(start, controls)?, copy_bytes(end, controls)?));
+            ranges.push(StagedRange {
+                start: copy_bytes(start, controls)?,
+                end: copy_bytes(end, controls)?,
+                truncated: self.truncated_ranges.contains(range),
+            });
         }
         if !any && self.ranges.is_empty() {
             return Ok(None);
@@ -186,6 +225,7 @@ impl StorageOverlay {
         let mut overlay = StorageOverlay {
             changes,
             ranges: self.ranges.clone(),
+            truncated_ranges: self.truncated_ranges.clone(),
             sequence_cursors: Arc::clone(&self.sequence_cursors),
             restarted_sequences: self.restarted_sequences.clone(),
             sequence_owners: self.sequence_owners.clone(),

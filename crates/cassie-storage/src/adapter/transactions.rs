@@ -69,6 +69,8 @@ pub(super) mod sequence_owner;
 mod sequence_owner_renames;
 #[path = "transactions/truncate_generations.rs"]
 mod truncate_generations;
+#[path = "transactions/truncated_view.rs"]
+mod truncated_view;
 pub use mutation_error::AdapterMutationError;
 pub use sequence_owner::PreparedSequenceCursorMetadata;
 
@@ -85,6 +87,8 @@ pub use row_fence::RetainedRowFence;
 
 pub struct AdapterTransaction {
     inner: Option<cntryl_midge::Transaction>,
+    /// Set instead of `inner` for a read that leaves out truncated rows.
+    truncated: Option<truncated_view::TruncatedView>,
     overlay: Option<Arc<Mutex<StorageOverlay>>>,
     stage_writes: bool,
     suppress_commit: bool,
@@ -119,8 +123,17 @@ impl AdapterTransaction {
         inner: cntryl_midge::Transaction,
         value_hooks: super::StorageValueHooks,
     ) -> Self {
+        Self::over(Some(inner), None, value_hooks)
+    }
+
+    fn over(
+        inner: Option<cntryl_midge::Transaction>,
+        truncated: Option<truncated_view::TruncatedView>,
+        value_hooks: super::StorageValueHooks,
+    ) -> Self {
         Self {
-            inner: Some(inner),
+            inner,
+            truncated,
             overlay: None,
             stage_writes: false,
             suppress_commit: false,
@@ -143,18 +156,10 @@ impl AdapterTransaction {
         value_hooks: super::StorageValueHooks,
     ) -> Self {
         Self {
-            inner: Some(inner),
             overlay: Some(overlay),
             stage_writes,
             suppress_commit,
-            local_changes: BTreeMap::new(),
-            publication: None,
-            row_keys: None,
-            heap_ranges: false,
-            index_relations: Vec::new(),
-            epoch: None,
-            conflicts: conflict_check::ConflictCheck::default(),
-            value_hooks,
+            ..Self::raw(inner, value_hooks)
         }
     }
 
@@ -163,6 +168,9 @@ impl AdapterTransaction {
     }
 
     fn inner(&self) -> &cntryl_midge::Transaction {
+        if let Some(view) = &self.truncated {
+            return view.native();
+        }
         self.inner
             .as_ref()
             .expect("transaction is consumed only at commit")
@@ -219,6 +227,9 @@ impl AdapterTransaction {
     /// # Errors
     /// Returns the native Midge read error, if the transaction read fails.
     pub fn get(&self, key: &[u8]) -> Result<Option<bytes::Bytes>, cntryl_midge::MidgeError> {
+        if let Some(view) = &self.truncated {
+            return view.get(key);
+        }
         self.inner().get(key)
     }
 
@@ -334,6 +345,9 @@ impl AdapterTransaction {
         &self,
         query: &Query,
     ) -> Result<cntryl_midge::ScanIterator<'_>, cntryl_midge::MidgeError> {
+        if let Some(view) = &self.truncated {
+            return view.scan(query);
+        }
         self.inner().scan(query)
     }
 
@@ -348,6 +362,9 @@ impl AdapterTransaction {
         init: A,
         step: impl FnMut(A, &[u8], &[u8]) -> Result<std::ops::ControlFlow<A, A>, E>,
     ) -> Result<A, E> {
+        if let Some(view) = &self.truncated {
+            return view.try_fold_scan(query, init, step);
+        }
         self.inner().try_fold_scan(query, init, step)
     }
 
@@ -488,14 +505,6 @@ impl AdapterTransaction {
         } else {
             inner.rollback()
         }
-    }
-}
-
-impl std::ops::Deref for AdapterTransaction {
-    type Target = cntryl_midge::Transaction;
-
-    fn deref(&self) -> &Self::Target {
-        self.inner()
     }
 }
 

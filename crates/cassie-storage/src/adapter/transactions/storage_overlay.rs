@@ -30,6 +30,8 @@ pub struct StorageOverlay {
     /// Published sequences whose cursor this transaction restarted. They are
     /// allocated from the staged cursor until COMMIT publishes it (#1302).
     pub(super) restarted_sequences: std::collections::BTreeSet<u64>,
+    /// The part of `ranges` that a pending `TRUNCATE` deletes (#2598).
+    pub(super) truncated_ranges: BTreeSet<(Vec<u8>, Vec<u8>)>,
     /// Write generation of each table a pending `TRUNCATE` cleared (#1921).
     pub(super) truncate_generations: BTreeMap<String, u64>,
     /// Storage identity of each table a pending `TRUNCATE` cleared (#2011).
@@ -40,6 +42,7 @@ impl PartialEq for StorageOverlay {
     fn eq(&self, other: &Self) -> bool {
         self.changes == other.changes
             && self.ranges == other.ranges
+            && self.truncated_ranges == other.truncated_ranges
             && self.restarted_sequences == other.restarted_sequences
             && self.sequence_owners == other.sequence_owners
             && self.truncate_generations == other.truncate_generations
@@ -63,6 +66,12 @@ impl StorageOverlay {
             });
             self.ranges.insert((start, end));
         }
+    }
+
+    /// Stages the deletion of every row and index entry of a truncated table.
+    pub fn stage_truncate(&mut self, ranges: Vec<(Vec<u8>, Vec<u8>)>) {
+        self.truncated_ranges.extend(ranges.iter().cloned());
+        self.stage_ranges(ranges);
     }
 
     /// Routes later allocations of a restarted published sequence through the

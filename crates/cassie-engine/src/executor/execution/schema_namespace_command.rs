@@ -147,6 +147,9 @@ fn drop_cascaded_objects(
     transactional: bool,
 ) -> Result<(), QueryError> {
     drop_schema_types(cassie, schema)?;
+    crate::executor::execution::materialized_projection::drop_materialized_relations_in_schema(
+        cassie, schema,
+    )?;
     let schema_views = cassie
         .catalog
         .list_views()

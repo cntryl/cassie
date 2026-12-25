@@ -603,6 +603,7 @@ fn should_reject_unprepared_non_null_check_metadata() {
     constraint.definition_semantics_version = 1;
     constraint.check = Some(cassie::catalog::ConstraintCheck {
         field: "n".into(),
+        field_cast: None,
         operator: cassie::catalog::ConstraintOperator::IsNotDistinctFrom,
         value: 7.into(),
         bound_expression: None,

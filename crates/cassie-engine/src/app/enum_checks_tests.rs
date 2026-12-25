@@ -40,6 +40,7 @@ fn stored(member_id: u64) -> serde_json::Value {
 fn check(operator: ConstraintOperator, member_id: u64) -> ConstraintCheck {
     ConstraintCheck {
         field: "s".to_owned(),
+        field_cast: None,
         operator,
         value: stored(member_id),
         bound_expression: None,

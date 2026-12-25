@@ -461,17 +461,21 @@ impl Cassie {
                 && crate::app::field_value_is_sql_null(existing, schema, &constraint.field)
             {
                 let constraint_name = if constraint.primary_key {
-                    Some(crate::catalog::generated_constraint_name(
-                        collection,
-                        &constraint.field,
-                        "PRIMARY KEY",
-                    ))
+                    Some(constraint.primary_key_name.clone().unwrap_or_else(|| {
+                        crate::catalog::generated_constraint_name(
+                            collection,
+                            &constraint.field,
+                            "PRIMARY KEY",
+                        )
+                    }))
                 } else if constraint.not_null {
-                    Some(crate::catalog::generated_constraint_name(
-                        collection,
-                        &constraint.field,
-                        "NOT NULL",
-                    ))
+                    Some(constraint.not_null_name.clone().unwrap_or_else(|| {
+                        crate::catalog::generated_constraint_name(
+                            collection,
+                            &constraint.field,
+                            "NOT NULL",
+                        )
+                    }))
                 } else {
                     None
                 };

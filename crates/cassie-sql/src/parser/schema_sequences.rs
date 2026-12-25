@@ -6,7 +6,7 @@ use super::{
     AlterTableOperation, CreateSequenceStatement, DataType, DropSequenceStatement, Expr,
     FieldConstraint, ParsedStatement, QueryStatement, SqlError,
 };
-use cassie_core::catalog::declarations::SequencePersistence;
+use cassie_core::catalog::declarations::{SequenceOptions, SequencePersistence};
 
 pub(super) fn parse_alter_column_operation(raw: &str) -> Result<AlterTableOperation, SqlError> {
     let (field, action) = super::take_leading_name(raw.trim());
@@ -167,6 +167,23 @@ pub(super) fn parse_alter_sequence_statement(sql: &str) -> Result<ParsedStatemen
     let (name, trailing) = split_first_token(rest)
         .ok_or_else(|| SqlError::new("ALTER SEQUENCE requires a name".into()))?;
     let name = parse_relation_path(&name)?.into_string();
+    let lower = trailing.trim_start().to_ascii_lowercase();
+    if lower.starts_with("rename to ") {
+        let raw = trailing.trim_start()["rename to ".len()..].trim();
+        let rename_to = parse_identifier(raw)
+            .map_err(|_| SqlError::new("ALTER SEQUENCE RENAME requires a name".into()))?;
+        return Ok(ParsedStatement {
+            raw_sql: trimmed.to_string(),
+            statement: QueryStatement::AlterSequence(AlterSequenceStatement {
+                name,
+                if_exists,
+                rename_to: Some(rename_to),
+                options: SequenceOptions::default(),
+                owned_by: None,
+                persistence: None,
+            }),
+        });
+    }
     let clauses = parse_sequence_clauses(
         trailing,
         SequenceClauseRules {
@@ -181,6 +198,7 @@ pub(super) fn parse_alter_sequence_statement(sql: &str) -> Result<ParsedStatemen
         statement: QueryStatement::AlterSequence(AlterSequenceStatement {
             name,
             if_exists,
+            rename_to: None,
             options: clauses.options,
             owned_by: clauses.owned_by,
             persistence: clauses.persistence,
@@ -192,6 +210,14 @@ pub(super) fn parse_drop_sequence_statement(sql: &str) -> Result<ParsedStatement
     let trimmed = sql.trim().trim_end_matches(';').trim();
     let rest = trimmed["drop sequence".len()..].trim();
     let (if_exists, rest) = parse_if_exists(rest);
+    let lower = rest.to_ascii_lowercase();
+    let (cascade, rest) = if lower.ends_with(" cascade") {
+        (true, rest[..rest.len() - " cascade".len()].trim_end())
+    } else if lower.ends_with(" restrict") {
+        (false, rest[..rest.len() - " restrict".len()].trim_end())
+    } else {
+        (false, rest)
+    };
     let mut names = super::split_csv(rest)
         .iter()
         .map(|name| parse_relation_path(name.trim()).map(crate::ast::IdentifierPath::into_string))
@@ -214,6 +240,7 @@ pub(super) fn parse_drop_sequence_statement(sql: &str) -> Result<ParsedStatement
         statement: QueryStatement::DropSequence(DropSequenceStatement {
             name,
             if_exists,
+            cascade,
             additional_names: names,
         }),
     })

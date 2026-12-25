@@ -637,6 +637,9 @@ fn information_schema_tables(
             current_database
                 .is_none_or(|database| relation_belongs_to_database(&collection.name, database))
                 && readable(&collection.name)
+                && catalog
+                    .materialized_projection_for_output(&collection.name)
+                    .is_none()
         })
         .map(|collection| {
             vec![

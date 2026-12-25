@@ -379,6 +379,9 @@ pub(super) fn alter_table_rename_table(
     table: &str,
     next_table: &str,
 ) -> Result<(), QueryError> {
+    if cassie.catalog.sequence_exists(table) {
+        return super::schema_sequence_rename::rename_sequence(cassie, table, next_table);
+    }
     let rewritten_views = prepare_table_view_renames(cassie, table, next_table)?;
     cassie.catalog.reject_relation_move_target(next_table)?;
     if cassie.catalog.exists(next_table) {
@@ -419,8 +422,8 @@ pub(super) fn alter_table_rename_table(
     for view in rewritten_views {
         cassie.catalog.register_view(view);
     }
-    schema_sequence_rename::rename_owned_table_sequences(cassie, next_table)?;
-    // Sequences that kept their name still record the old table.
+    // PostgreSQL retains the local name of a SERIAL sequence across a table
+    // rename. Only the owner reference moves with the table.
     schema_sequence_rename::follow_sequence_owners(cassie, |owner| {
         let owned = same_relation(cassie, &owner.table, table);
         if owned {

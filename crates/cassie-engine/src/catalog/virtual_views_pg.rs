@@ -53,7 +53,7 @@ pub(super) fn class_schema() -> Vec<(String, DataType)> {
     vec![
         oid("oid"),
         text("relname"),
-        text("relkind"),
+        ("relkind".to_owned(), DataType::Char { length: Some(1) }),
         oid("relam"),
         oid("relnamespace"),
         int("relnamespace_oid"),
@@ -87,7 +87,7 @@ pub(super) fn attribute_schema() -> Vec<(String, DataType)> {
         oid("attrelid"),
         int("attrelid_oid"),
         text("attname"),
-        int("attnum"),
+        ("attnum".to_owned(), DataType::SmallInt),
         oid("atttypid"),
         bool("attnotnull"),
         int("atttypmod"),
@@ -205,6 +205,9 @@ pub(super) fn pg_class(catalog: &Catalog, current_database: Option<&str>) -> Vec
         .filter(|collection| {
             current_database
                 .is_none_or(|database| relation_belongs_to_database(&collection.name, database))
+                && catalog
+                    .materialized_projection_for_output(&collection.name)
+                    .is_none()
         })
         .map(|collection| class_row(catalog, &collection.name, "r", None, current_database))
         .collect::<Vec<_>>();

@@ -22,6 +22,8 @@ pub enum ConstraintOperator {
 #[serde(bound(serialize = "", deserialize = ""))]
 pub struct ConstraintCheck<A = ()> {
     pub field: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field_cast: Option<cassie_core::types::DataType>,
     pub operator: ConstraintOperator,
     pub value: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -31,6 +33,7 @@ pub struct ConstraintCheck<A = ()> {
 impl<A: std::fmt::Debug> PartialEq for ConstraintCheck<A> {
     fn eq(&self, other: &Self) -> bool {
         self.field == other.field
+            && self.field_cast == other.field_cast
             && self.operator == other.operator
             && self.value == other.value
             && match (&self.bound_expression, &other.bound_expression) {
@@ -140,10 +143,14 @@ pub struct FieldConstraint<A = ()> {
     pub field: String,
     #[serde(default)]
     pub primary_key_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_key_oid: Option<u32>,
     #[serde(default)]
     pub primary_key_ordinal: Option<u32>,
     #[serde(default)]
     pub unique_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unique_oid: Option<u32>,
     #[serde(default)]
     pub unique_ordinal: Option<u32>,
     #[serde(default)]
@@ -154,8 +161,12 @@ pub struct FieldConstraint<A = ()> {
     pub constraint_index_options: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub check_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_oid: Option<u32>,
     #[serde(default)]
     pub foreign_key_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foreign_key_oid: Option<u32>,
     #[serde(default)]
     pub foreign_key_ordinal: Option<u32>,
     #[serde(default)]
@@ -166,6 +177,10 @@ pub struct FieldConstraint<A = ()> {
     pub not_null: bool,
     #[serde(default)]
     pub not_null_ownership: NotNullOwnership,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_null_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_null_oid: Option<u32>,
     #[serde(default)]
     pub unique: bool,
     #[serde(default)]
@@ -201,19 +216,25 @@ impl<A: std::fmt::Debug> PartialEq for FieldConstraint<A> {
         self.definition_semantics_version == other.definition_semantics_version
             && self.field == other.field
             && self.primary_key_name == other.primary_key_name
+            && self.primary_key_oid == other.primary_key_oid
             && self.primary_key_ordinal == other.primary_key_ordinal
             && self.unique_name == other.unique_name
+            && self.unique_oid == other.unique_oid
             && self.unique_ordinal == other.unique_ordinal
             && self.constraint_index_name == other.constraint_index_name
             && self.constraint_index_include_fields == other.constraint_index_include_fields
             && self.constraint_index_options == other.constraint_index_options
             && self.check_name == other.check_name
+            && self.check_oid == other.check_oid
             && self.foreign_key_name == other.foreign_key_name
+            && self.foreign_key_oid == other.foreign_key_oid
             && self.foreign_key_ordinal == other.foreign_key_ordinal
             && self.foreign_key_on_delete == other.foreign_key_on_delete
             && self.foreign_key_on_update == other.foreign_key_on_update
             && self.not_null == other.not_null
             && self.not_null_ownership == other.not_null_ownership
+            && self.not_null_name == other.not_null_name
+            && self.not_null_oid == other.not_null_oid
             && self.unique == other.unique
             && self.unique_null_policy == other.unique_null_policy
             && self.primary_key == other.primary_key
@@ -237,19 +258,25 @@ impl<A> FieldConstraint<A> {
             definition_semantics_version: 0,
             field: field.into(),
             primary_key_name: None,
+            primary_key_oid: None,
             primary_key_ordinal: None,
             unique_name: None,
+            unique_oid: None,
             unique_ordinal: None,
             constraint_index_name: None,
             constraint_index_include_fields: Vec::new(),
             constraint_index_options: std::collections::BTreeMap::new(),
             check_name: None,
+            check_oid: None,
             foreign_key_name: None,
+            foreign_key_oid: None,
             foreign_key_ordinal: None,
             foreign_key_on_delete: None,
             foreign_key_on_update: None,
             not_null: false,
             not_null_ownership: NotNullOwnership::None,
+            not_null_name: None,
+            not_null_oid: None,
             unique: false,
             unique_null_policy: cassie_core::catalog::declarations::UniqueNullPolicy::Distinct,
             primary_key: false,
@@ -335,10 +362,23 @@ impl<A> FieldConstraint<A> {
             .is_some()
             .then(|| self.foreign_key_constraint_name(collection));
         [
-            self.primary_key_name.clone(),
-            self.unique_name.clone(),
+            self.primary_key.then(|| {
+                self.primary_key_name.clone().unwrap_or_else(|| {
+                    generated_constraint_name(collection, &self.field, "PRIMARY KEY")
+                })
+            }),
+            self.unique.then(|| {
+                self.unique_name
+                    .clone()
+                    .unwrap_or_else(|| generated_constraint_name(collection, &self.field, "UNIQUE"))
+            }),
             check,
             key,
+            self.not_null.then(|| {
+                self.not_null_name.clone().unwrap_or_else(|| {
+                    generated_constraint_name(collection, &self.field, "NOT NULL")
+                })
+            }),
         ]
         .into_iter()
         .flatten()
@@ -349,6 +389,7 @@ impl<A> FieldConstraint<A> {
         self.references_table = None;
         self.references_field = None;
         self.foreign_key_name = None;
+        self.foreign_key_oid = None;
         self.foreign_key_ordinal = None;
         self.foreign_key_on_delete = None;
         self.foreign_key_on_update = None;
@@ -366,62 +407,28 @@ pub fn rebind_field_constraints<A>(
 
 #[must_use]
 pub fn generated_constraint_name(collection: &str, field: &str, kind: &str) -> String {
-    format!(
-        "{}_{}_{}",
-        cassie_core::catalog::scope::local_name(collection),
-        field,
-        kind.to_ascii_lowercase().replace(' ', "_")
-    )
+    let table = cassie_core::catalog::scope::local_name(collection);
+    match kind.to_ascii_uppercase().as_str() {
+        "PRIMARY KEY" => format!("{table}_pkey"),
+        "UNIQUE" => format!("{table}_{field}_key"),
+        "FOREIGN KEY" => format!("{table}_{field}_fkey"),
+        "CHECK" => format!("{table}_{field}_check"),
+        "NOT NULL" => format!("{table}_{field}_not_null"),
+        _ => format!(
+            "{table}_{field}_{}",
+            kind.to_ascii_lowercase().replace(' ', "_")
+        ),
+    }
 }
 
 /// Returns a diagnostic when one column would join two multi-column UNIQUE constraints.
 #[must_use]
 pub fn conflicting_unique_membership<A: Clone>(
-    collection: &str,
-    existing: &[FieldConstraint<A>],
-    additions: &[FieldConstraint<A>],
+    _collection: &str,
+    _existing: &[FieldConstraint<A>],
+    _additions: &[FieldConstraint<A>],
 ) -> Option<String> {
-    let mut combined = existing.to_vec();
-    combined.extend(additions.iter().cloned());
-    for addition in additions.iter().filter(|addition| addition.unique) {
-        let Some(current) = existing.iter().find(|entry| {
-            entry.unique
-                && crate::column_identifier::ColumnIdentifierPath::stored_field_key(&entry.field)
-                    == crate::column_identifier::ColumnIdentifierPath::stored_field_key(
-                        &addition.field,
-                    )
-        }) else {
-            continue;
-        };
-        let current_name = unique_name(collection, current);
-        let added_name = unique_name(collection, addition);
-        if current_name.eq_ignore_ascii_case(&added_name) {
-            continue;
-        }
-        let spans_columns = |name: &str| {
-            combined
-                .iter()
-                .filter(|entry| {
-                    entry.unique && unique_name(collection, entry).eq_ignore_ascii_case(name)
-                })
-                .nth(1)
-                .is_some()
-        };
-        if spans_columns(&current_name) || spans_columns(&added_name) {
-            return Some(format!(
-                "column '{}' cannot be in both UNIQUE constraint '{current_name}' and '{added_name}': a column may belong to only one multi-column UNIQUE constraint",
-                addition.field
-            ));
-        }
-    }
     None
-}
-
-fn unique_name<A>(collection: &str, constraint: &FieldConstraint<A>) -> String {
-    constraint
-        .unique_name
-        .clone()
-        .unwrap_or_else(|| generated_constraint_name(collection, &constraint.field, "UNIQUE"))
 }
 
 /// Adds what `additions` declare to the record of each column. A record holds
@@ -434,6 +441,7 @@ pub fn merge_constraint_set<A>(
     for mut addition in additions {
         let further_check = take_further_check(existing, &mut addition);
         let further_key = take_further_foreign_key(existing, &mut addition);
+        let further_unique = take_further_unique(existing, &mut addition);
         if is_constraint_populated(&addition) {
             if let Some(current) = existing
                 .iter_mut()
@@ -446,7 +454,41 @@ pub fn merge_constraint_set<A>(
         }
         existing.extend(further_check);
         existing.extend(further_key);
+        existing.extend(further_unique);
     }
+}
+
+/// Keeps an additional UNIQUE constraint in a record of its own, rather than
+/// flattening two PostgreSQL constraints into one field declaration.
+fn take_further_unique<A>(
+    existing: &[FieldConstraint<A>],
+    addition: &mut FieldConstraint<A>,
+) -> Option<FieldConstraint<A>> {
+    if !addition.unique
+        || !existing.iter().any(|entry| {
+            entry.unique
+                && same_column(entry, addition)
+                && entry.unique_name != addition.unique_name
+        })
+    {
+        return None;
+    }
+    let mut further = FieldConstraint::new(addition.field.clone());
+    further.definition_semantics_version = addition.definition_semantics_version;
+    further.unique = true;
+    further.unique_null_policy = addition.unique_null_policy;
+    further.unique_name = addition.unique_name.take();
+    further.unique_oid = addition.unique_oid.take();
+    further.unique_ordinal = addition.unique_ordinal.take();
+    further.constraint_index_name = addition.constraint_index_name.take();
+    further
+        .constraint_index_include_fields
+        .clone_from(&addition.constraint_index_include_fields);
+    addition.constraint_index_include_fields.clear();
+    further.constraint_index_options = std::mem::take(&mut addition.constraint_index_options);
+    addition.unique = false;
+    addition.unique_null_policy = cassie_core::catalog::declarations::UniqueNullPolicy::Distinct;
+    Some(further)
 }
 
 /// Takes the CHECK out of `addition` when its column has one already, as a
@@ -466,6 +508,7 @@ fn take_further_check<A>(
     further.definition_semantics_version = addition.definition_semantics_version;
     further.check = addition.check.take();
     further.check_name = addition.check_name.take();
+    further.check_oid = addition.check_oid.take();
     Some(further)
 }
 
@@ -491,6 +534,7 @@ fn take_further_foreign_key<A>(
     further.references_table = addition.references_table.take();
     further.references_field = addition.references_field.take();
     further.foreign_key_name = addition.foreign_key_name.take();
+    further.foreign_key_oid = addition.foreign_key_oid.take();
     further.foreign_key_ordinal = addition.foreign_key_ordinal.take();
     further.foreign_key_on_delete = addition.foreign_key_on_delete.take();
     further.foreign_key_on_update = addition.foreign_key_on_update.take();
@@ -510,8 +554,81 @@ pub fn name_new_constraints<A>(
     existing: &[FieldConstraint<A>],
     additions: &mut [FieldConstraint<A>],
 ) -> Result<(), String> {
+    name_new_keys(collection, existing, additions)?;
     name_new_foreign_keys(collection, existing, additions)?;
     name_new_checks(collection, existing, additions)
+}
+
+fn name_new_keys<A>(
+    collection: &str,
+    existing: &[FieldConstraint<A>],
+    additions: &mut [FieldConstraint<A>],
+) -> Result<(), String> {
+    let name_limit = existing.len() + additions.len();
+    for index in 0..additions.len() {
+        let (earlier, rest) = additions.split_at_mut(index);
+        let Some(addition) = rest.first_mut() else {
+            break;
+        };
+        let held_by_existing = |name: &str| {
+            existing
+                .iter()
+                .any(|entry| entry.holds_name(collection, name))
+        };
+        let held_by_earlier = |name: &str| {
+            earlier
+                .iter()
+                .any(|entry| entry.holds_name(collection, name))
+        };
+        if addition.primary_key {
+            let generated = format!(
+                "{}_pkey",
+                cassie_core::catalog::scope::local_name(collection)
+            );
+            if let Some(name) = addition.primary_key_name.as_ref() {
+                let same_composite = earlier.iter().any(|entry| {
+                    entry.primary_key
+                        && entry.primary_key_name.as_deref() == Some(name.as_str())
+                        && entry.primary_key_ordinal != addition.primary_key_ordinal
+                        && entry.field != addition.field
+                });
+                if held_by_existing(name) || held_by_earlier(name) && !same_composite {
+                    return Err(name.clone());
+                }
+            } else {
+                addition.primary_key_name = Some(generated);
+            }
+        }
+        if !addition.unique {
+            continue;
+        }
+        let generated = generated_constraint_name(collection, &addition.field, "UNIQUE");
+        if let Some(name) = addition.unique_name.as_ref() {
+            let same_composite = earlier.iter().any(|entry| {
+                entry.unique
+                    && entry.unique_name.as_deref() == Some(name.as_str())
+                    && entry.unique_ordinal != addition.unique_ordinal
+                    && entry.field != addition.field
+            });
+            if held_by_existing(name) || held_by_earlier(name) && !same_composite {
+                return Err(name.clone());
+            }
+            continue;
+        }
+        addition.unique_name = Some(
+            (0..=name_limit)
+                .map(|number| {
+                    if number == 0 {
+                        generated.clone()
+                    } else {
+                        format!("{generated}{number}")
+                    }
+                })
+                .find(|name| !held_by_existing(name) && !held_by_earlier(name))
+                .unwrap_or(generated),
+        );
+    }
+    Ok(())
 }
 
 fn name_new_checks<A>(
@@ -540,12 +657,15 @@ fn name_new_checks<A>(
             continue;
         }
         let generated = generated_constraint_name(collection, &addition.field, "CHECK");
-        if taken(&generated) {
-            // A record holds at most four names, so one of these is free.
-            addition.check_name = (1..=(existing.len() + index) * 4)
-                .map(|number| format!("{generated}{number}"))
-                .find(|name| !taken(name));
-        }
+        addition.check_name = (0..=(existing.len() + index) * 4)
+            .map(|number| {
+                if number == 0 {
+                    generated.clone()
+                } else {
+                    format!("{generated}{number}")
+                }
+            })
+            .find(|name| !taken(name));
     }
     Ok(())
 }
@@ -581,11 +701,15 @@ fn name_new_foreign_keys<A>(
             continue;
         }
         let generated = generated_constraint_name(collection, &addition.field, "FOREIGN KEY");
-        if taken(&generated) {
-            addition.foreign_key_name = (1..=existing.len() + index)
-                .map(|number| format!("{generated}{number}"))
-                .find(|name| !taken(name));
-        }
+        addition.foreign_key_name = (0..=existing.len() + index)
+            .map(|number| {
+                if number == 0 {
+                    generated.clone()
+                } else {
+                    format!("{generated}{number}")
+                }
+            })
+            .find(|name| !taken(name));
     }
     Ok(())
 }
@@ -644,12 +768,18 @@ fn merge_constraint<A>(existing: &mut FieldConstraint<A>, next: FieldConstraint<
     if next.primary_key_name.is_some() {
         existing.primary_key_name = next.primary_key_name;
     }
+    if next.primary_key_oid.is_some() {
+        existing.primary_key_oid = next.primary_key_oid;
+    }
     if next.primary_key_ordinal.is_some() {
         existing.primary_key_ordinal = next.primary_key_ordinal;
     }
     // A column holds one UNIQUE constraint, which keeps the name it has.
     if existing.unique_name.is_none() {
         existing.unique_name = next.unique_name;
+    }
+    if existing.unique_oid.is_none() {
+        existing.unique_oid = next.unique_oid;
     }
     if next.unique_ordinal.is_some() {
         existing.unique_ordinal = next.unique_ordinal;
@@ -672,12 +802,24 @@ fn merge_constraint<A>(existing: &mut FieldConstraint<A>, next: FieldConstraint<
     if next.check_name.is_some() {
         existing.check_name = next.check_name;
     }
+    if next.check_oid.is_some() {
+        existing.check_oid = next.check_oid;
+    }
     if next.references_table.is_some() {
         existing.references_table = next.references_table;
         existing.references_field = next.references_field;
     }
     if next.foreign_key_name.is_some() {
         existing.foreign_key_name = next.foreign_key_name;
+    }
+    if next.foreign_key_oid.is_some() {
+        existing.foreign_key_oid = next.foreign_key_oid;
+    }
+    if next.not_null_name.is_some() {
+        existing.not_null_name = next.not_null_name;
+    }
+    if next.not_null_oid.is_some() {
+        existing.not_null_oid = next.not_null_oid;
     }
     if next.foreign_key_ordinal.is_some() {
         existing.foreign_key_ordinal = next.foreign_key_ordinal;

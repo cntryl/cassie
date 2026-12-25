@@ -8,6 +8,7 @@ fn should_reject_unknown_persisted_definition_versions_before_payload_checks() {
         definition_semantics_version: 9,
         check: Some(ConstraintCheck {
             field: "n".to_owned(),
+            field_cast: None,
             operator: ConstraintOperator::IsNotDistinctFrom,
             value: 7.into(),
             bound_expression: None,

@@ -761,6 +761,8 @@ pub enum SequenceOwnedBy {
 pub struct AlterSequenceStatement {
     pub name: String,
     pub if_exists: bool,
+    #[serde(default)]
+    pub rename_to: Option<String>,
     pub options: cassie_core::catalog::declarations::SequenceOptions,
     pub owned_by: Option<SequenceOwnedBy>,
     pub persistence: Option<cassie_core::catalog::declarations::SequencePersistence>,
@@ -770,6 +772,8 @@ pub struct AlterSequenceStatement {
 pub struct DropSequenceStatement {
     pub name: String,
     pub if_exists: bool,
+    #[serde(default)]
+    pub cascade: bool,
     /// Further names in `DROP SEQUENCE a, b, ...`.
     #[serde(default)]
     pub additional_names: Vec<String>,

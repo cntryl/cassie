@@ -47,6 +47,14 @@ pub(super) fn alter_sequence(
     statement: &crate::sql::ast::AlterSequenceStatement,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
+    if let Some(next) = statement.rename_to.as_deref() {
+        let output = empty_command("ALTER SEQUENCE", controls)?;
+        if statement.if_exists && !cassie.catalog.sequence_exists(&statement.name) {
+            return Ok(output);
+        }
+        super::schema_sequence_rename::rename_sequence(cassie, &statement.name, next)?;
+        return Ok(output);
+    }
     if statement.if_exists && !cassie.catalog.sequence_exists(&statement.name) {
         return empty_command("ALTER SEQUENCE", controls);
     }
@@ -139,7 +147,7 @@ pub(super) fn drop_sequence(
     }
 
     for name in &names {
-        super::sequence_default_dependents::reject_for_sequence(cassie, name)?;
+        super::sequence_default_dependents::resolve_for_sequence(cassie, name, statement.cascade)?;
     }
     let output = empty_command("DROP SEQUENCE", controls)?;
     for name in names {
@@ -199,6 +207,8 @@ pub(super) fn prepare_create_table_sequences(
 
 pub(super) fn prepare_add_column_sequences(
     cassie: &Cassie,
+    table: &str,
+    field: &str,
     data_type: &crate::types::DataType,
     constraints: &[crate::catalog::FieldConstraint],
 ) -> Result<Vec<crate::catalog::SequenceMeta>, QueryError> {
@@ -217,10 +227,12 @@ pub(super) fn prepare_add_column_sequences(
                     .into(),
                 ));
             }
-            created.push(crate::catalog::SequenceMeta::new(
-                sequence,
-                data_type.clone(),
-            ));
+            let mut metadata = crate::catalog::SequenceMeta::new(sequence, data_type.clone());
+            metadata.owned_by = Some(crate::catalog::SequenceOwner {
+                table: table.to_owned(),
+                column: field.to_owned(),
+            });
+            created.push(metadata);
         } else if !stored_sequence_exists(cassie, sequence) {
             return Err(QueryError::General(format!(
                 "sequence '{sequence}' does not exist"
@@ -321,13 +333,15 @@ pub(super) fn alter_column_drop_default(
 
 pub(super) fn alter_column_set_not_null(
     cassie: &Cassie,
+    session: Option<&crate::app::CassieSession>,
     table: &str,
     field: &str,
 ) -> Result<(), QueryError> {
     for document in cassie
-        .midge
-        .scan_documents(table)
+        .scan_documents_batched_for_session(session, table, 1024)
         .map_err(QueryError::from)?
+        .into_iter()
+        .flatten()
     {
         let value = document.payload.get(field);
         if value.is_none_or(serde_json::Value::is_null) {

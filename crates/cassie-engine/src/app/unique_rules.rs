@@ -311,6 +311,34 @@ impl UniqueRules {
 }
 
 impl Cassie {
+    pub(crate) fn validate_unique_indexes_for_session(
+        &self,
+        session: Option<&CassieSession>,
+        collection: &str,
+        indexes: &[IndexMeta],
+    ) -> Result<(), CassieError> {
+        let rows = self.scan_documents_batched_for_session(session, collection, 1024)?;
+        for index in indexes.iter().filter(|index| index.unique) {
+            let definition = self.index_key_definition(collection, index)?;
+            let mut keys = Vec::<UniqueKey>::new();
+            for document in rows.iter().flatten() {
+                let Some(key) = definition.key_of(&document.payload)? else {
+                    continue;
+                };
+                if keys.contains(&key) {
+                    let details = index.unique_violation_details(collection);
+                    return Err(CassieError::UniqueViolation {
+                        table: details.table,
+                        column: details.column,
+                        constraint: details.constraint,
+                    });
+                }
+                keys.push(key);
+            }
+        }
+        Ok(())
+    }
+
     /// How the rows of `collection` get their keys in `index`.
     pub(crate) fn index_key_definition(
         &self,

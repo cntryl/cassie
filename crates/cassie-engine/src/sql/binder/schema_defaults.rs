@@ -55,6 +55,19 @@ pub(super) fn bind_column_default(
         return Ok(());
     }
     if let Some(expression) = default_expression {
+        if crate::sql::parser::parse_expression(expression).is_ok_and(|expression| {
+            !expression.any_descendant_or_self(&mut |node| {
+                matches!(
+                    node,
+                    crate::sql::ast::Expr::Column(_)
+                        | crate::sql::ast::Expr::Function(_)
+                        | crate::sql::ast::Expr::Exists(_)
+                        | crate::sql::ast::Expr::Subquery(_)
+                )
+            })
+        }) {
+            return Ok(());
+        }
         if !crate::catalog::volatile_default_accepts(expression, data_type.flattened()) {
             return Err(CassieError::Planner(format!(
                 "DEFAULT {expression} cannot be used for column '{field}' of type {}",

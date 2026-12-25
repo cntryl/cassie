@@ -499,6 +499,15 @@ fn bind_alter_table_with_schema(
     schema_override: Option<&CollectionSchema>,
 ) -> Result<AlterTableStatement, CassieError> {
     let source_table = statement.table.clone();
+    if let AlterTableOperation::RenameTo { table: next } = &mut statement.operation {
+        if let Some(sequence) =
+            schema_sequences::resolve_sequence_name(&source_table, catalog, context)?
+        {
+            statement.table = canonical_relation_path(sequence)?;
+            *next = rename_target_in_source_schema(statement.table.as_str(), next.trim(), context)?;
+            return Ok(statement);
+        }
+    }
     let table = resolve_relation_path(&statement.table, catalog, context)?;
     if table.is_empty() {
         return Err(CassieError::Planner(
@@ -520,6 +529,17 @@ fn bind_alter_table_with_schema(
     };
     let schema = schema_override.cloned().unwrap_or(catalog_schema);
     if let AlterTableOperation::Multiple { operations } = &statement.operation {
+        let prospective = catalog.detached_transaction_snapshot();
+        let mut prospective_constraints = prospective.get_constraints(&table);
+        for operation in operations {
+            if let AlterTableOperation::AddConstraint { constraints } = operation {
+                crate::catalog::merge_constraint_set(
+                    &mut prospective_constraints,
+                    constraints.iter().cloned(),
+                );
+            }
+        }
+        prospective.register_constraints(&table, prospective_constraints);
         let mut bound_operations = Vec::with_capacity(operations.len());
         // The columns that the table had before the statement, which are all that
         // `USING` can read.
@@ -533,7 +553,7 @@ fn bind_alter_table_with_schema(
                     if_exists: statement.if_exists,
                     operation,
                 },
-                catalog,
+                &prospective,
                 context,
                 Some(&working_schema),
             )?;
@@ -827,10 +847,31 @@ fn requalify_alter_add_column_sequences(
             continue;
         };
         let sequence = if constraint.default_sequence_owned.is_owned() {
-            if preserve_legacy_name {
-                continue;
-            }
-            crate::catalog::serial_sequence_name(bound_table, field)
+            let base = crate::catalog::serial_sequence_name(bound_table, field);
+            let base = if preserve_legacy_name {
+                crate::catalog::local_name(&base).to_owned()
+            } else {
+                base
+            };
+            (0_u64..)
+                .map(|suffix| {
+                    if suffix == 0 {
+                        base.clone()
+                    } else {
+                        format!("{base}{suffix}")
+                    }
+                })
+                .find(|candidate| {
+                    !catalog.sequence_exists(candidate)
+                        && !catalog.relation_exists(candidate)
+                        && !catalog.all_indexes_snapshot().iter().any(|index| {
+                            crate::catalog::scope::derive_scoped_name(&index.collection, |_| {
+                                crate::catalog::local_name(&index.name).to_owned()
+                            })
+                            .eq_ignore_ascii_case(candidate)
+                        })
+                })
+                .unwrap_or(base)
         } else {
             resolve_default_sequence(sequence, bound_table, catalog, context)?
         };

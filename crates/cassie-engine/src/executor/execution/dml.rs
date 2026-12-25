@@ -94,7 +94,7 @@ fn value_to_json(value: &Value) -> Result<serde_json::Value, QueryError> {
     })
 }
 
-pub(super) fn value_to_json_for_field(
+pub(crate) fn value_to_json_for_field(
     field: &str,
     value: &Value,
     data_type: &DataType,

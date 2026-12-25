@@ -130,6 +130,50 @@ pub(super) fn follow_sequence_owners(
         if !follow(owner) {
             continue;
         }
+
+        /// Renames one sequence while retaining its OID, cursor and ownership.
+        pub(super) fn rename_sequence(
+            cassie: &Cassie,
+            current: &str,
+            next: &str,
+        ) -> Result<(), QueryError> {
+            let mut sequence = cassie.catalog.get_sequence(current).ok_or_else(|| {
+                QueryError::General(format!("sequence '{current}' does not exist"))
+            })?;
+            let current = cassie.midge.canonical_collection_name(&sequence.name);
+            let next = cassie.midge.canonical_collection_name(next);
+            if current != next
+                && (cassie.catalog.sequence_exists(&next)
+                    || cassie.catalog.relation_exists(&next)
+                    || cassie.catalog.all_indexes_snapshot().iter().any(|index| {
+                        cassie_core::catalog::scope::derive_scoped_name(&index.collection, |_| {
+                            crate::catalog::local_name(&index.name).to_owned()
+                        })
+                        .eq_ignore_ascii_case(&next)
+                    }))
+            {
+                return Err(cassie_runtime::DiagnosticError::new(
+                    "42P07",
+                    format!(
+                        "relation \"{}\" already exists",
+                        crate::catalog::local_name(&next)
+                    ),
+                )
+                .into());
+            }
+            sequence.name.clone_from(&next);
+            cassie.midge.put_sequence(&sequence)?;
+            if current != next {
+                cassie.midge.delete_sequence(&current)?;
+            }
+            cassie.catalog.unregister_sequence(&current);
+            cassie.catalog.register_sequence(sequence);
+            rewrite_constraint_references(
+                cassie,
+                &RelationRenames::from([(current, next)]),
+                &RelationRenames::new(),
+            )
+        }
         cassie.midge.set_renamed_sequence_owner(
             &sequence.name,
             sequence.object_id,
@@ -212,84 +256,6 @@ pub(super) fn drop_owned_column_sequences(
         cassie.catalog.unregister_sequence(&sequence.name);
     }
     Ok(())
-}
-
-/// Keeps SERIAL-owned sequence names aligned with their table after a rename.
-pub(super) fn rename_owned_table_sequences(cassie: &Cassie, table: &str) -> Result<(), QueryError> {
-    let mut constraints = cassie.catalog.get_constraints(table);
-    let mut renames = Vec::new();
-    let mut sequence_renames = RelationRenames::new();
-    let sequences = cassie.catalog.list_sequences();
-    for (index, constraint) in constraints.iter().enumerate() {
-        let Some(current_name) = constraint
-            .default_sequence
-            .as_deref()
-            .filter(|_| constraint.default_sequence_owned.is_owned())
-        else {
-            continue;
-        };
-        let next_name = crate::catalog::serial_sequence_name(table, &constraint.field);
-        if cassie.midge.canonical_collection_name(current_name) == next_name {
-            continue;
-        }
-        if sequences
-            .iter()
-            .any(|sequence| cassie.midge.canonical_collection_name(&sequence.name) == next_name)
-        {
-            return Err(QueryError::Cassie(
-                cassie_runtime::DiagnosticError::new(
-                    "42P07",
-                    format!("sequence '{next_name}' already exists"),
-                )
-                .into(),
-            ));
-        }
-        let mut sequence = cassie.midge.get_sequence(current_name)?.ok_or_else(|| {
-            QueryError::General(format!("sequence '{current_name}' does not exist"))
-        })?;
-        // A column rename earlier in this transaction has not been stored yet.
-        if let Some(current) = cassie.catalog.get_sequence(current_name) {
-            sequence.owned_by = current.owned_by;
-        }
-        renames.push((index, next_name, sequence));
-    }
-
-    for (index, next_name, mut sequence) in renames {
-        let stored_name = sequence.name.clone();
-        sequence.name = cassie.midge.canonical_collection_name(&next_name);
-        if let Some(owner) = sequence.owned_by.as_mut() {
-            owner.table = table.to_string();
-        }
-        sequence = super::super::sequence_command::canonicalize_sequence_metadata(cassie, sequence);
-        cassie.midge.put_sequence(&sequence)?;
-        cassie.midge.delete_sequence(&stored_name)?;
-        cassie.catalog.unregister_sequence(&stored_name);
-        cassie.catalog.register_sequence(sequence);
-        sequence_renames.insert(
-            cassie.midge.canonical_collection_name(&stored_name),
-            next_name.clone(),
-        );
-        constraints[index].default_sequence = Some(next_name.clone());
-        constraints[index].default_expression =
-            Some(crate::catalog::canonical_nextval_expression(&next_name));
-    }
-
-    if constraints.iter().any(|constraint| {
-        constraint.default_sequence_owned.is_owned()
-            && constraint
-                .default_sequence
-                .as_deref()
-                .is_some_and(|sequence| {
-                    crate::catalog::serial_sequence_name(table, &constraint.field)
-                        == cassie.midge.canonical_collection_name(sequence)
-                })
-    }) {
-        cassie.midge.save_constraints(table, &constraints)?;
-        cassie.catalog.register_constraints(table, constraints);
-    }
-    // Defaults copied into other tables (LIKE ... INCLUDING DEFAULTS) follow
-    // the renamed sequence, as PostgreSQL defaults reference it by OID.
-    rewrite_constraint_references(cassie, &sequence_renames, &RelationRenames::new())
 }
 
 /// Validates and prepares column-owned sequences for a table schema move.

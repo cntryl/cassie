@@ -69,6 +69,8 @@ pub(super) fn alter_table_add_column(
         && !cassie_storage::adapter::Midge::legacy_field_add_failure_injected();
     let sequences = super::super::sequence_command::prepare_add_column_sequences(
         cassie,
+        table,
+        field,
         data_type,
         constraints,
     )?;
@@ -182,6 +184,17 @@ fn merged_column_constraints(
         &other_columns,
         &mut additions,
     )?;
+    super::schema_constraint_helpers::reject_constraint_relation_name_collisions(
+        cassie,
+        context.table,
+        &other_columns,
+        &additions,
+    )?;
+    super::schema_constraint_helpers::assign_constraint_identities(
+        cassie,
+        context.table,
+        &mut additions,
+    )?;
     crate::catalog::merge_constraint_set(&mut merged, additions);
     Ok(merged)
 }
@@ -231,6 +244,7 @@ fn apply_add_column_under_gates(
     };
     add_column_to_storage(
         cassie,
+        context.session,
         context.table,
         context.column,
         default_value,
@@ -246,6 +260,7 @@ fn apply_add_column_under_gates(
                 .catalog
                 .register_constraints(context.table, merged_constraints);
         }
+        backfill_owned_sequence(cassie, context)?;
         if let Err(error) = add_constraint_indexes(cassie, context) {
             // The column and its constraint are committed and enforced. Only
             // lookups by the column stay slow.
@@ -270,9 +285,63 @@ fn apply_add_column_under_gates(
                 .catalog
                 .register_constraints(context.table, merged_constraints);
         }
+        backfill_owned_sequence(cassie, context)?;
         add_constraint_indexes(cassie, context)?;
         refresh_table_cardinality_stats(cassie, context.table)
     }
+}
+
+fn backfill_owned_sequence(
+    cassie: &Cassie,
+    context: &AddColumnContext<'_>,
+) -> Result<(), QueryError> {
+    let Some(sequence) = context.column.constraints.iter().find_map(|constraint| {
+        (constraint.default_sequence_owned.is_owned() && constraint.default_sequence.is_some())
+            .then(|| constraint.default_sequence.clone())
+            .flatten()
+    }) else {
+        return Ok(());
+    };
+    let documents = cassie
+        .scan_documents_batched_for_session(context.session, context.table, 1024)
+        .map_err(QueryError::from)?;
+    for document in documents.into_iter().flatten() {
+        let value = cassie
+            .midge
+            .with_sequence_update_gate(&sequence, || {
+                let (value, updated) = cassie
+                    .midge
+                    .update_sequence_retrying(&sequence, |metadata| {
+                        metadata.advance().map_err(Into::into)
+                    })?;
+                if let Some(session) = context.session {
+                    session.record_sequence_value(&updated.name, updated.object_id, value, true)?;
+                }
+                Ok::<_, cassie_runtime::CassieError>(value)
+            })
+            .map_err(QueryError::from)?;
+        let mut payload = document.payload;
+        payload
+            .as_object_mut()
+            .ok_or_else(|| QueryError::General("added column row is not an object".to_owned()))?
+            .insert(
+                context.column.field.to_owned(),
+                serde_json::Value::Number(value.into()),
+            );
+        let payload = cassie
+            .prepare_document_write_for_session(
+                context.session,
+                context.table,
+                payload,
+                false,
+                Some(&document.id),
+            )
+            .map_err(QueryError::from)?;
+        cassie
+            .put_prepared_document_for_session(context.session, context.table, document.id, payload)
+            .map_err(QueryError::from)?;
+    }
+    Ok(())
 }
 
 /// Backs the constraints of the added column with an index, as they are when
@@ -321,6 +390,7 @@ fn finish_resumed_field_add(
             .catalog
             .register_constraints(context.table, merged_constraints.to_vec());
     }
+    backfill_owned_sequence(cassie, context)?;
     add_constraint_indexes(cassie, context)?;
     refresh_table_cardinality_stats(cassie, context.table)
 }
@@ -328,6 +398,7 @@ fn finish_resumed_field_add(
 /// Adds the column after validating its backfill and constraints.
 fn add_column_to_storage(
     cassie: &Cassie,
+    session: Option<&CassieSession>,
     table: &str,
     column: &NewColumn<'_>,
     default_value: Option<serde_json::Value>,
@@ -348,8 +419,9 @@ fn add_column_to_storage(
         field,
         value: &backfilled,
     };
-    cassie.validate_existing_rows_after_added_column(table, constraints, Some(added))?;
+    cassie.validate_existing_rows_after_added_column(session, table, constraints, Some(added))?;
     cassie.validate_existing_foreign_key_rows_after_added_column(
+        session,
         table,
         constraints,
         Some(added),

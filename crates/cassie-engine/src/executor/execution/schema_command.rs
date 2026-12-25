@@ -459,8 +459,33 @@ fn execute_alter_table_operation(
     };
     match &statement.operation {
         AlterTableOperation::Multiple { operations } => {
-            using_context.preflight(&statement.table, operations)?;
+            let mut prepared = using_context
+                .prepare(&statement.table, operations)?
+                .into_iter();
+            let mut preserved = std::collections::BTreeMap::new();
             for operation in operations {
+                if matches!(operation, AlterTableOperation::AlterColumnType { .. }) {
+                    let using = prepared.next().ok_or_else(|| {
+                        QueryError::General(
+                            "ALTER COLUMN TYPE preimage was not prepared".to_owned(),
+                        )
+                    })?;
+                    if let AlterTableOperation::AlterColumnType { field, .. } = operation {
+                        super::property_graph_dependents::reject_column_change(
+                            cassie,
+                            &statement.table,
+                            field,
+                            false,
+                        )?;
+                        super::view_dependents::reject_column_type_under_views(
+                            cassie,
+                            &statement.table,
+                            field,
+                        )?;
+                    }
+                    using_context.apply_prepared(&statement.table, using, &mut preserved)?;
+                    continue;
+                }
                 execute_alter_table_operation(
                     cassie,
                     session,
@@ -491,7 +516,7 @@ fn execute_alter_table_operation(
             },
         ),
         AlterTableOperation::AddConstraint { constraints } => {
-            alter_table_add_constraint(cassie, &statement.table, constraints)
+            alter_table_add_constraint(cassie, session, &statement.table, constraints)
         }
         AlterTableOperation::AddUniqueConstraintUsingIndex { .. } => Err(QueryError::General(
             "UNIQUE USING INDEX was not resolved by the SQL binder".to_string(),
@@ -536,7 +561,12 @@ fn execute_alter_table_operation(
         | AlterTableOperation::AlterColumnSetNotNull { .. }
         | AlterTableOperation::AlterColumnStorage { .. }
         | AlterTableOperation::AlterColumnDropNotNull { .. }) => {
-            super::column_storage_command::alter_column_flag(cassie, &statement.table, operation)
+            super::column_storage_command::alter_column_flag(
+                cassie,
+                session,
+                &statement.table,
+                operation,
+            )
         }
         AlterTableOperation::AlterColumnIdentity { field, action } => {
             super::identity_alter::alter_column_identity(cassie, &statement.table, field, action)
@@ -634,6 +664,7 @@ fn staged_add_column_default(
 
 fn alter_table_add_constraint(
     cassie: &Cassie,
+    session: Option<&CassieSession>,
     table: &str,
     constraints: &[crate::catalog::FieldConstraint],
 ) -> Result<(), QueryError> {
@@ -661,10 +692,13 @@ fn alter_table_add_constraint(
             {
                 return Err(QueryError::General(message));
             }
-            schema_constraint_helpers::reject_second_unique(table, &existing, &additions)?;
             schema_constraint_helpers::name_constraints(table, &existing, &mut additions)?;
-            cassie.validate_existing_check_and_not_null_rows(table, &additions)?;
-            cassie.validate_existing_foreign_key_rows(table, &additions)?;
+            schema_constraint_helpers::reject_constraint_relation_name_collisions(
+                cassie, table, &existing, &additions,
+            )?;
+            schema_constraint_helpers::assign_constraint_identities(cassie, table, &mut additions)?;
+            cassie.validate_existing_check_and_not_null_rows(session, table, &additions)?;
+            cassie.validate_existing_foreign_key_rows(session, table, &additions)?;
             let attached_index_name =
                 schema_constraint_helpers::validate_constraint_index_attachment(
                     cassie,
@@ -675,6 +709,7 @@ fn alter_table_add_constraint(
             let mut merged = existing;
             crate::catalog::merge_constraint_set(&mut merged, additions.clone());
             let mut unique_indexes = constraint_indexes(table, &additions);
+            cassie.validate_unique_indexes_for_session(session, table, &unique_indexes)?;
             if let Some(source_index_name) = attached_index_name {
                 let constraint_name = additions
                     .iter()

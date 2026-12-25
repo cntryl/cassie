@@ -30,7 +30,7 @@ pub(super) fn parse_table_constraint(
         clause = rest;
     }
 
-    let constraints = parse_table_constraint_body(clause, constraint_name.as_deref(), false)?;
+    let constraints = parse_table_constraint_body(clause, constraint_name.as_deref(), true)?;
     Ok(Some(name_unnamed_composite_primary_key(
         name_unnamed_composite_unique(constraints, table),
         table,
@@ -139,7 +139,10 @@ pub(super) fn parse_add_constraint(raw: &str) -> Result<AlterTableOperation, Sql
         .get(..3)
         .filter(|prefix| prefix.eq_ignore_ascii_case("add"))
         .map_or_default(|_| raw[3..].trim_start());
-    if starts_with_keyword(body, "primary key") || starts_with_keyword(body, "check") {
+    if starts_with_keyword(body, "primary key")
+        || starts_with_keyword(body, "unique")
+        || starts_with_keyword(body, "check")
+    {
         return Ok(AlterTableOperation::AddConstraint {
             constraints: parse_table_constraint_body(body, None, false)?,
         });
@@ -276,7 +279,8 @@ fn parse_table_constraint_body(
         }
         let reference = references["references".len()..].trim_start();
         let (table, field, rest) = parse_references_target(reference)?;
-        let mut options = super::tokenize_schema_field(rest).into_iter().peekable();
+        let rest = strip_explicit_immediate_timing(rest, allow_explicit_immediate_timing);
+        let mut options = super::tokenize_schema_field(&rest).into_iter().peekable();
         let (on_delete, on_update) = take_foreign_key_actions(&mut options)?;
         if let Some(option) = options.next() {
             return Err(SqlError::new(format!(

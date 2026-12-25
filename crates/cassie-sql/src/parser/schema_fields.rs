@@ -467,6 +467,23 @@ pub(super) fn apply_default_constraint(
         constraint.default_sequence = None;
         return Ok(());
     }
+    if let Ok(expression) = crate::parser::parse_expression(raw) {
+        let object_dependent = expression.any_descendant_or_self(&mut |node| {
+            matches!(
+                node,
+                crate::ast::Expr::Column(_)
+                    | crate::ast::Expr::Function(_)
+                    | crate::ast::Expr::Exists(_)
+                    | crate::ast::Expr::Subquery(_)
+            )
+        });
+        if !object_dependent {
+            constraint.default_value = None;
+            constraint.default_expression = Some(raw.trim().to_owned());
+            constraint.default_sequence = None;
+            return Ok(());
+        }
+    }
     constraint.default_value = Some(parse_constant_literal(raw).map_err(|_| {
         SqlError::unsupported(format!(
             "DEFAULT {} is not supported: use a constant, nextval(...), now(), CURRENT_TIMESTAMP, LOCALTIMESTAMP, CURRENT_DATE or gen_random_uuid()",

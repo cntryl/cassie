@@ -63,6 +63,7 @@ pub fn check_cases() -> [(ConstraintCheck, bool); 4] {
         (
             ConstraintCheck {
                 field: "n".to_owned(),
+                field_cast: None,
                 operator: ConstraintOperator::IsNotDistinctFrom,
                 value,
                 bound_expression: Some(Box::new(

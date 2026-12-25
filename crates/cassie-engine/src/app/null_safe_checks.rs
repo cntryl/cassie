@@ -103,6 +103,7 @@ mod tests {
                 .expect("simple check");
         let check = ConstraintCheck {
             field: "n".into(),
+            field_cast: None,
             operator: crate::catalog::ConstraintOperator::IsNotDistinctFrom,
             value: "a".into(),
             bound_expression: Some(Box::new(expression.clone())),

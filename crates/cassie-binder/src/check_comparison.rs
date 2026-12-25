@@ -34,6 +34,7 @@ mod tests {
         for (sql, accepted) in cases {
             let check = ConstraintCheck {
                 field: "n".into(),
+                field_cast: None,
                 operator: ConstraintOperator::IsNotDistinctFrom,
                 value: 7.into(),
                 bound_expression: Some(Box::new(

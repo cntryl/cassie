@@ -32,10 +32,11 @@ impl Cassie {
     /// Validates existing rows against newly added CHECK and NOT NULL constraints.
     pub(crate) fn validate_existing_check_and_not_null_rows(
         &self,
+        session: Option<&super::CassieSession>,
         collection: &str,
         constraints: &[FieldConstraint],
     ) -> Result<(), CassieError> {
-        self.validate_existing_rows_after_added_column(collection, constraints, None)
+        self.validate_existing_rows_after_added_column(session, collection, constraints, None)
     }
 
     /// Validates existing rows against constraints, treating `added` as the
@@ -44,6 +45,7 @@ impl Cassie {
     /// non-null default would be backfilled into two or more rows.
     pub(crate) fn validate_existing_rows_after_added_column(
         &self,
+        session: Option<&super::CassieSession>,
         collection: &str,
         constraints: &[FieldConstraint],
         added: Option<AddedColumnDefault<'_>>,
@@ -59,7 +61,7 @@ impl Cassie {
 
         let mut row_count = 0_usize;
         for document in self
-            .scan_documents_batched_for_session(None, collection, CONSTRAINT_SCAN_BATCH_SIZE)?
+            .scan_documents_batched_for_session(session, collection, CONSTRAINT_SCAN_BATCH_SIZE)?
             .into_iter()
             .flatten()
         {
@@ -80,14 +82,21 @@ impl Cassie {
                     } else {
                         "NOT NULL"
                     };
+                    let name = if constraint.primary_key {
+                        constraint.primary_key_name.clone()
+                    } else {
+                        constraint.not_null_name.clone()
+                    };
                     return Err(CassieError::NotNullViolation {
                         table: collection.to_string(),
                         column: constraint.field.clone(),
-                        constraint: Some(crate::catalog::generated_constraint_name(
-                            collection,
-                            &constraint.field,
-                            kind,
-                        )),
+                        constraint: Some(name.unwrap_or_else(|| {
+                            crate::catalog::generated_constraint_name(
+                                collection,
+                                &constraint.field,
+                                kind,
+                            )
+                        })),
                     });
                 }
 

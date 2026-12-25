@@ -13,6 +13,7 @@ fn check(field: &str, value: i64) -> FieldConstraint {
     let mut constraint = FieldConstraint::new(field);
     constraint.check = Some(ConstraintCheck {
         field: field.to_owned(),
+        field_cast: None,
         operator: ConstraintOperator::Eq,
         value: serde_json::Value::from(value),
         bound_expression: None,

@@ -16,10 +16,10 @@ use cassie_runtime::CassieError;
 
 /// The table as the type change leaves it.
 pub(super) struct Retyped {
-    schema: CollectionSchema,
+    pub(super) schema: CollectionSchema,
     /// The constraints of the column, each CHECK bound typed for the new type,
     /// as if the constraint had been created on it.
-    constraints: Vec<FieldConstraint>,
+    pub(super) constraints: Vec<FieldConstraint>,
 }
 
 impl Retyped {

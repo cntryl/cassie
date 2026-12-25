@@ -205,6 +205,14 @@ impl Cassie {
         if let Some(session) = session {
             session.ensure_transaction_writable()?;
             if session.is_transaction_active() {
+                let constraints = self.catalog.get_constraints(collection);
+                self.validate_constraints_for_session(
+                    Some(session),
+                    collection,
+                    &payload,
+                    &constraints,
+                    Some(&id),
+                )?;
                 session.stage_document_write(collection, id.clone(), payload)?;
                 return Ok(id);
             }

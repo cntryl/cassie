@@ -87,16 +87,23 @@ impl Cassie {
     /// Validates existing rows against newly added FOREIGN KEY constraints.
     pub(crate) fn validate_existing_foreign_key_rows(
         &self,
+        session: Option<&CassieSession>,
         collection: &str,
         constraints: &[FieldConstraint],
     ) -> Result<(), CassieError> {
-        self.validate_existing_foreign_key_rows_after_added_column(collection, constraints, None)
+        self.validate_existing_foreign_key_rows_after_added_column(
+            session,
+            collection,
+            constraints,
+            None,
+        )
     }
 
     /// Validates existing rows against FOREIGN KEY constraints, treating
     /// `added` as the value each row will hold for a column being added.
     pub(crate) fn validate_existing_foreign_key_rows_after_added_column(
         &self,
+        session: Option<&CassieSession>,
         collection: &str,
         constraints: &[FieldConstraint],
         added: Option<super::existing_constraint_checks::AddedColumnDefault<'_>>,
@@ -111,7 +118,7 @@ impl Cassie {
         let mut references = ForeignKeyReferences::default();
         let schema = self.catalog.get_schema(collection);
         for document in self
-            .scan_documents_batched_for_session(None, collection, REFERENCE_SCAN_BATCH_SIZE)?
+            .scan_documents_batched_for_session(session, collection, REFERENCE_SCAN_BATCH_SIZE)?
             .into_iter()
             .flatten()
         {
@@ -128,7 +135,7 @@ impl Cassie {
                 references.collect(collection, constraints, &document.payload, schema.as_ref())?;
             }
         }
-        self.validate_foreign_key_references(None, collection, &references)
+        self.validate_foreign_key_references(session, collection, &references)
     }
 
     /// The child's value in the stored form of the referenced column, so it

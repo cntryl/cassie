@@ -456,6 +456,34 @@ pub(super) fn drop_materialized_view(
         if statement.if_exists {
             return empty_command("DROP MATERIALIZED VIEW", controls);
         }
+
+        pub(super) fn drop_materialized_relations_in_schema(
+            cassie: &Cassie,
+            schema: &str,
+        ) -> Result<(), QueryError> {
+            for metadata in cassie
+                .catalog
+                .list_projection_metadata()
+                .into_iter()
+                .filter(|metadata| {
+                    metadata
+                        .materialized
+                        .as_ref()
+                        .is_some_and(catalog::is_sql_materialized_view)
+                        && crate::catalog::scope::local_name(&crate::catalog::relation_schema_name(
+                            &metadata.collection,
+                        ))
+                        .eq_ignore_ascii_case(schema)
+                })
+            {
+                cassie
+                    .midge
+                    .with_collection_gates(std::slice::from_ref(&metadata.collection), || {
+                        drop_materialized_projection_gated(cassie, &metadata.collection, &metadata)
+                    })?;
+            }
+            Ok(())
+        }
         return Err(QueryError::General(format!(
             "materialized view '{}' does not exist",
             statement.name

@@ -14,53 +14,170 @@ pub(in crate::executor::execution) fn name_constraints(
     existing: &[FieldConstraint],
     additions: &mut [FieldConstraint],
 ) -> Result<(), QueryError> {
+    let duplicate_key_name = additions.iter().enumerate().any(|(index, addition)| {
+        let names = [
+            addition
+                .primary_key
+                .then(|| addition.primary_key_name.as_deref())
+                .flatten(),
+            addition
+                .unique
+                .then(|| addition.unique_name.as_deref())
+                .flatten(),
+        ];
+        names.into_iter().flatten().any(|name| {
+            existing
+                .iter()
+                .chain(additions[..index].iter())
+                .any(|held| {
+                    [
+                        held.primary_key
+                            .then(|| held.primary_key_name.as_deref())
+                            .flatten(),
+                        held.unique.then(|| held.unique_name.as_deref()).flatten(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .any(|candidate| candidate.eq_ignore_ascii_case(name))
+                })
+        })
+    });
     crate::catalog::name_new_constraints(table, existing, additions).map_err(|name| {
         let relation = crate::catalog::local_name(table);
         cassie_runtime::CassieError::from(cassie_runtime::DiagnosticError::new(
-            "42710",
+            if duplicate_key_name { "42P07" } else { "42710" },
             format!("constraint \"{name}\" for relation \"{relation}\" already exists"),
         ))
         .into()
     })
 }
 
-/// Refuses a second UNIQUE constraint on a column (`0A000`): the record of the
-/// column holds one, and a second would only rename it.
-pub(super) fn reject_second_unique(
+pub(super) fn assign_constraint_identities(
+    cassie: &Cassie,
+    table: &str,
+    constraints: &mut [FieldConstraint],
+) -> Result<(), QueryError> {
+    use std::collections::BTreeMap;
+
+    let mut allocated = BTreeMap::<(u8, String), u32>::new();
+    let mut oid = |kind: u8, name: String| -> Result<u32, QueryError> {
+        if let Some(oid) = allocated.get(&(kind, name.clone())) {
+            return Ok(*oid);
+        }
+        let identity = cassie
+            .midge
+            .allocate_object_id()
+            .map_err(QueryError::from)?;
+        let oid = crate::catalog::object_identity::normal_oid(identity).ok_or_else(|| {
+            QueryError::General("constraint catalog OID space exhausted".to_owned())
+        })?;
+        allocated.insert((kind, name), oid);
+        Ok(oid)
+    };
+    for constraint in constraints {
+        if constraint.primary_key {
+            let name = constraint
+                .primary_key_name
+                .clone()
+                .unwrap_or_else(|| format!("{}_pkey", crate::catalog::local_name(table)));
+            constraint.primary_key_name = Some(name.clone());
+            if constraint.primary_key_oid.is_none() {
+                constraint.primary_key_oid = Some(oid(0, name)?);
+            }
+        }
+        if constraint.unique && !constraint.primary_key {
+            let name = constraint.unique_constraint_name(table);
+            constraint.unique_name = Some(name.clone());
+            if constraint.unique_oid.is_none() {
+                constraint.unique_oid = Some(oid(1, name)?);
+            }
+        } else if constraint.unique && constraint.unique_name.is_some() {
+            let name = constraint.unique_name.clone().expect("UNIQUE name");
+            if constraint.unique_oid.is_none() {
+                constraint.unique_oid = Some(oid(1, name)?);
+            }
+        }
+        if constraint.check.is_some() {
+            let name = constraint.check_constraint_name(table);
+            constraint.check_name = Some(name.clone());
+            if constraint.check_oid.is_none() {
+                constraint.check_oid = Some(oid(2, name)?);
+            }
+        }
+        if constraint.references_table.is_some() {
+            let name = constraint.foreign_key_constraint_name(table);
+            constraint.foreign_key_name = Some(name.clone());
+            if constraint.foreign_key_oid.is_none() {
+                constraint.foreign_key_oid = Some(oid(3, name)?);
+            }
+        }
+        if constraint.not_null {
+            let name = constraint.not_null_name.clone().unwrap_or_else(|| {
+                crate::catalog::generated_constraint_name(table, &constraint.field, "NOT NULL")
+            });
+            constraint.not_null_name = Some(name.clone());
+            if constraint.not_null_oid.is_none() {
+                constraint.not_null_oid = Some(oid(4, name)?);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn reject_constraint_relation_name_collisions(
+    cassie: &Cassie,
     table: &str,
     existing: &[FieldConstraint],
     additions: &[FieldConstraint],
 ) -> Result<(), QueryError> {
-    for addition in additions
+    let explicit = additions
         .iter()
-        .filter(|addition| addition.unique && !addition.primary_key)
-    {
-        let added = addition.unique_constraint_name(table);
-        // A primary key column holds a UNIQUE constraint when one has a name.
-        let held = existing
-            .iter()
-            .filter(|entry| {
-                entry.unique
-                    && (!entry.primary_key || entry.unique_name.is_some())
-                    && crate::sql::ColumnIdentifierPath::same_stored_field(
-                        &entry.field,
-                        &addition.field,
-                    )
-            })
-            .map(|entry| {
-                entry.unique_name.clone().unwrap_or_else(|| {
-                    crate::catalog::generated_constraint_name(table, &entry.field, "UNIQUE")
-                })
-            })
-            .find(|held| !held.eq_ignore_ascii_case(&added));
-        if let Some(held) = held {
-            return Err(cassie_runtime::CassieError::from(cassie_runtime::DiagnosticError::new(
-                "0A000",
-                format!(
-                    "column \"{}\" already has the UNIQUE constraint \"{held}\": a second UNIQUE constraint on one column is not supported",
-                    addition.field
-                ),
-            ))
+        .flat_map(|constraint| {
+            [
+                constraint.primary_key_name.as_deref(),
+                constraint.unique_name.as_deref(),
+                constraint.check_name.as_deref(),
+                constraint.foreign_key_name.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+        })
+        .map(str::to_owned)
+        .collect::<std::collections::BTreeSet<_>>();
+    for name in explicit {
+        let held = existing.iter().any(|constraint| {
+            [
+                constraint.primary_key_name.as_deref(),
+                constraint.unique_name.as_deref(),
+                constraint.check_name.as_deref(),
+                constraint.foreign_key_name.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|held| held.eq_ignore_ascii_case(&name))
+        });
+        if held {
+            return Err(cassie_runtime::DiagnosticError::new(
+                "42710",
+                format!("constraint \"{name}\" already exists"),
+            )
+            .into());
+        }
+        let scoped = cassie_core::catalog::scope::derive_scoped_name(table, |_| name.clone());
+        let relation_collision = cassie.catalog.relation_exists(&scoped)
+            || cassie.catalog.sequence_exists(&scoped)
+            || cassie.catalog.all_indexes_snapshot().iter().any(|index| {
+                let candidate =
+                    cassie_core::catalog::scope::derive_scoped_name(&index.collection, |_| {
+                        crate::catalog::local_name(&index.name).to_owned()
+                    });
+                candidate.eq_ignore_ascii_case(&scoped)
+            });
+        if relation_collision {
+            return Err(cassie_runtime::DiagnosticError::new(
+                "42P07",
+                format!("relation \"{name}\" already exists"),
+            )
             .into());
         }
     }
@@ -93,7 +210,9 @@ pub(super) fn alter_table_drop_constraint(
         name,
         if_exists,
     )
-    .map_err(QueryError::General)?;
+    .map_err(|message| {
+        QueryError::Cassie(cassie_runtime::DiagnosticError::new("42704", message).into())
+    })?;
     let Some(mut plan) = plan else {
         return Ok(());
     };

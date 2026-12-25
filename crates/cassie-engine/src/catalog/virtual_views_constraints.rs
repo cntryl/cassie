@@ -275,7 +275,10 @@ fn push_table_rows(
             ));
         }
         if constraint.not_null {
-            let name = not_null_constraint_name(collection, &constraint.field);
+            let name = constraint
+                .not_null_name
+                .clone()
+                .unwrap_or_else(|| not_null_constraint_name(collection, &constraint.field));
             rows.push(pg_constraint_row(
                 numbers,
                 collection,
@@ -372,13 +375,25 @@ pub(super) fn definition_by_oid(
                 else {
                     continue;
                 };
-                if super::virtual_views_pg::constraint_oid(&collection.name, &name) == oid {
+                let members = constraint_members(&constraints, &collection.name, kind, &name);
+                if constraint_row_oid(&collection.name, &members, &name, kind.code()) == oid {
                     return render_constraint_definition(
                         &constraints,
                         &collection.name,
                         kind,
                         &name,
                     );
+                }
+            }
+            if constraint.not_null {
+                let name = constraint.not_null_name.clone().unwrap_or_else(|| {
+                    not_null_constraint_name(&collection.name, &constraint.field)
+                });
+                if constraint_row_oid(&collection.name, &[constraint], &name, "n") == oid {
+                    return Some(format!(
+                        "NOT NULL {}",
+                        format_constraint_identifier(&constraint.field)
+                    ));
                 }
             }
         }
@@ -464,7 +479,11 @@ fn render_constraint_definition(
     let members = constraint_members(constraints, collection, kind, name);
     let fields = members
         .iter()
-        .map(|constraint| constraint.field.as_str())
+        .map(|constraint| format_constraint_identifier(&constraint.field))
+        .collect::<Vec<_>>();
+    let fields = fields
+        .iter()
+        .map(String::as_str)
         .collect::<Vec<_>>()
         .join(", ");
     match kind {
@@ -493,15 +512,34 @@ fn render_constraint_definition(
         ConstraintKind::ForeignKey => members.first().and_then(|constraint| {
             Some(format!(
                 "FOREIGN KEY ({fields}) REFERENCES {}({}){}",
-                local_name(constraint.references_table.as_deref()?),
+                format_constraint_identifier(local_name(constraint.references_table.as_deref()?)),
                 members
                     .iter()
                     .filter_map(|member| member.references_field.as_deref())
+                    .map(format_constraint_identifier)
                     .collect::<Vec<_>>()
                     .join(", "),
                 referential_actions(constraint)
             ))
         }),
+    }
+
+    fn format_constraint_identifier(name: &str) -> String {
+        let bare = name
+            .chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_lowercase() || first == '_')
+            && name.chars().all(|character| {
+                character.is_ascii_lowercase()
+                    || character.is_ascii_digit()
+                    || character == '_'
+                    || character == '$'
+            });
+        if bare {
+            name.to_owned()
+        } else {
+            cassie_catalog::object_identity::quote_identifier(name)
+        }
     }
 }
 
@@ -597,7 +635,7 @@ fn pg_constraint_row(
         |relation| crate::catalog::canonical_schema_name(&relation.database, &relation.schema),
     );
     constraint_cells(&ConstraintCells {
-        oid: super::virtual_views_pg::constraint_oid(collection, constraint_name),
+        oid: constraint_row_oid(collection, members, constraint_name, constraint_type),
         name: constraint_name,
         kind: constraint_type,
         relation: super::virtual_views_pg::relation_oid(catalog, collection),
@@ -622,6 +660,28 @@ fn pg_constraint_row(
         }),
         validated: true,
     })
+}
+
+fn constraint_row_oid(
+    collection: &str,
+    members: &[&FieldConstraint],
+    name: &str,
+    constraint_type: &str,
+) -> i64 {
+    members
+        .first()
+        .and_then(|constraint| match constraint_type {
+            "p" => constraint.primary_key_oid,
+            "u" => constraint.unique_oid,
+            "c" => constraint.check_oid,
+            "f" => constraint.foreign_key_oid,
+            "n" => constraint.not_null_oid,
+            _ => None,
+        })
+        .map_or_else(
+            || super::virtual_views_pg::constraint_oid(collection, name),
+            i64::from,
+        )
 }
 
 /// The values of one `pg_constraint` row.
@@ -705,6 +765,17 @@ enum ConstraintKind {
     Unique,
     Check,
     ForeignKey,
+}
+
+impl ConstraintKind {
+    const fn code(self) -> &'static str {
+        match self {
+            Self::PrimaryKey => "p",
+            Self::Unique => "u",
+            Self::Check => "c",
+            Self::ForeignKey => "f",
+        }
+    }
 }
 
 fn constraint_name(collection: &str, constraint: &FieldConstraint, kind: ConstraintKind) -> String {

@@ -52,15 +52,12 @@ pub(super) fn apply_default_values(
             object.insert(constraint.field.clone(), value);
         } else if let Some(default) = &constraint.default_value {
             object.insert(constraint.field.clone(), default.clone());
-        } else if let Some(value) =
-            constraint
-                .default_expression
-                .as_deref()
-                .and_then(|expression| {
-                    volatile_default(app, session, collection, &constraint.field, expression)
-                })
-        {
-            object.insert(constraint.field.clone(), value);
+        } else if let Some(expression) = constraint.default_expression.as_deref() {
+            if let Some(value) =
+                expression_default(app, session, collection, &constraint.field, expression)?
+            {
+                object.insert(constraint.field.clone(), value);
+            }
         }
     }
 
@@ -68,22 +65,39 @@ pub(super) fn apply_default_values(
 }
 
 /// The value of the volatile default `expression` of `field` for one row.
-fn volatile_default(
+fn expression_default(
     app: &Cassie,
     session: Option<&CassieSession>,
     collection: &str,
     field: &str,
     expression: &str,
-) -> Option<serde_json::Value> {
+) -> Result<Option<serde_json::Value>, CassieError> {
     let data_type = app
         .catalog
         .field_type(collection, field)
         .unwrap_or(DataType::Text);
-    crate::catalog::evaluate_volatile_default(
+    if let Some(value) = crate::catalog::evaluate_volatile_default(
         expression,
         &data_type,
         &Cassie::statement_clock(session),
+    ) {
+        return Ok(Some(value));
+    }
+    let expression = crate::sql::parser::parse_expression(expression)
+        .map_err(|error| CassieError::Parse(error.to_string()))?;
+    let value = crate::executor::filter::evaluate_expr_value(
+        &Vec::<(crate::types::ColumnName, crate::types::Value)>::new(),
+        &expression,
+        &[],
+        None,
+        &std::collections::HashMap::new(),
+        session,
+        None,
     )
+    .map_err(CassieError::from)?;
+    crate::executor::execution::dml::value_to_json_for_field(field, &value, &data_type, session)
+        .map(Some)
+        .map_err(CassieError::from)
 }
 
 /// Whether a sequence value is stored as text in `field`, as after

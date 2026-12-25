@@ -204,11 +204,13 @@ pub fn plan_constraint_drop<A>(
             constrained_unique_fields.push(constraint.field.clone());
             constraint.primary_key = false;
             constraint.primary_key_name = None;
+            constraint.primary_key_oid = None;
             constraint.primary_key_ordinal = None;
-            if !constraint.not_null_ownership.is_explicit() {
-                constraint.not_null = false;
-            }
-            constraint.not_null_ownership = constraint.not_null_ownership.without_primary_key();
+            constraint.not_null_ownership = constraint
+                .not_null_ownership
+                .without_primary_key()
+                .with_explicit();
+            constraint.not_null = true;
             found = true;
         }
         if names.matches(
@@ -220,6 +222,7 @@ pub fn plan_constraint_drop<A>(
             constraint.unique = false;
             constraint.unique_null_policy = UniqueNullPolicy::Distinct;
             constraint.unique_name = None;
+            constraint.unique_oid = None;
             constraint.unique_ordinal = None;
             found = true;
         }
@@ -230,6 +233,7 @@ pub fn plan_constraint_drop<A>(
         ) {
             constraint.check = None;
             constraint.check_name = None;
+            constraint.check_oid = None;
             found = true;
         }
         if names.matches(
@@ -276,6 +280,20 @@ pub fn composite_constraints_on_field<A>(
 /// primary key stay NOT NULL. Returns whether anything changed.
 pub fn drop_column_constraints<A>(field: &str, constraints: &mut Vec<FieldConstraint<A>>) -> bool {
     let keys = composite_constraints_on_field(field, constraints);
+    let mut include_keys = Vec::new();
+    for constraint in constraints.iter().filter(|constraint| {
+        constraint
+            .constraint_index_include_fields
+            .iter()
+            .any(|included| ColumnIdentifierPath::same_stored_field(included, field))
+    }) {
+        if let Some(name) = constraint.primary_key_name.as_ref() {
+            include_keys.push(name.clone());
+        }
+        if let Some(name) = constraint.unique_name.as_ref() {
+            include_keys.push(name.clone());
+        }
+    }
     let of_dropped_key = |name: Option<&str>| {
         name.is_some_and(|name| keys.iter().any(|key| key.eq_ignore_ascii_case(name)))
     };
@@ -287,6 +305,7 @@ pub fn drop_column_constraints<A>(field: &str, constraints: &mut Vec<FieldConstr
         if constraint.primary_key && of_dropped_key(constraint.primary_key_name.as_deref()) {
             constraint.primary_key = false;
             constraint.primary_key_name = None;
+            constraint.primary_key_oid = None;
             constraint.primary_key_ordinal = None;
             if constraint.not_null {
                 constraint.not_null_ownership = NotNullOwnership::Explicit;
@@ -297,6 +316,34 @@ pub fn drop_column_constraints<A>(field: &str, constraints: &mut Vec<FieldConstr
             constraint.unique = false;
             constraint.unique_null_policy = UniqueNullPolicy::Distinct;
             constraint.unique_name = None;
+            constraint.unique_oid = None;
+            constraint.unique_ordinal = None;
+            changed = true;
+        }
+        if constraint.primary_key
+            && constraint.primary_key_name.as_ref().is_some_and(|name| {
+                include_keys
+                    .iter()
+                    .any(|included| included.eq_ignore_ascii_case(name))
+            })
+        {
+            constraint.primary_key = false;
+            constraint.primary_key_name = None;
+            constraint.primary_key_oid = None;
+            constraint.primary_key_ordinal = None;
+            changed = true;
+        }
+        if constraint.unique
+            && constraint.unique_name.as_ref().is_some_and(|name| {
+                include_keys
+                    .iter()
+                    .any(|included| included.eq_ignore_ascii_case(name))
+            })
+        {
+            constraint.unique = false;
+            constraint.unique_null_policy = UniqueNullPolicy::Distinct;
+            constraint.unique_name = None;
+            constraint.unique_oid = None;
             constraint.unique_ordinal = None;
             changed = true;
         }
@@ -546,10 +593,10 @@ impl ConstraintKind {
     /// What a generated name of this kind ends in.
     const fn generated_suffix(self) -> &'static str {
         match self {
-            Self::PrimaryKey => "primary_key",
-            Self::Unique => "unique",
+            Self::PrimaryKey => "pkey",
+            Self::Unique => "key",
             Self::Check => "check",
-            Self::ForeignKey => "foreign_key",
+            Self::ForeignKey => "fkey",
         }
     }
 }
@@ -611,6 +658,9 @@ impl<'a> ConstraintNameMatcher<'a> {
         };
         if kind != requested_kind {
             return false;
+        }
+        if kind == ConstraintKind::PrimaryKey {
+            return (self.same)(prefix, local_name(self.table).as_bytes());
         }
         // Resolve the table only when a generated name could match, and cache misses too.
         self.generated_field

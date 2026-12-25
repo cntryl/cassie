@@ -29,6 +29,7 @@ fn check(operator: ConstraintOperator, value: serde_json::Value) -> Vec<FieldCon
     let mut constraint = FieldConstraint::new("s");
     constraint.check = Some(ConstraintCheck {
         field: "s".to_owned(),
+        field_cast: None,
         operator,
         value,
         bound_expression: None,

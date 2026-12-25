@@ -131,14 +131,58 @@ pub(super) fn format_type_oid(oid: i64, typmod: i64) -> String {
         25 => "text".to_string(),
         114 => "json".to_string(),
         701 => "double precision".to_string(),
+        700 => "real".to_string(),
+        1142 => "timestamp without time zone".to_string(),
+        1042 if typmod < 4 => "bpchar".to_string(),
         1042 => format_character_type("character", typmod),
         1043 => format_character_type("character varying", typmod),
+        1560 => format_bit_type("bit", typmod),
+        1562 => format_bit_type("bit varying", typmod),
         1082 => "date".to_string(),
         1083 => "time without time zone".to_string(),
-        1114 => "timestamp without time zone".to_string(),
+        1114 => format_temporal_type("timestamp", typmod, " without time zone"),
+        1184 => format_temporal_type("timestamp", typmod, " with time zone"),
+        1186 => "interval".to_string(),
+        1266 => "time with time zone".to_string(),
+        869 => "inet".to_string(),
+        19 => "name".to_string(),
+        26 => "oid".to_string(),
+        1007 => "integer[]".to_string(),
+        1009 => "text[]".to_string(),
+        1231 => "numeric[]".to_string(),
+        1700 => format_numeric_type(typmod),
+        3802 => "jsonb".to_string(),
         2950 => "uuid".to_string(),
         oid if (34_000..50_000).contains(&oid) => "array".to_string(),
         _ => oid.to_string(),
+    }
+
+    fn format_numeric_type(typmod: i64) -> String {
+        if typmod < 4 {
+            return "numeric".to_owned();
+        }
+        let encoded = typmod - 4;
+        let precision = (encoded >> 16) & 0xffff;
+        let scale = encoded & 0xffff;
+        format!("numeric({precision},{scale})")
+    }
+
+    fn format_temporal_type(name: &str, typmod: i64, suffix: &str) -> String {
+        if (0..=6).contains(&typmod) {
+            format!("{name}({typmod}){suffix}")
+        } else {
+            format!("{name}{suffix}")
+        }
+    }
+
+    fn format_bit_type(name: &str, typmod: i64) -> String {
+        if typmod >= 0 {
+            format!("{name}({typmod})")
+        } else if name == "bit" {
+            "\"bit\"".to_owned()
+        } else {
+            name.to_owned()
+        }
     }
 }
 

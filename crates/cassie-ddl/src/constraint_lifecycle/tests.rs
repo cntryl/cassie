@@ -540,6 +540,7 @@ fn should_drop_only_the_generated_constraint_kind_requested() {
     constraint.primary_key_ordinal = Some(0);
     constraint.check = Some(ConstraintCheck {
         field: "parent_id".to_owned(),
+        field_cast: None,
         operator: ConstraintOperator::Gt,
         value: serde_json::json!(0),
         bound_expression: None,
@@ -649,6 +650,7 @@ fn named_check(field: &str, name: &str) -> FieldConstraint {
     let mut constraint = FieldConstraint::new(field);
     constraint.check = Some(ConstraintCheck {
         field: field.to_owned(),
+        field_cast: None,
         operator: ConstraintOperator::Gt,
         value: serde_json::json!(0),
         bound_expression: None,

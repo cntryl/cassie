@@ -115,16 +115,16 @@ fn dependent_error(kind: &str, name: &str, dependents: &[DefaultDependent]) -> Q
 
 /// Refuses `DROP SEQUENCE` while a table other than the sequence's owner has a
 /// default that calls it. The owner's own default is not checked here.
-pub(super) fn reject_for_sequence(cassie: &Cassie, sequence: &str) -> Result<(), QueryError> {
-    let owner = cassie
-        .catalog
-        .get_sequence(sequence)
-        .and_then(|metadata| metadata.owned_by)
-        .map(|owner| owner.table);
-    let excluded = owner.as_deref().into_iter().collect::<Vec<_>>();
-    let found = dependents(cassie, &[sequence.to_owned()], &excluded);
+pub(super) fn resolve_for_sequence(
+    cassie: &Cassie,
+    sequence: &str,
+    cascade: bool,
+) -> Result<(), QueryError> {
+    let found = dependents(cassie, &[sequence.to_owned()], &[]);
     if found.is_empty() {
         Ok(())
+    } else if cascade {
+        drop_defaults(cassie, &found)
     } else {
         Err(dependent_error("sequence", sequence, &found))
     }

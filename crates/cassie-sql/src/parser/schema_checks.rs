@@ -39,10 +39,11 @@ pub(super) fn parse_check_constraint(raw: &str) -> Result<ConstraintCheck, SqlEr
             "a CHECK constraint on a field of a composite column is not supported".to_string(),
         ));
     }
-    let field = resolve_check_field(&left)?;
+    let (field, field_cast) = resolve_check_field(&left)?;
 
     Ok(ConstraintCheck {
         field,
+        field_cast,
         operator: op,
         value: right,
         bound_expression: None,
@@ -52,7 +53,26 @@ pub(super) fn parse_check_constraint(raw: &str) -> Result<ConstraintCheck, SqlEr
 /// Resolves the checked column. A double-quoted identifier keeps its exact
 /// spelling through the shared column identifier rules; an unquoted name keeps
 /// the historical identifier-or-dotted-path check.
-fn resolve_check_field(left: &str) -> Result<String, SqlError> {
+fn resolve_check_field(
+    left: &str,
+) -> Result<(String, Option<cassie_core::types::DataType>), SqlError> {
+    if left.contains("::") {
+        if let Ok(expression) = crate::parser::parse_expression(left) {
+            return match expression {
+                crate::ast::Expr::Cast {
+                    expr, data_type, ..
+                } => match *expr {
+                    crate::ast::Expr::Column(field) => Ok((field, Some(data_type))),
+                    _ => Err(SqlError::unsupported(
+                        "a CHECK constraint cast must read one column".to_string(),
+                    )),
+                },
+                _ => Err(SqlError::new(
+                    "CHECK expression field must be an identifier".to_string(),
+                )),
+            };
+        }
+    }
     if left.starts_with('"') {
         let path = crate::column_identifier::ColumnIdentifierPath::parse_sql(left)
             .map_err(SqlError::new)?;
@@ -61,7 +81,7 @@ fn resolve_check_field(left: &str) -> Result<String, SqlError> {
                 "a CHECK constraint must name a single column of this table".to_string(),
             ));
         }
-        return Ok(path.lookup_key());
+        return Ok((path.lookup_key(), None));
     }
     if !left
         .chars()
@@ -71,7 +91,7 @@ fn resolve_check_field(left: &str) -> Result<String, SqlError> {
             "CHECK expression field must be an identifier".to_string(),
         ));
     }
-    Ok(left.to_string())
+    Ok((left.to_string(), None))
 }
 
 /// SQL reads an unquoted `NaN`, `Infinity` or `inf` (optionally signed) as a

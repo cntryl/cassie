@@ -172,12 +172,18 @@ pub(super) fn preserve_or_assign_index_catalog_oid(
     cassie: &Cassie,
     index: &mut IndexMeta,
 ) -> Result<(), QueryError> {
-    if let Some(stored) = cassie.midge.get_index(&index.collection, &index.name)? {
-        if let Some(oid) = stored.catalog_oid() {
-            index.set_catalog_oid_if_missing(oid);
+    if cassie
+        .catalog
+        .get_index(&index.collection, &index.name)
+        .is_some()
+    {
+        if let Some(stored) = cassie.midge.get_index(&index.collection, &index.name)? {
+            if let Some(oid) = stored.catalog_oid() {
+                index.set_catalog_oid_if_missing(oid);
+            }
+            // Keep an installed, uncollided legacy identity unassigned on disk.
+            return Ok(());
         }
-        // Keep an installed, uncollided legacy identity unassigned on disk.
-        return Ok(());
     }
     assign_index_catalog_oid(cassie, index)
 }
@@ -404,6 +410,17 @@ fn prepare_table_definition(
     super::schema_command::schema_constraint_helpers::name_constraints(
         table,
         &[],
+        &mut constraints,
+    )?;
+    super::schema_command::schema_constraint_helpers::reject_constraint_relation_name_collisions(
+        cassie,
+        table,
+        &[],
+        &constraints,
+    )?;
+    super::schema_command::schema_constraint_helpers::assign_constraint_identities(
+        cassie,
+        table,
         &mut constraints,
     )?;
     let schema = Schema {
@@ -698,16 +715,16 @@ fn copy_table_like_key_constraint(
             })
             .collect::<Vec<_>>();
         if members.len() > 1 {
-            let first_field = members
+            let mut ordered = members;
+            ordered.sort_by_key(|constraint| constraint.unique_ordinal.unwrap_or(u32::MAX));
+            let columns = ordered
                 .iter()
-                .find(|constraint| constraint.unique_ordinal == Some(1))
-                .map_or(source.field.as_str(), |constraint| {
-                    constraint.field.as_str()
-                });
-            copied.unique_name = Some(crate::catalog::generated_constraint_name(
-                target,
-                first_field,
-                "UNIQUE",
+                .map(|constraint| constraint.field.as_str())
+                .collect::<Vec<_>>()
+                .join("_");
+            copied.unique_name = Some(format!(
+                "{}_{columns}_key",
+                crate::catalog::local_name(target)
             ));
         }
     }

@@ -334,7 +334,7 @@ mod tests {
     }
 
     #[test]
-    fn should_reject_a_column_in_two_unique_constraints_when_one_is_composite() {
+    fn should_allow_a_column_in_multiple_independent_unique_constraints() {
         // Arrange
         let existing = vec![unique("a", None, 1)];
         let composite = vec![unique("a", Some("t_ab"), 1), unique("b", Some("t_ab"), 2)];
@@ -345,7 +345,7 @@ mod tests {
         let single_conflict = conflicting_unique_membership("t", &existing, &same_column_again);
 
         // Assert
-        assert!(composite_conflict.is_some());
+        assert!(composite_conflict.is_none());
         assert!(single_conflict.is_none());
     }
 }

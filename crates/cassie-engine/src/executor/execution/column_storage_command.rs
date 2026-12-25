@@ -10,6 +10,7 @@ use cassie_runtime::CassieError;
 /// nullability flag, or its storage metadata.
 pub(super) fn alter_column_flag(
     cassie: &Cassie,
+    session: Option<&crate::app::CassieSession>,
     table: &str,
     operation: &AlterTableOperation,
 ) -> Result<(), QueryError> {
@@ -18,9 +19,24 @@ pub(super) fn alter_column_flag(
             super::sequence_command::alter_column_drop_default(cassie, table, field)
         }
         AlterTableOperation::AlterColumnSetNotNull { field } => {
-            super::sequence_command::alter_column_set_not_null(cassie, table, field)
+            super::sequence_command::alter_column_set_not_null(cassie, session, table, field)
         }
         AlterTableOperation::AlterColumnDropNotNull { field } => {
+            if cassie
+                .catalog
+                .get_constraints(table)
+                .iter()
+                .any(|constraint| {
+                    crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
+                        && constraint.primary_key
+                })
+            {
+                return Err(cassie_runtime::DiagnosticError::new(
+                    "42P16",
+                    format!("column \"{field}\" is in a primary key"),
+                )
+                .into());
+            }
             super::property_graph_dependents::reject_key_nullable(cassie, table, field)?;
             super::sequence_command::alter_column_drop_not_null(cassie, table, field)
         }

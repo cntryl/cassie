@@ -21,7 +21,7 @@ pub(super) fn bind_constraint_defaults(
             field,
             data_type,
             &mut constraint.default_value,
-            constraint.default_expression.as_deref(),
+            &mut constraint.default_expression,
             constraint.default_sequence.as_deref(),
             context,
         )?;
@@ -33,7 +33,7 @@ pub(super) fn bind_column_default(
     field: &str,
     data_type: &DataType,
     default_value: &mut Option<serde_json::Value>,
-    default_expression: Option<&str>,
+    default_expression: &mut Option<String>,
     default_sequence: Option<&str>,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
@@ -41,16 +41,25 @@ pub(super) fn bind_column_default(
         return Ok(());
     }
     if let Some(expression) = default_expression
+        .as_deref()
         .filter(|expression| crate::sql::definition_guard::null_safe_default(expression))
     {
         *default_value = Some(fold_null_safe_default(expression)?);
     }
     if let Some(mut value) = default_value.take() {
         read_in_session(&mut value, data_type, context)?;
+        let sql_null = value.is_null()
+            && default_expression
+                .as_deref()
+                .and_then(cassie_sql::default_expression::json_null_default)
+                != Some(cassie_sql::default_expression::JsonNullDefault::Document);
         let coerced =
             crate::catalog::coerce_default_literal(data_type, value).map_err(|message| {
                 CassieError::Planner(format!("invalid DEFAULT for column '{field}': {message}"))
             })?;
+        if coerced.is_null() {
+            remember_json_null(data_type, default_expression, sql_null);
+        }
         *default_value = Some(coerced);
         return Ok(());
     }
@@ -66,7 +75,11 @@ pub(super) fn bind_column_default(
                 )
             })
         }) {
-            *default_value = Some(fold_constant_default(expression, data_type, context)?);
+            let (value, sql_null) = fold_constant_default(expression, data_type, context)?;
+            if value.is_null() {
+                remember_json_null(data_type, default_expression, sql_null);
+            }
+            *default_value = Some(value);
             return Ok(());
         }
         if !crate::catalog::volatile_default_accepts(expression, data_type.flattened()) {
@@ -77,6 +90,18 @@ pub(super) fn bind_column_default(
         }
     }
     Ok(())
+}
+
+/// Both defaults fold to a JSON null. Keep their SQL spelling so the
+/// payload writer can distinguish a missing column from a JSON document.
+fn remember_json_null(data_type: &DataType, expression: &mut Option<String>, sql_null: bool) {
+    let kind = match data_type.flattened() {
+        DataType::Json => "json",
+        DataType::Jsonb => "jsonb",
+        _ => return,
+    };
+    let literal = if sql_null { "NULL" } else { "'null'" };
+    *expression = Some(format!("{literal}::{kind}"));
 }
 
 /// A date or time default has the meaning its text has in the session that
@@ -127,7 +152,7 @@ pub(super) fn bind_alter_defaults(
                 field,
                 &declared.data_type,
                 default_value,
-                default_expression.as_deref(),
+                default_expression,
                 default_sequence.as_deref(),
                 context,
             )
@@ -176,7 +201,7 @@ fn fold_constant_default(
     expression: &str,
     data_type: &DataType,
     context: &BindingContext,
-) -> Result<serde_json::Value, CassieError> {
+) -> Result<(serde_json::Value, bool), CassieError> {
     use crate::sql::ast::{QueryStatement, SelectItem};
     let parsed =
         crate::sql::parser::parse_statement(&format!("SELECT {expression} AS default_value"))
@@ -206,6 +231,8 @@ fn fold_constant_default(
         None,
     )
     .map_err(CassieError::from)?;
-    crate::executor::value_to_json_for_field("DEFAULT", &value, data_type, None)
-        .map_err(CassieError::from)
+    let sql_null = matches!(value, crate::types::Value::Null);
+    let stored = crate::executor::value_to_json_for_field("DEFAULT", &value, data_type, None)
+        .map_err(CassieError::from)?;
+    Ok((stored, sql_null))
 }

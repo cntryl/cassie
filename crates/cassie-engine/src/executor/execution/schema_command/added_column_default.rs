@@ -46,6 +46,16 @@ impl<'a> AddedDefault<'a> {
         let Some(constraint) = own().next() else {
             return Self::Same(None);
         };
+        if let Some(kind) =
+            crate::catalog::column_defaults::json_default(constraint, column.data_type)
+        {
+            return Self::Same(match kind {
+                cassie_sql::default_expression::JsonNullDefault::Sql => None,
+                cassie_sql::default_expression::JsonNullDefault::Document => {
+                    Some(serde_json::Value::Null)
+                }
+            });
+        }
         match (&constraint.default_value, &constraint.default_expression) {
             (None, Some(expression))
                 if crate::catalog::volatile_default_varies_by_row(expression) =>

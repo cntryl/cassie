@@ -32,6 +32,10 @@ pub(super) fn apply_default_values(
                 is_character_column(app, collection, &constraint.field),
             );
             object.insert(constraint.field.clone(), value);
+        } else if let Some(kind) = json_default(app, collection, constraint) {
+            if kind == cassie_sql::default_expression::JsonNullDefault::Document {
+                object.insert(constraint.field.clone(), serde_json::Value::Null);
+            }
         } else if let Some(default) = &constraint.default_value {
             object.insert(constraint.field.clone(), default.clone());
         } else if let Some(expression) = constraint.default_expression.as_deref() {
@@ -44,6 +48,23 @@ pub(super) fn apply_default_values(
     }
 
     Ok(())
+}
+
+fn json_default(
+    app: &Cassie,
+    collection: &str,
+    constraint: &FieldConstraint,
+) -> Option<cassie_sql::default_expression::JsonNullDefault> {
+    if constraint
+        .default_value
+        .as_ref()
+        .is_some_and(|value| !value.is_null())
+        || (constraint.default_value.is_none() && constraint.default_expression.is_none())
+    {
+        return None;
+    }
+    let data_type = app.catalog.field_type(collection, &constraint.field)?;
+    crate::catalog::column_defaults::json_default(constraint, &data_type)
 }
 
 /// The value of the volatile default `expression` of `field` for one row.

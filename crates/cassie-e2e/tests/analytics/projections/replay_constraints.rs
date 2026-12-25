@@ -348,6 +348,35 @@ fn should_fill_the_constant_default_of_an_omitted_column() {
 }
 
 #[test]
+fn should_preserve_both_kinds_of_null_in_replayed_json_defaults() {
+    // Arrange
+    with_tables(
+        &["CREATE TABLE json_defaults (id INT, a JSON DEFAULT NULL, b JSONB DEFAULT 'null')"],
+        |cassie, session| {
+            let document = serde_json::json!({"id": 1});
+
+            // Act
+            let applied = replay(
+                cassie,
+                "json_defaults",
+                vec![event("e1", "row-1", Some(document))],
+            );
+
+            // Assert
+            assert_eq!(applied.expect("replay"), 1);
+            assert_eq!(
+                rows(
+                    cassie,
+                    session,
+                    "SELECT a IS NULL, b IS NULL FROM json_defaults"
+                ),
+                vec![vec![Value::Bool(true), Value::Bool(false)]]
+            );
+        },
+    );
+}
+
+#[test]
 fn should_fill_the_constant_default_of_an_omitted_domain_column() {
     // Arrange
     with_tables(

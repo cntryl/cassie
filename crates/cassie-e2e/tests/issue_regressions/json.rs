@@ -509,6 +509,28 @@ fn should_store_sql_null_for_a_jsonb_column_with_default_null() {
 
 /// Refs #2614.
 #[test]
+fn should_distinguish_a_json_document_null_default_from_a_sql_null_default() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE defaults (id INT PRIMARY KEY, a JSON DEFAULT NULL, b JSONB DEFAULT 'null')",
+    ]);
+    let script = [
+        sql("INSERT INTO defaults (id) VALUES (1)").completes("INSERT 0 1"),
+        sql("SELECT a IS NULL, b IS NULL, b FROM defaults").returns(&["t|f|null"]),
+        sql("ALTER TABLE defaults ALTER COLUMN b SET DEFAULT NULL::jsonb").completes("ALTER TABLE"),
+        sql("UPDATE defaults SET b = DEFAULT WHERE id = 1").completes("UPDATE 1"),
+        sql("SELECT a IS NULL, b IS NULL FROM defaults").returns(&["t|t"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2614.
+#[test]
 fn should_refuse_default_null_in_a_required_jsonb_column() {
     // Arrange
     let mut database =

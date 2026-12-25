@@ -95,11 +95,27 @@ impl Cassie {
         object: &mut serde_json::Map<String, serde_json::Value>,
     ) {
         for constraint in &table.constraints {
-            let Some(value) = &constraint.default_value else {
+            if constraint.default_sequence.is_some() || object.contains_key(&constraint.field) {
                 continue;
-            };
-            if constraint.default_sequence.is_none() && !object.contains_key(&constraint.field) {
-                object.insert(constraint.field.clone(), value.clone());
+            }
+            let json = table
+                .schema
+                .fields
+                .iter()
+                .find(|field| field.name == constraint.field)
+                .and_then(|field| {
+                    crate::catalog::column_defaults::json_default(constraint, &field.data_type)
+                });
+            match json {
+                Some(cassie_sql::default_expression::JsonNullDefault::Sql) => {}
+                Some(cassie_sql::default_expression::JsonNullDefault::Document) => {
+                    object.insert(constraint.field.clone(), serde_json::Value::Null);
+                }
+                None => {
+                    if let Some(value) = &constraint.default_value {
+                        object.insert(constraint.field.clone(), value.clone());
+                    }
+                }
             }
         }
         let domain_columns = table

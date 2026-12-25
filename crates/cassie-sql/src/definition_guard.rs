@@ -575,6 +575,7 @@ impl Policy {
                 self.expression_sql(expression)?;
                 if self.0 == 1
                     && constraint.default_value.is_none()
+                    && crate::default_expression::json_null_default(expression).is_none()
                     && constraint.default_sequence.is_none()
                     && crate::default_expression::parse_volatile_default_expression(expression)
                         .is_none()

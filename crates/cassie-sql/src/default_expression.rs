@@ -83,6 +83,24 @@ pub fn parse_volatile_default_expression(raw: &str) -> Option<String> {
     VolatileDefault::parse(raw).map(|default| default.canonical().to_string())
 }
 
+/// The two JSON defaults whose cached literal is JSON null. A JSON
+/// serialization of `Option<Value>` loses the distinction between that literal
+/// and an absent cached value, so retain the exact SQL spelling as well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JsonNullDefault {
+    Sql,
+    Document,
+}
+
+#[must_use]
+pub fn json_null_default(expression: &str) -> Option<JsonNullDefault> {
+    match expression {
+        "NULL::json" | "NULL::jsonb" => Some(JsonNullDefault::Sql),
+        "'null'::json" | "'null'::jsonb" => Some(JsonNullDefault::Document),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_volatile_default_expression;

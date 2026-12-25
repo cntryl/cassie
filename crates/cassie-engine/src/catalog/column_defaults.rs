@@ -18,6 +18,30 @@ use serde_json::Value;
 pub use cassie_sql::default_expression::parse_volatile_default_expression;
 use cassie_sql::default_expression::VolatileDefault;
 
+/// Resolve a folded JSON default into its storage representation. A missing
+/// key is SQL NULL. A present key with a null value is a JSON document.
+pub(crate) fn json_default(
+    constraint: &super::FieldConstraint,
+    data_type: &DataType,
+) -> Option<cassie_sql::default_expression::JsonNullDefault> {
+    use cassie_sql::default_expression::{json_null_default, JsonNullDefault};
+    if !matches!(data_type.flattened(), DataType::Json | DataType::Jsonb) {
+        return None;
+    }
+    if constraint
+        .default_value
+        .as_ref()
+        .is_some_and(|value| !value.is_null())
+    {
+        return None;
+    }
+    match constraint.default_expression.as_deref() {
+        Some(expression) => json_null_default(expression),
+        None if constraint.default_value.is_some() => Some(JsonNullDefault::Sql),
+        None => None,
+    }
+}
+
 /// Whether `expression` is a supported volatile default whose value a column
 /// of `data_type` can hold.
 #[must_use]

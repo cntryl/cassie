@@ -188,7 +188,8 @@ impl Scope<'_> {
         Ok(())
     }
 
-    /// The query that reads the joined source.
+    /// The query that reads the joined source. No column of the target tells the type of
+    /// an element there, so one of unknown type keeps its value (#2604).
     fn source(&self, source: Option<&mut MutationSource>) -> Result<(), CassieError> {
         let Some(query) = source.and_then(|source| source.query.as_deref_mut()) else {
             return Ok(());
@@ -200,7 +201,7 @@ impl Scope<'_> {
             self.parameters,
             self.ctes,
             None,
-            self.untyped,
+            Untyped::KEPT,
         )
     }
 

@@ -52,12 +52,12 @@ fn timezone(value: &str) -> Option<String> {
         let east = i32::try_from(interval.micros / 1_000_000).ok()?;
         return Some(fixed_zone(east).name().to_string());
     }
-    if let Some(hours) = numeric_hours(value) {
+    if let Some(hours) = east_hours(value) {
         if !(-15.0..=15.0).contains(&hours) {
             return None;
         }
         let east =
-            crate::types::extended::temporal::tokens::truncate_f64_i32((-hours * 3600.0).round())?;
+            crate::types::extended::temporal::tokens::truncate_f64_i32((hours * 3600.0).round())?;
         return Some(fixed_zone(east).name().to_string());
     }
     if value.starts_with('<') {
@@ -66,7 +66,9 @@ fn timezone(value: &str) -> Option<String> {
     lookup_zone(value).map(|zone| zone.name().to_string())
 }
 
-fn numeric_hours(value: &str) -> Option<f64> {
+/// Numeric settings are hours east of UTC. A colon offset is a POSIX zone
+/// spelling, which counts hours west instead.
+fn east_hours(value: &str) -> Option<f64> {
     if let Ok(hours) = value.parse::<f64>() {
         return Some(hours);
     }
@@ -82,7 +84,7 @@ fn numeric_hours(value: &str) -> Option<f64> {
         return None;
     }
     let magnitude = hours + minutes / 60.0;
-    Some(if negative { -magnitude } else { magnitude })
+    Some(if negative { magnitude } else { -magnitude })
 }
 
 /// The quoted literal of `INTERVAL '...' [qualifier]`.
@@ -99,6 +101,27 @@ fn interval_literal(value: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::canonical;
+
+    #[test]
+    fn should_distinguish_numeric_hours_from_colon_offsets() {
+        // Arrange
+        let inputs = ["+01", "-7.5", "+03:00"];
+
+        // Act
+        let names = inputs.map(|value| {
+            canonical("timezone", value, "")
+                .expect("temporal setting")
+                .expect("valid time zone")
+        });
+        let offsets = names.map(|name| {
+            crate::app::session::setting_zone(&name)
+                .expect("stored time zone")
+                .offset_at(0)
+        });
+
+        // Assert
+        assert_eq!(offsets, [3600, -27000, -10800]);
+    }
 
     #[test]
     fn should_canonicalize_temporal_settings_like_postgresql() {

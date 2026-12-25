@@ -44,7 +44,13 @@ pub(super) fn assignment(expression: &mut Expr, expected: &DataType, types: &Res
     {
         return;
     }
-    cast(expression, expected.clone());
+    // An unknown array literal goes through assignment validation. Casting it
+    // directly to CHAR(n)[] would silently truncate the elements first.
+    if super::assignment_casts::character_array(expected) {
+        cast(expression, DataType::Array(Box::new(DataType::Text)));
+    } else {
+        cast(expression, expected.clone());
+    }
 }
 
 pub(super) fn assignment_type_error(expected: &DataType, source: &DataType) -> CassieError {

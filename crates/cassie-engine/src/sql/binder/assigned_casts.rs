@@ -219,6 +219,14 @@ impl Place<'_> {
                 continue;
             };
             let source = field.data_type;
+            // ARRAY_AGG of fixed-width characters already contains the padded
+            // values. Its unbounded result uses text[] for storage.
+            if matches!(origin, OutputOrigin::Function(function) if function.name.eq_ignore_ascii_case("array_agg"))
+                && matches!(&source, DataType::Array(element) if matches!(element.as_ref(), DataType::Char { length: None }))
+                && matches!(target, DataType::Array(element) if **element == DataType::Text)
+            {
+                continue;
+            }
             let is_certain = are_declared && origin.is_declared();
             let untyped_literal = origin.is_untyped_literal();
             if source == DataType::Null {

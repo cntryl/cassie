@@ -96,11 +96,14 @@ pub(in crate::executor::execution) fn assign_constraint_identities(
                 constraint.primary_key_oid = Some(oid(0, name)?);
             }
         }
-        if constraint.unique
-            && (!constraint.primary_key
-                || composite_primary_key
-                || constraint.unique_name.is_some())
-        {
+        if constraint.primary_key && !composite_primary_key && constraint.unique {
+            // A redundant UNIQUE on this sole primary key column is merged
+            // into the primary key, including its diagnostic identity.
+            constraint
+                .unique_name
+                .clone_from(&constraint.primary_key_name);
+            constraint.unique_oid = constraint.primary_key_oid;
+        } else if constraint.unique {
             let name = constraint.unique_name.clone().unwrap_or_else(|| {
                 crate::catalog::generated_constraint_name(table, &constraint.field, "UNIQUE")
             });

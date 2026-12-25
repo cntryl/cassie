@@ -95,6 +95,11 @@ pub(super) fn validate_argument_types(
     function: &FunctionCall,
     types: &ResultTypes,
 ) -> Result<(), cassie_runtime::CassieError> {
+    // WIDTH_BUCKET has its own overload and parameter selection. Its native
+    // four-argument form can coexist with a declared routine of the same name.
+    if function.args.len() == 4 && function.name.eq_ignore_ascii_case("width_bucket") {
+        return Ok(());
+    }
     let Some(declaration) = types
         .declared_function(&function.name)
         .filter(|declaration| {

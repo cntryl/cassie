@@ -325,8 +325,13 @@ fn fit_character_length(value: &Value, data_type: &DataType) -> Result<Option<Va
     let Value::String(text) = value else {
         return Ok(None);
     };
-    let plan = crate::types::char_text::conversion_plan(text, width, padded, false)
-        .map_err(cassie_runtime::CassieError::TypeInput)?;
+    let plan =
+        crate::types::char_text::conversion_plan(text, width, padded, false).map_err(|error| {
+            cassie_runtime::CassieError::from(cassie_runtime::DiagnosticError::new(
+                error.sqlstate,
+                error.message,
+            ))
+        })?;
     let mut fitted = text[..plan.prefix_bytes].to_owned();
     fitted.extend(std::iter::repeat_n(' ', plan.padding));
     Ok(Some(Value::String(fitted)))

@@ -254,7 +254,12 @@ pub(super) fn plan_projection_query(
         let typmod = field.data_type.atttypmod();
         let stored = crate::sql::binder::stored_type(field.data_type.clone(), typmod);
         if stored != field.data_type {
-            retyped.push(output);
+            let padded_aggregate = matches!(select.projection.get(output),
+                Some(crate::sql::ast::SelectItem::Function { function, .. })
+                    if function.name.eq_ignore_ascii_case("array_agg"));
+            if !padded_aggregate {
+                retyped.push(output);
+            }
             field.data_type = stored;
         }
     }

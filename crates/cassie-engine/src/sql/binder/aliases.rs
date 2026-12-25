@@ -134,7 +134,7 @@ fn namespaces(
             namespaces(left, catalog, scope, result)?;
             let middle = result.len();
             namespaces(right, catalog, scope, result)?;
-            mark_nullable(kind, &mut result[first..], middle - first);
+            mark_nullable(*kind, &mut result[first..], middle - first);
         }
         QuerySource::TableSample { source, .. } => namespaces(source, catalog, scope, result)?,
         QuerySource::Collection(name) => result.push(Namespace {
@@ -263,7 +263,7 @@ fn plain_namespace(name: &str, fields: Vec<(String, String)>, identities: Vec<us
     }
 }
 
-fn mark_nullable(kind: &JoinKind, spaces: &mut [Namespace], left_count: usize) {
+fn mark_nullable(kind: JoinKind, spaces: &mut [Namespace], left_count: usize) {
     let (left, right) = spaces.split_at_mut(left_count);
     if matches!(kind, JoinKind::Right | JoinKind::Full) {
         for space in left {

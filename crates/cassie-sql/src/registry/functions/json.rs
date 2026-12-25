@@ -150,6 +150,18 @@ pub(super) const FUNCTIONS: &[ScalarFunction] = &[
         false,
     ),
     constructor(
+        crate::sql::ast::JSONB_ARRAY_NULL_ON_NULL,
+        JsonFunction::BuildArray(true),
+        true,
+        false,
+    ),
+    constructor(
+        crate::sql::ast::JSONB_ARRAY_ABSENT_ON_NULL,
+        JsonFunction::BuildArray(true),
+        true,
+        false,
+    ),
+    constructor(
         "jsonb_build_array",
         JsonFunction::BuildArray(true),
         true,

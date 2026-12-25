@@ -100,7 +100,10 @@ fn parse_query_body(
     let mut projection = if select_part.is_empty() {
         Vec::new()
     } else {
-        parse_projection_items(&select_part, &named_windows).map_err(|error| {
+        super::with_named_windows(&named_windows, || {
+            parse_projection_items(&select_part, &named_windows)
+        })
+        .map_err(|error| {
             error
                 .offset_position(after_select_offset + select_offset + distinct_offset)
                 .within(sql, trimmed)
@@ -111,23 +114,26 @@ fn parse_query_body(
     } else {
         source
     };
-    let filter = parsed_clauses
-        .where_sql
-        .as_deref()
-        .map(parse_expression)
-        .transpose()?;
-    let group_by = parse_group_by_clause(parsed_clauses.group_sql.as_deref())?;
-    let having = parsed_clauses
-        .having_sql
-        .as_deref()
-        .map(parse_expression)
-        .transpose()?;
-    let mut order = parsed_clauses
-        .order_sql
-        .as_deref()
-        .map(parse_order_by)
-        .transpose()?
-        .unwrap_or_default();
+    let (filter, group_by, having, order) = super::with_named_windows(&named_windows, || {
+        let filter = parsed_clauses
+            .where_sql
+            .as_deref()
+            .map(parse_expression)
+            .transpose()?;
+        let group_by = parse_group_by_clause(parsed_clauses.group_sql.as_deref())?;
+        let having = parsed_clauses
+            .having_sql
+            .as_deref()
+            .map(parse_expression)
+            .transpose()?;
+        let order = parsed_clauses
+            .order_sql
+            .as_deref()
+            .map(parse_order_by)
+            .transpose()?
+            .unwrap_or_default();
+        Ok::<_, SqlError>((filter, group_by, having, order))
+    })?;
     reject_window_expression(filter.as_ref(), "WHERE")?;
     reject_window_expression(having.as_ref(), "HAVING")?;
     for expression in &group_by {
@@ -136,10 +142,11 @@ fn parse_query_body(
     for expression in &distinct_on {
         reject_window_expression(Some(expression), "DISTINCT ON")?;
     }
+    reject_join_windows(&source)?;
+    let wildcard_columns = graph_table_wildcard_columns(&source);
+    let mut order = resolve_order_ordinals(order, &projection, &wildcard_columns)?;
     lift_window_expressions(&mut projection, &mut order)?;
     lift_select_set_functions(&mut projection, &mut source);
-    let wildcard_columns = graph_table_wildcard_columns(&source);
-    let order = resolve_order_ordinals(order, &projection, &wildcard_columns)?;
 
     Ok(ParsedStatement {
         raw_sql: trimmed.to_string(),
@@ -229,6 +236,22 @@ fn reject_window_expression(expression: Option<&Expr>, clause: &str) -> Result<(
             "42P20",
             format!("window functions are not allowed in {clause}"),
         ));
+    }
+
+    fn reject_join_windows(source: &QuerySource) -> Result<(), SqlError> {
+        match source {
+            QuerySource::Join {
+                left, right, on, ..
+            } => {
+                reject_join_windows(left)?;
+                reject_join_windows(right)?;
+                reject_window_expression(Some(on), "JOIN ON")
+            }
+            QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
+                reject_join_windows(source)
+            }
+            _ => Ok(()),
+        }
     }
     Ok(())
 }

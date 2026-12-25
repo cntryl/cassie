@@ -255,12 +255,11 @@ fn parse_selected_sql_json(
             .map(parse_expression)
             .collect::<Result<Vec<_>, _>>()?;
         return Ok(Some(FunctionCall {
-            name: if null_on_null {
-                crate::ast::JSON_ARRAY_NULL_ON_NULL
-            } else if returning_binary {
-                "jsonb_build_array"
-            } else {
-                "json_array"
+            name: match (returning_binary, null_on_null) {
+                (false, true) => crate::ast::JSON_ARRAY_NULL_ON_NULL,
+                (true, true) => crate::ast::JSONB_ARRAY_NULL_ON_NULL,
+                (true, false) => crate::ast::JSONB_ARRAY_ABSENT_ON_NULL,
+                (false, false) => "json_array",
             }
             .into(),
             args,

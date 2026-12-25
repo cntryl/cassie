@@ -1,6 +1,6 @@
 //! Open issues about set functions: each test shows the right answers.
 
-use crate::support_sql_script::{sql, Database};
+use crate::support_sql_script::{Database, sql};
 
 /// Refs #2369.
 #[test]
@@ -169,6 +169,29 @@ fn should_refuse_jsonb_path_query_in_a_condition() {
 
     // Act
     let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2563.
+#[test]
+fn should_type_json_srfs_with_ordinality_as_bigint() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT * FROM jsonb_path_query('[1,2]', '$[*]') WITH ORDINALITY AS p(v, n)")
+            .names(&["v", "n"])
+            .types(&[3802, 20])
+            .returns(&["1|1", "2|2"]),
+        sql(r#"SELECT * FROM jsonb_object_keys('{"a":1}') WITH ORDINALITY AS k(v, n)"#)
+            .names(&["v", "n"])
+            .types(&[25, 20])
+            .returns(&["a|1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");

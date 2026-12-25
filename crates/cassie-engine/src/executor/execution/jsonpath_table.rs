@@ -8,9 +8,15 @@ pub(super) fn execute(
     env: &SourceExecutionEnv<'_>,
     function: &FunctionCall,
     outer_row: Option<&BatchRow>,
+    with_ordinality: bool,
 ) -> Result<(Vec<BatchRow>, QueryMemoryReservation), QueryError> {
     env.controls.check_interruption()?;
-    let query_name = if function.name.eq_ignore_ascii_case("jsonb_path_query_tz") {
+    let query_name = if function
+        .name
+        .rsplit('.')
+        .next()
+        .is_some_and(|name| name.eq_ignore_ascii_case("jsonb_path_query_tz"))
+    {
         "jsonb_path_query_array_tz"
     } else {
         "jsonb_path_query_array"
@@ -37,13 +43,25 @@ pub(super) fn execute(
         ));
     };
     let mut rows = AccountedVec::try_new(env.controls)?;
-    for value in values {
+    for (index, value) in values.into_iter().enumerate() {
         env.controls.check_interruption()?;
-        let bytes = cassie_runtime::memory::retained::serialized_json_bytes(&value)?
+        let mut bytes = cassie_runtime::memory::retained::serialized_json_bytes(&value)?
             .saturating_add("value".len())
             .saturating_add(std::mem::size_of::<BatchRow>());
+        if with_ordinality {
+            bytes = bytes
+                .saturating_add("ordinality".len())
+                .saturating_add(std::mem::size_of::<Value>());
+        }
         rows.try_push_with(bytes, || {
-            BatchRow::new(vec![("value".into(), Value::Json(value))])
+            let mut columns = vec![("value".into(), Value::Json(value))];
+            if with_ordinality {
+                columns.push((
+                    "ordinality".into(),
+                    Value::Int64(i64::try_from(index + 1).unwrap_or(i64::MAX)),
+                ));
+            }
+            BatchRow::new(columns)
         })?;
     }
     env.controls.check_interruption()?;

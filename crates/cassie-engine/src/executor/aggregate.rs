@@ -5,7 +5,7 @@ use crate::catalog::FunctionMeta;
 use crate::sql::ast::{
     CommonTableExpression, Expr, FunctionCall, QuerySource, SelectItem, WindowFunctionCall,
 };
-use crate::types::row_identity::{is_row_identity_column, LEGACY_ID_COLUMN};
+use crate::types::row_identity::{LEGACY_ID_COLUMN, is_row_identity_column};
 use crate::types::{DataType, FieldSchema, Schema};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::ColumnMeta;
@@ -128,7 +128,12 @@ pub(crate) fn columns_from_projection_with_wildcard<S: BuildHasher>(
         .map(|(name, metadata)| (name.clone(), metadata.clone()))
         .collect::<HashMap<_, _>>();
 
-    let mut columns = projection
+    let visible_projection = projection
+        .iter()
+        .filter(|item| !crate::sql::binder::is_hidden_window_helper(item))
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut columns = visible_projection
         .iter()
         .flat_map(|item| match item {
             SelectItem::Wildcard => wildcard_columns(collection_schema, wildcard_fields),
@@ -181,8 +186,8 @@ pub(crate) fn columns_from_projection_with_wildcard<S: BuildHasher>(
             }
         })
         .collect::<Vec<_>>();
-    apply_percentile_array_oids(projection, &mut columns);
-    apply_void_function_oids(projection, &mut columns);
+    apply_percentile_array_oids(&visible_projection, &mut columns);
+    apply_void_function_oids(&visible_projection, &mut columns);
     columns
 }
 

@@ -1,11 +1,12 @@
 //! Bounded scalar text transformation functions.
 
-use super::{require_arg_count_range, signed_integer_arg, text_selection, QueryError, Value};
+use super::{QueryError, Value, require_arg_count_range, signed_integer_arg, text_selection};
 use crate::types::extended::TypeInputError;
+use cassie_runtime::CassieError;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
-use cassie_runtime::CassieError;
 use std::collections::HashMap;
+use unicode_normalization::UnicodeNormalization;
 
 pub(super) fn evaluate(
     name: &str,
@@ -17,6 +18,7 @@ pub(super) fn evaluate(
         "lpad" | "rpad" => 2..=3,
         "repeat" => 2..=2,
         "translate" => 3..=3,
+        "normalize" => 1..=2,
         "reverse" | "initcap" => 1..=1,
         "concat_ws" => 1..=usize::MAX,
         _ => return None,
@@ -36,9 +38,37 @@ pub(super) fn evaluate(
             "reverse" => reverse(args, controls),
             "initcap" => initcap(args, controls),
             "translate" => translate(args, controls),
+            "normalize" => normalize(args, controls),
             _ => unreachable!("text transform dispatch"),
         }
     })())
+}
+
+fn normalize(
+    args: &[Value],
+    controls: Option<&QueryExecutionControls>,
+) -> Result<Value, QueryError> {
+    let input = text_selection::text("normalize", &args[0])?;
+    let form = args
+        .get(1)
+        .map(|value| text_selection::text("normalize", value))
+        .transpose()?
+        .unwrap_or("NFC")
+        .to_ascii_uppercase();
+    let normalized = match form.as_str() {
+        "NFC" => input.nfc().collect::<String>(),
+        "NFD" => input.nfd().collect::<String>(),
+        "NFKC" => input.nfkc().collect::<String>(),
+        "NFKD" => input.nfkd().collect::<String>(),
+        _ => {
+            return Err(CassieError::InvalidParameterValue(
+                "normalization form must be NFC, NFD, NFKC, or NFKD".into(),
+            )
+            .into());
+        }
+    };
+    let _memory = reserve_output(controls, normalized.len())?;
+    Ok(Value::String(normalized))
 }
 
 fn overlay(args: &[Value], controls: Option<&QueryExecutionControls>) -> Result<Value, QueryError> {
@@ -395,10 +425,10 @@ fn check_interruption(controls: Option<&QueryExecutionControls>) -> Result<(), Q
 
 #[cfg(test)]
 mod tests {
-    use super::{evaluate, QueryError, Value};
+    use super::{QueryError, Value, evaluate};
+    use cassie_runtime::CassieError;
     use cassie_runtime::controls::QueryCancellationHandle;
     use cassie_runtime::controls::QueryExecutionControls;
-    use cassie_runtime::CassieError;
 
     fn controls_with_memory_budget(bytes: usize) -> QueryExecutionControls {
         let limits = crate::config::CassieRuntimeLimits {

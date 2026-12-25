@@ -1,6 +1,6 @@
 //! Open issues about json: each test shows the right answers.
 
-use crate::support_sql_script::{sql, Database};
+use crate::support_sql_script::{Database, sql};
 
 /// Refs #2190.
 #[test]
@@ -346,6 +346,10 @@ fn should_accept_the_null_clause_of_json_array() {
         sql("SELECT JSON_ARRAY(n, 5 NULL ON NULL) FROM t WHERE id = 3").returns(&["[null, 5]"]),
         sql("SELECT JSON_ARRAY(n, 5 ABSENT ON NULL) FROM t WHERE id = 3").returns(&["[5]"]),
         sql("SELECT JSON_ARRAY(n, n RETURNING jsonb) FROM t WHERE id = 1").returns(&["[10, 10]"]),
+        sql("SELECT JSON_ARRAY(NULL NULL ON NULL RETURNING jsonb), \
+             pg_typeof(JSON_ARRAY(NULL NULL ON NULL RETURNING jsonb)), \
+             JSON_ARRAY(NULL RETURNING jsonb)")
+        .returns(&["[null]|jsonb|[]"]),
     ];
 
     // Act

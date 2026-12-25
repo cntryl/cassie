@@ -348,6 +348,13 @@ pub const SELECT_SET_FUNCTIONS: &str = "__cassie_select_set_functions";
 /// Internal alias for SQL-standard `JSON_ARRAY ... NULL ON NULL`.
 pub const JSON_ARRAY_NULL_ON_NULL: &str = "__cassie_json_array_null_on_null";
 
+/// Internal alias for SQL-standard `JSON_ARRAY ... NULL ON NULL RETURNING JSONB`.
+pub const JSONB_ARRAY_NULL_ON_NULL: &str = "__cassie_jsonb_array_null_on_null";
+
+/// Internal alias for SQL-standard `JSON_ARRAY ... RETURNING JSONB` with
+/// default `ABSENT ON NULL`.
+pub const JSONB_ARRAY_ABSENT_ON_NULL: &str = "__cassie_jsonb_array_absent_on_null";
+
 /// Decode one parser-generated nested window expression.
 #[must_use]
 pub fn window_expression_call<A>(

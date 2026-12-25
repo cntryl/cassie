@@ -1,8 +1,8 @@
 //! Qualified input rules are separate from the public return metadata.
 
-use super::{json::JsonFunction, FunctionId};
-use cassie_core::types::extended::ExtendedType;
+use super::{FunctionId, json::JsonFunction};
 use cassie_core::types::DataType;
+use cassie_core::types::extended::ExtendedType;
 
 /// Reports whether an aggregate accepts an input of the given type.
 #[must_use]
@@ -184,6 +184,7 @@ pub const fn input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
         | FunctionId::ToRegType
         | FunctionId::ToRegProcedure => Some(FunctionInputSignature::Positional(&[25])),
         FunctionId::PgSizePretty => Some(FunctionInputSignature::Positional(&[20])),
+        FunctionId::Normalize => Some(FunctionInputSignature::Positional(&[25, 25])),
         FunctionId::PgGetStatisticsObjDefColumns
         | FunctionId::PgGetFunctionArguments
         | FunctionId::PgGetFunctionIdentityArguments
@@ -246,7 +247,7 @@ pub const fn input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
 
 #[cfg(test)]
 mod tests {
-    use super::{input_signature, FunctionInputSignature};
+    use super::{FunctionInputSignature, input_signature};
     use crate::functions::FunctionId;
 
     fn positional(id: FunctionId) -> &'static [i32] {

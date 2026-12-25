@@ -86,6 +86,12 @@ pub(super) const FUNCTIONS: &[ScalarFunction] = &[
         FunctionReturnType::Text,
     ),
     scalar(
+        FunctionId::Normalize,
+        "normalize",
+        FunctionArity::Range { min: 1, max: 2 },
+        FunctionReturnType::Text,
+    ),
+    scalar(
         FunctionId::ConcatWs,
         "concat_ws",
         FunctionArity::AtLeast(1),

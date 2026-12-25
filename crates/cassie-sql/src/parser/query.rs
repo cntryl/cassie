@@ -11,6 +11,7 @@ use super::{
     parse_decoded_child,
 };
 use crate::ast::WindowFrame;
+use std::cell::RefCell;
 
 #[path = "query_select.rs"]
 mod query_select;
@@ -123,22 +124,20 @@ pub(super) fn parse_projection_item_with_named_windows(
         }
     }
 
-    let (mut expr_raw, mut alias) = parse_alias(token);
-    if alias.is_none()
-        && super::clauses::find_top_level_keyword_span(expr_raw, 0, " over").is_some()
-    {
-        if let Some((left, label)) = split_bare_alias(expr_raw) {
-            expr_raw = left;
-            alias = Some(label);
-        }
-    }
+    let (expr_raw, mut alias) = parse_alias(token);
     if expr_raw.trim().is_empty() {
         return Err(SqlError::new("invalid projection item".into()));
     }
     if let Some(error) = unexpected_alias_token(token) {
         return Err(error);
     }
-    if let Some(function) = parse_window_function_with_named_windows(expr_raw, named_windows)? {
+    let direct_window = parse_window_function_with_named_windows(expr_raw, named_windows);
+    if let Some(function) = direct_window
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .cloned()
+    {
         let alias = alias.or_else(|| {
             crate::registry::functions::aggregate_window_function(&function.name).and_then(|_| {
                 function
@@ -150,7 +149,16 @@ pub(super) fn parse_projection_item_with_named_windows(
         });
         return Ok(SelectItem::WindowFunction { function, alias });
     }
-
+    if alias.is_none()
+        && super::clauses::find_top_level_keyword_span(expr_raw, 0, " over").is_some()
+    {
+        if let Some((left, label)) = split_bare_alias(expr_raw) {
+            if let Some(function) = parse_window_function_with_named_windows(left, named_windows)? {
+                alias = Some(label);
+                return Ok(SelectItem::WindowFunction { function, alias });
+            }
+        }
+    }
     let expr = match parse_expression(expr_raw) {
         Ok(expr) => expr,
         // `expr label` names the output column without `AS`. It is tried only when the item
@@ -375,7 +383,10 @@ fn parse_window_function_with_named_windows(
 }
 
 pub(super) fn parse_window_expression(raw: &str) -> Result<Option<Expr>, SqlError> {
-    let Some(function) = parse_window_function_with_named_windows(raw, &NamedWindows::new())?
+    let named = ACTIVE_NAMED_WINDOWS.with(|active| active.borrow().clone());
+    let empty = NamedWindows::new();
+    let Some(function) =
+        parse_window_function_with_named_windows(raw, named.as_ref().unwrap_or(&empty))?
     else {
         return Ok(None);
     };
@@ -390,6 +401,24 @@ pub(super) fn parse_window_expression(raw: &str) -> Result<Option<Expr>, SqlErro
 
 pub(super) type WindowSpec = (Vec<Expr>, Vec<OrderExpr>, Option<WindowFrame>);
 pub(super) type NamedWindows = HashMap<String, WindowSpec>;
+
+thread_local! {
+    static ACTIVE_NAMED_WINDOWS: RefCell<Option<NamedWindows>> = const { RefCell::new(None) };
+}
+
+struct RestoreNamedWindows(Option<NamedWindows>);
+
+impl Drop for RestoreNamedWindows {
+    fn drop(&mut self) {
+        ACTIVE_NAMED_WINDOWS.with(|active| *active.borrow_mut() = self.0.take());
+    }
+}
+
+pub(super) fn with_named_windows<R>(windows: &NamedWindows, parse: impl FnOnce() -> R) -> R {
+    let previous = ACTIVE_NAMED_WINDOWS.with(|active| active.borrow_mut().replace(windows.clone()));
+    let _restore = RestoreNamedWindows(previous);
+    parse()
+}
 
 pub(super) fn parse_named_windows(raw: &str) -> Result<NamedWindows, SqlError> {
     let mut windows = NamedWindows::new();

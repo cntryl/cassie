@@ -78,7 +78,7 @@ pub(crate) use boolean_bindings::bind_boolean_parameters;
 use std::collections::{HashMap, HashSet};
 use std::mem;
 
-use crate::catalog::{virtual_views, Catalog, IndexMeta};
+use crate::catalog::{Catalog, IndexMeta, virtual_views};
 use crate::embeddings::DistanceMetric;
 use crate::search::bm25;
 use crate::sql::ast::{
@@ -121,7 +121,7 @@ mod identity_origin;
 mod initial;
 #[path = "binder/outer_refs.rs"]
 mod outer_refs;
-pub(crate) use outer_refs::{qualify_function_body, typed_outer_refs, ARGUMENT_ID};
+pub(crate) use outer_refs::{ARGUMENT_ID, qualify_function_body, typed_outer_refs};
 #[path = "binder/quoted_relations.rs"]
 mod quoted_relations;
 #[path = "binder/stored_definitions.rs"]
@@ -241,10 +241,10 @@ pub(crate) use context::resolve_existing_name;
 pub use context::resolve_relation_name;
 pub(crate) use context::resolve_relation_path;
 use context::resolve_schema_name;
-pub(crate) use inference::cte_collection_schema_with_functions;
-pub(crate) use inference::infer_projection_expr_type;
 #[doc(hidden)]
 pub use inference::VECTOR_PARAMETER_TYPE_OID;
+pub(crate) use inference::cte_collection_schema_with_functions;
+pub(crate) use inference::infer_projection_expr_type;
 pub use inference::{cte_collection_schema, infer_select_schema, infer_select_schema_with_context};
 pub(crate) use inference::{infer_expr_type, integer_literal_type, known_expr_type};
 use projections::bind_projection_route;
@@ -254,9 +254,19 @@ use routines::{
     bind_drop_procedure,
 };
 pub(crate) use schema::{
-    assigned_column, existing_index_skip, retype_check_bounds, unique_index_without_keys,
-    unique_keys_of_another_form, IndexDefinition,
+    IndexDefinition, assigned_column, existing_index_skip, retype_check_bounds,
+    unique_index_without_keys, unique_keys_of_another_form,
 };
+
+pub(crate) fn is_hidden_window_helper(item: &crate::sql::ast::SelectItem) -> bool {
+    matches!(
+        item,
+        crate::sql::ast::SelectItem::WindowFunction {
+            alias: Some(alias),
+            ..
+        } if alias.starts_with('\0') && alias.contains("cassie_window_value_")
+    )
+}
 use schema::{
     bind_alter_schema, bind_alter_table, bind_create_index, bind_create_table, bind_create_view,
     bind_drop_index, bind_drop_schema, bind_drop_table, bind_drop_view,

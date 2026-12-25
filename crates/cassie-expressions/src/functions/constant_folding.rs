@@ -32,6 +32,7 @@ pub fn is_immutable_scalar(id: FunctionId) -> bool {
                 | FunctionId::Reverse
                 | FunctionId::Initcap
                 | FunctionId::Translate
+                | FunctionId::Normalize
                 | FunctionId::ConcatWs
                 | FunctionId::OctetLength
                 | FunctionId::BitLength

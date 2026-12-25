@@ -1,6 +1,6 @@
 //! Open issues about syntax: each test shows the right answers.
 
-use crate::support_sql_script::{sql, Database};
+use crate::support_sql_script::{Database, sql};
 
 /// Refs #2247.
 #[test]
@@ -28,6 +28,7 @@ fn should_accept_keywords_that_postgresql_reads_without_parentheses() {
         sql("SELECT current_schema").returns(&["public"]),
         sql("SELECT user IS NOT NULL").returns(&["t"]),
         sql("SELECT normalize('a', NFC)").returns(&["a"]),
+        sql("SELECT normalize(concat('e', '\u{0301}'), NFC)").returns(&["é"]),
     ];
 
     // Act
@@ -258,6 +259,25 @@ fn should_accept_an_array_element_as_a_target_of_insert() {
     let script = [
         sql("INSERT INTO j (id, a[1]) VALUES (2, 4)").completes("INSERT 0 1"),
         sql("SELECT id, a FROM j").returns(&["2|{4}"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2574.
+#[test]
+fn should_keep_an_array_insert_target_after_identity_removal() {
+    // Arrange
+    let mut database =
+        Database::with(&["CREATE TABLE ai (id INT GENERATED ALWAYS AS IDENTITY, a INT[])"]);
+    let script = [
+        sql("INSERT INTO ai (id, a[1]) OVERRIDING USER VALUE VALUES (99, 4)")
+            .completes("INSERT 0 1"),
+        sql("SELECT a FROM ai").returns(&["{4}"]),
     ];
 
     // Act

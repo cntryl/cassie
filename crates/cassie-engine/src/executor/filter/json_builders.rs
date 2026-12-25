@@ -65,7 +65,13 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
                     function
                         .name
                         .eq_ignore_ascii_case(crate::sql::ast::JSON_ARRAY_NULL_ON_NULL)
-                        || !function.name.eq_ignore_ascii_case("json_array"),
+                        || function
+                            .name
+                            .eq_ignore_ascii_case(crate::sql::ast::JSONB_ARRAY_NULL_ON_NULL)
+                        || !(function.name.eq_ignore_ascii_case("json_array")
+                            || function
+                                .name
+                                .eq_ignore_ascii_case(crate::sql::ast::JSONB_ARRAY_ABSENT_ON_NULL)),
                 ))
             }
         }

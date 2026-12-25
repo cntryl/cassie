@@ -122,10 +122,8 @@ pub(super) fn execute(
     ) {
         return execute_settings(env, name, qualify);
     }
-    if function.name.eq_ignore_ascii_case("jsonb_path_query")
-        || function.name.eq_ignore_ascii_case("jsonb_path_query_tz")
-    {
-        return execute_jsonpath(env, name, function, outer, qualify);
+    if crate::sql::table_sources::is_json_path_query(&function.name) {
+        return execute_jsonpath(env, name, function, outer, *with_ordinality, qualify);
     }
     execute_scalar(env, name, function, outer, qualify, ctes)
 }
@@ -277,17 +275,16 @@ fn execute_jsonpath(
     name: &str,
     function: &crate::sql::ast::FunctionCall,
     outer: Option<&BatchRow>,
+    with_ordinality: bool,
     qualify: bool,
 ) -> SourceExecution {
-    if !(function.name.eq_ignore_ascii_case("jsonb_path_query")
-        || function.name.eq_ignore_ascii_case("jsonb_path_query_tz"))
-    {
+    if !crate::sql::table_sources::is_json_path_query(&function.name) {
         return Err(QueryError::General(format!(
             "function {} does not exist",
             function.name
         )));
     }
-    let (rows, _table_memory) = jsonpath_table::execute(env, function, outer)?;
+    let (rows, _table_memory) = jsonpath_table::execute(env, function, outer, with_ordinality)?;
     finalize_source_batches(
         env,
         batch::chunk_rows(rows, batch::DEFAULT_BATCH_SIZE),

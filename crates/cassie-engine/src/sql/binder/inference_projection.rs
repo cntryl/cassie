@@ -1,7 +1,7 @@
 //! Field names and type evidence for ordinary SELECT outputs and set operands.
 use super::{
-    infer_expr_type, infer_function_return_type, schema_field_type, DataType, Expr, FieldSchema,
-    HashMap, ProjectionMode, Schema, SelectItem,
+    DataType, Expr, FieldSchema, HashMap, ProjectionMode, Schema, SelectItem, infer_expr_type,
+    infer_function_return_type, schema_field_type,
 };
 use crate::sql::binder::infer_window_return_type;
 
@@ -14,6 +14,9 @@ pub(super) fn projection_schema(
 ) -> Schema {
     let mut fields = Vec::new();
     for item in projection {
+        if super::super::is_hidden_window_helper(item) {
+            continue;
+        }
         match item {
             SelectItem::Wildcard => fields.extend(source_schema.fields.iter().cloned()),
             SelectItem::Column { name, alias } => {

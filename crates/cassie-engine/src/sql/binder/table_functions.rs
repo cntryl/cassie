@@ -103,9 +103,7 @@ fn validate_table_function(
     if crate::sql::functions::is_server_file_helper(&function.name) {
         return Err(crate::sql::functions::reject_server_file_access());
     }
-    if function.name.eq_ignore_ascii_case("jsonb_path_query")
-        || function.name.eq_ignore_ascii_case("jsonb_path_query_tz")
-    {
+    if crate::sql::table_sources::is_json_path_query(&function.name) {
         if !(2..=4).contains(&function.args.len()) || function.has_modifiers() {
             return Err(CassieError::Execution(format!(
                 "function {}(jsonb, jsonpath, jsonb, boolean) does not exist",
@@ -285,13 +283,22 @@ pub(super) fn columns(source: &QuerySource) -> Vec<(String, DataType)> {
     ) {
         return columns;
     }
-    if name.eq_ignore_ascii_case("jsonb_path_query")
-        || name.eq_ignore_ascii_case("jsonb_path_query_tz")
-    {
-        return vec![("value".to_string(), DataType::Jsonb)];
+    if crate::sql::table_sources::is_json_path_query(name) {
+        let mut columns = vec![("value".to_string(), DataType::Jsonb)];
+        if *with_ordinality {
+            columns.push(("ordinality".to_string(), DataType::BigInt));
+        }
+        return columns;
     }
     if crate::sql::table_sources::is_object_keys(name) {
-        return vec![(crate::sql::table_sources::physical_name(0), DataType::Text)];
+        let mut columns = vec![(crate::sql::table_sources::physical_name(0), DataType::Text)];
+        if *with_ordinality {
+            columns.push((
+                crate::sql::table_sources::physical_name(1),
+                DataType::BigInt,
+            ));
+        }
+        return columns;
     }
     if let Some(TableFunctionForm::GraphElements(element)) = form.as_deref() {
         if let Some(columns) =

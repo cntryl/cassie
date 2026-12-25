@@ -50,6 +50,7 @@ md-5.workspace = true
 time.workspace = true
 jiff.workspace = true
 jiff-tzdb.workspace = true
+unicode-normalization.workspace = true
 url.workspace = true
 sql-json-path.workspace = true
 

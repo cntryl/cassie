@@ -270,14 +270,6 @@ fn prepare_insert_source_rows(
         target_fields.len(),
     )
     .map_err(QueryError::General)?;
-    let (target_fields, rows) = super::identity_insert::apply_identity_policy(
-        cassie,
-        statement,
-        target_fields,
-        source_rows.take_rows(),
-        |cell| matches!(cell, InsertValue::Default),
-    )?;
-    source_rows.replace_rows(rows);
     materialize_insert_array_targets(
         statement,
         source_rows.rows_mut(),
@@ -286,6 +278,14 @@ fn prepare_insert_source_rows(
         user_functions,
         session,
     )?;
+    let (target_fields, rows) = super::identity_insert::apply_identity_policy(
+        cassie,
+        statement,
+        target_fields,
+        source_rows.take_rows(),
+        |cell| matches!(cell, InsertValue::Default),
+    )?;
+    source_rows.replace_rows(rows);
     Ok((target_fields, source_rows))
 }
 
@@ -305,6 +305,16 @@ pub(super) fn insert_evaluated_row(
         QueryError::General(format!("collection '{}' not found", statement.table))
     })?;
     let target_fields = insert_target_fields(statement, &schema, row.len())?;
+    let mut row = vec![row];
+    materialize_insert_array_target_values(
+        statement,
+        row.first_mut().expect("one INSERT row"),
+        &target_fields,
+        params,
+        user_functions,
+        session,
+    )?;
+    let row = row.into_iter().next().expect("one INSERT row");
     let (target_fields, rows) = super::identity_insert::apply_identity_policy(
         cassie,
         statement,
@@ -326,15 +336,7 @@ pub(super) fn insert_evaluated_row(
         claim_row: None,
         run_once: RunOnce::default(),
     };
-    let mut row = rows.into_iter().next().unwrap_or_default();
-    materialize_insert_array_target_values(
-        statement,
-        &mut row,
-        &target_fields,
-        params,
-        user_functions,
-        session,
-    )?;
+    let row = rows.into_iter().next().unwrap_or_default();
     execute_insert_source_row(
         &context,
         &target_fields,

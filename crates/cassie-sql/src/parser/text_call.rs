@@ -21,10 +21,16 @@ pub(super) fn arguments(name: &str, body: &str) -> Result<Option<(String, Vec<Ex
             .map(|arguments| arguments.map(|arguments| (name.to_owned(), arguments)));
     }
     if name.eq_ignore_ascii_case("normalize") {
-        let mut arguments = body
-            .split(',')
-            .map(str::trim)
-            .filter(|argument| !argument.is_empty());
+        let raw_arguments = super::super::expr::split_csv(body);
+        if raw_arguments
+            .iter()
+            .any(|argument| argument.trim().is_empty())
+        {
+            return Err(SqlError::syntax(
+                "NORMALIZE requires non-empty arguments".into(),
+            ));
+        }
+        let mut arguments = raw_arguments.into_iter().map(str::trim);
         let Some(text) = arguments.next() else {
             return Err(SqlError::syntax("NORMALIZE requires an input".into()));
         };

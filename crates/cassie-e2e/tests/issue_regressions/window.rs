@@ -1,6 +1,6 @@
 //! Open issues about window: each test shows the right answers.
 
-use crate::support_sql_script::{sql, Database};
+use crate::support_sql_script::{Database, sql};
 
 /// Refs #2339.
 #[test]
@@ -22,6 +22,10 @@ fn should_use_a_window_function_inside_an_expression() {
         )
         .returns(&["1|first", "2|other"]),
         sql("SELECT id FROM t ORDER BY row_number() OVER (ORDER BY id DESC)").returns(&["2", "1"]),
+        sql("SELECT id, n - lag(n) OVER (ORDER BY id) AS delta FROM t ORDER BY 2")
+            .names(&["id", "delta"])
+            .types(&[23, 23])
+            .returns(&["1|NULL", "2|2"]),
     ];
 
     // Act
@@ -52,6 +56,10 @@ fn should_accept_an_alias_without_as_after_over() {
             .names(&["r"])
             .types(&[20])
             .returns(&["1", "2"]),
+        sql("SELECT coalesce(rank() OVER w, 0) r FROM w1 WINDOW w AS (ORDER BY id)")
+            .names(&["r"])
+            .types(&[20])
+            .returns(&["1", "2"]),
         sql("SELECT row_number() OVER (PARTITION BY a.g ORDER BY a.id) rn FROM w1 a")
             .names(&["rn"])
             .types(&[20])
@@ -77,6 +85,7 @@ fn should_accept_an_alias_without_as_after_over() {
             .names(&["c"])
             .types(&[20])
             .returns(&["NULL", "2"]),
+        sql("SELECT a.id FROM w1 a JOIN w1 b ON row_number() OVER () = 1").fails("42P20"),
     ];
 
     // Act

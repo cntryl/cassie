@@ -416,9 +416,9 @@ fn finish_stream(
     super::super::super::check_timeout(request.controls)?;
     if ranker.mode == StreamMode::Candidates
         && ranker.unscored_count > 0
-        && ranker.candidate_count < ranker.spec.top_needed()
+        && (ranker.spec.nulls_first || ranker.candidate_count < ranker.spec.top_needed())
     {
-        // The generic ordering appends NULL-vector rows after the scored ones.
+        // NULL rows may take the first slots or fill the end of a short page.
         return Ok(StreamOutcome::Declined);
     }
     let candidate_count = ranker.candidate_count;

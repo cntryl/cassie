@@ -157,7 +157,8 @@ fn execute_operator_vector_top_k(
     let crate::types::DataType::Vector(Some(dimensions)) = &field.data_type else {
         return Ok(None);
     };
-    if spec.query.len() != *dimensions
+    if spec.nulls_first
+        || spec.query.len() != *dimensions
         || session.is_some_and(|session| session.has_collection_changes(&spec.collection))
     {
         return Ok(None);
@@ -188,6 +189,11 @@ fn execute_operator_vector_top_k(
     let Some(rows) = rows else {
         return Ok(None);
     };
+    // Only scored vectors are indexed. A short page may still contain SQL
+    // rows whose distance is NULL, including after an OFFSET.
+    if rows.len() < spec.limit {
+        return Ok(None);
+    }
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let (mut entries, aliases) = row.into_parts();
@@ -352,6 +358,7 @@ pub(super) struct VectorDistanceTopKSpec {
     pub(super) id_column: String,
     pub(super) score_column: String,
     pub(super) direction: SortDirection,
+    pub(super) nulls_first: bool,
     pub(super) limit: usize,
     pub(super) offset: usize,
     /// Set for the pgvector operator shape: the user column projected first,
@@ -380,6 +387,14 @@ impl VectorDistanceTopKSpec {
     /// reproduce it. Such queries are served by exact scoring.
     pub(super) fn is_degenerate_ann_query(&self) -> bool {
         self.metric != DistanceMetric::L2 && self.query.iter().all(|value| *value == 0.0)
+    }
+}
+
+fn nulls_first(order: &crate::sql::ast::OrderExpr) -> bool {
+    match order.nulls {
+        Some(crate::sql::ast::NullsOrder::First) => true,
+        Some(crate::sql::ast::NullsOrder::Last) => false,
+        None => matches!(order.direction, SortDirection::Desc),
     }
 }
 
@@ -448,6 +463,7 @@ fn vector_distance_top_k_spec(
         id_column,
         score_column,
         direction: plan.order[0].direction.clone(),
+        nulls_first: false,
         limit,
         offset,
         payload_id_column: None,
@@ -504,6 +520,7 @@ fn operator_top_k_spec(
         id_column: alias.clone().unwrap_or_else(|| name.clone()),
         score_column,
         direction: plan.order[0].direction.clone(),
+        nulls_first: nulls_first(&plan.order[0]),
         limit,
         offset,
         payload_id_column: Some(name.clone()),

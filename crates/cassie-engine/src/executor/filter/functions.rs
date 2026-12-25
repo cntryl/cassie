@@ -545,6 +545,12 @@ fn evaluate_vector_function(
     function: &FunctionCall,
     args: &[Value],
 ) -> Option<Result<Value, QueryError>> {
+    if matches!(name, "vector_distance" | "vector_score")
+        && args.len() == 2
+        && args.iter().any(Value::is_null)
+    {
+        return Some(Ok(Value::Null));
+    }
     match name {
         "vector_distance" => Some(
             vector_operands(function, args)

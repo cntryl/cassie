@@ -84,6 +84,7 @@ pub(crate) fn select_exact_vector_candidates(
         id_column: crate::types::row_identity::ROW_IDENTITY_COLUMN.to_string(),
         score_column: "?column?".to_string(),
         direction: order.direction.clone(),
+        nulls_first: super::nulls_first(order),
         limit: top_needed,
         offset: 0,
         payload_id_column: None,

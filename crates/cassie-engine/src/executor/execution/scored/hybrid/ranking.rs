@@ -67,19 +67,23 @@ impl<'a> HybridRanking<'a> {
         if search_score == 0.0 {
             return Ok(());
         }
-        let Some(vector) = row.get(&self.spec.vector_field).and_then(value_to_vector) else {
-            return Ok(());
+        let vector_score = match row.get(&self.spec.vector_field) {
+            None | Some(Value::Null) => 0.0,
+            Some(value) => {
+                let Some(vector) = value_to_vector(value) else {
+                    return Ok(());
+                };
+                if vector.len() != self.spec.vector_query.len() {
+                    return Err(QueryError::General(format!(
+                        "vector_score vector length mismatch: {} != {}",
+                        vector.len(),
+                        self.spec.vector_query.len()
+                    )));
+                }
+                1.0 / (1.0 + crate::vector::l2_distance(&vector, &self.spec.vector_query))
+            }
         };
         self.ranked.text_candidates += 1;
-        if vector.len() != self.spec.vector_query.len() {
-            return Err(QueryError::General(format!(
-                "vector_score vector length mismatch: {} != {}",
-                vector.len(),
-                self.spec.vector_query.len()
-            )));
-        }
-        let vector_score =
-            1.0 / (1.0 + crate::vector::l2_distance(&vector, &self.spec.vector_query));
         let score = crate::hybrid::hybrid_score(search_score, vector_score, None);
         let id = row
             .get(crate::types::row_identity::ROW_IDENTITY_COLUMN)

@@ -46,6 +46,8 @@ pub(super) fn execute(
     let names = (1..=width)
         .map(|position| ColumnName::from(format!("column{position}")))
         .collect::<Vec<_>>();
+    let empty = BatchRow::from_projected_values(Vec::new());
+    let outer_row = outer_row.unwrap_or(&empty);
     let mut output = Vec::with_capacity(count);
     for expressions in rows.iter().take(count) {
         check_timeout(env.controls)?;
@@ -57,15 +59,16 @@ pub(super) fn execute(
         let mut values = Vec::with_capacity(expressions.len());
         for (index, expression) in expressions.iter().enumerate() {
             check_timeout(env.controls)?;
-            let scratch = env
-                .controls
-                .reserve_query_memory(scratch_with_outer(expression, env.params, outer_row)?)?;
+            let scratch = env.controls.reserve_query_memory(scratch_bytes(
+                expression,
+                env.params,
+                Some(outer_row),
+            )?)?;
             let evaluation = super::filter::EvaluationMemory::new(env.controls)?;
-            let empty = BatchRow::from_projected_values(Vec::new());
             let value = super::source_set_function::argument_value(
                 env,
                 expression,
-                outer_row.unwrap_or(&empty),
+                outer_row,
                 ctes,
                 &evaluation,
             )?;
@@ -145,17 +148,12 @@ fn semantic_types(
     )))
 }
 
+/// The scratch that evaluating `expression` over `row` takes. Without a row it
+/// is only planned: the columns it reads are not known yet and take none.
 pub(in crate::executor::execution) fn scratch_bytes(
     expression: &Expr,
     params: &[Value],
-) -> Result<usize, QueryError> {
-    scratch_with_outer(expression, params, None)
-}
-
-fn scratch_with_outer(
-    expression: &Expr,
-    params: &[Value],
-    outer: Option<&BatchRow>,
+    row: Option<&BatchRow>,
 ) -> Result<usize, QueryError> {
     let own = match expression {
         Expr::StringLiteral(text) => text.len(),
@@ -178,19 +176,22 @@ fn scratch_with_outer(
             4,
         )?,
         Expr::Function(_) => 64,
-        Expr::Column(name) => {
-            let value = outer
-                .and_then(|row| row.get(name))
-                .ok_or_else(|| cassie_runtime::CassieError::UndefinedColumn(name.clone()))?;
-            value_clone_bytes(value)?
-        }
+        Expr::Column(name) => match row {
+            Some(row) => {
+                let value = row
+                    .get(name)
+                    .ok_or_else(|| cassie_runtime::CassieError::UndefinedColumn(name.clone()))?;
+                value_clone_bytes(value)?
+            }
+            None => 0,
+        },
         _ => 0,
     };
     // Primitive casts/comparisons may retain input, scalar and output carriers
     // together. Integer/float formatting and cast diagnostics fit the fixed tail.
     let mut total = add(mul(own, 32)?, 1024)?;
     expression.try_visit_children(|child| {
-        total = add(total, scratch_with_outer(child, params, outer)?)?;
+        total = add(total, scratch_bytes(child, params, row)?)?;
         Ok::<_, QueryError>(())
     })?;
     Ok(total)

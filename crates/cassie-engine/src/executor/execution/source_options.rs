@@ -90,6 +90,6 @@ fn scratch_bytes(expression: &Expr, params: &[Value], row: &BatchRow) -> Result<
         Expr::Cast { expr, .. } | Expr::Collate { expr, .. } => {
             Ok(add(1024, scratch_bytes(expr, params, row)?)?)
         }
-        _ => super::source_values::scratch_bytes(expression, params),
+        _ => super::source_values::scratch_bytes(expression, params, Some(row)),
     }
 }

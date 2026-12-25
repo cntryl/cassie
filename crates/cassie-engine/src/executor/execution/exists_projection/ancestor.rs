@@ -146,6 +146,7 @@ fn source_references(
         QuerySource::TableFunction { function, .. } => {
             expressions(context, function.expressions(), fields, scope)
         }
+        QuerySource::Values { rows } => expressions(context, rows.iter().flatten(), fields, scope),
         QuerySource::TableSample {
             source,
             rate,
@@ -220,6 +221,7 @@ pub(super) fn contains_nested(statement: &ParsedStatement) -> bool {
                 left, right, on, ..
             } => source(left) || source(right) || expr(on),
             QuerySource::TableFunction { function, .. } => function.expressions().any(expr),
+            QuerySource::Values { rows } => rows.iter().flatten().any(expr),
             QuerySource::TableSample {
                 source: value,
                 rate,

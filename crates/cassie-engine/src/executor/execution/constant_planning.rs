@@ -192,6 +192,7 @@ impl Folder<'_> {
                             .reserve_query_memory(super::source::values_scratch_bytes(
                                 expression,
                                 &[],
+                                None,
                             )?)?;
                     self.check(expression)?;
                 }

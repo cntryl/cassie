@@ -95,6 +95,9 @@ fn should_convert_the_column_that_a_type_change_names() {
         sql(r#"ALTER TABLE q ALTER COLUMN "Num" TYPE TEXT USING "Num"::text"#)
             .completes("ALTER TABLE"),
         sql(r#"SELECT "Num", """Num""" FROM q"#).returns(&["1|2"]),
+        sql(r#"ALTER TABLE q ALTER COLUMN """Num""" TYPE TEXT USING """Num"""::text"#)
+            .completes("ALTER TABLE"),
+        sql(r#"SELECT "Num", """Num""" FROM q"#).returns(&["1|2"]),
     ];
 
     // Act

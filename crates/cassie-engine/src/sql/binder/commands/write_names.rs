@@ -53,14 +53,14 @@ impl Relation {
     fn repeats(&self, column: &ColumnIdentifierPath) -> bool {
         self.columns
             .iter()
-            .filter(|name| column.matches_field_name(name.trim_matches('"')))
+            .filter(|name| column.matches_field_name(name))
             .nth(1)
             .is_some()
     }
 
     /// Whether some name stands for two of its columns.
     fn has_repeats(&self) -> bool {
-        let mut names = self.columns.iter().map(|name| name.trim_matches('"'));
+        let mut names = self.columns.iter();
         let mut seen = HashSet::new();
         !names.all(|name| seen.insert(name))
     }

@@ -186,6 +186,13 @@ fn should_keep_a_time_constant_of_a_view_or_a_prepared_statement() {
              WHERE at = '2026-01-05 10:00'",
         )
         .completes("CREATE VIEW"),
+        sql("CREATE VIEW v3 AS SELECT id FROM t WHERE '2026-01-05 10:00' = at")
+            .completes("CREATE VIEW"),
+        sql(
+            "CREATE VIEW v4 AS SELECT at = '2026-01-05 10:00' AS ok FROM t \
+             WHERE at = '2026-01-05 10:00'",
+        )
+        .completes("CREATE VIEW"),
         sql("SELECT id FROM v").returns(&["1"]),
         sql("SET TimeZone = 'America/New_York'").completes("SET"),
         sql("SELECT id FROM v").returns(&["1"]),
@@ -194,6 +201,8 @@ fn should_keep_a_time_constant_of_a_view_or_a_prepared_statement() {
         sql("EXECUTE p2(3)").completes("INSERT 0 1"),
         sql("SELECT at FROM t WHERE id = 3").returns(&["2026-03-04 05:00:00-05"]),
         sql("SELECT id, note FROM v2").returns(&["1|2026-01-05 10:00"]),
+        sql("SELECT id FROM v3").returns(&["1"]),
+        sql("SELECT ok FROM v4").returns(&["t"]),
     ];
 
     // Act

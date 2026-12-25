@@ -76,40 +76,46 @@ fn comparisons(
         if !super::typed_constants::is_comparison(op) {
             return false;
         }
-        let (Expr::Column(column), Expr::StringLiteral(text)) = (left.as_ref(), right.as_ref())
-        else {
+        let (column, text, reversed) = match (left.as_ref(), right.as_ref()) {
+            (column @ Expr::Column(_), Expr::StringLiteral(text)) => (column, text, false),
+            (Expr::StringLiteral(text), column @ Expr::Column(_)) => (column, text, true),
+            _ => return false,
+        };
+        let Some(kind) = types.expression_type(column).filter(follows_session) else {
             return false;
         };
-        let Some(kind) = types.expression_type(left).filter(follows_session) else {
+        let Expr::Column(name) = column else {
             return false;
         };
-        let Ok(column) = crate::sql::ColumnIdentifierPath::parse(column) else {
+        let Ok(column) = crate::sql::ColumnIdentifierPath::parse(name) else {
             return false;
         };
-        let mut matches = tokens.iter().enumerate().filter(|(index, token)| {
+        for (index, token) in tokens.iter().enumerate() {
             if !literal_matches(sql, token, text) {
-                return false;
+                continue;
             }
-            let mut previous = tokens[..*index].iter().rev();
-            let Some(op) = previous.next() else {
-                return false;
+            let adjacent = if reversed {
+                adjacent_column(sql, tokens[index + 1..].iter())
+            } else {
+                adjacent_column(sql, tokens[..index].iter().rev())
             };
-            if !matches!(op.text(sql), "=" | "<" | ">") {
-                return false;
-            }
-            previous
-                .find(|token| !matches!(token.text(sql), "<" | ">" | "!"))
-                .and_then(|token| token.identifier(sql))
-                .is_some_and(|name| column.matches_field_name(&name))
-        });
-        if let Some((_, token)) = matches.next() {
-            if matches.next().is_none() {
-                found.push((*token, text.clone(), kind));
+            if adjacent.is_some_and(|name| column.matches_field_name(&name)) {
+                found.push((*token, text.clone(), kind.clone()));
             }
         }
         false
     });
     found
+}
+
+fn adjacent_column<'a>(sql: &str, mut tokens: impl Iterator<Item = &'a Token>) -> Option<String> {
+    let op = tokens.next()?;
+    if !matches!(op.text(sql), "=" | "<" | ">" | "!") {
+        return None;
+    }
+    tokens
+        .find(|token| !matches!(token.text(sql), "=" | "<" | ">" | "!"))?
+        .identifier(sql)
 }
 
 /// Match the VALUES list in order, accounting for the explicit target list.

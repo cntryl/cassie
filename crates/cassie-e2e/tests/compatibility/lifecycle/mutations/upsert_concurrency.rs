@@ -404,46 +404,109 @@ fn should_recheck_nonarbiter_uniqueness_given_owner_resolution_when_upsert_selec
 }
 
 #[test]
-fn should_retain_prior_transaction_keys_given_canceled_upsert_when_rollback_has_not_occurred() {
+fn should_release_prior_keys_when_a_canceled_upsert_aborts_the_transaction() {
     // Arrange
     current_thread_runtime().block_on(async {
-        let server=CompatibilityServer::start("upsert_prior_claims").await;
-        let (owner,owner_connection)=server.connect().await;
-        let (waiter,waiter_connection)=server.connect().await;
-        let (following,following_connection)=server.connect().await;
+        let server = CompatibilityServer::start("upsert_prior_claims").await;
+        let (owner, owner_connection) = server.connect().await;
+        let (waiter, waiter_connection) = server.connect().await;
+        let (following, following_connection) = server.connect().await;
         create_upsert_fixture(&owner).await;
         waiter.batch_execute("BEGIN").await.expect("begin waiter");
-        waiter.batch_execute("INSERT INTO compat_upsert_wait_rows VALUES(7,'prior',0)").await.expect("own earlier key");
-        let cancellation=waiter.cancel_token();
-        let pending=tokio::spawn(async move {
-            let result=waiter.query_one("INSERT INTO compat_upsert_wait_rows VALUES(1,'waiter',0) ON CONFLICT(id) DO UPDATE SET update_count=1 RETURNING id",&[]).await;
-            (waiter,result)
+        waiter
+            .batch_execute("INSERT INTO compat_upsert_wait_rows VALUES (7, 'prior', 0)")
+            .await
+            .expect("own earlier key");
+        let cancellation = waiter.cancel_token();
+        let pending = tokio::spawn(async move {
+            let result = waiter
+                .query_one(
+                    "INSERT INTO compat_upsert_wait_rows VALUES (1, 'waiter', 0) \
+                     ON CONFLICT (id) DO UPDATE SET update_count = 1 RETURNING id",
+                    &[],
+                )
+                .await;
+            (waiter, result)
         });
-        wait_for_upsert_boundary(&server,&pending).await;
+        wait_for_upsert_boundary(&server, &pending).await;
+
         // Act
         cancellation.cancel_query(NoTls).await.expect("cancel wait");
-        let (waiter,canceled)=tokio::time::timeout(Duration::from_secs(5),pending).await.expect("cancel finishes").expect("waiter task");
-        let following=start_waiting_key_seven(following);
-        wait_for_upsert_boundary(&server,&following).await;
-        owner.batch_execute("COMMIT").await.expect("owner key unaffected");
-        waiter.batch_execute("ROLLBACK").await.expect("release earlier key");
-        let row=tokio::time::timeout(Duration::from_secs(5),following).await.expect("rollback releases prior key").expect("following task").expect("following insert");
-        // Assert
-        assert_eq!(canceled.expect_err("canceled statement").as_db_error().expect("SQL error").code().code(),"57014");
-        assert_eq!(row.get::<_,String>(0),"following");
-        assert_eq!(server.cassie.metrics()["transactions"]["unique_waiters"],0);
-        drop((owner,waiter));server.shutdown(owner_connection).await;
-        waiter_connection.abort();following_connection.abort();
-        let _=waiter_connection.await;let _=following_connection.await;
-    });
-}
+        let (waiter, canceled) = tokio::time::timeout(Duration::from_secs(5), pending)
+            .await
+            .expect("cancel finishes")
+            .expect("waiter task");
+        let still_failed = waiter.batch_execute("SELECT 1").await;
+        let row = tokio::time::timeout(
+            Duration::from_secs(5),
+            following.query_one(
+                "INSERT INTO compat_upsert_wait_rows VALUES (7, 'following', 0) \
+                 ON CONFLICT (id) DO UPDATE SET update_count = 1 RETURNING inserted_by",
+                &[],
+            ),
+        )
+        .await
+        .expect("earlier key released before rollback")
+        .expect("following insert");
+        owner
+            .batch_execute("COMMIT")
+            .await
+            .expect("owner key unaffected");
+        waiter
+            .batch_execute("ROLLBACK")
+            .await
+            .expect("end failed transaction");
+        let stored = owner
+            .query(
+                "SELECT id, inserted_by FROM compat_upsert_wait_rows ORDER BY id",
+                &[],
+            )
+            .await
+            .expect("read committed rows");
 
-fn start_waiting_key_seven(
-    client: tokio_postgres::Client,
-) -> tokio::task::JoinHandle<Result<tokio_postgres::Row, tokio_postgres::Error>> {
-    tokio::spawn(async move {
-        client.query_one("INSERT INTO compat_upsert_wait_rows VALUES(7,'following',0) ON CONFLICT(id) DO UPDATE SET update_count=1 RETURNING inserted_by",&[]).await
-    })
+        // Assert
+        assert_eq!(
+            canceled
+                .expect_err("canceled statement")
+                .as_db_error()
+                .unwrap()
+                .code()
+                .code(),
+            "57014"
+        );
+        assert_eq!(
+            still_failed
+                .expect_err("aborted transaction")
+                .as_db_error()
+                .unwrap()
+                .code()
+                .code(),
+            "25P02"
+        );
+        assert_eq!(row.get::<_, String>(0), "following");
+        assert_eq!(stored.len(), 2);
+        assert_eq!(
+            (
+                stored[0].get::<_, i32>(0),
+                stored[0].get::<_, String>(1).as_str()
+            ),
+            (1, "owner")
+        );
+        assert_eq!(
+            (
+                stored[1].get::<_, i32>(0),
+                stored[1].get::<_, String>(1).as_str()
+            ),
+            (7, "following")
+        );
+        assert_eq!(server.cassie.metrics()["transactions"]["unique_waiters"], 0);
+        drop((owner, waiter, following));
+        server.shutdown(owner_connection).await;
+        waiter_connection.abort();
+        following_connection.abort();
+        let _ = waiter_connection.await;
+        let _ = following_connection.await;
+    });
 }
 
 #[test]

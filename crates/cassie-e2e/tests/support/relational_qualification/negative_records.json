@@ -16,8 +16,8 @@
     {
       "name": "case_incompatible",
       "sql": "SELECT CASE WHEN id=1 THEN n ELSE 'wrong' END AS v FROM r",
-      "sqlstate": "42601",
-      "message_fragment": "CASE result"
+      "sqlstate": "22P02",
+      "message_fragment": "invalid input syntax for type bigint: \"wrong\""
     },
     {
       "name": "recursive_arity",

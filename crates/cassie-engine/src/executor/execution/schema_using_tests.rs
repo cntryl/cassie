@@ -197,3 +197,77 @@ fn should_keep_prepared_using_owners_until_the_rewrite_boundary() {
     assert_eq!(controls.current_query_memory_bytes(), 0);
     assert_unmodified(&cassie, &session);
 }
+
+#[test]
+fn should_admit_an_inbound_child_before_validating_a_retyped_parent() {
+    // Arrange
+    let (session, cassie) = fixture();
+    for sql in [
+        "CREATE TABLE child (pid INT REFERENCES char_using(id), padding TEXT)",
+        "INSERT INTO child VALUES (1, repeat('a', 32768))",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect(sql);
+    }
+    let controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits {
+            query_memory_budget_bytes: 16 * 1024,
+            ..CassieRuntimeLimits::default()
+        },
+        Instant::now(),
+    );
+    let context = Context {
+        cassie: &cassie,
+        session: Some(&session),
+        controls: &controls,
+    };
+    let schema = cassie.catalog.get_schema("char_using").expect("parent");
+    let rows = [(schema.collection.clone(), serde_json::json!({"id": 1}))];
+
+    // Act
+    let result = context.validate_inbound_references(&schema, &rows, &["id"]);
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+    ));
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+    assert_unmodified(&cassie, &session);
+}
+
+#[test]
+fn should_stop_inbound_validation_between_child_rows_when_canceled() {
+    // Arrange
+    let (session, cassie) = fixture();
+    for sql in [
+        "CREATE TABLE child (pid INT REFERENCES char_using(id))",
+        "INSERT INTO child VALUES (1), (1)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect(sql);
+    }
+    let cancellation = QueryCancellationHandle::new();
+    let controls = QueryExecutionControls::with_cancellation(
+        &CassieRuntimeLimits::default(),
+        Instant::now(),
+        cancellation.clone(),
+    );
+    let context = Context {
+        cassie: &cassie,
+        session: Some(&session),
+        controls: &controls,
+    };
+    let schema = cassie.catalog.get_schema("char_using").expect("parent");
+    let rows = [(schema.collection.clone(), serde_json::json!({"id": 1}))];
+    AFTER_INBOUND_CHILD.with(|slot| *slot.borrow_mut() = Some(cancellation));
+
+    // Act
+    let result = context.validate_inbound_references(&schema, &rows, &["id"]);
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(QueryError::Cassie(CassieError::QueryCanceled))
+    ));
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+    assert_unmodified(&cassie, &session);
+}

@@ -13,7 +13,9 @@ use crate::sql::binder::retype_check_bounds;
 use crate::types::{DataType, FieldSchema};
 use cassie_catalog::CollectionSchema;
 use cassie_ddl::constraint_lifecycle::dropped_constraint_name;
+use cassie_runtime::memory::retained::{add, mul};
 use cassie_runtime::CassieError;
+use cassie_storage::adapter::RowDecode;
 
 /// The table as the type change leaves it.
 pub(super) struct Retyped {
@@ -56,7 +58,8 @@ impl Context<'_> {
             if child.name == parent.collection {
                 continue;
             }
-            let mut keys = catalog.get_constraints(&child.name);
+            let (mut keys, key_memory) =
+                catalog.retain_row_constraints(&child.name, self.controls)?;
             keys.retain(|key| {
                 key.references_field
                     .as_deref()
@@ -70,22 +73,57 @@ impl Context<'_> {
             if keys.is_empty() {
                 continue;
             }
-            let schema = catalog.get_schema(&child.name);
-            let mut references = ForeignKeyReferences::default();
-            let batches =
-                self.cassie
-                    .scan_documents_batched_for_session(self.session, &child.name, 1024)?;
-            for document in batches.into_iter().flatten() {
+            let (schema, _schema_memory) =
+                catalog.clone_schema_with_controls(&child.name, self.controls)?;
+            let check = |payload: &serde_json::Value| -> Result<(), QueryError> {
                 self.controls.check_interruption()?;
-                references.collect(&child.name, &keys, &document.payload, schema.as_ref())?;
+                // The key directory, its semantic keys and their raw values
+                // live only for this child. Admit them before collecting.
+                let bytes = add(
+                    mul(4, cassie_runtime::accounted::json::retained_bytes(payload)?)?,
+                    mul(2, key_memory.bytes())?,
+                )?;
+                let _references_memory = self.controls.reserve_query_memory(bytes)?;
+                let mut references = ForeignKeyReferences::default();
+                references.collect(&child.name, &keys, payload, schema.as_ref())?;
+                self.cassie.validate_foreign_key_references_with_rows(
+                    self.session,
+                    &child.name,
+                    &references,
+                    rows,
+                    Some((parent, self.controls)),
+                )?;
+                #[cfg(test)]
+                super::AFTER_INBOUND_CHILD.with(|slot| {
+                    if let Some(cancellation) = slot.borrow_mut().take() {
+                        cancellation.cancel();
+                    }
+                });
+                Ok(())
+            };
+            if let Some(session) = self
+                .session
+                .filter(|session| session.has_truncated(child.storage_id))
+            {
+                let staged = session.staged_write_snapshot(&child.name);
+                for (_, change) in staged.ordered_changes().iter() {
+                    if let crate::app::TransactionRowChange::Upsert(payload) = change {
+                        check(payload)?;
+                    }
+                }
+                continue;
             }
-            self.cassie.validate_foreign_key_references_with_rows(
-                self.session,
-                &child.name,
-                &references,
-                rows,
-                Some(parent),
-            )?;
+            let mut cursor = self
+                .cassie
+                .open_session_row_cursor(self.session, &child.name, RowDecode::Full, self.controls)?
+                .ok_or_else(|| {
+                    QueryError::General("missing child cursor for foreign key validation".into())
+                })?;
+            while let Some(document) =
+                cursor.next_accounted_document(&self.cassie.midge, self.controls)?
+            {
+                check(&document.document().payload)?;
+            }
         }
         Ok(())
     }

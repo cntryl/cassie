@@ -180,7 +180,7 @@ impl Context<'_> {
             table,
             references,
             &rows,
-            Some(schema),
+            Some((schema, self.controls)),
         )?;
         self.validate_inbound_references(schema, &rows, changed)
     }
@@ -726,6 +726,7 @@ thread_local! { static AFTER_PREPARED: std::cell::RefCell<Option<cassie_runtime:
 thread_local! {
     static AT_REWRITE: std::cell::Cell<(usize,usize,usize)> = const { std::cell::Cell::new((0,0,0)) };
     static BEFORE_REWRITE: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
+    static AFTER_INBOUND_CHILD: std::cell::RefCell<Option<cassie_runtime::controls::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]

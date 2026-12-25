@@ -2,6 +2,7 @@ use crate::types::semantic_index::{KeyedMap, KeyedSet};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Cassie, CassieSession, FieldConstraint};
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
 const REFERENCE_SCAN_BATCH_SIZE: usize = 1024;
@@ -195,7 +196,7 @@ impl Cassie {
         collection: &str,
         references: &ForeignKeyReferences,
         extra_rows: &[(String, serde_json::Value)],
-        extra_schema: Option<&cassie_catalog::CollectionSchema>,
+        extra_schema: Option<(&cassie_catalog::CollectionSchema, &QueryExecutionControls)>,
     ) -> Result<(), CassieError> {
         if references.is_empty() {
             return Ok(());
@@ -207,14 +208,14 @@ impl Cassie {
         let mut found = vec![false; references.len()];
         let mut lookups = super::foreign_key_lookup::ReferenceLookups::new(self, session);
         for (index, reference) in references.references.iter().enumerate() {
-            let latest_schema = extra_schema.filter(|schema| {
+            let latest_schema = extra_schema.filter(|(schema, _)| {
                 crate::catalog::name_matches(&schema.collection, &reference.referenced_table)
             });
             let value = latest_schema.map_or_else(
                 || self.canonical_referenced_value(reference),
-                |schema| Self::canonical_referenced_value_in(reference, Some(schema)),
+                |(schema, _)| Self::canonical_referenced_value_in(reference, Some(schema)),
             );
-            if self.extra_rows_hold_reference(reference, &value, extra_rows, latest_schema) {
+            if self.extra_rows_hold_reference(reference, &value, extra_rows, latest_schema)? {
                 found[index] = true;
                 continue;
             }
@@ -222,15 +223,16 @@ impl Cassie {
                 || extra_rows.iter().any(|(table, _)| {
                     crate::catalog::name_matches(table, &reference.referenced_table)
                 });
-            if !authoritative_replacement {
-                if let Some(held) = lookups.holds(
-                    &reference.referenced_table,
-                    &reference.referenced_column,
-                    &value,
-                )? {
-                    found[index] = held;
-                    continue;
-                }
+            if authoritative_replacement {
+                continue;
+            }
+            if let Some(held) = lookups.holds(
+                &reference.referenced_table,
+                &reference.referenced_column,
+                &value,
+            )? {
+                found[index] = held;
+                continue;
             }
             let referenced_schema = self.catalog.get_schema(&reference.referenced_table);
             let pending = match pending_by_table.entry(reference.referenced_table.as_str()) {
@@ -253,19 +255,11 @@ impl Cassie {
         }
 
         for (table, mut pending) in pending_by_table {
-            let authoritative_replacement = extra_schema
-                .is_some_and(|schema| crate::catalog::name_matches(&schema.collection, table))
-                || extra_rows
-                    .iter()
-                    .any(|(row_table, _)| crate::catalog::name_matches(row_table, table));
             let columns = pending
                 .keys()
                 .map(|(column, _)| *column)
                 .collect::<BTreeSet<_>>();
             let table_schema = self.catalog.get_schema(table);
-            if authoritative_replacement {
-                continue;
-            }
             let batches =
                 self.scan_documents_batched_for_session(session, table, REFERENCE_SCAN_BATCH_SIZE)?;
             'documents: for document in batches.into_iter().flatten() {
@@ -296,22 +290,30 @@ impl Cassie {
         reference: &ForeignKeyReference,
         value: &serde_json::Value,
         extra_rows: &[(String, serde_json::Value)],
-        extra_schema: Option<&cassie_catalog::CollectionSchema>,
-    ) -> bool {
-        extra_rows.iter().any(|(table, payload)| {
-            crate::catalog::name_matches(table, &reference.referenced_table)
-                && payload
-                    .get(&reference.referenced_column)
-                    .is_some_and(|held| {
-                        let stored = extra_schema
-                            .is_none()
-                            .then(|| self.catalog.get_schema(table))
-                            .flatten();
-                        let schema = extra_schema.or(stored.as_ref());
-                        column_value_key(schema, &reference.referenced_column, held)
-                            == column_value_key(schema, &reference.referenced_column, value)
-                    })
-        })
+        extra_schema: Option<(&cassie_catalog::CollectionSchema, &QueryExecutionControls)>,
+    ) -> Result<bool, CassieError> {
+        for (table, payload) in extra_rows {
+            if let Some((_, controls)) = extra_schema {
+                controls.check_interruption()?;
+            }
+            if !crate::catalog::name_matches(table, &reference.referenced_table) {
+                continue;
+            }
+            let Some(held) = payload.get(&reference.referenced_column) else {
+                continue;
+            };
+            let stored = extra_schema
+                .is_none()
+                .then(|| self.catalog.get_schema(table))
+                .flatten();
+            let schema = extra_schema.map(|(schema, _)| schema).or(stored.as_ref());
+            if column_value_key(schema, &reference.referenced_column, held)
+                == column_value_key(schema, &reference.referenced_column, value)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn check_missing_reference(

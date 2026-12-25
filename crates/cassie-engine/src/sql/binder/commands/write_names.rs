@@ -719,7 +719,19 @@ impl Relations<'_> {
         }
         let problem = if self.unseen(reference.reach, &qualifier) {
             "invalid reference to"
-        } else if reference.nested {
+        } else if reference.nested
+            && !self.visible(reference.reach).any(|relation| {
+                relation.names.iter().any(|name| {
+                    let parts = crate::catalog::split_identifier_path(name);
+                    let written = crate::catalog::split_identifier_path(&qualifier);
+                    matches!((parts, written), (Ok(parts), Ok(written))
+                    if parts.len() == written.len()
+                        && parts.iter().zip(written).all(|(a, b)| a.eq_ignore_ascii_case(&b)))
+                })
+            })
+        {
+            // A different relation may belong to the subquery. A case-only
+            // spelling mismatch with the target cannot bind to that target.
             return Ok(());
         } else {
             "missing"

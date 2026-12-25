@@ -99,7 +99,7 @@ pub(super) fn bind_select_with_lateral_fields(
     let projection_aliases =
         super::grouped_projection::prepare(&mut select, &known_fields, catalog, &scope)?;
     if set.is_some() {
-        super::aliases::order_outputs::place_set_order_names(&mut select, &known_fields)?;
+        super::aliases::order_outputs::place_set_order_names(&mut select)?;
     }
     validate_bound_select_references(
         &select,

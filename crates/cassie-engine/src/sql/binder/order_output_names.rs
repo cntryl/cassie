@@ -87,6 +87,28 @@ pub(in crate::sql::binder) fn read_output_names(
     lateral_fields: &HashSet<String>,
     set: bool,
 ) -> Result<(), CassieError> {
+    if set {
+        for order in &select.order {
+            if order.position.is_some() {
+                continue;
+            }
+            let Expr::Column(name) = &order.expr else {
+                return Err(CassieError::Unsupported(
+                    "ORDER BY on a set operation requires an output column name or position".into(),
+                ));
+            };
+            if !is_bare(name) {
+                let qualifier = name
+                    .rsplit_once('.')
+                    .map_or(name.as_str(), |(table, _)| table);
+                return Err(cassie_runtime::DiagnosticError::new(
+                    "42P01",
+                    format!("missing FROM-clause entry for table \"{qualifier}\""),
+                )
+                .into());
+            }
+        }
+    }
     let sorts_join = !set
         && matches!(select.source, QuerySource::Join { .. })
         && select.order.iter().any(|order| bare(&order.expr).is_some());
@@ -146,7 +168,15 @@ fn read_shared_order_names(
     source: &Source<'_>,
 ) -> Result<(), CassieError> {
     for order in &mut select.order {
-        let Some(name) = bare(&order.expr).filter(|name| source.shares(name)) else {
+        let Some(name) = bare(&order.expr).filter(|name| {
+            source.shares(name)
+                || source.spaces.iter().any(|space| {
+                    space.fields.iter().any(|(visible, physical)| {
+                        visible != physical
+                            && *physical == ColumnIdentifierPath::reference_field_key(name)
+                    })
+                })
+        }) else {
             continue;
         };
         let read = match output_reading(&select.projection, source, name)? {
@@ -209,11 +239,9 @@ fn read_distinct_names(
 ///
 /// # Errors
 ///
-/// Returns that several outputs have the name, or that none has it and it is a
-/// column that several sources have.
+/// Returns that several outputs have the name or none has it.
 pub(in crate::sql::binder) fn place_set_order_names(
     select: &mut SelectStatement,
-    fields: &HashSet<String>,
 ) -> Result<(), CassieError> {
     // The places of the columns after a `*` are not those of their items.
     if select.projection.iter().any(is_star) {
@@ -231,10 +259,7 @@ pub(in crate::sql::binder) fn place_set_order_names(
         match (places.next(), places.next()) {
             (Some((place, _)), None) => order.position = Some(OrderPosition::Output(place)),
             (Some(_), Some(_)) => return Err(CassieError::AmbiguousColumn(name.to_owned())),
-            (None, _) if fields.contains(&format!("__cassie_ambiguous__.{name}")) => {
-                return Err(CassieError::UndefinedColumn(name.to_owned()));
-            }
-            (None, _) => {}
+            (None, _) => return Err(CassieError::UndefinedColumn(name.to_owned())),
         }
     }
     Ok(())
@@ -316,6 +341,9 @@ pub(in crate::sql::binder) fn order_by_distinct_keys(
     select: &mut SelectStatement,
     fields: &HashSet<String>,
 ) -> Result<(), CassieError> {
+    if select.distinct && select.distinct_on.is_empty() {
+        validate_distinct_order(select)?;
+    }
     let mut keys: Vec<&Expr> = Vec::new();
     for key in &select.distinct_on {
         if !keys.iter().any(|known| same_key(known, key)) {
@@ -348,6 +376,32 @@ pub(in crate::sql::binder) fn order_by_distinct_keys(
         }
     }
     select.order.append(&mut added);
+    Ok(())
+}
+
+/// Every plain DISTINCT sort key must itself be projected. Resolve aliases
+/// first so that a name alone can refer to an output expression.
+fn validate_distinct_order(select: &SelectStatement) -> Result<(), CassieError> {
+    for order in &select.order {
+        if order.position.is_some() || alias_expr(&order.expr, &select.projection).is_some() {
+            continue;
+        }
+        let projected = select.projection.iter().any(|item| match item {
+            SelectItem::Column { name, .. } => same_key(&Expr::Column(name.clone()), &order.expr),
+            SelectItem::Expr { expr, .. } => expr.structurally_eq(&order.expr),
+            SelectItem::Function { function, .. } => matches!(&order.expr, Expr::Function(call)
+                if function.structurally_eq(call)),
+            SelectItem::Wildcard => matches!(order.expr, Expr::Column(_)),
+            SelectItem::WindowFunction { .. } => false,
+        });
+        if !projected {
+            return Err(cassie_runtime::DiagnosticError::new(
+                "42P10",
+                "for SELECT DISTINCT, ORDER BY expressions must appear in select list",
+            )
+            .into());
+        }
+    }
     Ok(())
 }
 

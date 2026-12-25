@@ -79,6 +79,16 @@ pub fn normalize_relation_path(
             }
             Ok(canonical_relation_name(&context.database, &schema, &name))
         }
+        ParsedName::DatabaseQualified {
+            database,
+            schema,
+            name,
+        } if database == context.database => {
+            if is_system_schema(&schema) {
+                return Ok(canonical_schema_name(&schema, &name));
+            }
+            Ok(canonical_relation_name(&database, &schema, &name))
+        }
         ParsedName::DatabaseQualified { .. } => Err(CassieError::Unsupported(
             "cross-database relation references are not supported".to_string(),
         )),
@@ -121,7 +131,7 @@ pub fn normalize_new_relation_path(
     let target_schema = match &parsed {
         ParsedName::Unqualified(_) => Some(context.current_schema().to_string()),
         ParsedName::SchemaQualified { schema, .. } => Some(schema.clone()),
-        ParsedName::DatabaseQualified { .. } => None,
+        ParsedName::DatabaseQualified { schema, .. } => Some(schema.clone()),
     };
     if target_schema.is_some_and(|schema| is_system_schema(&schema)) {
         return Err(CassieError::InsufficientPrivilege);
@@ -422,6 +432,15 @@ fn resolve_scoped_relation_name(
                 name: candidate,
             })
         }
+        ParsedName::DatabaseQualified {
+            database,
+            schema,
+            name,
+        } if database == context.database => resolve_scoped_relation_name(
+            ParsedName::SchemaQualified { schema, name },
+            catalog,
+            context,
+        ),
         ParsedName::DatabaseQualified { .. } => Err(CassieError::Unsupported(
             "cross-database relation references are not supported".to_string(),
         )),

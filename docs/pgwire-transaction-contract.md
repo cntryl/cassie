@@ -654,6 +654,12 @@ writes every other row as the transaction last left it:
   have, or another open transaction owns the committed row. The same holds when
   the action has a subquery and the transaction changed any schema after the
   upsert: names in the subquery may stand for other columns by then.
+- For [#2102](https://github.com/cntryl/cassie/issues/2102), a later ordinary
+  write after an upsert's `RETURNING` can use a provisional value. An update
+  or delete of the same table can also miss the winning row, even when the
+  upsert has no `RETURNING` and the later statement finds no rows. COMMIT
+  refuses with `40001` if it would have to repeat such a proposal. Rolling
+  back the later statement to a savepoint restores retry eligibility.
 - A conflict on a key that no upsert of the row proposed, or that its
   `ON CONFLICT` clause does not name, returns `23505`.
 - An upsert can also find the committed row while the transaction still holds

@@ -290,12 +290,12 @@ impl ConflictResolution<'_> {
         rows: &ProposedRows<'_>,
     ) -> Result<(), QueryError> {
         let mut moved = None;
-        for intent in intents.iter() {
+        for (intent, dependent_write) in intents.with_dependencies() {
             let Some(row) = rows.get(&row_of(intent)) else {
                 continue;
             };
             let is_repeated = row.is_duplicate && row.is_repeatable();
-            if is_repeated && !self.subquery_may_have_changed(intent) {
+            if is_repeated && !dependent_write && !self.subquery_may_have_changed(intent) {
                 continue;
             }
             if is_repeated || self.meets_committed_row(intent)? {

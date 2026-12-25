@@ -67,3 +67,97 @@ fn should_apply_a_later_update_to_the_row_that_won_the_key() {
     // Assert
     assert_serial(&outcome, &[vec![Value::Int64(2), Value::Int64(100)]]);
 }
+
+/// Refs #2102.
+#[test]
+fn should_keep_the_winner_and_discard_a_dependent_write_on_a_lost_upsert() {
+    // Arrange
+    let fixture = sql_fixture("issue-upsert-race-refused", &SETUP);
+    let other = fixture.cassie.create_session("other", None);
+    fixture.execute("BEGIN").expect("begin");
+    assert_eq!(fixture.rows(UPSERT), [[Value::Int64(1)]]);
+    fixture
+        .execute("INSERT INTO logins VALUES (10, 1)")
+        .expect("child");
+    fixture
+        .cassie
+        .execute_sql(&other, WINNER, vec![])
+        .expect("winner");
+
+    // Act
+    let error = fixture.error("COMMIT");
+
+    // Assert
+    assert_eq!(error.sql_state(), "40001");
+    assert_eq!(
+        fixture.rows("SELECT id, seen FROM users"),
+        [[Value::Int64(2), Value::Int64(0)]]
+    );
+    assert!(fixture.rows("SELECT id FROM logins").is_empty());
+}
+
+/// Refs #2102.
+#[test]
+fn should_retry_a_lost_upsert_after_rolling_back_the_dependent_write() {
+    // Arrange
+    let fixture = sql_fixture("issue-upsert-race-savepoint", &SETUP);
+    let other = fixture.cassie.create_session("other", None);
+    fixture.execute("BEGIN").expect("begin");
+    assert_eq!(fixture.rows(UPSERT), [[Value::Int64(1)]]);
+    fixture
+        .execute("SAVEPOINT before_child")
+        .expect("savepoint");
+    fixture
+        .execute("INSERT INTO logins VALUES (10, 1)")
+        .expect("child");
+    fixture
+        .execute("ROLLBACK TO before_child")
+        .expect("rollback");
+    fixture
+        .cassie
+        .execute_sql(&other, WINNER, vec![])
+        .expect("winner");
+
+    // Act
+    fixture
+        .execute("COMMIT")
+        .expect("retry the original upsert");
+
+    // Assert
+    assert_eq!(
+        fixture.rows("SELECT id, seen FROM users"),
+        [[Value::Int64(2), Value::Int64(1)]]
+    );
+    assert!(fixture.rows("SELECT id FROM logins").is_empty());
+}
+
+/// Refs #2102.
+#[test]
+fn should_refuse_a_lost_upsert_when_a_later_write_missed_the_winner() {
+    for later in [
+        "UPDATE users SET seen = 100 WHERE id = 2",
+        "DELETE FROM users WHERE id = 2",
+    ] {
+        // Arrange
+        let fixture = sql_fixture("issue-upsert-race-missed", &SETUP);
+        let other = fixture.cassie.create_session("other", None);
+        let upsert = UPSERT.strip_suffix(" RETURNING id").expect("plain upsert");
+        fixture.execute("BEGIN").expect("begin");
+        fixture.execute(upsert).expect("upsert without RETURNING");
+        fixture.execute(later).expect(later);
+        fixture
+            .cassie
+            .execute_sql(&other, WINNER, vec![])
+            .expect("winner");
+
+        // Act
+        let error = fixture.error("COMMIT");
+
+        // Assert
+        assert_eq!(error.sql_state(), "40001", "{later}");
+        assert_eq!(
+            fixture.rows("SELECT id, seen FROM users"),
+            [[Value::Int64(2), Value::Int64(0)]]
+        );
+    }
+}

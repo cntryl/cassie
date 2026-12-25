@@ -42,6 +42,8 @@ pub(crate) struct ConflictSource {
 #[derive(Debug)]
 pub(crate) struct SharedConflictSource {
     source: ConflictSource,
+    /// A later statement can use the provisional result of this upsert.
+    returned: bool,
     memory: QueryMemoryReservation,
 }
 
@@ -70,6 +72,7 @@ impl SharedConflictSource {
         )?)?;
         // Retry needs only the target, conflict clause and target alias. The
         // source and RETURNING have already executed.
+        let returned = !statement.returning.is_empty();
         let statement = InsertStatement {
             table: statement.table.clone(),
             on_conflict: statement.on_conflict.clone(),
@@ -84,6 +87,7 @@ impl SharedConflictSource {
             casts: Vec::new(),
         };
         Ok(Arc::new(Self {
+            returned,
             source: ConflictSource {
                 statement,
                 params: params.to_vec(),
@@ -113,7 +117,11 @@ impl SharedConflictSource {
             )?;
             settle_remap(&mut memory, retained)?;
         }
-        Ok(Arc::new(Self { source, memory }))
+        Ok(Arc::new(Self {
+            source,
+            returned: self.returned,
+            memory,
+        }))
     }
 }
 
@@ -242,26 +250,48 @@ fn settle_remap(memory: &mut QueryMemoryReservation, retained: usize) -> Result<
     Ok(())
 }
 
+/// Whether a later statement relied on a proposal belongs to the particular
+/// transaction version. Savepoints still share the payload of the intent.
+#[derive(Debug, Clone)]
+struct Entry {
+    intent: Arc<OwnedConflictIntent>,
+    dependent_write: bool,
+}
+
 /// One version of the list. The versions that savepoints and statements keep
 /// share all parts of `entries` that were full when they parted.
 #[derive(Debug)]
 struct IntentDirectory {
-    entries: SharedList<Arc<OwnedConflictIntent>>,
+    entries: SharedList<Entry>,
     memory: QueryMemoryReservation,
 }
 
 impl IntentDirectory {
     /// What a version with this many intents keeps alive besides them.
     const fn bytes(intents: usize) -> usize {
-        size_of::<Self>()
-            + 2 * size_of::<usize>()
-            + SharedList::<Arc<OwnedConflictIntent>>::pushed_bytes(intents)
+        size_of::<Self>() + 2 * size_of::<usize>() + SharedList::<Entry>::pushed_bytes(intents)
     }
 }
 
 /// The upserts of proposed rows, in the order in which they ran.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ConflictIntents(Option<Arc<IntentDirectory>>);
+
+impl super::CassieSession {
+    /// Record dependencies only on the working statement fork. A failed write
+    /// drops its fork, and a savepoint keeps the preceding directory.
+    pub(crate) fn note_later_write(
+        &self,
+        row_target: Option<&str>,
+        controls: &QueryExecutionControls,
+    ) -> Result<(), CassieError> {
+        let mut transaction = self.transaction.lock();
+        self.ensure_operation_current_locked(&transaction)?;
+        transaction
+            .conflict_intents
+            .note_later_write(row_target, controls)
+    }
+}
 
 impl ConflictIntents {
     pub(crate) fn len(&self) -> usize {
@@ -274,8 +304,46 @@ impl ConflictIntents {
         self.len() == 0
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &Arc<OwnedConflictIntent>> + '_ {
+    fn entries(&self) -> impl Iterator<Item = &Entry> + '_ {
         self.0.iter().flat_map(|directory| directory.entries.iter())
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Arc<OwnedConflictIntent>> + '_ {
+        self.entries().map(|entry| &entry.intent)
+    }
+
+    pub(crate) fn with_dependencies(&self) -> impl Iterator<Item = (&OwnedConflictIntent, bool)> {
+        self.entries()
+            .map(|entry| (entry.intent.as_ref(), entry.dependent_write))
+    }
+
+    fn note_later_write(
+        &mut self,
+        row_target: Option<&str>,
+        controls: &QueryExecutionControls,
+    ) -> Result<(), CassieError> {
+        // A client may feed a returned value into an ordinary write. An UPDATE
+        // or DELETE can also miss the concurrent winner on the same table,
+        // so its dependency exists even when the statement matched no rows.
+        let affected = |entry: &Entry| {
+            let source = &entry.intent.source;
+            source.returned || row_target == Some(source.statement.table.as_str())
+        };
+        if !self
+            .entries()
+            .any(|entry| !entry.dependent_write && affected(entry))
+        {
+            return Ok(());
+        }
+        let mut marked = Self::default();
+        for entry in self.entries() {
+            controls.check_interruption()?;
+            let mut entry = entry.clone();
+            entry.dependent_write |= affected(&entry);
+            marked.push(entry, Some(controls))?;
+        }
+        *self = marked;
+        Ok(())
     }
 
     pub(super) fn clear(&mut self) {
@@ -299,7 +367,13 @@ impl ConflictIntents {
             catalog_version,
             controls,
         )?;
-        self.push(intent, Some(controls))
+        self.push(
+            Entry {
+                intent,
+                dependent_write: false,
+            },
+            Some(controls),
+        )
     }
 
     pub(super) fn published(
@@ -318,18 +392,18 @@ impl ConflictIntents {
             return Err(changed_intents());
         }
         let mut merged = self.clone();
-        for intent in working.iter().skip(base.len()) {
-            merged.push(Arc::clone(intent), controls)?;
+        for entry in working.entries().skip(base.len()) {
+            merged.push(entry.clone(), controls)?;
         }
         Ok(merged)
     }
 
     fn is_prefix_of(&self, longer: &Self) -> bool {
         self.len() <= longer.len()
-            && self
-                .iter()
-                .zip(longer.iter())
-                .all(|(one, other)| Arc::ptr_eq(one, other))
+            && self.entries().zip(longer.entries()).all(|(one, other)| {
+                Arc::ptr_eq(&one.intent, &other.intent)
+                    && one.dependent_write == other.dependent_write
+            })
     }
 
     fn same_directory(&self, other: &Self) -> bool {
@@ -344,25 +418,25 @@ impl ConflictIntents {
     /// only its last part is copied.
     fn push(
         &mut self,
-        intent: Arc<OwnedConflictIntent>,
+        entry: Entry,
         controls: Option<&QueryExecutionControls>,
     ) -> Result<(), CassieError> {
         let bytes = IntentDirectory::bytes(self.len() + 1);
         if let Some(owner) = self.0.as_mut().and_then(Arc::get_mut) {
             let added = bytes.saturating_sub(owner.memory.bytes());
             owner.memory.try_grow(added)?;
-            owner.entries.push(intent);
+            owner.entries.push(entry);
             return Ok(());
         }
         let memory = match controls {
             Some(controls) => controls.reserve_query_memory(bytes)?,
-            None => intent.memory.try_sibling(bytes)?,
+            None => entry.intent.memory.try_sibling(bytes)?,
         };
         let mut entries = self
             .0
             .as_ref()
             .map_or_else(SharedList::default, |shared| shared.entries.clone());
-        entries.push(intent);
+        entries.push(entry);
         self.0 = Some(Arc::new(IntentDirectory { entries, memory }));
         Ok(())
     }
@@ -386,8 +460,8 @@ impl ConflictIntents {
             return Ok(self.clone());
         }
         let mut filtered = Self::default();
-        for intent in self.iter().filter(|intent| keep(intent)) {
-            filtered.push(Arc::clone(intent), controls)?;
+        for entry in self.entries().filter(|entry| keep(&entry.intent)) {
+            filtered.push(entry.clone(), controls)?;
         }
         Ok(filtered)
     }
@@ -463,7 +537,8 @@ impl ConflictIntents {
         let mut remapped = Self::default();
         // The rows of one statement are neighbours and go on sharing one source.
         let mut latest: Option<(&Arc<SharedConflictSource>, Arc<SharedConflictSource>)> = None;
-        for old in self.iter() {
+        for prior in self.entries() {
+            let old = &prior.intent;
             if let Some(controls) = controls {
                 controls.check_interruption()?;
             }
@@ -480,7 +555,13 @@ impl ConflictIntents {
             } else {
                 Arc::clone(old)
             };
-            remapped.push(entry, controls)?;
+            remapped.push(
+                Entry {
+                    intent: entry,
+                    dependent_write: prior.dependent_write,
+                },
+                controls,
+            )?;
         }
         *self = remapped;
         Ok(())

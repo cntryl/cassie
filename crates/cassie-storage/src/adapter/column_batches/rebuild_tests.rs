@@ -5,6 +5,7 @@ use cassie_runtime::controls::{ExecutionSettings, QueryExecutionControls};
 
 use super::rebuild::prepared_record_batches;
 use super::{ColumnBatchScanDecision, IndexKind, IndexMeta, Midge};
+use crate::adapter::QueryStorageRequest;
 
 #[test]
 fn should_split_prepared_column_records_at_the_native_validation_byte_budget() {

@@ -21,6 +21,101 @@ enum RebuildTarget {
 
 type ChunkRecord<'a> = (Vec<u8>, &'a [u8]);
 
+fn column_batch_manifest_upper_bound(metadata_bytes: usize) -> Result<usize, CassieError> {
+    cassie_core::request::accounted::retained::add(
+        cassie_core::request::accounted::retained::mul(metadata_bytes, 4)?,
+        4_096,
+    )
+    .map_err(Into::into)
+}
+
+fn column_batch_metadata_retained_bytes(
+    metadata: &ColumnBatchMetadata,
+) -> Result<usize, CassieError> {
+    use cassie_core::request::accounted::retained::{add, mul};
+    use std::mem::size_of;
+
+    let mut bytes = size_of::<ColumnBatchMetadata>();
+    bytes = add(bytes, metadata.collection.capacity())?;
+    bytes = add(bytes, metadata.index_name.capacity())?;
+    bytes = add(
+        bytes,
+        mul(metadata.fields.capacity(), size_of::<String>())?,
+    )?;
+    for field in &metadata.fields {
+        bytes = add(bytes, field.capacity())?;
+    }
+    bytes = add(
+        bytes,
+        mul(
+            metadata.segments.capacity(),
+            size_of::<super::ColumnBatchSegmentMeta>(),
+        )?,
+    )?;
+    for segment in &metadata.segments {
+        bytes = add(bytes, column_batch_segment_retained_bytes(segment, false)?)?;
+    }
+    Ok(bytes)
+}
+
+fn column_batch_segment_retained_bytes(
+    segment: &super::ColumnBatchSegmentMeta,
+    include_inline: bool,
+) -> Result<usize, CassieError> {
+    use cassie_core::request::accounted::retained::{add, mul, value_clone_bytes};
+    use std::mem::size_of;
+
+    let mut bytes = if include_inline {
+        size_of::<super::ColumnBatchSegmentMeta>()
+    } else {
+        0
+    };
+    bytes = add(
+        bytes,
+        segment.row_id_start.as_ref().map_or(0, String::capacity),
+    )?;
+    bytes = add(
+        bytes,
+        segment.row_id_end.as_ref().map_or(0, String::capacity),
+    )?;
+    bytes = add(bytes, segment.row_ids.logical_type.capacity())?;
+    bytes = add(bytes, segment.row_ids.codec_name.capacity())?;
+    bytes = add(bytes, segment.row_ids.checksum_sha256.capacity())?;
+    bytes = add(bytes, segment.summary_checksum.capacity())?;
+    bytes = add(
+        bytes,
+        mul(
+            segment.field_chunks.len().saturating_mul(2),
+            size_of::<(String, super::ColumnBatchChunkMeta)>(),
+        )?,
+    )?;
+    for (field, chunk) in &segment.field_chunks {
+        bytes = add(bytes, field.capacity())?;
+        bytes = add(bytes, chunk.logical_type.capacity())?;
+        bytes = add(bytes, chunk.codec_name.capacity())?;
+        bytes = add(bytes, chunk.checksum_sha256.capacity())?;
+    }
+    bytes = add(
+        bytes,
+        mul(
+            segment.summaries.len().saturating_mul(2),
+            size_of::<(String, super::ColumnBatchFieldSummary)>(),
+        )?,
+    )?;
+    for (field, summary) in &segment.summaries {
+        bytes = add(bytes, field.capacity())?;
+        if let Some(value) = &summary.min {
+            bytes = add(bytes, size_of::<crate::types::Value>())?;
+            bytes = add(bytes, value_clone_bytes(value)?)?;
+        }
+        if let Some(value) = &summary.max {
+            bytes = add(bytes, size_of::<crate::types::Value>())?;
+            bytes = add(bytes, value_clone_bytes(value)?)?;
+        }
+    }
+    Ok(bytes)
+}
+
 impl Midge {
     /// Rebuilds one restored column index without retaining the source
     /// relation. Each controlled segment is encoded, persisted, and released
@@ -103,9 +198,9 @@ impl Midge {
                     &documents[..segment_size],
                     row_id_end,
                     &mut segments,
+                    &mut metadata_memory,
                     controls,
                 )?;
-                metadata_memory.try_grow(std::mem::size_of::<super::ColumnBatchSegmentMeta>())?;
                 documents.drain(..segment_size);
                 segment_memories.drain(..segment_size);
                 segment_id = segment_id.checked_add(1).ok_or_else(|| {
@@ -122,9 +217,9 @@ impl Midge {
                 &documents,
                 None,
                 &mut segments,
+                &mut metadata_memory,
                 controls,
             )?;
-            metadata_memory.try_grow(std::mem::size_of::<super::ColumnBatchSegmentMeta>())?;
             documents.clear();
             segment_memories.clear();
         }
@@ -144,8 +239,18 @@ impl Midge {
             segment_size,
             segments,
         };
+        let metadata_bytes = column_batch_metadata_retained_bytes(&metadata)?;
+        if metadata_bytes > metadata_memory.bytes() {
+            metadata_memory.try_grow(metadata_bytes - metadata_memory.bytes())?;
+        }
+        let manifest_bytes = column_batch_manifest_upper_bound(metadata_bytes)?;
+        metadata_memory.try_grow(manifest_bytes)?;
         let manifest = encode_manifest(&metadata)?;
-        metadata_memory.try_grow(manifest.len())?;
+        metadata_memory.shrink_to(
+            metadata_bytes
+                .saturating_add(manifest.len())
+                .min(metadata_memory.bytes()),
+        );
         let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
         tx.put(
             Self::column_batch_metadata_key(relation_id, index_id),
@@ -169,15 +274,17 @@ impl Midge {
         documents: &[super::DocumentRef],
         row_id_end: Option<String>,
         segments: &mut Vec<super::ColumnBatchSegmentMeta>,
+        metadata_memory: &mut crate::adapter::QueryMemoryReservation,
         controls: &StorageRequestContext<'_>,
     ) -> Result<(), CassieError> {
         controls.check_interruption()?;
         let mut workspace = controls.reserve_query_memory(0)?;
         let source_bytes = documents.iter().try_fold(0usize, |bytes, document| {
-            cassie_runtime::memory::retained::add(
+            let payload_bytes =
+                cassie_core::request::accounted::json::retained_bytes(&document.payload)?;
+            cassie_core::request::accounted::retained::add(
                 bytes,
-                cassie_runtime::accounted::json::retained_bytes(&document.payload)?
-                    .saturating_add(document.id.len()),
+                payload_bytes.saturating_add(document.id.len()),
             )
         })?;
         workspace.try_grow(source_bytes.saturating_mul(4).saturating_add(4096))?;
@@ -206,7 +313,24 @@ impl Midge {
         controls.check_interruption()?;
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
-        segments.push(encoded.metadata.clone());
+        let segment = encoded.metadata.clone();
+        let old_capacity = segments.capacity();
+        let retained = column_batch_segment_retained_bytes(&segment, false)?;
+        metadata_memory.try_grow(retained)?;
+        if segments.len() == old_capacity {
+            let next_capacity = old_capacity.saturating_mul(2).max(4);
+            metadata_memory.try_grow(
+                next_capacity
+                    .checked_sub(old_capacity)
+                    .and_then(|growth| {
+                        growth.checked_mul(std::mem::size_of::<super::ColumnBatchSegmentMeta>())
+                    })
+                    .ok_or_else(|| {
+                        CassieError::ResourceLimit("column metadata capacity overflow".into())
+                    })?,
+            )?;
+        }
+        segments.push(segment);
         Ok(())
     }
 

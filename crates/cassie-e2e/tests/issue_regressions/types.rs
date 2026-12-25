@@ -187,6 +187,11 @@ fn should_calculate_with_the_decimal_type_of_a_mixed_expression() {
              = 3.5",
         )
         .returns(&["1"]),
+        sql(
+            "SELECT count(*) FROM t a LEFT JOIN t b ON CASE WHEN a.id = 1 THEN 1.5 ELSE b.n END \
+             / 2 = 0.75 WHERE b.id IS NOT NULL",
+        )
+        .returns(&["1"]),
     ];
 
     // Act

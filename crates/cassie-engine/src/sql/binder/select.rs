@@ -670,6 +670,11 @@ fn validate_join_source(
     let types =
         super::coalesce_results::ResultTypes::for_cte_scope(joined, &[], catalog, context, scope)?;
     if let QuerySource::Join { on, .. } = joined {
+        // A join predicate is bound before the SELECT's other expressions.
+        // Resolve the common CASE type before arithmetic chooses its operator.
+        if on.any_descendant_or_self(&mut |node| matches!(node, Expr::Case { .. })) {
+            *on = super::case_unify::unify_case_results(on, &|expr| types.expression_type(expr));
+        }
         super::boolean_contexts::validate_predicate(on, &types, "JOIN ON", catalog, context)?;
         validate_expression_operand_families(on, &field_types)?;
         super::json_predicates::rewrite(on, &field_types);

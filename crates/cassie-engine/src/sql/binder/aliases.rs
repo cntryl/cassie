@@ -230,10 +230,11 @@ fn aliased_namespace(
             .enumerate()
             .filter_map(|(index, field)| field.hidden.then_some(index))
             .collect();
-        let reserved_identity = schemas
-            .fields
-            .iter()
-            .any(|field| field.hidden && field.lookup_visible);
+        let reserved_identity = base_identity(source, catalog)
+            || schemas
+                .fields
+                .iter()
+                .any(|field| field.hidden && field.lookup_visible);
         (namespace_fields(&schemas), identities, reserved_identity)
     };
     Ok(Namespace {

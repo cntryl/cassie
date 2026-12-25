@@ -149,7 +149,22 @@ fn mentioned(select: &SelectStatement) -> (Vec<String>, Vec<ParsedStatement>) {
             false
         })
     };
-    any_expression(select, &mut read);
+    // A bare ORDER BY label reads the projection, including the label a
+    // positional key was lowered to. It cannot be a separate outer column.
+    let mut scoped = select.clone();
+    scoped.order.retain(|order| {
+        let Expr::Column(name) = &order.expr else {
+            return true;
+        };
+        !ColumnIdentifierPath::parse(name).is_ok_and(|path| {
+            !path.is_qualified() && labels(select).any(|label| path.matches_field_name(label))
+        })
+    });
+    let visited = clauses::try_visit(&mut scoped, &mut |expression| {
+        read(expression);
+        Ok(())
+    });
+    debug_assert!(visited.is_ok(), "a visit that only looks cannot fail");
     for argument in sample_arguments(&select.source) {
         read(argument);
     }

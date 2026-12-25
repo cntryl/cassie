@@ -400,6 +400,13 @@ fn should_accept_an_output_alias_in_a_sorted_subquery_of_set() {
         )
         .completes("UPDATE 3"),
         sql("SELECT vid, vx FROM v ORDER BY vid").returns(&["1|30", "2|30", "3|30"]),
+        sql("UPDATE v SET vx = vid * 10").completes("UPDATE 3"),
+        sql(
+            "UPDATE v SET vx = (SELECT s.vx AS o FROM v s WHERE v.vx <= s.vx ORDER BY o DESC \
+             LIMIT 1)",
+        )
+        .completes("UPDATE 3"),
+        sql("SELECT vid, vx FROM v ORDER BY vid").returns(&["1|30", "2|30", "3|30"]),
     ];
 
     // Act

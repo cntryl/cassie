@@ -78,6 +78,29 @@ fn should_select_underscore_id_beside_a_declared_id_column() {
 }
 
 #[test]
+fn should_resolve_an_explicit_identity_through_an_alias_on_a_declared_id_table() {
+    // Arrange
+    let (path, cassie, session) = seed_underscore_tables("reserved_id_aliased_source");
+
+    // Act
+    let direct = cassie
+        .execute_sql(&session, "SELECT _id FROM underscore_declared", vec![])
+        .expect("direct identity");
+    let aliased = cassie
+        .execute_sql(
+            &session,
+            "SELECT u._id, u.id FROM underscore_declared u",
+            vec![],
+        )
+        .expect("aliased identity");
+
+    // Assert
+    assert_eq!(aliased.rows()[0][0], direct.rows()[0][0]);
+    assert_eq!(aliased.rows()[0][1], Value::Int64(42));
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
 fn should_filter_a_declared_id_table_on_underscore_id() {
     // Arrange
     let (path, cassie, session) = seed_underscore_tables("reserved_id_underscore_filter");

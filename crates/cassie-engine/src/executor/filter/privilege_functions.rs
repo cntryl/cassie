@@ -20,6 +20,7 @@ enum ObjectKind {
 #[derive(Clone, Copy)]
 enum RequestedPrivilege {
     Connect,
+    CreateSchemaObject,
     Object(RoleObjectPrivilege),
 }
 
@@ -115,6 +116,7 @@ fn parse_privileges(
         .map(|privilege| {
             let selected = match (kind, privilege.to_ascii_uppercase().as_str()) {
                 (ObjectKind::Database, "CONNECT") => Some(RequestedPrivilege::Connect),
+                (ObjectKind::Schema, "CREATE") => Some(RequestedPrivilege::CreateSchemaObject),
                 (ObjectKind::Schema, "USAGE") => {
                     Some(RequestedPrivilege::Object(RoleObjectPrivilege::Usage))
                 }
@@ -217,8 +219,16 @@ fn schema_privilege(
     };
     let system_schema =
         crate::catalog::is_system_schema(&scope.label(ObjectIdKind::RegNamespace, oid));
-    if role.is_admin || system_schema {
+    if role.is_admin {
         return Ok(true);
+    }
+    if system_schema {
+        return Ok(requested.iter().any(|privilege| {
+            matches!(
+                privilege,
+                RequestedPrivilege::Object(RoleObjectPrivilege::Usage)
+            )
+        }));
     }
     let Some(namespace) = catalog.list_namespaces().into_iter().find(|namespace| {
         crate::catalog::object_identity::stored_namespace_oid(catalog, &namespace.name) == Some(oid)

@@ -84,6 +84,7 @@ pub(in crate::executor::execution) fn assign_constraint_identities(
         allocated.insert((kind, name), oid);
         Ok(oid)
     };
+    let composite_primary_key = constraints.iter().filter(|entry| entry.primary_key).count() > 1;
     for constraint in constraints {
         if constraint.primary_key {
             let name = constraint
@@ -95,7 +96,7 @@ pub(in crate::executor::execution) fn assign_constraint_identities(
                 constraint.primary_key_oid = Some(oid(0, name)?);
             }
         }
-        if constraint.unique && !constraint.primary_key {
+        if constraint.unique && (!constraint.primary_key || composite_primary_key) {
             let name = constraint.unique_constraint_name(table);
             constraint.unique_name = Some(name.clone());
             if constraint.unique_oid.is_none() {

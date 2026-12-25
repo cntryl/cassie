@@ -255,7 +255,8 @@ pub fn unique_constraint_indexes<A>(
         .iter()
         .filter(|constraint| {
             constraint.unique
-                && !constraint.primary_key
+                && (!constraint.primary_key
+                    || is_composite_primary_key_member(constraint, constraints))
                 && constraint.constraint_index_name.is_none()
                 && !is_composite_unique_member(constraint, constraints)
         })

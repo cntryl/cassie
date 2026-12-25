@@ -908,12 +908,18 @@ fn referenced_unique_constraint_name(catalog: &Catalog, constraint: &FieldConstr
         }
     };
     for candidate in &candidates {
-        if names(&candidate.field) && candidate.primary_key {
+        if names(&candidate.field)
+            && candidate.primary_key
+            && !crate::catalog::is_composite_primary_key_member(candidate, &candidates)
+        {
             return constraint_name(table, candidate, ConstraintKind::PrimaryKey);
         }
     }
     for candidate in &candidates {
-        if names(&candidate.field) && candidate.unique {
+        if names(&candidate.field)
+            && candidate.unique
+            && !crate::catalog::is_composite_unique_member(candidate, &candidates)
+        {
             return constraint_name(table, candidate, ConstraintKind::Unique);
         }
     }

@@ -337,7 +337,9 @@ impl<A> FieldConstraint<A> {
 
     #[must_use]
     pub fn unique_constraint_name(&self, collection: &str) -> String {
-        let (declared, kind) = if self.primary_key {
+        // A composite primary key member can have its own single-column
+        // UNIQUE constraint. Only the latter reserves the value by itself.
+        let (declared, kind) = if self.primary_key && !self.unique {
             (self.primary_key_name.as_ref(), "PRIMARY KEY")
         } else {
             (self.unique_name.as_ref(), "UNIQUE")

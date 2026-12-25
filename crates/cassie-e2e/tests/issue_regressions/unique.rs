@@ -33,12 +33,17 @@ fn should_name_the_violated_constraint_beside_a_composite_key() {
         "CREATE TABLE one (a INT, b INT, PRIMARY KEY (a, b), CONSTRAINT one_b UNIQUE (b))",
         "INSERT INTO one VALUES (1, 1)",
     ]);
-    let statement = sql("INSERT INTO one VALUES (2, 1)")
-        .fails("23505")
-        .with_error_field('n', "one_b");
+    let script = [
+        sql("INSERT INTO one VALUES (2, 1)")
+            .fails("23505")
+            .with_error_field('n', "one_b"),
+        sql("INSERT INTO one VALUES (1, 1)")
+            .fails("23505")
+            .with_error_field('n', "one_b"),
+    ];
 
     // Act
-    let differences = database.differences(&[statement]);
+    let differences = database.differences(&script);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");

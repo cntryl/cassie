@@ -57,7 +57,11 @@ pub(super) fn validate(
 fn textual(kind: &DataType) -> bool {
     matches!(
         kind,
-        DataType::Null | DataType::Text | DataType::Char { .. } | DataType::Varchar { .. }
+        DataType::Null
+            | DataType::Name
+            | DataType::Text
+            | DataType::Char { .. }
+            | DataType::Varchar { .. }
     )
 }
 fn label(kind: Option<&DataType>) -> String {

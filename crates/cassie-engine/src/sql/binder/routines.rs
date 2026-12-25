@@ -280,8 +280,32 @@ pub(super) fn bind_call_procedure(
     super::stored_definitions::check_procedure(&metadata, catalog, context)?;
     let mut bound = statement;
     bound.name = name;
-    for argument in &mut bound.args {
+    let types = super::coalesce_results::ResultTypes::for_source(
+        &super::QuerySource::SingleRow,
+        &[],
+        catalog,
+        context,
+    )?;
+    for (argument, declared) in bound.args.iter_mut().zip(&metadata.args) {
         bind_call_argument(argument)?;
+        let target = &declared.data_type;
+        let source = types.expression_type(argument);
+        if !matches!(
+            argument,
+            Expr::StringLiteral(_) | Expr::Null | Expr::Param(_)
+        ) && source.as_ref().is_some_and(|kind| {
+            !super::boolean_contexts::known_signatures::accepts_argument(kind, target)
+        }) {
+            return Err(missing_procedure(&bound.name));
+        }
+        if !matches!(argument, Expr::Param(_) | Expr::Null) && source.as_ref() != Some(target) {
+            *argument = Expr::Cast {
+                expr: Box::new(std::mem::replace(argument, Expr::Null)),
+                data_type: target.clone(),
+                source_type: source,
+                identity: crate::sql::ast::CastIdentity::Scalar,
+            };
+        }
     }
     Ok(bound)
 }

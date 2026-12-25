@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::catalog::{parse_name, FunctionMeta, ParsedName};
+use crate::catalog::{canonical_identifier_component, parse_name, FunctionMeta, ParsedName};
 
 /// Builds the function names visible in one database and search path.
 ///
@@ -28,6 +28,7 @@ pub fn functions_for_scope(
                     continue;
                 }
                 let canonical = function.name.to_ascii_lowercase();
+                let name = canonical_identifier_component(&name);
                 visible.insert(canonical, function.clone());
                 visible
                     .entry(format!("{schema}.{name}").to_ascii_lowercase())
@@ -37,7 +38,11 @@ pub fn functions_for_scope(
             Ok(ParsedName::SchemaQualified { schema, name }) if !enforce_database_scope => {
                 let canonical = function.name.to_ascii_lowercase();
                 visible.insert(canonical, function.clone());
-                scoped.push((schema, name, function.clone()));
+                scoped.push((
+                    schema,
+                    canonical_identifier_component(&name),
+                    function.clone(),
+                ));
             }
             _ => {
                 if !enforce_database_scope {

@@ -223,11 +223,9 @@ pub(super) fn parse_create_procedure_statement(sql: &str) -> Result<ParsedStatem
         return Err(SqlError::new("CREATE PROCEDURE requires a name".into()));
     }
 
-    let rest = &rest[name_end + 1..];
-    let close = rest
-        .find(')')
+    let close = super::lexical::matching_paren(rest, name_end)
         .ok_or_else(|| SqlError::new("CREATE PROCEDURE argument list is missing ')'".into()))?;
-    let args_raw = rest[..close].trim();
+    let args_raw = rest[name_end + 1..close].trim();
 
     let args = parse_function_args(args_raw)?;
     let remaining = rest[(close + 1)..].trim_start();

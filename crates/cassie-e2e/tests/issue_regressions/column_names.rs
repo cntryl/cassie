@@ -37,10 +37,14 @@ fn should_name_function_columns_as_postgresql_does() {
 fn should_call_a_function_whose_quoted_name_has_capitals() {
     // Arrange
     let mut database = Database::with(&[r#"CREATE FUNCTION "MixedFn"() RETURNS INT AS '7'"#]);
-    let statement = sql(r#"SELECT "MixedFn"()"#).returns(&["7"]);
+    let script = [
+        sql(r#"SELECT "MixedFn"()"#).returns(&["7"]),
+        sql(r#"SELECT public."MixedFn"()"#).returns(&["7"]),
+        sql("SELECT mixedfn()").fails("42883"),
+    ];
 
     // Act
-    let differences = database.differences(&[statement]);
+    let differences = database.differences(&script);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");

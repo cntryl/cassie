@@ -109,13 +109,12 @@ pub(super) fn validate_argument_types(
         return Ok(());
     };
     for (argument, parameter) in function.args.iter().zip(&declaration.args) {
-        if parameter.data_type.flattened() == &DataType::Int
-            && types
-                .expression_type(argument)
-                .is_some_and(|kind| kind.flattened() == &DataType::Boolean)
-        {
-            // BOOLEAN -> INT is an explicit scalar cast. It is not a call-site
-            // coercion for an INT routine argument.
+        if !matches!(
+            argument,
+            Expr::StringLiteral(_) | Expr::Null | Expr::Param(_)
+        ) && types.expression_type(argument).is_some_and(|kind| {
+            !super::known_signatures::accepts_argument(&kind, &parameter.data_type)
+        }) {
             return Err(super::boolean_aggregates::undefined_function(
                 function, types,
             ));
@@ -205,6 +204,17 @@ fn qualify_function(
             })
     {
         if let Some(identity) = types.declared_function_identity(&function.name) {
+            let use_builtin = function.name.eq_ignore_ascii_case("lower")
+                && matches!(function.args.as_slice(), [argument] if matches!(argument, Expr::StringLiteral(_) | Expr::Null)
+                    || types.expression_type(argument).is_some_and(|kind| super::super::assignment_casts::character_type(&kind)))
+                && types.declared_function(&function.name).is_some_and(|declared| {
+                    matches!(declared.args.as_slice(), [arg] if !super::super::assignment_casts::character_type(&arg.data_type))
+                });
+            let identity = if use_builtin {
+                "pg_catalog.lower"
+            } else {
+                identity
+            };
             let previous = std::mem::replace(&mut function.name, identity.to_owned());
             if let Some(alias @ None) = alias {
                 *alias = Some(previous);

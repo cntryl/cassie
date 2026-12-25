@@ -26,16 +26,17 @@ fn should_drop_a_function_that_is_named_with_its_arguments() {
 
 /// Refs #2164.
 #[test]
-fn should_run_a_schema_statement_in_a_procedure() {
+fn should_refuse_a_table_creating_query_in_a_procedure_before_publication() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE t (id INT PRIMARY KEY)",
         "INSERT INTO t VALUES (1), (2)",
-        r#"CREATE PROCEDURE p() AS "CREATE TABLE c AS SELECT id FROM t""#,
     ]);
     let script = [
-        sql("CALL p()").completes("CALL"),
-        sql("SELECT id FROM c ORDER BY id").returns(&["1", "2"]),
+        sql(r#"CREATE PROCEDURE p() AS "CREATE TABLE c AS SELECT id FROM t""#).fails("0A000"),
+        sql("CALL p()").fails("42883"),
+        sql("SELECT id FROM c ORDER BY id").fails("42P01"),
+        sql("SELECT id FROM t ORDER BY id").returns(&["1", "2"]),
     ];
 
     // Act
@@ -250,6 +251,8 @@ fn should_convert_call_arguments_to_the_declared_types() {
         sql("CALL deq('1')").completes("CALL"),
         sql("SELECT count(*) FROM t").returns(&["2"]),
         sql("CALL deq(2.4)").fails("42883"),
+        sql("CALL ua('invalid')").fails("22P02"),
+        sql("SELECT id, v FROM t ORDER BY id").returns(&["2|15", "3|105"]),
         sql("CALL pi('7')").completes("CALL"),
         sql("SELECT v FROM t WHERE id = 3").returns(&["7"]),
     ];
@@ -268,6 +271,8 @@ fn should_keep_built_in_functions_beside_a_user_function() {
     let mut database = Database::with(&[r#"CREATE FUNCTION lower(x INT) RETURNS INT AS "x""#]);
     let script = [
         sql("SELECT lower('A')").returns(&["a"]),
+        sql("SELECT lower(7), lower('ABC'::text)").returns(&["7|abc"]),
+        sql("SELECT public.lower(7)").returns(&["7"]),
         sql("SELECT upper('a'), lower('ABC')").returns(&["A|abc"]),
     ];
 
@@ -288,6 +293,8 @@ fn should_refuse_a_function_call_whose_argument_types_do_not_match() {
     ]);
     let script = [
         sql("SELECT eq(10.4)").fails("42883"),
+        sql("SELECT eq(10), eq('10'), eq(10::smallint)").returns(&["t|t|t"]),
+        sql("SELECT eq(10::bigint)").fails("42883"),
         sql("SELECT up(5)").fails("42883"),
     ];
 

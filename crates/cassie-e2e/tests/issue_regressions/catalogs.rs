@@ -105,6 +105,57 @@ fn should_give_catalog_columns_the_types_of_postgresql() {
 
 /// Refs #2352.
 #[test]
+fn should_require_connect_for_database_size_by_name_and_oid() {
+    // Arrange
+    let mut database = Database::with(&["CREATE DATABASE analytics"]);
+    database.add_login("reader");
+    let by_name = "SELECT pg_catalog.pg_database_size('analytics')";
+    let by_oid = "SELECT pg_database_size(oid) FROM pg_database WHERE datname = 'analytics'";
+    let script = [
+        sql("GRANT CONNECT ON DATABASE postgres TO reader").completes("GRANT"),
+        on("reader", by_name).logged_in_as("reader").fails("42501"),
+        on("reader", by_oid).logged_in_as("reader").fails("42501"),
+        sql("GRANT CONNECT ON DATABASE analytics TO reader").completes("GRANT"),
+        on("reader", "SELECT pg_database_size(oid) = pg_database_size(datname) FROM pg_database WHERE datname = 'analytics'")
+            .logged_in_as("reader")
+            .returns(&["t"]),
+        sql("SELECT pg_database_size(NULL::name), pg_database_size(NULL::oid)")
+            .returns(&["|"]),
+        sql("SELECT pg_database_size(0::oid)").fails("42704"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2419.
+#[test]
+fn should_resolve_privileges_by_object_oid_for_admin_and_reader() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE a (n INT)"]);
+    database.add_login("reader");
+    let script = [
+        sql("SELECT has_database_privilege(0::oid, 'CONNECT'), has_schema_privilege(0::oid, 'USAGE'), has_table_privilege(0::oid, 'SELECT')")
+            .returns(&["t|t|"]),
+        sql("SELECT has_database_privilege('reader', 0::oid, 'CONNECT'), has_schema_privilege('reader', 0::oid, 'USAGE'), has_table_privilege('reader', 0::oid, 'SELECT')")
+            .returns(&["||"]),
+        sql("GRANT SELECT ON TABLE a TO reader").completes("GRANT"),
+        sql("SELECT has_table_privilege('reader', 'a'::regclass::oid, 'SELECT'), has_table_privilege('reader', 'a'::regclass::oid, 'INSERT')")
+            .returns(&["t|f"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2352.
+#[test]
 fn should_answer_the_detailed_database_list_of_psql() {
     // Arrange
     let mut database = Database::with(&[]);

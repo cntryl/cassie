@@ -367,6 +367,45 @@ mod tests {
     }
 
     #[test]
+    fn should_count_only_live_database_bytes_visible_to_the_statement() {
+        use crate::adapter::request_test_support::TestRequest;
+        use crate::adapter::{NativeStatementReadScope, NativeStatementSnapshot};
+        use std::sync::Arc;
+
+        // Arrange
+        let midge = Arc::new(Midge::new_in_memory("postgres").expect("memory fixture"));
+        midge.create_database("peer", None).expect("peer database");
+        midge
+            .raw_put(StorageFamily::Data, b"ab", b"123")
+            .expect("first value");
+        midge
+            .raw_put(StorageFamily::Schema, b"s", b"global")
+            .expect("global value");
+        let request = TestRequest::default();
+        let snapshot =
+            NativeStatementSnapshot::capture(&midge, "postgres", &request.context(), false)
+                .expect("snapshot");
+        midge
+            .raw_put(StorageFamily::Data, b"ab", b"more bytes")
+            .expect("replace value");
+
+        // Act
+        let before = {
+            let _scope = NativeStatementReadScope::enter(Some(&snapshot), None);
+            midge
+                .database_size("postgres", None)
+                .expect("statement size")
+        };
+        let after = midge.database_size("postgres", None).expect("current size");
+        let peer = midge.database_size("peer", None).expect("peer size");
+
+        // Assert
+        assert_eq!(before, 5);
+        assert_eq!(after, 12);
+        assert_eq!(peer, 0);
+    }
+
+    #[test]
     fn should_count_each_physical_family_once_in_capacity_totals() {
         // Arrange
         let midge = Midge::new_in_memory("postgres").expect("memory fixture");

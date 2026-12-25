@@ -1,6 +1,7 @@
 use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
 use std::net::SocketAddr;
+use std::time::Duration;
 
 type PgwireServer = tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>;
 type WireFrame = (u8, Vec<u8>);
@@ -107,7 +108,7 @@ async fn read_wire_frame(
 async fn start_session(
     reader: &mut tokio::io::BufReader<tokio::net::tcp::ReadHalf<'_>>,
     writer: &mut tokio::net::tcp::WriteHalf<'_>,
-) {
+) -> (i32, i32) {
     tokio::io::AsyncWriteExt::write_all(writer, &startup_frame())
         .await
         .expect("write startup");
@@ -144,6 +145,8 @@ async fn start_session(
         0
     );
     let mut saw_backend_key = false;
+    let mut process_id = None;
+    let mut secret_key = None;
     loop {
         let frame = read_wire_frame(reader).await;
         if frame.0 == b'Z' {
@@ -155,12 +158,22 @@ async fn start_session(
             b'K' => {
                 assert!(!saw_backend_key, "startup emitted duplicate backend key");
                 assert_eq!(frame.1.len(), 8, "backend key payload");
+                process_id = Some(i32::from_be_bytes(
+                    frame.1[0..4].try_into().expect("process id"),
+                ));
+                secret_key = Some(i32::from_be_bytes(
+                    frame.1[4..8].try_into().expect("secret key"),
+                ));
                 saw_backend_key = true;
             }
             tag => panic!("unexpected startup frame: {}", char::from(tag)),
         }
     }
     assert!(saw_backend_key, "startup should emit backend key data");
+    (
+        process_id.expect("process id"),
+        secret_key.expect("secret key"),
+    )
 }
 
 async fn send_query(
@@ -430,6 +443,202 @@ fn should_stop_after_the_first_error_in_a_simple_query_batch() {
         );
         assert!(after_error.iter().all(|(tag, _)| *tag != b'D'));
         assert_ready(&after_error);
+
+        drop(reader);
+        drop(socket);
+        server.abort();
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(path);
+    });
+}
+
+#[test]
+fn should_answer_transaction_controls_while_every_query_worker_is_busy() {
+    // Arrange
+    let path = data_dir("transaction-admission");
+
+    runtime().block_on(async {
+        let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
+        crate::support_sql::test_root_password().clone_into(&mut config.password);
+        config.limits.max_query_workers = 1;
+        let cassie = Cassie::new_in_memory_with_config(config).expect("cassie");
+        cassie.startup().expect("startup");
+        let (address, server) = spawn_server(&cassie).await;
+        let mut socket = tokio::net::TcpStream::connect(address)
+            .await
+            .expect("connect pgwire");
+        let (read_half, mut writer) = socket.split();
+        let mut reader = tokio::io::BufReader::new(read_half);
+        start_session(&mut reader, &mut writer).await;
+        let held = cassie
+            .runtime()
+            .try_begin_running_query()
+            .expect("hold sole query permit");
+
+        // Act
+        let rollback = tokio::time::timeout(
+            Duration::from_secs(5),
+            send_query(&mut reader, &mut writer, "ROLLBACK"),
+        )
+        .await
+        .expect("ROLLBACK under worker saturation");
+        let commit = tokio::time::timeout(
+            Duration::from_secs(5),
+            send_query(&mut reader, &mut writer, "COMMIT"),
+        )
+        .await
+        .expect("COMMIT under worker saturation");
+        let begin = tokio::time::timeout(
+            Duration::from_secs(5),
+            send_query(&mut reader, &mut writer, "BEGIN"),
+        )
+        .await
+        .expect("BEGIN under worker saturation");
+        let end = tokio::time::timeout(
+            Duration::from_secs(5),
+            send_query(&mut reader, &mut writer, "ROLLBACK"),
+        )
+        .await
+        .expect("ROLLBACK after BEGIN under worker saturation");
+
+        // Assert
+        assert_eq!(
+            rollback.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+            vec![b'C', b'Z']
+        );
+        assert_eq!(rollback.last().map(|frame| frame.1.as_slice()), Some(b"I".as_slice()));
+        assert_eq!(
+            commit.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+            vec![b'C', b'Z']
+        );
+        assert_eq!(commit.last().map(|frame| frame.1.as_slice()), Some(b"I".as_slice()));
+        assert_eq!(
+            begin.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+            vec![b'C', b'Z']
+        );
+        assert_eq!(begin.last().map(|frame| frame.1.as_slice()), Some(b"T".as_slice()));
+        assert_eq!(
+            end.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+            vec![b'C', b'Z']
+        );
+        assert_eq!(end.last().map(|frame| frame.1.as_slice()), Some(b"I".as_slice()));
+
+        drop(held);
+        drop(reader);
+        drop(socket);
+        server.abort();
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(path);
+    });
+}
+
+#[test]
+fn should_answer_one_cancellation_for_a_later_simple_statement() {
+    // Arrange
+    let path = data_dir("later-cancel");
+
+    runtime().block_on(async {
+        let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
+        crate::support_sql::test_root_password().clone_into(&mut config.password);
+        config.limits.max_query_workers = 1;
+        let cassie = Cassie::new_in_memory_with_config(config).expect("cassie");
+        cassie.startup().expect("startup");
+        let (address, server) = spawn_server(&cassie).await;
+        let mut socket = tokio::net::TcpStream::connect(address)
+            .await
+            .expect("connect pgwire");
+        let (read_half, mut writer) = socket.split();
+        let mut reader = tokio::io::BufReader::new(read_half);
+        let (process_id, secret_key) = start_session(&mut reader, &mut writer).await;
+        let held = cassie
+            .runtime()
+            .try_begin_running_query()
+            .expect("hold sole query permit");
+
+        // Act
+        tokio::io::AsyncWriteExt::write_all(
+            &mut writer,
+            &simple_query_frame("ROLLBACK; SELECT 5"),
+        )
+        .await
+        .expect("write simple query batch");
+        tokio::io::AsyncWriteExt::flush(&mut writer)
+            .await
+            .expect("flush simple query batch");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while cassie.runtime().queued_statement_count() != 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("later statement should wait for a worker");
+
+        let mut cancel_socket = tokio::net::TcpStream::connect(address)
+            .await
+            .expect("connect cancellation socket");
+        let mut cancel = Vec::with_capacity(16);
+        cancel.extend_from_slice(&16_i32.to_be_bytes());
+        cancel.extend_from_slice(&80_877_102_i32.to_be_bytes());
+        cancel.extend_from_slice(&process_id.to_be_bytes());
+        cancel.extend_from_slice(&secret_key.to_be_bytes());
+        tokio::io::AsyncWriteExt::write_all(&mut cancel_socket, &cancel)
+            .await
+            .expect("write CancelRequest");
+        tokio::io::AsyncWriteExt::shutdown(&mut cancel_socket)
+            .await
+            .expect("close CancelRequest");
+        let mut cancel_response = [0_u8; 1];
+        assert_eq!(
+            tokio::io::AsyncReadExt::read(&mut cancel_socket, &mut cancel_response)
+                .await
+                .expect("read CancelRequest close"),
+            0
+        );
+
+        let mut frames = Vec::new();
+        let canceled = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let frame = read_wire_frame(&mut reader).await;
+                let ready = frame.0 == b'Z';
+                frames.push(frame);
+                if ready {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("canceled batch should finish");
+        let _ = canceled;
+        drop(held);
+
+        // Assert
+        assert_eq!(
+            frames.iter().filter(|frame| frame.0 == b'E').count(),
+            1
+        );
+        let error = frames
+            .iter()
+            .find(|frame| frame.0 == b'E')
+            .expect("canceled ErrorResponse");
+        assert_eq!(error_code(error).as_deref(), Some("57014"));
+        assert!(!frames.iter().any(|frame| {
+            frame.0 == b'E'
+                && error_code(frame).as_deref() == Some("25000")
+        }));
+        assert_eq!(frames.last().map(|frame| frame.0), Some(b'Z'));
+        assert_eq!(frames.last().map(|frame| frame.1.as_slice()), Some(b"I".as_slice()));
+
+        let recovered = tokio::time::timeout(
+            Duration::from_secs(5),
+            send_query(&mut reader, &mut writer, "SELECT 1"),
+        )
+        .await
+        .expect("session should recover");
+        assert_eq!(
+            recovered.iter().filter(|frame| frame.0 == b'E').count(),
+            0
+        );
+        assert_eq!(recovered.last().map(|frame| frame.1.as_slice()), Some(b"I".as_slice()));
 
         drop(reader);
         drop(socket);

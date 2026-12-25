@@ -113,3 +113,40 @@ fn should_end_the_worker_wait_with_the_statement_timeout() {
     // Assert
     assert_eq!(outcome(&admission.worker), "refused 57014");
 }
+
+#[test]
+fn should_answer_idle_transaction_controls_without_a_worker() {
+    // Arrange
+    let outcomes = ["BEGIN", "COMMIT", "ROLLBACK"].map(|sql| {
+        let (cassie, session, _held) = fixture(&[]);
+        let parsed = crate::sql::parse_statement(sql).expect("transaction control");
+        let cancellation = QueryCancellationHandle::new();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .expect("runtime");
+
+        // Act
+        runtime
+            .block_on(cassie.prepare_pgwire_query_admission(
+                &session,
+                &parsed.statement,
+                &cancellation,
+            ))
+            .and_then(|admission| {
+                cassie
+                    .execute_admitted_pgwire_sql_retaining_controls(
+                        &session,
+                        (sql, sql),
+                        (&cancellation, Some(admission)),
+                    )
+                    .map(|(result, _)| result.command().to_owned())
+                    .map_err(|error| error.to_string())
+            })
+            .unwrap_or_else(|error| error)
+    });
+
+    // Assert
+    assert_eq!(outcomes, ["BEGIN", "COMMIT", "ROLLBACK"]);
+}

@@ -106,6 +106,22 @@ pub(super) fn apply_table_constraints(
     {
         return Err(SqlError::unsupported(message));
     }
+    // CREATE TABLE coalesces identical inline and table UNIQUE keys. A
+    // separate ALTER may still add a second constraint with its own name.
+    if let [rule] = constraints.as_slice() {
+        if rule.unique
+            && existing.iter().any(|entry| {
+                entry.unique
+                    && entry.field == rule.field
+                    && entry.unique_null_policy == rule.unique_null_policy
+                    && entry.constraint_index_include_fields == rule.constraint_index_include_fields
+                    && entry.constraint_index_options == rule.constraint_index_options
+                    && !crate::composite_unique::is_composite_unique_member(entry, &existing)
+            })
+        {
+            return Ok(());
+        }
+    }
     for mut constraint in constraints {
         let Some(field) = fields.iter_mut().find(|field| {
             crate::column_identifier::ColumnIdentifierPath::stored_field_key(&field.name)

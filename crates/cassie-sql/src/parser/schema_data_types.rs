@@ -118,7 +118,6 @@ fn is_selected_quoted_builtin(name: &str) -> bool {
         "bool"
             | "boolean"
             | "bytea"
-            | "char"
             | "date"
             | "float4"
             | "float8"

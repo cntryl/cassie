@@ -200,11 +200,17 @@ fn should_keep_debt_then_repair_after_an_interrupted_hash_refresh() {
         // Act
         fixture.replay(profile, 2, "beta");
         let current_after_failure = fixture.hashes_current(2);
+        let debt_after_failure = fixture
+            .cassie
+            .midge
+            .has_projection_hash_maintenance_debt(&fixture.projection)
+            .unwrap();
         let rows_after_failure = fixture.titles("title = 'beta'");
         fixture.cassie.midge.retry_maintenance_debt().unwrap();
 
         // Assert
         assert!(!current_after_failure, "{profile:?}");
+        assert!(debt_after_failure, "{profile:?}");
         assert_eq!(rows_after_failure, one("beta"), "{profile:?}");
         assert!(fixture.hashes_current(2), "{profile:?}");
     }

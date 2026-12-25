@@ -3,7 +3,9 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::midge::adapter::PublicationControlScope;
-use cassie_storage::adapter::{documents::ReplayBatchCommit, DocumentWriteOp};
+use cassie_storage::adapter::{
+    documents::ReplayBatchCommit, DocumentWriteBatchOptions, DocumentWriteOp,
+};
 
 use super::Cassie;
 use cassie_runtime::CassieError;
@@ -507,15 +509,21 @@ impl Cassie {
         };
         let (rollup_fields, record_rollup_maintenance_debt) =
             self.rollup_change_fields(&batch.projection);
+        let mut options = DocumentWriteBatchOptions::for_replay(
+            commit,
+            replay,
+            rollup_fields,
+            record_rollup_maintenance_debt,
+        );
+        // The acknowledged report drives maintenance once. Reapplying its
+        // row delta inflates stale counts and a second refresh erases debt.
+        options.refresh_after_commit = false;
         let result = self
             .midge
-            .apply_projection_replay_batch(
+            .apply_document_write_batch_with_options(
                 &batch.projection,
                 std::mem::take(&mut prepared.write_ops),
-                replay,
-                commit,
-                rollup_fields,
-                record_rollup_maintenance_debt,
+                &options,
             )
             .map_err(CassieError::from);
         let mut write_report = match result {

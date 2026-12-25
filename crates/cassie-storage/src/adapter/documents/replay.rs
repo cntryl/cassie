@@ -6,6 +6,23 @@ use super::{
 pub type CollectionTruncateRange = (Vec<u8>, Vec<u8>);
 
 impl DocumentWriteBatchOptions {
+    /// Build the same checkpoint and ledger writes for direct adapter callers
+    /// and for the engine, which owns post-commit maintenance.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn for_replay(
+        commit: cntryl_midge::WriteOptions,
+        replay: ReplayBatchCommit,
+        rollup_change_fields: Vec<String>,
+        record_rollup_maintenance_debt: bool,
+    ) -> Self {
+        let mut options = Self::buffered(commit);
+        options.replay = Some(replay);
+        options.rollup_change_fields = rollup_change_fields;
+        options.record_rollup_maintenance_debt = record_rollup_maintenance_debt;
+        options
+    }
+
     /// Names the event whose row repeats a unique key, as a refused replay
     /// batch does. A replay has one write for each new event, in their order.
     pub(super) fn name_replayed_event(&self, write: usize, error: CassieError) -> CassieError {
@@ -132,10 +149,12 @@ impl Midge {
         rollup_change_fields: Vec<String>,
         record_rollup_maintenance_debt: bool,
     ) -> Result<DocumentWriteBatchReport, CassieError> {
-        let mut options = DocumentWriteBatchOptions::buffered(commit);
-        options.replay = Some(replay);
-        options.rollup_change_fields = rollup_change_fields;
-        options.record_rollup_maintenance_debt = record_rollup_maintenance_debt;
+        let options = DocumentWriteBatchOptions::for_replay(
+            commit,
+            replay,
+            rollup_change_fields,
+            record_rollup_maintenance_debt,
+        );
         self.apply_document_write_batch_with_options(collection, operations, &options)
     }
 }

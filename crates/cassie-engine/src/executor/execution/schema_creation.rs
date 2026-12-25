@@ -936,7 +936,11 @@ pub(super) fn create_index(
     metadata.definition_semantics_version = metadata.current_definition_version();
     // The index's `pg_class.oid` comes from the common identity allocator, so
     // it never collides with another object and survives rename and restart.
-    if let Some(oid) = catalog::object_identity::normal_oid(cassie.midge.allocate_object_id()?) {
+    if let Some(existing) = cassie.midge.reinstate_staged_scalar_index(&metadata)? {
+        metadata = existing;
+    } else if let Some(oid) =
+        catalog::object_identity::normal_oid(cassie.midge.allocate_object_id()?)
+    {
         metadata.set_catalog_oid_if_missing(oid);
     }
     let output = super::command_output::empty("CREATE INDEX", controls)?;

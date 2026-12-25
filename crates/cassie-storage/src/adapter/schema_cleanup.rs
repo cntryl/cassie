@@ -5,6 +5,9 @@ use super::{
 #[path = "schema_cleanup_guard_decode.rs"]
 pub(super) mod guard_decode;
 
+#[path = "schema_cleanup_reinstate.rs"]
+mod reinstate;
+
 #[path = "schema_cleanup_live.rs"]
 pub(super) mod live;
 

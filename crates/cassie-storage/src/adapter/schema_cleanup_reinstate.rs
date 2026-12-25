@@ -1,0 +1,84 @@
+//! Restore an unchanged index from a private transactional cleanup.
+
+use super::{
+    guard_decode, CassieError, IndexKind, Midge, PendingSchemaCleanup, PendingSchemaCleanupAction,
+};
+use crate::adapter::IndexMeta;
+
+impl Midge {
+    /// Reinstates an unchanged nonunique scalar index dropped in this DDL
+    /// overlay. With the original definition and identity intact, the normal
+    /// index build can refresh its entries without retiring a physical owner.
+    ///
+    /// # Errors
+    /// Returns an error for a conflicting durable cleanup or failed storage access.
+    pub fn reinstate_staged_scalar_index(
+        &self,
+        requested: &IndexMeta,
+    ) -> Result<Option<IndexMeta>, CassieError> {
+        if !self.has_staged_transactional_ddl_scope()
+            || requested.kind != IndexKind::Scalar
+            || requested.unique
+        {
+            return Ok(None);
+        }
+        let table = &requested.collection;
+        let name = &requested.name;
+        let gate = self.collection_write_gate(table);
+        let _guard = gate.lock();
+        let _fresh_reads = crate::adapter::NativeStatementReadScope::enter(None, None);
+        let Some(existing) = self.get_index(table, name)? else {
+            return Ok(None);
+        };
+        if existing.collection != *table
+            || existing.name != *name
+            || !existing.read_definition_matches(requested)
+            || existing.storage_id().is_none_or(|id| id == 0)
+            || existing.relation_id() != Some(self.index_publication_relation_id(table)?)
+        {
+            return Ok(None);
+        }
+        self.ensure_no_persisted_index_cleanup(table, name)?;
+        let controls = crate::adapter::NativePublicationControlScope::current_request_controls();
+        let request = controls
+            .as_ref()
+            .map(crate::adapter::NativeRequestControls::context);
+        let mut tx = self.begin_data_rw_tx_for(table)?;
+        let mut marker_key = None;
+        for entry in tx
+            .scan(&crate::adapter::Query::new().prefix(Self::schema_cleanup_prefix().into()))
+            .map_err(CassieError::from)?
+        {
+            if let Some(controls) = request.as_ref() {
+                controls.check_interruption()?;
+            }
+            let (key, raw) = entry.map_err(CassieError::from)?;
+            let marker = guard_decode::decode::<PendingSchemaCleanup>(
+                &raw,
+                request.as_ref(),
+                "pending schema cleanup",
+            )?;
+            if let PendingSchemaCleanupAction::Index {
+                table: owner,
+                index,
+            } = &marker.value.action
+            {
+                if owner == table && index == name {
+                    if marker_key.is_some()
+                        || key[..] != Self::schema_cleanup_key(table, &marker.value.cleanup_id)
+                    {
+                        return Ok(None);
+                    }
+                    marker_key = Some(key.to_vec());
+                }
+            }
+        }
+        let Some(key) = marker_key else {
+            return Ok(None);
+        };
+        tx.delete(key).map_err(CassieError::from)?;
+        tx.commit(self.write_options_buffered())
+            .map_err(CassieError::from)?;
+        Ok(Some(existing))
+    }
+}

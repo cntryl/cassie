@@ -770,13 +770,7 @@ pub(super) fn build_specific_version(
         Some(&materialized.output_schema),
         &context,
     )?;
-    let output_columns = materialized
-        .output_schema
-        .fields
-        .iter()
-        .map(|field| field.name.clone())
-        .collect::<Vec<_>>();
-    rename_output_schema(&mut build.schema, &output_columns)?;
+    rename_rebuilt_output(&mut build.schema, &materialized.output_schema)?;
     let output_collection = metadata
         .versions
         .iter()
@@ -865,6 +859,15 @@ pub(super) fn build_specific_version(
         metadata.verification.state != catalog::ProjectionVerificationState::Verified,
     );
     Ok(())
+}
+
+fn rename_rebuilt_output(schema: &mut Schema, stored: &Schema) -> Result<(), QueryError> {
+    let output_columns = stored
+        .fields
+        .iter()
+        .map(|field| field.name.clone())
+        .collect::<Vec<_>>();
+    rename_output_schema(schema, &output_columns)
 }
 
 fn verify_rebuilt_output(

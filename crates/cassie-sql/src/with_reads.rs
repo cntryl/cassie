@@ -116,6 +116,18 @@ fn insert_mut<A>(
             }
         }
     }
+    for target in &mut insert.array_targets {
+        for subscript in &mut target.subscripts {
+            match subscript {
+                ArraySubscript::Index(expr) => expression_mut(expr, Nesting::Other, visit),
+                ArraySubscript::Slice { lower, upper } => {
+                    for expr in lower.iter_mut().chain(upper) {
+                        expression_mut(expr, Nesting::Other, visit);
+                    }
+                }
+            }
+        }
+    }
     if let Some(conflict) = &mut insert.on_conflict {
         for expr in conflict
             .target_expressions
@@ -366,6 +378,18 @@ impl<'n> Walker<'n> {
             InsertSource::Values(rows) => {
                 for expr in rows.iter().flatten() {
                     self.expression(expr);
+                }
+            }
+        }
+        for target in &insert.array_targets {
+            for subscript in &target.subscripts {
+                match subscript {
+                    ArraySubscript::Index(expr) => self.expression(expr),
+                    ArraySubscript::Slice { lower, upper } => {
+                        for expr in lower.iter().chain(upper) {
+                            self.expression(expr);
+                        }
+                    }
                 }
             }
         }

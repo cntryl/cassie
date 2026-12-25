@@ -1,14 +1,15 @@
 //! The parameters of `INSERT`, `UPDATE` and `DELETE`.
 
+use super::ParameterInference;
 use super::inference::{
     infer_assignment_parameter_type_oids, infer_parameter_type_from_expected_expr,
     infer_parameter_type_oids_expr, infer_parameter_type_oids_query,
     infer_select_item_parameter_type_oids, infer_select_parameter_type_oids,
 };
-use super::ParameterInference;
 use crate::sql::{ast, field_type_for_column, field_type_map};
 use crate::types::DataType;
 use cassie_catalog::FieldMeta;
+use std::collections::HashMap;
 
 pub(super) fn infer_insert_parameter_type_oids(
     statement: &ast::InsertStatement,
@@ -24,7 +25,7 @@ pub(super) fn infer_insert_parameter_type_oids(
     let Some(schema) = oids.mutation_target_schema(catalog, &statement.table) else {
         return;
     };
-    let fields = if statement.columns.is_empty() {
+    let mut fields = if statement.columns.is_empty() {
         schema.fields.clone()
     } else {
         statement
@@ -42,6 +43,21 @@ pub(super) fn infer_insert_parameter_type_oids(
             })
             .collect::<Vec<_>>()
     };
+    for target in &statement.array_targets {
+        let Some(field) = fields.get_mut(target.assignment_index) else {
+            continue;
+        };
+        let DataType::Array(element) = &field.data_type else {
+            continue;
+        };
+        if target
+            .subscripts
+            .iter()
+            .all(|subscript| matches!(subscript, ast::ArraySubscript::Index(_)))
+        {
+            field.data_type = element.as_ref().clone();
+        }
+    }
     let field_types = field_type_map(fields.iter());
 
     match &statement.source {
@@ -60,6 +76,14 @@ pub(super) fn infer_insert_parameter_type_oids(
             infer_inserted_output_parameter_type_oids(select, &fields, oids);
         }
     }
+    for target in &statement.array_targets {
+        infer_insert_subscript_parameter_types(
+            &target.subscripts,
+            &field_type_map(schema.fields.iter()),
+            catalog,
+            oids,
+        );
+    }
 
     if let Some(conflict) = &statement.on_conflict {
         let schema_fields = field_type_map(schema.fields.iter());
@@ -73,6 +97,7 @@ pub(super) fn infer_insert_parameter_type_oids(
             for assignment in &conflict.update_row_subqueries {
                 infer_parameter_type_oids_query(&assignment.query.statement, catalog, oids);
             }
+
             if let Some(filter) = filter {
                 infer_parameter_type_from_expected_expr(filter, &DataType::Boolean, oids);
                 infer_parameter_type_oids_expr(filter, &schema_fields, catalog, oids);
@@ -86,6 +111,28 @@ pub(super) fn infer_insert_parameter_type_oids(
             catalog,
             oids,
         );
+    }
+}
+
+fn infer_insert_subscript_parameter_types(
+    subscripts: &[ast::ArraySubscript],
+    fields: &HashMap<String, DataType>,
+    catalog: &crate::catalog::Catalog,
+    oids: &mut ParameterInference,
+) {
+    for subscript in subscripts {
+        match subscript {
+            ast::ArraySubscript::Index(index) => {
+                infer_parameter_type_from_expected_expr(index, &DataType::Int, oids);
+                infer_parameter_type_oids_expr(index, fields, catalog, oids);
+            }
+            ast::ArraySubscript::Slice { lower, upper } => {
+                for bound in lower.iter().chain(upper) {
+                    infer_parameter_type_from_expected_expr(bound, &DataType::Int, oids);
+                    infer_parameter_type_oids_expr(bound, fields, catalog, oids);
+                }
+            }
+        }
     }
 }
 

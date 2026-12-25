@@ -74,24 +74,33 @@ fn quoted_builtin_type(raw: &str) -> Option<String> {
     {
         return None;
     }
-    let mut names = path
-        .components()
-        .iter()
-        .map(|component| component.value().to_ascii_lowercase())
-        .collect::<Vec<_>>();
-    let local = names.last()?;
-    if !is_selected_quoted_builtin(local) {
+    let components = path.components();
+    let local = components.last()?;
+    let local_name = if local.is_delimited() {
+        local.value().to_owned()
+    } else {
+        local.value().to_ascii_lowercase()
+    };
+    if !is_selected_quoted_builtin(&local_name) {
         return None;
     }
-    if names.len() == 2 && names[0] != "pg_catalog" {
+    if components.len() == 2 {
+        let schema = &components[0];
+        let schema_name = schema.value();
+        if schema_name != "pg_catalog" {
+            return None;
+        }
+    }
+    if components.len() > 2 {
         return None;
     }
-    if names.len() > 2 {
-        return None;
-    }
-    let mut name = names.pop().expect("selected builtin has a local name");
-    if let Some(schema) = names.pop() {
-        name = format!("{schema}.{name}");
+    let mut name = if local.is_delimited() {
+        local.value().to_owned()
+    } else {
+        local_name
+    };
+    if components.len() == 2 {
+        name = format!("pg_catalog.{name}");
     }
     if array {
         name.push_str("[]");

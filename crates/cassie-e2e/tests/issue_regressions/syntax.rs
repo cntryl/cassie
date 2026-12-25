@@ -278,6 +278,9 @@ fn should_keep_an_array_insert_target_after_identity_removal() {
         sql("INSERT INTO ai (id, a[1]) OVERRIDING USER VALUE VALUES (99, 4)")
             .completes("INSERT 0 1"),
         sql("SELECT a FROM ai").returns(&["{4}"]),
+        sql("PREPARE pai(int, int) AS INSERT INTO ai (a[$1]) VALUES ($2)").completes("PREPARE"),
+        sql("EXECUTE pai(1, 7)").completes("INSERT 0 1"),
+        sql("SELECT a FROM ai ORDER BY id").returns(&["{4}", "{7}"]),
     ];
 
     // Act

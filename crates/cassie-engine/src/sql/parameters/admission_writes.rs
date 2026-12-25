@@ -8,11 +8,12 @@ pub(super) fn insert_child(insert: &ast::InsertStatement, index: usize) -> Optio
     match index {
         0 => Some(Node::Ctes(&insert.ctes)),
         1 => Some(Node::InsertSource(&insert.source)),
-        2 => insert
+        2 => Some(Node::ArrayTargets(&insert.array_targets)),
+        3 => insert
             .on_conflict
             .as_ref()
             .map(|clause| Node::Conflict(&clause.action)),
-        3 => insert
+        4 => insert
             .on_conflict
             .as_ref()
             .map(|clause| Node::RowSubqueries(&clause.update_row_subqueries)),

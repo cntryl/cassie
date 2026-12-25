@@ -13,9 +13,9 @@
 
 use super::{Catalog, CteScope, Expr, HashSet, QuerySource, SelectItem, SelectStatement};
 use crate::executor::sort::alias_expr;
+use crate::sql::ColumnIdentifierPath;
 use crate::sql::ast::OrderPosition;
 use crate::sql::projection_slot::ProjectionSlot;
-use crate::sql::ColumnIdentifierPath;
 use crate::types::row_identity::is_row_identity_column;
 use cassie_runtime::CassieError;
 
@@ -77,6 +77,9 @@ pub(super) fn written(
     }
     let mut outputs = Vec::new();
     for (item, written) in select.projection.iter().enumerate() {
+        if super::is_hidden_window_helper(written) {
+            continue;
+        }
         let starred = match written {
             SelectItem::Wildcard => star_columns(select, catalog, scope)?,
             SelectItem::Column { name, .. }
@@ -357,11 +360,7 @@ pub(super) fn is_constant(expr: &Expr) -> bool {
 /// The key of `DISTINCT ON` that `read` makes. All constants keep one row, and
 /// none may be taken for a position when the statement is bound again.
 pub(super) fn constant_key(read: Expr) -> Expr {
-    if is_constant(&read) {
-        Expr::Null
-    } else {
-        read
-    }
+    if is_constant(&read) { Expr::Null } else { read }
 }
 
 pub(super) fn window_key() -> CassieError {

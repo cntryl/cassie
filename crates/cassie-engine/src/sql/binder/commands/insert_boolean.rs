@@ -39,6 +39,7 @@ fn validate_with_domains(
         InsertSource::Values(rows) => validate_values(
             rows,
             &statement.columns,
+            &statement.array_targets,
             schema,
             catalog,
             context,
@@ -47,6 +48,7 @@ fn validate_with_domains(
         InsertSource::Select(select) => validate_select(
             select,
             &statement.columns,
+            &statement.array_targets,
             schema,
             catalog,
             context,
@@ -70,16 +72,31 @@ struct SelectScope<'a> {
 fn expected_type<'a>(
     index: usize,
     columns: &[String],
+    array_targets: &[crate::sql::ast::UpdateTarget],
     schema: &'a CollectionSchema,
 ) -> Option<&'a DataType> {
-    if columns.is_empty() {
+    let field_type = (if columns.is_empty() {
         schema.fields.get(index)
     } else {
         columns
             .get(index)
             .and_then(|name| schema.fields.iter().find(|field| field.name == *name))
     }
-    .map(|field| &field.data_type)
+    .map(|field| &field.data_type))?;
+    array_targets
+        .iter()
+        .find(|target| target.assignment_index == index)
+        .and_then(|target| match field_type {
+            DataType::Array(element)
+                if target.subscripts.iter().all(|subscript| {
+                    matches!(subscript, crate::sql::ast::ArraySubscript::Index(_))
+                }) =>
+            {
+                Some(element.as_ref())
+            }
+            _ => None,
+        })
+        .or(Some(field_type))
 }
 
 fn expected_width(columns: &[String], schema: &CollectionSchema) -> usize {
@@ -93,6 +110,7 @@ fn expected_width(columns: &[String], schema: &CollectionSchema) -> usize {
 fn validate_values(
     rows: &mut [Vec<Expr>],
     columns: &[String],
+    array_targets: &[crate::sql::ast::UpdateTarget],
     schema: &CollectionSchema,
     catalog: &Catalog,
     context: &BindingContext,
@@ -120,18 +138,20 @@ fn validate_values(
             boolean_contexts::validate_value(
                 expression,
                 &types,
-                expected_type(index, columns, schema),
+                expected_type(index, columns, array_targets, schema),
                 catalog,
                 context,
             )?;
         }
     }
+    validate_array_subscripts(array_targets, &types, catalog, context)?;
     Ok(())
 }
 
 fn validate_select(
     select: &mut SelectStatement,
     columns: &[String],
+    array_targets: &[crate::sql::ast::UpdateTarget],
     schema: &CollectionSchema,
     catalog: &Catalog,
     context: &BindingContext,
@@ -173,7 +193,7 @@ fn validate_select(
     }
     boolean_contexts::validate_select_with_types(select, &types, catalog, context)?;
     let targets = (0..width)
-        .map(|index| expected_type(index, columns, schema))
+        .map(|index| expected_type(index, columns, array_targets, schema))
         .collect::<Vec<_>>();
     temporal_arrays::wildcard(&mut select.projection, &select.source, &wildcard, &targets);
     let mut index = 0;
@@ -183,7 +203,7 @@ fn validate_select(
                 validate_known_type(
                     &field.data_type,
                     &types,
-                    expected_type(index, columns, schema),
+                    expected_type(index, columns, array_targets, schema),
                     catalog,
                     context,
                 )?;
@@ -193,7 +213,7 @@ fn validate_select(
             validate_item(
                 item,
                 &types,
-                expected_type(index, columns, schema),
+                expected_type(index, columns, array_targets, schema),
                 catalog,
                 context,
             )?;
@@ -204,6 +224,7 @@ fn validate_select(
         validate_select(
             &mut set.right,
             columns,
+            array_targets,
             schema,
             catalog,
             context,
@@ -214,6 +235,44 @@ fn validate_select(
                 resolved_domains: scope.resolved_domains,
             },
         )?;
+    }
+    validate_array_subscripts(array_targets, &types, catalog, context)?;
+    Ok(())
+}
+
+fn validate_array_subscripts(
+    targets: &[crate::sql::ast::UpdateTarget],
+    types: &ResultTypes,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    for target in targets {
+        for subscript in &target.subscripts {
+            match subscript {
+                crate::sql::ast::ArraySubscript::Index(index) => {
+                    let mut index = index.clone();
+                    boolean_contexts::validate_value(
+                        &mut index,
+                        types,
+                        Some(&DataType::Int),
+                        catalog,
+                        context,
+                    )?;
+                }
+                crate::sql::ast::ArraySubscript::Slice { lower, upper } => {
+                    for bound in lower.iter().chain(upper) {
+                        let mut bound = bound.clone();
+                        boolean_contexts::validate_value(
+                            &mut bound,
+                            types,
+                            Some(&DataType::Int),
+                            catalog,
+                            context,
+                        )?;
+                    }
+                }
+            }
+        }
     }
     Ok(())
 }

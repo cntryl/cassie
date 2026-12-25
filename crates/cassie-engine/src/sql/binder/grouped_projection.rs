@@ -2,9 +2,9 @@
 
 use std::collections::HashSet;
 
+use crate::sql::ColumnIdentifierPath;
 use crate::sql::ast::{IdentifierPath, OrderExpr};
 use crate::sql::functions::{projection_or_order_has_aggregate, window_inputs};
-use crate::sql::ColumnIdentifierPath;
 
 use super::{Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
 use cassie_runtime::CassieError;
@@ -165,7 +165,11 @@ fn group_by_output_at(position: i64, projection: &[SelectItem]) -> Result<Expr, 
         .ok()
         .and_then(|position| position.checked_sub(1))
         .ok_or_else(invalid_position)?;
-    if projection
+    let visible = projection
+        .iter()
+        .filter(|item| !super::is_hidden_window_helper(item))
+        .collect::<Vec<_>>();
+    if visible
         .iter()
         .take(index)
         .any(|item| matches!(item, SelectItem::Wildcard))
@@ -174,7 +178,7 @@ fn group_by_output_at(position: i64, projection: &[SelectItem]) -> Result<Expr, 
             "GROUP BY position is not supported with SELECT *".to_string(),
         ));
     }
-    let item = projection.get(index).ok_or_else(invalid_position)?;
+    let item = visible.get(index).copied().ok_or_else(invalid_position)?;
     group_by_projection_expression(item)
 }
 

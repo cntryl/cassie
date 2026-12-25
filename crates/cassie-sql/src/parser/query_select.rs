@@ -237,23 +237,23 @@ fn reject_window_expression(expression: Option<&Expr>, clause: &str) -> Result<(
             format!("window functions are not allowed in {clause}"),
         ));
     }
-
-    fn reject_join_windows(source: &QuerySource) -> Result<(), SqlError> {
-        match source {
-            QuerySource::Join {
-                left, right, on, ..
-            } => {
-                reject_join_windows(left)?;
-                reject_join_windows(right)?;
-                reject_window_expression(Some(on), "JOIN ON")
-            }
-            QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
-                reject_join_windows(source)
-            }
-            _ => Ok(()),
-        }
-    }
     Ok(())
+}
+
+fn reject_join_windows(source: &QuerySource) -> Result<(), SqlError> {
+    match source {
+        QuerySource::Join {
+            left, right, on, ..
+        } => {
+            reject_join_windows(left)?;
+            reject_join_windows(right)?;
+            reject_window_expression(Some(on), "JOIN ON")
+        }
+        QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
+            reject_join_windows(source)
+        }
+        _ => Ok(()),
+    }
 }
 
 fn contains_window_expression(expression: &Expr) -> bool {

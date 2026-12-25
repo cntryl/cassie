@@ -7,8 +7,8 @@
 
 use super::{BindingContext, Catalog, CommonTableExpression, CteQuery, CteScope, HashMap};
 use super::{QuerySource, QueryStatement, SelectItem, SelectStatement};
-use crate::sql::projection_slot::ProjectionSlot;
 use crate::sql::ColumnIdentifierPath;
+use crate::sql::projection_slot::ProjectionSlot;
 use crate::types::row_identity::{is_legacy_id_column, is_row_identity_column};
 
 /// A column as a row holds it.
@@ -237,6 +237,9 @@ fn output_columns(select: &SelectStatement, outer: &Scope, catalog: &Catalog) ->
     let source = source_columns(&select.source, &scope, catalog)?;
     let mut held = Vec::new();
     for item in &select.projection {
+        if super::is_hidden_window_helper(item) {
+            continue;
+        }
         match item {
             SelectItem::Wildcard => held.extend(starred(&source)),
             SelectItem::Column { name, .. }

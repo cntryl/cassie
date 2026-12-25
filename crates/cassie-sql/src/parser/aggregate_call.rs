@@ -245,15 +245,19 @@ fn parse_selected_sql_json(
                 "unexpected JSON_ARRAY constructor clause".into(),
             ));
         }
-        if super::schema::starts_with_keyword(body, "select") {
-            return Ok(None);
-        }
         let (body, returning_binary) = strip_json_array_returning(body)?;
         let (body, null_on_null) = strip_json_array_null_policy(body)?;
-        let args = split_csv(body)
-            .into_iter()
-            .map(parse_expression)
-            .collect::<Result<Vec<_>, _>>()?;
+        let body = lexical::trim_separators(body);
+        let args = if body.is_empty() {
+            Vec::new()
+        } else if super::schema::starts_with_keyword(body, "select") {
+            vec![parse_expression(&format!("ARRAY({body})"))?]
+        } else {
+            split_csv(body)
+                .into_iter()
+                .map(parse_expression)
+                .collect::<Result<Vec<_>, _>>()?
+        };
         return Ok(Some(FunctionCall {
             name: match (returning_binary, null_on_null) {
                 (false, true) => crate::ast::JSON_ARRAY_NULL_ON_NULL,

@@ -870,6 +870,16 @@ fn insert_expressions(statement: &crate::sql::ast::InsertStatement) -> Vec<&Expr
     if let crate::sql::ast::InsertSource::Values(rows) = &statement.source {
         expressions.extend(rows.iter().flatten());
     }
+    for target in &statement.array_targets {
+        for subscript in &target.subscripts {
+            match subscript {
+                crate::sql::ast::ArraySubscript::Index(index) => expressions.push(index),
+                crate::sql::ast::ArraySubscript::Slice { lower, upper } => {
+                    expressions.extend(lower.iter().chain(upper));
+                }
+            }
+        }
+    }
     expressions
 }
 

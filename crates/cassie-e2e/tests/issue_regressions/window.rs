@@ -26,6 +26,7 @@ fn should_use_a_window_function_inside_an_expression() {
             .names(&["id", "delta"])
             .types(&[23, 23])
             .returns(&["1|NULL", "2|2"]),
+        sql("SELECT id, n - lag(n) OVER (ORDER BY id) AS delta FROM t ORDER BY 3").fails("42P10"),
     ];
 
     // Act

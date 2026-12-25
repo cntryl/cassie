@@ -202,6 +202,20 @@ fn parameter_count_insert<A>(statement: &ast::InsertStatement<A>) -> usize {
     if let ast::InsertSource::Select(select) = &statement.source {
         count = count.max(parameter_count_select(select));
     }
+    for target in &statement.array_targets {
+        for subscript in &target.subscripts {
+            let subscript_count = match subscript {
+                ast::ArraySubscript::Index(index) => parameter_count_expr(index),
+                ast::ArraySubscript::Slice { lower, upper } => lower
+                    .iter()
+                    .chain(upper.iter())
+                    .map(parameter_count_expr)
+                    .max()
+                    .unwrap_or(0),
+            };
+            count = count.max(subscript_count);
+        }
+    }
     if let Some(on_conflict) = &statement.on_conflict {
         if let ast::InsertConflictAction::DoUpdate {
             assignments,

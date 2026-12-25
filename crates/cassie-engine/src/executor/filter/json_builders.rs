@@ -50,10 +50,22 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
             }
         }
         JsonFunction::BuildArray(binary) => {
-            if function.name.eq_ignore_ascii_case("json_array")
+            if is_sql_json_array(&function.name)
                 && matches!(function.args.as_slice(), [crate::sql::ast::Expr::Subquery(subquery)] if matches!(subquery.kind, crate::sql::ast::SubqueryKind::Array))
             {
-                Some(build_array_query(function, row, args, context))
+                Some(build_array_query(
+                    function,
+                    row,
+                    args,
+                    context,
+                    binary,
+                    function
+                        .name
+                        .eq_ignore_ascii_case(crate::sql::ast::JSON_ARRAY_NULL_ON_NULL)
+                        || function
+                            .name
+                            .eq_ignore_ascii_case(crate::sql::ast::JSONB_ARRAY_NULL_ON_NULL),
+                ))
             } else {
                 Some(build(
                     function,
@@ -81,11 +93,20 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
     }
 }
 
+fn is_sql_json_array(name: &str) -> bool {
+    name.eq_ignore_ascii_case("json_array")
+        || name.eq_ignore_ascii_case(crate::sql::ast::JSON_ARRAY_NULL_ON_NULL)
+        || name.eq_ignore_ascii_case(crate::sql::ast::JSONB_ARRAY_ABSENT_ON_NULL)
+        || name.eq_ignore_ascii_case(crate::sql::ast::JSONB_ARRAY_NULL_ON_NULL)
+}
+
 fn build_array_query<R: RowAccess + ?Sized>(
     function: &FunctionCall,
     row: &R,
     args: &[Value],
     context: EvalContext<'_>,
+    binary: bool,
+    retain_null: bool,
 ) -> Result<Value, QueryError> {
     let [Value::Array(array)] = args else {
         return Err(QueryError::General(
@@ -104,7 +125,7 @@ fn build_array_query<R: RowAccess + ?Sized>(
     let count = array
         .elements()
         .iter()
-        .filter(|value| !value.is_null())
+        .filter(|value| retain_null || !value.is_null())
         .count();
     let bytes = array.elements().iter().try_fold(
         add(mul(array.elements().len(), 8)?, 2)?,
@@ -121,13 +142,17 @@ fn build_array_query<R: RowAccess + ?Sized>(
     )?;
     let memory = reserve(controls, bytes)?;
     let mut elements = Vec::with_capacity(count);
-    for value in array.elements().iter().filter(|value| !value.is_null()) {
+    for value in array
+        .elements()
+        .iter()
+        .filter(|value| retain_null || !value.is_null())
+    {
         check(controls)?;
         elements.push(values::encode(value, element_type.as_ref(), controls)?);
     }
     let document = format!("[{}]", elements.join(", "));
     drop(elements);
-    let value = finish(document, false, controls)?;
+    let value = finish(document, binary, controls)?;
     retain_builder_output(value, memory, context, controls)
 }
 

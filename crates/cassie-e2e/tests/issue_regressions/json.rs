@@ -350,6 +350,11 @@ fn should_accept_the_null_clause_of_json_array() {
              pg_typeof(JSON_ARRAY(NULL NULL ON NULL RETURNING jsonb)), \
              JSON_ARRAY(NULL RETURNING jsonb)")
         .returns(&["[null]|jsonb|[]"]),
+        sql("SELECT JSON_ARRAY(), JSON_ARRAY(RETURNING jsonb), \
+             pg_typeof(JSON_ARRAY(RETURNING jsonb))")
+        .returns(&["[]|[]|jsonb"]),
+        sql("SELECT JSON_ARRAY(SELECT n FROM t ORDER BY n NULL ON NULL RETURNING jsonb)")
+            .returns(&["[10, null]"]),
     ];
 
     // Act

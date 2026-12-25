@@ -19,6 +19,7 @@ use cassie_runtime::CassieError;
 
 /// What the names in the `FROM` of a subquery stand for: the `WITH` queries in
 /// scope before the tables that the search path finds.
+#[derive(Clone)]
 pub(super) struct Relations<'a> {
     catalog: &'a Catalog,
     context: &'a BindingContext,
@@ -36,7 +37,7 @@ impl<'a> Relations<'a> {
     }
 
     /// The relations that a query with its own `WITH` list sees.
-    fn within(&self, ctes: &[CommonTableExpression]) -> Self {
+    pub(super) fn within(&self, ctes: &[CommonTableExpression]) -> Self {
         let mut queries = self.queries.clone();
         let mut names = queries.keys().cloned().collect::<HashSet<_>>();
         let functions = HashMap::new();
@@ -57,7 +58,8 @@ impl<'a> Relations<'a> {
         }
     }
 
-    fn declares(&self, source: &QuerySource, name: &str) -> bool {
+    /// Whether `source` has a column with the lookup key `name`.
+    pub(super) fn declares(&self, source: &QuerySource, name: &str) -> bool {
         match source {
             QuerySource::Collection(table) => self.relation_declares(table, name),
             QuerySource::Cte(query) => self

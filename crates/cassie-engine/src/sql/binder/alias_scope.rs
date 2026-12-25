@@ -3,6 +3,7 @@ use super::{
     nested, ColumnIdentifierPath, Expr, Namespace, QuerySource, SelectItem, SelectStatement,
 };
 use crate::sql::ast::{CteQuery, QueryStatement};
+use crate::sql::projection_slot::{self, ProjectionSlot};
 use cassie_runtime::CassieError;
 use std::collections::{HashMap, HashSet};
 
@@ -156,6 +157,18 @@ fn with_carriers(
     expr.map_children(|child| with_carriers(child, aliases, scalar_names))
 }
 
+/// The projected reference `name` with the private carrier in place of the
+/// alias that qualifies it. A projection slot names its column the same way.
+fn carried_reference(name: &str, aliases: &HashMap<String, String>) -> Option<String> {
+    if let Some(slot) = ProjectionSlot::parse(name) {
+        return carried_reference(slot.column, aliases)
+            .map(|column| projection_slot::encode(&column, slot.occurrence));
+    }
+    let path = ColumnIdentifierPath::parse(name).ok()?;
+    let carrier = aliases.get(&path.namespace_qualifier()?)?;
+    Some(format!("{carrier}.{}", path.field_lookup_key()))
+}
+
 fn rename_alias_references(
     select: &mut SelectStatement,
     aliases: &HashMap<String, String>,
@@ -176,12 +189,8 @@ fn rename_alias_references(
                     !scalar_names.contains(&ColumnIdentifierPath::reference_field_key(name))
                 }) {
                     name.clone_from(carrier);
-                } else if let Ok(path) = ColumnIdentifierPath::parse(name) {
-                    if let Some(qualifier) = path.namespace_qualifier() {
-                        if let Some(carrier) = aliases.get(&qualifier) {
-                            *name = format!("{carrier}.{}", path.field_lookup_key());
-                        }
-                    }
+                } else if let Some(carried) = carried_reference(name, aliases) {
+                    *name = carried;
                 }
             }
             SelectItem::Expr { expr, .. } => rewrite(expr),

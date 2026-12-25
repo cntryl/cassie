@@ -200,16 +200,27 @@ pub(super) fn source_rows(
         .into_iter()
         .map(|row| {
             let _operator_parent = row.operator_memory();
-            row.into_entries()
-                .into_iter()
-                .map(|(_, value)| value)
-                .collect::<Vec<_>>()
+            source_values(row, source.fields.len())
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     Ok(SourceRows {
         fields: source.fields.clone(),
         rows,
     })
+}
+
+/// The values of a source row, which the statement reads by the place of the
+/// column that binding found there. A row of another width is refused, because
+/// each name would mean the value of another column.
+fn source_values(row: BatchRow, width: usize) -> Result<Vec<Value>, QueryError> {
+    let values = row.into_values();
+    if values.len() == width {
+        return Ok(values);
+    }
+    Err(QueryError::General(format!(
+        "the source of the write returned {} columns, but {width} were bound",
+        values.len()
+    )))
 }
 
 pub(super) fn select_plan(select: &SelectStatement) -> LogicalPlan {
@@ -785,3 +796,7 @@ pub(crate) fn joined_returning_schema(
         fields,
     }
 }
+
+#[cfg(test)]
+#[path = "dml_joined_width_tests.rs"]
+mod width_tests;

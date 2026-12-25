@@ -775,9 +775,11 @@ fn first_compared_argument_return_type(
     let argument_types = function
         .args
         .iter()
-        .map(|argument| {
-            infer_expr_type(argument, source_schema, user_functions, parameter_types)
-                .unwrap_or(DataType::Null)
+        .map(|argument| match argument {
+            // A quoted literal takes the type of the other arguments.
+            Expr::StringLiteral(_) => DataType::Null,
+            argument => infer_expr_type(argument, source_schema, user_functions, parameter_types)
+                .unwrap_or(DataType::Null),
         })
         .collect::<Vec<_>>();
     super::conditional_types::result_type(name, &argument_types).ok()

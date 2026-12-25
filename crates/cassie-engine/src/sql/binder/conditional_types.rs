@@ -160,7 +160,8 @@ pub(super) fn is_lcm(function: &FunctionCall) -> bool {
     })
 }
 
-fn conditional_type(expr: &Expr, types: &ResultTypes) -> DataType {
+/// The type of an argument. A quoted literal has none and takes that of the others.
+pub(super) fn conditional_type(expr: &Expr, types: &ResultTypes) -> DataType {
     if matches!(expr, Expr::StringLiteral(_)) {
         DataType::Null
     } else {

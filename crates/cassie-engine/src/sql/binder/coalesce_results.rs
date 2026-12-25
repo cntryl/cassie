@@ -469,7 +469,7 @@ impl ResultTypes {
                 let argument_types = function
                     .args
                     .iter()
-                    .map(|arg| self.expression_type(arg).unwrap_or(DataType::Null))
+                    .map(|arg| super::conditional_types::conditional_type(arg, self))
                     .collect::<Vec<_>>();
                 super::conditional_types::result_type(&function.name, &argument_types)?;
                 return Ok(());

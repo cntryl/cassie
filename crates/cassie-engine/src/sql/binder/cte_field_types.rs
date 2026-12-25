@@ -37,14 +37,74 @@ pub(super) fn add(
     let Some(binding) = scope.get(name) else {
         return;
     };
+    let mut visible_index = 0;
     for (index, field) in binding.row_fields.iter().enumerate() {
         if binding.identities.contains(&index) {
             continue;
         }
         let physical = ColumnIdentifierPath::stored_field_key(&field.name);
-        let visible = names.get(index).unwrap_or(&physical);
+        let visible = names.get(visible_index).unwrap_or(&physical);
+        visible_index += 1;
         field_types.insert(visible.clone(), field.data_type.clone());
         field_types.insert(format!("{qualifier}.{visible}"), field.data_type.clone());
         field_types.insert(format!("{qualifier}.{physical}"), field.data_type.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{CteBinding, CteScope};
+    use super::add;
+    use crate::sql::ast::QuerySource;
+    use crate::types::{DataType, FieldSchema};
+
+    #[test]
+    fn should_align_partial_cte_aliases_after_a_hidden_identity() {
+        // Arrange
+        let binding = CteBinding {
+            visible: vec!["renamed".to_owned(), "tail".to_owned()],
+            row_fields: vec![
+                FieldSchema {
+                    name: "\0cassie_hidden_source_identity".to_owned(),
+                    data_type: DataType::Text,
+                    nullable: true,
+                },
+                FieldSchema {
+                    name: "value".to_owned(),
+                    data_type: DataType::Int,
+                    nullable: true,
+                },
+                FieldSchema {
+                    name: "tail".to_owned(),
+                    data_type: DataType::BigInt,
+                    nullable: true,
+                },
+            ],
+            identities: vec![0],
+        };
+        let scope = std::iter::once(("source".to_owned(), binding)).collect::<CteScope<'_>>();
+        let source = QuerySource::Aliased {
+            source: Box::new(QuerySource::Cte("source".to_owned())),
+            alias: "s".to_owned(),
+            column_aliases: vec!["renamed".to_owned()],
+        };
+        let mut types = std::collections::HashMap::new();
+
+        // Act
+        add(&source, &scope, &mut types);
+
+        // Assert
+        let qualifier = cassie_binder::aliases::qualifier("s");
+        assert_eq!(types.get("renamed"), Some(&DataType::Int));
+        assert_eq!(
+            types.get(&format!("{qualifier}.renamed")),
+            Some(&DataType::Int)
+        );
+        assert_eq!(types.get("tail"), Some(&DataType::BigInt));
+        assert_eq!(
+            types.get(&format!("{qualifier}.tail")),
+            Some(&DataType::BigInt)
+        );
+        assert!(!types.contains_key("\0cassie_hidden_source_identity"));
     }
 }

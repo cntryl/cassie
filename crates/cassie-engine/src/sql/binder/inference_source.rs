@@ -361,7 +361,7 @@ pub(in crate::sql::binder) fn infer_select_source_fields(
         };
         if let Some(body) = super::super::cte_bodies::select_view(query) {
             let mut fields = infer_select_source_fields(
-                body,
+                body.as_ref(),
                 catalog,
                 &cte_schemas,
                 user_functions,

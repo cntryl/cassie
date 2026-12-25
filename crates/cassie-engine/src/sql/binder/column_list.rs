@@ -264,7 +264,27 @@ fn shape(
             Some(Shape { names, hidden })
         }
         QuerySource::Cte(name) => scope.get(name).map(|binding| Shape {
-            names: keys(&binding.visible),
+            names: binding
+                .row_fields
+                .iter()
+                .enumerate()
+                .map(|(index, field)| {
+                    if binding.identities.contains(&index) {
+                        return ROW_IDENTITY_COLUMN.to_owned();
+                    }
+                    let visible_index = index
+                        - binding
+                            .identities
+                            .iter()
+                            .filter(|hidden| **hidden < index)
+                            .count();
+                    binding
+                        .visible
+                        .get(visible_index)
+                        .cloned()
+                        .unwrap_or_else(|| ColumnIdentifierPath::stored_field_key(&field.name))
+                })
+                .collect(),
             hidden: binding.identities.clone(),
         }),
         QuerySource::Subquery { select, .. } => {
@@ -406,9 +426,14 @@ fn reread_repeated_cte(
         return (source, starred);
     };
     let repeats = scope.get(name).is_some_and(|binding| {
-        (0..binding.visible.len()).any(|index| {
-            !binding.identities.contains(&index) && is_repeated(&binding.visible, index)
-        })
+        let visible = binding
+            .row_fields
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !binding.identities.contains(index))
+            .map(|(_, field)| ColumnIdentifierPath::stored_field_key(&field.name))
+            .collect::<Vec<_>>();
+        (0..visible.len()).any(|index| is_repeated(&visible, index))
     });
     if !repeats {
         return (source, starred);

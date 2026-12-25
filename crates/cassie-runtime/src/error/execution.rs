@@ -14,16 +14,7 @@ pub(super) fn execution_descriptor(message: &str) -> CassieErrorDescriptor {
     if message == "could not determine polymorphic type because input has type unknown" {
         return bad_request_descriptor("42804", message.to_owned());
     }
-    if [
-        "ARRAY types ",
-        "VALUES types ",
-        "GREATEST types ",
-        "LEAST types ",
-    ]
-    .iter()
-    .any(|prefix| message.starts_with(prefix))
-        && message.ends_with(" cannot be matched")
-    {
+    if unmatched_types(message) {
         return bad_request_descriptor("42804", message.to_string());
     }
     if message.starts_with("table \"")
@@ -111,6 +102,19 @@ pub(super) fn execution_descriptor(message: &str) -> CassieErrorDescriptor {
         return resource_limit_descriptor(message.to_string());
     }
     bad_request_descriptor("22000", message.to_string())
+}
+
+/// Whether values that need one common type have none.
+fn unmatched_types(message: &str) -> bool {
+    [
+        "ARRAY types ",
+        "VALUES types ",
+        "GREATEST types ",
+        "LEAST types ",
+    ]
+    .iter()
+    .any(|prefix| message.starts_with(prefix))
+        && message.ends_with(" cannot be matched")
 }
 
 fn jsonpath_error(message: &str) -> bool {

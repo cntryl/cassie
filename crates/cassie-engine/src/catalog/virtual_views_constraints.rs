@@ -140,6 +140,16 @@ pub(super) fn table_constraints(
                     "CHECK",
                 );
             }
+            // The standard has no type of its own for NOT NULL.
+            if constraint.not_null {
+                push_table_constraint(
+                    &mut rows,
+                    &mut seen,
+                    &collection.name,
+                    &not_null_constraint_name(&collection.name, constraint),
+                    "CHECK",
+                );
+            }
             if constraint.references_table.is_some() && constraint.references_field.is_some() {
                 push_table_constraint(
                     &mut rows,
@@ -315,10 +325,7 @@ fn push_table_rows(
             ));
         }
         if constraint.not_null {
-            let name = constraint
-                .not_null_name
-                .clone()
-                .unwrap_or_else(|| not_null_constraint_name(collection, &constraint.field));
+            let name = not_null_constraint_name(collection, constraint);
             rows.push(pg_constraint_row(
                 numbers,
                 collection,
@@ -426,9 +433,7 @@ pub(super) fn definition_by_oid(
                 }
             }
             if constraint.not_null {
-                let name = constraint.not_null_name.clone().unwrap_or_else(|| {
-                    not_null_constraint_name(&collection.name, &constraint.field)
-                });
+                let name = not_null_constraint_name(&collection.name, constraint);
                 if constraint_row_oid(&collection.name, &[constraint], &name, "n") == oid {
                     return Some(format!(
                         "NOT NULL {}",
@@ -808,8 +813,11 @@ fn key_value(name: &str, key: Option<&[i64]>) -> (ColumnName, Value) {
     (name.to_string().into(), value)
 }
 
-fn not_null_constraint_name(collection: &str, field: &str) -> String {
-    format!("{}_{}_not_null", local_name(collection), field)
+fn not_null_constraint_name(collection: &str, constraint: &FieldConstraint) -> String {
+    constraint
+        .not_null_name
+        .clone()
+        .unwrap_or_else(|| format!("{}_{}_not_null", local_name(collection), constraint.field))
 }
 
 /// The number of the column that `field` names: the one stored exactly so,

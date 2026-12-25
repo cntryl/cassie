@@ -325,6 +325,9 @@ unique constraint over several columns lists them in key order, which
 and `ON DELETE` actions other than `NO ACTION`. Foreign keys over several
 columns are not supported.
 
+`information_schema.table_constraints` lists NOT NULL constraints with the type
+`CHECK`, as PostgreSQL does.
+
 ## Retained client evidence
 
 | Client | Source revision | Workflow run | Certified catalog workflow |

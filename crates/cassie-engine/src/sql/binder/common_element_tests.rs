@@ -107,3 +107,50 @@ fn should_keep_the_blanks_of_a_char_value_only_in_an_array_that_is_written() {
     assert_eq!(read, Some(DataType::Text));
     assert_eq!(written, [Some(character(None)), Some(DataType::Text)]);
 }
+
+#[test]
+fn should_keep_the_length_of_char_or_bit_beside_a_value_that_fits() {
+    // Arrange
+    let bit = |length| DataType::Extended(ExtendedType::Bit { length });
+    let literal = |text: &str| Expr::StringLiteral(text.into());
+    let type_with = |kind: DataType, other: Expr| {
+        let elements = [Expr::Column("c".into()), other];
+        of(&elements, Use::Elements, |_| Ok::<_, String>(kind.clone())).expect("a known type")
+    };
+
+    // Act
+    let kept = [
+        type_with(character(Some(3)), Expr::Null),
+        type_with(character(Some(3)), literal("abc")),
+        type_with(bit(Some(4)), Expr::Null),
+        type_with(bit(Some(4)), literal("0101")),
+        type_with(array_of(character(Some(3))), Expr::Null),
+    ];
+    let dropped = [
+        type_with(character(Some(3)), literal("a")),
+        type_with(character(Some(3)), literal("abcd")),
+        type_with(bit(Some(4)), literal("01")),
+        type_with(varchar(Some(3)), Expr::Null),
+    ];
+
+    // Assert
+    assert_eq!(
+        kept,
+        [
+            Some(character(Some(3))),
+            Some(character(Some(3))),
+            Some(bit(Some(4))),
+            Some(bit(Some(4))),
+            Some(array_of(character(Some(3)))),
+        ]
+    );
+    assert_eq!(
+        dropped,
+        [
+            Some(character(None)),
+            Some(character(None)),
+            Some(bit(None)),
+            Some(varchar(None)),
+        ]
+    );
+}

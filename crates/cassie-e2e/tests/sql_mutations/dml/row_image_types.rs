@@ -301,3 +301,46 @@ fn should_calculate_the_difference_between_row_images() {
     assert_eq!(returned, ["1 1.75 31", "1 11.75 0", "1 -7.50 0, 2 ~ ~"]);
     assert_eq!(stored, "1 -2.50 3 2026-02-03");
 }
+
+#[test]
+fn should_find_an_array_of_a_row_image_in_a_list() {
+    // Arrange
+    let fixture = started(
+        "row-image-membership",
+        &[
+            "CREATE TABLE t (id INT PRIMARY KEY, a INT[], b TEXT[], k INT)",
+            "INSERT INTO t VALUES (1, '{3,NULL}', '{x,y}', 1)",
+            "CREATE TABLE lg (id INT, r TEXT)",
+        ],
+    );
+    let conditions = [
+        ("o.a IN (n.a)", "true"),
+        ("o.a NOT IN (n.a)", "false"),
+        ("o.b IN (n.b)", "true"),
+        ("o.a IN (ARRAY[9], n.a)", "true"),
+        ("o.a IN (NULL, n.a)", "true"),
+        ("o.a IN (ARRAY[9])", "false"),
+        ("o.a IN (ARRAY[9], NULL)", "~"),
+    ];
+
+    // Act
+    let found = conditions.map(|(condition, _)| {
+        let sql = format!(
+            "UPDATE t SET k = k + 1 RETURNING WITH (OLD AS o, NEW AS n) \
+             coalesce(({condition})::text, '~')"
+        );
+        (condition, text(&fixture, &sql))
+    });
+    run(
+        &fixture,
+        "WITH u AS (UPDATE t SET k = 8 RETURNING WITH (OLD AS o, NEW AS w) w.id, \
+         CASE WHEN o.a IN (w.a) THEN 'same' ELSE 'changed' END AS c) \
+         INSERT INTO lg SELECT id, c FROM u",
+    );
+    let logged = text(&fixture, "SELECT r FROM lg");
+
+    // Assert
+    let expected = conditions.map(|(condition, value)| (condition, value.to_owned()));
+    assert_eq!(found, expected);
+    assert_eq!(logged, "same");
+}

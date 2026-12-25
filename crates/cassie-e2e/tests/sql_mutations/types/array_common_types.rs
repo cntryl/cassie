@@ -221,3 +221,121 @@ fn should_give_bit_strings_or_networks_a_common_type() {
     assert_eq!(found, expected);
     assert_eq!(refused.sql_state(), "42804", "{refused}");
 }
+
+#[test]
+fn should_keep_the_length_of_an_array_beside_a_null() {
+    // Arrange
+    let fixture = lengths("array-null-length");
+    let arrays = [
+        ("ARRAY[ch, NULL]", "{\"ab  \",NULL}"),
+        ("ARRAY[NULL, ch]", "{NULL,\"ab  \"}"),
+        ("ARRAY[ch, 'abcd']", "{\"ab  \",abcd}"),
+        ("ARRAY[ARRAY[ch, NULL]]", "{{\"ab  \",NULL}}"),
+        ("ARRAY[bits, NULL]", "{101,NULL}"),
+        ("ARRAY[NULL, bits]", "{NULL,101}"),
+        ("ARRAY[bits, '011']", "{101,011}"),
+        ("coalesce(ARRAY[ch, NULL], ARRAY[ch])", "{\"ab  \",NULL}"),
+        (
+            "CASE WHEN id = 1 THEN ARRAY[ch, NULL] END",
+            "{\"ab  \",NULL}",
+        ),
+    ];
+
+    // Act
+    let mut found = Vec::new();
+    for (index, (array, _)) in arrays.iter().enumerate() {
+        let statements = [
+            format!("CREATE TABLE made{index} AS SELECT id, {array} AS v FROM s"),
+            format!("CREATE TABLE bare{index} AS SELECT id, {array} AS v FROM s WITH NO DATA"),
+            format!("INSERT INTO bare{index} SELECT id, {array} FROM s"),
+        ];
+        for sql in &statements {
+            fixture
+                .execute(sql)
+                .unwrap_or_else(|error| panic!("{sql}: {error}"));
+        }
+        found.push((
+            *array,
+            [
+                text(&fixture, &format!("SELECT ({array})::text FROM s")),
+                text(&fixture, &format!("SELECT v::text FROM made{index}")),
+                text(&fixture, &format!("SELECT v::text FROM bare{index}")),
+            ],
+        ));
+    }
+
+    // Assert
+    let expected = arrays.map(|(array, value)| (array, [(); 3].map(|()| value.to_owned())));
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn should_refresh_a_materialized_view_of_char_arrays() {
+    // Arrange
+    let fixture = lengths("array-null-view");
+    let stored = |fixture: &SqlFixture| text(fixture, "SELECT v::text FROM kept");
+
+    // Act
+    for sql in [
+        "CREATE MATERIALIZED VIEW kept AS SELECT id, ARRAY[ch, NULL, 'abcd'] AS v FROM s",
+        "UPDATE s SET ch = 'xyz'",
+    ] {
+        fixture
+            .execute(sql)
+            .unwrap_or_else(|error| panic!("{sql}: {error}"));
+    }
+    let created = stored(&fixture);
+    let refresh = fixture.execute("REFRESH MATERIALIZED VIEW kept");
+    let refreshed = stored(&fixture);
+
+    // Assert
+    assert_eq!(created, "{\"ab  \",NULL,abcd}");
+    assert_eq!(refresh.err().map(|error| error.to_string()), None);
+    assert_eq!(refreshed, "{\"xyz \",NULL,abcd}");
+}
+
+#[test]
+fn should_search_an_array_of_char_for_a_text_without_its_blanks() {
+    // Arrange
+    let fixture = sql_fixture(
+        "array-char-search",
+        &[
+            "CREATE TABLE f_k (n INT PRIMARY KEY, ca CHAR(3)[], t TEXT, hit TEXT)",
+            "INSERT INTO f_k VALUES (1, '{a,b,a}', 'a  ', '-'), (2, '{a,b}', 'b', '-'), \
+             (3, '{a,b}', 'c', '-')",
+        ],
+    );
+
+    // Act
+    let positions = fixture.rows(
+        "SELECT array_position(ca, t)::text, array_positions(ca, t)::text, ARRAY[n]::text \
+         FROM f_k ORDER BY n",
+    );
+    fixture
+        .execute(
+            "UPDATE f_k SET hit = CASE WHEN array_position(ca, t) > 0 THEN 'yes' ELSE 'no' END \
+             RETURNING ARRAY[n] AS x",
+        )
+        .expect("record the hits");
+    let hits = text(&fixture, "SELECT string_agg(hit, ',' ORDER BY n) FROM f_k");
+    fixture
+        .execute("DELETE FROM f_k WHERE array_position(ca, t) = 1 AND n = ANY(ARRAY[1, 2, 3])")
+        .expect("delete the first");
+    let kept = text(
+        &fixture,
+        "SELECT string_agg(n::text, ',' ORDER BY n) FROM f_k",
+    );
+
+    // Assert
+    let cell = |value: &str| Value::String(value.to_owned());
+    assert_eq!(
+        positions,
+        [
+            vec![cell("1"), cell("{1,3}"), cell("{1}")],
+            vec![cell("2"), cell("{2}"), cell("{2}")],
+            vec![Value::Null, cell("{}"), cell("{3}")],
+        ]
+    );
+    assert_eq!(hits, "yes,yes,no");
+    assert_eq!(kept, "2,3");
+}

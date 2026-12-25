@@ -206,3 +206,118 @@ fn should_refuse_an_array_whose_elements_do_not_fit_the_column() {
     assert_eq!(found, expected);
     assert_eq!(fixture.rows("SELECT id FROM dst").len(), 1);
 }
+
+/// A table for arrays from sources whose types only the query tells.
+const RECEIVER: [&str; 1] = [
+    "CREATE TABLE f_w (n INT PRIMARY KEY, k INT, ia INT[], na NUMERIC[], ja JSONB[], da DATE[])",
+];
+
+/// The text of `column` that `write` stores for a table with one row, or the
+/// state of its error.
+fn received(fixture: &SqlFixture, write: &str, column: &str) -> String {
+    for sql in ["DELETE FROM f_w", "INSERT INTO f_w (n) VALUES (1)"] {
+        fixture.execute(sql).expect("start with one row");
+    }
+    if let Err(error) = fixture.execute(write) {
+        return format!("error {}", error.sql_state());
+    }
+    let query = format!("SELECT {column}::text FROM f_w ORDER BY n DESC LIMIT 1");
+    match &fixture.rows(&query)[0][0] {
+        Value::String(text) => text.clone(),
+        other => format!("{other:?}"),
+    }
+}
+
+#[test]
+fn should_type_an_array_by_the_query_of_its_source() {
+    // Arrange
+    let fixture = sql_fixture("array-column-derived", &RECEIVER);
+    let sources = [
+        "SELECT 1 AS k, max(x) AS x, array_agg(x) AS v FROM unnest(ARRAY[1, 2]) x",
+        "SELECT 1 AS k, max(g) AS x, array_agg(g) AS v FROM generate_series(1, 2) g",
+        "SELECT 1 AS k, max(x) AS x, array_agg(x) AS v FROM (VALUES (1), (2)) t(x)",
+    ];
+    let writes = [
+        "UPDATE f_w SET ia = {e} FROM ({s}) q WHERE q.k = f_w.n",
+        "WITH q AS ({s}) UPDATE f_w SET ia = {e} FROM q WHERE q.k = f_w.n",
+        "UPDATE f_w SET ia = {e} FROM (SELECT 1 AS one) z, LATERAL ({s}) q WHERE z.one = f_w.n",
+        "MERGE INTO f_w USING ({s}) q ON q.k = f_w.n WHEN MATCHED THEN UPDATE SET ia = {e}",
+        "MERGE INTO f_w USING ({s}) q ON q.k = f_w.n + 1 \
+         WHEN NOT MATCHED THEN INSERT (n, ia) VALUES (9, {e})",
+        "UPDATE f_w SET (ia, k) = (SELECT {e}, 3 FROM ({s}) q)",
+        "INSERT INTO f_w (n, ia) SELECT 9, {e} FROM ({s}) q",
+    ];
+    let arrays = [
+        ("q.v", "{1,2}"),
+        ("ARRAY[q.x]", "{2}"),
+        ("ARRAY[q.x, 7]", "{2,7}"),
+    ];
+
+    // Act
+    let mut wrong = Vec::new();
+    for write in writes {
+        for source in sources {
+            for (array, expected) in arrays {
+                let sql = write.replace("{e}", array).replace("{s}", source);
+                let found = received(&fixture, &sql, "ia");
+                if found != expected {
+                    wrong.push(format!("{sql}: {found}"));
+                }
+            }
+        }
+    }
+
+    // Assert
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+#[test]
+fn should_store_an_array_of_a_parameter_that_a_source_selects() {
+    // Arrange
+    let fixture = sql_fixture("array-column-parameters", &RECEIVER);
+    let values = [
+        ("INT", "ia", "5", "{5}"),
+        ("NUMERIC", "na", "5.50", "{5.50}"),
+        ("JSONB", "ja", "{\"a\": 1}", "{\"{\\\"a\\\": 1}\"}"),
+        ("DATE", "da", "2026-01-02", "{2026-01-02}"),
+    ];
+    let writes = [
+        "UPDATE f_w SET {c} = q.v FROM (SELECT 1 AS k, ARRAY[$1] AS v) q WHERE q.k = f_w.n",
+        "UPDATE f_w SET {c} = ARRAY[q.x] FROM (SELECT 1 AS k, $1 AS x) q WHERE q.k = f_w.n",
+        "WITH q AS (SELECT 1 AS k, ARRAY[$1] AS v) UPDATE f_w SET {c} = q.v FROM q \
+         WHERE q.k = f_w.n",
+        "UPDATE f_w SET {c} = q.v FROM (SELECT 1 AS one) z, LATERAL (SELECT ARRAY[$1] AS v) q \
+         WHERE z.one = f_w.n",
+        "MERGE INTO f_w USING (SELECT 1 AS k, ARRAY[$1] AS v) q ON q.k = f_w.n \
+         WHEN MATCHED THEN UPDATE SET {c} = q.v",
+        "MERGE INTO f_w USING (SELECT 1 AS k, ARRAY[$1] AS v) q ON q.k = f_w.n + 1 \
+         WHEN NOT MATCHED THEN INSERT (n, {c}) VALUES (9, q.v)",
+        "INSERT INTO f_w (n, {c}) SELECT 9, q.v FROM (SELECT (SELECT ARRAY[$1]) AS v) q",
+        "INSERT INTO f_w (n, {c}) SELECT 9, ARRAY[ARRAY[$1]]",
+        "UPDATE f_w SET ({c}, k) = (SELECT ARRAY[$1], 3)",
+    ];
+
+    // Act
+    let mut wrong = Vec::new();
+    for (index, write) in writes.iter().enumerate() {
+        for (kind, column, value, expected) in values {
+            let name = format!("p{index}_{column}");
+            let sql = format!("PREPARE {name}({kind}) AS {}", write.replace("{c}", column));
+            let found = match fixture.execute(&sql) {
+                Ok(_) => received(&fixture, &format!("EXECUTE {name}('{value}')"), column),
+                Err(error) => format!("error {}", error.sql_state()),
+            };
+            let expected = if write.contains("ARRAY[ARRAY[") {
+                format!("{{{expected}}}")
+            } else {
+                expected.to_owned()
+            };
+            if found != expected {
+                wrong.push(format!("{sql}: {found}"));
+            }
+        }
+    }
+
+    // Assert
+    assert_eq!(wrong, Vec::<String>::new());
+}

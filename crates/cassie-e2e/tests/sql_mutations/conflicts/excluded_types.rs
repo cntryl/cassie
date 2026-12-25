@@ -412,3 +412,86 @@ fn should_return_what_an_upsert_calculated_with_excluded() {
         ]
     );
 }
+
+#[test]
+fn should_find_an_excluded_json_value_in_its_own_array() {
+    // Arrange
+    let fixture = started(
+        "excluded-json-search",
+        &["CREATE TABLE f_j (n INT PRIMARY KEY, j JSONB, k INT, x INT)"],
+    );
+    let documents = [
+        "2.50",
+        "2",
+        "0",
+        "-7",
+        "true",
+        "\"s\"",
+        "{\"a\": 2.5}",
+        "[1, 2]",
+    ];
+    let conditions = [
+        "EXCLUDED.j = ANY(ARRAY[EXCLUDED.j])",
+        "EXCLUDED.j = ANY(ARRAY[f_j.j])",
+        "f_j.j = ANY(ARRAY['9'::jsonb, EXCLUDED.j])",
+        "array_position(ARRAY[EXCLUDED.j], f_j.j) = 1",
+        "array_position(ARRAY[f_j.j], EXCLUDED.j) = 1",
+    ];
+
+    // Act
+    let mut missed = Vec::new();
+    for document in documents {
+        for condition in conditions {
+            run(&fixture, "DELETE FROM f_j");
+            run(
+                &fixture,
+                &format!("INSERT INTO f_j VALUES (1, '{document}', 0, 0)"),
+            );
+            run(
+                &fixture,
+                &format!(
+                    "INSERT INTO f_j (n, j) VALUES (1, '{document}') ON CONFLICT (n) DO UPDATE \
+                     SET (k, x) = (SELECT CASE WHEN {condition} THEN 1 ELSE 2 END, 3)"
+                ),
+            );
+            let found = text(&fixture, "SELECT k::text FROM f_j");
+            if found != "1" {
+                missed.push(format!("{document}: {condition}: {found}"));
+            }
+        }
+    }
+
+    // Assert
+    assert_eq!(missed, Vec::<String>::new());
+}
+
+#[test]
+fn should_convert_an_excluded_special_number_to_float() {
+    // Arrange
+    let fixture = started(
+        "excluded-special-float",
+        &[
+            "CREATE TABLE f_n (n INT PRIMARY KEY, nu NUMERIC, r TEXT)",
+            "INSERT INTO f_n VALUES (1, 1, '-')",
+        ],
+    );
+    let numbers = ["NaN", "Infinity", "-Infinity", "1.5"];
+
+    // Act
+    let found = numbers.map(|number| {
+        let upsert = format!(
+            "INSERT INTO f_n (n, nu) VALUES (1, '{number}') ON CONFLICT (n) DO UPDATE \
+             SET r = EXCLUDED.nu::float8::text, nu = EXCLUDED.nu RETURNING r"
+        );
+        [
+            text(&fixture, &upsert),
+            text(&fixture, "SELECT nu::float8::text FROM f_n"),
+        ]
+    });
+
+    // Assert
+    assert_eq!(
+        found,
+        numbers.map(|number| [(); 2].map(|()| number.to_owned()))
+    );
+}

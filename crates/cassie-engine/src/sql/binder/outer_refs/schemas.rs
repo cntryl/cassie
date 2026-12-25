@@ -128,7 +128,7 @@ impl Walk<'_> {
     }
 
     /// Whether `path` names one of the first `ctes` `WITH` queries in view.
-    fn is_query(&self, path: &IdentifierPath, ctes: usize) -> bool {
+    pub(super) fn is_query(&self, path: &IdentifierPath, ctes: usize) -> bool {
         crate::sql::cte_identity::reference_name(path)
             .is_some_and(|name| self.ctes[..ctes].iter().any(|cte| cte.name == name))
     }

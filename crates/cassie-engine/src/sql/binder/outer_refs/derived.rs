@@ -2,10 +2,11 @@
 //! enclosing query on. Binding inside it knows such a column by name only and
 //! would take its output for text, so the column is written with its type.
 
-use super::columns::{self, named, Relation};
+use super::columns::{self, named, Column, Relation};
 use super::{column, Level, Reference, Walk};
 use crate::sql::ast::{
-    CastIdentity, Expr, QuerySource, QueryStatement, SelectItem, SelectStatement,
+    CastIdentity, Expr, FunctionCall, QuerySource, QueryStatement, SelectItem, SelectStatement,
+    NAMED_ROW_FUNCTION,
 };
 use crate::sql::ColumnIdentifierPath;
 use crate::types::DataType;
@@ -118,25 +119,33 @@ impl Walk<'_> {
         expr.try_visit_children_mut(|child| self.carry_value_columns(child, local))
     }
 
+    /// The row that `name` stands for in a subquery, by the name of the one
+    /// relation that its query reads.
     pub(super) fn whole_row(&self, name: &str, local: &Level) -> Option<Expr> {
         if self.enclosing.is_empty() || ColumnIdentifierPath::parse(name).ok()?.is_qualified() {
             return None;
         }
-        let level = self
-            .enclosing
-            .get(self.level_of(name, local)?)
-            .unwrap_or(local);
+        let depth = self.level_of(name, local)?;
+        let level = self.enclosing.get(depth).unwrap_or(local);
         let [source] = level.sources.as_slice() else {
             return None;
         };
-        if let QuerySource::Collection(path) = source {
-            if crate::sql::cte_identity::reference_name(path)
-                .is_some_and(|name| self.ctes[..level.ctes].iter().any(|cte| cte.name == name))
-            {
-                return None;
-            }
-        }
-        super::super::whole_row::qualified_row(source, name, self.catalog, self.context)
+        let read = match source {
+            QuerySource::Aliased { source, .. } => source.as_ref(),
+            source => source,
+        };
+        let is_query =
+            matches!(read, QuerySource::Collection(path) if self.is_query(path, level.ctes));
+        let of_table = if is_query {
+            None
+        } else {
+            super::super::whole_row::qualified_row(source, name, self.catalog, self.context)
+        };
+        // Binding makes the row of a relation of its own level.
+        of_table.or_else(|| {
+            let enclosing = self.enclosing.get(depth)?;
+            record(name, &self.relations(enclosing))
+        })
     }
 
     /// The column of an enclosing query that the bare `name` reads, where the
@@ -285,6 +294,34 @@ impl Walk<'_> {
             _ => None,
         }
     }
+}
+
+/// The row of the one relation of a level as a record of its columns. A view, a
+/// derived table and a `WITH` query have no row type of their own.
+fn record(name: &str, relations: &[Relation]) -> Option<Expr> {
+    let [relation] = relations else {
+        return None;
+    };
+    let keys: Vec<_> = relation.columns.iter().map(Column::key).collect();
+    let is_repeated = |(index, key): (usize, &String)| keys[..index].contains(key);
+    if relation.produced
+        || relation.qualifier != ColumnIdentifierPath::reference_field_key(name)
+        || relation.columns.iter().any(|column| column.is_named(name))
+        || keys.is_empty()
+        || keys.iter().enumerate().any(is_repeated)
+    {
+        return None;
+    }
+    let args = keys.into_iter().flat_map(|key| {
+        let column = Expr::Column(format!("{}.{key}", relation.qualifier));
+        let name = ColumnIdentifierPath::parse(&key).map_or(key, |path| path.declared_name());
+        [Expr::StringLiteral(name), column]
+    });
+    Some(Expr::Function(Box::new(FunctionCall {
+        name: NAMED_ROW_FUNCTION.into(),
+        args: args.collect(),
+        ..FunctionCall::default()
+    })))
 }
 
 /// Whether a cast to this type leaves each value of a column of it as it is,

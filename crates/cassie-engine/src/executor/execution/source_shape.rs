@@ -303,7 +303,11 @@ fn is_scanned_relation(env: &SourceExecutionEnv<'_>, source: &QuerySource) -> bo
         return false;
     };
     let catalog = &env.cassie.catalog;
-    catalog.get_schema(name).is_some() && catalog.get_view(name).is_none()
+    // A projection's schema is registered under its active output collection.
+    // Its public name resolves through projection metadata, and the scan of
+    // that output has the same leading physical identity as a table scan.
+    catalog.get_view(name).is_none()
+        && (catalog.get_schema(name).is_some() || catalog.is_materialized_projection(name))
 }
 
 pub(super) fn unaliased(mut source: &QuerySource) -> &QuerySource {

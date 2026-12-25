@@ -344,10 +344,10 @@ pub(super) fn needed(statement: &QueryStatement) -> bool {
     };
     own || ctes.iter().any(super::cte_needed)
         || source.is_some_and(|source| {
-            source.query.as_deref().map_or_else(
-                || super::source_needed(&source.source),
-                super::needed,
-            )
+            source
+                .query
+                .as_deref()
+                .map_or_else(|| super::source_needed(&source.source), super::needed)
         })
         || returning.iter().any(super::item_needed)
 }

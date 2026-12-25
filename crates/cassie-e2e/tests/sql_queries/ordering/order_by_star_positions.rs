@@ -117,9 +117,7 @@ fn should_pass_over_the_row_identity_when_counting_positions() {
     ];
 
     // Act
-    let results = cases
-        .clone()
-        .map(|(sql, _)| fixture.rows(sql));
+    let results = cases.clone().map(|(sql, _)| fixture.rows(sql));
 
     // Assert
     for ((sql, expected), rows) in cases.into_iter().zip(results) {

@@ -173,7 +173,9 @@ impl<'a> Scope<'a> {
                 let mut types = self.relation(&update.table, update.alias.as_deref());
                 if let Some(from) = &mut update.from {
                     self.source(&mut from.source, ctes, None)?;
-                    types.fields.extend(self.source_scope(&from.source, ctes, None).fields);
+                    types
+                        .fields
+                        .extend(self.source_scope(&from.source, ctes, None).fields);
                 }
                 for (_, expr) in &mut update.assignments {
                     self.expr(expr, ctes, &types)?;
@@ -193,7 +195,9 @@ impl<'a> Scope<'a> {
                 let mut types = self.relation(&delete.table, delete.alias.as_deref());
                 if let Some(using) = &mut delete.using {
                     self.source(&mut using.source, ctes, None)?;
-                    types.fields.extend(self.source_scope(&using.source, ctes, None).fields);
+                    types
+                        .fields
+                        .extend(self.source_scope(&using.source, ctes, None).fields);
                 }
                 if let Some(filter) = &mut delete.filter {
                     self.expr(filter, ctes, &types)?;

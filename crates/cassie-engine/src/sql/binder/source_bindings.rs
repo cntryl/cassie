@@ -14,10 +14,10 @@ use crate::sql::{
 use crate::types::{DataType, Schema};
 use cassie_runtime::CassieError;
 
-#[path = "source_bindings_writes.rs"]
-mod writes;
 #[path = "array_parameters.rs"]
 pub(super) mod array_parameters;
+#[path = "source_bindings_writes.rs"]
+mod writes;
 
 /// Which elements of `ARRAY[...]` stay as they are when the type of their value is
 /// not known before the statement runs, such as that of a parameter which the

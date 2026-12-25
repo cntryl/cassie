@@ -479,6 +479,22 @@ fn expected(cases: &[Copied], table: &str, nulls: &str) -> Vec<(String, Outcome)
 }
 
 #[test]
+fn should_keep_the_unlisted_returning_column_in_a_short_with_list() {
+    // Arrange
+    let fixture = sql_fixture("declared_returning_short_list", SETUP);
+
+    // Act
+    let rows =
+        fixture.rows("WITH d(a) AS (UPDATE t SET q = 'z' RETURNING p, q) SELECT q, a FROM d");
+
+    // Assert
+    assert_eq!(
+        rows,
+        [[Value::String("z".into()), Value::String("p".into())]]
+    );
+}
+
+#[test]
 fn should_name_the_returned_columns_by_the_list_of_the_with_query() {
     // Arrange
     let fixture = sql_fixture("declared_returning_listed", SETUP);

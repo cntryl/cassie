@@ -373,11 +373,25 @@ fn relation(
             types.iter().map(typed_null).collect()
         });
     }
+    // A short list renames only the leading outputs. Supply the remaining
+    // names explicitly so the generated VALUES column names cannot leak.
+    let has_no_names = cte.aliases.iter().all(|alias| alias == "*");
+    let aliases = columns
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            cte.aliases
+                .get(index)
+                .filter(|_| !has_no_names)
+                .unwrap_or(name)
+                .clone()
+        })
+        .collect();
     let select = SelectStatement {
         source: QuerySource::Aliased {
             source: Box::new(QuerySource::Values { rows }),
             alias: cte.name.clone(),
-            column_aliases: columns.clone(),
+            column_aliases: columns,
         },
         ctes: Vec::new(),
         recursive: false,
@@ -393,15 +407,9 @@ fn relation(
         offset: None,
         set: None,
     };
-    // Binding leaves `*` where only the returned rows tell the column names.
-    let has_no_names = cte.aliases.iter().all(|alias| alias == "*");
     Ok(CommonTableExpression {
         name: cte.name.clone(),
-        aliases: if has_no_names {
-            columns
-        } else {
-            cte.aliases.clone()
-        },
+        aliases,
         query: CteQuery::Simple(Box::new(ParsedStatement {
             raw_sql: String::new(),
             statement: QueryStatement::Select(Box::new(select)),
@@ -445,38 +453,23 @@ fn relation_storage_bytes(
     })?;
     bytes = add(bytes, mul(row_count, type_bytes)?)?;
     bytes = add(bytes, size_of::<SelectItem>())?;
-    bytes = add(bytes, mul(columns.len(), size_of::<String>())?)?;
-    bytes = add(
-        bytes,
-        mul(
-            if cte.aliases.is_empty() {
-                columns.len()
-            } else {
-                cte.aliases.len()
-            },
-            size_of::<String>(),
-        )?,
-    )?;
+    bytes = add(bytes, mul(columns.len(), 2 * size_of::<String>())?)?;
     let column_name_bytes = columns
         .iter()
         .try_fold(0usize, |total, column| add(total, column.name.capacity()))?;
-    bytes = add(
-        bytes,
-        mul(
-            column_name_bytes,
-            if cte.aliases.is_empty() { 2 } else { 1 },
-        )?,
-    )?;
+    bytes = add(bytes, column_name_bytes)?;
     bytes = add(bytes, mul(cte.name.capacity(), 2)?)?;
-    if !cte.aliases.is_empty() {
-        bytes = add(
-            bytes,
-            cte.aliases
-                .iter()
-                .try_fold(0usize, |total, alias| add(total, alias.capacity()))?,
-        )?;
-    }
-    Ok(bytes)
+    let has_no_names = cte.aliases.iter().all(|alias| alias == "*");
+    columns
+        .iter()
+        .enumerate()
+        .try_fold(bytes, |total, (index, column)| {
+            let alias = cte.aliases.get(index).filter(|_| !has_no_names);
+            add(
+                total,
+                alias.map_or(column.name.capacity(), String::capacity),
+            )
+        })
 }
 
 fn relation_clone_memory_bytes(cte: &CommonTableExpression) -> Result<usize, QueryError> {

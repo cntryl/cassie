@@ -178,3 +178,28 @@ fn should_distinguish_catalog_character_columns_in_joins_and_report_type_alignme
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+#[test]
+fn should_report_textual_array_and_jsonb_keys_when_a_unique_index_is_built() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE d (a INT[], j JSONB)",
+        r#"INSERT INTO d VALUES ('{1,2}', '{"a":1,"b":2}'), ('{1,2}', '{"b":2,"a":1}')"#,
+    ]);
+    let script = [
+        ("d_a", "a", "Key (a)=({1,2}) is duplicated."),
+        ("d_j", "j", r#"Key (j)=({"a": 1, "b": 2}) is duplicated."#),
+    ]
+    .map(|(name, field, detail)| {
+        sql(&format!("CREATE UNIQUE INDEX {name} ON d ({field})"))
+            .fails("23505")
+            .with_error_field('M', &format!(r#"could not create unique index "{name}""#))
+            .with_error_field('D', detail)
+    });
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

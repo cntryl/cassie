@@ -1,9 +1,10 @@
 #[path = "materialized_projection/query.rs"]
 mod query;
-use cassie_maintenance::projections::{identity, output_names};
+use cassie_maintenance::projections::identity;
 use query::{
-    capture_source_generations, plan_projection_query, projection_binding_context,
-    reject_nondeterministic_select, reject_unsupported_sources, without_char_blanks,
+    capture_source_generations, leading_column_names, plan_projection_query,
+    projection_binding_context, reject_nondeterministic_select, reject_unsupported_sources,
+    rename_output_schema, rename_rebuilt_output, without_char_blanks,
 };
 
 #[path = "materialized_projection_payload.rs"]
@@ -22,8 +23,9 @@ use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
-    catalog, execute_plan, virtual_views, BatchRow, Cassie, CteContext, FunctionMeta, LogicalPlan,
-    QueryError, QueryStatement, Schema,
+    catalog, execute_plan_with_parameter_oids, plan_execution_env_with_binding_context,
+    virtual_views, BatchRow, Cassie, CteContext, FunctionMeta, LogicalPlan, QueryError,
+    QueryStatement, Schema,
 };
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
@@ -160,6 +162,19 @@ fn create_materialized_relation(
     reject_unsupported_sources(cassie, &build.source_collections, require_source_collection)?;
     reject_nondeterministic_select(&build.select, user_functions)?;
     let names = leading_column_names(cassie, &context, query, output_columns, &build.schema)?;
+    if !require_source_collection {
+        let names = if names.is_empty() {
+            build
+                .schema
+                .fields
+                .iter()
+                .map(|field| &field.name)
+                .collect::<Vec<_>>()
+        } else {
+            names.iter().collect()
+        };
+        crate::sql::binder::validate_unique_output_column_names(names).map_err(QueryError::from)?;
+    }
     rename_output_schema(&mut build.schema, &names)?;
 
     let mut metadata = catalog::ProjectionMeta::materialized(catalog::MaterializedProjectionSpec {
@@ -260,52 +275,6 @@ fn discard_unpublished_output(cassie: &Cassie, metadata: &catalog::ProjectionMet
             .catalog
             .unregister_collection(&version.output_collection);
     }
-}
-
-/// The names of all columns of a view with the column list `listed`. A shorter
-/// list names the first columns that PostgreSQL shows; the others, and a hidden
-/// row identity, keep theirs.
-fn leading_column_names(
-    cassie: &Cassie,
-    context: &cassie_binder::BindingContext,
-    query: &str,
-    listed: &[String],
-    schema: &Schema,
-) -> Result<Vec<String>, QueryError> {
-    if listed.is_empty() {
-        return Ok(Vec::new());
-    }
-    let parsed = crate::sql::parse_statement_in_catalog(&cassie.catalog, context, query)
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    let hidden = crate::sql::binder::hidden_output_positions(
-        &parsed,
-        &cassie.catalog,
-        context,
-        schema.fields.len(),
-    )
-    .map_err(QueryError::Cassie)?;
-    if listed.len() + hidden.len() > schema.fields.len() {
-        return Err(QueryError::Cassie(
-            cassie_runtime::DiagnosticError::new("42601", "too many column names were specified")
-                .into(),
-        ));
-    }
-    let mut listed = listed.iter();
-    Ok(schema
-        .fields
-        .iter()
-        .enumerate()
-        .map(|(index, field)| {
-            (!hidden.contains(&index))
-                .then(|| listed.next().cloned())
-                .flatten()
-                .unwrap_or_else(|| field.name.clone())
-        })
-        .collect())
-}
-
-fn rename_output_schema(schema: &mut Schema, column_names: &[String]) -> Result<(), QueryError> {
-    output_names::apply_column_names(schema, column_names).map_err(QueryError::General)
 }
 
 pub(super) fn refresh_materialized_projection(
@@ -796,15 +765,18 @@ pub(super) fn build_specific_version(
         let _read = read_controls
             .as_ref()
             .map(super::entrypoints::enter_statement_read);
-        let rows = execute_plan(
+        // Nested SELECTs are planned at execution time and need the same
+        // relation scope as the definition's outer SELECT.
+        let env = plan_execution_env_with_binding_context(
             cassie,
             session,
-            &build.logical,
-            &mut CteContext::new(),
+            &context,
             user_functions,
             &[],
+            &[],
             read_controls.as_ref().unwrap_or(controls),
-        )?;
+        );
+        let rows = execute_plan_with_parameter_oids(&env, &build.logical, &mut CteContext::new())?;
         #[cfg(test)]
         freshness_tests::after_defining_scan();
         let source_generations = read_controls
@@ -860,15 +832,6 @@ pub(super) fn build_specific_version(
         metadata.verification.state != catalog::ProjectionVerificationState::Verified,
     );
     Ok(root.row_count)
-}
-
-fn rename_rebuilt_output(schema: &mut Schema, stored: &Schema) -> Result<(), QueryError> {
-    let output_columns = stored
-        .fields
-        .iter()
-        .map(|field| field.name.clone())
-        .collect::<Vec<_>>();
-    rename_output_schema(schema, &output_columns)
 }
 
 fn verify_rebuilt_output(

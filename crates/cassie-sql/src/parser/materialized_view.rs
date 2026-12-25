@@ -65,15 +65,8 @@ fn parse_materialized_view_name(raw: &str) -> Result<(String, Vec<String>), SqlE
         ));
     }
 
-    let columns = raw[open + 1..close]
-        .split(',')
-        .map(|column| column.trim().trim_matches('"').to_string())
-        .collect::<Vec<_>>();
-    if columns.is_empty()
-        || columns
-            .iter()
-            .any(|column| column.is_empty() || column.split_whitespace().count() != 1)
-    {
+    let columns = super::schema::parse_column_declaration_list(&raw[open + 1..close])?;
+    if columns.is_empty() || columns.iter().any(String::is_empty) {
         return Err(SqlError::syntax(
             "invalid materialized-view column name".into(),
         ));

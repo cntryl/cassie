@@ -10,7 +10,7 @@ use std::collections::HashSet;
 /// # Errors
 ///
 /// Returns a message when the list length differs from the query's column
-/// count, or when a name repeats case-insensitively.
+/// count, or when a resolved name repeats.
 pub fn apply_column_names(schema: &mut Schema, column_names: &[String]) -> Result<(), String> {
     if column_names.is_empty() {
         return Ok(());
@@ -23,13 +23,14 @@ pub fn apply_column_names(schema: &mut Schema, column_names: &[String]) -> Resul
         ));
     }
     let mut seen = HashSet::with_capacity(column_names.len());
-    for (field, name) in schema.fields.iter_mut().zip(column_names) {
-        let key = name.to_ascii_lowercase();
-        if !seen.insert(key) {
+    for name in column_names {
+        if !seen.insert(name) {
             return Err(format!(
                 "materialized-view column '{name}' specified more than once"
             ));
         }
+    }
+    for (field, name) in schema.fields.iter_mut().zip(column_names) {
         field.name.clone_from(name);
     }
     Ok(())

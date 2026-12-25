@@ -1,14 +1,76 @@
 use super::{
     catalog, virtual_views, BatchRow, Cassie, FunctionMeta, HashMap, ProjectionBuildPlan,
-    QueryError, QueryStatement,
+    QueryError, QueryStatement, Schema,
 };
 use crate::app::CassieSession;
 use crate::types::{char_text::canonical_char_text, Value};
 use cassie_core::catalog::projection::ProjectionSourceGeneration;
+use cassie_maintenance::projections::output_names;
 use cassie_maintenance::projections::references::{
     functions_in_select, source_collections as collect_source_collections,
 };
 use std::collections::BTreeMap;
+
+/// The names of all columns of a view with the column list `listed`. A shorter
+/// list names the first columns that PostgreSQL shows; the others, and a hidden
+/// row identity, keep theirs.
+pub(super) fn leading_column_names(
+    cassie: &Cassie,
+    context: &cassie_binder::BindingContext,
+    query: &str,
+    listed: &[String],
+    schema: &Schema,
+) -> Result<Vec<String>, QueryError> {
+    if listed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let parsed = crate::sql::parse_statement_in_catalog(&cassie.catalog, context, query)
+        .map_err(|error| QueryError::General(error.to_string()))?;
+    let hidden = crate::sql::binder::hidden_output_positions(
+        &parsed,
+        &cassie.catalog,
+        context,
+        schema.fields.len(),
+    )
+    .map_err(QueryError::Cassie)?;
+    if listed.len() + hidden.len() > schema.fields.len() {
+        return Err(QueryError::Cassie(
+            cassie_runtime::DiagnosticError::new("42601", "too many column names were specified")
+                .into(),
+        ));
+    }
+    let mut listed = listed.iter();
+    Ok(schema
+        .fields
+        .iter()
+        .enumerate()
+        .map(|(index, field)| {
+            (!hidden.contains(&index))
+                .then(|| listed.next().cloned())
+                .flatten()
+                .unwrap_or_else(|| field.name.clone())
+        })
+        .collect())
+}
+
+pub(super) fn rename_output_schema(
+    schema: &mut Schema,
+    column_names: &[String],
+) -> Result<(), QueryError> {
+    output_names::apply_column_names(schema, column_names).map_err(QueryError::General)
+}
+
+pub(super) fn rename_rebuilt_output(
+    schema: &mut Schema,
+    stored: &Schema,
+) -> Result<(), QueryError> {
+    let output_columns = stored
+        .fields
+        .iter()
+        .map(|field| field.name.clone())
+        .collect::<Vec<_>>();
+    rename_output_schema(schema, &output_columns)
+}
 
 pub(super) fn capture_source_generations(
     cassie: &Cassie,

@@ -42,6 +42,11 @@ fn should_find_a_table_through_the_search_path_in_a_materialized_view() {
         sql("CREATE MATERIALIZED VIEW m2 AS SELECT g.x FROM g WHERE g.x IN (SELECT x FROM kk)")
             .completes("SELECT 1"),
         sql("SELECT x FROM m2").returns(&["2"]),
+        sql("SET search_path = public").completes("SET"),
+        sql("CREATE TABLE kk (x INT)").completes("CREATE TABLE"),
+        sql("INSERT INTO kk VALUES (1)").completes("INSERT 0 1"),
+        sql("REFRESH MATERIALIZED VIEW s2.m2").completes("REFRESH MATERIALIZED VIEW"),
+        sql("SELECT x FROM s2.m2").returns(&["2"]),
     ];
 
     // Act
@@ -278,6 +283,12 @@ fn should_keep_columns_apart_that_differ_only_in_case() {
             .returns(&["1|3"]),
         sql(r#"CREATE MATERIALIZED VIEW m2 AS SELECT "Num", num FROM q"#).completes("SELECT 1"),
         sql(r#"SELECT num, "Num" FROM m2"#).returns(&["3|1"]),
+        sql(r#"CREATE MATERIALIZED VIEW m3 ("Num", num) AS SELECT num, "Num" FROM q"#)
+            .completes("SELECT 1"),
+        sql("REFRESH MATERIALIZED VIEW m3").completes("REFRESH MATERIALIZED VIEW"),
+        sql(r#"SELECT "Num", num FROM m3"#).returns(&["3|1"]),
+        sql(r#"CREATE MATERIALIZED VIEW bad AS SELECT "Num", "Num" FROM q"#).fails("42701"),
+        sql("CREATE MATERIALIZED VIEW bad (NUM, num) AS SELECT * FROM q").fails("42701"),
     ];
 
     // Act

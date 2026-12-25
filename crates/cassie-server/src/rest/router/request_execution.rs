@@ -690,12 +690,14 @@ pub(super) async fn run_rest_blocking_route_with_cancellation(
     match result {
         Ok(response) => Ok(response),
         Err(RestBlockingError::Engine(error)) => {
-            if let (true, CassieError::OwnedNumericLiteral(diagnostic)) =
-                (admitted_error_response, &error)
-            {
-                return super::owned_error_response::numeric_error_response(diagnostic).map_err(
-                    |error| record_rest_error(&cassie, method.as_str(), path, started_at, &error),
-                );
+            if admitted_error_response {
+                if let CassieError::OwnedNumericLiteral(diagnostic) = &error {
+                    return super::owned_error_response::numeric_error_response(diagnostic)
+                        .map_err(|error| {
+                            record_rest_error(&cassie, method.as_str(), path, started_at, &error)
+                        });
+                }
+                return Ok(super::query_error_response(&error));
             }
             Err(record_rest_error(
                 &cassie,

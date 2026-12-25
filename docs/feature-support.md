@@ -642,7 +642,7 @@ which still depends on the selected #777 catalog/client workflow.
 | Configurable parallelism | Shared worker permits with deterministic merges |
 | Pgwire | Primary SQL interface; detailed contract in compatibility documentation |
 | Limited procedures and `CALL` | One persisted Cassie SQL statement with positional arguments and pgwire command metadata; PL/pgSQL, triggers, dynamic SQL, transaction control, recursion, and business-procedure workflows are unsupported. See [Limited Procedures and CALL](procedure-support.md). |
-| REST | Secondary administrative and resource API |
+| REST | Secondary administrative and resource API. Query workers return SQL errors as JSON with the diagnostic message in `error` and the five-character SQLSTATE in `sqlstate`. Document reads and deletes decode percent-encoded UTF-8 IDs once. |
 | Admin UI | Supported local operational interface over REST with login, database navigation and creation, SQL editing and completion, validation, explain, execution, result inspection, cancellation, and logout workflows. Native Askr shell, control, query/mutation, error-boundary, resizable-panel, and Monaco composition is covered by 116 repository tests, 20 desktop/mobile mock-browser cases, 2 real-Cassie production-browser cases, axe state coverage, and four committed visual baselines on Askr `0.2.1`, Askr UI `0.2.0`, `@askrjs/themes` `0.2.1`, and `@askrjs/monaco` `0.2.0`. Dynamic schema fan-out retains a narrow application controller pending [askrjs/askr#327](https://github.com/askrjs/askr/issues/327); it does not duplicate the Askr query cache. |
 
 The [Query Engine Target 1](query-engine-target.md) and [invariant ownership ledger](query-engine-invariant-ownership.md) define finite delivery and qualification requirements.

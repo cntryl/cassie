@@ -229,6 +229,7 @@ fn should_return_owned_numeric_error_response_through_public_route_request() {
         assert!(direct_route_response);
         assert_eq!(status, StatusCode::BAD_REQUEST);
         let value: serde_json::Value = serde_json::from_slice(&body).expect("error body");
+        assert_eq!(value["sqlstate"], "22P02");
         assert_eq!(
             value["error"],
             "invalid input syntax for type numeric: \"not_numeric\""
@@ -475,7 +476,7 @@ fn should_reject_encoded_collection_separators_with_traversal() {
     ];
 
     // Act
-    let errors = invalid.map(collection_routes::decode_collection_segment);
+    let errors = invalid.map(collection_routes::decode_path_segment);
 
     // Assert
     for (requested, result) in invalid.into_iter().zip(errors) {

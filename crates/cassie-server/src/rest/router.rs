@@ -180,13 +180,7 @@ async fn route(
     {
         Ok(response) => response,
         Err((status, message)) => {
-            let mut response = json_response(status, &serde_json::json!({ "error": message }));
-            if status == StatusCode::TOO_MANY_REQUESTS {
-                response
-                    .headers_mut()
-                    .insert(RETRY_AFTER, HeaderValue::from_static("60"));
-            }
-            response
+            json_error_response(status, &serde_json::json!({ "error": message }))
         }
     };
     trace.record("http.response.status_code", response.status().as_u16());
@@ -246,11 +240,30 @@ fn method_not_allowed_response(allow: &'static str) -> Response<RestBody> {
     response
 }
 
+fn json_error_response(status: StatusCode, body: &serde_json::Value) -> Response<RestBody> {
+    let mut response = json_response(status, body);
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        response
+            .headers_mut()
+            .insert(RETRY_AFTER, HeaderValue::from_static("60"));
+    }
+    response
+}
+
+fn error_status(status: u16) -> StatusCode {
+    StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
 fn map_error(error: &cassie_runtime::CassieError) -> (StatusCode, String) {
     let descriptor = error.descriptor();
-    (
-        StatusCode::from_u16(descriptor.http_status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-        format!("{}: {}", descriptor.sql_state, descriptor.message),
+    (error_status(descriptor.http_status), descriptor.message)
+}
+
+fn query_error_response(error: &cassie_runtime::CassieError) -> Response<RestBody> {
+    let descriptor = error.descriptor();
+    json_error_response(
+        error_status(descriptor.http_status),
+        &serde_json::json!({"error": descriptor.message, "sqlstate": descriptor.sql_state}),
     )
 }
 
@@ -724,8 +737,8 @@ fn query_database(query: Option<&str>) -> Result<String, (StatusCode, String)> {
         })
         .unwrap_or_default()
         .trim();
-    let database = collection_routes::decode_collection_segment(database)
-        .map_err(|error| map_error(&error))?;
+    let database =
+        collection_routes::decode_path_segment(database).map_err(|error| map_error(&error))?;
     required_database(&database)
 }
 

@@ -26,7 +26,7 @@ pub(super) fn numeric_error_response(
         length: 0,
         failure: None,
     };
-    encode_error(error.message(), &mut counter)?;
+    encode_error(error.message(), error.sqlstate(), &mut counter)?;
     // Bytes::from_owner and the boxed HTTP body have their own allocations.
     let overhead = add(size_of::<EncodedError>(), 2 * size_of::<usize>())?;
     let body = add(size_of::<http_body_util::Full<Bytes>>(), size_of::<usize>())?;
@@ -46,7 +46,7 @@ pub(super) fn numeric_error_response(
         length: 0,
         failure: None,
     };
-    encode_error(error.message(), &mut writer)?;
+    encode_error(error.message(), error.sqlstate(), &mut writer)?;
     if writer.length != counter.length {
         return Err(CassieError::Execution(
             "REST error serialization changed between passes".into(),
@@ -88,12 +88,13 @@ enum EncodingPhase {
     Emit,
 }
 
-fn encode_error(message: &str, writer: &mut Writer<'_>) -> Result<(), CassieError> {
-    encode_error_observing(message, writer, |_| {})
+fn encode_error(message: &str, sqlstate: &str, writer: &mut Writer<'_>) -> Result<(), CassieError> {
+    encode_error_observing(message, sqlstate, writer, |_| {})
 }
 
 fn encode_error_observing(
     message: &str,
+    sqlstate: &str,
     writer: &mut Writer<'_>,
     mut progress: impl FnMut(EncodingPhase),
 ) -> Result<(), CassieError> {
@@ -142,6 +143,12 @@ fn encode_error_observing(
         }
     }
     write_observing(writer, &message.as_bytes()[start..], &mut progress)?;
+    writer
+        .write_all(b"\",\"sqlstate\":\"")
+        .map_err(|_| writer.take_failure())?;
+    writer
+        .write_all(sqlstate.as_bytes())
+        .map_err(|_| writer.take_failure())?;
     writer
         .write_all(b"\"}")
         .map_err(|_| writer.take_failure())?;

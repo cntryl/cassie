@@ -131,7 +131,7 @@ async fn dispatch_document_routes(
         }
         ("GET", ["api", "v1", "collections", collection, "documents", id]) => {
             let collection = scoped_collection(&cassie, request_context, collection)?;
-            let id = (*id).to_string();
+            let id = decode_path_segment(id).map_err(|error| map_error(&error))?;
             run_rest_blocking_route(
                 cassie,
                 method,
@@ -145,7 +145,7 @@ async fn dispatch_document_routes(
         }
         ("DELETE", ["api", "v1", "collections", collection, "documents", id]) => {
             let collection = scoped_collection(&cassie, request_context, collection)?;
-            let id = (*id).to_string();
+            let id = decode_path_segment(id).map_err(|error| map_error(&error))?;
             run_rest_blocking_route_controlled(
                 cassie,
                 method,
@@ -193,14 +193,12 @@ fn scoped_collection(
     request_context: &RestRequestContext,
     requested: &str,
 ) -> Result<String, (StatusCode, String)> {
-    let requested = decode_collection_segment(requested).map_err(|error| map_error(&error))?;
+    let requested = decode_path_segment(requested).map_err(|error| map_error(&error))?;
     crate::rest::scope::resolve_collection(cassie, &request_context.session, &requested)
         .map_err(|error| map_error(&error))
 }
 
-pub(super) fn decode_collection_segment(
-    requested: &str,
-) -> Result<String, cassie_runtime::CassieError> {
+pub(super) fn decode_path_segment(requested: &str) -> Result<String, cassie_runtime::CassieError> {
     let raw = requested.as_bytes();
     let mut decoded = Vec::with_capacity(raw.len());
     let mut index = 0;
@@ -209,11 +207,11 @@ pub(super) fn decode_collection_segment(
             let high = raw
                 .get(index + 1)
                 .and_then(|byte| ascii_hex_value(*byte))
-                .ok_or_else(|| invalid_encoded_collection(requested))?;
+                .ok_or_else(|| invalid_encoded_segment(requested))?;
             let low = raw
                 .get(index + 2)
                 .and_then(|byte| ascii_hex_value(*byte))
-                .ok_or_else(|| invalid_encoded_collection(requested))?;
+                .ok_or_else(|| invalid_encoded_segment(requested))?;
             decoded.push((high << 4) | low);
             index += 3;
         } else {
@@ -221,13 +219,13 @@ pub(super) fn decode_collection_segment(
             index += 1;
         }
     }
-    let decoded = String::from_utf8(decoded).map_err(|_| invalid_encoded_collection(requested))?;
+    let decoded = String::from_utf8(decoded).map_err(|_| invalid_encoded_segment(requested))?;
     if decoded
         .chars()
         .any(|character| matches!(character, '/' | '\\' | '\0'))
         || matches!(decoded.as_str(), "." | "..")
     {
-        return Err(invalid_encoded_collection(requested));
+        return Err(invalid_encoded_segment(requested));
     }
     Ok(decoded)
 }
@@ -241,8 +239,8 @@ fn ascii_hex_value(byte: u8) -> Option<u8> {
     }
 }
 
-fn invalid_encoded_collection(requested: &str) -> cassie_runtime::CassieError {
-    cassie_runtime::CassieError::Parse(format!("invalid encoded REST collection name: {requested}"))
+fn invalid_encoded_segment(requested: &str) -> cassie_runtime::CassieError {
+    cassie_runtime::CassieError::Parse(format!("invalid encoded REST address segment: {requested}"))
 }
 
 #[cfg(test)]

@@ -277,6 +277,9 @@ fn convert_value(
         Value::String(value) => Ok(serde_json::Value::String(copy_text(value, controls)?)),
         Value::Json(value) => Ok(value.clone()),
         Value::Array(value) => convert_array(value, controls),
+        Value::Typed(crate::types::typed::TypedValue::Real(value)) if !value.is_finite() => Err(
+            rest_json_conversion_error(crate::types::json::NON_FINITE_JSON_NUMBER),
+        ),
         Value::Typed(crate::types::typed::TypedValue::Enum(value)) => Ok(
             serde_json::Value::String(copy_text(value.label(), controls)?),
         ),

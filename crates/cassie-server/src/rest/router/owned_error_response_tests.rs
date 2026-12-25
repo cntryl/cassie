@@ -164,14 +164,15 @@ fn should_encode_all_json_escapes_with_utf8_like_serde_json() {
     let controls =
         QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
     let message = "quote\" slash\\ newline\n tab\t back\x08 form\x0c nul\0 unit\x1f café 🦀";
-    let expected = serde_json::to_vec(&serde_json::json!({"error": message})).expect("json");
+    let expected = serde_json::to_vec(&serde_json::json!({"error": message, "sqlstate": "22P02"}))
+        .expect("json");
     let mut counter = Writer {
         controls: &controls,
         bytes: None,
         length: 0,
         failure: None,
     };
-    encode_error(message, &mut counter).expect("measure");
+    encode_error(message, "22P02", &mut counter).expect("measure");
     assert_eq!(counter.length, expected.len());
     let mut bytes = Vec::new();
     bytes
@@ -185,7 +186,7 @@ fn should_encode_all_json_escapes_with_utf8_like_serde_json() {
     };
 
     // Act
-    encode_error(message, &mut writer).expect("encode");
+    encode_error(message, "22P02", &mut writer).expect("encode");
 
     // Assert
     assert_eq!(bytes, expected);
@@ -258,7 +259,7 @@ fn should_interrupt_numeric_error_encoding_during_actual_scan_with_output() {
             length: 0,
             failure: None,
         };
-        encode_error(&message, &mut counter).expect("measure");
+        encode_error(&message, "22P02", &mut counter).expect("measure");
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(counter.length)
@@ -272,7 +273,7 @@ fn should_interrupt_numeric_error_encoding_during_actual_scan_with_output() {
         let mut observed = false;
 
         // Act
-        let result = encode_error_observing(&message, &mut writer, |current| {
+        let result = encode_error_observing(&message, "22P02", &mut writer, |current| {
             if current == phase && !observed {
                 observed = true;
                 cancellation.cancel();

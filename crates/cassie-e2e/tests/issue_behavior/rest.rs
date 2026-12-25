@@ -205,6 +205,8 @@ fn should_refuse_a_number_in_an_array_that_json_cannot_hold() {
     let rest = Rest::start(&[]);
     let statements = [
         "SELECT 'NaN'::float8",
+        "SELECT 'NaN'::real",
+        "SELECT '-Infinity'::real",
         "SELECT ARRAY['NaN'::float8, 1]",
         "SELECT ARRAY['Infinity'::float8, 1]",
         "SELECT ARRAY['Infinity'::real, 1]",
@@ -240,6 +242,20 @@ fn should_decode_the_database_name_in_the_address_of_a_catalog() {
 #[test]
 fn should_decode_the_document_id_in_an_address() {
     // Arrange
+    let rest = rest_with_documents();
+
+    // Act
+    let answers = ["plain", "note%20%C3%A9"].map(|id| {
+        let path = format!("/api/v1/collections/notes/documents/{id}");
+        rest.request(Method::GET, &path, None)
+    });
+
+    // Assert
+    let statuses = answers.each_ref().map(|(status, _)| *status);
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::OK], "{answers:?}");
+}
+
+fn rest_with_documents() -> Rest {
     let cassie = crate::support_sql::new_in_memory_cassie().expect("in-memory server");
     let rest = Rest::with(cassie.clone(), &["CREATE TABLE notes (title TEXT)"]);
     let events = ["plain", "note é"]
@@ -263,16 +279,23 @@ fn should_decode_the_document_id_in_an_address() {
     cassie
         .replay_projection_batch(batch)
         .expect("replay documents with chosen ids");
+    rest
+}
+
+/// Refs #2544.
+#[test]
+fn should_delete_the_document_identified_by_an_encoded_path_segment() {
+    // Arrange
+    let rest = rest_with_documents();
+    let path = "/api/v1/collections/notes/documents/note%20%C3%A9";
 
     // Act
-    let answers = ["plain", "note%20%C3%A9"].map(|id| {
-        let path = format!("/api/v1/collections/notes/documents/{id}");
-        rest.request(Method::GET, &path, None)
-    });
+    let deleted = rest.request(Method::DELETE, path, None);
+    let remaining = rest.request(Method::GET, path, None);
 
     // Assert
-    let statuses = answers.each_ref().map(|(status, _)| *status);
-    assert_eq!(statuses, [StatusCode::OK, StatusCode::OK], "{answers:?}");
+    assert_eq!(deleted, (StatusCode::OK, json!({"deleted": true})));
+    assert_eq!(remaining.0, StatusCode::NOT_FOUND);
 }
 
 /// Refs #2544.
@@ -291,7 +314,10 @@ fn should_return_the_sqlstate_of_a_failed_statement() {
     // Act
     let answers = statements.map(|(statement, sqlstate)| {
         let (_, body) = rest.execute(statement);
-        (body.to_string().contains(sqlstate), body)
+        (
+            body["sqlstate"] == sqlstate && body["error"].is_string(),
+            body,
+        )
     });
 
     // Assert

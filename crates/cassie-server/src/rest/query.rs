@@ -127,14 +127,11 @@ pub(crate) fn execute_converted<T>(
 ) -> Result<T, CassieError> {
     let request: QueryExecuteRequest =
         serde_json::from_slice(body).map_err(|error| CassieError::Parse(error.to_string()))?;
-    let parsed = cassie.parse_statement_for_session(Some(session), &request.sql)?;
-    if matches!(
-        parsed.statement,
-        QueryStatement::Transaction(_) | QueryStatement::Set(_) | QueryStatement::SessionObject(_)
-    ) {
-        return Err(CassieError::Unsupported(
-            "REST query requests cannot persist session state across requests".to_owned(),
-        ));
+    // Let the execution entry point apply its usual privilege and unsupported
+    // statement checks before parsing commands such as COPY TO STDOUT.
+    if cassie_runtime::error::unsupported_sql_error(&request.sql).is_none() {
+        let parsed = cassie.parse_statement_for_session(Some(session), &request.sql)?;
+        check_request_scope(&parsed.statement)?;
     }
     cassie.execute_sql_with_cancellation_converted(
         session,
@@ -146,6 +143,29 @@ pub(crate) fn execute_converted<T>(
             convert(result, controls)
         },
     )
+}
+
+fn check_request_scope(statement: &QueryStatement) -> Result<(), CassieError> {
+    match statement {
+        QueryStatement::Transaction(statement)
+            if matches!(
+                statement.action,
+                TransactionAction::Savepoint { .. }
+                    | TransactionAction::RollbackTo { .. }
+                    | TransactionAction::Release { .. }
+            ) =>
+        {
+            Err(CassieError::savepoint_outside_transaction(
+                transaction_command_name(&statement.action),
+            ))
+        }
+        QueryStatement::Transaction(_)
+        | QueryStatement::Set(_)
+        | QueryStatement::SessionObject(_) => Err(CassieError::Unsupported(
+            "REST query requests cannot persist session state across requests".to_owned(),
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// # Errors

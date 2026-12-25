@@ -3,6 +3,7 @@ use super::{
     Cassie, CassieSession, CteContext, ExistsResolutionContext, Expr, ExprResolution, FunctionMeta,
     HashMap, LogicalPlan, QueryError, Value,
 };
+use crate::types::row_identity::LEGACY_ID_COLUMN;
 use crate::types::ColumnName;
 use cassie_runtime::controls::QueryExecutionControls;
 pub(in crate::executor::execution) fn resolve_statement_exists(
@@ -143,15 +144,33 @@ pub(in crate::executor::execution) fn resolve_exists_expr_with_local_args(
         return resolve_exists_expr(context, expr);
     };
     context.controls.check_interruption()?;
-    let (entries_bytes, names_bytes, values_bytes) = local_args.iter().try_fold(
+    // A name in a subquery of the body means what it means in one of a query,
+    // and after every column the argument of that name.
+    let argument = local_args.get(LEGACY_ID_COLUMN);
+    let mut expr = expr.clone();
+    crate::sql::binder::qualify_function_body(
+        &mut expr,
+        &context.cassie.catalog,
+        &exists_binding_context(context),
+        argument.is_some(),
+    )?;
+    let fields = local_args
+        .iter()
+        .map(|(name, value)| (name.as_str(), name.capacity(), value))
+        .chain(argument.map(|value| {
+            let name: &str = crate::sql::binder::ARGUMENT_ID;
+            (name, name.len(), value)
+        }));
+    let count = local_args.len() + usize::from(argument.is_some());
+    let (entries_bytes, names_bytes, values_bytes) = fields.clone().try_fold(
         (0_usize, 0_usize, 0_usize),
-        |(entries, names, values), (name, value)| {
+        |(entries, names, values), (_, name_bytes, value)| {
             Ok::<_, QueryError>((
                 cassie_runtime::memory::retained::add(
                     entries,
                     std::mem::size_of::<(ColumnName, Value)>(),
                 )?,
-                cassie_runtime::memory::retained::add(names, name.capacity())?,
+                cassie_runtime::memory::retained::add(names, name_bytes)?,
                 cassie_runtime::memory::retained::add(
                     values,
                     cassie_runtime::memory::retained::value_clone_bytes(value)?,
@@ -164,9 +183,7 @@ pub(in crate::executor::execution) fn resolve_exists_expr_with_local_args(
             std::mem::size_of::<BatchRow>(),
             cassie_runtime::memory::retained::add(
                 entries_bytes,
-                cassie_runtime::memory::retained::hash_table_bytes::<(String, usize)>(
-                    local_args.len(),
-                )?,
+                cassie_runtime::memory::retained::hash_table_bytes::<(String, usize)>(count)?,
             )?,
         )?,
         cassie_runtime::memory::retained::add(
@@ -176,9 +193,8 @@ pub(in crate::executor::execution) fn resolve_exists_expr_with_local_args(
     )?;
     let memory = std::sync::Arc::new(context.controls.reserve_query_memory(memory_bytes)?);
     let row = BatchRow::new(
-        local_args
-            .iter()
-            .map(|(name, value)| (name.into(), value.clone()))
+        fields
+            .map(|(name, _, value)| (name.into(), value.clone()))
             .collect(),
     )
     .with_query_memory(Some(memory));
@@ -191,7 +207,7 @@ pub(in crate::executor::execution) fn resolve_exists_expr_with_local_args(
         subqueries: None,
         ..*context
     };
-    resolve_exists_expr(&scoped, expr)
+    resolve_exists_expr(&scoped, &expr)
 }
 
 fn resolve_subscript_exists_expr(

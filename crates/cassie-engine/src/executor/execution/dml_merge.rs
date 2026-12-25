@@ -16,7 +16,7 @@ use super::dml_joined::{
     PairCondition, SourceRows,
 };
 use super::dml_joined_update::{delete_target_row, update_target_row, RowChange};
-use super::dml_row_claims::{AdmittedJoin, AdmittedRows};
+use super::dml_row_claims::{AdmittedJoin, AdmittedRows, SelectedRows};
 use super::{
     check_timeout, row_id_from_batch_row, BatchRow, Cassie, CassieSession, CollectionSchema,
     DmlResultContext, Expr, FunctionMeta, HashMap, QueryError, ReturningRows, Value,
@@ -94,7 +94,8 @@ pub(in crate::executor::execution) fn execute_merge(
         .map(|qualifier| qualifier.to_ascii_lowercase())
         .chain(std::iter::once(String::new()))
         .collect::<HashSet<_>>();
-    let folded_statement = prepare_merge_statement(&scope, statement, &schema, &outer_qualifiers)?;
+    let folded_statement =
+        prepare_merge_statement(&scope, statement, join, &schema, &outer_qualifiers)?;
     let statement = &folded_statement;
     let targets = if let Some(admitted) = admitted {
         current_target_rows(
@@ -157,15 +158,20 @@ pub(in crate::executor::execution) fn execute_merge(
 fn prepare_merge_statement(
     scope: &ExecutionScope<'_>,
     statement: &MergeStatement,
+    admitted: Option<&AdmittedJoin>,
     schema: &CollectionSchema,
     outer_qualifiers: &HashSet<String>,
 ) -> Result<MergeStatement, QueryError> {
     let mut folded = statement.clone();
-    folded.on = super::dml_subqueries::resolve_statement_subqueries_with_outer(
-        scope,
-        &statement.on,
-        outer_qualifiers,
-    )?;
+    // Admission already ran the subqueries of its `ON`.
+    folded.on = match admitted.and_then(|join| join.condition.as_ref()) {
+        Some(on) => on.clone(),
+        None => super::dml_subqueries::resolve_statement_subqueries_with_outer(
+            scope,
+            &statement.on,
+            outer_qualifiers,
+        )?,
+    };
     for clause in &mut folded.clauses {
         if let Some(condition) = &clause.condition {
             clause.condition = Some(
@@ -289,7 +295,8 @@ impl<'a> MergeRun<'a> {
             }
             for &initial_index in target_indexes {
                 initially_matched[initial_index] = true;
-                self.recheck_pair(current[initial_index], source_index, by_source)?;
+                let current = current[initial_index];
+                self.recheck_pair(current, source_index, &join.selected, by_source)?;
             }
         }
         if by_source {
@@ -306,17 +313,20 @@ impl<'a> MergeRun<'a> {
         &mut self,
         current: Option<usize>,
         source_index: usize,
+        selected: &SelectedRows,
         by_source: bool,
     ) -> Result<(), QueryError> {
         check_timeout(self.scope.controls)?;
         if let Some(index) = current {
-            if pair_matches(
-                &self.scope,
-                &self.target,
-                self.source,
-                (&self.targets[index], &self.source.rows[source_index]),
-                &self.on,
-            )? {
+            if selected.still_holds(&self.targets[index])
+                || pair_matches(
+                    &self.scope,
+                    &self.target,
+                    self.source,
+                    (&self.targets[index], &self.source.rows[source_index]),
+                    &self.on,
+                )?
+            {
                 return self.matched(index, Some(source_index), MergeMatch::Matched);
             }
             // A surviving target whose original ON pair no longer holds can
@@ -473,6 +483,7 @@ impl<'a> MergeRun<'a> {
             alias: None,
             returning_aliases: None,
             ctes: Vec::new(),
+            casts: Vec::new(),
         };
         let row_id = super::dml_insert::insert_evaluated_row(
             self.scope.cassie,

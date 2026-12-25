@@ -127,14 +127,15 @@ pub(super) fn reject_referenced_column_drop(
     ))
 }
 
-/// Removes the FOREIGN KEY declared on a dropped column and publishes its new metadata.
-pub(super) fn drop_foreign_keys_on_column(
+/// Removes every rule of a dropped column and publishes the table's new
+/// metadata.
+pub(super) fn drop_column_rules(
     cassie: &Cassie,
     table: &str,
     field: &str,
 ) -> Result<(), QueryError> {
     let mut constraints = cassie.catalog.get_constraints(table);
-    if !ddl::clear_foreign_keys_on_column(field, &mut constraints) {
+    if !ddl::drop_column_constraints(field, &mut constraints) {
         return Ok(());
     }
     save_constraints(cassie, table, constraints)

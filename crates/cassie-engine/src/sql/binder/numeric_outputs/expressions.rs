@@ -1,3 +1,4 @@
+use super::super::common_element;
 use super::domain::{integer, push_distinct};
 use super::{inference, Analyzer, BinaryOp, DataType, Expr, FunctionCall, OutputField, OutputType};
 use crate::sql::functions::FunctionReturnType;
@@ -227,7 +228,7 @@ impl Analyzer<'_> {
             _ => None,
         };
         if let Some((left, right)) = elements {
-            if let Some(element) = cassie_binder::conditional::common_case_type(left, right) {
+            if let Some(element) = common_element::concatenated(left, right) {
                 return Ok(Some(OutputType::fixed(DataType::Array(Box::new(element)))));
             }
         }
@@ -302,24 +303,12 @@ impl Analyzer<'_> {
         function: &FunctionCall,
         lookup: &[OutputField],
     ) -> Result<OutputType, CassieError> {
-        let mut element = DataType::Null;
-        for argument in &function.args {
-            if matches!(argument, Expr::Null | Expr::StringLiteral(_)) {
-                continue;
-            }
-            element = cassie_binder::conditional::common_case_type(
-                element,
-                self.expression(argument, lookup)?.data_type,
-            )
+        let element =
+            common_element::of(&function.args, common_element::Use::Elements, |argument| {
+                Ok::<_, CassieError>(self.expression(argument, lookup)?.data_type)
+            })?
             .ok_or_else(|| CassieError::Execution("ARRAY types cannot be matched".into()))?;
-        }
-        while let DataType::Array(inner) = element {
-            element = *inner;
-        }
-        if element == DataType::Null {
-            element = DataType::Text;
-        }
-        Ok(OutputType::fixed(DataType::Array(Box::new(element))))
+        Ok(OutputType::fixed(common_element::array_of(element)))
     }
 
     pub(super) fn function(

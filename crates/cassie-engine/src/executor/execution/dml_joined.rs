@@ -17,6 +17,7 @@ use super::{
     LogicalPlan, QueryError, QuerySource, Value,
 };
 use crate::executor::execution::subquery_runs::Subqueries;
+use crate::executor::execution::volatile_plan_inspection::expression_evaluates_volatile;
 use crate::sql::ast::{MutationSource, MutationSourceField, ReturningAliases, SelectStatement};
 use crate::types::row_identity::{LEGACY_ID_COLUMN, ROW_IDENTITY_COLUMN};
 use crate::types::DataType;
@@ -322,7 +323,7 @@ pub(super) fn combined_row(
     BatchRow::with_aliases(entries, aliases).with_optional_data_types(types)
 }
 
-/// The `OLD`/`NEW` row-image entries for `RETURNING`.
+/// The `OLD`/`NEW` row-image entries for `RETURNING`, with the types of their columns.
 pub(super) fn row_image_entries(
     schema: &CollectionSchema,
     aliases: Option<&ReturningAliases>,
@@ -337,23 +338,13 @@ pub(super) fn row_image_entries(
         for field in &schema.fields {
             let value = payload
                 .and_then(|payload| payload.get(&field.name))
-                .map_or(Value::Null, |value| stored_value(field, value));
+                .map_or(Value::Null, |value| {
+                    super::stored_field_value(value, &field.data_type)
+                });
             entries.push((format!("{qualifier}.{}", field_key(field)).into(), value));
         }
     }
     entries
-}
-
-fn stored_value(field: &FieldMeta, value: &serde_json::Value) -> Value {
-    if matches!(
-        field.data_type,
-        crate::types::DataType::Json | crate::types::DataType::Jsonb
-    ) && crate::types::json::requires_document_carrier(value)
-    {
-        Value::Json(value.clone())
-    } else {
-        super::json_to_value(value)
-    }
 }
 
 /// A target row rebuilt from a stored payload, as `target_rows` reads it.
@@ -374,10 +365,20 @@ pub(super) fn match_rows(
     condition: Option<&Expr>,
 ) -> Result<Vec<Vec<usize>>, QueryError> {
     let condition = join_condition(scope, target, source, condition)?;
-    let candidates = condition
-        .as_ref()
-        .and_then(|condition| hashed_candidates(target, targets, source, condition));
-    let shared = PairCondition::of(scope, condition.as_ref());
+    matching_pairs(scope, target, targets, source, condition.as_ref())
+}
+
+/// As [`match_rows`], for a condition that [`join_condition`] already returned.
+pub(super) fn matching_pairs(
+    scope: &ExecutionScope<'_>,
+    target: &JoinedTarget<'_>,
+    targets: &[BatchRow],
+    source: &SourceRows,
+    condition: Option<&Expr>,
+) -> Result<Vec<Vec<usize>>, QueryError> {
+    let candidates =
+        condition.and_then(|condition| hashed_candidates(target, targets, source, condition));
+    let shared = PairCondition::of(scope, condition);
     let mut matches = Vec::with_capacity(source.rows.len());
     let mut evaluated = 0usize;
     for (source_index, source_row) in source.rows.iter().enumerate() {
@@ -434,7 +435,8 @@ pub(super) fn join_condition(
 /// A condition with what evaluating it shares between the joined rows.
 pub(super) struct PairCondition<'a> {
     condition: Option<&'a Expr>,
-    /// The conjuncts that rule a row out before a subquery is run for it.
+    /// The conjuncts that rule a row out before a subquery is run for it. They
+    /// are evaluated again with the whole condition, so none is volatile.
     plain: Vec<&'a Expr>,
     subqueries: Subqueries<'a>,
 }
@@ -450,7 +452,7 @@ impl<'a> PairCondition<'a> {
                 !crate::executor::execution::exists_correlated::contains_exists_or_routine_subquery(
                     term,
                     scope.user_functions,
-                )
+                ) && !expression_evaluates_volatile(term, &scope.cassie.catalog)
             });
         }
         Self {

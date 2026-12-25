@@ -42,15 +42,23 @@ pub(super) fn parse_field_definition_for_table(
         );
     }
     let mut pending_constraint_name: Option<String> = None;
+    let mut further_rules = Vec::new();
     while let Some(token) = parts.next() {
+        // A record holds one CHECK and one foreign key, so a further one of
+        // either gets its own.
+        let mut further = ((token.eq_ignore_ascii_case("references")
+            && constraint.references_table.is_some())
+            || (constraint.check.is_some() && check_expression_suffix(&token).is_some()))
+        .then(|| FieldConstraint::new(name.clone()));
         apply_field_constraint(
             &token,
             &mut parts,
-            &mut constraint,
+            further.as_mut().unwrap_or(&mut constraint),
             &mut pending_constraint_name,
             &mut saw_constraint,
             &mut saw_null,
         )?;
+        further_rules.extend(further);
     }
 
     if constraint.identity.is_some() {
@@ -79,10 +87,12 @@ pub(super) fn parse_field_definition_for_table(
         });
     }
 
+    let mut constraints = vec![constraint];
+    crate::declarations::merge_constraint_set(&mut constraints, further_rules);
     Ok(FieldDefinition {
         name: name.clone(),
         data_type,
-        constraints: vec![constraint],
+        constraints,
     })
 }
 
@@ -242,7 +252,9 @@ fn apply_field_constraint(
         "unique" => {
             *saw_constraint = true;
             constraint.unique = true;
-            constraint.unique_name = pending_constraint_name.take();
+            // A second UNIQUE is the same rule, which keeps the first name.
+            let declared = pending_constraint_name.take();
+            constraint.unique_name = constraint.unique_name.take().or(declared);
             constraint.unique_ordinal = Some(1);
         }
         "nulls" => {
@@ -333,11 +345,6 @@ fn apply_check_constraint(
     } else {
         suffix.to_string()
     };
-    if constraint.check.is_some() {
-        return Err(SqlError::unsupported(
-            "multiple CHECK constraints on one field are not supported".into(),
-        ));
-    }
     // An attribute of the CHECK stays with it, so that it is refused by name.
     let mut ahead = parts.clone();
     let first = ahead.next().unwrap_or_default();

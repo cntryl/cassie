@@ -26,6 +26,7 @@ mod star_columns;
 mod write_names;
 use mutations::infer_row_image_aliases;
 pub(super) use mutations::{bind_merge, bind_truncate};
+pub(super) use write_names::check_table_expression;
 use write_names::{check_target_only, Write};
 
 pub(super) fn bind_insert(

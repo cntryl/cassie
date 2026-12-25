@@ -1,7 +1,10 @@
 //! Source-aware scalar casts, shared by runtime and semantic constants.
 use super::{cast_scalar, DataType, QueryError, ScalarValue};
 use crate::sql::binder::assignment_casts;
-use crate::types::{extended::ExtendedType, Value};
+use crate::types::{
+    extended::{numeric::Numeric, ExtendedType},
+    Value,
+};
 
 pub(super) fn scalar(
     value: &ScalarValue,
@@ -265,6 +268,10 @@ fn temporal_text(text: &str, source: Option<&DataType>) -> Option<Result<String,
 fn float_input(value: &ScalarValue) -> Option<Result<ScalarValue, QueryError>> {
     match value {
         ScalarValue::Float(value) => Some(Ok(ScalarValue::Float(*value))),
+        // A finite number that is too large for a double is refused.
+        ScalarValue::Typed(crate::types::typed::TypedValue::Numeric(
+            special @ (Numeric::NaN | Numeric::Infinity | Numeric::NegInfinity),
+        )) => Some(Ok(ScalarValue::Float(special.to_f64()))),
         ScalarValue::Str(text) => Some(
             crate::types::float_input::parse(text)
                 .map(ScalarValue::Float)
@@ -280,7 +287,11 @@ fn jsonb_text(
     value: &ScalarValue,
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
-    let document = super::json_concat::as_json_document(value)?;
+    let document = match value {
+        // A function or a subquery hands a document on as its text.
+        ScalarValue::Str(text) => ScalarValue::Json(text.clone()),
+        value => super::json_concat::as_json_document(value)?,
+    };
     let ScalarValue::Json(text) = document else {
         return Ok(ScalarValue::Null);
     };

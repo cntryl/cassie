@@ -11,6 +11,7 @@ use crate::sql::binder::assignment_casts::{foreign_key_comparable, incomparable_
 use crate::sql::binder::retype_check_bounds;
 use crate::types::{DataType, FieldSchema};
 use cassie_catalog::CollectionSchema;
+use cassie_ddl::constraint_lifecycle::dropped_constraint_name;
 use cassie_runtime::CassieError;
 
 /// The table as the type change leaves it.
@@ -111,6 +112,7 @@ pub(in super::super) fn comparable_foreign_keys(
             .map_or_else(|| name.to_string(), |schema| schema.collection)
     };
     let table = canonical(table);
+    let own_constraints = catalog.get_constraints(&table);
     let new_type = |relation: &str, column: &str| {
         changed
             .iter()
@@ -139,12 +141,16 @@ pub(in super::super) fn comparable_foreign_keys(
             }
             // A key that the statement removes is not left behind.
             let own = child.eq_ignore_ascii_case(&table);
-            let name = own.then(|| constraint.foreign_key_constraint_name(&child));
+            let name = constraint.foreign_key_constraint_name(&child);
             let joined = [
                 own.then_some(constraint.field.as_str()),
                 parent.eq_ignore_ascii_case(&table).then_some(key),
             ];
-            if drops_key(operation, name.as_deref(), joined) {
+            let named = |dropped: &str| {
+                own && dropped_constraint_name(&table, &own_constraints, dropped).as_ref()
+                    == Some(&name)
+            };
+            if drops_key(operation, &named, joined) {
                 continue;
             }
             let (Some(referencing), Some(referenced)) = (
@@ -155,7 +161,7 @@ pub(in super::super) fn comparable_foreign_keys(
             };
             if !foreign_key_comparable(&referencing, &referenced) {
                 let diagnostic = incomparable_foreign_key(
-                    &constraint.foreign_key_constraint_name(&child),
+                    &name,
                     (constraint.field.as_str(), &referencing),
                     (key, &referenced),
                 );
@@ -166,21 +172,20 @@ pub(in super::super) fn comparable_foreign_keys(
     Ok(())
 }
 
-/// Whether the statement removes a foreign key, by the constraint `name` or
-/// with one of the columns of the altered table that the key joins.
+/// Whether the statement removes a foreign key, by a constraint name that is
+/// `named` like it or with one of the columns of the altered table that the key
+/// joins.
 fn drops_key(
     operation: &AlterTableOperation,
-    name: Option<&str>,
+    named: &dyn Fn(&str) -> bool,
     joined: [Option<&str>; 2],
 ) -> bool {
     match operation {
-        AlterTableOperation::DropConstraint { name: dropped, .. } => {
-            name.is_some_and(|name| name.eq_ignore_ascii_case(dropped))
-        }
+        AlterTableOperation::DropConstraint { name, .. } => named(name),
         AlterTableOperation::DropColumn { field, .. } => joined.contains(&Some(field.as_str())),
         AlterTableOperation::Multiple { operations } => operations
             .iter()
-            .any(|operation| drops_key(operation, name, joined)),
+            .any(|operation| drops_key(operation, named, joined)),
         _ => false,
     }
 }

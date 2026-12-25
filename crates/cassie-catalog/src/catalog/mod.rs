@@ -62,9 +62,9 @@ pub use consistency::{
     ProjectionManifestRowHashSummary, ProjectionVerificationManifest,
 };
 pub use constraints::{
-    generated_constraint_name, merge_constraint_set, ConstraintCheck, ConstraintOperator,
-    DefaultSequenceOwnership, FieldConstraint, IdentityGeneration, NotNullOwnership,
-    UniqueNullPolicy,
+    generated_constraint_name, merge_constraint_set, name_new_constraints, ConstraintCheck,
+    ConstraintOperator, DefaultSequenceOwnership, FieldConstraint, IdentityGeneration,
+    NotNullOwnership, UniqueNullPolicy,
 };
 pub use domain_types::{same_stored_relation, DomainTypeMeta, DOMAIN_TYPE_FORMAT_VERSION};
 pub use enum_types::{EnumTypeMeta, ENUM_TYPE_FORMAT_VERSION};

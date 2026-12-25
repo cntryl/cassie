@@ -1,12 +1,40 @@
 //! Bind USING cast provenance against the current per-operation schema.
-use super::{AlterTableOperation, BindingContext, Catalog, CollectionSchema, IndexDefinition};
+use super::{
+    AlterTableOperation, BindingContext, Catalog, CollectionSchema, IndexDefinition, ParsedName,
+};
 use crate::executor::filter::temporal::arrays;
 use crate::sql::ast::{CastIdentity, Expr};
 use crate::sql::binder::{
-    assignment_casts, boolean_contexts, coalesce_results::ResultTypes, temporal_arrays,
+    assignment_casts, boolean_contexts, coalesce_results::ResultTypes,
+    commands::check_table_expression, temporal_arrays,
 };
 use crate::types::{DataType, FieldSchema};
 use cassie_runtime::{CassieError, DiagnosticError};
+
+/// Refuses a name in the `USING` of `operation` that is not a column of `table`,
+/// as `schema` describes it. Its value would be NULL in every row.
+pub(super) fn check_names(
+    operation: &mut AlterTableOperation,
+    table: &str,
+    schema: &CollectionSchema,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    let AlterTableOperation::AlterColumnType { using, .. } = operation else {
+        return Ok(());
+    };
+    check_table_expression(using, &full_name(table, context), schema)
+}
+
+/// `table` with its database and schema. A table of the default schema can be
+/// stored under its name alone.
+fn full_name(table: &str, context: &BindingContext) -> String {
+    let (schema, name) = match super::parse_name(table) {
+        Ok(ParsedName::Unqualified(name)) => (crate::catalog::DEFAULT_SCHEMA.to_owned(), name),
+        Ok(ParsedName::SchemaQualified { schema, name }) => (schema, name),
+        Ok(ParsedName::DatabaseQualified { .. }) | Err(_) => return table.to_owned(),
+    };
+    super::canonical_relation_name(&context.database, &schema, &name)
+}
 
 pub(super) fn bind(
     operation: &mut AlterTableOperation,
@@ -16,6 +44,7 @@ pub(super) fn bind(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
+    check_names(operation, table, schema, context)?;
     let AlterTableOperation::AlterColumnType {
         field,
         data_type,
@@ -25,13 +54,9 @@ pub(super) fn bind(
         return Ok(());
     };
     let mut qualifiers = vec![source_table.to_owned()];
-    qualifiers.extend(crate::catalog::qualifier_variants(
-        &super::canonical_relation_name(
-            &context.database,
-            &crate::catalog::relation_schema_name(table),
-            &super::local_name(table),
-        ),
-    ));
+    qualifiers.extend(crate::catalog::qualifier_variants(&full_name(
+        table, context,
+    )));
     let types = column_types(&qualifiers, schema, catalog, context)?;
     assign(field, data_type, using, &types, catalog, context)?;
     let mut altered = schema.clone();

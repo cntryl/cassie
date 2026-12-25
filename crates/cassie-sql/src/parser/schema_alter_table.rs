@@ -119,7 +119,7 @@ fn parse_set_access_method(raw: &str) -> Result<AlterTableOperation, SqlError> {
 
 /// `ADD` of the constraint forms that are supported; the others are refused.
 fn parse_add_table_constraint(raw: &str, rest: &str) -> Result<AlterTableOperation, SqlError> {
-    if ["constraint", "primary key", "unique using index"]
+    if ["constraint", "primary key", "unique using index", "check"]
         .iter()
         .any(|form| starts_with_keyword(rest, form))
     {

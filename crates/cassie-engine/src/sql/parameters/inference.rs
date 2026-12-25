@@ -1,5 +1,6 @@
 //! Statement and operand traversal with shared scalar function input inference.
 
+use super::calculation_types;
 use super::compared_types;
 use super::function_inputs::{
     infer_function_parameter_type_oids, infer_procedure_parameter_type_oids,
@@ -520,6 +521,7 @@ fn infer_binary_parameter_type_oids(
     }
     // Preserve existing OID inference while recording the actual operand result type above.
     oids.without_context_demands(|oids| {
+        calculation_types::infer_operator_operands(left, op, right, field_types, catalog, oids);
         if let Some(data_type) = binder::known_expr_type(left, field_types) {
             infer_parameter_type_from_expected_expr(left, &data_type, oids);
             let other = compared_types::operand_type(op, &data_type);
@@ -533,6 +535,9 @@ fn infer_binary_parameter_type_oids(
     });
     infer_parameter_type_oids_expr(left, field_types, catalog, oids);
     infer_parameter_type_oids_expr(right, field_types, catalog, oids);
+    oids.without_context_demands(|oids| {
+        calculation_types::infer_beside_calculation(left, op, right, field_types, catalog, oids);
+    });
 }
 
 fn infer_jsonpath_operator(

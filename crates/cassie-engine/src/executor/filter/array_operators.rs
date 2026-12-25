@@ -277,6 +277,16 @@ pub(in crate::executor::filter) fn same_element(left: &Value, right: &Value) -> 
         | (Value::String(_), Value::Json(_)) => {
             compare_elements(left, right).is_some_and(std::cmp::Ordering::is_eq)
         }
+        // A column of `jsonb` holds a number or a boolean without its document.
+        (
+            Value::Json(document),
+            scalar @ (Value::Bool(_) | Value::Int64(_) | Value::Float64(_)),
+        )
+        | (
+            scalar @ (Value::Bool(_) | Value::Int64(_) | Value::Float64(_)),
+            Value::Json(document),
+        ) => crate::types::json::try_value_to_json(scalar.clone())
+            .is_ok_and(|scalar| same_element(&Value::Json(scalar), &Value::Json(document.clone()))),
         _ => crate::types::semantic::compare_values(left, right).is_eq(),
     }
 }

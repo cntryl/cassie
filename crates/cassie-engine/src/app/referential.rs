@@ -12,8 +12,8 @@ const REFERENCE_SCAN_BATCH_SIZE: usize = 1024;
 type ParentKeys = KeyedMap<crate::types::semantic::SemanticKey, serde_json::Value>;
 
 /// Referenced key values a transaction removes from one parent collection,
-/// grouped by the child constraint that could still reference them.
-type RemovedParentKeys = BTreeMap<(String, String), (FieldConstraint, ParentKeys)>;
+/// grouped by the child table, its column and the column it references.
+type RemovedParentKeys = BTreeMap<(String, String, String), (FieldConstraint, ParentKeys)>;
 
 impl Cassie {
     fn canonical_referential_name(&self, name: &str) -> String {
@@ -156,7 +156,7 @@ impl Cassie {
             return Ok(());
         }
         let remaining = self.session_parent_keys(session, collection, &removed)?;
-        for ((child_table, _), (constraint, values)) in removed {
+        for ((child_table, ..), (constraint, values)) in removed {
             let Some(referenced_column) = constraint.references_field.as_deref() else {
                 continue;
             };
@@ -248,7 +248,11 @@ impl Cassie {
                     }
                 };
                 if key_removed {
-                    let entry = removed.entry((child_table.clone(), constraint.field.clone()));
+                    let entry = removed.entry((
+                        child_table.clone(),
+                        constraint.field.clone(),
+                        referenced_column.to_string(),
+                    ));
                     let values = match entry {
                         std::collections::btree_map::Entry::Occupied(entry) => {
                             &mut entry.into_mut().1

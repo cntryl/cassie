@@ -120,6 +120,7 @@ fn pair(
 
 /// The array in `date_column = ANY('{...}')` holds values of the column's type.
 /// The text in `'2026-01-05' = ANY(dates)` is a value of the element type.
+/// So are `boolean_column = ANY('{t}')` and `'t' = ANY(flags)`.
 fn type_elements(
     value: &mut Expr,
     elements: &mut Expr,
@@ -128,8 +129,12 @@ fn type_elements(
     if let (Expr::StringLiteral(text), Some(DataType::Array(element))) =
         (&*value, types.expression_type(elements))
     {
-        if let Some(typed) = typed_literal(text, element.flattened())? {
-            *value = typed;
+        let literal = match element.flattened() {
+            DataType::Boolean => Some(boolean_literal(text)?),
+            element => typed_literal(text, element)?,
+        };
+        if let Some(literal) = literal {
+            *value = literal;
         }
         return Ok(());
     }
@@ -138,12 +143,24 @@ fn type_elements(
     }
     if let Some(data_type) = types.expression_type(value) {
         let element = data_type.flattened();
-        if canonical_text("", element).is_some() || stored_text::follows_session(element) {
+        if *element == DataType::Boolean
+            || canonical_text("", element).is_some()
+            || stored_text::follows_session(element)
+        {
             let array = DataType::Array(Box::new(element.clone()));
             super::source_bindings::cast_input(elements, &array, types);
         }
     }
     Ok(())
+}
+
+fn boolean_literal(text: &str) -> Result<Expr, CassieError> {
+    crate::types::boolean::parse_text(text)
+        .map(Expr::BoolLiteral)
+        .ok_or_else(|| {
+            let message = format!("invalid input syntax for type boolean: {text:?}");
+            cassie_runtime::DiagnosticError::new("22P02", message).into()
+        })
 }
 
 /// PostgreSQL compares a `real` column with a list of two or more constants as

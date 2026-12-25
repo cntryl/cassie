@@ -53,6 +53,9 @@ use cassie_test_support::support_sql_fixture;
 #[path = "support/wire_queries.rs"]
 mod support_type_metadata_contract;
 
+#[path = "sql_queries/expressions/boolean_array_literals.rs"]
+mod sql_boolean_array_literals;
+
 #[path = "sql_queries/expressions/boolean_contexts.rs"]
 mod sql_boolean_contexts;
 
@@ -78,6 +81,8 @@ mod integration_sql_aggregates;
 // Formerly tests/integration_sql_ctes.rs.
 #[path = "sql_queries/ctes/semantics.rs"]
 mod integration_sql_ctes;
+#[path = "sql_queries/ctes/later_query_results.rs"]
+mod later_with_query_results;
 
 // Formerly tests/integration_sql_explain.rs.
 #[path = "sql_queries/planning/explain.rs"]
@@ -186,6 +191,9 @@ mod scalar_functions;
 
 #[path = "sql_queries/functions/function_body_scope.rs"]
 mod function_body_scope;
+
+#[path = "sql_queries/functions/function_body_ids.rs"]
+mod function_body_ids;
 
 // Formerly tests/sql_semantic_regressions.rs.
 #[path = "sql_queries/expressions/sql_semantic_regressions.rs"]
@@ -456,6 +464,9 @@ mod array_jsonb_elements;
 
 #[path = "sql_queries/types/temporal/array_element_zones.rs"]
 mod array_element_zones;
+
+#[path = "sql_queries/types/temporal/time_with_interval.rs"]
+mod time_with_interval;
 
 #[path = "sql_queries/types/arrays/element_concatenation.rs"]
 mod array_element_concatenation;

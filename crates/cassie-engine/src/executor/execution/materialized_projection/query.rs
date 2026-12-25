@@ -1,8 +1,9 @@
 use super::{
-    catalog, virtual_views, Cassie, FunctionMeta, HashMap, ProjectionBuildPlan, QueryError,
-    QueryStatement,
+    catalog, virtual_views, BatchRow, Cassie, FunctionMeta, HashMap, ProjectionBuildPlan,
+    QueryError, QueryStatement,
 };
 use crate::app::CassieSession;
+use crate::types::{char_text::canonical_char_text, Value};
 use cassie_core::catalog::projection::ProjectionSourceGeneration;
 use cassie_maintenance::projections::references::{
     functions_in_select, source_collections as collect_source_collections,
@@ -54,9 +55,17 @@ pub(super) fn plan_projection_query(
             "materialized projection definition must be a SELECT".into(),
         ));
     };
-    let schema =
-        crate::sql::binder::infer_select_schema_with_context(select, &cassie.catalog, context)
-            .map_err(|error| QueryError::General(error.to_string()))?;
+    let mut schema = crate::sql::binder::relation_schema(select, &cassie.catalog, context)
+        .map_err(|error| QueryError::General(error.to_string()))?;
+    let mut retyped = Vec::new();
+    for (output, field) in schema.fields.iter_mut().enumerate() {
+        let typmod = field.data_type.atttypmod();
+        let stored = crate::sql::binder::stored_type(field.data_type.clone(), typmod);
+        if stored != field.data_type {
+            retyped.push(output);
+            field.data_type = stored;
+        }
+    }
     let source_collections = collect_source_collections(&select.source);
     let mut logical = crate::planner::logical::plan(&bound)
         .map_err(|error| QueryError::General(error.to_string()))?;
@@ -65,8 +74,32 @@ pub(super) fn plan_projection_query(
         logical,
         select: select.as_ref().clone(),
         schema,
+        retyped,
         source_collections,
     })
+}
+
+/// `rows` without the trailing blanks of the `char` values in the columns
+/// `outputs`, which are stored as `text`.
+pub(super) fn without_char_blanks(mut rows: Vec<BatchRow>, outputs: &[usize]) -> Vec<BatchRow> {
+    for row in &mut rows {
+        for output in outputs {
+            match row.entries_mut().get_mut(*output) {
+                Some((_, Value::Array(array))) => {
+                    array.elements_mut().iter_mut().for_each(drop_blanks);
+                }
+                Some((_, value)) => drop_blanks(value),
+                None => {}
+            }
+        }
+    }
+    rows
+}
+
+fn drop_blanks(value: &mut Value) {
+    if let Value::String(text) = value {
+        text.truncate(canonical_char_text(text).len());
+    }
 }
 
 pub(super) fn projection_binding_context(

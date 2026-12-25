@@ -3,6 +3,7 @@ use super::{
     RetentionPolicyMeta,
 };
 use cassie_core::catalog::scope::{canonical_relation_name, local_name, RelationId};
+use cassie_sql::column_identifier::ColumnIdentifierPath;
 
 #[cfg(test)]
 #[path = "schema_ops_identity_tests.rs"]
@@ -285,11 +286,49 @@ pub(super) fn delete_dropped_field_data(
     Ok(())
 }
 
+/// Renames the column in its stored rules. No column has `next_name` yet, so a
+/// rule stored under that name was left by a dropped column (#2319).
 pub(super) fn rename_constraints_in_tx(
     tx: &mut crate::adapter::AdapterTransaction,
     collection: &str,
     current_name: &str,
     next_name: &str,
+) -> Result<(), CassieError> {
+    edit_constraints_in_tx(tx, collection, |constraints| {
+        let before = constraints.len();
+        constraints.retain(|constraint| {
+            ColumnIdentifierPath::same_stored_field(&constraint.field, current_name)
+                || !ColumnIdentifierPath::same_stored_field(&constraint.field, next_name)
+        });
+        let mut changed = constraints.len() != before;
+        for constraint in constraints {
+            changed |= constraint.rename_column(current_name, next_name);
+        }
+        changed
+    })
+}
+
+/// Removes the rules that are stored for `column`, which is about to be added.
+/// An older version left the rules of a dropped column behind (#2319).
+pub(super) fn forget_constraints_of_column_in_tx(
+    tx: &mut crate::adapter::AdapterTransaction,
+    collection: &str,
+    column: &str,
+) -> Result<(), CassieError> {
+    edit_constraints_in_tx(tx, collection, |constraints| {
+        let before = constraints.len();
+        constraints.retain(|constraint| {
+            !ColumnIdentifierPath::same_stored_field(&constraint.field, column)
+        });
+        constraints.len() != before
+    })
+}
+
+/// Rewrites the stored rules of the table when `edit` changes them.
+fn edit_constraints_in_tx(
+    tx: &mut crate::adapter::AdapterTransaction,
+    collection: &str,
+    edit: impl FnOnce(&mut Vec<FieldConstraint>) -> bool,
 ) -> Result<(), CassieError> {
     let Some(raw_constraints) = tx
         .get(&Midge::constraints_key(collection))
@@ -303,11 +342,7 @@ pub(super) fn rename_constraints_in_tx(
                 "invalid constraint metadata for '{collection}': {error}"
             ))
         })?;
-    let mut changed = false;
-    for constraint in &mut constraints {
-        changed |= constraint.rename_column(current_name, next_name);
-    }
-    if changed {
+    if edit(&mut constraints) {
         let value = serde_json::to_vec(&constraints)
             .map_err(|error| CassieError::Parse(error.to_string()))?;
         tx.put(Midge::constraints_key(collection), value, None)

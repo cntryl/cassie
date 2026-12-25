@@ -557,7 +557,15 @@ Required behavior:
 Compatibility notes:
 
 - Primary key, unique, not-null, check, and default behavior should stay PostgreSQL-like for supported syntax.
+- `DROP COLUMN` removes [every rule of the column](feature-support.md#column-dependency-cascades).
 - Foreign key and generated-column behavior should be documented with explicit limits because Cassie is a projection/read-model database, not a full OLTP PostgreSQL replacement.
+
+CHECK constraints:
+
+- A column can have several CHECKs, declared on the column, as table constraints, by `ALTER TABLE ... ADD [CONSTRAINT name] CHECK` or by `ADD COLUMN`. Each one is listed and applied to every written row. An unnamed CHECK is called `<table>_<column>_check`, and a further one of the same column `<table>_<column>_check1`, `2` and so on. A declared name that another constraint of the table has is refused with `42710`. Names of CHECKs and foreign keys that differ only in case are different names, as in PostgreSQL. UNIQUE and PRIMARY KEY names are names of indexes, which Cassie compares without regard to case.
+- `DROP CONSTRAINT` removes the named CHECK only. The name is compared exactly. Older versions stored an unquoted name with its capitals, so a name that differs only in case is also found when it is the only one, where PostgreSQL answers `42704`. `DROP COLUMN` removes every CHECK of the column.
+- The first unnamed CHECK of a column is named after the current table and column names, so a rename changes its name, where PostgreSQL keeps it.
+- A column holds one UNIQUE constraint. In `CREATE TABLE`, a repeated one is the same constraint under its first name, as in PostgreSQL. `ALTER TABLE ... ADD CONSTRAINT name UNIQUE` on a column that has one under another name is refused with `0A000`, where PostgreSQL adds a second constraint.
 
 Multi-column UNIQUE constraints:
 
@@ -571,6 +579,7 @@ Foreign key DDL lifecycle:
 - Constraint column lists match declared columns without regard to ASCII case and are stored with the declared spelling.
 - `REFERENCES table [(column)] [MATCH SIMPLE] [ON DELETE action] [ON UPDATE action]` on a column and `FOREIGN KEY (column) REFERENCES ...` on a table create the same constraint. Without a column list the primary key of the referenced table is used; a table without one is refused with `42704`, and one with a composite primary key with `42830`. `MATCH FULL`, `MATCH PARTIAL`, `DEFERRABLE` and `INITIALLY` are refused with `0A000`.
 - `ALTER TABLE ... ADD CONSTRAINT ... REFERENCES` resolves the referenced relation through `search_path` exactly as `CREATE TABLE` does.
+- A column can have several foreign keys, declared on the column, as table constraints, by `ADD CONSTRAINT` or by `ADD COLUMN`. Each one is listed, checked and runs its own actions. An unnamed key is called `<table>_<column>_foreign_key`, and a further one of the same column `<table>_<column>_foreign_key1`, `2` and so on. A name that another foreign key of the table has is refused with `42710`. An equal key (same referenced column and actions) is kept as well, as in PostgreSQL, so that dropping one of them leaves the other. Adding a key again under the name that it has changes nothing, where PostgreSQL refuses the name with `42710`.
 - `ALTER TABLE ... RENAME TO` and `ALTER TABLE ... RENAME COLUMN` carry every foreign key that references the renamed table or column.
 - `ALTER TABLE ... DROP COLUMN` is refused while a foreign key on another column references the dropped column; a foreign key declared on the dropped column is removed with it.
 - `DROP TABLE` is refused while a foreign key on another table references the table. `DROP TABLE ... CASCADE` removes those inbound foreign-key constraints while retaining the referencing tables and their rows. Rollback restores the constraint, and a committed cascade remains effective after local-storage restart; a table's self-referencing foreign key is dropped with its table. Evidence: [`should_restore_inbound_foreign_key_after_table_cascade_rollback`](../tests/sql_mutations/constraints/foreign_keys/foreign_key_ddl_lifecycle.rs) and [`should_preserve_inbound_foreign_key_removal_after_table_cascade_restart`](../tests/sql_mutations/constraints/foreign_keys/foreign_key_ddl_lifecycle.rs).

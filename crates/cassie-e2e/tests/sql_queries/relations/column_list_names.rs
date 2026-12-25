@@ -1,5 +1,6 @@
 //! A column alias list names the declared columns in their order (#2113), and
-//! each name reads the column at its position (#2107).
+//! each name reads the column at its position (#2107). The columns that the list
+//! leaves out keep their names (#2485).
 
 use cassie::types::Value;
 
@@ -19,6 +20,49 @@ const REPEATED_SETUP: &[&str] = &[
     "INSERT INTO p1 VALUES (1, 2)",
     "INSERT INTO p2 VALUES (2, 3)",
     "INSERT INTO p3 VALUES (3, 4)",
+];
+
+/// Both tables have names that need quotes, and only `qi` declares an `id`.
+const QUOTED_SETUP: &[&str] = &[
+    r#"CREATE TABLE qc ("My Col" TEXT, "Num" INT, num INT, "a.b" INT)"#,
+    "INSERT INTO qc VALUES ('q', 1, 3, 2)",
+    r#"CREATE TABLE qi (id INT PRIMARY KEY, "Num" INT)"#,
+    "INSERT INTO qi VALUES (7, 1)",
+];
+
+/// Reads of the columns that a partial list leaves out, with their values.
+const UNLISTED_READS: &[(&str, &[i64])] = &[
+    (r#"SELECT p."Num" FROM qc p(c0)"#, &[1]),
+    (r#"SELECT "Num", num, p."a.b" FROM qc p(c0)"#, &[1, 3, 2]),
+    (
+        r#"SELECT num FROM qc p(c0) WHERE p."Num" = 1 ORDER BY "Num""#,
+        &[3],
+    ),
+    (
+        r#"SELECT p."Num", count(*) FROM qc p(c0) GROUP BY p."Num""#,
+        &[1, 1],
+    ),
+    (
+        r#"SELECT q."Num", p.num FROM qc p("C", "D") JOIN qc q(c0) ON q."Num" = p."D""#,
+        &[1, 3],
+    ),
+    (
+        r#"SELECT p."Num", q.i FROM qc p(c0) JOIN qi q(i) ON p."Num" = q."Num""#,
+        &[1, 7],
+    ),
+    (
+        r#"SELECT s."Num", s."a.b" FROM (SELECT p.* FROM qc p(c0)) s"#,
+        &[1, 2],
+    ),
+    (
+        r#"SELECT t."Num" FROM (SELECT p.* FROM qc p(c0)) t(d0)"#,
+        &[1],
+    ),
+    (
+        r#"WITH s AS (SELECT * FROM qc p(c0)) SELECT s."Num" FROM s"#,
+        &[1],
+    ),
+    (r#"SELECT (SELECT max(p."Num") FROM qc p(c0))"#, &[1]),
 ];
 
 const THREE_KEYS: &str = "SELECT p1.k, p2.k, p3.k FROM p1 JOIN p2 ON p2.k = p1.c \
@@ -75,6 +119,49 @@ fn should_name_the_leading_declared_columns_given_a_short_list() {
     assert_eq!(cte, both);
     assert_eq!(derived, both);
     assert_eq!(columns, ["a", "u"]);
+}
+
+#[test]
+fn should_read_the_quoted_columns_that_a_short_list_leaves_out() {
+    // Arrange
+    let fixture = sql_fixture("issue-2485-reads", QUOTED_SETUP);
+    let expected = UNLISTED_READS
+        .iter()
+        .map(|(sql, values)| (*sql, vec![ints(values)]))
+        .collect::<Vec<_>>();
+
+    // Act
+    let found = UNLISTED_READS
+        .iter()
+        .map(|(sql, _)| (*sql, fixture.rows(sql)))
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn should_keep_the_quoted_names_that_a_short_list_leaves_out() {
+    // Arrange
+    let fixture = sql_fixture("issue-2485-names", QUOTED_SETUP);
+    for statement in [
+        "CREATE TABLE made AS SELECT p.* FROM qc p(c0)",
+        "CREATE VIEW seen AS SELECT p.* FROM qc p(c0)",
+    ] {
+        fixture.execute(statement).expect(statement);
+    }
+
+    // Act
+    let columns = names(&fixture, "SELECT * FROM qc p(c0)");
+    let derived = names(&fixture, "SELECT s.* FROM (SELECT p.* FROM qc p(c0)) s");
+    let stored = fixture.rows(r#"SELECT "Num", "a.b" FROM made"#);
+    let viewed = fixture.rows(r#"SELECT "Num", "a.b" FROM seen"#);
+
+    // Assert
+    assert_eq!(columns, ["c0", "Num", "num", "a.b"]);
+    assert_eq!(derived, ["c0", "Num", "num", "a.b"]);
+    assert_eq!(stored, vec![ints(&[1, 2])]);
+    assert_eq!(viewed, vec![ints(&[1, 2])]);
 }
 
 #[test]

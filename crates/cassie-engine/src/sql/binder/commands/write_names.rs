@@ -28,7 +28,8 @@ pub(super) struct Relation {
     names: Vec<String>,
     /// Its columns, as they are stored.
     columns: Vec<String>,
-    /// For a stored table, whether it declares `id` itself.
+    /// For a stored table whose hidden row identity can be read, whether it
+    /// declares `id` itself.
     declares_id: Option<bool>,
 }
 
@@ -36,7 +37,7 @@ impl Relation {
     fn declares(&self, column: &ColumnIdentifierPath) -> bool {
         self.columns
             .iter()
-            .any(|name| column.matches_field_name(name.trim_matches('"')))
+            .any(|name| column.matches_field_name(name))
     }
 
     /// Whether two of its columns have the name `column`, as those of a derived
@@ -815,4 +816,30 @@ pub(super) fn check_target_only(
     let target = target(&resolved, alias.as_deref(), &schema);
     let relations = relations(target, &[], aliases.as_ref());
     walk(write, None, &mut |reference| relations.admit(reference))
+}
+
+/// Refuses a name in `expression` that does not mean a column of `table`, as
+/// `schema` describes it. `table` is named with its database and schema. The
+/// hidden identity of a row is no column of the table: `_id`, and `id` where
+/// the table does not declare it, are refused too.
+pub(in crate::sql::binder) fn check_table_expression(
+    expression: &mut Expr,
+    table: &str,
+    schema: &CollectionSchema,
+) -> Result<(), CassieError> {
+    let target = Relation {
+        declares_id: None,
+        ..target(table, None, schema)
+    };
+    let relations = relations(target, &[], None);
+    let mut admit = |reference: &mut Reference<'_>| relations.admit(reference);
+    let mut walker = Walker {
+        reach: Reach::Target,
+        inner: Vec::new(),
+        depth: 0,
+        queries: None,
+        levels: Vec::new(),
+        visit: &mut admit,
+    };
+    walker.expr(expression)
 }

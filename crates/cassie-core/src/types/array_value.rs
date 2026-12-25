@@ -460,6 +460,26 @@ pub fn format_text(array: &SqlArray, element_type: &DataType) -> Option<String> 
     )
 }
 
+/// An element that is stored as text. Dates and times get the form of the session.
+fn element_text(
+    text: &str,
+    element_type: &DataType,
+    session: &crate::types::extended::temporal::TemporalSession,
+) -> Option<String> {
+    use crate::types::extended::ExtendedType;
+    let kind = match element_type.flattened() {
+        DataType::Date | DataType::Extended(ExtendedType::Date) => ExtendedType::Date,
+        DataType::Time | DataType::Extended(ExtendedType::Time { .. }) => {
+            ExtendedType::Time { precision: None }
+        }
+        DataType::Timestamp | DataType::Extended(ExtendedType::Timestamp { .. }) => {
+            ExtendedType::Timestamp { precision: None }
+        }
+        _ => return Some(text.to_owned()),
+    };
+    Some(kind.parse_text_in(text, session).ok()?.text_in(session))
+}
+
 #[doc(hidden)]
 #[must_use]
 pub fn format_text_in(
@@ -486,22 +506,7 @@ pub fn format_text_in(
                     values.push("NULL".to_string());
                 } else {
                     let text = match value {
-                        Value::String(text) => {
-                            use crate::types::extended::ExtendedType;
-                            let kind = match element_type {
-                                DataType::Date => Some(ExtendedType::Date),
-                                DataType::Time => Some(ExtendedType::Time { precision: None }),
-                                DataType::Timestamp => {
-                                    Some(ExtendedType::Timestamp { precision: None })
-                                }
-                                _ => None,
-                            };
-                            if let Some(kind) = kind {
-                                kind.parse_text_in(text, session).ok()?.text_in(session)
-                            } else {
-                                text.clone()
-                            }
-                        }
+                        Value::String(text) => element_text(text, element_type, session)?,
                         Value::Typed(value) => value.text_in(session),
                         Value::Json(value) if matches!(element_type, DataType::Enum(_)) => {
                             enum_label(element_type, value)?

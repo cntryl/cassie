@@ -186,22 +186,22 @@ pub(super) fn infer_array_constructor_type(
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
     parameter_types: &[i32],
 ) -> Option<DataType> {
-    let mut element_type = DataType::Null;
-    for argument in &function.args {
-        if matches!(argument, Expr::Null | Expr::StringLiteral(_)) {
-            continue;
-        }
-        let argument_type =
-            infer_expr_type(argument, source_schema, user_functions, parameter_types)?;
-        element_type = common_case_type(element_type, argument_type)?;
-    }
-    if element_type == DataType::Null {
-        element_type = DataType::Text;
-    }
-    while let DataType::Array(element) = element_type {
-        element_type = *element;
-    }
-    Some(DataType::Array(Box::new(element_type)))
+    constructor_type(&function.args, |argument| {
+        infer_expr_type(argument, source_schema, user_functions, parameter_types)
+    })
+}
+
+fn constructor_type(
+    elements: &[Expr],
+    mut type_of: impl FnMut(&Expr) -> Option<DataType>,
+) -> Option<DataType> {
+    super::super::common_element::of(
+        elements,
+        super::super::common_element::Use::Elements,
+        |element| type_of(element).ok_or(()),
+    )
+    .ok()?
+    .map(super::super::common_element::array_of)
 }
 
 fn infer_binary_type(
@@ -334,24 +334,9 @@ pub(crate) fn known_expr_type(
                 .name
                 .eq_ignore_ascii_case(crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION) =>
         {
-            let mut element_type = DataType::Null;
-            for argument in &function.args {
-                if matches!(argument, Expr::Null | Expr::StringLiteral(_)) {
-                    continue;
-                }
-                element_type =
-                    common_case_type(element_type, known_expr_type(argument, field_types)?)?;
-            }
-            while let DataType::Array(element) = element_type {
-                element_type = *element;
-            }
-            Some(DataType::Array(Box::new(
-                if element_type == DataType::Null {
-                    DataType::Text
-                } else {
-                    element_type
-                },
-            )))
+            constructor_type(&function.args, |argument| {
+                known_expr_type(argument, field_types)
+            })
         }
         Expr::Subquery(subquery) => subquery.result_type(),
         Expr::StringLiteral(_) => Some(DataType::Text),

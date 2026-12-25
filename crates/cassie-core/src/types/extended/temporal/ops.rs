@@ -340,8 +340,9 @@ fn common(
     right: &TypedValue,
     session: &TemporalSession,
 ) -> Option<(TypedValue, TypedValue)> {
-    use TypedValue::{Date, Timestamp as Ts, TimestampTz as Tstz};
+    use TypedValue::{Date, Interval as Span, Time, Timestamp as Ts, TimestampTz as Tstz};
     let as_timestamp = |date: i32| date_to_timestamp(date).ok();
+    let since_midnight = |time: i64| Span(Interval::new(0, 0, time));
     let zoned = |local: i64| {
         if is_infinite_timestamp(local) {
             local
@@ -356,6 +357,8 @@ fn common(
         (Tstz(_), Date(date)) => (left.clone(), Tstz(zoned(as_timestamp(*date)?))),
         (Ts(local), Tstz(_)) => (Tstz(zoned(*local)), right.clone()),
         (Tstz(_), Ts(local)) => (left.clone(), Tstz(zoned(*local))),
+        (Time(time), Span(_)) => (since_midnight(*time), right.clone()),
+        (Span(_), Time(time)) => (left.clone(), since_midnight(*time)),
         _ if left.kind().is_some() && left.kind() == right.kind() => (left.clone(), right.clone()),
         _ => return None,
     })
@@ -404,7 +407,7 @@ mod tests {
     use super::{arithmetic, compare, ArithmeticOp, Number, Operand, Outcome};
     use crate::types::extended::temporal::{
         parse_date, parse_interval, parse_timestamp, parse_timestamptz, zone::lookup_zone,
-        TemporalSession,
+        Interval, TemporalSession, TimeTz,
     };
     use crate::types::typed::TypedValue;
 
@@ -481,5 +484,37 @@ mod tests {
 
         // Assert
         assert_eq!(ordering, Some(std::cmp::Ordering::Equal));
+    }
+
+    #[test]
+    fn should_compare_a_time_with_an_interval() {
+        // Arrange
+        let session = session();
+        let ten = TypedValue::Time(36_000_000_000);
+        let zoned = TypedValue::TimeTz(TimeTz {
+            time: 36_000_000_000,
+            zone: 0,
+        });
+        let hours = |count: i64| TypedValue::Interval(Interval::new(0, 0, count * 3_600_000_000));
+        let day = TypedValue::Interval(Interval::new(0, 1, 0));
+
+        // Act
+        let orderings = [
+            compare(&ten, &hours(10), &session),
+            compare(&ten, &hours(-1), &session),
+            compare(&day, &ten, &session),
+            compare(&zoned, &hours(10), &session),
+        ];
+
+        // Assert
+        assert_eq!(
+            orderings,
+            [
+                Some(std::cmp::Ordering::Equal),
+                Some(std::cmp::Ordering::Greater),
+                Some(std::cmp::Ordering::Greater),
+                None,
+            ]
+        );
     }
 }

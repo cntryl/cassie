@@ -218,6 +218,16 @@ impl RowSchema {
             .find(|field| !field.retired && field.name == name)
     }
 
+    /// Whether `name` is a dropped column whose name no later column has taken.
+    #[must_use]
+    pub fn is_dropped_column(&self, name: &str) -> bool {
+        self.active_field(name).is_none()
+            && self
+                .fields
+                .iter()
+                .any(|field| field.retired && field.name == name)
+    }
+
     #[must_use]
     pub fn active_fields_by_id(&self) -> Vec<&RowFieldMeta> {
         self.fields.iter().filter(|field| !field.retired).collect()

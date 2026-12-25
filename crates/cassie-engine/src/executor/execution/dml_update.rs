@@ -1,7 +1,9 @@
 use crate::app::StatementReadControls;
 use std::collections::BTreeSet;
 
-use super::dml_row_claims::{claim_with_wait, AdmittedJoin, RowMutation, RowWaitContext};
+use super::dml_row_claims::{
+    claim_with_wait, AdmittedJoin, RowMutation, RowWaitContext, SelectedRows,
+};
 use super::{
     apply_update_value, check_timeout, dml_referential_actions, filter, inserted_row_to_batch_row,
     row_id_from_batch_row, BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext,
@@ -23,6 +25,8 @@ mod admission_tests;
 pub(in crate::executor::execution) struct AdmittedUpdateRows {
     pub(super) ids: BTreeSet<String>,
     pub(super) join: Option<super::dml_row_claims::AdmittedJoin>,
+    /// The rows of a statement without a join, when `WHERE` is volatile.
+    selected: SelectedRows,
     pub(super) expression_read: Option<std::sync::Arc<crate::app::StatementDataRead>>,
     _target_memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
     /// Temporary claim of an autocommit statement, released when the statement ends.
@@ -169,7 +173,7 @@ pub(in crate::executor::execution) fn execute_update(
         } else {
             statement_read_controls
         },
-        admitted.map(|rows| &rows.ids),
+        admitted.map(|rows| (&rows.ids, &rows.selected)),
     )?;
     let assignments = stored_assignments(&schema, &statement.assignments);
     let mut returning = ReturningRows::new(DmlResultContext {
@@ -325,7 +329,7 @@ pub(in crate::executor::execution) fn admit_update_rows(
         })
         .transpose()?;
     let controls = expression_controls.as_ref().unwrap_or(controls);
-    let (ids, join) =
+    let (ids, selected, join) =
         initial_update_targets(cassie, session, statement, params, user_functions, controls)?;
     let target_memory = join
         .as_ref()
@@ -334,6 +338,7 @@ pub(in crate::executor::execution) fn admit_update_rows(
     let mut initial = AdmittedUpdateRows {
         claim: None,
         ids,
+        selected,
         join,
         _target_memory: target_memory,
         expression_read: expression_controls
@@ -371,8 +376,8 @@ fn initial_update_targets(
     params: &[Value],
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
-) -> Result<(BTreeSet<String>, Option<AdmittedJoin>), QueryError> {
-    let (ids, join) = if super::dml_table_routines::update_needs_join(statement, user_functions) {
+) -> Result<(BTreeSet<String>, SelectedRows, Option<AdmittedJoin>), QueryError> {
+    if super::dml_table_routines::update_needs_join(statement, user_functions) {
         let join = super::dml_joined_update::initial_update_join(
             cassie,
             session,
@@ -381,7 +386,11 @@ fn initial_update_targets(
             user_functions,
             controls,
         )?;
-        (join.admitted_ids(false), Some(join))
+        Ok((
+            join.admitted_ids(false),
+            SelectedRows::default(),
+            Some(join),
+        ))
     } else {
         let subqueries = super::dml_subqueries::RowSubqueries {
             cassie,
@@ -405,9 +414,10 @@ fn initial_update_targets(
             .iter()
             .map(row_id_from_batch_row)
             .collect::<Result<_, _>>()?;
-        (ids, None)
-    };
-    Ok((ids, join))
+        let filter = statement.filter.as_ref();
+        let selected = SelectedRows::of(filter, &rows, &cassie.catalog, controls)?;
+        Ok((ids, selected, None))
+    }
 }
 
 pub(super) fn matched_dml_rows(
@@ -417,7 +427,7 @@ pub(super) fn matched_dml_rows(
     filter_expr: Option<&Expr>,
     subqueries: &super::dml_subqueries::RowSubqueries<'_>,
     controls: &QueryExecutionControls,
-    admitted: Option<&BTreeSet<String>>,
+    admitted: Option<(&BTreeSet<String>, &SelectedRows)>,
 ) -> Result<Vec<BatchRow>, QueryError> {
     let request = super::dml_keyed_rows::DmlRowRequest {
         cassie,
@@ -426,13 +436,13 @@ pub(super) fn matched_dml_rows(
         filter: filter_expr,
         params: subqueries.params,
     };
-    if let Some(ids) = admitted {
+    if let Some((ids, selected)) = admitted {
         let rows = super::dml_keyed_rows::current_target_rows(&request, ids, controls)?;
         // The retained view of REPEATABLE READ still holds the rows that the filter
         // selected, so a second evaluation could only repeat its side effects.
         let retained = session.is_some_and(CassieSession::is_repeatable_read_write);
         return match filter_expr {
-            Some(filter_expr) if !retained => subqueries.filter(rows, filter_expr),
+            Some(filter_expr) if !retained => subqueries.recheck(rows, filter_expr, selected),
             _ => Ok(rows),
         };
     }

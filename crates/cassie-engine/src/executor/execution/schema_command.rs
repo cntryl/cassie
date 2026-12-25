@@ -94,9 +94,8 @@ fn create_view_gated(
         ));
     };
 
-    let mut schema =
-        crate::sql::binder::infer_select_schema_with_context(select, &cassie.catalog, &context)
-            .map_err(|error| QueryError::General(error.to_string()))?;
+    let mut schema = crate::sql::binder::relation_schema(select, &cassie.catalog, &context)
+        .map_err(|error| QueryError::General(error.to_string()))?;
     crate::sql::binder::validate_and_rename_view_schema(&mut schema, &statement.column_names)
         .map_err(QueryError::from)?;
     let mut metadata =
@@ -662,6 +661,8 @@ fn alter_table_add_constraint(
             {
                 return Err(QueryError::General(message));
             }
+            schema_constraint_helpers::reject_second_unique(table, &existing, &additions)?;
+            schema_constraint_helpers::name_constraints(table, &existing, &mut additions)?;
             cassie.validate_existing_check_and_not_null_rows(table, &additions)?;
             cassie.validate_existing_foreign_key_rows(table, &additions)?;
             let attached_index_name =
@@ -801,13 +802,13 @@ fn alter_table_drop_column(
             .validate_drop_column_index_metadata(table, field)
             .map_err(QueryError::from)?;
     }
+    super::sequence_default_dependents::resolve_for_column(cassie, table, field, cascade)?;
     if cascade {
         schema_foreign_keys::drop_referencing_foreign_keys_on_column(cassie, table, field)?;
     }
     for view in dependent_views {
         drop_stored_view(cassie, &view)?;
     }
-    schema_constraint_helpers::drop_composite_constraints_on_column(cassie, table, field)?;
     let database = crate::catalog::relation_database_name(table)
         .unwrap_or_else(|| cassie.default_database.clone());
     let object_oid = cassie
@@ -845,11 +846,8 @@ fn alter_table_drop_column(
     }
     schema_sequence_rename::drop_owned_column_sequences(cassie, table, field)?;
     cassie.catalog.remove_collection_field(table, field);
-    // A column added later under the same name starts without the dropped
-    // column's storage strategy and compression method.
-    super::column_storage_command::reset_column_storage(cassie, table, field)?;
     unregister_indexes_on_column(cassie, table, field);
-    schema_foreign_keys::drop_foreign_keys_on_column(cassie, table, field)?;
+    schema_foreign_keys::drop_column_rules(cassie, table, field)?;
     cassie
         .bump_schema_epoch_and_invalidate_query_cache()
         .map_err(QueryError::from)?;

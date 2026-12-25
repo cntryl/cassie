@@ -127,6 +127,18 @@ impl Cassie {
         )
     }
 
+    /// The statement that `EXECUTE` runs, which the role may still read.
+    pub(in crate::app) fn prepared_sql_query(
+        &self,
+        session: &CassieSession,
+        execute: &ExecuteStatement,
+    ) -> Result<crate::sql::ast::ParsedStatement, CassieError> {
+        let parsed = bound_statement(self, session, execute)?;
+        // A privilege may have been revoked since the statement was prepared.
+        self.authorize_role_object_access(session, &parsed.statement)?;
+        Ok(parsed)
+    }
+
     pub(super) fn describe_prepared_sql(
         &self,
         session: &CassieSession,

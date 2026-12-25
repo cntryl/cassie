@@ -80,6 +80,7 @@ impl SharedConflictSource {
             overriding: None,
             returning_aliases: None,
             ctes: Vec::new(),
+            casts: Vec::new(),
         };
         Ok(Arc::new(Self {
             source: ConflictSource {

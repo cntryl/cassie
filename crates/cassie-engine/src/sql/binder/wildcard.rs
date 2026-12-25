@@ -582,7 +582,9 @@ fn source_fields(
     }
 }
 
-fn source_consumes_outer_fields(source: &QuerySource) -> bool {
+/// Whether a query of `source` is `LATERAL`, so that it can name the relations
+/// before it.
+pub(super) fn source_consumes_outer_fields(source: &QuerySource) -> bool {
     match source {
         QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
             source_consumes_outer_fields(source)

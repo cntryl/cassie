@@ -81,13 +81,19 @@ fn elements(array: &ScalarValue) -> Result<Option<Vec<ScalarValue>>, QueryError>
 }
 
 /// An element of an untyped text array literal takes the left operand's
-/// numeric type, as the unknown literal is resolved against it. A stored
-/// timestamp beside a date or time is a timestamp again.
+/// boolean or numeric type, as the unknown literal is resolved against it. A
+/// stored timestamp beside a date or time is a timestamp again, and a number or
+/// boolean of a `jsonb` array beside a column that holds one is that value.
 fn coerced(left: &ScalarValue, element: &ScalarValue) -> ScalarValue {
+    if let ScalarValue::Json(document) = element {
+        return held_value(left, document).unwrap_or_else(|| element.clone());
+    }
     let ScalarValue::Str(text) = element else {
         return element.clone();
     };
     match left {
+        ScalarValue::Bool(_) => crate::types::boolean::parse_text(text)
+            .map_or_else(|| element.clone(), ScalarValue::Bool),
         ScalarValue::Int(_) => text
             .trim()
             .parse::<i64>()
@@ -101,6 +107,19 @@ fn coerced(left: &ScalarValue, element: &ScalarValue) -> ScalarValue {
         }
         _ => element.clone(),
     }
+}
+
+/// The number or boolean of a JSON `document` when `left` is one as well.
+fn held_value(left: &ScalarValue, document: &str) -> Option<ScalarValue> {
+    let is_same_kind = match left {
+        ScalarValue::Bool(_) => serde_json::Value::is_boolean,
+        ScalarValue::Int(_) | ScalarValue::Float(_) => serde_json::Value::is_number,
+        _ => return None,
+    };
+    serde_json::from_str::<serde_json::Value>(document)
+        .ok()
+        .filter(is_same_kind)
+        .map(|value| element(&value))
 }
 
 /// An array holds a timestamp without a zone as the text that a column stores,

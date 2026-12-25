@@ -67,6 +67,7 @@ enum Node<'a> {
     WindowArguments(&'a ast::WindowFunctionCall),
 }
 
+#[derive(Clone, Copy)]
 struct Frame<'a> {
     node: Node<'a>,
     next: usize,

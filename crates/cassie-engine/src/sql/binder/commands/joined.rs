@@ -1,10 +1,11 @@
 //! `UPDATE ... FROM`, `DELETE ... USING`, tuple-subquery assignments and
 //! `RETURNING` row images bind against the target joined to its source.
 
+use super::super::boolean_bindings::row_image_fields;
 use super::super::{coalesce_results::ResultTypes, BindingContext, Catalog, HashSet};
 use super::mutations::{
     bind_assignments, bind_mutation_source, bind_predicate, bind_returning, resolve_target,
-    row_image_fields, target_qualifier, JoinedScope,
+    target_qualifier, JoinedScope,
 };
 use super::write_names::{self, Write};
 use crate::sql::ast::{DeleteStatement, IdentifierPath, QuerySource, UpdateStatement};

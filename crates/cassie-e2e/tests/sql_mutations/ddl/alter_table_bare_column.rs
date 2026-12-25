@@ -198,6 +198,7 @@ fn should_keep_the_meaning_of_the_actions_on_constraints() {
         &[
             "ALTER TABLE held ADD PRIMARY KEY (id)",
             "ALTER TABLE held ADD CONSTRAINT held_t UNIQUE (t)",
+            "ALTER TABLE held ADD CHECK (t > 0)",
             "INSERT INTO held VALUES (1, 1)",
         ],
     );
@@ -205,7 +206,6 @@ fn should_keep_the_meaning_of_the_actions_on_constraints() {
     let duplicate_value = state(&fixture, "INSERT INTO held VALUES (2, 1)");
     let unsupported = [
         "ALTER TABLE held ADD UNIQUE (t)",
-        "ALTER TABLE held ADD CHECK (t > 0)",
         "ALTER TABLE held ADD FOREIGN KEY (t) REFERENCES held (id)",
         "ALTER TABLE held RENAME CONSTRAINT held_t TO renamed",
     ]
@@ -224,7 +224,7 @@ fn should_keep_the_meaning_of_the_actions_on_constraints() {
     // Assert
     assert_eq!(failures, Vec::<String>::new());
     assert_eq!((duplicate_key, duplicate_value), ("23505", "23505"));
-    assert_eq!(unsupported, ["0A000"; 4]);
+    assert_eq!(unsupported, ["0A000"; 3]);
     assert_eq!(unchanged, names(&["id", "t"]));
     assert_eq!(later, Vec::<String>::new());
     assert_eq!(

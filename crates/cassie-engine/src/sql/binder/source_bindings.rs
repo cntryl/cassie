@@ -1,15 +1,50 @@
 //! Bind generated-source and nested array input identities in the concrete OID pass.
 use super::coalesce_results::ResultTypes;
+use super::common_element;
+use super::cte_bodies::cte_is_modifying;
+use super::text_assignment::is_character;
 use super::{
     BindingContext, Catalog, Expr, HashMap, QuerySource, QueryStatement, SelectItem,
     SelectStatement,
 };
 use crate::sql::{
-    ast::{CastIdentity, CteQuery, FunctionCall, ParsedStatement},
+    ast::{CastIdentity, CommonTableExpression, CteQuery, FunctionCall, ParsedStatement},
     table_sources,
 };
 use crate::types::{DataType, Schema};
 use cassie_runtime::CassieError;
+
+#[path = "source_bindings_writes.rs"]
+mod writes;
+
+/// Which elements of `ARRAY[...]` stay as they are when the type of their value is
+/// not known before the statement runs, such as that of a parameter which the
+/// source of a write selects.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Untyped {
+    /// One that no other element gives a type. It is cast to text otherwise.
+    keeps_alone: bool,
+    /// One beside others that have a type. It is cast to that type otherwise.
+    keeps_beside: bool,
+}
+
+impl Untyped {
+    /// Each value reaches the column that stores the array with its own type.
+    const KEPT: Self = Self {
+        keeps_alone: true,
+        keeps_beside: true,
+    };
+
+    /// For an array that is assigned to a column. Text holds a value of any type, so
+    /// an element becomes text there, but not by way of the type of another element.
+    fn of_column(self, column: &DataType) -> Self {
+        let is_text = is_character(innermost(column));
+        Self {
+            keeps_alone: !is_text,
+            keeps_beside: is_text || self.keeps_beside,
+        }
+    }
+}
 
 pub(crate) fn coerce_statement(
     statement: &mut ParsedStatement,
@@ -24,7 +59,14 @@ pub(crate) fn coerce_statement(
         parameters,
         &HashMap::new(),
         None,
-    )
+        Untyped::default(),
+    )?;
+    super::assigned_casts::Place {
+        catalog,
+        context,
+        parameters,
+    }
+    .record(&mut statement.statement)
 }
 
 fn statement_with_outer(
@@ -34,10 +76,11 @@ fn statement_with_outer(
     parameters: &[i32],
     ctes: &HashMap<String, Schema>,
     outer: Option<&ResultTypes>,
+    untyped: Untyped,
 ) -> Result<(), CassieError> {
     match &mut statement.statement {
         QueryStatement::Select(select) => {
-            select_inputs(select, catalog, context, parameters, ctes, outer)
+            select_inputs(select, catalog, context, parameters, ctes, outer, untyped)
         }
         QueryStatement::Explain(explain) => statement_with_outer(
             &mut explain.statement,
@@ -46,79 +89,17 @@ fn statement_with_outer(
             parameters,
             ctes,
             outer,
+            untyped,
         ),
-        QueryStatement::Update(update) => {
-            let target = (&update.table, update.alias.as_deref(), update.from.as_ref());
-            let types =
-                super::boolean_bindings::mutation_types(target, catalog, context, parameters)?;
-            for (_, expr) in &mut update.assignments {
-                expression(expr, &types, catalog, context, parameters)?;
-            }
-            if let Some(expr) = &mut update.filter {
-                expression(expr, &types, catalog, context, parameters)?;
-            }
-            items(&mut update.returning, &types, catalog, context, parameters)
+        write => writes::Scope {
+            catalog,
+            context,
+            parameters,
+            ctes,
+            outer,
+            untyped,
         }
-        QueryStatement::Delete(delete) => {
-            let target = (
-                &delete.table,
-                delete.alias.as_deref(),
-                delete.using.as_ref(),
-            );
-            let types =
-                super::boolean_bindings::mutation_types(target, catalog, context, parameters)?;
-            if let Some(expr) = &mut delete.filter {
-                expression(expr, &types, catalog, context, parameters)?;
-            }
-            items(&mut delete.returning, &types, catalog, context, parameters)
-        }
-        QueryStatement::Insert(insert) => {
-            let types = ResultTypes::for_source_with_parameters(
-                &QuerySource::Collection(insert.table.clone()),
-                &[],
-                catalog,
-                context,
-                parameters,
-            )?;
-            match &mut insert.source {
-                super::InsertSource::Values(rows) => {
-                    for expr in rows.iter_mut().flatten() {
-                        expression(expr, &types, catalog, context, parameters)?;
-                    }
-                }
-                super::InsertSource::Select(select) => {
-                    select_inputs(select, catalog, context, parameters, ctes, outer)?;
-                }
-            }
-            if let Some(conflict) = &mut insert.on_conflict {
-                if let crate::sql::ast::InsertConflictAction::DoUpdate {
-                    assignments,
-                    filter,
-                    ..
-                } = &mut conflict.action
-                {
-                    let schema = catalog
-                        .get_schema(&insert.table)
-                        .ok_or_else(|| CassieError::CollectionNotFound(insert.table.to_string()))?;
-                    let conflict_types = ResultTypes::for_source_with_parameters(
-                        &QuerySource::Collection(insert.table.clone()),
-                        &[],
-                        catalog,
-                        context,
-                        parameters,
-                    )?
-                    .with_excluded_fields(&schema);
-                    for (_, expr) in assignments {
-                        expression(expr, &conflict_types, catalog, context, parameters)?;
-                    }
-                    if let Some(expr) = filter {
-                        expression(expr, &conflict_types, catalog, context, parameters)?;
-                    }
-                }
-            }
-            items(&mut insert.returning, &types, catalog, context, parameters)
-        }
-        _ => Ok(()),
+        .bind(write),
     }
 }
 
@@ -129,10 +110,17 @@ fn select_inputs(
     parameters: &[i32],
     ctes: &HashMap<String, Schema>,
     outer: Option<&ResultTypes>,
+    untyped: Untyped,
 ) -> Result<(), CassieError> {
-    if !needed(select) {
+    let is_needed = needed(select);
+    if !is_needed && !select.ctes.iter().any(cte_needed) {
         return Ok(());
     }
+    // Before writes had their own binding, a `WITH` query that writes was bound only
+    // when the rest of the query had an array. So only then is an element of unknown
+    // type cast to text here. Its type should come from the column that stores it:
+    // #2604 asks for one rule for such values.
+    let written = if is_needed { untyped } else { Untyped::KEPT };
     let mut scoped = select.clone();
     let names = ctes.keys().cloned().collect();
     super::boolean_contexts::resolve_nested_sources(&mut scoped, &names, catalog, context)?;
@@ -144,12 +132,14 @@ fn select_inputs(
         ctes,
         parameters,
     )?;
-    let types = if let Some(outer) = outer {
+    let mut types = if let Some(outer) = outer {
         types.with_outer_fields(outer)
     } else {
         types
     };
+    types.untyped = untyped;
     for cte in &mut select.ctes {
+        let modifies = cte_is_modifying(cte);
         match &mut cte.query {
             CteQuery::Simple(statement) => statement_with_outer(
                 statement,
@@ -158,6 +148,7 @@ fn select_inputs(
                 parameters,
                 types.cte_schemas(),
                 None,
+                if modifies { written } else { untyped },
             )?,
             CteQuery::Recursive {
                 base, recursive, ..
@@ -169,6 +160,7 @@ fn select_inputs(
                     parameters,
                     types.cte_schemas(),
                     None,
+                    untyped,
                 )?;
                 statement_with_outer(
                     recursive,
@@ -177,6 +169,7 @@ fn select_inputs(
                     parameters,
                     types.cte_schemas(),
                     None,
+                    untyped,
                 )?;
             }
         }
@@ -201,6 +194,7 @@ fn select_inputs(
             parameters,
             types.cte_schemas(),
             None,
+            untyped,
         )?;
     }
     Ok(())
@@ -311,6 +305,7 @@ fn source(
             parameters,
             types.cte_schemas(),
             lateral.then_some(types),
+            types.untyped,
         )?,
         QuerySource::TableFunction { function, .. } => {
             function_arguments(function, types, catalog, context, parameters)?;
@@ -371,7 +366,7 @@ fn expression(
 ) -> Result<(), CassieError> {
     if let Expr::Cast {
         expr: child,
-        data_type: target @ DataType::Array(_),
+        data_type: target,
         ..
     } = expr
     {
@@ -399,12 +394,17 @@ fn expression(
             parameters,
             types.cte_schemas(),
             Some(types),
+            types.untyped,
         )?;
     }
     if let Expr::Function(function) = expr {
         return function_arguments(function, types, catalog, context, parameters);
     }
-    expr.try_visit_children_mut(|child| expression(child, types, catalog, context, parameters))
+    expr.try_visit_children_mut(|child| expression(child, types, catalog, context, parameters))?;
+    if let Expr::Binary { left, op, right } = expr {
+        super::character_comparison::qualify_arrays(op, left, right, types);
+    }
+    Ok(())
 }
 
 fn function_arguments(
@@ -414,7 +414,9 @@ fn function_arguments(
     context: &BindingContext,
     parameters: &[i32],
 ) -> Result<(), CassieError> {
-    typed_function_arguments(function, types, catalog, context, parameters, None)
+    typed_function_arguments(function, types, catalog, context, parameters, None)?;
+    super::character_comparison::qualify_search(function, types);
+    Ok(())
 }
 
 fn typed_function_arguments(
@@ -423,8 +425,9 @@ fn typed_function_arguments(
     catalog: &Catalog,
     context: &BindingContext,
     parameters: &[i32],
-    array_type: Option<&DataType>,
+    cast_type: Option<&DataType>,
 ) -> Result<(), CassieError> {
+    let array_type = cast_type.filter(|target| matches!(target, DataType::Array(_)));
     let constructor = function
         .name
         .eq_ignore_ascii_case(crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION);
@@ -437,24 +440,14 @@ fn typed_function_arguments(
     }
     let mut common = DataType::Null;
     if constructor {
-        for argument in &function.args {
-            if matches!(argument, Expr::Null | Expr::StringLiteral(_)) {
-                continue;
-            }
-            if let Some(kind) = types.expression_type(argument) {
-                common = cassie_binder::conditional::common_case_type(common, kind).ok_or_else(
-                    || {
-                        cassie_runtime::DiagnosticError::new(
-                            "42804",
-                            "ARRAY types cannot be matched",
-                        )
-                    },
-                )?;
-            }
-        }
-        if common == DataType::Null {
-            common = DataType::Text;
-        }
+        let usage = if cast_type.is_some_and(is_character) {
+            common_element::Use::Text
+        } else {
+            common_element::Use::Elements
+        };
+        common = constructed_element(&function.args, usage, types)?.ok_or_else(|| {
+            cassie_runtime::DiagnosticError::new("42804", "ARRAY types cannot be matched")
+        })?;
     }
     for argument in function.expressions_mut() {
         if constructor && array_type.is_some() {
@@ -471,11 +464,105 @@ fn typed_function_arguments(
             }
         }
         expression(argument, types, catalog, context, parameters)?;
-        if constructor {
+        if constructor && !is_kept(argument, &common, cast_type, types) {
             cast_input(argument, &common, types);
         }
     }
     Ok(())
+}
+
+/// The common type of the elements of `ARRAY[...]`. Where text can stand for a type
+/// that is not known, the elements of other types tell it.
+fn constructed_element(
+    elements: &[Expr],
+    usage: common_element::Use,
+    types: &ResultTypes,
+) -> Result<Option<DataType>, CassieError> {
+    let type_of = |element: &Expr| {
+        // An element that keeps its value does not tell the type of the others.
+        if types.untyped.keeps_beside && is_untyped(element, types) {
+            return DataType::Null;
+        }
+        types.expression_type(element).unwrap_or(DataType::Null)
+    };
+    let common = common_element::of(elements, usage, |element| {
+        Ok::<_, CassieError>(type_of(element))
+    })?;
+    if common.is_some() || !types.guesses_text() {
+        return Ok(common);
+    }
+    common_element::of(elements, usage, |element| {
+        Ok(match type_of(element) {
+            DataType::Text => DataType::Null,
+            known => known,
+        })
+    })
+}
+
+/// Whether an element stays as it is, because its type is not known and [`Untyped`]
+/// does not ask for a cast. `cast_type` is what the array is cast to.
+fn is_kept(
+    element: &Expr,
+    common: &DataType,
+    cast_type: Option<&DataType>,
+    types: &ResultTypes,
+) -> bool {
+    if !is_untyped(element, types) {
+        return false;
+    }
+    if *innermost(common) != DataType::Text {
+        return types.untyped.keeps_beside;
+    }
+    let is_text = cast_type.is_some_and(|target| is_character(innermost(target)));
+    if types.untyped.keeps_alone && !is_text {
+        return true;
+    }
+    // What a calculation gives is cast to text with the array.
+    types.untyped.keeps_beside
+        && types
+            .expression_type(element)
+            .is_some_and(|kind| !matches!(kind, DataType::Null | DataType::Text))
+}
+
+/// Whether the type of an element is not known, or is only that of a calculation
+/// with a value whose type is not known.
+fn is_untyped(element: &Expr, types: &ResultTypes) -> bool {
+    !matches!(element, Expr::Null | Expr::StringLiteral(_))
+        && (reads_untyped(element, types)
+            || matches!(types.expression_type(element), None | Some(DataType::Null)))
+}
+
+/// Whether an expression reads a column or a subquery that has no type, or that
+/// can be text only for want of one.
+fn reads_untyped(expr: &Expr, types: &ResultTypes) -> bool {
+    let can_be_guessed = match expr {
+        Expr::Cast { .. } => return false,
+        Expr::Column(_) => types.guesses_text(),
+        Expr::Subquery(_) => true,
+        _ => return expr.any_child(|child| reads_untyped(child, types)),
+    };
+    match types.expression_type(expr) {
+        None | Some(DataType::Null) => true,
+        Some(kind) => can_be_guessed && kind == DataType::Text,
+    }
+}
+
+/// Whether an expression is an array that is constructed, also when it is cast.
+fn is_constructed(expr: &Expr) -> bool {
+    match expr {
+        Expr::Cast { expr, .. } => is_constructed(expr),
+        Expr::Function(function) => function
+            .name
+            .eq_ignore_ascii_case(crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION),
+        _ => false,
+    }
+}
+
+fn innermost(kind: &DataType) -> &DataType {
+    match kind {
+        DataType::Array(element) => innermost(element),
+        kind => kind,
+    }
 }
 
 pub(super) fn cast_input(expr: &mut Expr, target: &DataType, types: &ResultTypes) {
@@ -503,35 +590,45 @@ fn statement_needed(statement: &ParsedStatement) -> bool {
     match &statement.statement {
         QueryStatement::Select(select) => needed(select),
         QueryStatement::Explain(explain) => statement_needed(&explain.statement),
+        write => writes::needed(write),
+    }
+}
+fn cte_needed(cte: &CommonTableExpression) -> bool {
+    match &cte.query {
+        CteQuery::Simple(statement) => statement_needed(statement),
+        CteQuery::Recursive {
+            base, recursive, ..
+        } => statement_needed(base) || statement_needed(recursive),
+    }
+}
+fn item_needed(item: &SelectItem) -> bool {
+    match item {
+        SelectItem::Expr { expr, .. } => expression_needed(expr),
+        SelectItem::Function { function, .. } => {
+            function
+                .name
+                .eq_ignore_ascii_case(crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION)
+                || function.expressions().any(expression_needed)
+        }
+        SelectItem::WindowFunction { function, .. } => function
+            .args
+            .iter()
+            .chain(function.filter.as_deref())
+            .chain(&function.partition_by)
+            .chain(function.order_by.iter().map(|order| &order.expr))
+            .any(expression_needed),
         _ => false,
     }
 }
+/// Whether a query has an array to bind, apart from its `WITH` queries that write.
 fn needed(select: &SelectStatement) -> bool {
     source_needed(&select.source)
-        || select.ctes.iter().any(|cte| match &cte.query {
-            CteQuery::Simple(statement) => statement_needed(statement),
-            CteQuery::Recursive {
-                base, recursive, ..
-            } => statement_needed(base) || statement_needed(recursive),
-        })
+        || select
+            .ctes
+            .iter()
+            .any(|cte| !cte_is_modifying(cte) && cte_needed(cte))
         || select.set.as_ref().is_some_and(|set| needed(&set.right))
-        || select.projection.iter().any(|item| match item {
-            SelectItem::Expr { expr, .. } => expression_needed(expr),
-            SelectItem::Function { function, .. } => {
-                function
-                    .name
-                    .eq_ignore_ascii_case(crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION)
-                    || function.expressions().any(expression_needed)
-            }
-            SelectItem::WindowFunction { function, .. } => function
-                .args
-                .iter()
-                .chain(function.filter.as_deref())
-                .chain(&function.partition_by)
-                .chain(function.order_by.iter().map(|order| &order.expr))
-                .any(expression_needed),
-            _ => false,
-        })
+        || select.projection.iter().any(item_needed)
         || select
             .filter
             .iter()

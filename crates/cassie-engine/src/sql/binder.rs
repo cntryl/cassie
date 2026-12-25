@@ -1,4 +1,6 @@
+mod array_assignment;
 pub(crate) mod array_outputs;
+mod assigned_casts;
 pub(crate) mod assignment_casts;
 #[path = "binder/bound_checks.rs"]
 mod bound_checks;
@@ -66,6 +68,7 @@ mod bytea_functions;
 mod character_comparison;
 #[path = "binder/comments.rs"]
 mod comments;
+pub(crate) mod common_element;
 #[path = "binder/extended_inference.rs"]
 mod extended_inference;
 mod power_coercion;
@@ -116,7 +119,7 @@ mod identity_origin;
 mod initial;
 #[path = "binder/outer_refs.rs"]
 mod outer_refs;
-pub(crate) use outer_refs::typed_outer_refs;
+pub(crate) use outer_refs::{qualify_function_body, typed_outer_refs, ARGUMENT_ID};
 #[path = "binder/quoted_relations.rs"]
 mod quoted_relations;
 #[path = "binder/stored_definitions.rs"]
@@ -134,6 +137,8 @@ mod rollup_statements;
 mod session_constants;
 mod session_dependence;
 mod temporal_arrays;
+mod temporal_comparison;
+mod text_assignment;
 mod typed_constants;
 pub(crate) use case_unify::coerce_parameterized_boolean_case_results;
 use rollup_statements::{
@@ -198,6 +203,7 @@ pub(crate) use view_dependencies::{select_referenced_graphs, select_referenced_r
 mod order_positions;
 #[path = "binder/output_names.rs"]
 mod output_names;
+pub(crate) use output_names::{name_table_columns, relation_schema, stored_type};
 #[path = "binder/search_field_case.rs"]
 mod search_field_case;
 #[path = "binder/select.rs"]

@@ -436,10 +436,15 @@ impl Midge {
             return Ok(Vec::new());
         };
 
-        let constraints: Vec<FieldConstraint> = serde_json::from_slice(&raw)
+        let mut constraints: Vec<FieldConstraint> = serde_json::from_slice(&raw)
             .map_err(|error| CassieError::Parse(format!("invalid constraint metadata: {error}")))?;
         for constraint in &constraints {
             cassie_sql::definition_guard::version(constraint.definition_semantics_version)?;
+        }
+        // DROP COLUMN takes the rules of a column with it. An older version left
+        // them behind, and they are not rules of the table (#2319).
+        if let Some(row_schema) = Self::load_row_schema_from_tx(&tx, &collection)? {
+            constraints.retain(|constraint| !row_schema.is_dropped_column(&constraint.field));
         }
         Ok(constraints)
     }

@@ -2,6 +2,26 @@ use super::{BindingContext, Catalog, Expr, SelectItem, SelectStatement};
 use crate::types::{DataType, Schema};
 use cassie_runtime::CassieError;
 
+/// Where the types of the columns come from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ColumnOrigin {
+    /// Each column is one of a stored relation, which declares its type.
+    Relations,
+    /// A query gives `text` also for a type that is not known, such as a
+    /// parameter's.
+    Queries,
+}
+
+impl ColumnOrigin {
+    const fn of(reads_relations: bool) -> Self {
+        if reads_relations {
+            Self::Relations
+        } else {
+            Self::Queries
+        }
+    }
+}
+
 pub(super) struct ResultTypes {
     controls: Option<cassie_runtime::controls::QueryExecutionControls>,
     schema: Schema,
@@ -14,6 +34,9 @@ pub(super) struct ResultTypes {
     resolved_coalesce_domains: bool,
     functions: std::collections::HashMap<String, crate::catalog::FunctionMeta>,
     graph: Option<crate::types::graph::GraphDescriptors>,
+    origin: ColumnOrigin,
+    is_write: bool,
+    pub(super) untyped: super::source_bindings::Untyped,
 }
 
 impl ResultTypes {
@@ -37,6 +60,25 @@ impl ResultTypes {
         &self,
     ) -> &std::collections::HashMap<String, crate::catalog::FunctionMeta> {
         &self.functions
+    }
+
+    /// The types of a write whose joined source reads only stored relations when
+    /// `reads_relations` is set.
+    pub(super) fn of_write(mut self, reads_relations: bool) -> Self {
+        self.is_write = true;
+        self.origin = ColumnOrigin::of(reads_relations && self.reads_relations());
+        self
+    }
+
+    /// Whether each column has the type that a stored relation declares.
+    pub(super) const fn reads_relations(&self) -> bool {
+        matches!(self.origin, ColumnOrigin::Relations)
+    }
+
+    /// Whether the text of a column can stand for a type that is not known where a
+    /// write constructs an array.
+    pub(super) const fn guesses_text(&self) -> bool {
+        self.is_write && !self.reads_relations()
     }
 
     pub(super) fn with_resolved_coalesce_domains(mut self, resolved: bool) -> Self {
@@ -133,6 +175,10 @@ impl ResultTypes {
         &self.parameter_types
     }
 
+    pub(super) fn schema(&self) -> &Schema {
+        &self.schema
+    }
+
     pub(super) fn cte_schemas(&self) -> &std::collections::HashMap<String, Schema> {
         &self.cte_schemas
     }
@@ -144,6 +190,8 @@ impl ResultTypes {
             .fields
             .extend(outer.schema.fields.iter().cloned());
         self.comparison_types.extend_outer(&outer.comparison_types);
+        self.origin = ColumnOrigin::of(self.reads_relations() && outer.reads_relations());
+        self.is_write |= outer.is_write;
         self
     }
 
@@ -152,6 +200,30 @@ impl ResultTypes {
     pub(super) fn with_extra_fields(mut self, fields: Vec<crate::types::FieldSchema>) -> Self {
         self.comparison_types.extend_excluded(&fields);
         self.schema.fields.extend(fields);
+        self
+    }
+
+    /// Adds the columns of the source of a joined write under their bare names.
+    /// A row identity has none, and a name that is also the target's is ambiguous
+    /// and was refused before.
+    pub(super) fn with_bare_source_fields(
+        mut self,
+        fields: &[crate::sql::ast::MutationSourceField],
+    ) -> Self {
+        for field in fields.iter().filter(|field| !field.hidden) {
+            let mut bare = crate::types::FieldSchema {
+                name: field.column.clone(),
+                data_type: field.data_type.clone(),
+                nullable: true,
+            };
+            self.comparison_types
+                .extend_excluded(std::slice::from_ref(&bare));
+            // The schema holds a name as it is stored, without quotes.
+            if let Ok(column) = crate::sql::ColumnIdentifierPath::parse(&field.column) {
+                bare.name = column.declared_name();
+            }
+            self.schema.fields.push(bare);
+        }
         self
     }
 
@@ -213,13 +285,7 @@ impl ResultTypes {
         context: &BindingContext,
         scope: &super::CteScope,
     ) -> Result<Self, CassieError> {
-        let schemas = scope
-            .iter()
-            .map(|(name, binding)| {
-                let fields = binding.row_fields.clone();
-                (name.clone(), Schema { fields })
-            })
-            .collect();
+        let schemas = cte_scope_schemas(scope);
         Ok(Self::for_scope(source, ctes, catalog, context, &schemas)?
             .with_controls(scope.controls()))
     }
@@ -340,10 +406,15 @@ impl ResultTypes {
                     })
             })
             .collect();
+        let reads_relations =
+            super::array_assignment::reads_relations(source, &|name| schemas.contains_key(name));
         Ok(Self {
             controls: None,
             schema,
             comparison_types,
+            origin: ColumnOrigin::of(reads_relations),
+            is_write: false,
+            untyped: super::source_bindings::Untyped::default(),
             cte_schemas: schemas,
             percentile_array_functions,
             functions,
@@ -462,15 +533,26 @@ pub(super) fn validate_select(
     select: &SelectStatement,
     catalog: &Catalog,
     context: &BindingContext,
+    scope: &super::CteScope,
 ) -> Result<(), CassieError> {
-    validate_parameter_select(
-        select,
-        catalog,
-        context,
-        &[],
-        false,
-        &std::collections::HashMap::new(),
-    )
+    let validate = |outer: std::collections::HashMap<String, Schema>| {
+        validate_parameter_select(select, catalog, context, &[], false, &outer)
+    };
+    // The columns of the queries in `scope` have no type in the first check, and
+    // an aggregate of one then counts as text. What it refuses is checked again
+    // with their types.
+    validate(std::collections::HashMap::new()).or_else(|_| validate(cte_scope_schemas(scope)))
+}
+
+/// The columns of the queries that `scope` names.
+fn cte_scope_schemas(scope: &super::CteScope) -> std::collections::HashMap<String, Schema> {
+    scope
+        .iter()
+        .map(|(name, binding)| {
+            let fields = binding.row_fields.clone();
+            (name.clone(), Schema { fields })
+        })
+        .collect()
 }
 
 fn validate_source(

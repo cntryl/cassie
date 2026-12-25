@@ -99,17 +99,6 @@ pub(super) fn apply_table_constraints(
         .iter()
         .flat_map(|field| field.constraints.iter().cloned())
         .collect::<Vec<_>>();
-    let mut check_fields = std::collections::HashSet::new();
-    if existing.iter().chain(&constraints).any(|constraint| {
-        constraint.check.is_some()
-            && !check_fields.insert(
-                crate::column_identifier::ColumnIdentifierPath::stored_field_key(&constraint.field),
-            )
-    }) {
-        return Err(SqlError::unsupported(
-            "multiple CHECK constraints on one field are not supported".into(),
-        ));
-    }
     if let Some(message) =
         crate::declarations::conflicting_unique_membership(table, &existing, &constraints)
     {
@@ -150,7 +139,7 @@ pub(super) fn parse_add_constraint(raw: &str) -> Result<AlterTableOperation, Sql
         .get(..3)
         .filter(|prefix| prefix.eq_ignore_ascii_case("add"))
         .map_or_default(|_| raw[3..].trim_start());
-    if starts_with_keyword(body, "primary key") {
+    if starts_with_keyword(body, "primary key") || starts_with_keyword(body, "check") {
         return Ok(AlterTableOperation::AddConstraint {
             constraints: parse_table_constraint_body(body, None, false)?,
         });

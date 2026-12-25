@@ -3,6 +3,7 @@
 //! An uncorrelated subquery is run once for the statement. One that
 //! references the target row is run for that row, with the row as its outer
 //! scope. Every subquery reads the data as it was when the statement began.
+use super::dml_row_claims::SelectedRows;
 use super::{
     filter, BatchRow, Cassie, CassieSession, CteContext, Expr, FunctionMeta, HashMap, QueryError,
     QuerySource, Value,
@@ -124,6 +125,28 @@ impl RowSubqueries<'_> {
                         "argument of WHERE must be type boolean".into(),
                     ));
                 }
+            }
+        }
+        Ok(kept)
+    }
+
+    /// Keeps the locked rows that `filter_expr` still selects. A row that it
+    /// selected and that has not changed since is not evaluated again.
+    pub(super) fn recheck(
+        &self,
+        rows: Vec<BatchRow>,
+        filter_expr: &Expr,
+        selected: &SelectedRows,
+    ) -> Result<Vec<BatchRow>, QueryError> {
+        if selected.is_empty() {
+            return self.filter(rows, filter_expr);
+        }
+        let mut kept = Vec::with_capacity(rows.len());
+        for row in rows {
+            if selected.still_holds(&row) {
+                kept.push(row);
+            } else {
+                kept.extend(self.filter(vec![row], filter_expr)?);
             }
         }
         Ok(kept)

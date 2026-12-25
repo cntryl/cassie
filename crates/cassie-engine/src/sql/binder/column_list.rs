@@ -36,13 +36,8 @@ pub(super) fn starred(source: &QuerySource) -> bool {
 }
 
 /// The list `names` over the columns `columns`, with `_id` at the `hidden`
-/// positions. Unlisted columns keep their name, as `fill` spells it.
-pub(super) fn spread(
-    columns: &[String],
-    hidden: &[usize],
-    names: &[String],
-    fill: impl Fn(&str) -> String,
-) -> Vec<String> {
+/// positions. Unlisted columns keep their name, as `columns` spells it.
+pub(super) fn spread(columns: &[String], hidden: &[usize], names: &[String]) -> Vec<String> {
     let mut names = names.iter();
     columns
         .iter()
@@ -51,7 +46,7 @@ pub(super) fn spread(
             if hidden.contains(&index) {
                 ROW_IDENTITY_COLUMN.to_string()
             } else {
-                names.next().cloned().unwrap_or_else(|| fill(column))
+                names.next().unwrap_or(column).clone()
             }
         })
         .collect()
@@ -222,7 +217,7 @@ pub(super) fn name_view_query_columns(
         .iter()
         .map(|field| field.name.clone())
         .collect::<Vec<_>>();
-    let mut listed = spread(&columns, &hidden, names, str::to_owned);
+    let mut listed = spread(&columns, &hidden, names);
     for index in hidden {
         if !names.contains(&columns[index]) {
             listed[index].clone_from(&columns[index]);
@@ -233,9 +228,17 @@ pub(super) fn name_view_query_columns(
 
 /// The columns of a source of an alias list.
 struct Shape {
+    /// Their names, each as a reference to it is keyed.
     names: Vec<String>,
     /// The positions of the hidden row identities among them.
     hidden: Vec<usize>,
+}
+
+fn keys(names: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .map(|name| ColumnIdentifierPath::stored_field_key(name))
+        .collect()
 }
 
 /// The columns of `source`, or `None` when they cannot be told.
@@ -256,11 +259,12 @@ fn shape(
                     (physical == ROW_IDENTITY_COLUMN || passed_on.contains(&index)).then_some(index)
                 })
                 .collect();
+            // `aliases::columns` has keyed them.
             let names = fields.into_iter().map(|(name, _)| name).collect();
             Some(Shape { names, hidden })
         }
         QuerySource::Cte(name) => scope.get(name).map(|binding| Shape {
-            names: binding.visible.clone(),
+            names: keys(&binding.visible),
             hidden: binding.identities.clone(),
         }),
         QuerySource::Subquery { select, .. } => {
@@ -270,7 +274,10 @@ fn shape(
             } else {
                 Vec::new()
             };
-            Some(Shape { names, hidden })
+            Some(Shape {
+                names: keys(&names),
+                hidden,
+            })
         }
         QuerySource::TableSample { source, .. } => return shape(source, starred, catalog, scope),
         _ => None,
@@ -324,12 +331,7 @@ pub(super) fn bind(
     if hidden.is_empty() && !renamed {
         return Ok((source, names));
     }
-    let names = spread(
-        &columns,
-        &hidden,
-        &names,
-        ColumnIdentifierPath::stored_field_key,
-    );
+    let names = spread(&columns, &hidden, &names);
     Ok((source, names))
 }
 
@@ -381,17 +383,15 @@ fn is_repeated(columns: &[String], index: usize) -> bool {
     others.any(|(other, name)| other != index && *name == columns[index])
 }
 
-/// Whether a sort key is the bare name of the output `column`. Such a name
+/// Whether a sort key is the bare name of the output keyed `column`. Such a name
 /// means the output, also where a column of the source has it. Binding has
 /// refused a name that outputs of different values share.
 fn names_output(key: &Expr, column: &str) -> bool {
     let Expr::Column(name) = key else {
         return false;
     };
-    ColumnIdentifierPath::parse(name).is_ok_and(|path| {
-        !path.is_qualified()
-            && path.field_lookup_key() == ColumnIdentifierPath::stored_field_key(column)
-    })
+    ColumnIdentifierPath::parse(name)
+        .is_ok_and(|path| !path.is_qualified() && path.field_lookup_key() == column)
 }
 
 /// A list over a `WITH` query with repeated names reads it through a derived

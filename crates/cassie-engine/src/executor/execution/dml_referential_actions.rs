@@ -369,7 +369,7 @@ fn apply_delete_actions(
             }
             ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault => {
                 let action = ForeignKeyAction::parse(constraint.foreign_key_on_delete.as_deref());
-                let value = action.update_value(constraint.default_value.as_ref());
+                let value = stored_by_action(scope, &child_table, &constraint, action);
                 let update = if matches!(action, ForeignKeyAction::SetNull) {
                     ChildReferenceUpdate::SqlNull
                 } else {
@@ -529,7 +529,7 @@ fn apply_referenced_update_actions(
             }
             ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault => {
                 let action = ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref());
-                let value = action.update_value(constraint.default_value.as_ref());
+                let value = stored_by_action(scope, &child_table, &constraint, action);
                 let update = if matches!(action, ForeignKeyAction::SetNull) {
                     ChildReferenceUpdate::SqlNull
                 } else {
@@ -682,6 +682,31 @@ fn set_child_reference_values(
         update_existing_row(scope, child_table, &child.id, &child.payload, payload)?;
     }
     Ok(())
+}
+
+/// The value that `SET NULL` or `SET DEFAULT` stores in the referencing column.
+/// Its default may be held by another record of the column than the one with
+/// this key.
+fn stored_by_action(
+    scope: &ReferentialScope<'_>,
+    child_table: &str,
+    constraint: &crate::catalog::FieldConstraint,
+    action: ForeignKeyAction,
+) -> serde_json::Value {
+    let default_value = matches!(action, ForeignKeyAction::SetDefault)
+        .then(|| {
+            constraint.default_value.clone().or_else(|| {
+                scope
+                    .cassie
+                    .catalog
+                    .get_constraints(child_table)
+                    .into_iter()
+                    .filter(|other| other.field == constraint.field)
+                    .find_map(|other| other.default_value)
+            })
+        })
+        .flatten();
+    action.update_value(default_value.as_ref())
 }
 
 fn referenced_row_error(

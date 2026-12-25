@@ -10,6 +10,8 @@ use crate::types::SqlArray;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::ColumnMeta;
 
+#[path = "dml_assigned_casts.rs"]
+mod dml_assigned_casts;
 #[path = "dml_delete.rs"]
 mod dml_delete;
 #[path = "dml_insert.rs"]
@@ -37,6 +39,8 @@ mod dml_row_subquery;
 mod dml_subqueries;
 #[path = "dml_table_routines.rs"]
 mod dml_table_routines;
+#[path = "dml_text_assignment.rs"]
+mod dml_text_assignment;
 #[path = "dml_truncate.rs"]
 mod dml_truncate;
 #[path = "dml_update.rs"]
@@ -101,6 +105,9 @@ pub(super) fn value_to_json_for_field(
             return value_to_json(&Value::Array(converted));
         }
     }
+
+    let as_text = dml_text_assignment::as_text(value, data_type, session)?;
+    let value = as_text.as_ref().unwrap_or(value);
 
     if let Value::String(text) = value {
         if let Some(stored) = assigned_text(text, data_type, session)? {
@@ -173,6 +180,7 @@ pub(super) fn value_to_json_for_field(
         return value_to_json(&fitted);
     }
 
+    dml_text_assignment::refuse_text(field, value, data_type)?;
     value_to_json(value)
 }
 
@@ -422,29 +430,34 @@ fn inserted_row_to_batch_row(
 
     for field in &schema.fields {
         let value = payload.get(&field.name).map_or(Value::Null, |value| {
-            // JSON document-only scalars stay exact. A missing key remains
-            // SQL NULL, as INSERT/UPDATE omit SQL-null JSON fields.
-            if matches!(field.data_type, DataType::Json | DataType::Jsonb)
-                && crate::types::json::requires_document_carrier(value)
-            {
-                Value::Json(value.clone())
-            } else if matches!(
-                field.data_type,
-                DataType::Array(_) | DataType::Composite(_) | DataType::Enum(_)
-            ) {
-                crate::executor::scan::json_to_typed_value(value, &field.data_type)
-            } else if let DataType::Extended(kind) = &field.data_type {
-                kind.from_json(value)
-                    .map_or_else(|_| json_to_value(value), Value::Typed)
-            } else {
-                crate::types::extended::temporal_column_value(value, &field.data_type)
-                    .map_or_else(|| json_to_value(value), Value::Typed)
-            }
+            stored_field_value(value, &field.data_type)
         });
         row.push((field.name.as_str().into(), value));
     }
 
     BatchRow::new(row)
+}
+
+/// The SQL value of a column of `data_type` that a row holds as `value`.
+fn stored_field_value(value: &serde_json::Value, data_type: &DataType) -> Value {
+    // JSON document-only scalars stay exact. A missing key remains SQL NULL, as
+    // INSERT/UPDATE omit SQL-null JSON fields.
+    if data_type.is_json() && crate::types::json::requires_document_carrier(value) {
+        return Value::Json(value.clone());
+    }
+    if matches!(
+        data_type,
+        DataType::Array(_) | DataType::Composite(_) | DataType::Enum(_)
+    ) {
+        return crate::executor::scan::json_to_typed_value(value, data_type);
+    }
+    if let DataType::Extended(kind) = data_type {
+        return kind
+            .from_json(value)
+            .map_or_else(|_| json_to_value(value), Value::Typed);
+    }
+    crate::types::extended::temporal_column_value(value, data_type)
+        .map_or_else(|| json_to_value(value), Value::Typed)
 }
 
 fn dml_returning_columns(

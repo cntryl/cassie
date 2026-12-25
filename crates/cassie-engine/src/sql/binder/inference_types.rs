@@ -1,6 +1,6 @@
 //! Result types of concatenation, CASE branches and date/time expressions.
+use super::super::common_element::concatenated;
 use super::{infer_expr_type, BinaryOp, DataType, Expr, FunctionCall, HashMap, Schema};
-use cassie_binder::conditional::common_case_type;
 
 /// The result type of a date/time builtin, unless a user function shadows it.
 pub(super) fn temporal_function_type(
@@ -75,13 +75,13 @@ fn infer_concatenation_result_type(
     } else if let [Some(DataType::Array(left_element)), Some(DataType::Array(right_element))] =
         &operands
     {
-        common_case_type((**left_element).clone(), (**right_element).clone())
+        concatenated((**left_element).clone(), (**right_element).clone())
             .map(|element| DataType::Array(Box::new(element)))
     } else if let [Some(DataType::Array(element)), Some(scalar)] = &operands {
-        common_case_type((**element).clone(), scalar.clone())
+        concatenated((**element).clone(), scalar.clone())
             .map(|element| DataType::Array(Box::new(element)))
     } else if let [Some(scalar), Some(DataType::Array(element))] = &operands {
-        common_case_type(scalar.clone(), (**element).clone())
+        concatenated(scalar.clone(), (**element).clone())
             .map(|element| DataType::Array(Box::new(element)))
     } else if operands.iter().flatten().any(DataType::is_json)
         && operands.iter().all(|kind| {

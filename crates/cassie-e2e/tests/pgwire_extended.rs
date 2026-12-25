@@ -32,12 +32,16 @@ mod quoted_schema_names;
 
 #[path = "pgwire_extended/ddl/inline_references.rs"]
 mod inline_references;
+#[path = "pgwire_extended/ddl/using_names.rs"]
+mod using_names;
 
 #[path = "pgwire_extended/conflicts/unique_validation_errors.rs"]
 mod unique_validation_errors;
 
 #[path = "pgwire_extended/conflicts/update_subqueries.rs"]
 mod conflict_update_subqueries;
+#[path = "pgwire_extended/conflicts/excluded_types.rs"]
+mod excluded_types;
 
 #[path = "pgwire_extended/catalogs/name_arguments.rs"]
 mod name_arguments;
@@ -56,6 +60,8 @@ mod with_query_parameters;
 
 #[path = "pgwire_extended/parameters/write_parameters.rs"]
 mod write_parameters;
+#[path = "pgwire_extended/parameters/writing_query_parameters.rs"]
+mod writing_query_parameters;
 
 #[path = "pgwire_extended/parameters/array_zone_parameters.rs"]
 mod array_zone_parameters;
@@ -63,6 +69,8 @@ mod array_zone_parameters;
 #[path = "pgwire_extended/parameters/derived_parameters.rs"]
 mod derived_parameters;
 
+#[path = "pgwire_extended/parameters/calculation_parameters.rs"]
+mod calculation_parameters;
 #[path = "pgwire_extended/parameters/column_type_parameters.rs"]
 mod column_type_parameters;
 
@@ -85,6 +93,8 @@ mod unaliased_sources;
 #[path = "pgwire_extended/mutations/joined_unknown_columns.rs"]
 mod prepared_joined_unknown_columns;
 
+#[path = "pgwire_extended/mutations/row_image_types.rs"]
+mod row_image_types;
 #[path = "pgwire_extended/mutations/write_table_functions.rs"]
 mod write_table_functions;
 

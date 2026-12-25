@@ -1,6 +1,6 @@
 //! Expression outputs are separate from parameter input identities.
 
-use super::super::compared_types::{compared_oid, is_comparison};
+use super::super::compared_types::compared_oid;
 use super::check_controls;
 use super::{Fold, Frame, ParameterAdmissionError, Summary};
 use crate::sql::{ast, binder};
@@ -114,11 +114,7 @@ impl Fold<'_, '_> {
                         frame,
                     )?;
                 }
-                if matches!(op, ast::BinaryOp::Quantified { .. }) {
-                    self.quantified_inputs(left, frame)?;
-                } else if is_comparison(op) {
-                    self.compared_inputs([left.as_ref(), right.as_ref()], frame, false)?;
-                }
+                self.binary_operands(op, [left.as_ref(), right.as_ref()], frame)?;
                 self.binary(op, frame)
             }
             ast::Expr::Like { .. } => self.like_inputs(frame),
@@ -587,10 +583,7 @@ impl Fold<'_, '_> {
                 kind => kind,
             };
             // `timestamptz[] || timestamp` is a `timestamptz[]`.
-            let Some(common) =
-                crate::executor::filter::temporal::arrays::common_type(&element, &kind)
-                    .or_else(|| cassie_binder::conditional::common_case_type(element, kind))
-            else {
+            let Some(common) = binder::common_element::concatenated(element, kind) else {
                 self.occurrences.undefined_function("||", 2, None)?;
                 return Ok(Some(Summary::known(0)));
             };
@@ -691,15 +684,7 @@ impl Fold<'_, '_> {
         frame: &Frame<'_>,
     ) -> Result<Summary, ParameterAdmissionError> {
         let base = frame.start + usize::from(operand.is_some());
-        let operand_oid = operand.and_then(|expr| {
-            self.summaries
-                .values
-                .get(frame.start)
-                .filter(|summary| summary.oid != 705)
-                .map(|summary| summary.oid)
-                .or_else(|| self.known_operand_oid(expr, frame.context))
-                .map(compared_oid)
-        });
+        let operand_oid = operand.and_then(|operand| self.case_operand_oid(operand, frame));
         if let Some(operand_oid) = operand_oid {
             if operand_oid == 16 {
                 for (when, _) in branches {

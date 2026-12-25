@@ -309,7 +309,7 @@ pub(super) fn cte_column_aliases(
         )
         .into());
     }
-    let stored = super::super::column_list::spread(&visible, &hidden, declared, str::to_owned);
+    let stored = super::super::column_list::spread(&visible, &hidden, declared);
     Ok((stored.clone(), stored))
 }
 

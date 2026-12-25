@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 
+use super::dml_assigned_casts::AssignedCasts;
 use super::dml_joined::ExecutionScope;
 use super::{
     check_timeout, execute_plan, BatchRow, CteContext, Expr, QueryError, QuerySource, Value,
@@ -190,7 +191,11 @@ fn known_values(
     };
     match known.rows.as_slice() {
         [] => Ok(Some(vec![Value::Null; width])),
-        [values] => Ok(Some(values.clone())),
+        [values] => {
+            let mut values = values.clone();
+            convert(scope, assignment, &mut values)?;
+            Ok(Some(values))
+        }
         _ => Err(owner::more_than_one_row()),
     }
 }
@@ -229,7 +234,24 @@ pub(super) fn evaluate_row_subquery(
         &params,
         &controls,
     )?;
-    owner::retain_rows(rows, assignment.columns.len(), &controls)
+    let mut values = owner::retain_rows(rows, assignment.columns.len(), &controls)?;
+    convert(scope, assignment, values.values_mut())?;
+    Ok(values)
+}
+
+/// Converts the values of one row to the types of their columns.
+fn convert(
+    scope: &ExecutionScope<'_>,
+    assignment: &RowSubqueryAssignment,
+    values: &mut [Value],
+) -> Result<(), QueryError> {
+    AssignedCasts::new(
+        &assignment.casts,
+        scope.user_functions,
+        scope.session,
+        scope.controls,
+    )
+    .map_or(Ok(()), |casts| casts.assigned(values))
 }
 
 fn substitute_select(select: &mut SelectStatement, outer: &BatchRow, params: &mut Vec<Value>) {

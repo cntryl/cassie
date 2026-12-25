@@ -240,8 +240,13 @@ fn parameter_count_assignments<A>(
         .unwrap_or(0)
 }
 
+/// The source as it is written, and the query that reads it once it is bound, which
+/// then holds the `WITH` queries of the statement.
 fn parameter_count_mutation_source<A>(source: Option<&ast::MutationSource<A>>) -> usize {
-    source.map_or(0, |source| parameter_count_query_source(&source.source))
+    source.map_or(0, |source| {
+        let query = source.query.as_deref().map_or(0, parameter_count_select);
+        parameter_count_query_source(&source.source).max(query)
+    })
 }
 
 fn parameter_count_merge<A>(statement: &ast::MergeStatement<A>) -> usize {

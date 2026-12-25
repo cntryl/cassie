@@ -407,6 +407,17 @@ fn merged_conflict_payload(
                     context.session,
                 )?
             };
+        let value = match context
+            .schema
+            .fields
+            .iter()
+            .find(|column| column.name == *field)
+        {
+            Some(column) if matches!(expr, Expr::StringLiteral(_)) => {
+                super::super::unknown_literal_value(value, &column.data_type, context.session)?
+            }
+            _ => value,
+        };
         apply_update_value(
             &mut merged_payload,
             field,

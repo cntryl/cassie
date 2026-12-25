@@ -241,6 +241,18 @@ MERGE uses the same temporary claim and fast-path recheck as autocommit UPDATE.
 Focused regressions are in
 `crates/cassie-engine/src/app/query_transactions/row_claim_dml_tests.rs`.
 
+### What a write evaluates once (#2251)
+
+A write finds its rows, claims them and then checks them again. The subqueries of
+`WHERE`, or of a `MERGE` `ON`, that take nothing from the target rows run once for
+the statement, and the check uses the values they returned. A condition that calls
+something volatile, such as `nextval`, `random` or a `VOLATILE` function, is not
+evaluated again for a row that holds what it held when the statement found it. It
+is evaluated again for a row that another transaction changed while the statement
+waited, and any other condition is checked for every claimed row. Focused
+regressions are in
+[`write_condition_once.rs`](../crates/cassie-e2e/tests/sql_mutations/dml/write_condition_once.rs).
+
 ### Mixed isolation levels on one row (#2013)
 
 READ COMMITTED and REPEATABLE READ transactions, and autocommit statements, use one

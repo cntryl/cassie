@@ -50,6 +50,7 @@ impl<'a> Fold<'a, '_> {
                     frame.start,
                 )
             };
+            self.compare_finished_operands(frame_index, index)?;
             let window_value_oid = self.window_value_oid(parent_node, index, context);
             let window_default_oid = self.window_default_oid(parent_node, index, start);
             let child = match parent_node {

@@ -44,6 +44,21 @@ mod bulk_memory;
 #[path = "sql_mutations/types/json/json_array_copy.rs"]
 mod type_json_array_copy;
 
+#[path = "sql_mutations/types/text_assignment.rs"]
+mod type_text_assignment;
+
+#[path = "sql_mutations/types/array_text_sources.rs"]
+mod type_array_text_sources;
+
+#[path = "sql_mutations/types/array_column_casts.rs"]
+mod type_array_column_casts;
+
+#[path = "sql_mutations/types/array_common_types.rs"]
+mod type_array_common_types;
+
+#[path = "sql_mutations/conflicts/excluded_types.rs"]
+mod excluded_types;
+
 #[path = "sql_mutations/mutations/keyed_dml_lookup.rs"]
 mod keyed_dml_lookup;
 #[path = "sql_mutations/conflicts/skipped_conflict_returning.rs"]
@@ -91,6 +106,8 @@ mod view_rename_dependencies;
 
 #[path = "sql_mutations/ddl/using_conversions.rs"]
 mod using_conversions;
+#[path = "sql_mutations/ddl/using_names.rs"]
+mod using_names;
 
 #[path = "sql_mutations/transactions/repeatable_waits.rs"]
 mod repeatable_waits;
@@ -130,6 +147,8 @@ mod with_names_in_writes;
 
 #[path = "sql_mutations/dml/outer_id_in_writes.rs"]
 mod outer_id_in_writes;
+#[path = "sql_mutations/dml/row_image_types.rs"]
+mod row_image_types;
 
 #[path = "sql_mutations/dml/outer_aggregate_writes.rs"]
 mod outer_aggregate_writes;
@@ -139,6 +158,9 @@ mod case_twin_outer_writes;
 
 #[path = "sql_mutations/dml/aliased_returning_writes.rs"]
 mod aliased_returning_writes;
+
+#[path = "sql_mutations/dml/write_condition_once.rs"]
+mod write_condition_once;
 
 #[path = "sql_mutations/sequences/drop_column_owned_sequence.rs"]
 mod drop_column_owned_sequence;
@@ -283,6 +305,15 @@ mod referencing_row_lookup;
 #[path = "sql_mutations/constraints/foreign_keys/referential_row_claims.rs"]
 mod referential_row_claims;
 
+#[path = "sql_mutations/constraints/foreign_keys/multiple_keys.rs"]
+mod foreign_key_multiple_keys;
+
+#[path = "sql_mutations/constraints/multiple_checks.rs"]
+mod multiple_checks;
+
+#[path = "sql_mutations/constraints/constraint_name_case.rs"]
+mod constraint_name_case;
+
 #[path = "sql_mutations/constraints/unique/unique_violation_reporting.rs"]
 mod unique_violation_reporting;
 
@@ -386,6 +417,8 @@ mod index_column_names;
 #[path = "sql_mutations/ddl/interrupted_index_build.rs"]
 mod interrupted_index_build;
 
+#[path = "sql_mutations/ddl/drop_column_rules.rs"]
+mod drop_column_rules;
 #[path = "sql_mutations/ddl/interrupted_unique_constraint.rs"]
 mod interrupted_unique_constraint;
 #[path = "sql_mutations/ddl/rebuild_swap_restart.rs"]

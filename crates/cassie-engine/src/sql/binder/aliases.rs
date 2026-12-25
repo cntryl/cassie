@@ -202,7 +202,7 @@ fn aliased_namespace(
         .map_err(CassieError::Planner)?
         .declared_name();
     if result.iter().any(|namespace| namespace.name == name) {
-        return Err(alias_scope::duplicate_name(&name));
+        return Err(scope::duplicate_name(&name));
     }
     let cte_binding = match source {
         QuerySource::Cte(name) => scope.get(name),

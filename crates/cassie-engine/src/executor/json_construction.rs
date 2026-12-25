@@ -27,7 +27,7 @@ pub(super) fn bound(
             }
         }
         Value::String(text) => add(mul(text.len(), 6)?, 2),
-        Value::Json(value) if binary => {
+        Value::Json(value) if binary || kind == Some(&DataType::Jsonb) => {
             crate::types::jsonb::text_len(value).map_err(CassieError::TypeInput)
         }
         Value::Json(value) => serialized_json_bytes(value),
@@ -99,6 +99,9 @@ pub(super) fn encode(
             quote(&text.replace(' ', "T"))
         }
         Value::String(text) => quote(text),
+        Value::Json(value) if kind == Some(&DataType::Jsonb) => crate::types::jsonb::format(value)
+            .map_err(CassieError::TypeInput)
+            .map_err(Into::into),
         Value::Json(value) => Ok(value.to_string()),
         Value::Array(value) => arrays::encode(value, kind, controls),
         Value::Null => Ok("null".into()),

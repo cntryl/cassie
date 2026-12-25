@@ -98,7 +98,9 @@ const fn is_condition(op: &ast::BinaryOp) -> bool {
 
 /// The type one operand of `op` gives the other.
 pub(super) fn operand_type(op: &ast::BinaryOp, data_type: &DataType) -> DataType {
-    if is_comparison(op) {
+    if matches!(op, ast::BinaryOp::Concat) && *data_type == DataType::Json {
+        DataType::Text
+    } else if is_comparison(op) {
         compared_type(data_type)
     } else {
         data_type.clone()

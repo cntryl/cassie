@@ -42,10 +42,7 @@ fn infer_concatenation_result_type(
         (Expr::StringLiteral(_), _) => operands.get(1),
         _ => None,
     };
-    if let Some(Some(
-        kind @ (DataType::Array(_) | DataType::Json | DataType::Jsonb | DataType::Bytea),
-    )) = typed
-    {
+    if let Some(Some(kind @ (DataType::Array(_) | DataType::Jsonb | DataType::Bytea))) = typed {
         return Some(kind.clone());
     }
     if operands
@@ -66,19 +63,12 @@ fn infer_concatenation_result_type(
     } else if let [Some(scalar), Some(DataType::Array(element))] = operands {
         concatenated(scalar.clone(), (**element).clone())
             .map(|element| DataType::Array(Box::new(element)))
-    } else if operands.iter().flatten().any(DataType::is_json)
-        && operands.iter().all(|kind| {
-            matches!(
-                kind,
-                Some(DataType::Json | DataType::Jsonb | DataType::Null) | None
-            )
-        })
-    {
-        operands
+    } else if operands.contains(&Some(DataType::Jsonb))
+        && operands
             .iter()
-            .flatten()
-            .find(|kind| kind.is_json())
-            .cloned()
+            .all(|kind| matches!(kind, Some(DataType::Jsonb | DataType::Null) | None))
+    {
+        Some(DataType::Jsonb)
     } else if operands.contains(&Some(DataType::Bytea))
         && operands
             .iter()

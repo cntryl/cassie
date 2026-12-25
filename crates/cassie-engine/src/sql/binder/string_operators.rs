@@ -39,11 +39,16 @@ pub(super) fn resolve(
         *op = BinaryOp::ByteaConcat;
         return Ok(());
     }
-    if left.is_some_and(DataType::is_json) || right.is_some_and(DataType::is_json) {
+    if left == Some(&DataType::Json) || right == Some(&DataType::Json) {
+        return Err(CassieError::Execution(
+            "operator does not exist: json || incompatible operands".into(),
+        ));
+    }
+    if left == Some(&DataType::Jsonb) || right == Some(&DataType::Jsonb) {
         if [left, right]
             .into_iter()
             .flatten()
-            .all(|kind| matches!(kind, DataType::Json | DataType::Jsonb | DataType::Null))
+            .all(|kind| matches!(kind, DataType::Jsonb | DataType::Null))
             && (left == right
                 || left.is_none_or(|kind| *kind == DataType::Null)
                 || right.is_none_or(|kind| *kind == DataType::Null))
@@ -109,12 +114,20 @@ pub(super) fn qualify(
     }
     let json_left = left_type.is_some_and(DataType::is_json);
     let json_right = right_type.is_some_and(DataType::is_json);
-    // `text || jsonb` concatenates text.
-    if json_left && is_typed_text(right, right_type) {
+    // JSON has no document merge. A quoted or untyped partner takes the
+    // text overload, while an unknown beside JSONB takes the JSONB overload.
+    let text_partner = |document: Option<&DataType>, expr: &Expr, kind: Option<&DataType>| {
+        is_typed_text(expr, kind)
+            || (document == Some(&DataType::Json)
+                && (matches!(expr, Expr::StringLiteral(_) | Expr::Null)
+                    || (matches!(expr, Expr::Param(_))
+                        && kind.is_none_or(|kind| *kind == DataType::Null))))
+    };
+    if json_left && text_partner(left_type, right, right_type) {
         cast(left, DataType::Text, left_type.cloned());
         return;
     }
-    if json_right && is_typed_text(left, left_type) {
+    if json_right && text_partner(right_type, left, left_type) {
         cast(right, DataType::Text, right_type.cloned());
         return;
     }

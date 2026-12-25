@@ -139,12 +139,16 @@ fn should_keep_the_json_type_of_a_computed_column_of_a_derived_table() {
         .returns(&[r#"{"k" : [1]}"#, r#"{"k" : [2]}"#]),
         sql("SELECT json_agg((SELECT json_agg(x.id) FROM dp x WHERE x.uid = o.uid)) FROM dp o")
             .returns(&["[[1, 2], [1, 2]]"]),
-        sql("SELECT json_agg((SELECT json_agg(x.id) FROM dp x WHERE x.uid = o.uid)) \
-             FILTER (WHERE o.id = 1) FROM dp o")
-            .returns(&["[[1, 2]]"]),
-        sql("SELECT json_build_object('d', (SELECT json_agg(x.id) FROM dp x \
-             WHERE x.uid = o.uid)::json) FROM dp o WHERE o.id = 1")
-            .returns(&[r#"{"d" : [1, 2]}"#]),
+        sql(
+            "SELECT json_agg((SELECT json_agg(x.id) FROM dp x WHERE x.uid = o.uid)) \
+             FILTER (WHERE o.id = 1) FROM dp o",
+        )
+        .returns(&["[[1, 2]]"]),
+        sql(
+            "SELECT json_build_object('d', (SELECT json_agg(x.id) FROM dp x \
+             WHERE x.uid = o.uid)::json) FROM dp o WHERE o.id = 1",
+        )
+        .returns(&[r#"{"d" : [1, 2]}"#]),
     ];
 
     // Act

@@ -314,7 +314,7 @@ fn replace_filtered_expression(expression: &mut Expr, targets: &[FilteredExpress
         .iter()
         .find(|target| target.expression.structurally_eq(expression))
     {
-        *expression = Expr::Column(target.column.clone());
+        *expression = materialized_column(&target.expression, target.column.clone());
     } else {
         *expression = expression.map_children(|child| {
             let mut child = child.clone();
@@ -329,7 +329,28 @@ fn rewrite(expr: &Expr, targets: &[Expr]) -> Expr {
         .iter()
         .position(|target| target.structurally_eq(expr))
     {
-        return Expr::Column(format!("{COLUMN_PREFIX}{index}"));
+        return materialized_column(expr, format!("{COLUMN_PREFIX}{index}"));
     }
     expr.map_children(|child| rewrite(child, targets))
+}
+
+/// A hidden column has no declared schema. Carry the original document type
+/// through grouping so an enclosing JSON aggregate sees a document even when
+/// a scalar subquery returned its exact text.
+fn materialized_column(expression: &Expr, name: String) -> Expr {
+    let column = Expr::Column(name);
+    let data_type = match expression {
+        Expr::Subquery(subquery) => subquery.result_type(),
+        Expr::Cast { data_type, .. } => Some(data_type.clone()),
+        _ => None,
+    };
+    let Some(data_type) = data_type.filter(crate::types::DataType::is_json) else {
+        return column;
+    };
+    Expr::Cast {
+        expr: Box::new(column),
+        data_type,
+        source_type: None,
+        identity: crate::sql::ast::CastIdentity::Carried,
+    }
 }

@@ -145,13 +145,18 @@ fn expression_operand_family(
             field_types,
         ),
         Expr::Function(function) => {
+            let mut has_document = false;
             for argument in function.expressions() {
-                validate_expression_operand_families(argument, field_types)?;
+                let family = expression_operand_family(argument, field_types)?;
+                has_document |= family == Some(OperandFamily::Json);
             }
             vector::validate_vector_function_query(function, field_types)?;
             if let Some(selected) = super::inference::validate_field_access(function, field_types)?
             {
                 return Ok(Some(data_type_family(&selected)));
+            }
+            if json_operators::returns_document(function, has_document) {
+                return Ok(Some(OperandFamily::Json));
             }
             Ok(temporal_function_family(function, field_types))
         }

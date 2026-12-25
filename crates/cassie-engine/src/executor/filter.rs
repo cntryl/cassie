@@ -939,7 +939,7 @@ fn evaluate_function_scalar<R: RowAccess + ?Sized>(
                     | crate::sql::functions::FunctionReturnType::Jsonb
             )
         });
-    if json_return && !matches!(value, Value::Null) {
+    if (json_return || conditional::jsonb(function, row)) && !matches!(value, Value::Null) {
         return json_scalar_leaf::from_function(value, context);
     }
     Ok(scalar_from_value(&value))

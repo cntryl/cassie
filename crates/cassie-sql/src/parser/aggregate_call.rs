@@ -309,10 +309,10 @@ fn parse_selected_sql_json(
 
 fn strip_json_array_returning(body: &str) -> Result<(&str, bool), SqlError> {
     let trimmed = lexical::trim_separators(body);
-    if let Some(input) = lexical::strip_keyword_suffix(trimmed, " returning jsonb") {
+    if let Some(input) = lexical::strip_keyword_suffix(trimmed, "returning jsonb") {
         return Ok((lexical::trim_separators(input), true));
     }
-    if let Some(input) = lexical::strip_keyword_suffix(trimmed, " returning json") {
+    if let Some(input) = lexical::strip_keyword_suffix(trimmed, "returning json") {
         return Ok((lexical::trim_separators(input), false));
     }
     if super::clauses::find_top_level_keyword(trimmed, 0, "returning").is_some() {

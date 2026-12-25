@@ -160,6 +160,14 @@ fn relation_row_fields<A>(
             !(is_identity(*index) || held_as_identity || passed_on)
         })
         .map(|(index, (visible, physical))| {
+            // An alias on a stored relation hides its original qualifier
+            // without renaming its row type. A derived or WITH relation has
+            // no stored row type and uses the names in its alias list.
+            let field_name = if namespace.hidden.is_empty() {
+                visible
+            } else {
+                physical
+            };
             let column = || {
                 if single {
                     physical.clone()
@@ -171,12 +179,12 @@ fn relation_row_fields<A>(
             // columns, so each of them goes by its position.
             if named(physical, fields.len()) > 1 {
                 let slot = projection_slot::encode(&column(), named(physical, index));
-                return Ok((visible.clone(), Expr::Column(slot)));
+                return Ok((field_name.clone(), Expr::Column(slot)));
             }
             // A visible name that repeats, as unlisted columns beside a list
             // may, finds no single column, so each is read where it is held.
             if fields.iter().filter(|(other, _)| other == visible).count() > 1 {
-                return Ok((visible.clone(), Expr::Column(column())));
+                return Ok((field_name.clone(), Expr::Column(column())));
             }
             let qualified = format!("{}.{visible}", namespace.name);
             let field = if is_projection_slot(&qualified) {
@@ -184,7 +192,7 @@ fn relation_row_fields<A>(
             } else {
                 resolve_reference_with_outer(&qualified, namespaces, single, outer_fields)?
             };
-            Ok((visible.clone(), Expr::Column(field)))
+            Ok((field_name.clone(), Expr::Column(field)))
         })
         .collect::<Result<Vec<_>, _>>()
         .map(Some)

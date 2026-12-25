@@ -2,6 +2,28 @@
 use super::{BinaryOp, DataType, Expr, OperandFamily};
 use cassie_runtime::CassieError;
 
+/// A document-producing call also participates in JSON operator resolution
+/// before the full expression type pass has resolved its arguments.
+pub(super) fn returns_document(
+    function: &crate::sql::ast::FunctionCall,
+    has_document: bool,
+) -> bool {
+    use crate::sql::functions::{self, FunctionId, FunctionReturnType};
+    functions::function(&function.name).is_some_and(|metadata| {
+        matches!(
+            metadata.return_type,
+            FunctionReturnType::Json | FunctionReturnType::Jsonb
+        ) || (has_document
+            && matches!(
+                metadata.id,
+                FunctionId::Coalesce
+                    | FunctionId::NullIf
+                    | FunctionId::Greatest
+                    | FunctionId::Least
+            ))
+    })
+}
+
 pub(super) fn json_delete_key_family(
     right: &Expr,
     right_family: Option<OperandFamily>,

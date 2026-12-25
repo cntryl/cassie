@@ -319,7 +319,7 @@ impl Fold<'_, '_> {
         let args = &mut self.summaries.values[frame.start..];
         let Some(json_oid) = args
             .iter()
-            .find_map(|argument| matches!(argument.oid, 114 | 3802).then_some(argument.oid))
+            .find_map(|argument| (argument.oid == 3802).then_some(argument.oid))
         else {
             return Ok(None);
         };

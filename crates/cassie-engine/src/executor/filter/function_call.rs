@@ -90,7 +90,7 @@ pub(in crate::executor::filter) fn evaluate_function<R: RowAccess + ?Sized>(
         return Ok(evaluate_row_constructor(args));
     }
     if name == crate::sql::ast::NAMED_ROW_FUNCTION {
-        return Ok(evaluate_named_row(function, args));
+        return Ok(evaluate_named_row(function, args, row));
     }
     if name == crate::sql::ast::FIELD_ACCESS_FUNCTION {
         return evaluate_field_access(function, args);
@@ -375,20 +375,33 @@ fn evaluate_row_constructor(args: Vec<Value>) -> Value {
 }
 
 /// The row of a relation, whose arguments are the name and value of each column.
-fn evaluate_named_row(function: &FunctionCall, args: Vec<Value>) -> Value {
-    let names = function.args.iter().step_by(2);
+fn evaluate_named_row<R: RowAccess + ?Sized>(
+    function: &FunctionCall,
+    args: Vec<Value>,
+    row: &R,
+) -> Value {
+    let columns = function.args.as_chunks::<2>().0;
     let (values, fields) = args
         .into_iter()
         .skip(1)
         .step_by(2)
-        .zip(names)
-        .map(|(value, name)| {
+        .zip(columns)
+        .map(|(value, [name, expression])| {
+            // A JSON document and ordinary text have the same string
+            // carrier. Retain the declared type of the source column.
+            let document = match expression {
+                super::Expr::Column(column) => row.column_type(column),
+                _ => None,
+            }
+            .filter(|kind| kind.is_json());
             let field = crate::types::composite::CompositeField {
                 name: match name {
                     super::Expr::StringLiteral(name) => name.clone(),
                     _ => String::new(),
                 },
-                data_type: crate::types::composite::value_data_type(&value),
+                data_type: document
+                    .cloned()
+                    .unwrap_or_else(|| crate::types::composite::value_data_type(&value)),
             };
             (value, field)
         })

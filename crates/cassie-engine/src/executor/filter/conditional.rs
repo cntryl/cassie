@@ -1,6 +1,7 @@
 //! Eager conditional comparisons over the selected existing scalar families.
-use super::{EvalContext, Expr, QueryError, Value};
+use super::{EvalContext, Expr, FunctionCall, QueryError, Value};
 use crate::executor::batch::RowAccess;
+use crate::types::DataType;
 use std::cmp::Ordering;
 
 /// The binder owns an outer FLOAT cast on every numeric conditional operand.
@@ -38,24 +39,43 @@ pub(super) fn evaluate(
     name: &str,
     args: &[Value],
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+    jsonb: bool,
 ) -> Option<Result<Value, QueryError>> {
     match name {
-        "nullif" => Some(null_if(args, controls)),
-        "greatest" | "least" => Some(extreme(name, args, controls)),
+        "nullif" => Some(null_if(args, controls, jsonb)),
+        "greatest" | "least" => Some(extreme(name, args, controls, jsonb)),
         _ => None,
     }
+}
+
+/// Conditional functions return their arguments' type. A JSONB document
+/// may arrive as text after an explicit cast or a builder call.
+pub(super) fn jsonb<R: RowAccess + ?Sized>(function: &FunctionCall, row: &R) -> bool {
+    cassie_binder::conditional::is_conditional(&function.name)
+        && function.args.iter().any(|argument| match argument {
+            Expr::Cast { data_type, .. } => *data_type == DataType::Jsonb,
+            Expr::Column(column) => row.column_type(column) == Some(&DataType::Jsonb),
+            Expr::Subquery(subquery) => subquery.result_type() == Some(DataType::Jsonb),
+            Expr::Function(call) => {
+                crate::sql::functions::function(&call.name).is_some_and(|metadata| {
+                    metadata.return_type == crate::sql::functions::FunctionReturnType::Jsonb
+                })
+            }
+            _ => false,
+        })
 }
 
 fn null_if(
     args: &[Value],
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+    jsonb: bool,
 ) -> Result<Value, QueryError> {
     let [left, right] = args else {
         return Err(QueryError::General("nullif requires exactly 2 args".into()));
     };
     let float = args.iter().any(|value| matches!(value, Value::Float64(_)));
     if matches!(left, Value::Null)
-        || (!matches!(right, Value::Null) && compare(left, right, float, controls)?.is_eq())
+        || (!matches!(right, Value::Null) && compare(left, right, float, controls, jsonb)?.is_eq())
     {
         Ok(Value::Null)
     } else {
@@ -67,6 +87,7 @@ fn extreme(
     name: &str,
     args: &[Value],
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+    jsonb: bool,
 ) -> Result<Value, QueryError> {
     if args.is_empty() {
         return Err(QueryError::General(format!(
@@ -77,7 +98,7 @@ fn extreme(
     let mut winner = None;
     for value in args.iter().filter(|value| !matches!(value, Value::Null)) {
         if let Some(previous) = winner {
-            let ordering = compare(value, previous, float, controls)?;
+            let ordering = compare(value, previous, float, controls, jsonb)?;
             if (name == "greatest" && ordering.is_gt()) || (name == "least" && ordering.is_lt()) {
                 winner = Some(value);
             }
@@ -107,7 +128,13 @@ fn compare(
     right: &Value,
     float: bool,
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+    jsonb: bool,
 ) -> Result<Ordering, QueryError> {
+    if jsonb {
+        let key =
+            |value| crate::executor::semantic::typed_value(value, Some(&DataType::Jsonb), controls);
+        return Ok(key(left)?.cmp(&key(right)?));
+    }
     let numeric = if float {
         super::compare_numeric_values(&promote(left, true), &promote(right, true))
     } else {

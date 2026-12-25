@@ -84,7 +84,13 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
     subquery: &SubqueryExpr,
     context: EvalContext<'_>,
 ) -> Result<ScalarValue, QueryError> {
-    value(row, expr, subquery, context).map(|value| scalar_from_value(&value))
+    let value = value(row, expr, subquery, context)?;
+    match value {
+        Value::String(document) if subquery.data_type.as_ref().is_some_and(DataType::is_json) => {
+            Ok(ScalarValue::Json(document))
+        }
+        value => Ok(scalar_from_value(&value)),
+    }
 }
 
 fn resolve(expr: &Expr, context: EvalContext<'_>) -> Result<Expr, QueryError> {

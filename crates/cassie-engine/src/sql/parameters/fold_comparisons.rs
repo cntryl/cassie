@@ -133,20 +133,25 @@ impl Fold<'_, '_> {
         self.member_inputs(left, frame.start, frame.start + 1)
     }
 
-    /// The type of `count`, `min`, `max`, `sum`, `avg`, `string_agg` or
-    /// `array_agg`, as `PostgreSQL` gives it, so that a parameter beside one of
-    /// them takes it.
+    /// The result of an aggregate or a document builder without a fixed
+    /// input signature, so that an enclosing expression sees its type.
     pub(super) fn aggregate_output(
         &self,
         metadata: Option<&functions::ScalarFunction>,
         frame: &Frame<'_>,
     ) -> Summary {
         use FunctionId::{Avg, CollectionAggregate, Count, Max, Min, StringAgg, Sum};
-        let Some(id) = metadata.map(|metadata| metadata.id) else {
+        let Some(metadata) = metadata else {
             return Summary::unqualified();
         };
+        let id = metadata.id;
         if id == Count {
             return Summary::known(20);
+        }
+        match metadata.return_type {
+            functions::FunctionReturnType::Json => return Summary::known(114),
+            functions::FunctionReturnType::Jsonb => return Summary::known(3802),
+            _ => {}
         }
         let input = self.summaries.values.get(frame.start);
         let Some(input) = input.filter(|input| input.qualified && input.oid != 705) else {

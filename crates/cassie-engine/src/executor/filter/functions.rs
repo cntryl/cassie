@@ -118,7 +118,14 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
             .or_else(|| super::sequence_functions::evaluate(name, args, session))
             .or_else(|| super::comment_functions::evaluate(name, args, session))
             .or_else(|| evaluate_system_function(name, args, session))
-            .or_else(|| super::conditional::evaluate(name, args, controls))
+            .or_else(|| {
+                super::conditional::evaluate(
+                    name,
+                    args,
+                    controls,
+                    super::conditional::jsonb(function, row),
+                )
+            })
             .or_else(|| {
                 let local = name.strip_prefix("pg_catalog.").unwrap_or(name);
                 super::temporal_functions::evaluate(

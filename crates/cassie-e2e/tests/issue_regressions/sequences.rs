@@ -110,6 +110,32 @@ fn should_draw_nextval_only_for_the_rows_that_limit_returns() {
     let script = [
         sql("SELECT id, nextval('s1') FROM t ORDER BY n DESC LIMIT 1").returns(&["3|1"]),
         sql("SELECT currval('s1')").returns(&["1"]),
+        sql("SELECT nextval('s1') FROM t ORDER BY n DESC LIMIT 1 OFFSET 1").returns(&["3"]),
+        sql("SELECT nextval('s1') FROM t ORDER BY n DESC LIMIT 0 OFFSET 1").returns_nothing(),
+        sql("SELECT currval('s1')").returns(&["3"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2570.
+#[test]
+fn should_reuse_the_sequence_value_that_order_by_reads() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY)",
+        "INSERT INTO t VALUES (1), (2), (3)",
+        "CREATE SEQUENCE s1",
+    ]);
+    let script = [
+        sql("SELECT nextval('s1') AS v FROM t ORDER BY v DESC LIMIT 1").returns(&["3"]),
+        sql("SELECT currval('s1')").returns(&["3"]),
+        sql("SELECT nextval('s1') FROM t ORDER BY nextval('s1') DESC LIMIT 1").returns(&["6"]),
+        sql("SELECT currval('s1')").returns(&["6"]),
     ];
 
     // Act

@@ -128,8 +128,8 @@ pub fn validate_statement(
 ) -> Result<(), CassieError> {
     traversal::visit_statement(statement, &mut |bound, _| {
         if let Some(expr) = bound {
-            coerce_string_literals(expr);
             unary::validate(expr)?;
+            coerce_string_literals(expr);
             if !cassie_planner::logical::is_admitted(expr) {
                 return Err(type_error());
             }

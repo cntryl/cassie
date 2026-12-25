@@ -367,7 +367,13 @@ impl Cassie {
             }
         }
 
-        Ok(self.midge.get_document(collection, id)?)
+        let mut document = self.midge.get_document(collection, id)?;
+        if let Some(row) = document.as_mut() {
+            if session.is_some_and(|session| session.transaction_catalog_snapshot().is_some()) {
+                self.restore_retained_defaults(collection, row)?;
+            }
+        }
+        Ok(document)
     }
 
     pub(crate) fn scan_projected_documents_batched_for_session_with_filter_and_timings(

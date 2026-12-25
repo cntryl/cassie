@@ -69,21 +69,25 @@ impl AddedColumns {
         Ok((!values.is_empty()).then_some(Self { values, memory }))
     }
 
+    pub(super) fn fill_missing(&self, payload: &mut serde_json::Value) {
+        if let Some(object) = payload.as_object_mut() {
+            for (column, value) in &self.values {
+                if !object.contains_key(column) {
+                    object.insert(column.clone(), value.clone());
+                }
+            }
+        }
+    }
+
     pub(super) fn restore(
         &self,
-        document: AccountedDocument,
+        document: &AccountedDocument,
         controls: &QueryExecutionControls,
     ) -> Result<AccountedDocument, CassieError> {
         let bytes = add(document.accounted_bytes(), mul(self.memory.bytes(), 2)?)?;
         AccountedDocument::try_build(&controls.storage_request(), bytes, || {
             let mut row = document.document().clone();
-            if let Some(object) = row.payload.as_object_mut() {
-                for (column, value) in &self.values {
-                    if !object.contains_key(column) {
-                        object.insert(column.clone(), value.clone());
-                    }
-                }
-            }
+            self.fill_missing(&mut row.payload);
             Ok(row)
         })
         .map_err(CassieError::from)

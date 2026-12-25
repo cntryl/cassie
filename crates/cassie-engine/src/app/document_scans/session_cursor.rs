@@ -194,7 +194,7 @@ impl SessionRowCursor {
                     .persisted
                     .next_accounted_document(midge, &controls.storage_request())?;
                 self.persisted_pending = match (&self.added_columns, persisted) {
-                    (Some(columns), Some(document)) => Some(columns.restore(document, controls)?),
+                    (Some(columns), Some(document)) => Some(columns.restore(&document, controls)?),
                     (_, document) => document,
                 };
             }

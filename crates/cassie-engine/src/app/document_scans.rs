@@ -13,6 +13,29 @@ mod session_cursor;
 pub(crate) use session_cursor::SessionRowCursor;
 
 impl Cassie {
+    /// Point lookups also read the retained heap, including the target rows
+    /// reloaded for UPDATE after row ownership has been acquired.
+    pub(super) fn restore_retained_defaults(
+        &self,
+        collection: &str,
+        document: &mut DocumentRef,
+    ) -> Result<(), CassieError> {
+        let Some(controls) =
+            crate::midge::adapter::PublicationControlScope::current_query_controls()
+        else {
+            return Ok(());
+        };
+        if let Some(columns) = retained_columns::AddedColumns::for_snapshot(
+            self,
+            collection,
+            &RowDecode::Full,
+            &controls,
+        )? {
+            columns.fill_missing(&mut document.payload);
+        }
+        Ok(())
+    }
+
     pub(crate) fn open_session_row_cursor(
         &self,
         session: Option<&CassieSession>,

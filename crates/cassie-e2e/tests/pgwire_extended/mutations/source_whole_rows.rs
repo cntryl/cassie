@@ -39,7 +39,7 @@ const DERIVED: [(&str, &str); 9] = [
 const MISSED: [(&str, &str); 5] = [
     ("DELETE FROM held USING cap LEFT JOIN \"Src\" AS s ON s.id = cap.id WHERE held.id = cap.id RETURNING coalesce(s::text, 'none'), cap", "(1,31):(1,7) (2,32):(2,8) none:(3,9)"),
     ("DELETE FROM held USING cap RIGHT JOIN \"Src\" AS s ON s.id = cap.id + 1 WHERE held.id = s.id RETURNING coalesce(cap::text, 'none'), s", "(1,7):(2,32) none:(1,31)"),
-    ("DELETE FROM held USING cap FULL JOIN \"Src\" AS s ON s.id = cap.id + 1 WHERE held.id = coalesce(cap.id, s.id) RETURNING cap IS NULL, s IS NULL", "f:t f:t t:f"),
+    ("DELETE FROM held USING cap FULL JOIN \"Src\" AS s ON s.id = cap.id + 1 WHERE held.id = coalesce(cap.id, s.id + 3) RETURNING cap IS NULL, s IS NULL", "f:f f:t f:t t:f"),
     ("MERGE INTO held USING cap ON held.id = cap.id WHEN NOT MATCHED BY SOURCE THEN DELETE RETURNING cap IS NULL, held", "t:(4,4)"),
     ("MERGE INTO held USING cap ON held.id = cap.id WHEN MATCHED AND cap.id = 1 THEN DELETE WHEN NOT MATCHED BY SOURCE THEN DELETE RETURNING coalesce(cap::text, 'none')", "(1,7) none"),
 ];

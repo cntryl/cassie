@@ -30,6 +30,17 @@ pub(crate) fn clear_copy_cancellation() {
     CANCEL_COPY.with(|slot| *slot.borrow_mut() = None);
 }
 
+#[cfg(test)]
+thread_local! {
+    static DOCUMENT_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often this thread has written a parsed document as text for an expression.
+#[cfg(test)]
+pub(super) fn document_copies() -> usize {
+    DOCUMENT_COPIES.with(std::cell::Cell::get)
+}
+
 pub(super) fn from_column<R: RowAccess + ?Sized>(
     row: &R,
     name: &str,
@@ -52,6 +63,10 @@ pub(super) fn from_value(
     value: &Value,
     context: EvalContext<'_>,
 ) -> Result<ScalarValue, QueryError> {
+    #[cfg(test)]
+    if matches!(value, Value::Json(_)) {
+        DOCUMENT_COPIES.with(|copies| copies.set(copies.get() + 1));
+    }
     let controls = context.controls.or_else(|| {
         context
             .session

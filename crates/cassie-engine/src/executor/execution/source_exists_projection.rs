@@ -20,6 +20,7 @@ pub(super) fn apply(
     let projection = grouped.as_deref().unwrap_or(&plan.projection);
     let mut memory = super::super::projection_handoff::ProjectionOutputMemory::admit(
         env.controls,
+        env.session,
         &batches,
         projection,
     )?;

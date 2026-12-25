@@ -323,6 +323,22 @@ fn scan_fields(
 > {
     let mut fields = Vec::new();
     let mut field_memory = controls.reserve_query_memory(0)?;
+    // `*` gives out the columns of the batch in their order. So the columns of
+    // the table come first, also where the query names one of them before `*`.
+    if plan
+        .projection
+        .iter()
+        .any(|item| matches!(item, SelectItem::Wildcard))
+    {
+        if !schema.declares_id() {
+            push_field(&mut fields, &mut field_memory, "_id")?;
+        }
+        for field in &schema.fields {
+            field_memory.try_grow(mul(field.name.len(), 64)?)?;
+            let reference = crate::sql::ColumnIdentifierPath::stored_field_key(&field.name);
+            push_field(&mut fields, &mut field_memory, &reference)?;
+        }
+    }
     for item in &plan.projection {
         match item {
             SelectItem::Column { name, .. } => push_field(&mut fields, &mut field_memory, name)?,
@@ -331,16 +347,7 @@ fn scan_fields(
                     return Ok(None);
                 }
             }
-            SelectItem::Wildcard => {
-                if !schema.declares_id() {
-                    push_field(&mut fields, &mut field_memory, "_id")?;
-                }
-                for field in &schema.fields {
-                    field_memory.try_grow(mul(field.name.len(), 64)?)?;
-                    let reference = crate::sql::ColumnIdentifierPath::stored_field_key(&field.name);
-                    push_field(&mut fields, &mut field_memory, &reference)?;
-                }
-            }
+            SelectItem::Wildcard => {}
             _ => return Ok(None),
         }
     }

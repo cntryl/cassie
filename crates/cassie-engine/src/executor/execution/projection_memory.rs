@@ -18,10 +18,14 @@ const SLOT_BYTES: usize = size_of::<(ColumnName, Value)>();
 /// A projection drops each input row once its output row exists. The input's
 /// own leases go on covering what those rows held, so this counts only what an
 /// output row needs beyond its input row, and one whole row in hand.
+///
+/// `evaluation` are the controls that the expressions will be evaluated with. Without them an
+/// extraction from JSON copies the whole document.
 pub(super) fn output_bytes(
     batches: &[super::batch::Batch],
     projection: &[SelectItem],
     controls: &QueryExecutionControls,
+    evaluation: Option<&QueryExecutionControls>,
 ) -> Result<usize, CassieError> {
     let mut bytes = state_bytes(projection)?;
     let copies_values = !moves_values(projection);
@@ -43,12 +47,12 @@ pub(super) fn output_bytes(
         widest = widest.max(width);
         let held = row_bytes(row)?;
         let mut output = mul(width.max(projection.len()), SLOT_BYTES)?;
-        let mut evaluation = 0;
+        let mut operands = 0;
         // A value from an outer row is copied, whatever the projection moves.
         if copies_values || row.has_outer_scope() {
-            let values = values_work(row, projection)?;
+            let values = values_work(row, projection, evaluation)?;
             output = add(output, values.result)?;
-            evaluation = values.operands;
+            operands = values.operands;
         } else {
             output = add(output, held.values)?;
         }
@@ -56,7 +60,7 @@ pub(super) fn output_bytes(
             types = row.type_list();
             bytes = add(bytes, type_bytes(row, width)?)?;
         }
-        largest = largest.max(add(add(output, evaluation)?, held.slots)?);
+        largest = largest.max(add(add(output, operands)?, held.slots)?);
         bytes = add(bytes, output.saturating_sub(add(held.values, held.slots)?))?;
         bytes = add(bytes, row.unleased_body_bytes()?)?;
     }
@@ -120,7 +124,11 @@ fn output_width(row: &BatchRow, projection: &[SelectItem]) -> usize {
 
 /// Heap bytes of the values one output row holds. An expression's result is
 /// bounded by the values it reads here and measured once it exists.
-fn values_work(row: &BatchRow, projection: &[SelectItem]) -> Result<ExpressionWork, CassieError> {
+fn values_work(
+    row: &BatchRow,
+    projection: &[SelectItem],
+    controls: Option<&QueryExecutionControls>,
+) -> Result<ExpressionWork, CassieError> {
     let mut whole = None;
     let mut row_values = || match whole {
         Some(bytes) => Ok(bytes),
@@ -138,8 +146,10 @@ fn values_work(row: &BatchRow, projection: &[SelectItem]) -> Result<ExpressionWo
                 SelectItem::Column { name, .. } => {
                     copied(row.get(name).map_or(Ok(0), value_clone_bytes)?)
                 }
-                SelectItem::Function { function, .. } => row_function_work(&function.args, row)?,
-                SelectItem::Expr { expr, .. } => row_expression_work(expr, &[], row)?,
+                SelectItem::Function { function, .. } => {
+                    row_function_work(&function.args, row, controls)?
+                }
+                SelectItem::Expr { expr, .. } => row_expression_work(expr, &[], row, controls)?,
             };
             Ok(ExpressionWork {
                 // One item is evaluated at a time, beside the results before it.

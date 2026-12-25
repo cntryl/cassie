@@ -193,8 +193,12 @@ fn should_admit_direct_outer_projection_copies() {
             let (outer, parent) = input(&limited, "o.payload", value, kind);
             let (inner, inner_parent) = input(&limited, "n", Value::Int64(1), DataType::BigInt);
             let batches = vec![vec![inner.with_outer_scope(Arc::new(outer))]];
-            let denied =
-                reserve_projection_output_before_building(&limited, &batches, &plan.projection);
+            let denied = reserve_projection_output_before_building(
+                &limited,
+                None,
+                &batches,
+                &plan.projection,
+            );
             if !matches!(
                 denied.map_err(cassie_runtime::CassieError::from),
                 Err(cassie_runtime::CassieError::ResourceLimit(_))

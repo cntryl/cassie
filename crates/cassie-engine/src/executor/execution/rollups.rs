@@ -409,13 +409,20 @@ pub(super) fn try_execute_rollup_query(
             params,
             user_functions,
             search_context: None,
-            session: None,
+            session,
         };
         batches = sort::sort_batches_with_controls(batches, &eval, controls)?;
     }
     let projection = output_order::rollup_output_projection(&rollup, plan);
+    let evaluation = filter::evaluation::ProjectionValueContext {
+        params,
+        search: None,
+        functions: user_functions,
+        session,
+        resolver: None,
+    };
     let (projected, _projected_output_memory) =
-        project_charged(batches, &projection, params, None, user_functions, controls)?;
+        project_charged(batches, &projection, &evaluation, controls)?;
     batches = projected;
     let rows = batch::flatten_batches(batches);
     let rows = super::source::slice_rows(rows, plan.offset_value(), plan.limit_value());
@@ -813,9 +820,13 @@ fn project_rollup_batches(
     project_charged(
         batches,
         &plan.projection,
-        &[],
-        search_context,
-        user_functions,
+        &filter::evaluation::ProjectionValueContext {
+            params: &[],
+            search: search_context,
+            functions: user_functions,
+            session: None,
+            resolver: None,
+        },
         controls,
     )
 }
@@ -824,25 +835,13 @@ fn project_rollup_batches(
 fn project_charged(
     batches: Vec<Batch>,
     projection: &[SelectItem],
-    params: &[Value],
-    search: Option<&filter::SearchContext>,
-    functions: &HashMap<String, FunctionMeta>,
+    evaluation: &filter::evaluation::ProjectionValueContext<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<(Vec<Batch>, QueryMemoryReservation), QueryError> {
-    let mut memory = ProjectionOutputMemory::admit(controls, &batches, projection)?;
+    let session = evaluation.session;
+    let mut memory = ProjectionOutputMemory::admit(controls, session, &batches, projection)?;
     let projected = memory.project(controls, batches, |batches, charge| {
-        projection::project_batches_charging(
-            batches,
-            projection,
-            &filter::evaluation::ProjectionValueContext {
-                params,
-                search,
-                functions,
-                session: None,
-                resolver: None,
-            },
-            charge,
-        )
+        projection::project_batches_charging(batches, projection, evaluation, charge)
     })?;
     Ok((projected, memory.into_reservation()))
 }

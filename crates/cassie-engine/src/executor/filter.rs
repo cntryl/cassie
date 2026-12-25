@@ -1,6 +1,8 @@
 #[path = "filter/binary_expr.rs"]
 mod binary_expr;
+pub(crate) use binary_expr::constant_part;
 use binary_expr::eval_binary_expr;
+pub(crate) use json_delete::{Document, Selection};
 #[path = "filter/cast_admission.rs"]
 mod cast_admission;
 #[path = "filter/cast_expr.rs"]

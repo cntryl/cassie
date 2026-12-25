@@ -67,6 +67,9 @@ mod optimized_read_equivalence;
 #[path = "executor/joins/join_scope_and_shape.rs"]
 mod join_scope_and_shape;
 
+#[path = "executor/projection/json_fields.rs"]
+mod json_fields;
+
 #[path = "support/array_order.rs"]
 mod support_array_order;
 

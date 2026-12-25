@@ -10,9 +10,11 @@ use cassie_runtime::controls::QueryExecutionControls;
 use std::collections::HashMap;
 use std::time::Instant;
 
+/// The argument deletes a key first, so evaluating it copies the document and scans its text.
 fn select(filter: &str) -> SelectStatement {
     let sql = format!(
-        "SELECT var_pop((doc ->> 'n')::numeric) FILTER (WHERE {filter}) OVER () FROM records"
+        "SELECT var_pop(((doc - 'x') ->> 'n')::numeric) FILTER (WHERE {filter}) OVER () \
+         FROM records"
     );
     let parsed = crate::sql::parse_statement(&sql).expect("window SQL");
     let QueryStatement::Select(select) = parsed.statement else {

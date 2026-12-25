@@ -57,6 +57,7 @@ fn finish_projected(
     let started = breakdown.as_ref().map(|_| Instant::now());
     let mut output_memory = ProjectionOutputMemory::admit(
         finalization.controls,
+        finalization.session,
         &batches,
         &finalization.plan.projection,
     )?;

@@ -1,5 +1,6 @@
 //! Admits a projection's output and hands its rows on with exactly their own memory.
 use super::{batch, check_timeout, reserve_projection_output_before_building, QueryError};
+use crate::app::CassieSession;
 use crate::executor::projection::ValueCharge;
 use crate::sql::SelectItem;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -23,6 +24,7 @@ pub(super) struct ProjectionOutputMemory {
 impl ProjectionOutputMemory {
     pub(super) fn admit(
         controls: &QueryExecutionControls,
+        session: Option<&CassieSession>,
         batches: &[batch::Batch],
         projection: &[SelectItem],
     ) -> Result<Self, QueryError> {
@@ -37,7 +39,9 @@ impl ProjectionOutputMemory {
             SelectItem::Expr { .. } => false,
         });
         Ok(Self {
-            memory: reserve_projection_output_before_building(controls, batches, projection)?,
+            memory: reserve_projection_output_before_building(
+                controls, session, batches, projection,
+            )?,
             grown: 0,
             operator_input: batches
                 .iter()

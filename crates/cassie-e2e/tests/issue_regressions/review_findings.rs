@@ -3,7 +3,7 @@
 
 use crate::support_sql_script::{sql, Database};
 
-/// SQL NULL in a domain over JSONB is stored as a JSON null, which equals itself.
+/// A domain over JSONB distinguishes SQL NULL from a JSON null.
 #[test]
 fn should_accept_null_twice_in_a_unique_domain_over_jsonb() {
     // Arrange
@@ -81,7 +81,7 @@ const EVENTS: [&str; 3] = [
     "INSERT INTO ev VALUES (1, '2026-03-03 10:00:00+00')",
 ];
 
-/// The constant is read again in the zone of each reader.
+/// A view keeps the instant read in the zone of its definition.
 #[test]
 fn should_keep_a_time_constant_in_every_clause_of_a_view() {
     // Arrange
@@ -111,7 +111,7 @@ fn should_keep_a_time_constant_in_every_clause_of_a_view() {
     assert!(differences.is_empty(), "{differences}");
 }
 
-/// The constant is read again in the zone of each `EXECUTE`.
+/// A prepared write keeps the instant read at `PREPARE`.
 #[test]
 fn should_keep_a_time_constant_of_a_prepared_write() {
     // Arrange

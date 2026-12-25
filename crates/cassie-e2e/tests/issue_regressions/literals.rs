@@ -169,6 +169,7 @@ fn should_compare_the_result_of_power_with_a_quoted_number() {
         sql("SELECT id FROM t WHERE power(n, 2) BETWEEN '10' AND '20'").returns(&["1"]),
         sql("SELECT id FROM t GROUP BY id HAVING power(max(n), 2) = '16'").returns(&["1"]),
         sql("SELECT CASE WHEN power(2, 3) = '8' THEN 'yes' ELSE 'no' END").returns(&["yes"]),
+        sql("SELECT pow(2, 3) = 'bad'").fails("22P02"),
     ];
 
     // Act
@@ -229,6 +230,9 @@ fn should_accept_a_quoted_number_as_the_count_of_a_text_function() {
         sql("SELECT lpad(s, '5', '*') FROM t ORDER BY id").returns(&["**abc", "**xyz"]),
         sql("SELECT rpad(s, '5', '*') FROM t ORDER BY id").returns(&["abc**", "xyz**"]),
         sql("SELECT array_length(ARRAY[7, 8], '1')").returns(&["2"]),
+        sql("SELECT array_lower(ARRAY[7, 8], '1'), array_upper(ARRAY[7, 8], '1')")
+            .returns(&["1|2"]),
+        sql("SELECT array_length(ARRAY[7, 8], 'x')").fails("22P02"),
         sql("SELECT repeat(s, 'x') FROM t").fails("22P02"),
     ];
 

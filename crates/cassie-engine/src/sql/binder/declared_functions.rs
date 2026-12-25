@@ -21,7 +21,9 @@ pub(super) fn coerce_input_literals(function: &mut FunctionCall) {
     };
     if matches!(
         metadata.id,
-        functions::FunctionId::PgSizePretty | functions::FunctionId::PgCharToEncoding
+        functions::FunctionId::PgSizePretty
+            | functions::FunctionId::PgCharToEncoding
+            | functions::FunctionId::Power
     ) {
         return;
     }

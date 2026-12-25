@@ -400,6 +400,7 @@ impl<'a, 'c> Fold<'a, 'c> {
                 if concrete(value.oid)
                     && value.oid != 25
                     && default.oid == UNKNOWN_PARAMETER_TYPE_OID
+                    && matches!(window.args.first(), Some(ast::Expr::Param(_)))
                     && matches!(window.args.get(2), Some(ast::Expr::StringLiteral(_)))
                 {
                     self.occurrences.pending_window_type_coercion()?;

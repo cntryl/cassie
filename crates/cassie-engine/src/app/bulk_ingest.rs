@@ -731,13 +731,15 @@ fn copy_non_json_value(value: String, field: &FieldMeta) -> Result<serde_json::V
         DataType::Name => Ok(serde_json::Value::String(crate::types::name::parse_text(
             &value,
         ))),
+        DataType::Bytea => crate::types::bytea_input::canonical(&value)
+            .map(serde_json::Value::String)
+            .map_err(CassieError::from),
         DataType::Null
         | DataType::JsonPath
         | DataType::Text
         | DataType::Char { .. }
         | DataType::Varchar { .. }
         | DataType::Uuid
-        | DataType::Bytea
         | DataType::Date
         | DataType::Time
         | DataType::Timestamp => Ok(serde_json::Value::String(value)),

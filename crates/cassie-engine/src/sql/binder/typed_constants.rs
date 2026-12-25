@@ -85,6 +85,11 @@ pub(super) fn rewrite_arguments(
     let name = name.to_ascii_lowercase();
     match (name.as_str(), function.args.as_mut_slice()) {
         ("nullif", [left, right]) => pair(left, right, types, catalog)?,
+        ("array_length" | "array_lower" | "array_upper", [_, dimension]) => {
+            if matches!(dimension, Expr::StringLiteral(_)) {
+                *dimension = cast(std::mem::replace(dimension, Expr::Null), DataType::Int);
+            }
+        }
         ("array_position", [array, value] | [array, value, _])
         | ("array_positions", [array, value]) => {
             if char_arrays::holds_chars(array, types) {
@@ -181,7 +186,11 @@ fn pair(
         return Ok(());
     }
     // An expression can be reported as a float when it is only carried as one.
+    let power = matches!(other, Expr::Function(function)
+        if crate::sql::functions::function(&function.name)
+            .is_some_and(|metadata| metadata.id == crate::sql::functions::FunctionId::Power));
     if data_type == DataType::Float
+        && !power
         && !matches!(other, Expr::Column(_))
         && !types.proven_float8(other, catalog)
     {

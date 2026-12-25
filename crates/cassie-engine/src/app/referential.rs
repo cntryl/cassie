@@ -1,7 +1,9 @@
 use crate::types::semantic_index::{KeyedMap, KeyedSet};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::foreign_key_checks::{column_value_key, ForeignKeyReferences};
+use super::foreign_key_checks::{
+    column_value_key, key_for_type, stored_field_type, ForeignKeyReferences,
+};
 use super::foreign_key_lookup::ReferenceLookups;
 use super::{Cassie, CassieSession, FieldConstraint, TransactionRowChange};
 use cassie_runtime::CassieError;
@@ -169,7 +171,12 @@ impl Cassie {
             if orphaned.is_empty() {
                 continue;
             }
-            if self.child_references_any(session, &child_table, &constraint.field, &orphaned)? {
+            if self.child_references_any(
+                session,
+                (&child_table, &constraint.field),
+                (collection, referenced_column),
+                &orphaned,
+            )? {
                 return Err(CassieError::ForeignKeyViolation {
                     constraint: constraint.foreign_key_constraint_name(&child_table),
                     table: child_table,
@@ -329,14 +336,35 @@ impl Cassie {
     fn child_references_any(
         &self,
         session: &CassieSession,
-        child_table: &str,
-        child_field: &str,
+        (child_table, child_field): (&str, &str),
+        parent: (&str, &str),
         values: &ParentKeys,
     ) -> Result<bool, CassieError> {
+        let parent_type = stored_field_type(&self.catalog, parent.0, parent.1);
+        let references = |payload: &serde_json::Value| {
+            payload.get(child_field).is_some_and(|value| {
+                values
+                    .get(&key_for_type(parent_type.as_ref(), value))
+                    .is_some()
+            })
+        };
+        // The storage overlay hides every committed row of a truncated
+        // relation. Only writes made after the truncate can still reference us.
+        if self
+            .catalog
+            .collection_storage_id(child_table)
+            .is_some_and(|id| session.has_truncated(id))
+        {
+            let staged = session.exact_current_write_snapshot(child_table);
+            return Ok(staged.ordered_changes().values().any(|change| {
+                matches!(change, TransactionRowChange::Upsert(payload) if references(payload))
+            }));
+        }
         if let Some(referenced) = crate::executor::index_finds_reference(
             self,
             session,
             (child_table, child_field),
+            parent_type.as_ref(),
             values.iter(),
         )? {
             return Ok(referenced);
@@ -346,13 +374,9 @@ impl Cassie {
             child_table,
             REFERENCE_SCAN_BATCH_SIZE,
         )?;
-        let schema = self.catalog.get_schema(child_table);
-        Ok(batches.into_iter().flatten().any(|document| {
-            document.payload.get(child_field).is_some_and(|value| {
-                values
-                    .get(&column_value_key(schema.as_ref(), child_field, value))
-                    .is_some()
-            })
-        }))
+        Ok(batches
+            .into_iter()
+            .flatten()
+            .any(|document| references(&document.payload)))
     }
 }

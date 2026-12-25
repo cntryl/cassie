@@ -357,21 +357,49 @@ pub(crate) fn column_value_key(
     column: &str,
     value: &serde_json::Value,
 ) -> crate::types::semantic::SemanticKey {
-    use crate::types::extended::{index_key, ExtendedType};
-    let carrier = schema
+    let data_type = schema
         .and_then(|schema| schema.fields.iter().find(|field| field.name == column))
-        .and_then(|field| match field.data_type.flattened() {
-            crate::types::DataType::Extended(ExtendedType::Interval { .. }) => {
-                index_key::interval_index_carrier(value)
-            }
-            crate::types::DataType::Extended(ExtendedType::Numeric(_)) => {
-                index_key::numeric_index_carrier(value)
-            }
-            crate::types::DataType::Extended(ExtendedType::Real) => {
-                index_key::real_stored_index_carrier(value)
-            }
-            _ => None,
-        });
+        .map(|field| &field.data_type);
+    key_for_type(data_type, value)
+}
+
+/// Constraint metadata already holds the declared names, including embedded
+/// dots and capitals. It is not a SQL expression to parse again.
+pub(crate) fn stored_field_type(
+    catalog: &crate::catalog::Catalog,
+    table: &str,
+    field: &str,
+) -> Option<crate::types::DataType> {
+    catalog
+        .get_schema(table)?
+        .fields
+        .into_iter()
+        .find(|entry| entry.name == field)
+        .map(|entry| entry.data_type)
+}
+
+/// Child values must be compared in the referenced column's representation:
+/// an integer can name a numeric key and a date can name a midnight timestamp.
+pub(crate) fn key_for_type(
+    data_type: Option<&crate::types::DataType>,
+    value: &serde_json::Value,
+) -> crate::types::semantic::SemanticKey {
+    use crate::types::extended::{index_key, ExtendedType};
+    let carrier = data_type.and_then(|data_type| match data_type.flattened() {
+        crate::types::DataType::Timestamp => {
+            cassie_storage::adapter::canonical_field_value(data_type, value)
+        }
+        crate::types::DataType::Extended(ExtendedType::Interval { .. }) => {
+            index_key::interval_index_carrier(value)
+        }
+        crate::types::DataType::Extended(ExtendedType::Numeric(_)) => {
+            index_key::numeric_index_carrier(value)
+        }
+        crate::types::DataType::Extended(ExtendedType::Real) => {
+            index_key::real_stored_index_carrier(value)
+        }
+        _ => None,
+    });
     foreign_key_value_key(carrier.as_ref().unwrap_or(value))
 }
 

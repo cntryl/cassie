@@ -52,6 +52,27 @@ fn should_move_a_parent_key_whose_children_were_truncated_in_the_transaction() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2626.
+#[test]
+fn should_check_new_children_after_a_truncate_hides_the_old_ones() {
+    // Arrange
+    let mut database = Database::with(&PARENT_AND_CHILD);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("TRUNCATE child").completes("TRUNCATE TABLE"),
+        sql("INSERT INTO child VALUES (2, 2)").completes("INSERT 0 1"),
+        sql("DELETE FROM parent WHERE id = 2").fails("23503"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("SELECT id, parent FROM child").returns(&["1|1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Old rows show NULL in the new column until `COMMIT`, and an `UPDATE` stores results of that NULL.
 #[test]
 fn should_read_the_default_of_a_column_added_in_a_repeatable_read_transaction() {

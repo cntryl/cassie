@@ -9,10 +9,14 @@ use std::collections::BTreeMap;
 
 use super::super::{check_timeout, QueryError};
 use super::ReferentialScope;
-use crate::app::{foreign_key_checks::column_value_key, Cassie, CassieSession};
+use crate::app::{
+    foreign_key_checks::{key_for_type, stored_field_type},
+    Cassie, CassieSession, TransactionRowChange,
+};
 use crate::catalog::{collections::CollectionStorageMode, FieldConstraint};
 use crate::types::semantic::SemanticKey;
 use crate::types::semantic_index::KeyedMap;
+use crate::types::DataType;
 use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::{DocumentRef, RowDecode};
@@ -24,11 +28,21 @@ const SCAN_BATCH_ROWS: usize = 1024;
 /// Every row that is found is read again before it is used, so a row that has
 /// changed since only has to be added here under its new key.
 #[derive(Default)]
-pub(in crate::executor::execution) struct ChildRows(RefCell<BTreeMap<(String, String), RowsByKey>>);
+pub(in crate::executor::execution) struct ChildRows(RefCell<BTreeMap<Reference, RowsByKey>>);
+
+/// One child field can reference more than one parent, with different key types.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Reference {
+    child_table: String,
+    child_field: String,
+    parent_table: String,
+    parent_column: String,
+}
 
 /// The ids of a table's rows by the parent key they reference.
 struct RowsByKey {
     ids: KeyedMap<SemanticKey, Vec<String>>,
+    parent_type: Option<DataType>,
     memory: QueryMemoryReservation,
     extent: Extent,
 }
@@ -44,9 +58,14 @@ enum Extent {
 }
 
 impl RowsByKey {
-    fn new(extent: Extent, controls: &QueryExecutionControls) -> Result<Self, CassieError> {
+    fn new(
+        extent: Extent,
+        parent_type: Option<DataType>,
+        controls: &QueryExecutionControls,
+    ) -> Result<Self, CassieError> {
         Ok(Self {
             ids: KeyedMap::new(Some(controls))?,
+            parent_type,
             memory: controls.reserve_query_memory(0)?,
             extent,
         })
@@ -81,15 +100,16 @@ impl ChildRows {
         id: &str,
         payload: &serde_json::Value,
     ) {
-        self.0.borrow_mut().retain(|(child_table, field), rows| {
-            if !crate::catalog::name_matches(child_table, table) {
+        self.0.borrow_mut().retain(|reference, rows| {
+            if !crate::catalog::name_matches(&reference.child_table, table) {
                 return true;
             }
-            let schema = cassie.catalog.get_schema(child_table);
-            let Some(value) = referenced_value(schema.as_ref(), field, payload) else {
+            let schema = cassie.catalog.get_schema(&reference.child_table);
+            let Some(value) = referenced_value(schema.as_ref(), &reference.child_field, payload)
+            else {
                 return true;
             };
-            let key = column_value_key(schema.as_ref(), field, value);
+            let key = key_for_type(rows.parent_type.as_ref(), value);
             // Without memory for the row, the table is read again.
             !rows.covers(&key) || rows.add(key, id).is_ok()
         });
@@ -103,25 +123,25 @@ impl ChildRows {
     fn ids(
         &self,
         scope: &ReferentialScope<'_>,
-        child_table: &str,
-        field: &str,
+        reference: Reference,
+        parent_type: Option<&DataType>,
         key: &SemanticKey,
     ) -> Result<Vec<String>, QueryError> {
         let mut tables = self.0.borrow_mut();
-        let table = (child_table.to_owned(), field.to_owned());
-        let mut known = tables.remove(&table);
+        let mut known = tables.remove(&reference);
         if !known.as_ref().is_some_and(|known| known.covers(key)) {
+            let read = |only, extent| scan(scope, &reference, parent_type, only, extent);
             known = Some(match known {
-                None => scan(scope, child_table, field, Some(key), Extent::Requested)?,
+                None => read(Some(key), Extent::Requested)?,
                 Some(known) if known.extent == Extent::TooLarge => {
                     drop(known);
-                    scan(scope, child_table, field, Some(key), Extent::TooLarge)?
+                    read(Some(key), Extent::TooLarge)?
                 }
                 Some(known) => {
                     drop(known);
-                    match scan(scope, child_table, field, None, Extent::Whole) {
+                    match read(None, Extent::Whole) {
                         Err(QueryError::Cassie(CassieError::ResourceLimit(_))) => {
-                            scan(scope, child_table, field, Some(key), Extent::TooLarge)?
+                            read(Some(key), Extent::TooLarge)?
                         }
                         scanned => scanned?,
                     }
@@ -130,7 +150,7 @@ impl ChildRows {
         }
         let known = known.expect("the table was just read");
         let ids = known.ids.get(key).cloned().unwrap_or_default();
-        tables.insert(table, known);
+        tables.insert(reference, known);
         Ok(ids)
     }
 }
@@ -149,8 +169,8 @@ fn referenced_value<'a>(
 /// Reads the rows of `child_table` that hold `only`, or all of them.
 fn scan(
     scope: &ReferentialScope<'_>,
-    child_table: &str,
-    field: &str,
+    reference: &Reference,
+    parent_type: Option<&DataType>,
     only: Option<&SemanticKey>,
     extent: Extent,
 ) -> Result<RowsByKey, QueryError> {
@@ -160,22 +180,36 @@ fn scan(
         controls,
         ..
     } = *scope;
-    let mut rows = RowsByKey::new(extent, controls)?;
+    let child_table = reference.child_table.as_str();
+    let field = reference.child_field.as_str();
+    let mut rows = RowsByKey::new(extent, parent_type.cloned(), controls)?;
     if let Some(only) = only {
         rows.ids.entry(only.clone())?.or_default();
     }
     let schema = cassie.catalog.get_schema(child_table);
-    let mut visit = |document: &DocumentRef| -> Result<(), QueryError> {
-        let Some(value) = referenced_value(schema.as_ref(), field, &document.payload) else {
+    let mut visit = |id: &str, payload: &serde_json::Value| -> Result<(), QueryError> {
+        let Some(value) = referenced_value(schema.as_ref(), field, payload) else {
             return Ok(());
         };
-        let key = column_value_key(schema.as_ref(), field, value);
+        let key = key_for_type(parent_type, value);
         if only.is_none_or(|only| *only == key) {
-            rows.add(key, &document.id)?;
+            rows.add(key, id)?;
         }
         Ok(())
     };
-    let decode = RowDecode::Projected(vec![field.to_owned()]);
+    if let Some(session) = session.filter(|session| truncated(cassie, session, child_table)) {
+        let staged = session.staged_write_snapshot(child_table);
+        for (id, change) in staged.ordered_changes().iter() {
+            check_timeout(controls)?;
+            if let TransactionRowChange::Upsert(payload) = change {
+                visit(id, payload)?;
+            }
+        }
+        return Ok(rows);
+    }
+    let decode = RowDecode::Projected(vec![crate::sql::ColumnIdentifierPath::stored_field_key(
+        field,
+    )]);
     if let Some(mut cursor) =
         cassie.open_session_row_cursor(session, child_table, decode, controls)?
     {
@@ -186,7 +220,8 @@ fn scan(
                 break;
             }
             for document in &page {
-                visit(document.document())?;
+                let document = document.document();
+                visit(&document.id, &document.payload)?;
             }
         }
     } else {
@@ -195,7 +230,7 @@ fn scan(
         {
             check_timeout(controls)?;
             for document in &batch {
-                visit(document)?;
+                visit(&document.id, &document.payload)?;
             }
         }
     }
@@ -211,17 +246,28 @@ pub(super) fn referencing_rows(
 ) -> Result<Vec<DocumentRef>, QueryError> {
     check_timeout(scope.controls)?;
     let field = constraint.field.as_str();
-    let parent_schema = scope.cassie.catalog.get_schema(parent.table);
-    let key = column_value_key(parent_schema.as_ref(), parent.column, parent.value);
+    let parent_type = stored_field_type(&scope.cassie.catalog, parent.table, parent.column);
+    let key = key_for_type(parent_type.as_ref(), parent.value);
     let mut ids = match indexed_ids(
         scope.cassie,
         scope.session,
         child_table,
         (field, parent.value),
+        parent_type.as_ref(),
         scope.controls,
     )? {
         Some(ids) => ids,
-        None => scope.children.ids(scope, child_table, field, &key)?,
+        None => scope.children.ids(
+            scope,
+            Reference {
+                child_table: child_table.to_owned(),
+                child_field: field.to_owned(),
+                parent_table: parent.table.to_owned(),
+                parent_column: parent.column.to_owned(),
+            },
+            parent_type.as_ref(),
+            &key,
+        )?,
     };
     ids.sort_unstable();
     ids.dedup();
@@ -233,10 +279,8 @@ pub(super) fn referencing_rows(
             .cassie
             .get_document_for_session(scope.session, child_table, &id)?;
         if let Some(row) = row {
-            let references = row
-                .payload
-                .get(field)
-                .is_some_and(|value| column_value_key(child_schema.as_ref(), field, value) == key);
+            let references = referenced_value(child_schema.as_ref(), field, &row.payload)
+                .is_some_and(|value| key_for_type(parent_type.as_ref(), value) == key);
             if references {
                 rows.push(row);
             }
@@ -254,6 +298,7 @@ pub(crate) fn index_finds_reference<'a>(
     cassie: &Cassie,
     session: &CassieSession,
     (child_table, field): (&str, &str),
+    parent_type: Option<&DataType>,
     keys: impl Iterator<Item = (&'a SemanticKey, &'a serde_json::Value)>,
 ) -> Result<Option<bool>, CassieError> {
     let controls = session
@@ -262,13 +307,13 @@ pub(crate) fn index_finds_reference<'a>(
         .unwrap_or_else(|| {
             QueryExecutionControls::from_limits(&cassie.runtime.limits(), std::time::Instant::now())
         });
-    let schema = cassie.catalog.get_schema(child_table);
     for (key, value) in keys {
         let Some(ids) = indexed_ids(
             cassie,
             Some(session),
             child_table,
             (field, value),
+            parent_type,
             &controls,
         )?
         else {
@@ -279,9 +324,9 @@ pub(crate) fn index_finds_reference<'a>(
             let references = cassie
                 .get_document_for_session(Some(session), child_table, &id)?
                 .is_some_and(|row| {
-                    row.payload.get(field).is_some_and(|value| {
-                        column_value_key(schema.as_ref(), field, value) == *key
-                    })
+                    row.payload
+                        .get(field)
+                        .is_some_and(|value| key_for_type(parent_type, value) == *key)
                 });
             if references {
                 return Ok(Some(true));
@@ -298,21 +343,33 @@ fn indexed_ids(
     session: Option<&CassieSession>,
     child_table: &str,
     (field, value): (&str, &serde_json::Value),
+    parent_type: Option<&DataType>,
     controls: &QueryExecutionControls,
 ) -> Result<Option<Vec<String>>, QueryError> {
-    // An index cannot tell a JSON null from a SQL NULL.
+    // An index cannot tell a JSON null from a SQL NULL, or search the
+    // child's encoding with a value encoded for a different parent type.
     if value.is_null()
+        || session.is_some_and(|session| truncated(cassie, session, child_table))
+        || stored_field_type(&cassie.catalog, child_table, field).as_ref() != parent_type
         || cassie.catalog.collection_storage_mode(child_table)
             != Some(CollectionStorageMode::RowStore)
     {
         return Ok(None);
     }
+    let field = crate::sql::ColumnIdentifierPath::stored_field_key(field);
     let found = super::super::scalar_equality_probe::probe_scalar_equality(
         cassie,
         session,
         child_table,
-        (field, value.clone()),
+        (&field, value.clone()),
         controls,
     )?;
     Ok(found.map(|found| found.ids.into_iter().collect()))
+}
+
+fn truncated(cassie: &Cassie, session: &CassieSession, child_table: &str) -> bool {
+    cassie
+        .catalog
+        .collection_storage_id(child_table)
+        .is_some_and(|id| session.has_truncated(id))
 }

@@ -151,6 +151,29 @@ fn should_run_foreign_key_actions_on_a_column_with_capitals() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2407.
+#[test]
+fn should_follow_an_indexed_reference_whose_column_contains_a_dot() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE parent (id INT PRIMARY KEY)",
+        r#"CREATE TABLE child ("Owner.Id" INT REFERENCES parent(id) ON DELETE CASCADE)"#,
+        r#"CREATE INDEX child_owner ON child ("Owner.Id")"#,
+        "INSERT INTO parent VALUES (1), (2)",
+        "INSERT INTO child VALUES (1), (2)",
+    ]);
+    let script = [
+        sql("DELETE FROM parent WHERE id = 1").completes("DELETE 1"),
+        sql(r#"SELECT "Owner.Id" FROM child"#).returns(&["2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2432.
 #[test]
 fn should_protect_a_parent_whose_key_has_another_type() {
@@ -175,6 +198,30 @@ fn should_protect_a_parent_whose_key_has_another_type() {
         sql("DELETE FROM n2 WHERE id = 1").completes("DELETE 1"),
         sql("SELECT * FROM c2").returns_nothing(),
         sql("UPDATE n3 SET t = '2026-01-03'").fails("23503"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2432.
+#[test]
+fn should_find_an_indexed_child_key_with_a_different_storage_type() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE parent (id NUMERIC(6,2) PRIMARY KEY)",
+        "CREATE TABLE child (x INT REFERENCES parent(id))",
+        "CREATE INDEX child_x ON child(x)",
+        "INSERT INTO parent VALUES (1), (2)",
+        "INSERT INTO child VALUES (1)",
+    ]);
+    let script = [
+        sql("DELETE FROM parent WHERE id = 2").completes("DELETE 1"),
+        sql("DELETE FROM parent WHERE id = 1").fails("23503"),
+        sql("SELECT count(*) FROM parent WHERE id = 1").returns(&["1"]),
     ];
 
     // Act

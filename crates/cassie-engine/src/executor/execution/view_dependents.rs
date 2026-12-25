@@ -31,11 +31,23 @@ fn canonical_relation(cassie: &Cassie, written: &str) -> Option<String> {
         .get_collection(written)
         .map(|collection| collection.name)
         .or_else(|| cassie.catalog.get_view(written).map(|view| view.name))
+        .or_else(|| {
+            cassie
+                .catalog
+                .get_materialized_projection(written)
+                .filter(|projection| {
+                    projection
+                        .materialized
+                        .as_ref()
+                        .is_some_and(crate::catalog::is_sql_materialized_view)
+                })
+                .map(|projection| projection.collection)
+        })
 }
 
 fn same_relation(cassie: &Cassie, written: &str, target: &str) -> bool {
     canonical_relation(cassie, written)
-        .is_some_and(|stored| canonical_relation(cassie, target).is_none_or(|t| t == stored))
+        .is_some_and(|stored| canonical_relation(cassie, target).is_some_and(|t| t == stored))
 }
 
 /// Views whose definition reads `relation` directly.

@@ -330,12 +330,16 @@ fn should_drop_a_materialized_view_reached_through_a_plain_view() {
         "CREATE TABLE t (k INT)",
         "CREATE VIEW v AS SELECT k FROM t",
         "CREATE MATERIALIZED VIEW mv AS SELECT k FROM v",
+        "CREATE TABLE spare (k INT)",
+        "INSERT INTO spare VALUES (42)",
+        "CREATE VIEW keep AS SELECT k FROM spare",
     ]);
     let script = [
         sql("DROP VIEW v").fails("2BP01"),
         sql("DROP TABLE t CASCADE").completes("DROP TABLE"),
         sql("SELECT * FROM v").fails("42P01"),
         sql("SELECT * FROM mv").fails("42P01"),
+        sql("SELECT * FROM keep").returns(&["42"]),
     ];
 
     // Act

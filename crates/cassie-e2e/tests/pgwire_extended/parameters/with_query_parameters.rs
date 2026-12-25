@@ -402,6 +402,21 @@ fn should_store_the_text_of_a_selected_parameter_in_a_text_array() {
              WHEN NOT MATCHED THEN INSERT (n, va) VALUES (q.k, ARRAY[q.v])",
             "va",
         ),
+        (
+            "UPDATE w SET ta = CASE WHEN q.k = 1 THEN ARRAY[q.v] END \
+             FROM (SELECT 1 AS k, $1 AS v) q WHERE q.k = w.n",
+            "ta",
+        ),
+        (
+            "UPDATE w SET ta = (SELECT ARRAY[q.v]) FROM (SELECT 1 AS k, $1 AS v) q \
+             WHERE q.k = w.n",
+            "ta",
+        ),
+        (
+            "UPDATE w SET ta = ARRAY[(SELECT q.v)] FROM (SELECT 1 AS k, $1 AS v) q \
+             WHERE q.k = w.n",
+            "ta",
+        ),
     ];
 
     // Act
@@ -452,4 +467,51 @@ fn should_return_the_text_of_a_selected_timestamp_parameter() {
     // Assert
     let expected = row("{\"2026-01-02 03:04:05\"}");
     assert_eq!(actual, updates.map(|update| (update, expected.clone())));
+}
+
+#[test]
+fn should_keep_the_fraction_of_a_selected_parameter_beside_an_integer() {
+    // Arrange
+    let merge = "MERGE INTO w USING (SELECT 1 AS k, $1 AS v) q ON q.k = w.n \
+                 WHEN MATCHED THEN UPDATE SET";
+    let source = "FROM (SELECT 1 AS k, $1 AS v) q WHERE q.k = w.n";
+    let writes = [
+        (format!("{merge} na = ARRAY[q.v, 1]"), "{2.50,1.00}"),
+        (
+            format!("{merge} na = ARRAY[coalesce(q.v, 1), 1]"),
+            "{2.50,1.00}",
+        ),
+        (
+            format!("{merge} na = ARRAY[ARRAY[q.v], ARRAY[1]]"),
+            "{{2.50},{1.00}}",
+        ),
+        (
+            format!("UPDATE w SET (na, n) = (SELECT ARRAY[q.v, 1], 1) {source}"),
+            "{2.50,1.00}",
+        ),
+        (
+            format!("UPDATE w SET ta = ARRAY[q.v, 1] {source}"),
+            "{2.50,1}",
+        ),
+    ];
+    let expected = writes.clone().map(|(write, stored)| (write, row(stored)));
+
+    // Act
+    let actual = writes.map(|(write, _)| {
+        with_wire_fixture(move |fixture| async move {
+            let mut session = fixture.connect().await;
+            session
+                .rows("CREATE TABLE w (n INT PRIMARY KEY, na NUMERIC(8,2)[], ta TEXT[])")
+                .await;
+            session.rows("INSERT INTO w (n) VALUES (1)").await;
+            session.described_rows(&write, &[1700], &["2.50"]).await;
+            let stored = session
+                .rows("SELECT coalesce(na::text, ta::text) FROM w")
+                .await;
+            (write, stored)
+        })
+    });
+
+    // Assert
+    assert_eq!(actual, expected);
 }

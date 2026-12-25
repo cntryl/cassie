@@ -222,7 +222,8 @@ mod tests {
 
         // Assert
         for (outcome, (_, _, _, text)) in outcomes.into_iter().zip(cases) {
-            let decoded = outcome.expect("binary temporal array");
+            let decoded =
+                outcome.unwrap_or_else(|error| panic!("binary temporal array {text}: {error:?}"));
             let Value::Array(array) = &decoded.values[0] else {
                 panic!("array parameter");
             };

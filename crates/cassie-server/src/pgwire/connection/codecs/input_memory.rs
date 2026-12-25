@@ -26,12 +26,13 @@ pub(in crate::pgwire::connection) fn binary(
     };
     if let Some(element) = array_element {
         // SqlArray converts these inline temporal values to stored text.
-        // Include six-digit years, a BC suffix and microseconds where applicable.
+        // Admission counts backing capacity, including the formatter's growth
+        // when it appends an era, fractional seconds or the final UTC marker.
         let text_bound = binary_codec_for_oid(element)
             .ok()
             .and_then(|codec| match codec.kind {
-                BinaryCodecKind::Date | BinaryCodecKind::Time => Some(16),
-                BinaryCodecKind::Timestamp => Some(32),
+                BinaryCodecKind::Date | BinaryCodecKind::Time => Some(32),
+                BinaryCodecKind::Timestamp => Some(64),
                 _ => None,
             });
         return binary_array(input, |field| match text_bound {

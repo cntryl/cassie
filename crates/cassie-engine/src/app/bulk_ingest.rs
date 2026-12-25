@@ -607,8 +607,7 @@ pub fn copy_columns(
                     statement.table
                 ))
             })?;
-        let identity = field.name.to_ascii_lowercase();
-        if !names.insert(identity) {
+        if !names.insert(field.name.clone()) {
             return Err(cassie_runtime::DiagnosticError::new(
                 "42701",
                 format!("column \"{}\" specified more than once", field.name),

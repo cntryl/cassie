@@ -57,7 +57,11 @@ impl Cassie {
                                         name,
                                         &field.name,
                                     )
-                                    .then(|| field.name.clone())
+                                    .then(|| {
+                                        crate::sql::ColumnIdentifierPath::stored_field_key(
+                                            &field.name,
+                                        )
+                                    })
                                 })
                             })
                         };

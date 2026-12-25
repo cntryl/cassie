@@ -139,7 +139,10 @@ pub fn open_portal_page(
             if !spec.source_fields.iter().any(|source| {
                 crate::sql::ColumnIdentifierPath::matches_stored_field(source, &field.name)
             }) {
-                spec.source_fields.push(field.name.clone());
+                spec.source_fields
+                    .push(crate::sql::ColumnIdentifierPath::stored_field_key(
+                        &field.name,
+                    ));
             }
         }
     }
@@ -304,9 +307,11 @@ fn portal_projection_values<'a>(
             .into_iter()
             .flat_map(|schema| &schema.fields)
             .filter(move |_| wildcard)
-            .map(|field| field.name.as_str())
-            .chain(column)
-            .map(move |name| row.get(name).unwrap_or(&Value::Null))
+            .map(move |field| {
+                let key = crate::sql::ColumnIdentifierPath::stored_field_key(&field.name);
+                row.get(&key).unwrap_or(&Value::Null)
+            })
+            .chain(column.map(|name| row.get(name).unwrap_or(&Value::Null)))
     })
 }
 

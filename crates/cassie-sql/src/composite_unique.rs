@@ -96,13 +96,16 @@ pub fn is_composite_primary_key_member<A>(
 /// every `unique_name` that two or more UNIQUE columns share.
 #[must_use]
 pub fn composite_unique_constraints<A>(constraints: &[FieldConstraint<A>]) -> Vec<CompositeUnique> {
-    let mut groups = BTreeMap::<String, (String, Vec<(u32, String)>)>::new();
+    // Independently declared quoted columns can generate names that differ
+    // only by case. Their allocated OIDs identify separate constraints.
+    type Members = (String, Vec<(u32, String)>);
+    let mut groups = BTreeMap::<(Option<u32>, String), Members>::new();
     for constraint in constraints.iter().filter(|constraint| constraint.unique) {
         let Some(name) = constraint.unique_name.as_ref() else {
             continue;
         };
         groups
-            .entry(name.to_ascii_lowercase())
+            .entry((constraint.unique_oid, name.to_ascii_lowercase()))
             .or_insert_with(|| (name.clone(), Vec::new()))
             .1
             .push((
@@ -137,6 +140,7 @@ pub fn is_composite_unique_member<A>(
                 .iter()
                 .filter(|other| {
                     other.unique
+                        && other.unique_oid == constraint.unique_oid
                         && other
                             .unique_name
                             .as_ref()

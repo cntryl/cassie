@@ -166,22 +166,14 @@ fn fold_null_safe_default(expression: &str) -> Result<serde_json::Value, CassieE
             "DEFAULT must bind a scalar constant".into(),
         ));
     };
-    let expression = match select.projection.first() {
-        Some(SelectItem::Expr { expr, .. }) => expr.clone(),
-        Some(SelectItem::Function { function, .. })
-            if function.name == crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION =>
-        {
-            crate::sql::ast::Expr::Function(Box::new(function.clone()))
-        }
-        _ => {
-            return Err(CassieError::InvalidQuery(
-                "DEFAULT must bind a scalar constant".into(),
-            ))
-        }
+    let Some(SelectItem::Expr { expr, .. }) = select.projection.first() else {
+        return Err(CassieError::InvalidQuery(
+            "DEFAULT must bind a scalar constant".into(),
+        ));
     };
     let value = crate::executor::filter::evaluate_expr_value(
         &crate::executor::batch::BatchRow::new(Vec::new()),
-        &expression,
+        expr,
         &[],
         None,
         &std::collections::HashMap::new(),
@@ -216,14 +208,22 @@ fn fold_constant_default(
             "DEFAULT must bind a scalar constant".into(),
         ));
     };
-    let Some(SelectItem::Expr { expr, .. }) = select.projection.first() else {
-        return Err(CassieError::InvalidQuery(
-            "DEFAULT must bind a scalar constant".into(),
-        ));
+    let expression = match select.projection.first() {
+        Some(SelectItem::Expr { expr, .. }) => expr.clone(),
+        Some(SelectItem::Function { function, .. })
+            if function.name == crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION =>
+        {
+            crate::sql::ast::Expr::Function(Box::new(function.clone()))
+        }
+        _ => {
+            return Err(CassieError::InvalidQuery(
+                "DEFAULT must bind a scalar constant".into(),
+            ))
+        }
     };
     let value = crate::executor::filter::evaluate_expr_value(
         &crate::executor::batch::BatchRow::new(Vec::new()),
-        expr,
+        &expression,
         &[],
         None,
         &std::collections::HashMap::new(),

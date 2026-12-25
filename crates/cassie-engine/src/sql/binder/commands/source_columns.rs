@@ -1,13 +1,14 @@
 //! The columns of the relations that a joined write reads: `UPDATE ... FROM`,
 //! `DELETE ... USING` and `MERGE`.
 
-use super::super::{wildcard, BindingContext, Catalog, HashMap};
+use super::super::{column_list, identity_origin, wildcard, BindingContext, Catalog, HashMap};
 use super::mutations::{
     collection_qualifier, found_relations, leaf_columns, listed_columns, push_leaf,
 };
 use crate::sql::ast::{CommonTableExpression, MutationSourceField, QuerySource};
 use crate::sql::{projection_slot, ColumnIdentifierPath};
-use crate::types::{row_identity::is_row_identity_column, DataType};
+use crate::types::row_identity::{is_row_identity_column, ROW_IDENTITY_COLUMN};
+use crate::types::DataType;
 use cassie_runtime::CassieError;
 
 /// Lists the columns of each relation of a write's `source`. Binding it into
@@ -41,7 +42,7 @@ pub(super) fn source_leaves(
                     column_aliases: names,
                     ..
                 }) if matches!(**derived, QuerySource::Subquery { .. }) => {
-                    named_columns(derived_columns(derived, ctes, catalog)?, names)
+                    named_columns(derived_columns((inner, derived), ctes, catalog)?, names)
                 }
                 _ => {
                     let inner = found(inner)?;
@@ -69,7 +70,7 @@ pub(super) fn source_leaves(
         QuerySource::Subquery { alias, .. } => {
             let columns = match bound {
                 Some(derived @ QuerySource::Subquery { .. }) => {
-                    named_columns(derived_columns(derived, ctes, catalog)?, &[])
+                    named_columns(derived_columns((source, derived), ctes, catalog)?, &[])
                 }
                 _ => leaf_columns(&found(source)?, ctes, catalog)?,
             };
@@ -90,13 +91,21 @@ pub(super) fn source_leaves(
     }
 }
 
-/// The columns of a bound derived table, with `_id` for a hidden row identity.
+/// The columns of a derived table, given as written and as `bound`, with `_id`
+/// for a hidden row identity. Binding calls the one of a `relation.*` `id`.
 fn derived_columns(
-    derived: &QuerySource,
+    (written, bound): (&QuerySource, &QuerySource),
     ctes: &[CommonTableExpression],
     catalog: &Catalog,
 ) -> Result<Vec<(String, DataType)>, CassieError> {
-    let fields = wildcard::held_star_fields(derived, ctes, catalog, &HashMap::new(), &[])?;
+    let mut fields = wildcard::held_star_fields(bound, ctes, catalog, &HashMap::new(), &[])?;
+    let starred = matches!(written, QuerySource::Subquery { select, .. }
+        if column_list::has_star(&select.projection));
+    if starred {
+        for index in identity_origin::bound_positions(bound, fields.len(), ctes, catalog) {
+            fields[index].name = ROW_IDENTITY_COLUMN.to_owned();
+        }
+    }
     Ok(fields
         .into_iter()
         .map(|field| {

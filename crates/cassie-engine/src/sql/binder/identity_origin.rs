@@ -125,6 +125,18 @@ pub(super) fn written_positions(
     identities(held.as_deref(), held.as_ref().map_or(0, Vec::len))
 }
 
+/// The positions of the row identities among the `width` columns of `source`,
+/// whose names are bound.
+pub(super) fn bound_positions(
+    source: &QuerySource,
+    width: usize,
+    ctes: &[CommonTableExpression],
+    catalog: &Catalog,
+) -> Vec<usize> {
+    let held = source_columns(source, &written_scope(ctes, catalog), catalog);
+    identities(held.as_deref(), width)
+}
+
 /// The positions of the row identities among the columns of `cte` as written,
 /// after the queries `earlier` of its list.
 pub(super) fn written_cte_positions(

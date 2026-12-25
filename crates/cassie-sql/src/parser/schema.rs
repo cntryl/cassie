@@ -79,7 +79,12 @@ pub(super) fn parse_column_declaration_list(raw: &str) -> Result<Vec<String>, Sq
 
 pub(super) fn parse_create_table_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
     let trimmed = sql.trim().trim_end_matches(';').trim();
-    let rest = trimmed[12..].trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let rest = if starts_with_keyword(&lower, "create unlogged table") {
+        trimmed["CREATE UNLOGGED TABLE".len()..].trim()
+    } else {
+        trimmed["CREATE TABLE".len()..].trim()
+    };
 
     let (if_not_exists, rest) = parse_if_not_exists(rest);
     if let Some(statement) =

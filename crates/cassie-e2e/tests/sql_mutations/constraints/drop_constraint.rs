@@ -354,3 +354,48 @@ fn should_accept_drop_constraint_if_exists_for_missing_name() {
 
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn should_refuse_a_missing_constraint_with_sqlstate_42704() {
+    // Arrange
+    let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(&session, "CREATE TABLE s (v INT NOT NULL)", vec![])
+        .expect("create table");
+
+    // Act
+    let error = cassie
+        .execute_sql(&session, "ALTER TABLE s DROP CONSTRAINT s_v_check", vec![])
+        .expect_err("missing constraint");
+
+    // Assert
+    assert_eq!(error.sql_state(), "42704");
+}
+
+#[test]
+fn should_name_an_unnamed_unique_constraint_as_postgresql_does() {
+    // Arrange
+    let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(&session, "CREATE TABLE un (v INT UNIQUE)", vec![])
+        .expect("create table");
+
+    // Act
+    let result = cassie
+        .execute_sql(
+            &session,
+            "SELECT conname FROM pg_constraint WHERE conrelid = 'un'::regclass",
+            vec![],
+        )
+        .expect("read constraint catalog");
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        &[vec![cassie::types::Value::String("un_v_key".into())]]
+    );
+}

@@ -33,7 +33,18 @@ pub(super) fn alter_table_drop_constraint(
         name,
         if_exists,
     )
-    .map_err(QueryError::General)?;
+    .map_err(|_| {
+        QueryError::Cassie(
+            cassie_runtime::DiagnosticError::new(
+                "42704",
+                format!(
+                    "constraint \"{name}\" of relation \"{}\" does not exist",
+                    cassie_core::catalog::scope::local_name(table)
+                ),
+            )
+            .into(),
+        )
+    })?;
     let Some(mut plan) = plan else {
         return Ok(());
     };

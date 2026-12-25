@@ -427,11 +427,14 @@ impl<'a> ConstraintNameMatcher<'a> {
     fn new(table: &'a str, requested: &'a str) -> Self {
         // generated_constraint_name spells this as "<local table>_<field>_<kind>".
         // Only the kind can be separated by suffix because the other parts can contain underscores.
-        let suffixes: [(ConstraintKind, &[u8]); 4] = [
+        let suffixes: [(ConstraintKind, &[u8]); 7] = [
             (ConstraintKind::PrimaryKey, b"_primary_key"),
+            (ConstraintKind::PrimaryKey, b"_pkey"),
             (ConstraintKind::Unique, b"_unique"),
+            (ConstraintKind::Unique, b"_key"),
             (ConstraintKind::Check, b"_check"),
             (ConstraintKind::ForeignKey, b"_foreign_key"),
+            (ConstraintKind::ForeignKey, b"_fkey"),
         ];
         let generated = suffixes.into_iter().find_map(|(kind, suffix)| {
             let prefix_len = requested.len().checked_sub(suffix.len())?;

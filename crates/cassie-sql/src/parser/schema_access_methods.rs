@@ -117,6 +117,18 @@ mod tests {
     use crate::sql::parser;
 
     #[test]
+    fn should_parse_unlogged_table_as_an_ordinary_table() {
+        // Arrange
+        let sql = "CREATE UNLOGGED TABLE ul (id INT)";
+
+        // Act
+        let parsed = parser::parse_statement(sql);
+
+        // Assert
+        assert!(parsed.is_ok(), "CREATE UNLOGGED TABLE: {parsed:?}");
+    }
+
+    #[test]
     fn should_parse_create_table_using_heap() {
         // Arrange
         let sql = "CREATE TABLE heap_table (id INT) USING heap";

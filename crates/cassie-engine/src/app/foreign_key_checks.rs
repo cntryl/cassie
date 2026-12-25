@@ -7,6 +7,14 @@ use cassie_runtime::CassieError;
 const REFERENCE_SCAN_BATCH_SIZE: usize = 1024;
 
 #[derive(Debug, Clone)]
+pub(crate) struct RetypedForeignKeyRow {
+    pub(crate) table: String,
+    pub(crate) field: String,
+    pub(crate) data_type: crate::types::DataType,
+    pub(crate) payloads: Vec<serde_json::Value>,
+}
+
+#[derive(Debug, Clone)]
 struct ForeignKeyReference {
     column: String,
     constraint_name: Option<String>,
@@ -84,6 +92,165 @@ impl ForeignKeyReferences {
 }
 
 impl Cassie {
+    /// Validates existing FOREIGN KEY references against the rows that
+    /// `ALTER COLUMN ... TYPE ... USING` will publish.
+    pub(crate) fn validate_retyped_foreign_keys(
+        &self,
+        session: Option<&CassieSession>,
+        retypes: &[RetypedForeignKeyRow],
+    ) -> Result<(), CassieError> {
+        if retypes.is_empty() {
+            return Ok(());
+        }
+        for collection in self.catalog.list_collections_canonical() {
+            let child = &collection.name;
+            for constraint in self.catalog.get_constraints(child) {
+                let (Some(parent), Some(parent_field)) = (
+                    constraint.references_table.as_deref(),
+                    constraint.references_field.as_deref(),
+                ) else {
+                    continue;
+                };
+                let parent = self
+                    .catalog
+                    .get_schema(parent)
+                    .map_or_else(|| parent.to_string(), |schema| schema.collection);
+                let child_type = retypes
+                    .iter()
+                    .find(|retype| {
+                        crate::catalog::name_matches(&retype.table, child)
+                            && crate::sql::ColumnIdentifierPath::same_stored_field(
+                                &retype.field,
+                                &constraint.field,
+                            )
+                    })
+                    .map(|retype| retype.data_type.clone())
+                    .or_else(|| {
+                        self.catalog
+                            .get_schema(child)?
+                            .fields
+                            .into_iter()
+                            .find(|field| {
+                                crate::sql::ColumnIdentifierPath::same_stored_field(
+                                    &field.name,
+                                    &constraint.field,
+                                )
+                            })
+                            .map(|field| field.data_type)
+                    });
+                let parent_type = retypes
+                    .iter()
+                    .find(|retype| {
+                        crate::catalog::name_matches(&retype.table, &parent)
+                            && crate::sql::ColumnIdentifierPath::same_stored_field(
+                                &retype.field,
+                                parent_field,
+                            )
+                    })
+                    .map(|retype| retype.data_type.clone())
+                    .or_else(|| {
+                        self.catalog
+                            .get_schema(&parent)?
+                            .fields
+                            .into_iter()
+                            .find(|field| {
+                                crate::sql::ColumnIdentifierPath::same_stored_field(
+                                    &field.name,
+                                    parent_field,
+                                )
+                            })
+                            .map(|field| field.data_type)
+                    });
+                let (Some(child_type), Some(parent_type)) = (child_type, parent_type) else {
+                    continue;
+                };
+
+                let child_payloads = retypes
+                    .iter()
+                    .find(|retype| {
+                        crate::catalog::name_matches(&retype.table, child)
+                            && crate::sql::ColumnIdentifierPath::same_stored_field(
+                                &retype.field,
+                                &constraint.field,
+                            )
+                    })
+                    .map(|retype| retype.payloads.clone())
+                    .map(Ok)
+                    .unwrap_or_else(|| {
+                        self.scan_documents_batched_for_session(
+                            session,
+                            child,
+                            REFERENCE_SCAN_BATCH_SIZE,
+                        )
+                        .map(|batches| {
+                            batches
+                                .into_iter()
+                                .flatten()
+                                .map(|document| document.payload)
+                                .collect::<Vec<_>>()
+                        })
+                    })?;
+                let parent_payloads = retypes
+                    .iter()
+                    .find(|retype| {
+                        crate::catalog::name_matches(&retype.table, &parent)
+                            && crate::sql::ColumnIdentifierPath::same_stored_field(
+                                &retype.field,
+                                parent_field,
+                            )
+                    })
+                    .map(|retype| retype.payloads.clone())
+                    .map(Ok)
+                    .unwrap_or_else(|| {
+                        self.scan_documents_batched_for_session(
+                            session,
+                            &parent,
+                            REFERENCE_SCAN_BATCH_SIZE,
+                        )
+                        .map(|batches| {
+                            batches
+                                .into_iter()
+                                .flatten()
+                                .map(|document| document.payload)
+                                .collect::<Vec<_>>()
+                        })
+                    })?;
+
+                let mut parent_keys =
+                    std::collections::BTreeSet::<crate::types::semantic::SemanticKey>::new();
+                for payload in &parent_payloads {
+                    let Some(value) = payload
+                        .as_object()
+                        .and_then(|object| object.get(parent_field))
+                        .filter(|value| !value.is_null())
+                    else {
+                        continue;
+                    };
+                    parent_keys.insert(retyped_foreign_key_key(&parent_type, value));
+                }
+                for payload in &child_payloads {
+                    let Some(value) = payload
+                        .as_object()
+                        .and_then(|object| object.get(&constraint.field))
+                        .filter(|value| !value.is_null())
+                    else {
+                        continue;
+                    };
+                    if !parent_keys.contains(&retyped_foreign_key_key(&child_type, value)) {
+                        return Err(CassieError::ForeignKeyViolation {
+                            constraint: constraint.foreign_key_constraint_name(child),
+                            table: child.to_string(),
+                            column: constraint.field.clone(),
+                            referenced_table: parent.clone(),
+                            referenced_column: parent_field.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Validates existing rows against newly added FOREIGN KEY constraints.
     pub(crate) fn validate_existing_foreign_key_rows(
         &self,
@@ -303,6 +470,29 @@ pub(super) fn foreign_key_value_key(
         value => crate::types::Value::Json(value.clone()),
     };
     crate::types::semantic::SemanticKey::single(&value)
+}
+
+fn retyped_foreign_key_key(
+    data_type: &crate::types::DataType,
+    value: &serde_json::Value,
+) -> crate::types::semantic::SemanticKey {
+    use crate::types::extended::{index_key, ExtendedType};
+
+    let canonical = cassie_storage::adapter::canonical_field_value(data_type, value)
+        .unwrap_or_else(|| value.clone());
+    let carrier = match data_type.flattened() {
+        crate::types::DataType::Extended(ExtendedType::Interval { .. }) => {
+            index_key::interval_index_carrier(&canonical)
+        }
+        crate::types::DataType::Extended(ExtendedType::Numeric(_)) => {
+            index_key::numeric_index_carrier(&canonical)
+        }
+        crate::types::DataType::Extended(ExtendedType::Real) => {
+            index_key::real_stored_index_carrier(&canonical)
+        }
+        _ => None,
+    };
+    foreign_key_value_key(carrier.as_ref().unwrap_or(&canonical))
 }
 
 #[cfg(test)]

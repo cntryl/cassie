@@ -4,6 +4,7 @@ use crate::catalog::RoleGrantTarget;
 use cassie_core::catalog::quoted_legacy_role_name;
 use cassie_runtime::CassieError;
 use cassie_runtime::CatalogObjectKind;
+use cassie_runtime::DiagnosticError;
 use std::collections::HashSet;
 
 #[cfg(test)]
@@ -532,6 +533,70 @@ impl Cassie {
                 name: normalized,
             });
         };
+        let object_grants = self
+            .midge
+            .list_role_object_grants()
+            .map_err(CassieError::from)?;
+        if object_grants
+            .iter()
+            .any(|grant| grant.role_id == observed.object_id)
+        {
+            return Err(CassieError::from(
+                DiagnosticError::new(
+                    "2BP01",
+                    format!(
+                        "role \"{}\" cannot be dropped because some objects depend on it",
+                        observed.name
+                    ),
+                )
+                .with_detail("Drop the dependent objects or revoke the role's privileges first."),
+            ));
+        }
+        let owner_oid =
+            crate::catalog::object_identity::catalog_role_oid(&observed).unwrap_or_default();
+        let owns_objects = owner_oid != 0
+            && (self
+                .catalog
+                .list_composite_types()
+                .iter()
+                .any(|object| object.owner_oid == owner_oid)
+                || self
+                    .catalog
+                    .list_enum_types()
+                    .iter()
+                    .any(|object| object.owner_oid == owner_oid)
+                || self
+                    .catalog
+                    .list_domain_types()
+                    .iter()
+                    .any(|object| object.owner_oid == owner_oid)
+                || self
+                    .catalog
+                    .list_functions()
+                    .iter()
+                    .any(|object| object.owner_oid == owner_oid)
+                || self
+                    .catalog
+                    .list_procedures()
+                    .iter()
+                    .any(|object| object.owner_oid == owner_oid)
+                || self
+                    .catalog
+                    .list_extensions()
+                    .iter()
+                    .any(|object| object.owner_oid == owner_oid));
+        if owns_objects {
+            return Err(CassieError::from(
+                DiagnosticError::new(
+                    "2BP01",
+                    format!(
+                        "role \"{}\" cannot be dropped because some objects depend on it",
+                        observed.name
+                    ),
+                )
+                .with_detail("Reassign or drop the objects owned by the role first."),
+            ));
+        }
 
         let removed = self.with_current_role(&observed, |role| {
             if role.is_admin {
@@ -567,6 +632,8 @@ impl Cassie {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::{RoleGrantTarget, RoleObjectGrantMeta, RoleObjectPrivilege};
+    use std::collections::BTreeSet;
 
     fn cassie() -> Cassie {
         Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default())
@@ -632,5 +699,59 @@ mod tests {
         // Assert
         assert!(matches!(result, Err(CassieError::Planner(_))));
         assert!(authentication.is_ok());
+    }
+
+    #[test]
+    fn should_refuse_drop_role_with_object_privileges_and_start_recreated_role_clean() {
+        // Arrange
+        let cassie = cassie();
+        cassie.startup().expect("Cassie startup");
+        cassie
+            .create_role_in_database("rr", false, None, false, "postgres")
+            .expect("create role");
+        let role = cassie
+            .find_role("rr")
+            .expect("find role")
+            .expect("stored role");
+        let grant = RoleObjectGrantMeta {
+            database_family: cassie
+                .catalog
+                .get_database("postgres")
+                .expect("postgres database")
+                .physical_family,
+            role_id: role.object_id,
+            target: RoleGrantTarget::Table(41),
+            privileges: BTreeSet::from([RoleObjectPrivilege::Select]),
+        };
+        cassie
+            .midge
+            .update_role_object_grant(&grant, &[RoleObjectPrivilege::Select], true)
+            .expect("grant table");
+
+        // Act
+        let refused = cassie.drop_role("rr", false);
+        cassie
+            .midge
+            .update_role_object_grant(&grant, &[RoleObjectPrivilege::Select], false)
+            .expect("revoke table");
+        cassie.drop_role("rr", false).expect("drop role");
+        cassie
+            .create_role_in_database("rr", false, None, false, "postgres")
+            .expect("recreate role");
+        let replacement = cassie
+            .find_role("rr")
+            .expect("find replacement")
+            .expect("replacement role");
+        let leftover = cassie
+            .midge
+            .list_role_object_grants()
+            .expect("list grants")
+            .into_iter()
+            .filter(|grant| grant.role_id == replacement.object_id)
+            .count();
+
+        // Assert
+        assert_eq!(refused.expect_err("dependent role").sql_state(), "2BP01");
+        assert_eq!(leftover, 0);
     }
 }

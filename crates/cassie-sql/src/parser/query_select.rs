@@ -28,6 +28,15 @@ pub(super) fn parse_select_statement(
         .trim_end_matches(';')
         .trim();
     let (trimmed, parenthesized) = strip_query_parentheses(trimmed)?;
+    if let Some(end) = crate::parser::lexical::pattern_end(trimmed, 0, "table") {
+        let source = crate::parser::lexical::trim_separators(&trimmed[end..]);
+        if !source.is_empty() {
+            let select = format!("SELECT * FROM {source}");
+            let mut parsed = parse_select_statement(&select, withs, recursive)?;
+            parsed.raw_sql = sql.trim().trim_end_matches(';').trim().to_string();
+            return Ok(parsed);
+        }
+    }
     // Parentheses hold a whole query, its `WITH` list included. A second list
     // after a first one is refused below.
     if parenthesized
@@ -536,6 +545,7 @@ pub(super) fn parse_global_result_clauses(rest: &str) -> Result<ResultClauses, S
 fn ensure_select_statement(sql: &str) -> Result<(), SqlError> {
     if crate::parser::lexical::pattern_end(sql, 0, "select").is_some()
         || crate::parser::lexical::pattern_end(sql, 0, "values").is_some()
+        || crate::parser::lexical::pattern_end(sql, 0, "table").is_some()
     {
         Ok(())
     } else {

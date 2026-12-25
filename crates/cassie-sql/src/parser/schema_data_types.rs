@@ -253,4 +253,32 @@ mod tests {
             ["address", "address", "address", "unregistered_type"],
         );
     }
+
+    #[test]
+    fn should_parse_multiword_type_names_as_arrays() {
+        // Arrange
+        let types = [
+            "DOUBLE PRECISION[]",
+            "CHARACTER VARYING(5)[]",
+            "TIMESTAMP WITH TIME ZONE[]",
+            "TIME WITHOUT TIME ZONE[]",
+        ];
+
+        // Act
+        let parsed = types.map(parse_data_type);
+
+        // Assert
+        assert_eq!(
+            parsed[0].as_ref(),
+            Ok(&DataType::Array(Box::new(DataType::Float)))
+        );
+        assert_eq!(
+            parsed[1].as_ref(),
+            Ok(&DataType::Array(Box::new(DataType::Varchar {
+                length: Some(5)
+            })))
+        );
+        assert!(parsed[2].is_ok());
+        assert!(parsed[3].is_ok());
+    }
 }

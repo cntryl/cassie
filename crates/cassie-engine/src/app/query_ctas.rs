@@ -56,7 +56,7 @@ impl Cassie {
             ));
         };
         if statement.if_not_exists && scoped.catalog.relation_exists(&bound_target.table) {
-            return command_result("SELECT 0", controls);
+            return command_result("CREATE TABLE AS", controls);
         }
 
         let transaction_active = session.is_transaction_active();
@@ -148,22 +148,22 @@ impl Cassie {
             mode,
             (controls, authority),
         )?;
-        let row_count = if as_query.with_data {
+        if as_query.with_data {
             if matches!(
                 &as_query.query.statement,
                 QueryStatement::SessionObject(SessionObjectStatement::Execute(_))
             ) {
-                self.execute_prepared_ctas_rows(
+                let _ = self.execute_prepared_ctas_rows(
                     session,
                     target,
                     as_query,
                     (source_parameters, declared_oids, wire_output),
                     mode,
                     (controls, authority),
-                )?
+                )?;
             } else {
                 let insert = self.ctas_insert(session, target, &as_query.query)?;
-                let inserted = self.execute_bound_statement_for_operation(
+                let _ = self.execute_bound_statement_for_operation(
                     session,
                     insert.clone(),
                     crate::runtime::sql_fingerprint(&insert),
@@ -171,13 +171,10 @@ impl Cassie {
                     mode,
                     (controls, authority),
                 )?;
-                affected_rows(&inserted)
             }
-        } else {
-            0
-        };
+        }
 
-        command_result(&format!("SELECT {row_count}"), controls)
+        command_result("CREATE TABLE AS", controls)
     }
 
     /// The `INSERT` that fills the new table. The text of an `INSERT` does not
@@ -385,15 +382,6 @@ fn command_result(
     let mut result = QueryResult::try_builder(controls)?;
     result.try_set_command(command)?;
     result.finish()
-}
-
-fn affected_rows(result: &QueryResult) -> u64 {
-    result
-        .command()
-        .split_whitespace()
-        .last()
-        .and_then(|count| count.parse().ok())
-        .unwrap_or(0)
 }
 
 fn row_memory_bytes(row: &[Value]) -> Result<usize, CassieError> {

@@ -960,8 +960,9 @@ fn validate_alter_drop_column(
         .iter()
         .any(|field| crate::sql::ColumnIdentifierPath::matches_stored_field(name, field));
     if !exists && !if_exists {
-        return Err(CassieError::Planner(format!(
-            "ALTER TABLE '{table}' has no field '{name}'"
+        return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
+            "42703",
+            format!("column \"{name}\" of relation \"{table}\" does not exist"),
         )));
     }
     Ok(())

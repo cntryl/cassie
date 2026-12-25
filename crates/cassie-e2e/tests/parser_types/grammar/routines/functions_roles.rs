@@ -53,6 +53,47 @@ fn should_parse_create_procedure_statement() {
 }
 
 #[test]
+fn should_parse_typed_and_quoted_procedure_arguments() {
+    // Arrange
+    let statements = [
+        r#"CREATE PROCEDURE z1 (n NUMERIC(10,2)) AS "noop""#,
+        r#"CREATE PROCEDURE z2 (n VARCHAR(5)) AS "noop""#,
+        r#"CREATE PROCEDURE z3 ("a)b" DOUBLE PRECISION[]) AS "noop""#,
+    ];
+
+    // Act
+    let parsed = statements.map(|sql| parse_statement(sql));
+
+    // Assert
+    for result in parsed {
+        let parsed = result.expect("typed procedure argument");
+        let QueryStatement::CreateProcedure(statement) = parsed.statement else {
+            panic!("expected create procedure");
+        };
+        assert_eq!(statement.args.len(), 1);
+    }
+}
+
+#[test]
+fn should_parse_expressions_as_call_arguments() {
+    // Arrange
+    let sql = "CALL p(1 + 1)";
+
+    // Act
+    let parsed = parse_statement(sql).expect("parse CALL expression");
+
+    // Assert
+    let QueryStatement::CallProcedure(call) = parsed.statement else {
+        panic!("expected CALL");
+    };
+    assert_eq!(call.args.len(), 1);
+    assert!(matches!(
+        call.args[0],
+        cassie::sql::ast::Expr::Binary { .. }
+    ));
+}
+
+#[test]
 fn should_reject_unknown_function_during_binding() {
     // Arrange
     let cassie = crate::support_sql::new_in_memory_cassie().unwrap();

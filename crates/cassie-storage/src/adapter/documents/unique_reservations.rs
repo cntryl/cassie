@@ -201,7 +201,7 @@ impl Midge {
             targets.push((
                 key,
                 UniqueReservationDescriptor::UniqueIndex(Box::new(unique_index_violation(
-                    index, collection,
+                    index, collection, &values,
                 ))),
             ));
         }

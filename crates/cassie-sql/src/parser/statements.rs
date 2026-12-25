@@ -13,8 +13,8 @@ pub use transaction::{parse_terminal_transaction_control, parse_transaction_mode
 
 use super::expr::{parse_expr_token, split_csv};
 use super::schema::{
-    parse_constraint_literal, parse_data_type, parse_if_exists, parse_if_not_exists,
-    starts_with_keyword, tokenize_schema_field,
+    parse_constraint_literal, parse_data_type, parse_identifier, parse_if_exists,
+    parse_if_not_exists, starts_with_keyword, tokenize_schema_field,
 };
 use super::{
     find_top_level_keyword, parse_statement, CallProcedureStatement, CreateFunctionStatement,
@@ -218,11 +218,10 @@ pub(super) fn parse_create_procedure_statement(sql: &str) -> Result<ParsedStatem
         return Err(SqlError::new("CREATE PROCEDURE requires a name".into()));
     }
 
-    let rest = &rest[name_end + 1..];
-    let close = rest
-        .find(')')
+    let rest = &rest[name_end..];
+    let close = super::lexical::matching_paren(rest, 0)
         .ok_or_else(|| SqlError::new("CREATE PROCEDURE argument list is missing ')'".into()))?;
-    let args_raw = rest[..close].trim();
+    let args_raw = rest[1..close].trim();
 
     let args = parse_function_args(args_raw)?;
     let mut remaining = rest[(close + 1)..].trim_start();
@@ -409,7 +408,7 @@ pub(super) fn parse_call_statement(sql: &str) -> Result<ParsedStatement, SqlErro
     } else {
         split_csv(args_raw)
             .into_iter()
-            .map(parse_expr_token)
+            .map(super::expr::parse_expression)
             .collect::<Result<Vec<_>, _>>()?
     };
 
@@ -451,7 +450,7 @@ pub(super) fn parse_function_args(raw: &str) -> Result<Vec<FunctionArg>, SqlErro
             return Err(SqlError::new("invalid function argument".into()));
         }
 
-        let name = parts[0].trim();
+        let name = parse_identifier(parts[0].trim())?;
         if name.is_empty() || name.contains(',') {
             return Err(SqlError::new("invalid function argument".into()));
         }

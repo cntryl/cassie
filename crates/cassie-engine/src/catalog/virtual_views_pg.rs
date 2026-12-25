@@ -52,17 +52,23 @@ pub(super) fn namespace_schema() -> Vec<(String, DataType)> {
 pub(super) fn class_schema() -> Vec<(String, DataType)> {
     vec![
         oid("oid"),
-        text("relname"),
-        text("relkind"),
+        ("relname".to_owned(), DataType::Name),
+        ("relkind".to_owned(), DataType::Char { length: Some(1) }),
         oid("relam"),
         oid("relnamespace"),
         int("relnamespace_oid"),
         oid("reltoastrelid"),
         oid("reltype"),
-        int("relowner"),
+        oid("relowner"),
         bool("relhasindex"),
-        text("relpersistence"),
-        int("reltuples"),
+        (
+            "relpersistence".to_owned(),
+            DataType::Char { length: Some(1) },
+        ),
+        (
+            "reltuples".to_owned(),
+            DataType::Extended(cassie_core::types::extended::ExtendedType::Real),
+        ),
         text_array("relacl"),
         text("reloptions"),
         ("relchecks".to_owned(), DataType::SmallInt),
@@ -73,7 +79,10 @@ pub(super) fn class_schema() -> Vec<(String, DataType)> {
         bool("relispartition"),
         oid("reltablespace"),
         oid("reloftype"),
-        text("relreplident"),
+        (
+            "relreplident".to_owned(),
+            DataType::Char { length: Some(1) },
+        ),
         text("relpartbound"),
     ]
 }
@@ -86,19 +95,25 @@ pub(super) fn attribute_schema() -> Vec<(String, DataType)> {
     vec![
         oid("attrelid"),
         int("attrelid_oid"),
-        text("attname"),
-        int("attnum"),
+        ("attname".to_owned(), DataType::Name),
+        ("attnum".to_owned(), DataType::SmallInt),
         oid("atttypid"),
         bool("attnotnull"),
         int("atttypmod"),
         bool("atthasdef"),
         bool("attisdropped"),
-        text("attidentity"),
-        text("attgenerated"),
-        text("attstorage"),
-        text("attcompression"),
+        ("attidentity".to_owned(), DataType::Char { length: Some(1) }),
+        (
+            "attgenerated".to_owned(),
+            DataType::Char { length: Some(1) },
+        ),
+        ("attstorage".to_owned(), DataType::Char { length: Some(1) }),
+        (
+            "attcompression".to_owned(),
+            DataType::Char { length: Some(1) },
+        ),
         oid("attcollation"),
-        int("attstattarget"),
+        ("attstattarget".to_owned(), DataType::SmallInt),
         text_array("attacl"),
     ]
 }

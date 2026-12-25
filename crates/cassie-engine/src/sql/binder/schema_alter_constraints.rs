@@ -15,6 +15,44 @@ use cassie_runtime::DiagnosticError;
 /// does one that renames, which PostgreSQL takes only alone.
 pub(super) fn in_key_order(operations: &[AlterTableOperation]) -> Vec<AlterTableOperation> {
     let mut ordered = operations.to_vec();
+    let replacing = |operation: &AlterTableOperation| match operation {
+        AlterTableOperation::DropColumn { field, .. } => Some(field.as_str()),
+        AlterTableOperation::AddColumn { field, .. } => Some(field.as_str()),
+        _ => None,
+    };
+    let replacement_fields = ordered
+        .iter()
+        .filter_map(replacing)
+        .collect::<std::collections::BTreeSet<_>>();
+    if replacement_fields.iter().any(|field| {
+        ordered.iter().any(|operation| {
+            matches!(
+                operation,
+                AlterTableOperation::DropColumn { field: dropped, .. }
+                    if dropped == *field
+            )
+        }) && ordered.iter().any(|operation| {
+            matches!(
+                operation,
+                AlterTableOperation::AddColumn { field: added, .. }
+                    if added == *field
+            )
+        })
+    }) {
+        ordered.sort_by_key(|operation| match operation {
+            AlterTableOperation::DropColumn { field, .. }
+                if replacement_fields.contains(field.as_str()) =>
+            {
+                0
+            }
+            AlterTableOperation::AddColumn { field, .. }
+                if replacement_fields.contains(field.as_str()) =>
+            {
+                1
+            }
+            _ => 2,
+        });
+    }
     let changes_type = |operation: &AlterTableOperation| {
         matches!(operation, AlterTableOperation::AlterColumnType { .. })
     };

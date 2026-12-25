@@ -625,12 +625,10 @@ pub(crate) fn attach_types<'a>(
     schema: Option<&CollectionSchema>,
 ) {
     if !schema.is_some_and(|schema| {
-        schema.fields.iter().any(|field| {
-            matches!(
-                field.data_type,
-                DataType::Array(_) | DataType::Jsonb | DataType::Char { .. }
-            )
-        })
+        schema
+            .fields
+            .iter()
+            .any(|field| field.data_type.travels_with_rows())
     }) {
         return;
     }

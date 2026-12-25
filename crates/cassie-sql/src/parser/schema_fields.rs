@@ -467,6 +467,17 @@ pub(super) fn apply_default_constraint(
         constraint.default_sequence = None;
         return Ok(());
     }
+    // A literal takes the type of its column, as in INSERT. A decimal number is
+    // folded as an expression, which keeps every digit.
+    let literal = parse_constant_literal(raw)
+        .ok()
+        .filter(|literal| !literal.is_f64());
+    if let Some(literal) = literal {
+        constraint.default_value = Some(literal);
+        constraint.default_expression = None;
+        constraint.default_sequence = None;
+        return Ok(());
+    }
     if let Ok(expression) = crate::parser::parse_expression(raw) {
         let object_dependent = expression.any_descendant_or_self(&mut |node| {
             matches!(

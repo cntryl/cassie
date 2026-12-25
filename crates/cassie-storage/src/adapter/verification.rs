@@ -450,12 +450,10 @@ impl Midge {
         payload: &serde_json::Value,
     ) -> Result<(), CassieError> {
         let encoded = encode_row(row_schema, payload)?;
-        let canonical = crate::row_blob::decode_row(row_schema, &encoded, |raw| {
-            serde_json::from_slice::<serde_json::Value>(raw)
-        })
-        .map_err(|error| {
-            CassieError::Storage(format!("canonical row hash decode failed: {error:?}"))
-        })?;
+        // The decoder of every other read, which takes no key of a document for
+        // a marker of the JSON parser.
+        let canonical =
+            crate::adapter::error::decode_row_with_hooks(row_schema, &encoded, tx.value_hooks())?;
         let record =
             compute_row_hash_record(collection, collection, None, row_schema, row_id, &canonical);
         write_row_hash_record_to_tx(tx, &record)

@@ -160,12 +160,7 @@ pub(super) fn null_row(
     }
     let data_types = fields
         .iter()
-        .any(|field| {
-            matches!(
-                field.data_type,
-                crate::types::DataType::Array(_) | crate::types::DataType::Char { .. }
-            )
-        })
+        .any(|field| field.data_type.travels_with_rows())
         .then(|| {
             fields
                 .iter()
@@ -233,14 +228,10 @@ pub(super) fn attach_types(
     };
     let fields = source_fields(env, source, &namespace)
         .map_err(|error| QueryError::General(error.to_string()))?;
-    if !fields.iter().any(|field| {
-        matches!(
-            field.data_type,
-            crate::types::DataType::Array(_)
-                | crate::types::DataType::Char { .. }
-                | crate::types::DataType::Jsonb
-        )
-    }) {
+    if !fields
+        .iter()
+        .any(|field| field.data_type.travels_with_rows())
+    {
         return Ok(());
     }
     let retained = batches.iter().flatten().any(BatchRow::has_lease);

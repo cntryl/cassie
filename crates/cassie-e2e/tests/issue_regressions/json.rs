@@ -484,3 +484,39 @@ fn should_refuse_default_null_in_a_required_jsonb_column() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// The text of a `json` column is a document, not a string, also in a table
+/// without a `jsonb` or array column.
+///
+/// Refs #2305.
+#[test]
+fn should_read_the_text_of_a_json_column_as_a_document() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, j JSON)",
+        r#"INSERT INTO t VALUES (1, '{"a":  1}'), (2, '"{}"'), (3, 'null'), (4, NULL)"#,
+    ]);
+    let script = [
+        sql("SELECT j::jsonb, to_jsonb(j) FROM t ORDER BY id").returns(&[
+            r#"{"a": 1}|{"a": 1}"#,
+            r#""{}"|"{}""#,
+            "null|null",
+            "NULL|NULL",
+        ]),
+        sql("SELECT j #>> '{}' FROM t ORDER BY id").returns(&[
+            r#"{"a":  1}"#,
+            "{}",
+            "NULL",
+            "NULL",
+        ]),
+        sql("SELECT json_agg(j ORDER BY id) FROM t").returns(&[r#"[{"a":  1}, "{}", null, null]"#]),
+        sql("SELECT x::jsonb FROM (SELECT j AS x, id FROM t) q WHERE id = 1")
+            .returns(&[r#"{"a": 1}"#]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

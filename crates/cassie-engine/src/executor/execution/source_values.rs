@@ -121,15 +121,7 @@ fn semantic_types(
                         return true;
                     }
                 }
-                matches!(
-                    expr,
-                    Expr::Cast {
-                        data_type: crate::types::DataType::Char { .. }
-                            | crate::types::DataType::Jsonb
-                            | crate::types::DataType::Array(_),
-                        ..
-                    }
-                )
+                matches!(expr, Expr::Cast { data_type, .. } if data_type.travels_with_rows())
             })
         });
     if !needs_types {

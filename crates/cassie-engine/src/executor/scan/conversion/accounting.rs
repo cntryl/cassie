@@ -132,12 +132,10 @@ fn stored_array_heap(
 
 pub(in crate::executor::scan) fn has_semantic_metadata(schema: Option<&CollectionSchema>) -> bool {
     schema.is_some_and(|schema| {
-        schema.fields.iter().any(|field| {
-            matches!(
-                field.data_type,
-                DataType::Array(_) | DataType::Jsonb | DataType::Char { .. }
-            )
-        })
+        schema
+            .fields
+            .iter()
+            .any(|field| field.data_type.travels_with_rows())
     })
 }
 

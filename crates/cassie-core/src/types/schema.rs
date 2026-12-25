@@ -55,6 +55,16 @@ impl DataType {
         matches!(self, Self::Json | Self::Jsonb)
     }
 
+    /// Whether a value of a row does not tell this type, so that the row has to
+    /// carry it: the text of a `json` or `char` value is a plain string.
+    #[must_use]
+    pub const fn travels_with_rows(&self) -> bool {
+        matches!(
+            self,
+            Self::Array(_) | Self::Json | Self::Jsonb | Self::Char { .. }
+        )
+    }
+
     /// # Errors
     ///
     /// Returns an error when validation, storage, or execution fails.

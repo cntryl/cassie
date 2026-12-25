@@ -71,30 +71,20 @@ pub(super) fn projected<R: RowAccess>(
     }
     types
         .iter()
-        .any(|data_type| {
-            matches!(
-                data_type,
-                DataType::Array(_) | DataType::Char { .. } | DataType::Jsonb
-            )
-        })
+        .any(|data_type| data_type.travels_with_rows())
         .then(|| types.into())
 }
 
 pub(super) fn required(row: &impl RowAccess) -> bool {
     row.has_array_types()
         || (0..row.entries().len()).any(|index| {
-            matches!(
-                row.entry_type(index),
-                Some(DataType::Char { .. } | DataType::Jsonb)
-            )
+            row.entry_type(index)
+                .is_some_and(DataType::travels_with_rows)
         })
 }
 
 pub(super) fn required_type(data_type: &DataType) -> bool {
-    matches!(
-        data_type,
-        DataType::Array(_) | DataType::Char { .. } | DataType::Jsonb
-    )
+    data_type.travels_with_rows()
 }
 
 #[cfg(test)]

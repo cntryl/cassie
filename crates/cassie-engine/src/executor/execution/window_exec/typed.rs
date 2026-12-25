@@ -587,12 +587,7 @@ fn apply_one(
         });
     }
     let types = rows.first().and_then(|row| {
-        if row.data_types().is_empty()
-            && !matches!(
-                data_type,
-                DataType::Array(_) | DataType::Jsonb | DataType::Char { .. }
-            )
-        {
+        if row.data_types().is_empty() && !data_type.travels_with_rows() {
             return None;
         }
         let mut types = Vec::with_capacity(row.entries().len() + 1);
@@ -652,12 +647,7 @@ fn output_bytes(
         }
     }
     if let Some(row) = rows.first() {
-        if !row.data_types().is_empty()
-            || matches!(
-                data_type,
-                DataType::Array(_) | DataType::Jsonb | DataType::Char { .. }
-            )
-        {
+        if !row.data_types().is_empty() || data_type.travels_with_rows() {
             bytes = add(
                 bytes,
                 add(

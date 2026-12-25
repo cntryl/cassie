@@ -401,6 +401,66 @@ const AMBIGUOUS_INSIDE: [&str; 12] = [
     "DELETE FROM held USING (SELECT p.*, q.* FROM qc p(c0) JOIN qc q(c1) ON p.c0 = q.c1) s WHERE held.id = s.\"Num\"",
 ];
 
+/// Writes over a `*` of `qc` under a column list that names only its first
+/// column. The other columns keep their names, quotes or not.
+const PARTLY_LISTED: [(&str, &str); 8] = [
+    (
+        "DELETE FROM held USING (SELECT p.* FROM qc p(c0)) s WHERE held.id = s.\"Num\"",
+        "2|b,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT * FROM qc p(c0)) s WHERE s.\"Num\" = 1 AND held.id = s.num",
+        "1|a,2|b",
+    ),
+    (
+        "DELETE FROM held USING (SELECT p.* FROM qc p(c0)) s WHERE held.id IN (SELECT s.\"Num\")",
+        "2|b,3|c",
+    ),
+    (
+        "UPDATE held SET n = s.c0 FROM (SELECT p.* FROM qc p(c0)) s WHERE held.id = s.\"Num\"",
+        "1|q,2|b,3|c",
+    ),
+    (
+        "UPDATE held SET id = s.\"Num\" + 8 FROM (SELECT p.* FROM qc p(c0)) s WHERE held.id = 3",
+        "1|a,2|b,9|c",
+    ),
+    (
+        "MERGE INTO held USING (SELECT p.* FROM qc p(c0)) s ON held.id = s.\"Num\" \
+         WHEN MATCHED THEN DELETE",
+        "2|b,3|c",
+    ),
+    (
+        "MERGE INTO held USING (SELECT p.* FROM qc p(c0)) s ON held.id = s.num \
+         WHEN MATCHED THEN UPDATE SET id = s.\"Num\" + 8",
+        "1|a,2|b,9|c",
+    ),
+    (
+        "MERGE INTO held USING (SELECT p.* FROM qc p(c0)) s ON held.id = s.\"Num\" + 8 \
+         WHEN NOT MATCHED THEN INSERT VALUES (s.\"Num\" + 8, s.c0)",
+        "1|a,2|b,3|c,9|q",
+    ),
+];
+
+/// The same over the table itself.
+const PARTLY_LISTED_TABLES: [(&str, &str); 4] = [
+    (
+        "DELETE FROM held USING qc p(c0) WHERE held.id = p.\"Num\"",
+        "2|b,3|c",
+    ),
+    (
+        "UPDATE held SET n = p.c0 FROM qc p(c0) WHERE held.id = p.\"Num\"",
+        "1|q,2|b,3|c",
+    ),
+    (
+        "MERGE INTO held USING qc p(c0) ON held.id = p.\"Num\" WHEN MATCHED THEN DELETE",
+        "2|b,3|c",
+    ),
+    (
+        "INSERT INTO held SELECT p.\"Num\" + 8, p.c0 FROM qc p(c0)",
+        "1|a,2|b,3|c,9|q",
+    ),
+];
+
 /// Writes over a `*` of `g`, whose hidden row id is no column of the source: a
 /// plain `id` is that of the target.
 const PLAIN_IDS: [(&str, &str); 10] = [
@@ -658,6 +718,30 @@ fn should_refuse_a_name_in_a_subquery_that_the_source_has_twice() {
 
     // Act
     let found = refusals("starred-source-ambiguous-inside", &AMBIGUOUS_INSIDE);
+
+    // Assert
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn should_write_from_a_starred_source_below_a_partial_column_list() {
+    // Arrange
+    let expected = expected(&PARTLY_LISTED);
+
+    // Act
+    let found = outcomes("starred-source-partial-list", HELD, &PARTLY_LISTED);
+
+    // Assert
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn should_write_from_a_table_with_a_partial_column_list() {
+    // Arrange
+    let expected = expected(&PARTLY_LISTED_TABLES);
+
+    // Act
+    let found = outcomes("partly-listed-table", HELD, &PARTLY_LISTED_TABLES);
 
     // Assert
     assert_eq!(found, expected);

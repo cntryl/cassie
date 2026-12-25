@@ -75,6 +75,21 @@ fn collect_source_functions(source: &QuerySource, out: &mut Vec<FunctionCall>) {
             {
                 out.push(function.clone());
             }
+            if function
+                .name
+                .eq_ignore_ascii_case(crate::sql::ast::SELECT_SET_FUNCTIONS)
+            {
+                // Each argument is a set function of its own: only what it
+                // reads is an ordinary expression.
+                for call in &function.args {
+                    if let Expr::Function(call) = call {
+                        for arg in call.expressions() {
+                            collect_expr(arg, out);
+                        }
+                    }
+                }
+                return;
+            }
             for arg in function
                 .expressions()
                 .chain(form.iter().flat_map(|form| form.graph_expressions()))

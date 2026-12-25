@@ -574,7 +574,7 @@ fn source_relations(
 }
 
 /// The stored spelling of a column name that may be quoted as SQL writes it.
-pub(super) fn stored_spelling(name: &str) -> String {
+pub(in crate::sql::binder) fn stored_spelling(name: &str) -> String {
     name.strip_prefix('"')
         .and_then(|rest| rest.strip_suffix('"'))
         .map_or_else(|| name.to_string(), |rest| rest.replace("\"\"", "\""))

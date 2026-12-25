@@ -222,14 +222,15 @@ fn should_reject_cross_family_columns_with_undefined_function() {
 }
 
 #[test]
-fn should_return_the_documented_unsupported_error_given_select_list_use() {
+fn should_return_one_row_per_element_given_select_list_use() {
     // Arrange
-    let sql = "SELECT jsonb_array_elements('[1]'::jsonb)";
+    let sql = "SELECT jsonb_array_elements('[1, 2]'::jsonb)";
     // Act
     let frames = query("json-elements-select-list", &[], sql, false);
     // Assert
-    assert_eq!(wire::error_code(&frames).as_deref(), Some("0A000"));
-    assert_eq!(wire::data_rows(&frames), Vec::<Vec<Option<String>>>::new());
+    assert_eq!(wire::error_code(&frames), None);
+    let rows = ["1", "2"].map(|value| vec![Some(value.to_owned())]);
+    assert_eq!(wire::data_rows(&frames), rows);
 }
 
 #[test]

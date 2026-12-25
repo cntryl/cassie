@@ -1068,7 +1068,10 @@ fn parse_non_subquery_source(raw: &str, lateral: bool) -> Result<QuerySource, Sq
         return Ok(QuerySource::Aliased {
             source: Box::new(aliased),
             alias: alias.clone(),
-            column_aliases: if with_ordinality {
+            column_aliases: if alias.eq_ignore_ascii_case("pg_show_all_settings") {
+                // It returns records, whose columns keep their names.
+                Vec::new()
+            } else if with_ordinality {
                 vec![alias, "ordinality".to_owned()]
             } else {
                 vec![alias]

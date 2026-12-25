@@ -211,7 +211,9 @@ fn graph_element_form(
     })
 }
 
-pub(super) fn columns(source: &QuerySource) -> Vec<(String, DataType)> {
+/// The columns of a function whose column names are fixed, or `None` for a
+/// scalar function, which gives one column of its result type.
+fn declared_columns(source: &QuerySource) -> Option<Vec<(String, DataType)>> {
     let QuerySource::TableFunction {
         name,
         function,
@@ -220,7 +222,7 @@ pub(super) fn columns(source: &QuerySource) -> Vec<(String, DataType)> {
         ..
     } = source
     else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     if crate::sql::table_sources::is_series(&function.name)
         || crate::sql::table_sources::is_partition_ancestors(&function.name)
@@ -237,24 +239,25 @@ pub(super) fn columns(source: &QuerySource) -> Vec<(String, DataType)> {
                 DataType::BigInt,
             ));
         }
-        return columns;
+        return Some(columns);
     }
     if crate::sql::table_sources::is_unnest(&function.name) {
-        return crate::sql::table_sources::unnest_columns(function, *with_ordinality, |argument| {
-            super::inference::infer_expr_type(
-                argument,
-                &Schema { fields: Vec::new() },
-                &HashMap::new(),
-                &[],
-            )
-        })
-        .unwrap_or_default();
+        let columns =
+            crate::sql::table_sources::unnest_columns(function, *with_ordinality, |argument| {
+                super::inference::infer_expr_type(
+                    argument,
+                    &Schema { fields: Vec::new() },
+                    &HashMap::new(),
+                    &[],
+                )
+            });
+        return Some(columns.unwrap_or_default());
     }
     if function
         .name
         .eq_ignore_ascii_case(crate::sql::ast::SELECT_SET_FUNCTIONS)
     {
-        return function
+        let columns = function
             .args
             .iter()
             .enumerate()
@@ -269,26 +272,30 @@ pub(super) fn columns(source: &QuerySource) -> Vec<(String, DataType)> {
                 (crate::sql::table_sources::physical_name(index), data_type)
             })
             .collect();
+        return Some(columns);
     }
     if let Some(json) = crate::sql::table_sources::json_element_source(&function.name) {
-        return crate::sql::table_sources::json_element_columns(json, *with_ordinality);
+        return Some(crate::sql::table_sources::json_element_columns(
+            json,
+            *with_ordinality,
+        ));
     }
     if crate::sql::functions::graph_weighted::is_weighted_paths(&function.name) {
-        return super::weighted_paths::columns(form.as_deref());
+        return Some(super::weighted_paths::columns(form.as_deref()));
     }
     if let Some(columns) = crate::sql::table_sources::record_output_columns(
         function,
         *with_ordinality,
         form.as_deref(),
     ) {
-        return columns;
+        return Some(columns);
     }
     if crate::sql::table_sources::is_json_path_query(name) {
         let mut columns = vec![("value".to_string(), DataType::Jsonb)];
         if *with_ordinality {
             columns.push(("ordinality".to_string(), DataType::BigInt));
         }
-        return columns;
+        return Some(columns);
     }
     if crate::sql::table_sources::is_object_keys(name) {
         let mut columns = vec![(crate::sql::table_sources::physical_name(0), DataType::Text)];
@@ -298,23 +305,23 @@ pub(super) fn columns(source: &QuerySource) -> Vec<(String, DataType)> {
                 DataType::BigInt,
             ));
         }
-        return columns;
+        return Some(columns);
     }
     if let Some(TableFunctionForm::GraphElements(element)) = form.as_deref() {
         if let Some(columns) =
             crate::sql::functions::graph_types::table_columns_typed(name, element)
         {
-            return columns;
+            return Some(columns);
         }
     }
     if let Some(columns) = crate::sql::functions::catalog_table_columns(name) {
-        return columns;
+        return Some(columns);
     }
     if matches!(
         name.to_ascii_lowercase().as_str(),
         "pg_show_all_settings" | "pg_catalog.pg_show_all_settings"
     ) {
-        return vec![
+        return Some(vec![
             ("name".to_string(), DataType::Text),
             ("setting".to_string(), DataType::Text),
             ("unit".to_string(), DataType::Text),
@@ -332,25 +339,48 @@ pub(super) fn columns(source: &QuerySource) -> Vec<(String, DataType)> {
             ("sourcefile".to_string(), DataType::Text),
             ("sourceline".to_string(), DataType::BigInt),
             ("pending_restart".to_string(), DataType::Boolean),
-        ];
+        ]);
     }
-    let mut columns = vec![(
-        crate::sql::table_sources::physical_name(0),
-        super::inference::infer_expr_type(
-            &Expr::Function(Box::new(function.clone())),
-            &Schema { fields: Vec::new() },
-            &HashMap::new(),
-            &[],
-        )
-        .unwrap_or(DataType::Null),
-    )];
-    if *with_ordinality {
+    None
+}
+
+/// The one column of a scalar function in `FROM`, and its ordinality.
+fn scalar_columns(
+    function: &FunctionCall,
+    with_ordinality: bool,
+    outer: Option<&Schema>,
+    functions: &HashMap<String, crate::catalog::FunctionMeta>,
+    parameter_types: &[i32],
+) -> Vec<(String, DataType)> {
+    let empty = Schema { fields: Vec::new() };
+    let data_type = super::inference::infer_expr_type(
+        &Expr::Function(Box::new(function.clone())),
+        outer.unwrap_or(&empty),
+        functions,
+        parameter_types,
+    )
+    .unwrap_or(DataType::Null);
+    let mut columns = vec![(crate::sql::table_sources::physical_name(0), data_type)];
+    if with_ordinality {
         columns.push((
             crate::sql::table_sources::physical_name(1),
             DataType::BigInt,
         ));
     }
     columns
+}
+
+pub(super) fn columns(source: &QuerySource) -> Vec<(String, DataType)> {
+    let QuerySource::TableFunction {
+        function,
+        with_ordinality,
+        ..
+    } = source
+    else {
+        return Vec::new();
+    };
+    declared_columns(source)
+        .unwrap_or_else(|| scalar_columns(function, *with_ordinality, None, &HashMap::new(), &[]))
 }
 
 pub(super) fn typed_columns(
@@ -362,9 +392,12 @@ pub(super) fn typed_columns(
     if let QuerySource::TableFunction {
         function,
         with_ordinality,
+        lateral,
         ..
     } = source
     {
+        // Without the relations to the left, only the names can be told.
+        let is_untyped = *lateral && outer.is_none();
         if function
             .name
             .eq_ignore_ascii_case(crate::sql::ast::SELECT_SET_FUNCTIONS)
@@ -391,14 +424,18 @@ pub(super) fn typed_columns(
         }
         if crate::sql::table_sources::is_series(&function.name) {
             let empty = Schema { fields: Vec::new() };
-            let signature = crate::sql::series_signature::resolve(function, |argument| {
+            let resolved = crate::sql::series_signature::resolve(function, |argument| {
                 super::inference::infer_expr_type(
                     argument,
                     outer.unwrap_or(&empty),
                     functions,
                     parameter_types,
                 )
-            })?;
+            });
+            if is_untyped && resolved.is_err() {
+                return Ok(columns(source));
+            }
+            let signature = resolved?;
             let mut columns = vec![(
                 crate::sql::table_sources::physical_name(0),
                 signature.output,
@@ -413,39 +450,32 @@ pub(super) fn typed_columns(
         }
         if crate::sql::table_sources::is_unnest(&function.name) {
             let empty = Schema { fields: Vec::new() };
-            return crate::sql::table_sources::unnest_columns(
-                function,
-                *with_ordinality,
-                |argument| {
+            let typed =
+                crate::sql::table_sources::unnest_columns(function, *with_ordinality, |argument| {
                     super::inference::infer_expr_type(
                         argument,
                         outer.unwrap_or(&empty),
                         functions,
                         parameter_types,
                     )
-                },
-            );
-        }
-        if !crate::sql::table_sources::is_generated(&function.name) {
-            let empty = Schema { fields: Vec::new() };
-            let data_type = super::inference::infer_expr_type(
-                &Expr::Function(Box::new(function.clone())),
-                outer.unwrap_or(&empty),
-                functions,
-                parameter_types,
-            )
-            .unwrap_or(DataType::Null);
-            let mut columns = vec![(crate::sql::table_sources::physical_name(0), data_type)];
-            if *with_ordinality {
-                columns.push((
-                    crate::sql::table_sources::physical_name(1),
-                    DataType::BigInt,
-                ));
+                });
+            if is_untyped && typed.is_err() {
+                return Ok(columns(source));
             }
+            return typed;
+        }
+        if let Some(columns) = declared_columns(source) {
             return Ok(columns);
         }
+        return Ok(scalar_columns(
+            function,
+            *with_ordinality,
+            outer,
+            functions,
+            parameter_types,
+        ));
     }
-    Ok(columns(source))
+    Ok(Vec::new())
 }
 
 pub(super) fn bind(

@@ -161,7 +161,7 @@ fn parse_query_body(
     let wildcard_columns = graph_table_wildcard_columns(&source);
     let mut order = resolve_order_ordinals(order, &projection, &wildcard_columns)?;
     lift_window_expressions(&mut projection, &mut order)?;
-    lift_select_set_functions(&mut projection, &mut source)?;
+    lift_select_set_functions(&mut projection, &mut order, &mut source)?;
 
     Ok(ParsedStatement {
         raw_sql: trimmed.to_string(),
@@ -186,6 +186,7 @@ fn parse_query_body(
 
 fn lift_select_set_functions(
     projection: &mut [super::SelectItem],
+    order: &mut [super::OrderExpr],
     source: &mut QuerySource,
 ) -> Result<(), SqlError> {
     let mut calls = Vec::new();
@@ -230,6 +231,10 @@ fn lift_select_set_functions(
             _ => unreachable!("selected expression item"),
         }
     }
+    // An ORDER BY key that is a selected call sorts by its column.
+    for key in order {
+        lift_selected_calls(&mut key.expr, &calls, &labels);
+    }
     if calls.is_empty() {
         return Ok(());
     }
@@ -262,11 +267,57 @@ fn lift_select_set_functions(
     Ok(())
 }
 
+fn is_select_set_function(expression: &Expr) -> bool {
+    matches!(expression, Expr::Function(function)
+        if crate::registry::table_sources::is_generated(&function.name)
+            && !function
+                .name
+                .eq_ignore_ascii_case(crate::ast::SELECT_SET_FUNCTIONS))
+}
+
+fn lift_selected_calls(expression: &mut Expr, calls: &[Expr], labels: &[String]) {
+    if is_select_set_function(expression) {
+        // Positions are no part of the tree, so equal calls print alike.
+        let wanted = format!("{expression:?}");
+        let selected = |call: &Expr| format!("{call:?}") == wanted;
+        if let Some(index) = calls.iter().position(selected) {
+            *expression = Expr::Column(format!("__select_srf.{}", labels[index]));
+        }
+        return;
+    }
+    let _ = expression.try_visit_children_mut::<()>(|child| {
+        lift_selected_calls(child, calls, labels);
+        Ok(())
+    });
+}
+
+/// `PostgreSQL` evaluates no set function in `CASE`, `COALESCE` or the argument
+/// of an aggregate.
+fn reject_set_function_context(expression: &Expr) -> Result<(), SqlError> {
+    let context = match expression {
+        Expr::Case { .. } => "set-returning functions are not allowed in CASE",
+        Expr::Function(function) if function.name.eq_ignore_ascii_case("coalesce") => {
+            "set-returning functions are not allowed in COALESCE"
+        }
+        Expr::Function(function)
+            if crate::registry::functions::is_aggregate_function(&function.name) =>
+        {
+            "aggregate function calls cannot contain set-returning function calls"
+        }
+        _ => return Ok(()),
+    };
+    if expression.any_descendant_or_self(&mut is_select_set_function) {
+        return Err(SqlError::diagnostic("0A000", context.to_owned()));
+    }
+    Ok(())
+}
+
 fn lift_set_functions_in_expr(
     expression: &mut Expr,
     calls: &mut Vec<Expr>,
     labels: &mut Vec<String>,
 ) -> Result<(), SqlError> {
+    reject_set_function_context(expression)?;
     if let Expr::Function(function) = expression {
         if crate::registry::table_sources::is_generated(&function.name)
             && !function

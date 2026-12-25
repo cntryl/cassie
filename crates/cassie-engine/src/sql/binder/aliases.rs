@@ -71,17 +71,14 @@ fn all_columns(
                     let name = if binding.identities.contains(&index) {
                         format!("\0cassie_hidden_{}", row.name)
                     } else {
-                        let name = aliases
-                            .get(visible)
-                            .cloned()
-                            .unwrap_or_else(|| binding.visible[visible].clone());
+                        // A listed name is keyed already.
+                        let name = aliases.get(visible).cloned().unwrap_or_else(|| {
+                            ColumnIdentifierPath::stored_field_key(&binding.visible[visible])
+                        });
                         visible += 1;
                         name
                     };
-                    (
-                        ColumnIdentifierPath::stored_field_key(&name),
-                        ColumnIdentifierPath::stored_field_key(&row.name),
-                    )
+                    (name, ColumnIdentifierPath::stored_field_key(&row.name))
                 })
                 .collect());
         }
@@ -272,7 +269,12 @@ fn columns_with_id(
     Ok(schemas
         .fields
         .iter()
-        .map(|field| (field.visible.clone(), field.physical.clone()))
+        .map(|field| {
+            (
+                ColumnIdentifierPath::stored_field_key(&field.visible),
+                field.physical.clone(),
+            )
+        })
         .collect())
 }
 
@@ -324,7 +326,7 @@ fn namespace_fields(schemas: &super::inference::SourceSchemas) -> Vec<(String, S
             let visible = if field.hidden && !field.lookup_visible {
                 format!("\0cassie_hidden_{}", field.physical)
             } else {
-                field.visible.clone()
+                ColumnIdentifierPath::stored_field_key(&field.visible)
             };
             (visible, field.physical.clone())
         })

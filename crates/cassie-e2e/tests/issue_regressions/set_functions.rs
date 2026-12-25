@@ -203,7 +203,12 @@ fn should_stream_and_wrap_select_list_set_functions() {
     // Arrange
     let mut database = Database::with(&[]);
     let script = [
-        sql("SELECT coalesce(generate_series(1, 100), 0) LIMIT 1").returns(&["1"]),
+        sql("SELECT coalesce(generate_series(1, 100), 0) LIMIT 1").fails("0A000"),
+        sql("SELECT CASE WHEN true THEN generate_series(1, 2) END").fails("0A000"),
+        sql("SELECT sum(generate_series(1, 3))").fails("0A000"),
+        sql("SELECT abs(generate_series(-1, 100)) AS n LIMIT 2").returns(&["1", "0"]),
+        sql("SELECT n, generate_series(1, n) FROM (VALUES (1), (2)) t(n) ORDER BY 2 DESC, 1")
+            .returns(&["2|2", "1|1", "2|1"]),
         sql("SELECT generate_series(1, 100) + 10 AS n LIMIT 2").returns(&["11", "12"]),
         sql("SELECT jsonb_each('{\"a\":1}')").fails("0A000"),
         sql("SELECT unnest(ARRAY[1], ARRAY[2])").fails("0A000"),

@@ -223,7 +223,7 @@ fn infer_source_schemas_with_ctes(
                 .map(|mut field| {
                     if !field.hidden {
                         if let Some(name) = listed.get(visible_index) {
-                            field.visible.clone_from(name);
+                            field.visible = super::super::commands::stored_spelling(name);
                         }
                         visible_index += 1;
                     }
@@ -580,10 +580,10 @@ fn lookup_schema(fields: &[SourceField], qualify: bool) -> Schema {
         if field.hidden && !field.lookup_visible {
             continue;
         }
+        let visible = crate::sql::ColumnIdentifierPath::stored_field_key(&field.visible);
         push_lookup(&mut lookup, field, &field.physical);
-        if field.visible != field.physical || !field.hidden {
-            push_lookup(&mut lookup, field, &field.visible);
-        }
+        push_lookup(&mut lookup, field, &visible);
+        push_lookup(&mut lookup, field, &field.visible);
         if qualify {
             for qualifier in &field.qualifiers {
                 push_lookup(
@@ -591,13 +591,7 @@ fn lookup_schema(fields: &[SourceField], qualify: bool) -> Schema {
                     field,
                     &format!("{qualifier}.{}", field.physical),
                 );
-                if field.visible != field.physical {
-                    push_lookup(
-                        &mut lookup,
-                        field,
-                        &format!("{qualifier}.{}", field.visible),
-                    );
-                }
+                push_lookup(&mut lookup, field, &format!("{qualifier}.{visible}"));
             }
         }
     }

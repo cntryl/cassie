@@ -252,6 +252,19 @@ impl PlanProbe for VolatileCalls<'_> {
     }
 }
 
+/// Whether `probe` stops a walk over a bound mutation input and its views.
+pub(super) fn probe_mutation_source(
+    source: &crate::sql::ast::MutationSource,
+    catalog: &crate::catalog::Catalog,
+    probe: &mut dyn PlanProbe,
+) -> bool {
+    let mut visited = HashSet::new();
+    if let Some(query) = &source.query {
+        return select_uses_with_views(query, catalog, &mut visited, probe);
+    }
+    source_uses_with_views(&source.source, catalog, &mut visited, probe)
+}
+
 /// Whether `probe` stops a walk over `plan` and the views it reads.
 pub(super) fn probe_plan(
     plan: &LogicalPlan,

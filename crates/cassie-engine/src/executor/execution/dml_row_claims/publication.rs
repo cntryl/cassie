@@ -1,5 +1,6 @@
 //! Preserve row admission while temporarily yielding catalog publication.
 
+use super::super::volatile_plan_inspection::{probe_mutation_source, PlanProbe};
 use crate::app::StatementReadScope;
 use crate::app::{Cassie, CassieSession, FailureAuthorityIdentity};
 use crate::catalog::collections::CollectionStorageMode;
@@ -8,8 +9,8 @@ use crate::executor::filter::catalog_dependencies::{
     call_uses_live_catalog, expression_uses_live_catalog,
 };
 use crate::sql::ast::{
-    ArraySubscript, DeleteStatement, Expr, InsertConflictAction, InsertStatement, MergeAction,
-    MergeStatement, RowSubqueryAssignment, SelectItem, UpdateStatement,
+    ArraySubscript, DeleteStatement, Expr, FunctionCall, InsertConflictAction, InsertStatement,
+    MergeAction, MergeStatement, RowSubqueryAssignment, SelectItem, UpdateStatement,
 };
 use cassie_mutations::write::referential_row_wait::ReferenceProof;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -112,8 +113,26 @@ impl<'a> RowMutation<'a> {
         direct_fields.chain(merge_fields).chain(upsert_fields)
     }
 
-    /// After admission, joined inputs already own their rows and field types.
-    /// These other expressions can still consult a live binding during use.
+    /// Joined rows are already materialized, but the routine that read them
+    /// can disappear during the wait. Reauthorization alone cannot inspect
+    /// the old body after a DROP.
+    fn source_uses_live_catalog(
+        self,
+        catalog: &Catalog,
+        functions: &HashMap<String, FunctionMeta>,
+    ) -> bool {
+        let source = match self {
+            Self::Update(statement) => statement.from.as_ref(),
+            Self::Delete(statement) => statement.using.as_ref(),
+            Self::Merge(statement) => Some(&statement.source),
+            Self::Insert(_) => None,
+        };
+        source.is_some_and(|source| {
+            probe_mutation_source(source, catalog, &mut BoundCalls(functions))
+        })
+    }
+
+    /// Expressions that can still consult a live binding during use.
     pub(super) fn has_deferred_bindings(self, functions: &HashMap<String, FunctionMeta>) -> bool {
         let deferred = |expression: &Expr| expression_uses_live_catalog(expression, functions);
         let returning = |projection: &[SelectItem]| {
@@ -338,6 +357,9 @@ impl RowWaitContext<'_> {
             });
         let deferred = !self.mutation.is_evaluated_before_waiting()
             && (self.mutation.has_deferred_bindings(self.functions)
+                || self
+                    .mutation
+                    .source_uses_live_catalog(effective, self.functions)
                 || self.constraints_use_live_catalog(active_constraints));
         let before_wait = deferred
             .then(|| published.snapshot_with_controls(controls))
@@ -432,6 +454,18 @@ impl RowWaitContext<'_> {
                 .is_some_and(|expression| expression_uses_live_catalog(expression, self.functions))
         });
         uses_sequences || uses_live_check
+    }
+}
+
+struct BoundCalls<'a>(&'a HashMap<String, FunctionMeta>);
+
+impl PlanProbe for BoundCalls<'_> {
+    fn function(&mut self, function: &FunctionCall) -> bool {
+        call_uses_live_catalog(function, self.0)
+    }
+
+    fn table_function(&mut self, function: &FunctionCall) -> bool {
+        self.function(function)
     }
 }
 

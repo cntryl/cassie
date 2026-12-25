@@ -68,6 +68,7 @@ impl Context<'_> {
         let mut constraints = self.cassie.catalog.get_constraints(table);
         let mut prepared = Vec::new();
         let mut preserved = std::collections::BTreeMap::new();
+        let mut preview_defaults = std::collections::BTreeMap::new();
         let mut deferred_defaults = std::collections::BTreeSet::new();
         for operation in operations {
             if let AlterTableOperation::AlterColumnType {
@@ -91,6 +92,7 @@ impl Context<'_> {
                     &schema,
                     &constraints,
                     &preserved,
+                    &preview_defaults,
                     &deferred_defaults,
                 )?;
                 Self::remember_prepared_field(&mut preserved, table, &using);
@@ -107,11 +109,19 @@ impl Context<'_> {
                     operation,
                     &mut schema,
                     &mut constraints,
+                    &mut preview_defaults,
                     &mut deferred_defaults,
                 )?;
             }
         }
-        self.validate_final_preview(table, &schema, &constraints, &preserved, &deferred_defaults)?;
+        self.validate_final_preview(
+            table,
+            &schema,
+            &constraints,
+            &preserved,
+            &preview_defaults,
+            &deferred_defaults,
+        )?;
         Ok(prepared)
     }
 
@@ -124,6 +134,7 @@ impl Context<'_> {
             String,
             std::collections::BTreeMap<(String, String), serde_json::Value>,
         >,
+        preview_defaults: &std::collections::BTreeMap<String, serde_json::Value>,
         deferred_defaults: &std::collections::BTreeSet<String>,
     ) -> Result<(), QueryError> {
         let rows = self
@@ -135,6 +146,7 @@ impl Context<'_> {
         for document in rows.into_iter().flatten() {
             let mut payload = document.payload;
             preserve_fields(&mut payload, table, &document.id, preserved);
+            Self::apply_preview_defaults(&mut payload, preview_defaults);
             if !deferred_defaults
                 .iter()
                 .any(|field| payload.get(field).is_none())
@@ -168,6 +180,7 @@ impl Context<'_> {
             String,
             std::collections::BTreeMap<(String, String), serde_json::Value>,
         >,
+        preview_defaults: &std::collections::BTreeMap<String, serde_json::Value>,
         deferred_defaults: &std::collections::BTreeSet<String>,
     ) -> Result<(), QueryError> {
         let mut final_schema = schema.clone();
@@ -189,6 +202,7 @@ impl Context<'_> {
             }
             let mut payload = payload.clone();
             preserve_fields(&mut payload, table, id, preserved);
+            Self::apply_preview_defaults(&mut payload, preview_defaults);
             if !deferred_defaults
                 .iter()
                 .any(|field| payload.get(field).is_none())
@@ -200,6 +214,7 @@ impl Context<'_> {
             for (id, payload) in changes.as_slice() {
                 let mut payload = payload.clone();
                 preserve_fields(&mut payload, collection, id, preserved);
+                Self::apply_preview_defaults(&mut payload, preview_defaults);
                 if !deferred_defaults
                     .iter()
                     .any(|field| payload.get(field).is_none())
@@ -262,6 +277,7 @@ impl Context<'_> {
         operation: &AlterTableOperation,
         schema: &mut CollectionSchema,
         constraints: &mut Vec<crate::catalog::FieldConstraint>,
+        preview_defaults: &mut std::collections::BTreeMap<String, serde_json::Value>,
         deferred_defaults: &mut std::collections::BTreeSet<String>,
     ) -> Result<(), QueryError> {
         match operation {
@@ -296,6 +312,13 @@ impl Context<'_> {
                             || constraint.default_expression.is_some())
                 }) {
                     deferred_defaults.insert(field.clone());
+                }
+                if let Some(value) = additions
+                    .iter()
+                    .find(|constraint| constraint.field.as_str() == field.as_str())
+                    .and_then(|constraint| constraint.default_value.clone())
+                {
+                    preview_defaults.insert(field.clone(), value);
                 }
             }
             AlterTableOperation::AddConstraint {
@@ -334,6 +357,7 @@ impl Context<'_> {
                 deferred_defaults.retain(|column| {
                     !crate::sql::ColumnIdentifierPath::same_stored_field(column, field)
                 });
+                preview_defaults.remove(field);
             }
 
             AlterTableOperation::AlterColumnSetNotNull { field } => {
@@ -389,6 +413,18 @@ impl Context<'_> {
                     .iter()
                     .map(|(id, payload)| (id.as_str(), payload)),
             );
+        }
+    }
+
+    fn apply_preview_defaults(
+        payload: &mut serde_json::Value,
+        defaults: &std::collections::BTreeMap<String, serde_json::Value>,
+    ) {
+        let Some(object) = payload.as_object_mut() else {
+            return;
+        };
+        for (field, value) in defaults {
+            object.entry(field.clone()).or_insert_with(|| value.clone());
         }
     }
 

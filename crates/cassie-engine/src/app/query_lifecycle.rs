@@ -70,6 +70,9 @@ impl Cassie {
             )
         };
         match statement {
+            QueryStatement::AlterSequence(alter) => {
+                alter.rename_to.is_some() || alter.owned_by.is_some()
+            }
             QueryStatement::AlterTable(alter) => match &alter.operation {
                 AlterTableOperation::Multiple { operations } => operations.iter().any(is_staged),
                 operation => is_staged(operation),

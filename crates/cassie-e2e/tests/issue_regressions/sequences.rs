@@ -148,6 +148,29 @@ fn should_rename_a_sequence() {
 
 /// Refs #2594.
 #[test]
+fn should_select_atomic_implicit_ddl_for_sequence_rename_and_ownership() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE sequence_owner (id INT PRIMARY KEY)",
+        "CREATE SEQUENCE sequence_owned",
+    ]);
+    let script = [
+        sql("ALTER SEQUENCE sequence_owned OWNED BY sequence_owner.id").completes("ALTER SEQUENCE"),
+        sql("ALTER SEQUENCE sequence_owned RENAME TO sequence_renamed").completes("ALTER SEQUENCE"),
+        sql("SELECT nextval('sequence_renamed')").returns(&["1"]),
+        sql("SELECT count(*) FROM pg_class WHERE relkind = 'S' AND relname = 'sequence_renamed'")
+            .returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2594.
+#[test]
 fn should_keep_the_sequence_name_of_a_renamed_table() {
     // Arrange
     let mut database = Database::with(&[

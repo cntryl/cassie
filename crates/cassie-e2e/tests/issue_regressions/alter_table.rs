@@ -121,3 +121,27 @@ fn should_leave_no_serial_object_when_atomic_backfill_validation_fails() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2457.
+#[test]
+fn should_preflight_a_literal_default_before_a_later_type_change() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE literal_preview (id INT PRIMARY KEY)",
+        "INSERT INTO literal_preview VALUES (1)",
+    ]);
+    let script = [
+        sql(
+            "ALTER TABLE literal_preview ADD COLUMN n INT DEFAULT 0 NOT NULL, \
+             ALTER COLUMN n TYPE TEXT USING n::text",
+        )
+        .completes("ALTER TABLE"),
+        sql("SELECT n, pg_typeof(n) FROM literal_preview").returns(&["0|text"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

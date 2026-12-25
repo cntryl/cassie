@@ -464,7 +464,7 @@ fn atomic_autocommit_alter(
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {
     session
-        .begin_implicit_transaction_for_operation(None, None)
+        .begin_implicit_transaction_for_operation(session.operation_failure_authority())
         .map_err(QueryError::from)?;
     let result = (|| {
         let database = session

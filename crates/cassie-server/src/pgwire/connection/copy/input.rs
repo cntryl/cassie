@@ -198,7 +198,11 @@ fn parse_binary_rows(
     loop {
         controls.check_interruption()?;
         if *cursor == payload.len() {
-            return Ok((rows, memory));
+            return Err(cassie_runtime::DiagnosticError::new(
+                "22P04",
+                "COPY binary payload is missing its trailer",
+            )
+            .into());
         }
         let Some(()) = validate_binary_row_header(payload, cursor, column_types.len())? else {
             return Ok((rows, memory));

@@ -30,7 +30,7 @@ mod stable_order;
 use admitted::AdmittedWindowBuffer;
 use keys::{
     compare_window_sort_keys, compare_window_sort_parts, window_peer_key, window_sort_key,
-    WindowSortPart,
+    WindowSortKey, WindowSortPart,
 };
 use partition::{build as partition_window_rows, WindowPartitions};
 mod range;

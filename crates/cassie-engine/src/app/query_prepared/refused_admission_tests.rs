@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::SessionTransactionStatus;
 use crate::config::CassieRuntimeConfig;
 use crate::sql::ast::ParsedStatement;
 use cassie_runtime::cache::ExecutionMode;

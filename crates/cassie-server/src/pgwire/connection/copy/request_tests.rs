@@ -91,3 +91,22 @@ fn should_default_escape_to_the_quote_character() {
     // Assert
     assert_eq!((request.quote, request.escape), ('\'', '\''));
 }
+
+#[test]
+fn should_require_stdout_for_copy_to_and_stdin_for_copy_from() {
+    // Arrange
+    let malformed = [
+        ("COPY t TO STDIN", "COPY TO requires STDOUT"),
+        ("COPY t FROM STDOUT", "COPY FROM requires STDIN"),
+    ];
+
+    // Act
+    let errors = malformed.map(|(sql, _)| parse_copy_request(sql).expect_err("malformed COPY"));
+
+    // Assert
+    for (error, (_, expected)) in errors.into_iter().zip(malformed) {
+        assert!(
+            matches!(error, cassie_runtime::CassieError::Parse(message) if message == expected)
+        );
+    }
+}

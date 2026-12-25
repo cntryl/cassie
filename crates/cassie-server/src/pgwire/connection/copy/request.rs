@@ -211,13 +211,7 @@ pub(super) fn parse_copy_request(sql: &str) -> Result<Option<CopyRequest>, Cassi
         CopyDirection::FromStdin => "STDIN",
         CopyDirection::ToStdout => "STDOUT",
     };
-    let after_destination = strip_keyword_prefix(transfer, expected).or_else(|| {
-        if direction == CopyDirection::ToStdout {
-            strip_keyword_prefix(transfer, "STDIN")
-        } else {
-            None
-        }
-    });
+    let after_destination = strip_keyword_prefix(transfer, expected);
     let Some(after_destination) = after_destination else {
         return Err(CassieError::Parse(format!(
             "COPY {} requires {expected}",

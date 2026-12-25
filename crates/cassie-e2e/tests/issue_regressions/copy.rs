@@ -56,13 +56,10 @@ fn should_load_arrays_with_more_than_one_dimension() {
 
 /// Refs #2597.
 #[test]
-fn should_accept_copy_to_stdin() {
+fn should_refuse_copy_to_stdin() {
     // Arrange
-    let mut database = Database::with(&[
-        "CREATE TABLE t (id INT PRIMARY KEY, a INT)",
-        "INSERT INTO t VALUES (1, 1), (2, 2)",
-    ]);
-    let statement = sql("COPY t TO STDIN").returns(&["1\t1", "2\t2"]);
+    let mut database = Database::with(&["CREATE TABLE t (id INT PRIMARY KEY, a INT)"]);
+    let statement = sql("COPY t TO STDIN").fails("42601");
 
     // Act
     let differences = database.differences(&[statement]);

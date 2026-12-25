@@ -135,14 +135,14 @@ fn should_send_the_header_of_a_binary_copy_with_the_first_row() {
 
 /// Refs #2550.
 #[test]
-fn should_load_a_binary_copy_that_ends_without_the_trailer() {
+fn should_refuse_a_binary_copy_that_ends_without_the_trailer() {
     // Arrange
     let mut database = Database::with(&["CREATE TABLE t (id INT PRIMARY KEY)"]);
     let script = [
         sql("COPY t FROM STDIN BINARY")
             .copy_input(binary_copy_of(&[2, 3]))
-            .completes("COPY 2"),
-        sql("SELECT id FROM t ORDER BY id").returns(&["2", "3"]),
+            .fails("22P04"),
+        sql("SELECT count(*) FROM t").returns(&["0"]),
     ];
 
     // Act

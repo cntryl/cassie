@@ -4,7 +4,7 @@ use crate::executor::batch::BatchRow;
 use crate::executor::execution::aggregate_exec::WindowFold;
 use crate::sql::ast::{Expr, WindowFrame, WindowFrameBound, WindowFrameExclusion, WindowFrameUnit};
 use crate::sql::functions::{aggregate_window_function, FunctionId};
-use crate::types::Value;
+use crate::types::{DataType, Value};
 
 use super::{
     evaluate_owned_window_expr, DirectWindowSource, QueryError, WindowExecutionContext,
@@ -18,7 +18,7 @@ pub(super) enum Plan {
 }
 
 pub(super) fn select(
-    _rows: &[BatchRow],
+    rows: &[BatchRow],
     function: &WindowFunctionCall,
     source: Option<DirectWindowSource<'_>>,
     context: &WindowExecutionContext<'_>,
@@ -55,9 +55,30 @@ pub(super) fn select(
         return Ok(Some(Plan::Cumulative));
     }
     match builtin.id {
-        FunctionId::Count | FunctionId::Sum => Ok(Some(Plan::Cumulative)),
+        FunctionId::Count => Ok(Some(Plan::Cumulative)),
+        FunctionId::Sum if provably_integer_sum(rows, function, context) => {
+            Ok(Some(Plan::Cumulative))
+        }
         _ => Ok(None),
     }
+}
+
+fn provably_integer_sum(
+    rows: &[BatchRow],
+    function: &WindowFunctionCall,
+    context: &WindowExecutionContext<'_>,
+) -> bool {
+    let (Some(row), [argument]) = (rows.first(), function.args.as_slice()) else {
+        return false;
+    };
+    crate::executor::array_order::expression_type(row, argument, context.user_functions).is_some_and(
+        |data_type| {
+            matches!(
+                data_type,
+                DataType::SmallInt | DataType::Int | DataType::BigInt
+            )
+        },
+    )
 }
 
 fn proves_unique_order_key(

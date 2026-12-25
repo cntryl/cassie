@@ -160,7 +160,7 @@ fn stage_and_publish_window(
     controls: &QueryExecutionControls,
 ) -> Result<u64, QueryError> {
     let policy_name = metadata.name.clone();
-    let mut deleted = 0;
+    let mut deleted = 0u64;
     loop {
         let (batch_deleted, has_more) =
             stage_and_publish_batch(cassie, metadata, window, controls)?;

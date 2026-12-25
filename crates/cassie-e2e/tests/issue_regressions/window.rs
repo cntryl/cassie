@@ -97,3 +97,23 @@ fn should_accept_an_alias_without_as_after_over() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2582.
+#[test]
+fn should_compute_a_running_sum_of_non_integer_values() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE running_non_integer (id INT PRIMARY KEY, amount DOUBLE PRECISION)",
+        "INSERT INTO running_non_integer VALUES (1, 1.25), (2, 2.5), (3, 4.75)",
+    ]);
+    let statement = sql(
+        "SELECT id, sum(amount) OVER (ORDER BY id) FROM running_non_integer ORDER BY id",
+    )
+    .returns(&["1|1.25", "2|3.75", "3|8.5"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

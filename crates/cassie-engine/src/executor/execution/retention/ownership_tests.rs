@@ -704,9 +704,16 @@ fn open_duration_fixture() -> (LocalDirectory, Cassie) {
 fn seed_duration_fixture(cassie: &Cassie, count: u64) {
     let documents = (1..=count)
         .map(|id| {
+            // Only expired rows consume the page. The final row survives the
+            // original 30-day window but expires under the new 7-day policy.
+            let at = if id == count {
+                "2026-01-24T00:00:00Z"
+            } else {
+                EXPIRED
+            };
             (
                 Some(format!("{id:04}")),
-                serde_json::json!({"id": id, "event_at": "2026-01-24T00:00:00Z"}),
+                serde_json::json!({"id": id, "event_at": at}),
             )
         })
         .collect();
@@ -763,24 +770,24 @@ fn should_keep_the_open_duration_for_due_batches_after_reopen() {
     );
 
     // Assert
-    assert_eq!(first.command(), "ENFORCE RETENTION 0");
+    assert_eq!(first.command(), "ENFORCE RETENTION 256");
     assert!(pending.pending_cutoff_us.is_some());
     assert_eq!(
         cursor(&pending),
-        (pending.pending_cutoff_us, Some("0256"), 256, 0, 0)
+        (pending.pending_cutoff_us, Some("0256"), 256, 256, 0)
     );
     assert_eq!(cursor(&recovered), cursor(&pending));
     assert_eq!(recovered.retention_duration, "7 days");
     assert_eq!(resumed.command(), "ENFORCE RETENTION 0");
-    assert_eq!(completed.last_deleted_rows, 0);
+    assert_eq!(completed.last_deleted_rows, 256);
     assert_eq!(
         completed.last_successful_cutoff_us,
         pending.pending_cutoff_us
     );
     assert_eq!(completed.pending_cutoff_us, None);
-    assert_eq!(before_next_window.len(), 257);
-    assert_eq!(next.command(), "ENFORCE RETENTION 256");
-    assert_eq!(rows(&reopened), vec![vec![Value::Int64(257)]]);
+    assert_eq!(before_next_window, vec![vec![Value::Int64(257)]]);
+    assert_eq!(next.command(), "ENFORCE RETENTION 1");
+    assert!(rows(&reopened).is_empty());
 }
 
 #[test]
@@ -804,18 +811,18 @@ fn should_capture_a_legacy_pending_duration_before_alter() {
     let completed = stored_policy(&reopened).expect("original window completion");
 
     // Assert
-    assert_eq!(first.command(), "ENFORCE RETENTION 0");
+    assert_eq!(first.command(), "ENFORCE RETENTION 256");
     assert!(pending.pending_cutoff_us.is_some());
     assert_eq!(cursor(&recovered), cursor(&pending));
     assert_eq!(recovered.retention_duration, "7 days");
     assert_eq!(replay.command(), "ENFORCE RETENTION 0");
-    assert_eq!(completed.last_deleted_rows, 0);
+    assert_eq!(completed.last_deleted_rows, 256);
     assert_eq!(
         completed.last_successful_cutoff_us,
         pending.pending_cutoff_us
     );
     assert_eq!(completed.pending_cutoff_us, None);
-    assert_eq!(rows(&reopened).len(), 257);
+    assert_eq!(rows(&reopened), vec![vec![Value::Int64(257)]]);
 }
 
 #[test]
@@ -855,7 +862,7 @@ fn should_resume_a_legacy_window_after_correcting_its_unusable_duration() {
     assert_eq!(cursor(&after_failure), cursor(&pending));
     assert_eq!(after_failure.pending_retention_duration, None);
     assert!(after_failure.last_failure.is_some());
-    assert_eq!(rows_after_failure.len(), 257);
+    assert_eq!(rows_after_failure, vec![vec![Value::Int64(257)]]);
     assert_eq!(cursor(&recovered), cursor(&pending));
     assert_eq!(
         recovered.pending_retention_duration.as_deref(),

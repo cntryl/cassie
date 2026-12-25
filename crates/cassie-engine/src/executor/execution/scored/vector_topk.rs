@@ -49,6 +49,12 @@ pub(in crate::executor::execution) fn execute_vector_distance_top_k(
     let Some(spec) = vector_distance_top_k_spec(plan, params, controls)? else {
         return Ok(None);
     };
+    if spec.top_needed() > isize::MAX as usize {
+        return Err(cassie_runtime::CassieError::ResourceLimit(
+            "vector LIMIT plus OFFSET exceeds the supported window size".into(),
+        )
+        .into());
+    }
     // A window beyond the adaptive candidate maximum is not an error for a top-k query: the
     // generic scan returns the answer, as for every other ordering.
     if spec.top_needed() > cassie.runtime.limits().adaptive_candidate_max.max(1) {
@@ -162,10 +168,13 @@ fn execute_operator_vector_top_k(
     let crate::types::DataType::Vector(Some(dimensions)) = &field.data_type else {
         return Ok(None);
     };
-    if spec.nulls_first
-        || spec.query.len() != *dimensions
+    if spec.query.len() != *dimensions
         || super::has_private_search_rows(cassie, session, &spec.collection)
     {
+        return Ok(None);
+    }
+    if spec.nulls_first || matches!(spec.direction, SortDirection::Desc) {
+        diagnostics::record_ann_exact_fallback(cassie, spec, &field.name, "unsupported-sort")?;
         return Ok(None);
     }
     let stored_vector_field = field.name.clone();

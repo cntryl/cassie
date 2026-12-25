@@ -74,7 +74,7 @@ pub(super) fn record_filtered_ann_exact_fallback(
     record_ann_exact_fallback(cassie, spec, stored_vector_field, "structured-filter-exact")
 }
 
-fn record_ann_exact_fallback(
+pub(super) fn record_ann_exact_fallback(
     cassie: &Cassie,
     spec: &VectorDistanceTopKSpec,
     stored_vector_field: &str,

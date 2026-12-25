@@ -700,6 +700,10 @@ fn alter_table_add_constraint(
                             "UNIQUE USING INDEX has no unique constraint fields".to_string(),
                         )
                     })?;
+                cassie
+                    .midge
+                    .release_staged_index_name(table, &constraint_name)
+                    .map_err(QueryError::from)?;
                 let adopted_index = cassie
                     .midge
                     .rename_index_and_constraints_with_held_collection_gate(

@@ -427,6 +427,12 @@ pub(super) fn publish_constraints(
 ) -> Result<(), QueryError> {
     let mut added = Vec::new();
     for index in indexes.iter() {
+        // An earlier step of the transaction can have dropped a constraint of this
+        // name.
+        cassie
+            .midge
+            .release_staged_index_name(table, &index.name)
+            .map_err(QueryError::from)?;
         let existing = cassie
             .midge
             .get_index(table, &index.name)

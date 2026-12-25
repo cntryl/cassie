@@ -1,4 +1,4 @@
-//! Restore an unchanged index from a private transactional cleanup.
+//! Restore or replace an index that a private transactional cleanup drops.
 
 use super::{
     guard_decode, CassieError, IndexKind, Midge, PendingSchemaCleanup, PendingSchemaCleanupAction,
@@ -39,11 +39,55 @@ impl Midge {
             return Ok(None);
         }
         self.ensure_no_persisted_index_cleanup(table, name)?;
+        let mut tx = self.begin_data_rw_tx_for(table)?;
+        let Some(key) = Self::staged_index_cleanup_key(&tx, table, name)? else {
+            return Ok(None);
+        };
+        tx.delete(key).map_err(CassieError::from)?;
+        tx.commit(self.write_options_buffered())
+            .map_err(CassieError::from)?;
+        Ok(Some(existing))
+    }
+
+    /// Completes the drop of the index `name` that this DDL overlay has staged, so
+    /// that a constraint of the same statement or transaction can build another
+    /// index with that name. COMMIT publishes the removal of the old entries and
+    /// the new index together. Before it, storage keeps the original index, so
+    /// recovery after a crash has nothing to complete.
+    ///
+    /// # Errors
+    /// Returns an error for a conflicting durable cleanup or failed storage access.
+    pub fn release_staged_index_name(&self, table: &str, name: &str) -> Result<(), CassieError> {
+        if !self.has_staged_transactional_ddl_scope() {
+            return Ok(());
+        }
+        let table = &self.canonical_collection_name(table);
+        let gate = self.collection_write_gate(table);
+        let _guard = gate.lock();
+        let _fresh_reads = crate::adapter::NativeStatementReadScope::enter(None, None);
+        let tx = self.begin_data_readonly_tx_for(table)?;
+        let Some(key) = Self::staged_index_cleanup_key(&tx, table, name)? else {
+            return Ok(());
+        };
+        drop(tx);
+        self.ensure_no_persisted_index_cleanup(table, name)?;
+        self.complete_drop_index_cleanup(table, name)?;
+        let mut tx = self.begin_data_rw_tx_for(table)?;
+        tx.delete(key).map_err(CassieError::from)?;
+        tx.commit(self.write_options_buffered())
+            .map_err(CassieError::from)
+    }
+
+    /// The key of the only cleanup record for the index `name` of `table`.
+    fn staged_index_cleanup_key(
+        tx: &crate::adapter::AdapterTransaction,
+        table: &str,
+        name: &str,
+    ) -> Result<Option<Vec<u8>>, CassieError> {
         let controls = crate::adapter::NativePublicationControlScope::current_request_controls();
         let request = controls
             .as_ref()
             .map(crate::adapter::NativeRequestControls::context);
-        let mut tx = self.begin_data_rw_tx_for(table)?;
         let mut marker_key = None;
         for entry in tx
             .scan(&crate::adapter::Query::new().prefix(Self::schema_cleanup_prefix().into()))
@@ -73,12 +117,6 @@ impl Midge {
                 }
             }
         }
-        let Some(key) = marker_key else {
-            return Ok(None);
-        };
-        tx.delete(key).map_err(CassieError::from)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
-        Ok(Some(existing))
+        Ok(marker_key)
     }
 }

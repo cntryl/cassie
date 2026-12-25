@@ -329,6 +329,10 @@ fn add_constraint_indexes(
 ) -> Result<(), QueryError> {
     let mut indexes = Vec::new();
     for index in super::constraint_indexes(context.table, context.column.constraints) {
+        cassie
+            .midge
+            .release_staged_index_name(context.table, &index.name)
+            .map_err(QueryError::from)?;
         // An index of the user keeps its name. The constraint holds without one.
         if cassie
             .midge

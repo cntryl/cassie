@@ -71,3 +71,50 @@ fn should_name_the_key_in_a_unique_violation_of_an_expression_index() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2438.
+#[test]
+fn should_allow_unique_using_index_to_keep_its_backing_name() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE attached (id INT, v INT)",
+        "CREATE UNIQUE INDEX attached_v_key ON attached (v)",
+    ]);
+    let script = [
+        sql("ALTER TABLE attached ADD CONSTRAINT attached_v_key \
+             UNIQUE USING INDEX attached_v_key")
+        .completes("ALTER TABLE"),
+        sql(
+            "SELECT conname, conindid::BIGINT = 'attached_v_key'::regclass::BIGINT \
+             FROM pg_constraint WHERE conrelid = 'attached'::regclass \
+             AND contype = 'u'",
+        )
+        .returns(&["attached_v_key|t"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2358.
+#[test]
+fn should_reject_unique_using_index_name_that_belongs_to_another_object() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE owner (id INT)",
+        "CREATE UNIQUE INDEX backing_index ON owner (id)",
+        "CREATE TABLE wanted_name (id INT)",
+    ]);
+    let statement =
+        sql("ALTER TABLE owner ADD CONSTRAINT wanted_name UNIQUE USING INDEX backing_index")
+            .fails("42P07");
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

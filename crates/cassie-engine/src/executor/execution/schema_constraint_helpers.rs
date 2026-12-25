@@ -238,6 +238,17 @@ pub(super) fn reject_constraint_relation_name_collisions(
         .collect::<std::collections::BTreeSet<_>>();
     for name in backing_names {
         let scoped = cassie_core::catalog::scope::derive_scoped_name(table, |_| name.clone());
+        let attached = additions.iter().any(|constraint| {
+            constraint.unique
+                && constraint
+                    .unique_name
+                    .as_deref()
+                    .is_some_and(|held| held.eq_ignore_ascii_case(&name))
+                && constraint
+                    .constraint_index_name
+                    .as_deref()
+                    .is_some_and(|held| crate::catalog::name_matches(held, &scoped))
+        });
         let relation_collision = cassie.catalog.relation_exists(&scoped)
             || cassie.catalog.sequence_exists(&scoped)
             || cassie.catalog.all_indexes_snapshot().iter().any(|index| {
@@ -246,6 +257,9 @@ pub(super) fn reject_constraint_relation_name_collisions(
                         crate::catalog::local_name(&index.name).to_owned()
                     });
                 candidate.eq_ignore_ascii_case(&scoped)
+                    && !(attached
+                        && crate::catalog::name_matches(&index.collection, table)
+                        && crate::catalog::name_matches(&index.name, &name))
             });
         if relation_collision {
             return Err(cassie_runtime::DiagnosticError::new(

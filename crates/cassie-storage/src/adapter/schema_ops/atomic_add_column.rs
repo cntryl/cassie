@@ -35,6 +35,27 @@ impl Midge {
         constraints: &[FieldConstraint<A>],
         sequences: &[crate::catalog::SequenceMeta],
     ) -> Result<(), CassieError> {
+        self.alter_collection_add_column_atomically_with_values(
+            collection,
+            field,
+            default_value,
+            None,
+            constraints,
+            sequences,
+        )
+    }
+
+    /// # Errors
+    /// Returns an error when schema validation, per-row backfill, or atomic publication fails.
+    pub fn alter_collection_add_column_atomically_with_values<A: Clone>(
+        &self,
+        collection: &str,
+        field: FieldSchema,
+        default_value: Option<serde_json::Value>,
+        per_row_values: Option<&std::collections::BTreeMap<String, serde_json::Value>>,
+        constraints: &[FieldConstraint<A>],
+        sequences: &[crate::catalog::SequenceMeta],
+    ) -> Result<(), CassieError> {
         let collection = self.canonical_collection_name(collection);
         let write_gate = self.collection_write_gate(&collection);
         let _write_guard = write_gate.lock();
@@ -87,8 +108,12 @@ impl Midge {
             sequences,
         )?;
 
-        let operations =
-            self.prepare_add_column_backfill_operations(&collection, &field_name, default_value)?;
+        let operations = self.prepare_add_column_backfill_operations(
+            &collection,
+            &field_name,
+            default_value,
+            per_row_values,
+        )?;
         let no_document_changes = operations.is_empty();
         let target_generation = if no_document_changes {
             let current_generation = self.collection_generation(&collection)?;
@@ -167,9 +192,11 @@ impl Midge {
         collection: &str,
         field_name: &str,
         default_value: Option<serde_json::Value>,
+        per_row_values: Option<&std::collections::BTreeMap<String, serde_json::Value>>,
     ) -> Result<Vec<DocumentWriteOp>, CassieError> {
         let mut operations = Vec::new();
-        if let Some(default_value) = default_value.filter(|value| !value.is_null()) {
+        if per_row_values.is_some() || default_value.as_ref().is_some_and(|value| !value.is_null())
+        {
             for batch in self.scan_documents_batched(collection, 256)? {
                 for document in batch {
                     let mut payload = document.payload;
@@ -179,7 +206,16 @@ impl Midge {
                     if object.contains_key(field_name) {
                         continue;
                     }
-                    object.insert(field_name.to_string(), default_value.clone());
+                    let value = per_row_values
+                        .and_then(|values| values.get(&document.id))
+                        .or(default_value.as_ref())
+                        .ok_or_else(|| {
+                            CassieError::Execution(format!(
+                                "row '{}' has no value for added column '{field_name}'",
+                                document.id
+                            ))
+                        })?;
+                    object.insert(field_name.to_string(), value.clone());
                     operations.push(DocumentWriteOp::Put {
                         id: document.id,
                         payload,

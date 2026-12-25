@@ -397,6 +397,17 @@ pub(super) fn alter_table(
         return empty_command("ALTER TABLE", controls);
     }
     let output = empty_command("ALTER TABLE", controls)?;
+    if matches!(statement.operation, AlterTableOperation::Multiple { .. })
+        && session.is_some_and(|session| !session.is_transaction_active())
+    {
+        atomic_autocommit_alter(
+            cassie,
+            session.expect("idle session present"),
+            statement,
+            controls,
+        )?;
+        return Ok(output);
+    }
     let staged_default =
         session.and_then(|session| staged_add_column_default(cassie, session, statement));
     let row_type_identity = cassie
@@ -444,6 +455,50 @@ pub(super) fn alter_table(
     }
 
     Ok(output)
+}
+
+fn atomic_autocommit_alter(
+    cassie: &Cassie,
+    session: &CassieSession,
+    statement: &AlterTableStatement,
+    controls: &QueryExecutionControls,
+) -> Result<(), QueryError> {
+    session.begin_transaction(None).map_err(QueryError::from)?;
+    let result = (|| {
+        let database = session
+            .current_database()
+            .unwrap_or(&cassie.default_database)
+            .to_owned();
+        let overlay = session.begin_transaction_catalog_overlay(
+            &cassie.catalog,
+            &database,
+            true,
+            controls,
+        )?;
+        let mut working = cassie.clone();
+        working.catalog = overlay.clone();
+        working.metadata_write_catalog = overlay;
+        session.attach_schema_context(&working)?;
+        let storage = session.transaction_storage_overlay()?;
+        let _storage_scope = cassie
+            .midge
+            .enter_transactional_ddl_scope(&database, storage, true)?;
+        execute_alter_table_operation(&working, Some(session), statement, controls)?;
+        if let Some(storage_id) = working
+            .catalog
+            .get_collection(&statement.table)
+            .map(|collection| collection.storage_id)
+        {
+            super::type_alter::refresh_relation_row_type(&working, storage_id)?;
+        }
+        follow_staged_columns(session, &statement.table, &statement.operation)?;
+        Ok::<_, QueryError>(())
+    })();
+    if let Err(error) = result {
+        let _ = session.rollback_transaction();
+        return Err(error);
+    }
+    cassie.commit_transaction(session).map_err(QueryError::from)
 }
 
 fn execute_alter_table_operation(

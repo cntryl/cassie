@@ -217,3 +217,30 @@ fn should_validate_not_null_against_the_final_type_rewrite_atomically() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2457.
+#[test]
+fn should_preflight_the_complete_alter_statement_before_rewrite() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE atomic_alter (id INT PRIMARY KEY, v INT)",
+        "INSERT INTO atomic_alter VALUES (1, 7)",
+    ]);
+    let script = [
+        sql(
+            "ALTER TABLE atomic_alter ALTER COLUMN v TYPE TEXT USING v::text, \
+             ADD CONSTRAINT v_prefix CHECK (v LIKE 'x%')",
+        )
+        .fails("23514"),
+        sql("SELECT v, pg_typeof(v) FROM atomic_alter").returns(&["7|integer"]),
+        sql("SELECT count(*) FROM pg_constraint \
+             WHERE conrelid = 'atomic_alter'::regclass AND conname = 'v_prefix'")
+        .returns(&["0"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

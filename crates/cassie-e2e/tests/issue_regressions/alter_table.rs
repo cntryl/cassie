@@ -73,3 +73,51 @@ fn should_refuse_to_drop_not_null_of_a_primary_key() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2332.
+#[test]
+fn should_publish_serial_backfill_atomically_per_row() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE serial_atomic (id INT PRIMARY KEY, value INT)",
+        "INSERT INTO serial_atomic VALUES (10, 1), (20, 2)",
+    ]);
+    let script = [
+        sql("ALTER TABLE serial_atomic ADD COLUMN serial_value SERIAL NOT NULL")
+            .completes("ALTER TABLE"),
+        sql("SELECT id, serial_value FROM serial_atomic ORDER BY id").returns(&["10|1", "20|2"]),
+        sql("INSERT INTO serial_atomic (id, value) VALUES (30, 3) RETURNING serial_value")
+            .returns(&["3"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2332.
+#[test]
+fn should_leave_no_serial_object_when_atomic_backfill_validation_fails() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE serial_failure (id INT PRIMARY KEY)",
+        "INSERT INTO serial_failure VALUES (1), (2)",
+    ]);
+    let script = [
+        sql("ALTER TABLE serial_failure ADD COLUMN n SERIAL CHECK (n = 0)").fails("23514"),
+        sql("SELECT column_name FROM information_schema.columns \
+             WHERE table_name = 'serial_failure' ORDER BY 1")
+        .returns(&["id"]),
+        sql("SELECT relname FROM pg_class WHERE relkind = 'S' \
+             AND relname = 'serial_failure_n_seq'")
+        .returns_nothing(),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

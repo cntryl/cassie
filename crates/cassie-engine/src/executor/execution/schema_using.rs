@@ -102,15 +102,56 @@ impl Context<'_> {
                 prepared.push(using);
             } else {
                 Self::preview_operation(
+                    self.cassie,
                     table,
                     operation,
                     &mut schema,
                     &mut constraints,
                     &mut preview_defaults,
-                );
+                )?;
             }
         }
+        self.validate_final_preview(table, &schema, &constraints, &preserved, &preview_defaults)?;
         Ok(prepared)
+    }
+
+    fn validate_final_preview(
+        &self,
+        table: &str,
+        schema: &CollectionSchema,
+        constraints: &[crate::catalog::FieldConstraint],
+        preserved: &std::collections::BTreeMap<
+            String,
+            std::collections::BTreeMap<(String, String), serde_json::Value>,
+        >,
+        preview_defaults: &std::collections::BTreeMap<String, serde_json::Value>,
+    ) -> Result<(), QueryError> {
+        let rows = self
+            .cassie
+            .scan_documents_batched_for_session(self.session, table, 1024)
+            .map_err(QueryError::from)?;
+        let mut references = crate::app::foreign_key_checks::ForeignKeyReferences::default();
+        let mut payloads = Vec::new();
+        for document in rows.into_iter().flatten() {
+            let mut payload = document.payload;
+            preserve_fields(&mut payload, table, &document.id, preserved);
+            Self::apply_preview_defaults(&mut payload, preview_defaults);
+            Cassie::validate_row_constraints_in(Some(schema), table, &payload, constraints)?;
+            references.collect(table, constraints, &payload, Some(schema))?;
+            payloads.push(payload);
+        }
+        self.cassie
+            .validate_foreign_key_references_with_rows(
+                self.session,
+                table,
+                &references,
+                &payloads
+                    .iter()
+                    .map(|payload| (table.to_owned(), payload.clone()))
+                    .collect::<Vec<_>>(),
+                Some(schema),
+            )
+            .map_err(QueryError::from)
     }
 
     fn validate_preview(
@@ -204,12 +245,13 @@ impl Context<'_> {
     }
 
     fn preview_operation(
+        cassie: &Cassie,
         table: &str,
         operation: &AlterTableOperation,
         schema: &mut CollectionSchema,
         constraints: &mut Vec<crate::catalog::FieldConstraint>,
         preview_defaults: &mut std::collections::BTreeMap<String, serde_json::Value>,
-    ) {
+    ) -> Result<(), QueryError> {
         match operation {
             AlterTableOperation::AddColumn {
                 field,
@@ -217,6 +259,18 @@ impl Context<'_> {
                 constraints: additions,
                 ..
             } => {
+                let mut additions = additions.to_vec();
+                super::schema_constraint_helpers::name_constraints(
+                    table,
+                    constraints,
+                    &mut additions,
+                )?;
+                super::schema_constraint_helpers::reject_constraint_relation_name_collisions(
+                    cassie,
+                    table,
+                    constraints,
+                    &additions,
+                )?;
                 schema.fields.push(cassie_catalog::FieldMeta::declared(
                     field.clone(),
                     data_type.clone(),
@@ -234,7 +288,22 @@ impl Context<'_> {
             }
             AlterTableOperation::AddConstraint {
                 constraints: additions,
-            } => crate::catalog::merge_constraint_set(constraints, additions.iter().cloned()),
+            } => {
+                let mut additions = additions.to_vec();
+                super::schema_constraint_helpers::name_composite_primary_key(table, &mut additions);
+                super::schema_constraint_helpers::name_constraints(
+                    table,
+                    constraints,
+                    &mut additions,
+                )?;
+                super::schema_constraint_helpers::reject_constraint_relation_name_collisions(
+                    cassie,
+                    table,
+                    constraints,
+                    &additions,
+                )?;
+                crate::catalog::merge_constraint_set(constraints, additions);
+            }
             AlterTableOperation::DropConstraint { name, if_exists } => {
                 if let Ok(Some(plan)) = cassie_ddl::constraint_lifecycle::plan_constraint_drop(
                     table,
@@ -278,6 +347,7 @@ impl Context<'_> {
             }
             _ => {}
         }
+        Ok(())
     }
 
     fn remember_prepared_field(

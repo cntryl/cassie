@@ -247,13 +247,20 @@ pub(super) fn persist_created_sequences(
     sequences: Vec<crate::catalog::SequenceMeta>,
 ) -> Result<(), QueryError> {
     let sequences = prepare_created_sequences(cassie, sequences)?;
+    persist_prepared_sequences(cassie, &sequences)
+}
+
+pub(super) fn persist_prepared_sequences(
+    cassie: &Cassie,
+    sequences: &[crate::catalog::SequenceMeta],
+) -> Result<(), QueryError> {
     for sequence in &sequences {
         cassie
             .midge
             .put_sequence(sequence)
             .map_err(QueryError::from)?;
     }
-    register_created_sequences(cassie, sequences);
+    register_created_sequences(cassie, sequences.to_vec());
     Ok(())
 }
 

@@ -376,7 +376,7 @@ pub(in crate::adapter) fn visit_source_vectors(
     Ok(true)
 }
 
-pub(super) fn reserve_existing_artifacts(
+pub(in crate::adapter::vector_indexes) fn reserve_existing_artifacts(
     midge: &Midge,
     index: &VectorIndexRecord,
     controls: &StorageRequestContext<'_>,
@@ -401,7 +401,7 @@ pub(super) fn reserve_existing_artifacts(
     Ok(())
 }
 
-pub(super) fn row_bytes(
+pub(in crate::adapter::vector_indexes) fn row_bytes(
     index: &VectorIndexRecord,
     id: usize,
     raw: usize,
@@ -416,16 +416,19 @@ pub(super) fn row_bytes(
     ])
 }
 
-pub(super) fn add(parts: &[usize]) -> Result<usize, CassieError> {
+pub(in crate::adapter::vector_indexes) fn add(parts: &[usize]) -> Result<usize, CassieError> {
     parts.iter().try_fold(0usize, |total, part| {
         total.checked_add(*part).ok_or_else(overflow)
     })
 }
 
-pub(super) fn mult(left: usize, right: usize) -> Result<usize, CassieError> {
+pub(in crate::adapter::vector_indexes) fn mult(
+    left: usize,
+    right: usize,
+) -> Result<usize, CassieError> {
     left.checked_mul(right).ok_or_else(overflow)
 }
 
 fn overflow() -> CassieError {
-    CassieError::ResourceLimit("IVFFlat restart verification size overflow".to_owned())
+    CassieError::ResourceLimit("vector restart verification size overflow".to_owned())
 }

@@ -9,7 +9,7 @@ use crate::adapter::{StorageRequestContext, UnrepairedIndex};
 use std::collections::BTreeMap;
 
 #[path = "ivfflat/restart.rs"]
-mod restart;
+pub(super) mod restart;
 pub(super) use restart::visit_source_vectors;
 
 impl Midge {

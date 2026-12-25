@@ -482,6 +482,17 @@ fn valid_source_records(
     valid
 }
 
+/// The most links a build can publish, using the actual node heights. A
+/// saturated bound also makes an oversized reservation fail before building.
+#[must_use]
+pub fn build_link_bound(records: &[NormalizedVectorRecord], options: &HnswIndexOptions) -> usize {
+    let degree = options.m.max(1).min(records.len().saturating_sub(1));
+    records.iter().fold(0usize, |bound, record| {
+        let layers = deterministic_level(&record.id).saturating_add(1);
+        bound.saturating_add(layers.saturating_mul(degree))
+    })
+}
+
 fn deterministic_level(id: &str) -> usize {
     let hash = stable_id_hash(id);
     let zero_bit_pairs = hash.trailing_zeros() / 2;

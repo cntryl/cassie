@@ -259,10 +259,7 @@ fn stream_exact_vector_candidates(
     request: &ExactVectorRequest<'_>,
     mode: StreamMode,
 ) -> Result<StreamOutcome, QueryError> {
-    if request
-        .session
-        .is_some_and(|session| session.has_collection_changes(&spec.collection))
-    {
+    if super::super::has_private_search_rows(cassie, request.session, &spec.collection) {
         return Ok(StreamOutcome::Unavailable);
     }
     let Some(mut cursor) = cassie

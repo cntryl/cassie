@@ -126,6 +126,23 @@ struct FulltextSearchTuning<'a> {
     analyzer: &'a HashMap<String, AnalyzerConfig>,
 }
 
+/// A staged truncate changes the documents visible to this session without
+/// creating row writes. The shared cache and persisted candidates describe
+/// the committed generation.
+fn has_private_search_rows(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    collection: &str,
+) -> bool {
+    session.is_some_and(|session| {
+        session.has_collection_changes(collection)
+            || cassie
+                .catalog
+                .collection_storage_id(collection)
+                .is_some_and(|id| session.has_truncated(id))
+    })
+}
+
 fn cached_search_context<D>(
     cassie: &Cassie,
     session: Option<&CassieSession>,
@@ -160,7 +177,7 @@ where
         .cloned()
         .unwrap_or_default()
         .cache_key();
-    let cacheable = !session.is_some_and(|session| session.has_collection_changes(collection));
+    let cacheable = !has_private_search_rows(cassie, session, collection);
     if let Some(context) = cacheable
         .then(|| {
             query_cache::lookup_fulltext_stats(

@@ -92,7 +92,7 @@ pub(super) fn filtered_hybrid_rows(
     let Some(filter_expr) = spec.filter.as_ref() else {
         return Ok(None);
     };
-    if session.is_some_and(|session| session.has_collection_changes(&spec.collection)) {
+    if super::super::has_private_search_rows(cassie, session, &spec.collection) {
         return Ok(decline(cassie, "transaction-overlay"));
     }
     let residual = residual_conjuncts(filter_expr, spec, context.params);

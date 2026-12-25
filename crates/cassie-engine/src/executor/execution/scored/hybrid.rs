@@ -186,7 +186,7 @@ fn hybrid_text_index(
         context,
         controls,
     } = request;
-    if session.is_some_and(|session| session.has_collection_changes(&spec.collection)) {
+    if super::has_private_search_rows(cassie, session, &spec.collection) {
         diagnostics.select_fallback("transaction-overlay", None);
         return Ok(None);
     }

@@ -344,7 +344,7 @@ pub(crate) fn explain_filtered_strategy(
     let Some(filter_expr) = plan.filter.as_ref() else {
         return Ok(full("no-filter"));
     };
-    if session.is_some_and(|session| session.has_collection_changes(&shape.collection)) {
+    if super::super::has_private_search_rows(cassie, session, &shape.collection) {
         return Ok(full("transaction-overlay-exact"));
     }
     let Some(schema) = cassie.catalog.get_schema(&shape.collection) else {

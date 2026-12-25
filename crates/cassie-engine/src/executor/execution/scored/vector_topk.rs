@@ -72,7 +72,7 @@ pub(in crate::executor::execution) fn execute_vector_distance_top_k(
         return Ok(Some(Vec::new()));
     }
 
-    if session.is_some_and(|session| session.has_collection_changes(&spec.collection)) {
+    if super::has_private_search_rows(cassie, session, &spec.collection) {
         diagnostics::record_transaction_overlay_exact_fallback(
             cassie,
             &spec,
@@ -164,7 +164,7 @@ fn execute_operator_vector_top_k(
     };
     if spec.nulls_first
         || spec.query.len() != *dimensions
-        || session.is_some_and(|session| session.has_collection_changes(&spec.collection))
+        || super::has_private_search_rows(cassie, session, &spec.collection)
     {
         return Ok(None);
     }

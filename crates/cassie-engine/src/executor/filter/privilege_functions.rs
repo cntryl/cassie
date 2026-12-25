@@ -236,13 +236,7 @@ fn database_privilege(
 ) -> Result<bool, QueryError> {
     let external_access =
         current_session.and_then(|session| session.external_database_access(name));
-    let database = if external_access.is_some() {
-        catalog
-            .get_database(name)
-            .ok_or_else(|| unknown_database(name))?
-    } else {
-        database_named(catalog, name)?
-    };
+    let database = database_named(catalog, name)?;
     Ok(requested
         .iter()
         .any(|privilege| matches!(*privilege, RequestedPrivilege::Connect))
@@ -251,9 +245,7 @@ fn database_privilege(
 
 pub(super) fn database_named(catalog: &Catalog, name: &str) -> Result<DatabaseMeta, QueryError> {
     catalog
-        .list_databases()
-        .into_iter()
-        .find(|database| database.name.eq_ignore_ascii_case(name))
+        .get_database(name)
         .ok_or_else(|| unknown_database(name))
 }
 

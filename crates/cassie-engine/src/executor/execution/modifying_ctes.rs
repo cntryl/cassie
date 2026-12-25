@@ -470,6 +470,7 @@ fn relation_storage_bytes(
                 alias.map_or(column.name.capacity(), String::capacity),
             )
         })
+        .map_err(QueryError::from)
 }
 
 fn relation_clone_memory_bytes(cte: &CommonTableExpression) -> Result<usize, QueryError> {

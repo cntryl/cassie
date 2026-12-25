@@ -358,7 +358,7 @@ impl<'a> BoundTable<'a> {
         let mut expression =
             expression.map_children(|child| self.preserve_temporal_operands(child));
         if let Expr::Binary { left, op, right } = &mut expression {
-            if super::typed_constants::is_comparison(op) {
+            if super::super::typed_constants::is_comparison(op) {
                 let preserve = |value: &mut Expr, other: &Expr| {
                     if matches!(value, Expr::StringLiteral(_)) {
                         if let Some(kind) = self
@@ -366,7 +366,7 @@ impl<'a> BoundTable<'a> {
                             .expression_type(other)
                             .filter(crate::types::stored_text::follows_session)
                         {
-                            super::source_bindings::cast_input(value, &kind, &self.types);
+                            super::super::source_bindings::cast_input(value, &kind, &self.types);
                         }
                     }
                 };
@@ -389,7 +389,7 @@ impl<'a> BoundTable<'a> {
         } else {
             boolean_contexts::validate_value(&mut bound, types, None, catalog, context)?;
         }
-        super::conditional_bindings::type_coalesce_literals(&mut bound, types);
+        super::super::conditional_bindings::type_coalesce_literals(&mut bound, types);
         let type_of = |expression: &Expr| types.expression_type(expression);
         if let Some(data_type) = type_of(&bound) {
             give_type(&mut bound, &data_type, &type_of);

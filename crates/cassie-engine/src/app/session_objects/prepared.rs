@@ -43,12 +43,8 @@ impl Cassie {
                     &prepare.statement_sql,
                 ));
         let context = self.binding_context_for_session(Some(session));
-        let body_sql = crate::sql::binder::definition_sql(
-            &prepare.statement_sql,
-            &prepare.statement.statement,
-            &self.catalog,
-            &context,
-        )?;
+        let body_sql =
+            crate::sql::binder::definition_sql(&prepare.statement_sql, &self.catalog, &context);
         let mut bytes = SessionPrepared::registry_bytes(&prepare.name)?;
         bytes = add(bytes, add(raw_sql.len(), body_sql.len())?)?;
         bytes = add(bytes, 4 * size_of::<usize>())?;

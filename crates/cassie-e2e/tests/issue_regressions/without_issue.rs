@@ -217,6 +217,105 @@ fn should_keep_a_time_constant_of_a_view_or_a_prepared_statement() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// The precision of a column rounds what it stores, not what it is compared with.
+#[test]
+fn should_not_round_the_time_constant_of_a_view_to_the_precision_of_the_column() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT, at TIMESTAMPTZ(0))",
+        "INSERT INTO t VALUES (1, '2026-01-05 10:00:01Z')",
+    ]);
+    let script = [
+        sql("SET TimeZone = 'UTC'").completes("SET"),
+        sql("CREATE VIEW v AS SELECT id FROM t WHERE at = '2026-01-05 10:00:00.6'")
+            .completes("CREATE VIEW"),
+        sql("SELECT id FROM v").returns_nothing(),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// `app.ev` has the column of the same name that is a time.
+#[test]
+fn should_keep_the_text_constant_of_a_view_on_the_relation_of_the_search_path() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA app",
+        "CREATE TABLE app.ev (id INT, at TIMESTAMPTZ)",
+        "CREATE TABLE public.ev (id INT, at TEXT)",
+        "INSERT INTO public.ev VALUES (1, '2026-01-05 10:00')",
+    ]);
+    let script = [
+        sql("SET TimeZone = 'UTC'").completes("SET"),
+        sql("CREATE VIEW v AS SELECT id FROM ev WHERE at = '2026-01-05 10:00'")
+            .completes("CREATE VIEW"),
+        sql("SELECT id FROM v").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// The same string is a time beside one column and text beside another.
+#[test]
+fn should_tell_the_time_constants_of_a_definition_from_equal_strings() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TYPE word AS ENUM ('now', 'later')",
+        "CREATE TABLE t (id INT, at TIMESTAMPTZ, state word)",
+        "INSERT INTO t VALUES (1, '2026-01-05 10:00Z', 'now')",
+        "CREATE TABLE logs (at TEXT)",
+        "INSERT INTO logs VALUES ('2026-01-05 10:00')",
+    ]);
+    let definitions = [
+        "CREATE VIEW nested AS SELECT id FROM t WHERE at = '2026-01-05 10:00' \
+         AND EXISTS (SELECT 1 FROM logs WHERE at = '2026-01-05 10:00')",
+        "CREATE VIEW joined AS SELECT t.id FROM t JOIN logs l ON true \
+         WHERE t.at = '2026-01-05 10:00' AND l.at = '2026-01-05 10:00'",
+        "CREATE VIEW ranges AS SELECT id FROM t \
+         WHERE at BETWEEN '2026-01-05 10:00' AND '2026-01-05 10:30' \
+         AND at IN ('2026-01-05 10:00', '2026-01-05 11:00')",
+        "CREATE VIEW labels AS SELECT id FROM t \
+         WHERE state = 'now' AND at = '2026-01-05 10:00'",
+        "CREATE VIEW grouped AS SELECT at = '2026-01-05 10:00' AS ok, count(*) AS n FROM t \
+         GROUP BY at = '2026-01-05 10:00'",
+        "CREATE VIEW derived AS SELECT x.id FROM \
+         (SELECT id FROM t WHERE at = '2026-01-05 10:00') x",
+        "CREATE VIEW casts AS SELECT '2026-01-05 10:00'::timestamptz AS at, \
+         '2026-01-05 10:00' AS note",
+    ];
+    let mut script = vec![sql("SET TimeZone = 'UTC'").completes("SET")];
+    script.extend(definitions.map(|definition| sql(definition).completes("CREATE VIEW")));
+    script.extend([
+        sql("PREPARE p AS UPDATE t SET at = '2026-01-05 11:00' \
+             WHERE at = '2026-01-05 10:00'")
+        .completes("PREPARE"),
+        sql("SET TimeZone = 'America/New_York'").completes("SET"),
+        sql("SELECT id FROM nested").returns(&["1"]),
+        sql("SELECT id FROM joined").returns(&["1"]),
+        sql("SELECT id FROM ranges").returns(&["1"]),
+        sql("SELECT id FROM labels").returns(&["1"]),
+        sql("SELECT ok, n FROM grouped").returns(&["t|1"]),
+        sql("SELECT id FROM derived").returns(&["1"]),
+        sql("SELECT at, note FROM casts").returns(&["2026-01-05 05:00:00-05|2026-01-05 10:00"]),
+        sql("EXECUTE p").completes("UPDATE 1"),
+        sql("SELECT at FROM t").returns(&["2026-01-05 06:00:00-05"]),
+    ]);
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Every row but the last one of the statement sees a later value of the sequence.
 #[test]
 fn should_return_the_sequence_value_of_each_updated_row() {

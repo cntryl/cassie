@@ -137,8 +137,7 @@ impl Context<'_> {
         let expression = assigned_column(field, target, schema, &self.cassie.catalog, &context)?;
         let mut values = serde_json::Map::new();
         values.insert(field.to_owned(), default.clone());
-        let row =
-            scan::RowTemplate::whole(Some(schema)).row("", &serde_json::Value::Object(values));
+        let row = scan::RowTemplate::for_using(schema).row("", &serde_json::Value::Object(values));
         let row = scan::hydrate_character_arrays(row, self.controls)?;
         let (value, _memory) = self.evaluated(&expression, &row)?;
         value_to_json_for_field(field, &value, target, self.session)

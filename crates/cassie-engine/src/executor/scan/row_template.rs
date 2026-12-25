@@ -56,6 +56,20 @@ impl RowTemplate {
         Self::new(fields, true, schema)
     }
 
+    /// USING reads the old columns by their stored slots. Reinterpreting a
+    /// stored name as SQL can give it another column's type before hydration.
+    pub(crate) fn for_using(schema: &CollectionSchema) -> Self {
+        let mut rows = Self::whole(Some(schema));
+        if let Some(types) = &mut rows.types {
+            for (kind, field) in Arc::make_mut(types)[1..].iter_mut().zip(&rows.fields) {
+                if let Some(declared) = &field.data_type {
+                    kind.clone_from(declared);
+                }
+            }
+        }
+        rows
+    }
+
     /// Rows with the declared fields `reads` accepts and no other stored key.
     pub(crate) fn declared(schema: &CollectionSchema, reads: impl Fn(&str) -> bool) -> Self {
         let mut rows = Self::whole(Some(schema));

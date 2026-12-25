@@ -211,7 +211,7 @@ pub(super) fn execute(
 pub(in crate::executor::execution) fn argument_scratch(
     expression: &Expr,
     params: &[Value],
-    row: &BatchRow,
+    row: &impl RowAccess,
 ) -> Result<usize, QueryError> {
     let work =
         crate::executor::expression_work::row_expression_work(expression, params, row, None)?;

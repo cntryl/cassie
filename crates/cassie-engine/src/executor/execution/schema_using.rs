@@ -6,12 +6,13 @@ use super::refresh_table_cardinality_stats;
 use crate::app::foreign_key_checks::ForeignKeyReferences;
 use crate::app::{Cassie, CassieSession, TransactionRowChange};
 use crate::catalog::IndexMeta;
-use crate::executor::batch::BatchRow;
+use crate::executor::batch::{BatchRow, RowAccess};
 use crate::executor::filter::{self, EvaluationMemory};
 use crate::executor::{scan, QueryError};
 use crate::sql::ast::{AlterTableOperation, Expr};
 use crate::sql::binder::{assignment_casts, IndexDefinition};
-use crate::types::{DataType, Value};
+use crate::sql::ColumnIdentifierPath;
+use crate::types::{ColumnName, DataType, Value};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::accounted::{json, AccountedVec};
 use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
@@ -32,6 +33,48 @@ use preview::Preview;
 
 /// Rows with their ids, converted and ready to be stored.
 type Prepared = AccountedVec<(String, serde_json::Value)>;
+
+/// The binder has checked each reference against the table. Resolve its final
+/// SQL component before exact lookup, so a stored name containing quotes
+/// cannot shadow the column those quotes delimit.
+struct UsingRow<'a>(&'a BatchRow);
+
+impl UsingRow<'_> {
+    fn lookup<'a, T>(&'a self, name: &str, read: impl FnOnce(&'a BatchRow, &str) -> T) -> T {
+        if name.contains(['"', '.']) {
+            if let Ok(column) = ColumnIdentifierPath::parse(name) {
+                return read(self.0, column.final_name());
+            }
+        }
+        read(self.0, name)
+    }
+}
+
+impl RowAccess for UsingRow<'_> {
+    fn query_memory(&self) -> Option<std::sync::Arc<QueryMemoryReservation>> {
+        self.0.query_memory()
+    }
+
+    fn get(&self, name: &str) -> Option<&Value> {
+        self.lookup(name, BatchRow::get)
+    }
+
+    fn column_type(&self, name: &str) -> Option<&DataType> {
+        self.lookup(name, RowAccess::column_type)
+    }
+
+    fn entries(&self) -> &[(ColumnName, Value)] {
+        self.0.entries()
+    }
+
+    fn entry_type(&self, index: usize) -> Option<&DataType> {
+        self.0.entry_type(index)
+    }
+
+    fn has_array_types(&self) -> bool {
+        self.0.has_array_types()
+    }
+}
 
 /// What every row of one rewrite is converted and checked with.
 struct Rewrite<'a> {
@@ -198,7 +241,7 @@ impl Context<'_> {
             .catalog
             .clone_schema_with_controls(table, self.controls)?;
         let schema = schema.ok_or_else(|| CassieError::CollectionNotFound(table.to_owned()))?;
-        let rows = scan::RowTemplate::whole(Some(&schema));
+        let rows = scan::RowTemplate::for_using(&schema);
         let rows_memory = self.controls.reserve_query_memory(rows.shared_bytes()?)?;
         let retyped = self.retyped(table, &schema, field, data_type)?;
         Ok(Rewrite {
@@ -315,17 +358,18 @@ impl Context<'_> {
         expression: &Expr,
         row: &BatchRow,
     ) -> Result<(Value, (QueryMemoryReservation, EvaluationMemory)), QueryError> {
+        let row = UsingRow(row);
         let expression_memory = self.controls.reserve_query_memory(
             crate::executor::execution::source::source_set_function::argument_scratch(
                 expression,
                 &[],
-                row,
+                &row,
             )?,
         )?;
         let memory = EvaluationMemory::new(self.controls)?;
         let functions = std::collections::HashMap::new();
         let value = filter::evaluate_source_argument(
-            row,
+            &row,
             expression,
             &[],
             &functions,

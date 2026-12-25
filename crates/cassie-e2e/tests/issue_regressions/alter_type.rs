@@ -107,6 +107,28 @@ fn should_convert_the_column_that_a_type_change_names() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2412.
+#[test]
+fn should_resolve_quoted_using_inputs_by_their_own_names_and_types() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE q ("Num" INT, """Num""" CHAR(3)[], result TEXT)"#,
+        "INSERT INTO q VALUES (7, '{a}', 'old')",
+    ]);
+    let script = [
+        sql(r#"ALTER TABLE q ALTER COLUMN result TYPE TEXT
+               USING "Num"::text || ':' || octet_length(q."""Num"""[1])::text"#)
+        .completes("ALTER TABLE"),
+        sql(r#"SELECT "Num", result FROM q"#).returns(&["7|7:3"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2457.
 #[test]
 fn should_give_each_using_the_values_from_before_the_statement() {

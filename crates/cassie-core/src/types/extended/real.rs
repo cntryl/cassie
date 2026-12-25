@@ -69,6 +69,9 @@ pub fn from_f64(value: f64, _source: &str) -> Result<f32, TypeInputError> {
 
 /// `float4out`: the shortest round-trip digits, in exponent form below
 /// `1e-4` or from `1e6` (`FLT_DIG`) upward.
+///
+/// # Panics
+/// Panics if the fixed-size scratch buffer cannot hold the finite value's digits.
 #[must_use]
 pub fn format_text(value: f32) -> String {
     let mut output = String::new();

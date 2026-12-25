@@ -451,8 +451,12 @@ pub(super) fn validate_selected_value(
     context: &BindingContext,
 ) -> Result<(), CassieError> {
     if let (Some(expected), Some(source)) = (expected, types.expression_type(expr)) {
+        // A parameter of the embedded API is a string without a declared type.
+        // The write reads it as the text of the column's type, or refuses it.
+        let is_text_parameter = matches!(expr, Expr::Param(_)) && source == DataType::Text;
         if source != DataType::Null
             && !matches!(expr, Expr::StringLiteral(_))
+            && !is_text_parameter
             && !super::assignment_casts::assignable(&source, expected)
         {
             return Err(super::unknown_coercion::assignment_type_error(

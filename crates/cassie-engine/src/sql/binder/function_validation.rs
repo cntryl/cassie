@@ -90,6 +90,13 @@ pub(super) fn validate_function_calls(
             return Err(crate::sql::functions::reject_server_control());
         }
         let Some(metadata) = user_functions.get(&lookup) else {
+            if crate::sql::functions::is_window_only(&function.name) {
+                return Err(cassie_runtime::DiagnosticError::new(
+                    "42809",
+                    format!("window function {} requires an OVER clause", function.name),
+                )
+                .into());
+            }
             return Err(CassieError::Planner(format!(
                 "unsupported function '{}'",
                 function.name

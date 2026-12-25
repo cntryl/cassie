@@ -116,7 +116,7 @@ pub(super) fn classify(
                 }
                 return super::resolve_exists_expr(context, expr);
             }
-            Err(original) => {
+            Err(_) => {
                 check_timeout(context.controls)?;
                 if scope.is_none() {
                     *scope = Some(scope::Scope::new(context, source)?);
@@ -133,7 +133,9 @@ pub(super) fn classify(
                     {
                         Ok(expr.clone())
                     }
-                    Err(_) => Err(original),
+                    // Without the columns around it, the query fails on the first
+                    // of them, whatever else is wrong with it.
+                    Err(error) => Err(error),
                 };
             }
         }

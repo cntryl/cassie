@@ -327,7 +327,7 @@ pub(super) fn parse_window_function_with_named_windows(
             named_windows
                 .get(&name)
                 .cloned()
-                .ok_or_else(|| SqlError::new(format!("window \"{name}\" does not exist")))?
+                .ok_or_else(|| missing_window(&name))?
         };
     Ok(Some(WindowFunctionCall {
         name: function.name,
@@ -337,6 +337,10 @@ pub(super) fn parse_window_function_with_named_windows(
         order_by,
         frame,
     }))
+}
+
+fn missing_window(name: &str) -> SqlError {
+    SqlError::diagnostic("42704", format!("window \"{name}\" does not exist"))
 }
 
 pub(super) type WindowSpec = (Vec<Expr>, Vec<OrderExpr>, Option<WindowFrame>);
@@ -395,7 +399,7 @@ fn parse_window_spec_with_named_windows(
     let base = named_windows
         .get(&name)
         .cloned()
-        .ok_or_else(|| SqlError::new(format!("window \"{name}\" does not exist")))?;
+        .ok_or_else(|| missing_window(&name))?;
     if base.2.is_some() {
         return Err(SqlError::syntax(format!(
             "cannot copy window \"{name}\" because it has a frame clause"

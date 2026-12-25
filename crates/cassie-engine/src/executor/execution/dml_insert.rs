@@ -483,7 +483,7 @@ fn insert_array_value(
     elements[length - 1] = value;
     crate::types::SqlArray::from_elements(elements)
         .map(Value::Array)
-        .map_err(|message| QueryError::General(message.to_string()))
+        .map_err(|message| QueryError::General(message.clone()))
 }
 
 fn insert_source_rows(

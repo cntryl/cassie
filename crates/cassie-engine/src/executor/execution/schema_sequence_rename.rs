@@ -158,7 +158,7 @@ pub(in crate::executor::execution) fn rename_sequence(
             || cassie.catalog.relation_exists(&next)
             || cassie.catalog.all_indexes_snapshot().iter().any(|index| {
                 cassie_core::catalog::scope::derive_scoped_name(&index.collection, |_| {
-                    crate::catalog::local_name(&index.name).to_owned()
+                    crate::catalog::local_name(&index.name).clone()
                 })
                 .eq_ignore_ascii_case(&next)
             }))

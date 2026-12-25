@@ -103,7 +103,6 @@ impl Context<'_> {
             target,
             self.session,
         )
-        .map_err(QueryError::from)
     }
 
     pub(super) fn publish_default(

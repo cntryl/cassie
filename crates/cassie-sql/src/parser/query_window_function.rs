@@ -31,6 +31,19 @@ pub(super) fn prepare(mut function: FunctionCall) -> Result<FunctionCall, SqlErr
     Ok(function)
 }
 
+/// PostgreSQL knows the function but it takes no `OVER`, or knows none.
+fn not_a_window_function(name: &str) -> SqlError {
+    if crate::registry::functions::function(name).is_some() {
+        return SqlError::diagnostic(
+            "42809",
+            format!(
+                "OVER specified, but {name} is not a window function nor an aggregate function"
+            ),
+        );
+    }
+    SqlError::diagnostic("42883", format!("unsupported window function '{name}'"))
+}
+
 fn validate_window_function(
     function: &FunctionCall,
     function_name: &str,
@@ -64,10 +77,7 @@ fn validate_window_function(
     ) && !aggregate_window
         && registered_window_function.is_none()
     {
-        return Err(SqlError::new(format!(
-            "unsupported window function '{}'",
-            function.name
-        )));
+        return Err(not_a_window_function(&function.name));
     }
     if matches!(
         function_name,

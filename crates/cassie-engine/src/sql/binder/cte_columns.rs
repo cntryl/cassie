@@ -200,7 +200,8 @@ pub(super) fn binding(
     let visible = row_fields
         .iter()
         .enumerate()
-        .filter_map(|(index, field)| (!source_fields[index].hidden).then(|| field.name.clone()))
+        .filter(|&(index, _field)| !source_fields[index].hidden)
+        .map(|(_index, field)| field.name.clone())
         .collect::<Vec<_>>();
     let identities = source_fields
         .iter()

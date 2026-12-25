@@ -375,7 +375,12 @@ impl<'a> Walk<'a> {
                     .try_for_each(|expr| self.expr(expr, &level))
             }
             QuerySource::TableFunction { function, .. } => {
-                let level = self.preceding_level(preceding);
+                // The set functions of a select list may read its aggregates.
+                let level = if crate::sql::ast::SELECT_SET_FUNCTIONS == function.name {
+                    self.level(preceding.clone())
+                } else {
+                    self.preceding_level(preceding)
+                };
                 function
                     .expressions_mut()
                     .try_for_each(|expr| self.expr(expr, &level))

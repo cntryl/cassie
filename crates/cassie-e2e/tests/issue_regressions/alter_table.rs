@@ -124,7 +124,7 @@ fn should_leave_no_serial_object_when_atomic_backfill_validation_fails() {
 
 /// Refs #2457.
 #[test]
-fn should_preflight_a_literal_default_before_a_later_type_change() {
+fn should_refuse_a_type_change_of_a_column_that_the_same_statement_adds() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE literal_preview (id INT PRIMARY KEY)",
@@ -135,8 +135,8 @@ fn should_preflight_a_literal_default_before_a_later_type_change() {
             "ALTER TABLE literal_preview ADD COLUMN n INT DEFAULT 0 NOT NULL, \
              ALTER COLUMN n TYPE TEXT USING n::text",
         )
-        .completes("ALTER TABLE"),
-        sql("SELECT n, pg_typeof(n) FROM literal_preview").returns(&["0|text"]),
+        .fails("42703"),
+        sql("SELECT * FROM literal_preview").returns(&["1"]),
     ];
 
     // Act

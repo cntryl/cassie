@@ -261,14 +261,15 @@ use routines::{
 
 pub(crate) use routines::{missing_procedure, missing_routine, CTAS_IN_PROCEDURE};
 pub(crate) use schema::{
-    assigned_column, existing_index_skip, retype_check_bounds, unique_index_without_keys,
-    unique_keys_of_another_form, IndexDefinition,
+    assigned_column, existing_index_skip, finds_dropped_index, finds_dropped_schema,
+    retype_check_bounds, unique_index_without_keys, unique_keys_of_another_form, IndexDefinition,
 };
 use schema::{
     bind_alter_schema, bind_alter_table, bind_create_index, bind_create_table, bind_create_view,
     bind_drop_index, bind_drop_schema, bind_drop_table, bind_drop_view,
 };
 pub(crate) use schema::{validate_and_rename_view_schema, validate_unique_output_column_names};
+pub(crate) use schema_sequences::finds_sequence;
 use schema_sequences::{bind_create_sequence, bind_drop_sequence};
 use select::bind_select;
 pub(crate) use source_schema::{

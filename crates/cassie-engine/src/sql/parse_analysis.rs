@@ -108,6 +108,44 @@ pub fn validate_with_declared_types(
     controls.check_interruption()
 }
 
+/// Reports a table or column that a write names and that does not exist, which
+/// PostgreSQL finds before it misses the type of a parameter.
+///
+/// # Errors
+/// Returns the error for the missing table or column.
+#[doc(hidden)]
+pub fn require_written_objects(
+    parsed: &ParsedStatement,
+    parameter_types: &[i32],
+    catalog: &crate::catalog::Catalog,
+    context: &cassie_binder::BindingContext,
+    controls: &QueryExecutionControls,
+) -> Result<(), CassieError> {
+    let is_write = matches!(
+        parsed.statement,
+        QueryStatement::Insert(_)
+            | QueryStatement::Update(_)
+            | QueryStatement::Delete(_)
+            | QueryStatement::Merge(_)
+    );
+    if !is_write || !parameter_types.iter().any(|oid| matches!(oid, 0 | 705)) {
+        return Ok(());
+    }
+    let bytes = Footprint::new(controls).statement(parsed, 0)?;
+    let _analysis_memory = controls.reserve_query_memory(bytes)?;
+    let bound = super::binder::bind_initial_with_declared_types(
+        parsed.clone(),
+        catalog,
+        context,
+        Some(controls),
+        parameter_types,
+    );
+    match bound {
+        Err(error) if matches!(error.sql_state(), "42P01" | "42703") => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// Bounds the live prepared AST independently of transient binding and raw protocol text.
 ///
 /// # Errors

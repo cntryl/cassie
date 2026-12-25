@@ -487,7 +487,7 @@ fn atomic_autocommit_alter(
         Ok::<_, QueryError>(())
     })();
     if let Err(error) = result {
-        let _ = session.rollback_transaction();
+        let () = session.rollback_transaction();
         return Err(error);
     }
     cassie.commit_transaction(session).map_err(QueryError::from)
@@ -509,7 +509,7 @@ fn execute_alter_table_operation(
             let mut prepared = using_context
                 .prepare(&statement.table, operations)?
                 .into_iter();
-            let mut preserved = std::collections::BTreeMap::new();
+            let mut preserved = using::Preserved::default();
             for operation in operations {
                 if matches!(operation, AlterTableOperation::AlterColumnType { .. }) {
                     let using = prepared.next().ok_or_else(|| {
@@ -683,7 +683,11 @@ fn alter_table_add_constraint(
             }
             schema_constraint_helpers::name_constraints(table, &existing, &mut additions)?;
             schema_constraint_helpers::reject_constraint_relation_name_collisions(
-                cassie, table, &existing, &additions,
+                cassie,
+                table,
+                &existing,
+                &additions,
+                &std::collections::BTreeSet::new(),
             )?;
             schema_constraint_helpers::assign_constraint_identities(
                 cassie,

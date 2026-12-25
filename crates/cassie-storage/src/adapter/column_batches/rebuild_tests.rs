@@ -211,7 +211,7 @@ fn should_refuse_streaming_restore_rebuild_before_reading_without_memory() {
         .prepare_index_metadata(&index)
         .expect("allocate index identity");
     let controls = QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: 1,
             ..ExecutionSettings::default()
         },

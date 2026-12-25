@@ -87,6 +87,23 @@ pub fn window_function(name: &str) -> Option<&'static WindowFunction> {
         .find(|function| function.name.eq_ignore_ascii_case(local_name))
 }
 
+/// Whether the function `name` means something only with `OVER`.
+#[must_use]
+pub fn is_window_only(name: &str) -> bool {
+    const RANKS: [&str; 8] = [
+        "row_number",
+        "rank",
+        "dense_rank",
+        "percent_rank",
+        "cume_dist",
+        "ntile",
+        "first_value",
+        "last_value",
+    ];
+    let local = name.rsplit('.').next().unwrap_or(name);
+    window_function(name).is_some() || RANKS.iter().any(|rank| rank.eq_ignore_ascii_case(local))
+}
+
 /// The finite aggregate families admitted by the existing window evaluator.
 #[must_use]
 pub fn aggregate_window_function(name: &str) -> Option<&'static super::ScalarFunction> {

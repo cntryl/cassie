@@ -176,6 +176,7 @@ fn merged_column_constraints(
         context.table,
         &other_columns,
         &additions,
+        &std::collections::BTreeSet::new(),
     )?;
     super::schema_constraint_helpers::assign_constraint_identities(
         cassie,

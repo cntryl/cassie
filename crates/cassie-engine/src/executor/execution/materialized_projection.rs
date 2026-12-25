@@ -484,10 +484,10 @@ pub(super) fn drop_materialized_relations_in_schema(
                 .materialized
                 .as_ref()
                 .is_some_and(catalog::is_sql_materialized_view)
-                && crate::catalog::scope::local_name(&crate::catalog::relation_schema_name(
+                && super::schema_command::schema_namespace_command::object_in_schema(
                     &metadata.collection,
-                ))
-                .eq_ignore_ascii_case(schema)
+                    schema,
+                )
         })
     {
         cassie

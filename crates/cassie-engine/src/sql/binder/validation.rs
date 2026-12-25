@@ -396,10 +396,10 @@ fn binary_operand_family(
                 return Ok(None);
             }
             if !matches!(op, BinaryOp::Power) || !matches!(left, Expr::StringLiteral(_)) {
-                require_family(left_family, OperandFamily::Numeric, "arithmetic")?;
+                require_arithmetic_family(left_family)?;
             }
             if !matches!(op, BinaryOp::Power) || !matches!(right, Expr::StringLiteral(_)) {
-                require_family(right_family, OperandFamily::Numeric, "arithmetic")?;
+                require_arithmetic_family(right_family)?;
             }
             Ok(Some(OperandFamily::Numeric))
         }
@@ -641,6 +641,14 @@ fn require_family(
         expected.label(),
         family.label()
     )))
+}
+
+/// PostgreSQL finds no operator for another operand of arithmetic.
+fn require_arithmetic_family(family: Option<OperandFamily>) -> Result<(), CassieError> {
+    require_family(family, OperandFamily::Numeric, "arithmetic").map_err(|error| {
+        cassie_runtime::DiagnosticError::new("42883", format!("operator does not exist: {error}"))
+            .into()
+    })
 }
 
 /// Operators over extended families are selected by operand types at

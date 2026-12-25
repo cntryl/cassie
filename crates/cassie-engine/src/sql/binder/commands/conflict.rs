@@ -91,7 +91,7 @@ pub(super) fn bind_on_conflict(
                                 .is_ok_and(|reference| reference.matches_field_name(&field.name))
                         })
                         .ok_or_else(|| {
-                            CassieError::Planner(format!(
+                            super::super::schema::undefined_column(format!(
                                 "ON CONFLICT assignment target '{column}' does not exist in '{table}'"
                             ))
                         })?;
@@ -158,7 +158,7 @@ fn validate_conflict_update(
             crate::sql::ColumnIdentifierPath::parse(requested)
                 .is_ok_and(|reference| reference.matches_field_name(&field.name))
         }) else {
-            return Err(CassieError::Planner(format!(
+            return Err(super::super::schema::undefined_column(format!(
                 "ON CONFLICT assignment target '{requested}' does not exist in '{table}'"
             )));
         };

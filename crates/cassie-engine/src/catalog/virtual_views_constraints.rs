@@ -516,7 +516,7 @@ fn render_constraint_definition(
                         )
                     },
                 );
-                format!("CHECK (({} {operator} {}))", field, value)
+                format!("CHECK (({field} {operator} {value}))")
             })
         }),
         ConstraintKind::ForeignKey => members.first().and_then(|constraint| {

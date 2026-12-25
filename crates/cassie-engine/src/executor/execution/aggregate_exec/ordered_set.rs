@@ -299,6 +299,16 @@ fn evaluate_percentile_owned_observed(
         );
     }
 
+    if needs_sql_array(&fractions, &sorted.values, is_continuous) {
+        return percentile_sql_array(
+            &fractions,
+            &sorted.values,
+            &sorted.memory,
+            context,
+            is_continuous,
+        );
+    }
+
     if !is_continuous && sorted.all_strings {
         return string_array_output(
             fractions.values.len(),
@@ -544,20 +554,51 @@ fn collect_sorted_values_using(
     Ok(sorted)
 }
 
-/// Gives the results the dimensions of the array of fractions.
-fn shaped_results(
-    mut results: Vec<serde_json::Value>,
-    dimensions: &[crate::types::ArrayDimension],
-) -> Vec<serde_json::Value> {
-    for dimension in dimensions.iter().skip(1).rev() {
-        let length = usize::try_from(dimension.length).unwrap_or(1).max(1);
-        let mut elements = results.into_iter().peekable();
-        results = Vec::new();
-        while elements.peek().is_some() {
-            results.push(elements.by_ref().take(length).collect());
-        }
+/// Whether a JSON array cannot hold the results: it has neither the dimensions
+/// of the fractions nor the type of a label, a row or another typed value.
+fn needs_sql_array(fractions: &EvaluatedFractions, values: &[Value], is_continuous: bool) -> bool {
+    let plain = |value: &Value| {
+        matches!(
+            value,
+            Value::Null
+                | Value::Bool(_)
+                | Value::Int64(_)
+                | Value::Float64(_)
+                | Value::String(_)
+                | Value::Json(_)
+        )
+    };
+    !fractions.dimensions.is_empty() || (!is_continuous && !values.iter().all(plain))
+}
+
+/// The results as an SQL array with the dimensions of the fractions.
+fn percentile_sql_array(
+    fractions: &EvaluatedFractions,
+    values: &[Value],
+    retained: &QueryMemoryReservation,
+    context: &AggregateExecutionContext<'_>,
+    is_continuous: bool,
+) -> Result<AggregateOutput, QueryError> {
+    let (reserved_results, mut memory) =
+        cassie_runtime::memory::owned::try_reserve_vec(fractions.values.len(), retained)?;
+    // Drop partial output before its reservation on cancellation or error.
+    let mut results = reserved_results;
+    for fraction in &fractions.values {
+        check_timeout(context.controls)?;
+        let result = fraction
+            .map(|fraction| percentile_value(values, fraction, is_continuous))
+            .transpose()?
+            .unwrap_or(Value::Null);
+        memory.try_grow(value_clone_bytes(&result)?)?;
+        results.push(result);
     }
-    results
+    let array = if fractions.dimensions.is_empty() {
+        crate::types::SqlArray::from_elements(results)
+    } else {
+        crate::types::SqlArray::new(fractions.dimensions.clone(), results)
+    }
+    .map_err(QueryError::General)?;
+    Ok(AggregateOutput::from_owned(Value::Array(array), memory))
 }
 
 fn percentile_array_values(
@@ -580,10 +621,7 @@ fn percentile_array_values(
         results.push(to_json(result, &mut memory)?);
     }
     Ok(AggregateOutput::from_owned(
-        Value::Json(serde_json::Value::Array(shaped_results(
-            results,
-            &fractions.dimensions,
-        ))),
+        Value::Json(serde_json::Value::Array(results)),
         memory,
     ))
 }

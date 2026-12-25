@@ -28,9 +28,11 @@ pub fn bind_create_table(
         || virtual_views::schema(&name).is_some()
         || catalog.composite_type_exists(&name);
     if !statement.if_not_exists && already_exists {
-        return Err(CassieError::Planner(format!(
-            "collection '{name}' already exists"
-        )));
+        return Err(cassie_runtime::DiagnosticError::new(
+            "42P07",
+            format!("collection '{name}' already exists"),
+        )
+        .into());
     }
     if statement.if_not_exists && already_exists {
         statement.table = canonical_relation_path(&name)?;

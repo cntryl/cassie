@@ -417,6 +417,7 @@ fn prepare_table_definition(
         table,
         &[],
         &constraints,
+        &std::collections::BTreeSet::new(),
     )?;
     super::schema_command::schema_constraint_helpers::assign_constraint_identities(
         cassie,

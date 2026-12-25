@@ -248,18 +248,17 @@ fn strip_target_modifiers(target: &str) -> Result<(&str, InsertTargetModifiers),
     Ok((trimmed, modifiers))
 }
 
-pub(super) fn parse_insert_target(
-    raw: &str,
-) -> Result<
-    (
-        crate::ast::IdentifierPath,
-        Vec<String>,
-        Vec<crate::ast::UpdateTarget>,
-        &str,
-        InsertTargetModifiers,
-    ),
-    SqlError,
-> {
+/// The table, the columns with their targets, the text of the source and the
+/// modifiers of an `INSERT`.
+type InsertTarget<'a> = (
+    crate::ast::IdentifierPath,
+    Vec<String>,
+    Vec<crate::ast::UpdateTarget>,
+    &'a str,
+    InsertTargetModifiers,
+);
+
+pub(super) fn parse_insert_target(raw: &str) -> Result<InsertTarget<'_>, SqlError> {
     let raw = raw.trim();
     if raw.is_empty() {
         return Err(SqlError::new("INSERT INTO requires a table name".into()));

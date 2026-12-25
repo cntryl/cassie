@@ -724,7 +724,7 @@ pub(super) fn rename_retention_policy_fields_in_tx(
         {
             continue;
         }
-        policy.timestamp_field = next_name.to_owned();
+        next_name.clone_into(&mut policy.timestamp_field);
         tx.put(
             key,
             serde_json::to_vec(&policy).map_err(|error| CassieError::Parse(error.to_string()))?,

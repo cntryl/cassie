@@ -1,7 +1,58 @@
 //! Select the shared checked integer kernel from known operand domains.
-use crate::sql::ast::BinaryOp;
+use crate::sql::ast::{BinaryOp, Expr};
 use crate::types::{DataType, IntegerOperation, IntegerWidth};
 use cassie_runtime::CassieError;
+
+/// Refuses arithmetic on a value of a type that has none, such as `text`.
+///
+/// # Errors
+/// Returns `42883` when PostgreSQL finds no operator for the operands.
+pub(super) fn require_arithmetic_types(
+    op: &BinaryOp,
+    (left, left_type): (&Expr, Option<&DataType>),
+    (right, right_type): (&Expr, Option<&DataType>),
+) -> Result<(), CassieError> {
+    let symbol = match op {
+        BinaryOp::Add => "+",
+        BinaryOp::Sub => "-",
+        BinaryOp::Mul => "*",
+        BinaryOp::Div => "/",
+        BinaryOp::Modulo => "%",
+        _ => return Ok(()),
+    };
+    // A literal or a parameter takes the type that the other operand asks for.
+    let has_own_type =
+        |expr: &Expr| !matches!(expr, Expr::StringLiteral(_) | Expr::Param(_) | Expr::Null);
+    let has_no_arithmetic = |data_type: Option<&DataType>| {
+        matches!(
+            data_type,
+            Some(
+                DataType::Text
+                    | DataType::Varchar { .. }
+                    | DataType::Char { .. }
+                    | DataType::Boolean
+                    | DataType::Json
+                    | DataType::Jsonb
+            )
+        )
+    };
+    let removes_key =
+        matches!(op, BinaryOp::Sub) && matches!(left_type, Some(DataType::Json | DataType::Jsonb));
+    let refused = (has_own_type(left) && has_no_arithmetic(left_type))
+        || (has_own_type(right) && has_no_arithmetic(right_type));
+    if removes_key || !refused {
+        return Ok(());
+    }
+    Err(cassie_runtime::DiagnosticError::new(
+        "42883",
+        format!(
+            "operator does not exist: {} {symbol} {}",
+            diagnostic_type_name(left_type),
+            diagnostic_type_name(right_type),
+        ),
+    )
+    .into())
+}
 
 pub(super) fn resolve(
     op: &mut BinaryOp,

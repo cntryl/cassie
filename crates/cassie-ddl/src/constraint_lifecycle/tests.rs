@@ -587,26 +587,29 @@ fn should_drop_only_the_generated_constraint_kind_requested() {
 }
 
 #[test]
-fn should_match_inactive_generated_constraints_given_raw_table_fallback() {
+fn should_not_match_the_generated_name_of_a_constraint_that_is_not_declared() {
     // Arrange
-    let table = "raw..Orders";
-    let mut constraint = FieldConstraint::new("");
+    let mut constraint = FieldConstraint::new("v");
     constraint.not_null = true;
     constraint.not_null_ownership = NotNullOwnership::Explicit;
-    constraint.unique_null_policy = UniqueNullPolicy::NotDistinct;
+    let names = [
+        "orders_v_key",
+        "orders_v_check",
+        "orders_v_fkey",
+        "orders_pkey",
+    ];
 
     // Act
-    let plan = plan_constraint_drop(table, vec![constraint.clone()], "RAW..ORDERS__KEY", false)
-        .expect("valid drop")
-        .expect("generated names can match inactive declarations");
-    let miss = plan_constraint_drop(table, vec![constraint.clone()], "orders__key", true);
+    let required =
+        names.map(|name| plan_constraint_drop("orders", vec![constraint.clone()], name, false));
+    let optional =
+        names.map(|name| plan_constraint_drop("orders", vec![constraint.clone()], name, true));
 
     // Assert
-    constraint.unique_null_policy = UniqueNullPolicy::Distinct;
-    assert_eq!(plan.remaining_constraints, [constraint]);
-    assert_eq!(plan.constrained_unique_fields, [""]);
-    assert!(plan.dropped_index.is_none());
-    assert!(miss.expect("IF EXISTS is valid").is_none());
+    for (name, (required, optional)) in names.into_iter().zip(required.into_iter().zip(optional)) {
+        assert!(required.is_err(), "{name}");
+        assert!(optional.expect("IF EXISTS is valid").is_none(), "{name}");
+    }
 }
 
 #[test]

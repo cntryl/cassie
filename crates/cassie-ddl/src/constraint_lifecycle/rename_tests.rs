@@ -33,7 +33,7 @@ fn constraints() -> Vec<FieldConstraint> {
 #[test]
 fn should_rename_the_constraint_that_a_table_lists() {
     // Arrange
-    let renames = [
+    let cases = [
         ("orders_pkey", Some("orders_pkey")),
         ("orders_code_key", Some("orders_code_key")),
         ("positive", None),
@@ -41,7 +41,7 @@ fn should_rename_the_constraint_that_a_table_lists() {
         ("orders_code_not_null", None),
     ];
 
-    for (from, index) in renames {
+    for (from, index) in cases {
         let mut renamed = constraints();
 
         // Act

@@ -459,6 +459,8 @@ pub(super) fn validate_selected_value(
             && !is_text_parameter
             && !super::assignment_casts::assignable(&source, expected)
         {
+            // An operator that does not exist gives no type to assign.
+            validate_expression(expr, types, catalog, context)?;
             return Err(super::unknown_coercion::assignment_type_error(
                 expected, &source,
             ));
@@ -737,6 +739,13 @@ fn resolve_integer_operator(
         types.expression_type(left).as_ref(),
         types.expression_type(right).as_ref(),
     );
+    let left_type = types.expression_type(left);
+    let right_type = types.expression_type(right);
+    super::integer_operators::require_arithmetic_types(
+        op,
+        (left, left_type.as_ref()),
+        (right, right_type.as_ref()),
+    )?;
     // Initial binding has no parameter OIDs. Select every binary signature
     // in the concrete pass, before the executor erases those input identities.
     if !types.parameter_types().is_empty()

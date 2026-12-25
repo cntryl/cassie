@@ -86,7 +86,7 @@ pub(super) fn bind_insert(
             crate::sql::ColumnIdentifierPath::parse(&column_name)
                 .is_ok_and(|reference| reference.matches_field_name(&field.name))
         }) else {
-            return Err(CassieError::Planner(format!(
+            return Err(super::schema::undefined_column(format!(
                 "INSERT target column '{column_name}' does not exist in '{table}'"
             )));
         };
@@ -227,7 +227,7 @@ pub(super) fn bind_update(
             crate::sql::ColumnIdentifierPath::parse(&normalized_field)
                 .is_ok_and(|reference| reference.matches_field_name(&entry.name))
         }) else {
-            return Err(CassieError::Planner(format!(
+            return Err(super::schema::undefined_column(format!(
                 "UPDATE assignment target '{normalized_field}' does not exist in '{table}'"
             )));
         };

@@ -36,7 +36,9 @@ pub use temporal::{
     binary_type as temporal_binary_type, clock_dependent as temporal_clock_dependent,
     is_clock_input, return_type as temporal_return_type,
 };
-pub use window::{aggregate_window_function, window_function, WindowArgumentType, WindowFunction};
+pub use window::{
+    aggregate_window_function, is_window_only, window_function, WindowArgumentType, WindowFunction,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FunctionId {

@@ -60,6 +60,13 @@ pub(super) fn admit(
             &scoped_cassie.binding_context_for_session(Some(session)),
             controls,
         )?;
+        crate::sql::parse_analysis::require_written_objects(
+            parsed,
+            admitted.types(),
+            &scoped_cassie.catalog,
+            &scoped_cassie.binding_context_for_session(Some(session)),
+            controls,
+        )?;
         Ok::<_, ExtendedQueryError>(admitted)
     })?;
     admitted

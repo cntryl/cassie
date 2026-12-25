@@ -195,8 +195,7 @@ fn execute_select_set_functions(
             values.push(
                 row.entries()
                     .first()
-                    .map(|(_, value)| value.clone())
-                    .unwrap_or(Value::Null),
+                    .map_or(Value::Null, |(_, value)| value.clone()),
             );
         }
         columns.push(values);
@@ -252,16 +251,14 @@ fn execute_object_keys(
             crate::sql::table_sources::physical_name(0).into(),
             row.entries()
                 .first()
-                .map(|(_, value)| value.clone())
-                .unwrap_or(Value::Null),
+                .map_or(Value::Null, |(_, value)| value.clone()),
         )];
         if ordinal {
             values.push((
                 crate::sql::table_sources::physical_name(1).into(),
                 row.entries()
                     .last()
-                    .map(|(_, value)| value.clone())
-                    .unwrap_or(Value::Null),
+                    .map_or(Value::Null, |(_, value)| value.clone()),
             ));
         }
         rows.push(BatchRow::from_projected_values(values));

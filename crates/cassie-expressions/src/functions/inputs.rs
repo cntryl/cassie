@@ -166,7 +166,9 @@ pub const fn input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
         FunctionId::PgSleepFor => Some(FunctionInputSignature::Positional(&[1186])),
         FunctionId::PgSleepUntil => Some(FunctionInputSignature::Positional(&[1184])),
         FunctionId::Power => Some(FunctionInputSignature::Positional(&[701, 701])),
-        FunctionId::PgInputIsValid => Some(FunctionInputSignature::Positional(&[25, 25])),
+        FunctionId::PgInputIsValid | FunctionId::Normalize => {
+            Some(FunctionInputSignature::Positional(&[25, 25]))
+        }
         FunctionId::PgRelationIsPublishable => Some(FunctionInputSignature::Positional(&[2205])),
         FunctionId::ObjDescription => Some(FunctionInputSignature::Positional(&[26, 19])),
         FunctionId::ColDescription => Some(FunctionInputSignature::Positional(&[26, 23])),
@@ -184,7 +186,6 @@ pub const fn input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
         | FunctionId::ToRegType
         | FunctionId::ToRegProcedure => Some(FunctionInputSignature::Positional(&[25])),
         FunctionId::PgSizePretty => Some(FunctionInputSignature::Positional(&[20])),
-        FunctionId::Normalize => Some(FunctionInputSignature::Positional(&[25, 25])),
         FunctionId::PgGetStatisticsObjDefColumns
         | FunctionId::PgGetFunctionArguments
         | FunctionId::PgGetFunctionIdentityArguments

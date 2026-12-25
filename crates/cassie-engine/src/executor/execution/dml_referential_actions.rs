@@ -223,8 +223,9 @@ fn find_delete_restriction(
                 }
             }
             ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault => {}
-            ForeignKeyAction::NoAction | ForeignKeyAction::Restrict => {
+            refused @ (ForeignKeyAction::NoAction | ForeignKeyAction::Restrict) => {
                 return Ok(Some(referenced_row_error(
+                    refused,
                     &constraint.foreign_key_constraint_name(&child_table),
                     &child_table,
                     table,
@@ -383,8 +384,9 @@ fn apply_delete_actions(
                     update,
                 )?;
             }
-            ForeignKeyAction::NoAction | ForeignKeyAction::Restrict => {
+            refused @ (ForeignKeyAction::NoAction | ForeignKeyAction::Restrict) => {
                 return Err(referenced_row_error(
+                    refused,
                     &constraint.foreign_key_constraint_name(&child_table),
                     &child_table,
                     table,
@@ -452,8 +454,9 @@ fn assert_referenced_values_can_change(
             ForeignKeyAction::Cascade
             | ForeignKeyAction::SetNull
             | ForeignKeyAction::SetDefault => {}
-            ForeignKeyAction::NoAction | ForeignKeyAction::Restrict => {
+            refused @ (ForeignKeyAction::NoAction | ForeignKeyAction::Restrict) => {
                 return Err(referenced_row_error(
+                    refused,
                     &constraint.foreign_key_constraint_name(&child_table),
                     &child_table,
                     table,
@@ -710,15 +713,15 @@ fn stored_by_action(
 }
 
 fn referenced_row_error(
+    action: ForeignKeyAction,
     constraint_name: &str,
     child_table: &str,
     table: &str,
     reference_field: &str,
 ) -> QueryError {
-    QueryError::General(referenced_row_message(
-        constraint_name,
-        child_table,
-        table,
-        reference_field,
-    ))
+    let message = referenced_row_message(constraint_name, child_table, table, reference_field);
+    if action == ForeignKeyAction::Restrict {
+        return QueryError::Cassie(cassie_runtime::DiagnosticError::new("23001", message).into());
+    }
+    QueryError::General(message)
 }

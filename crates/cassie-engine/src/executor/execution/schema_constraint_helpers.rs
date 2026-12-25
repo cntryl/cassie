@@ -18,11 +18,11 @@ pub(in crate::executor::execution) fn name_constraints(
         let names = [
             addition
                 .primary_key
-                .then(|| addition.primary_key_name.as_deref())
+                .then_some(addition.primary_key_name.as_deref())
                 .flatten(),
             addition
                 .unique
-                .then(|| addition.unique_name.as_deref())
+                .then_some(addition.unique_name.as_deref())
                 .flatten(),
         ];
         names.into_iter().flatten().any(|name| {
@@ -32,9 +32,9 @@ pub(in crate::executor::execution) fn name_constraints(
                 .any(|held| {
                     [
                         held.primary_key
-                            .then(|| held.primary_key_name.as_deref())
+                            .then_some(held.primary_key_name.as_deref())
                             .flatten(),
-                        held.unique.then(|| held.unique_name.as_deref()).flatten(),
+                        held.unique.then_some(held.unique_name.as_deref()).flatten(),
                     ]
                     .into_iter()
                     .flatten()
@@ -151,6 +151,7 @@ pub(in crate::executor::execution) fn reject_constraint_relation_name_collisions
     table: &str,
     existing: &[FieldConstraint],
     additions: &[FieldConstraint],
+    dropped_indexes: &std::collections::BTreeSet<String>,
 ) -> Result<(), QueryError> {
     let mut names = std::collections::BTreeMap::<String, u8>::new();
     for constraint in existing.iter().chain(additions) {
@@ -234,11 +235,11 @@ pub(in crate::executor::execution) fn reject_constraint_relation_name_collisions
             [
                 constraint
                     .primary_key
-                    .then(|| constraint.primary_key_name.as_deref())
+                    .then_some(constraint.primary_key_name.as_deref())
                     .flatten(),
                 constraint
                     .unique
-                    .then(|| constraint.unique_name.as_deref())
+                    .then_some(constraint.unique_name.as_deref())
                     .flatten(),
             ]
             .into_iter()
@@ -264,9 +265,14 @@ pub(in crate::executor::execution) fn reject_constraint_relation_name_collisions
             || cassie.catalog.all_indexes_snapshot().iter().any(|index| {
                 let candidate =
                     cassie_core::catalog::scope::derive_scoped_name(&index.collection, |_| {
-                        crate::catalog::local_name(&index.name).to_owned()
+                        crate::catalog::local_name(&index.name).clone()
                     });
+                let own = crate::catalog::name_matches(&index.collection, table);
                 candidate.eq_ignore_ascii_case(&scoped)
+                    && !(own
+                        && dropped_indexes
+                            .iter()
+                            .any(|dropped| crate::catalog::name_matches(&index.name, dropped)))
                     && !(attached
                         && crate::catalog::name_matches(&index.collection, table)
                         && crate::catalog::name_matches(&index.name, &name))

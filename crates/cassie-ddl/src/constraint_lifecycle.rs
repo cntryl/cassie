@@ -202,30 +202,18 @@ pub fn plan_constraint_drop<A>(
             constraint.not_null = true;
             found = true;
         }
-        if names.matches(
-            ConstraintKind::Unique,
-            &constraint.field,
-            constraint.unique_name.as_deref(),
-        ) {
+        if names.is_name_of(ConstraintKind::Unique, constraint) {
             constrained_unique_fields.push(constraint.field.clone());
             clear_unique(constraint);
             found = true;
         }
-        if names.matches(
-            ConstraintKind::Check,
-            &constraint.field,
-            constraint.check_name.as_deref(),
-        ) {
+        if names.is_name_of(ConstraintKind::Check, constraint) {
             constraint.check = None;
             constraint.check_name = None;
             constraint.check_oid = None;
             found = true;
         }
-        if names.matches(
-            ConstraintKind::ForeignKey,
-            &constraint.field,
-            constraint.foreign_key_name.as_deref(),
-        ) {
+        if names.is_name_of(ConstraintKind::ForeignKey, constraint) {
             constraint.clear_foreign_key();
             found = true;
         }

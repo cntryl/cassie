@@ -249,6 +249,16 @@ pub(super) fn bind_drop_index(
     Ok(statement)
 }
 
+/// Whether the index that `statement` drops exists.
+pub(crate) fn finds_dropped_index(
+    statement: &DropIndexStatement,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> bool {
+    bind_drop_index(statement.clone(), catalog, context)
+        .is_ok_and(|bound| catalog.get_index(&bound.table, &bound.name).is_some())
+}
+
 pub(super) fn bind_alter_index(
     mut statement: AlterIndexStatement,
     catalog: &Catalog,
@@ -374,7 +384,10 @@ pub(super) fn bind_drop_schema(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<DropSchemaStatement, CassieError> {
-    let schema = resolve_schema_name(statement.schema.trim(), catalog, context)?;
+    let schema = match resolve_schema_name(statement.schema.trim(), catalog, context) {
+        Err(CassieError::CatalogObjectNotFound { name, .. }) if statement.if_exists => name,
+        resolved => resolved?,
+    };
     if schema.is_empty() {
         return Err(CassieError::Planner(
             "DROP SCHEMA requires a schema name".into(),
@@ -388,6 +401,16 @@ pub(super) fn bind_drop_schema(
 
     statement.schema = schema;
     Ok(statement)
+}
+
+/// Whether the schema that `statement` drops exists.
+pub(crate) fn finds_dropped_schema(
+    statement: &DropSchemaStatement,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> bool {
+    resolve_schema_name(statement.schema.trim(), catalog, context)
+        .is_ok_and(|schema| catalog.namespace_exists(&schema))
 }
 
 pub(super) fn bind_alter_schema(
@@ -552,6 +575,13 @@ fn bind_alter_table_with_schema(
         let mut working_schema = schema;
         for mut operation in in_key_order(operations) {
             schema_using::check_names(&mut operation, &table, &found_schema, context)?;
+            // An action finds no column that another one of the statement adds.
+            let is_drop = matches!(operation, AlterTableOperation::DropColumn { .. });
+            let visible = if is_drop {
+                &found_schema
+            } else {
+                &working_schema
+            };
             let bound = bind_alter_table_with_schema(
                 AlterTableStatement {
                     table: source_table.clone(),
@@ -560,7 +590,7 @@ fn bind_alter_table_with_schema(
                 },
                 &prospective,
                 context,
-                Some(&working_schema),
+                Some(visible),
             )?;
             apply_bound_alter_to_schema(&mut working_schema, &bound.operation);
             if !matches!(bound.operation, AlterTableOperation::AddColumn { .. }) {
@@ -801,7 +831,7 @@ fn validate_alter_rename_column(
         .iter()
         .any(|field| crate::sql::ColumnIdentifierPath::matches_stored_field(from, field))
     {
-        return Err(CassieError::Planner(format!(
+        return Err(undefined_column(format!(
             "ALTER TABLE '{table}' has no field '{from}'"
         )));
     }
@@ -809,7 +839,7 @@ fn validate_alter_rename_column(
         .iter()
         .any(|field| crate::sql::ColumnIdentifierPath::same_stored_field(field, to))
     {
-        return Err(CassieError::Planner(format!(
+        return Err(duplicate_column(format!(
             "cannot rename column to existing field '{to}' on collection '{table}'"
         )));
     }
@@ -855,7 +885,7 @@ fn requalify_alter_add_column_sequences(
         let sequence = if constraint.default_sequence_owned.is_owned() {
             let base = crate::catalog::serial_sequence_name(bound_table, field);
             let base = if preserve_legacy_name {
-                crate::catalog::local_name(&base).to_owned()
+                crate::catalog::local_name(&base).clone()
             } else {
                 base
             };
@@ -872,7 +902,7 @@ fn requalify_alter_add_column_sequences(
                         && !catalog.relation_exists(candidate)
                         && !catalog.all_indexes_snapshot().iter().any(|index| {
                             crate::catalog::scope::derive_scoped_name(&index.collection, |_| {
-                                crate::catalog::local_name(&index.name).to_owned()
+                                crate::catalog::local_name(&index.name).clone()
                             })
                             .eq_ignore_ascii_case(candidate)
                         })
@@ -916,7 +946,7 @@ fn validate_alter_add_column(
         .iter()
         .any(|field| crate::sql::ColumnIdentifierPath::same_stored_field(field, name))
     {
-        return Err(CassieError::Planner(format!(
+        return Err(duplicate_column(format!(
             "cannot add existing column '{name}' on collection '{table}'"
         )));
     }
@@ -944,12 +974,21 @@ fn validate_alter_add_constraints(
             .iter()
             .any(|field| crate::sql::ColumnIdentifierPath::matches_stored_field(name, field))
         {
-            return Err(CassieError::Planner(format!(
+            return Err(undefined_column(format!(
                 "ALTER TABLE '{table}' has no field '{name}'"
             )));
         }
     }
     Ok(())
+}
+
+/// The error for a column that a table does not have.
+pub(super) fn undefined_column(message: String) -> CassieError {
+    cassie_runtime::DiagnosticError::new("42703", message).into()
+}
+
+fn duplicate_column(message: String) -> CassieError {
+    cassie_runtime::DiagnosticError::new("42701", message).into()
 }
 
 fn validate_alter_drop_column(
@@ -977,7 +1016,7 @@ fn validate_alter_drop_column(
         .iter()
         .any(|field| crate::sql::ColumnIdentifierPath::matches_stored_field(name, field));
     if !exists && !if_exists {
-        return Err(CassieError::Planner(format!(
+        return Err(undefined_column(format!(
             "ALTER TABLE '{table}' has no field '{name}'"
         )));
     }

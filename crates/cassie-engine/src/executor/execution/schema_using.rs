@@ -3,6 +3,7 @@ use cassie_storage::adapter::QueryStorageRequest;
 use std::mem::size_of;
 
 use super::refresh_table_cardinality_stats;
+use crate::app::foreign_key_checks::ForeignKeyReferences;
 use crate::app::{Cassie, CassieSession, TransactionRowChange};
 use crate::catalog::IndexMeta;
 use crate::executor::batch::BatchRow;
@@ -22,8 +23,12 @@ use cassie_storage::adapter::{DocumentRef, RowDecode};
 mod constraints;
 #[path = "schema_using_default.rs"]
 mod default_change;
+#[path = "schema_using_preview.rs"]
+mod preview;
 
 pub(super) use constraints::comparable_foreign_keys;
+pub(super) use preview::Preserved;
+use preview::Preview;
 
 /// Rows with their ids, converted and ready to be stored.
 type Prepared = AccountedVec<(String, serde_json::Value)>;
@@ -60,16 +65,8 @@ impl Context<'_> {
         table: &str,
         operations: &[AlterTableOperation],
     ) -> Result<Vec<PreparedUsing>, QueryError> {
-        let mut schema = self
-            .cassie
-            .catalog
-            .get_schema(table)
-            .ok_or_else(|| CassieError::CollectionNotFound(table.to_owned()))?;
-        let mut constraints = self.cassie.catalog.get_constraints(table);
+        let mut preview = Preview::new(self.cassie, table)?;
         let mut prepared = Vec::new();
-        let mut preserved = std::collections::BTreeMap::new();
-        let mut preview_defaults = std::collections::BTreeMap::new();
-        let mut deferred_defaults = std::collections::BTreeSet::new();
         for operation in operations {
             if let AlterTableOperation::AlterColumnType {
                 field,
@@ -86,158 +83,87 @@ impl Context<'_> {
                     stored,
                     staged,
                 };
-                self.validate_preview(
-                    table,
-                    &using,
-                    &schema,
-                    &constraints,
-                    &preserved,
-                    &preview_defaults,
-                    &deferred_defaults,
-                )?;
-                Self::remember_prepared_field(&mut preserved, table, &using);
-                if let Some(column) = schema.fields.iter_mut().find(|column| {
-                    crate::sql::ColumnIdentifierPath::same_stored_field(&column.name, field)
-                }) {
-                    column.data_type.clone_from(data_type);
-                }
+                preview.retype(field, data_type);
+                self.validate_preview(&using, &preview)?;
+                preview.preserved.remember_all(table, &using);
                 prepared.push(using);
             } else {
-                Self::preview_operation(
-                    self.cassie,
-                    table,
-                    operation,
-                    &mut schema,
-                    &mut constraints,
-                    &mut preview_defaults,
-                    &mut deferred_defaults,
-                )?;
+                preview.apply(operation)?;
             }
         }
-        self.validate_final_preview(
-            table,
-            &schema,
-            &constraints,
-            &preserved,
-            &preview_defaults,
-            &deferred_defaults,
-        )?;
+        self.validate_final_preview(&preview)?;
         Ok(prepared)
     }
 
-    fn validate_final_preview(
-        &self,
-        table: &str,
-        schema: &CollectionSchema,
-        constraints: &[crate::catalog::FieldConstraint],
-        preserved: &std::collections::BTreeMap<
-            String,
-            std::collections::BTreeMap<(String, String), serde_json::Value>,
-        >,
-        preview_defaults: &std::collections::BTreeMap<String, serde_json::Value>,
-        deferred_defaults: &std::collections::BTreeSet<String>,
-    ) -> Result<(), QueryError> {
+    fn validate_final_preview(&self, preview: &Preview<'_>) -> Result<(), QueryError> {
         let rows = self
             .cassie
-            .scan_documents_batched_for_session(self.session, table, 1024)
+            .scan_documents_batched_for_session(self.session, preview.table, 1024)
             .map_err(QueryError::from)?;
-        let mut references = crate::app::foreign_key_checks::ForeignKeyReferences::default();
+        let mut references = ForeignKeyReferences::default();
         let mut payloads = Vec::new();
         for document in rows.into_iter().flatten() {
-            let mut payload = document.payload;
-            preserve_fields(&mut payload, table, &document.id, preserved);
-            Self::apply_preview_defaults(&mut payload, preview_defaults);
-            if !deferred_defaults
-                .iter()
-                .any(|field| payload.get(field).is_none())
-            {
-                Cassie::validate_row_constraints_in(Some(schema), table, &payload, constraints)?;
+            let payload = preview.row(preview.table, &document.id, document.payload);
+            if preview.has_every_default(&payload) {
+                preview.check(&payload)?;
             }
-            references.collect(table, constraints, &payload, Some(schema))?;
+            preview.collect(&payload, &mut references)?;
             payloads.push(payload);
         }
-        self.cassie
-            .validate_foreign_key_references_with_rows(
-                self.session,
-                table,
-                &references,
-                &payloads
-                    .iter()
-                    .map(|payload| (table.to_owned(), payload.clone()))
-                    .collect::<Vec<_>>(),
-                Some(schema),
-            )
-            .map_err(QueryError::from)
+        self.validate_references(preview.table, &preview.schema, &references, payloads)
     }
 
     fn validate_preview(
         &self,
-        table: &str,
         prepared: &PreparedUsing,
-        schema: &CollectionSchema,
-        constraints: &[crate::catalog::FieldConstraint],
-        preserved: &std::collections::BTreeMap<
-            String,
-            std::collections::BTreeMap<(String, String), serde_json::Value>,
-        >,
-        preview_defaults: &std::collections::BTreeMap<String, serde_json::Value>,
-        deferred_defaults: &std::collections::BTreeSet<String>,
+        preview: &Preview<'_>,
     ) -> Result<(), QueryError> {
-        let mut final_schema = schema.clone();
-        if let Some(column) = final_schema.fields.iter_mut().find(|column| {
-            crate::sql::ColumnIdentifierPath::same_stored_field(&column.name, &prepared.field)
-        }) {
-            column.data_type.clone_from(&prepared.data_type);
-        }
-        let mut rows = Vec::new();
-        let preview_changes = self
+        let staged = self
             .session
-            .map(|session| session.staged_write_snapshot(table));
-        for (id, payload) in prepared.stored.as_slice() {
-            if preview_changes
+            .map(|session| session.staged_write_snapshot(preview.table));
+        let replaced = |id: &String| {
+            staged
                 .as_ref()
                 .is_some_and(|changes| changes.ordered_changes().contains_key(id))
-            {
-                continue;
-            }
-            let mut payload = payload.clone();
-            preserve_fields(&mut payload, table, id, preserved);
-            Self::apply_preview_defaults(&mut payload, preview_defaults);
-            if !deferred_defaults
-                .iter()
-                .any(|field| payload.get(field).is_none())
-            {
-                rows.push(payload);
-            }
-        }
-        for (collection, changes) in &prepared.staged {
-            for (id, payload) in changes.as_slice() {
-                let mut payload = payload.clone();
-                preserve_fields(&mut payload, collection, id, preserved);
-                Self::apply_preview_defaults(&mut payload, preview_defaults);
-                if !deferred_defaults
-                    .iter()
-                    .any(|field| payload.get(field).is_none())
-                {
-                    rows.push(payload);
-                }
-            }
-        }
-        let mut references = crate::app::foreign_key_checks::ForeignKeyReferences::default();
+        };
+        let stored = prepared.stored.as_slice().iter();
+        let stored = stored
+            .filter(|(id, _)| !replaced(id))
+            .map(|(id, payload)| preview.row(preview.table, id, payload.clone()));
+        let changed = prepared.staged.iter().flat_map(|(collection, changes)| {
+            let changes = changes.as_slice().iter();
+            changes.map(move |(id, payload)| preview.row(collection, id, payload.clone()))
+        });
+        let rows = stored
+            .chain(changed)
+            .filter(|payload| preview.has_every_default(payload))
+            .collect::<Vec<_>>();
+        let mut references = ForeignKeyReferences::default();
         for payload in &rows {
-            Cassie::validate_row_constraints_in(Some(&final_schema), table, payload, constraints)?;
-            references.collect(table, constraints, payload, Some(&final_schema))?;
+            preview.check(payload)?;
+            preview.collect(payload, &mut references)?;
         }
+        self.validate_references(preview.table, &preview.schema, &references, rows)
+    }
+
+    fn validate_references(
+        &self,
+        table: &str,
+        schema: &CollectionSchema,
+        references: &ForeignKeyReferences,
+        rows: Vec<serde_json::Value>,
+    ) -> Result<(), QueryError> {
+        let rows = rows
+            .into_iter()
+            .map(|payload| (table.to_owned(), payload))
+            .collect::<Vec<_>>();
         self.cassie
             .validate_foreign_key_references_with_rows(
                 self.session,
                 table,
-                &references,
-                &rows
-                    .iter()
-                    .map(|payload| (table.to_owned(), payload.clone()))
-                    .collect::<Vec<_>>(),
-                Some(&final_schema),
+                references,
+                &rows,
+                Some(schema),
             )
             .map_err(QueryError::from)
     }
@@ -269,163 +195,6 @@ impl Context<'_> {
             _schema_memory: schema_memory,
             _rows_memory: rows_memory,
         })
-    }
-
-    fn preview_operation(
-        cassie: &Cassie,
-        table: &str,
-        operation: &AlterTableOperation,
-        schema: &mut CollectionSchema,
-        constraints: &mut Vec<crate::catalog::FieldConstraint>,
-        preview_defaults: &mut std::collections::BTreeMap<String, serde_json::Value>,
-        deferred_defaults: &mut std::collections::BTreeSet<String>,
-    ) -> Result<(), QueryError> {
-        match operation {
-            AlterTableOperation::AddColumn {
-                field,
-                data_type,
-                constraints: additions,
-                ..
-            } => {
-                let mut additions = additions.to_vec();
-                super::schema_constraint_helpers::name_constraints(
-                    table,
-                    constraints,
-                    &mut additions,
-                )?;
-                super::schema_constraint_helpers::reject_constraint_relation_name_collisions(
-                    cassie,
-                    table,
-                    constraints,
-                    &additions,
-                )?;
-                schema.fields.push(cassie_catalog::FieldMeta::declared(
-                    field.clone(),
-                    data_type.clone(),
-                    false,
-                    None,
-                ));
-                crate::catalog::merge_constraint_set(constraints, additions.iter().cloned());
-                if additions.iter().any(|constraint| {
-                    constraint.field.as_str() == field.as_str()
-                        && (constraint.default_sequence.is_some()
-                            || constraint.default_expression.is_some())
-                }) {
-                    deferred_defaults.insert(field.clone());
-                }
-                if let Some(value) = additions
-                    .iter()
-                    .find(|constraint| constraint.field.as_str() == field.as_str())
-                    .and_then(|constraint| constraint.default_value.clone())
-                {
-                    preview_defaults.insert(field.clone(), value);
-                }
-            }
-            AlterTableOperation::AddConstraint {
-                constraints: additions,
-            } => {
-                let mut additions = additions.to_vec();
-                super::schema_constraint_helpers::name_composite_primary_key(table, &mut additions);
-                super::schema_constraint_helpers::name_constraints(
-                    table,
-                    constraints,
-                    &mut additions,
-                )?;
-                super::schema_constraint_helpers::reject_constraint_relation_name_collisions(
-                    cassie,
-                    table,
-                    constraints,
-                    &additions,
-                )?;
-                crate::catalog::merge_constraint_set(constraints, additions);
-            }
-            AlterTableOperation::DropConstraint { name, if_exists } => {
-                if let Ok(Some(plan)) = cassie_ddl::constraint_lifecycle::plan_constraint_drop(
-                    table,
-                    constraints.clone(),
-                    name,
-                    *if_exists,
-                ) {
-                    *constraints = plan.remaining_constraints;
-                }
-            }
-            AlterTableOperation::DropColumn { field, .. } => {
-                schema.fields.retain(|column| {
-                    !crate::sql::ColumnIdentifierPath::same_stored_field(&column.name, field)
-                });
-                cassie_ddl::constraint_lifecycle::drop_column_constraints(field, constraints);
-                deferred_defaults.retain(|column| {
-                    !crate::sql::ColumnIdentifierPath::same_stored_field(column, field)
-                });
-                preview_defaults.remove(field);
-            }
-
-            AlterTableOperation::AlterColumnSetNotNull { field } => {
-                cassie_ddl::lifecycle::field_constraint_set::mutate_field_constraint(
-                    constraints,
-                    field,
-                    |constraint| {
-                        constraint.not_null = true;
-                        constraint.not_null_ownership =
-                            constraint.not_null_ownership.with_explicit();
-                    },
-                );
-            }
-            AlterTableOperation::AlterColumnDropNotNull { field } => {
-                cassie_ddl::lifecycle::field_constraint_set::mutate_field_constraint(
-                    constraints,
-                    field,
-                    |constraint| {
-                        constraint.not_null = false;
-                        constraint.not_null_ownership = crate::catalog::NotNullOwnership::None;
-                    },
-                );
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    fn remember_prepared_field(
-        preserved: &mut std::collections::BTreeMap<
-            String,
-            std::collections::BTreeMap<(String, String), serde_json::Value>,
-        >,
-        table: &str,
-        prepared: &PreparedUsing,
-    ) {
-        remember_field(
-            preserved,
-            &prepared.field,
-            table,
-            prepared
-                .stored
-                .as_slice()
-                .iter()
-                .map(|(id, payload)| (id.as_str(), payload)),
-        );
-        for (collection, rows) in &prepared.staged {
-            remember_field(
-                preserved,
-                &prepared.field,
-                collection,
-                rows.as_slice()
-                    .iter()
-                    .map(|(id, payload)| (id.as_str(), payload)),
-            );
-        }
-    }
-
-    fn apply_preview_defaults(
-        payload: &mut serde_json::Value,
-        defaults: &std::collections::BTreeMap<String, serde_json::Value>,
-    ) {
-        let Some(object) = payload.as_object_mut() else {
-            return;
-        };
-        for (field, value) in defaults {
-            object.entry(field.clone()).or_insert_with(|| value.clone());
-        }
     }
 
     /// The stored rows of the table with their new values.
@@ -617,10 +386,7 @@ impl Context<'_> {
         &self,
         field: &str,
         staged: Vec<(String, Prepared)>,
-        preserved: &std::collections::BTreeMap<
-            String,
-            std::collections::BTreeMap<(String, String), serde_json::Value>,
-        >,
+        preserved: &Preserved,
     ) -> Result<(), QueryError> {
         let Some(session) = self.session else {
             return Ok(());
@@ -628,7 +394,7 @@ impl Context<'_> {
         for (collection, rows) in staged {
             let (rows, _memory) = rows.into_parts();
             for (id, mut payload) in rows {
-                preserve_fields(&mut payload, &collection, &id, preserved);
+                preserved.restore(&mut payload, &collection, &id);
                 payload =
                     self.overlay_latest_payload(&collection, &id, field, &payload, preserved)?;
                 session.stage_document_write(&collection, id, payload)?;
@@ -653,17 +419,14 @@ impl Context<'_> {
             stored,
             staged,
         };
-        self.apply_prepared(table, prepared, &mut std::collections::BTreeMap::new())
+        self.apply_prepared(table, prepared, &mut Preserved::default())
     }
 
     pub(super) fn apply_prepared(
         &self,
         table: &str,
         prepared: PreparedUsing,
-        preserved: &mut std::collections::BTreeMap<
-            String,
-            std::collections::BTreeMap<(String, String), serde_json::Value>,
-        >,
+        preserved: &mut Preserved,
     ) -> Result<(), QueryError> {
         let PreparedUsing {
             field,
@@ -674,24 +437,12 @@ impl Context<'_> {
         let default_change = self.default_change(table, &field, &data_type)?;
         let (mut prepared, prepared_memory) = stored.into_parts();
         for (id, payload) in &mut prepared {
-            preserve_fields(payload, table, id, preserved);
+            preserved.restore(payload, table, id);
             *payload = self.overlay_latest_payload(table, id, &field, payload, preserved)?;
         }
-        remember_field(
-            preserved,
-            &field,
-            table,
-            prepared.iter().map(|(id, payload)| (id.as_str(), payload)),
-        );
+        preserved.remember(&field, table, &prepared);
         for (collection, rows) in &staged {
-            remember_field(
-                preserved,
-                &field,
-                collection,
-                rows.as_slice()
-                    .iter()
-                    .map(|(id, payload)| (id.as_str(), payload)),
-            );
+            preserved.remember(&field, collection, rows.as_slice());
         }
         let mut writes = AccountedVec::try_new(self.controls)?;
         for (id, payload) in prepared {
@@ -714,85 +465,8 @@ impl Context<'_> {
                 }
             });
         }
-        let mut final_rows = std::collections::BTreeMap::new();
-        for (id, payload) in &writes {
-            let id = id.clone().expect("prepared rewrite ID");
-            if self
-                .cassie
-                .get_document_for_session(self.session, table, &id)
-                .map_err(QueryError::from)?
-                .is_some()
-            {
-                final_rows.insert((table.to_owned(), id), payload.clone());
-            }
-        }
-        for (collection, rows) in &staged {
-            for (id, payload) in rows.as_slice() {
-                let mut payload = payload.clone();
-                preserve_fields(&mut payload, collection, id, preserved);
-                payload =
-                    self.overlay_latest_payload(collection, id, &field, &payload, preserved)?;
-                final_rows.insert((collection.clone(), id.clone()), payload);
-            }
-        }
-        let final_payloads = final_rows.into_values().collect::<Vec<_>>();
-        let latest_schema = self
-            .cassie
-            .catalog
-            .get_schema(table)
-            .ok_or_else(|| CassieError::CollectionNotFound(table.to_owned()))?;
-        let latest_retyped = self.retyped(table, &latest_schema, &field, &data_type)?;
-        let latest_constraints = self.cassie.catalog.get_constraints(table);
-        for payload in final_payloads.iter() {
-            Cassie::validate_row_constraints_in(
-                Some(&latest_retyped.schema),
-                table,
-                payload,
-                &latest_constraints,
-            )?;
-        }
-        let payloads = final_payloads.iter();
-        let indexes = self.indexes_with_type(table, &field, &data_type, &payloads)?;
-        let mut references = crate::app::foreign_key_checks::ForeignKeyReferences::default();
-        for payload in final_payloads.iter() {
-            references.collect(
-                table,
-                &latest_constraints,
-                payload,
-                Some(&latest_retyped.schema),
-            )?;
-        }
-        self.cassie.validate_foreign_key_references_with_rows(
-            self.session,
-            table,
-            &references,
-            &final_payloads
-                .iter()
-                .map(|payload| (table.to_owned(), payload.clone()))
-                .collect::<Vec<_>>(),
-            Some(&latest_retyped.schema),
-        )?;
-        for index in indexes.iter().filter(|index| index.unique) {
-            let definition = self
-                .cassie
-                .index_key_definition_with_type(table, index, &field, &data_type)?;
-            let mut keys = Vec::new();
-            for payload in final_payloads.iter() {
-                let Some(key) = definition.key_of(payload)? else {
-                    continue;
-                };
-                if keys.contains(&key) {
-                    let details = index.unique_violation_details(table);
-                    return Err(CassieError::UniqueViolation {
-                        table: details.table,
-                        column: details.column,
-                        constraint: details.constraint,
-                    }
-                    .into());
-                }
-                keys.push(key);
-            }
-        }
+        let rows = self.rewritten_rows(table, &field, &writes, &staged, preserved)?;
+        let (retyped, indexes) = self.validate_rewritten(table, &field, &data_type, rows)?;
         self.controls.check_interruption()?;
         for (id, _) in &writes {
             self.cassie
@@ -815,7 +489,7 @@ impl Context<'_> {
         self.cassie
             .catalog
             .clear_collection_field_domain(table, &field);
-        self.publish_checks(table, &field, &latest_retyped)?;
+        self.publish_checks(table, &field, &retyped)?;
         self.publish_default(table, &field, default_change)?;
         for index in indexes {
             self.cassie.catalog.register_index(index);
@@ -830,16 +504,96 @@ impl Context<'_> {
         refresh_table_cardinality_stats(self.cassie, table)
     }
 
+    /// The rows as the rewrite leaves them, without those that are gone.
+    fn rewritten_rows(
+        &self,
+        table: &str,
+        field: &str,
+        writes: &[(Option<String>, serde_json::Value)],
+        staged: &[(String, Prepared)],
+        preserved: &Preserved,
+    ) -> Result<Vec<serde_json::Value>, QueryError> {
+        let mut rows = std::collections::BTreeMap::new();
+        for (id, payload) in writes {
+            let id = id.clone().expect("prepared rewrite ID");
+            if self
+                .cassie
+                .get_document_for_session(self.session, table, &id)
+                .map_err(QueryError::from)?
+                .is_some()
+            {
+                rows.insert((table.to_owned(), id), payload.clone());
+            }
+        }
+        for (collection, changes) in staged {
+            for (id, payload) in changes.as_slice() {
+                let mut payload = payload.clone();
+                preserved.restore(&mut payload, collection, id);
+                payload =
+                    self.overlay_latest_payload(collection, id, field, &payload, preserved)?;
+                rows.insert((collection.clone(), id.clone()), payload);
+            }
+        }
+        Ok(rows.into_values().collect())
+    }
+
+    /// Checks the rewritten `rows` against the constraints and unique indexes of
+    /// the table, whose indexes it returns as the new type of `field` makes them.
+    fn validate_rewritten(
+        &self,
+        table: &str,
+        field: &str,
+        data_type: &DataType,
+        rows: Vec<serde_json::Value>,
+    ) -> Result<(constraints::Retyped, Vec<IndexMeta>), QueryError> {
+        let schema = self
+            .cassie
+            .catalog
+            .get_schema(table)
+            .ok_or_else(|| CassieError::CollectionNotFound(table.to_owned()))?;
+        let retyped = self.retyped(table, &schema, field, data_type)?;
+        let constraints = self.cassie.catalog.get_constraints(table);
+        let schema = Some(&retyped.schema);
+        for payload in &rows {
+            Cassie::validate_row_constraints_in(schema, table, payload, &constraints)?;
+        }
+        let indexes = self.indexes_with_type(table, field, data_type, &rows.iter())?;
+        let mut references = ForeignKeyReferences::default();
+        for payload in &rows {
+            references.collect(table, &constraints, payload, schema)?;
+        }
+        for index in indexes.iter().filter(|index| index.unique) {
+            let definition = self
+                .cassie
+                .index_key_definition_with_type(table, index, field, data_type)?;
+            let mut keys = Vec::new();
+            for payload in &rows {
+                let Some(key) = definition.key_of(payload)? else {
+                    continue;
+                };
+                if keys.contains(&key) {
+                    let details = index.unique_violation_details(table);
+                    return Err(CassieError::UniqueViolation {
+                        table: details.table,
+                        column: details.column,
+                        constraint: details.constraint,
+                    }
+                    .into());
+                }
+                keys.push(key);
+            }
+        }
+        self.validate_references(table, &retyped.schema, &references, rows)?;
+        Ok((retyped, indexes))
+    }
+
     fn overlay_latest_payload(
         &self,
         collection: &str,
         id: &str,
         field: &str,
         converted: &serde_json::Value,
-        preserved: &std::collections::BTreeMap<
-            String,
-            std::collections::BTreeMap<(String, String), serde_json::Value>,
-        >,
+        preserved: &Preserved,
     ) -> Result<serde_json::Value, QueryError> {
         let Some(latest) = self
             .cassie
@@ -849,7 +603,7 @@ impl Context<'_> {
             return Ok(converted.clone());
         };
         let mut payload = latest.payload;
-        preserve_fields(&mut payload, collection, id, preserved);
+        preserved.restore(&mut payload, collection, id);
         let object = payload
             .as_object_mut()
             .ok_or_else(|| QueryError::General(format!("row '{id}' is not an object")))?;
@@ -859,42 +613,6 @@ impl Context<'_> {
             object.remove(field);
         }
         Ok(payload)
-    }
-}
-
-fn preserve_fields(
-    payload: &mut serde_json::Value,
-    collection: &str,
-    id: &str,
-    preserved: &std::collections::BTreeMap<
-        String,
-        std::collections::BTreeMap<(String, String), serde_json::Value>,
-    >,
-) {
-    let Some(object) = payload.as_object_mut() else {
-        return;
-    };
-    for (field, rows) in preserved {
-        if let Some(value) = rows.get(&(collection.to_owned(), id.to_owned())) {
-            object.insert(field.clone(), value.clone());
-        }
-    }
-}
-
-fn remember_field<'a>(
-    preserved: &mut std::collections::BTreeMap<
-        String,
-        std::collections::BTreeMap<(String, String), serde_json::Value>,
-    >,
-    field: &str,
-    collection: &str,
-    rows: impl Iterator<Item = (&'a str, &'a serde_json::Value)>,
-) {
-    let values = preserved.entry(field.to_owned()).or_default();
-    for (id, payload) in rows {
-        if let Some(value) = payload.get(field) {
-            values.insert((collection.to_owned(), id.to_owned()), value.clone());
-        }
     }
 }
 

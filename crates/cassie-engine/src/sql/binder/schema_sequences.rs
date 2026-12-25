@@ -52,7 +52,7 @@ pub(super) fn bind_sequence_rename_target(
         || catalog.relation_exists(&next)
         || catalog.all_indexes_snapshot().iter().any(|index| {
             crate::catalog::scope::derive_scoped_name(&index.collection, |_| {
-                crate::catalog::local_name(&index.name).to_owned()
+                crate::catalog::local_name(&index.name).clone()
             })
             .eq_ignore_ascii_case(&next)
         })
@@ -178,6 +178,11 @@ pub(super) fn bind_alter_sequence(
     Ok(statement)
 }
 
+/// Whether `name` is the name of a sequence.
+pub(crate) fn finds_sequence(name: &str, catalog: &Catalog, context: &BindingContext) -> bool {
+    resolve_sequence_name(name, catalog, context).is_ok_and(|found| found.is_some())
+}
+
 pub(super) fn bind_drop_sequence(
     mut statement: DropSequenceStatement,
     catalog: &Catalog,
@@ -255,7 +260,7 @@ fn validate_alter_column_field(
         .iter()
         .any(|field| crate::sql::ColumnIdentifierPath::matches_stored_field(name, field))
     {
-        return Err(CassieError::Planner(format!(
+        return Err(super::schema::undefined_column(format!(
             "ALTER TABLE '{table}' has no field '{name}'"
         )));
     }

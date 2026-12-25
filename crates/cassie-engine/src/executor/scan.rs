@@ -721,8 +721,8 @@ fn json_column_value(stored: &serde_json::Value) -> Value {
     let plain = json_to_value(document);
     let same_text = match &plain {
         Value::Bool(_) => true,
-        Value::Int64(number) => number.to_string() == document.to_string(),
-        Value::Float64(number) => crate::types::float_text::format(*number) == document.to_string(),
+        Value::Int64(number) => number.to_string() == *document,
+        Value::Float64(number) => crate::types::float_text::format(*number) == *document,
         _ => false,
     };
     if same_text {

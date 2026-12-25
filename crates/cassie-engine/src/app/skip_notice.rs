@@ -1,9 +1,9 @@
 //! NOTICEs for `CREATE ... IF NOT EXISTS` statements that skip an existing
-//! object and for `DROP FUNCTION`/`PROCEDURE ... IF EXISTS` that find none.
+//! object and for `DROP ... IF EXISTS` statements that find none.
 
 use super::{Cassie, CassieSession};
 use crate::catalog::local_name;
-use crate::sql::ast::{ParsedStatement, QueryStatement};
+use crate::sql::ast::{IdentifierPath, ParsedStatement, QueryStatement};
 
 /// A skipped-creation NOTICE: PostgreSQL's SQLSTATE and message text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +18,29 @@ impl SkipNotice {
             code: "42P07",
             message: format!("relation \"{}\" already exists, skipping", local_name(name)),
         }
+    }
+
+    /// The NOTICE for the first of `names` that no object of the kind has.
+    fn missing<'a>(
+        kind: &str,
+        names: impl IntoIterator<Item = &'a String>,
+        exists: impl Fn(&str) -> bool,
+    ) -> Option<Self> {
+        let name = names.into_iter().find(|name| !exists(name))?;
+        let written = IdentifierPath::parse(name).map_or_else(
+            |_| name.clone(),
+            |path| {
+                let parts = path
+                    .components()
+                    .iter()
+                    .map(cassie_sql::ast::IdentifierComponent::value);
+                parts.collect::<Vec<_>>().join(".")
+            },
+        );
+        Some(Self {
+            code: "00000",
+            message: format!("{kind} \"{written}\" does not exist, skipping"),
+        })
     }
 }
 
@@ -67,10 +90,51 @@ impl Cassie {
     }
 
     /// PostgreSQL's `... does not exist, skipping` NOTICE when `parsed` is a
-    /// `DROP FUNCTION IF EXISTS` or `DROP PROCEDURE IF EXISTS` with a name
-    /// that no routine fits. A list reports the first such name.
+    /// `DROP ... IF EXISTS` with a name that no such object has. A list reports
+    /// the first such name.
     #[must_use]
-    pub fn drop_routine_skip_notice(
+    pub fn drop_skip_notice(
+        &self,
+        session: &CassieSession,
+        parsed: &ParsedStatement,
+    ) -> Option<SkipNotice> {
+        let context = self.binding_context_for_session(Some(session));
+        let overlay = session.transaction_catalog_overlay();
+        let catalog = overlay.as_ref().unwrap_or(&self.catalog);
+        let is_relation = |name: &str| {
+            crate::sql::binder::normalize_relation_name(name, &context)
+                .is_ok_and(|name| catalog.relation_exists(&name))
+        };
+        match &parsed.statement {
+            QueryStatement::DropView(statement) if statement.if_exists => {
+                let names = std::iter::once(&statement.name).chain(&statement.additional_names);
+                SkipNotice::missing("view", names, is_relation)
+            }
+            QueryStatement::DropMaterializedView(statement) if statement.if_exists => {
+                SkipNotice::missing("materialized view", [&statement.name], is_relation)
+            }
+            QueryStatement::DropSequence(statement) if statement.if_exists => {
+                let names = std::iter::once(&statement.name).chain(&statement.additional_names);
+                SkipNotice::missing("sequence", names, |name| {
+                    crate::sql::binder::finds_sequence(name, catalog, &context)
+                })
+            }
+            QueryStatement::DropSchema(statement) if statement.if_exists => {
+                SkipNotice::missing("schema", [&statement.schema], |_| {
+                    crate::sql::binder::finds_dropped_schema(statement, catalog, &context)
+                })
+            }
+            QueryStatement::DropIndex(statement) if statement.if_exists => {
+                SkipNotice::missing("index", [&statement.name], |_| {
+                    crate::sql::binder::finds_dropped_index(statement, catalog, &context)
+                })
+            }
+            _ => self.drop_routine_skip_notice(session, parsed),
+        }
+    }
+
+    /// [`Self::drop_skip_notice`] for `DROP FUNCTION` and `DROP PROCEDURE`.
+    fn drop_routine_skip_notice(
         &self,
         session: &CassieSession,
         parsed: &ParsedStatement,

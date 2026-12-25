@@ -110,8 +110,21 @@ fn lower_type_of(function: &FunctionCall, types: &ResultTypes) -> Option<Expr> {
         };
         percentile_array_oid.unwrap_or_else(|| data_type.type_oid())
     };
+    let mut oid = Expr::IntegerLiteral(oid);
+    if crate::sql::functions::contains_aggregate(argument) {
+        // The aggregate still makes one row of the rows it reads.
+        let computed = Expr::IsNull {
+            expr: Box::new(argument.clone()),
+            negated: false,
+        };
+        oid = Expr::Case {
+            operand: None,
+            branches: vec![(computed, oid.clone())],
+            else_expr: Some(Box::new(oid)),
+        };
+    }
     Some(Expr::Cast {
-        expr: Box::new(Expr::IntegerLiteral(oid)),
+        expr: Box::new(oid),
         data_type: DataType::ObjectId(crate::types::ObjectIdKind::RegType),
         source_type: Some(DataType::BigInt),
         identity: CastIdentity::Scalar,

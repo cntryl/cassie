@@ -246,7 +246,7 @@ fn parse_selected_sql_json(
             ));
         }
         let (body, returning_binary) = strip_json_array_returning(body)?;
-        let (body, null_on_null) = strip_json_array_null_policy(body)?;
+        let (body, null_on_null) = strip_json_array_null_policy(body);
         let body = lexical::trim_separators(body);
         let args = if body.is_empty() {
             Vec::new()
@@ -323,15 +323,15 @@ fn strip_json_array_returning(body: &str) -> Result<(&str, bool), SqlError> {
     Ok((trimmed, false))
 }
 
-fn strip_json_array_null_policy(body: &str) -> Result<(&str, bool), SqlError> {
+fn strip_json_array_null_policy(body: &str) -> (&str, bool) {
     let trimmed = lexical::trim_separators(body);
     if let Some(input) = lexical::strip_keyword_suffix(trimmed, " null on null") {
-        return Ok((lexical::trim_separators(input), true));
+        return (lexical::trim_separators(input), true);
     }
     if let Some(input) = lexical::strip_keyword_suffix(trimmed, " absent on null") {
-        return Ok((lexical::trim_separators(input), false));
+        return (lexical::trim_separators(input), false);
     }
-    Ok((trimmed, false))
+    (trimmed, false)
 }
 
 fn json_input_unique_policy(input: &str) -> (&str, bool) {

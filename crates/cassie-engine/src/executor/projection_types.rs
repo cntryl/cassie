@@ -71,7 +71,7 @@ pub(super) fn projected<R: RowAccess>(
     }
     types
         .iter()
-        .any(|data_type| data_type.travels_with_rows())
+        .any(cassie_core::types::DataType::travels_with_rows)
         .then(|| types.into())
 }
 

@@ -121,17 +121,32 @@ fn answers_alike(call: &FunctionCall, keys: &[String]) -> bool {
         })
 }
 
+/// The error for an aggregate of a clause that takes none. PostgreSQL looks up
+/// its arguments, one of which may be `ambiguous`, before it places it.
+fn misplaced(clause: &str, ambiguous: Option<String>) -> CassieError {
+    ambiguous.map_or_else(
+        || {
+            cassie_runtime::DiagnosticError::new(
+                "42803",
+                format!("aggregate functions are not allowed in {clause}"),
+            )
+            .into()
+        },
+        CassieError::AmbiguousColumn,
+    )
+}
+
 impl Walk<'_> {
     /// Walks the arguments of `call`, and refuses it where it is an aggregate of
-    /// an enclosing query that Cassie would answer otherwise. Returns whether
-    /// it is one that has to be computed [`alone`].
+    /// a clause that takes none, or of an enclosing query that Cassie would
+    /// answer otherwise. Returns whether it is one that has to be computed
+    /// [`alone`].
     pub(super) fn call(
         &mut self,
         call: &mut FunctionCall,
         local: &Level,
     ) -> Result<bool, CassieError> {
-        // At the top level there is no enclosing query it could belong to.
-        if self.enclosing.is_empty() || !is_aggregate_function(&call.name) {
+        if !is_aggregate_function(&call.name) {
             call.expressions_mut()
                 .try_for_each(|expr| self.expr(expr, local))?;
             return Ok(false);
@@ -152,20 +167,13 @@ impl Walk<'_> {
             return Ok(false);
         };
         let Some(level) = reading.nearest.filter(|level| *level < depth) else {
-            return Ok(false);
+            return match &local.clause {
+                Clause::Without(clause) => Err(misplaced(clause, reading.ambiguous)),
+                Clause::With(_) => Ok(false),
+            };
         };
         match &self.enclosing[level].clause {
-            // PostgreSQL looks up the arguments before it places the aggregate.
-            Clause::Without(clause) => Err(reading.ambiguous.map_or_else(
-                || {
-                    cassie_runtime::DiagnosticError::new(
-                        "42803",
-                        format!("aggregate functions are not allowed in {clause}"),
-                    )
-                    .into()
-                },
-                CassieError::AmbiguousColumn,
-            )),
+            Clause::Without(clause) => Err(misplaced(clause, reading.ambiguous)),
             Clause::With(keys) if answers_alike(call, keys) => Ok(!local.single),
             Clause::With(_) => Err(CassieError::Unsupported(
                 "an aggregate of an enclosing query is supported only over its grouping columns, \

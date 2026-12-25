@@ -94,6 +94,7 @@ pub(crate) fn select_exact_vector_candidates(
         cassie,
         &spec,
         &ExactVectorRequest {
+            source: None,
             session,
             stored_vector_field: &field.name,
             user_functions,

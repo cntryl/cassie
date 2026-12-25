@@ -33,14 +33,18 @@ pub(crate) use generic::{
     has_vector_distance_ordering, select_exact_vector_candidates, ExactCandidateBounds,
 };
 
-pub(crate) fn execute_vector_distance_top_k(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    user_functions: &HashMap<String, FunctionMeta>,
-    params: &[Value],
+pub(in crate::executor::execution) fn execute_vector_distance_top_k(
+    env: &super::super::source::SourceExecutionEnv<'_>,
     plan: &LogicalPlan,
-    controls: &QueryExecutionControls,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
+    let super::super::source::SourceExecutionEnv {
+        cassie,
+        session,
+        user_functions,
+        params,
+        controls,
+        ..
+    } = *env;
     super::super::check_timeout(controls)?;
     let Some(spec) = vector_distance_top_k_spec(plan, params, controls)? else {
         return Ok(None);
@@ -110,6 +114,7 @@ pub(crate) fn execute_vector_distance_top_k(
         cassie,
         &spec,
         &exact::ExactVectorRequest {
+            source: Some((env, &plan.source)),
             session,
             stored_vector_field: &stored_vector_field,
             user_functions,

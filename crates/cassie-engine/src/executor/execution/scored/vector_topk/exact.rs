@@ -21,6 +21,10 @@ use super::{
 use super::{filter, scan, value_to_vector, vector_prefilter_supported, QueryError};
 
 pub(super) struct ExactVectorRequest<'a> {
+    pub(super) source: Option<(
+        &'a super::super::super::source::SourceExecutionEnv<'a>,
+        &'a super::QuerySource,
+    )>,
     pub(super) session: Option<&'a CassieSession>,
     pub(super) stored_vector_field: &'a str,
     pub(super) user_functions: &'a HashMap<String, FunctionMeta>,
@@ -36,6 +40,7 @@ impl<'a> ExactVectorRequest<'a> {
             user_functions: self.user_functions,
             params: self.params,
             controls: self.controls,
+            source: self.source,
         }
     }
 }

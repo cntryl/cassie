@@ -102,6 +102,7 @@ pub(super) fn execute_filtered_vector_top_k(
     )?;
     let selection = select_strategy(subset.ids.len(), top_needed, adaptive_max, ann.is_some());
     let evaluation = Evaluation {
+        source: None,
         session: request.session,
         user_functions: request.user_functions,
         params: request.params,

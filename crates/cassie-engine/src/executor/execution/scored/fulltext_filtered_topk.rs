@@ -16,8 +16,7 @@ use super::found_rows::{Evaluation, FoundRows};
 use super::fulltext_read::{self, PersistedFulltextReadSelection};
 use super::{
     order_matches_function_score, BatchRow, BinaryOp, Cassie, CassieSession, CmpOrdering, Expr,
-    FulltextFilteredReadSpec, FunctionMeta, HashMap, Instant, LogicalPlan, QueryError, SelectItem,
-    SortDirection, Value,
+    FulltextFilteredReadSpec, Instant, LogicalPlan, QueryError, SelectItem, SortDirection, Value,
 };
 use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -201,12 +200,15 @@ fn rank_order(left: &(&String, f64), right: &(&String, f64)) -> CmpOrdering {
 
 pub(super) fn execute_ranked_filtered_top_k(
     cassie: &Cassie,
-    session: Option<&CassieSession>,
-    user_functions: &HashMap<String, FunctionMeta>,
-    params: &[Value],
+    evaluation: Evaluation<'_>,
     spec: &RankedFilteredTopKSpec,
-    controls: &QueryExecutionControls,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
+    let Evaluation {
+        session,
+        params,
+        controls,
+        ..
+    } = evaluation;
     super::super::check_timeout(controls)?;
     if super::virtual_views::schema(&spec.read.collection).is_some()
         || cassie.catalog.get_view(&spec.read.collection).is_some()
@@ -251,12 +253,6 @@ pub(super) fn execute_ranked_filtered_top_k(
     }
     matched.sort_by(rank_order);
 
-    let evaluation = Evaluation {
-        session,
-        user_functions,
-        params,
-        controls,
-    };
     let context = PageContext {
         cassie,
         spec,

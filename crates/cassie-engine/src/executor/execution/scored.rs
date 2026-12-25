@@ -55,13 +55,17 @@ pub(super) use vector_topk::{
 };
 
 pub(super) fn execute_scored_search_top_k(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    user_functions: &HashMap<String, FunctionMeta>,
-    params: &[Value],
+    env: &super::source::SourceExecutionEnv<'_>,
     plan: &LogicalPlan,
-    controls: &QueryExecutionControls,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
+    let super::source::SourceExecutionEnv {
+        cassie,
+        session,
+        user_functions,
+        params,
+        controls,
+        ..
+    } = *env;
     if let QuerySource::Collection(collection) = &plan.source {
         if cassie
             .catalog
@@ -88,11 +92,8 @@ pub(super) fn execute_scored_search_top_k(
     if let Some(spec) = fulltext_filtered_topk::ranked_filtered_top_k_spec(plan, params) {
         return fulltext_filtered_topk::execute_ranked_filtered_top_k(
             cassie,
-            session,
-            user_functions,
-            params,
+            found_rows::Evaluation::for_source(env, &plan.source),
             &spec,
-            controls,
         );
     }
     if let Some(spec) = fulltext_filtered_read_spec(plan, params) {
@@ -103,11 +104,8 @@ pub(super) fn execute_scored_search_top_k(
         }
         return execute_fulltext_filtered_read(
             cassie,
-            session,
-            user_functions,
-            params,
+            found_rows::Evaluation::for_source(env, &plan.source),
             &spec,
-            controls,
         )
         .map(Some);
     }

@@ -4,6 +4,9 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
+use super::super::{
+    source::SourceExecutionEnv, subquery_runs::Subqueries, CteContext, QuerySource,
+};
 use super::fulltext_read::SearchProjection;
 use super::{
     filter, scan, AnalyzerConfig, BatchRow, Cassie, CassieSession, CollectionSchema, DataType,
@@ -23,6 +26,19 @@ pub(super) struct Evaluation<'a> {
     pub(super) user_functions: &'a HashMap<String, FunctionMeta>,
     pub(super) params: &'a [Value],
     pub(super) controls: &'a QueryExecutionControls,
+    pub(super) source: Option<(&'a SourceExecutionEnv<'a>, &'a QuerySource)>,
+}
+
+impl<'a> Evaluation<'a> {
+    pub(super) fn for_source(env: &'a SourceExecutionEnv<'a>, source: &'a QuerySource) -> Self {
+        Self {
+            session: env.session,
+            user_functions: env.user_functions,
+            params: env.params,
+            controls: env.controls,
+            source: Some((env, source)),
+        }
+    }
 }
 
 /// Tests the candidates of a search on the condition beside it, if there is
@@ -31,6 +47,7 @@ pub(super) struct ConditionRows<'a> {
     condition: Option<&'a Expr>,
     evaluation: Evaluation<'a>,
     rows: scan::RowTemplate,
+    subqueries: Option<Subqueries<'a>>,
     _memory: QueryMemoryReservation,
 }
 
@@ -40,8 +57,26 @@ impl<'a> ConditionRows<'a> {
         schema: Option<&CollectionSchema>,
         evaluation: Evaluation<'a>,
     ) -> Result<Self, QueryError> {
-        let columns = condition.map_or_else(Vec::new, condition_columns);
-        let rows = scan::RowTemplate::projected(&columns, schema);
+        let subqueries = condition
+            .filter(|expr| {
+                super::super::exists_correlated::contains_exists_or_routine_subquery(
+                    expr,
+                    evaluation.user_functions,
+                )
+            })
+            .and_then(|expr| {
+                evaluation
+                    .source
+                    .map(|(_, source)| Subqueries::of(source, [expr]))
+            });
+        let rows = if subqueries.is_some() {
+            // A correlated reference can be inside the subquery, beyond the
+            // columns visible in the surrounding predicate.
+            scan::RowTemplate::whole(schema)
+        } else {
+            let columns = condition.map_or_else(Vec::new, condition_columns);
+            scan::RowTemplate::projected(&columns, schema)
+        };
         let memory = evaluation
             .controls
             .reserve_query_memory(rows.shared_bytes()?)?;
@@ -49,6 +84,7 @@ impl<'a> ConditionRows<'a> {
             condition,
             evaluation,
             rows,
+            subqueries,
             _memory: memory,
         })
     }
@@ -63,8 +99,26 @@ impl<'a> ConditionRows<'a> {
             user_functions,
             params,
             controls,
+            source,
         } = self.evaluation;
         let (_memory, row) = scan::own_payload(id, payload, &self.rows, controls)?;
+        if let (Some(subqueries), Some((env, _))) = (&self.subqueries, source) {
+            let value = super::super::exists_phase::evaluate(
+                env,
+                &CteContext::new(),
+                subqueries,
+                &row,
+                condition,
+                None,
+            )?;
+            return match value {
+                Value::Bool(value) => Ok(value),
+                Value::Null => Ok(false),
+                _ => Err(QueryError::General(
+                    "Boolean expression requires BOOLEAN or SQL NULL".into(),
+                )),
+            };
+        }
         let kept =
             filter::filter_rows(vec![row], condition, params, None, user_functions, session)?;
         Ok(!kept.is_empty())

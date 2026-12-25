@@ -70,6 +70,7 @@ fn should_test_a_condition_on_a_row_of_its_own_columns() {
         user_functions: &functions,
         params: &[],
         controls: &controls,
+        source: None,
     };
     let payload = json!({"body": "alpha", "made": "2026-01-02", "size": 2});
 

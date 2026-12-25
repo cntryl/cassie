@@ -477,26 +477,26 @@ fn record_mixed_optimization_if_needed(context: &AccessPathContext<'_>) {
     }
 }
 
+fn scored_source_env<'a>(env: &PlanExecutionEnv<'a>) -> source::SourceExecutionEnv<'a> {
+    source::SourceExecutionEnv {
+        binding_context: env.binding_context,
+        ..source::source_execution_env_with_parameter_oids(
+            env.cassie,
+            env.session,
+            env.user_functions,
+            env.params,
+            env.parameter_type_oids,
+            env.controls,
+        )
+    }
+}
+
 fn vector_distance_path(context: &mut AccessPathContext<'_>) -> AccessPathResult {
-    scored::execute_vector_distance_top_k(
-        context.env.cassie,
-        context.env.session,
-        context.env.user_functions,
-        context.env.params,
-        context.plan,
-        context.env.controls,
-    )
+    scored::execute_vector_distance_top_k(&scored_source_env(context.env), context.plan)
 }
 
 fn scored_search_path(context: &mut AccessPathContext<'_>) -> AccessPathResult {
-    scored::execute_scored_search_top_k(
-        context.env.cassie,
-        context.env.session,
-        context.env.user_functions,
-        context.env.params,
-        context.plan,
-        context.env.controls,
-    )
+    scored::execute_scored_search_top_k(&scored_source_env(context.env), context.plan)
 }
 
 fn analytical_projection_path(context: &mut AccessPathContext<'_>) -> AccessPathResult {

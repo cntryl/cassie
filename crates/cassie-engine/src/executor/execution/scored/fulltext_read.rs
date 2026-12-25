@@ -5,8 +5,8 @@ use super::found_rows::{condition_columns, Evaluation, FoundRows};
 use super::{
     analyzer_for_search_field, batch, cached_search_context, filter,
     json_search_term_stats_for_query, persisted_search, posting_list_candidate_ids_controlled,
-    BatchRow, BinaryOp, Cassie, CassieSession, Expr, FulltextFilteredReadSpec, FunctionMeta,
-    HashMap, HashSet, Instant, PostingListDocument, QueryError, Value,
+    BatchRow, BinaryOp, Cassie, CassieSession, Expr, FulltextFilteredReadSpec, HashMap, HashSet,
+    Instant, PostingListDocument, QueryError, Value,
 };
 use crate::executor::scan;
 use crate::runtime::FulltextIndexOptions;
@@ -127,32 +127,17 @@ impl PostingListDocument for TokenizedFulltextReadDocument {
 }
 pub(super) fn execute_fulltext_filtered_read(
     cassie: &Cassie,
-    session: Option<&CassieSession>,
-    user_functions: &HashMap<String, FunctionMeta>,
-    params: &[Value],
+    evaluation: Evaluation<'_>,
     spec: &FulltextFilteredReadSpec,
-    controls: &QueryExecutionControls,
 ) -> Result<Vec<BatchRow>, QueryError> {
+    let controls = evaluation.controls;
     super::super::check_timeout(controls)?;
     let started_at = Instant::now();
-    let execution = match try_execute_persisted_fulltext_filtered_read(
-        cassie,
-        session,
-        user_functions,
-        params,
-        spec,
-        controls,
-    )? {
+    let execution = match try_execute_persisted_fulltext_filtered_read(cassie, evaluation, spec)? {
         FilteredFulltextSelection::Selected(execution) => execution,
-        FilteredFulltextSelection::Exact(reason) => execute_row_fulltext_filtered_read(
-            cassie,
-            session,
-            user_functions,
-            params,
-            spec,
-            controls,
-            reason,
-        )?,
+        FilteredFulltextSelection::Exact(reason) => {
+            execute_row_fulltext_filtered_read(cassie, evaluation, spec, reason)?
+        }
     };
     publish_filtered_fulltext_metrics(cassie, controls, started_at, &execution);
     Ok(execution.rows)
@@ -160,13 +145,13 @@ pub(super) fn execute_fulltext_filtered_read(
 
 fn execute_row_fulltext_filtered_read(
     cassie: &Cassie,
-    session: Option<&CassieSession>,
-    user_functions: &HashMap<String, FunctionMeta>,
-    params: &[Value],
+    evaluation: Evaluation<'_>,
     spec: &FulltextFilteredReadSpec,
-    controls: &QueryExecutionControls,
     fallback_reason: &'static str,
 ) -> Result<FulltextFilteredExecution, QueryError> {
+    let Evaluation {
+        session, controls, ..
+    } = evaluation;
     let search_index_options = super::hybrid::search_context_for_fields(
         cassie,
         &spec.collection,
@@ -211,12 +196,6 @@ fn execute_row_fulltext_filtered_read(
     )?;
     let candidate_count = candidate_ids.len();
     memory.push(candidate_memory);
-    let evaluation = Evaluation {
-        session,
-        user_functions,
-        params,
-        controls,
-    };
     let (rows, output_memory) = score_row_fulltext_documents(&RowFulltextScoreRequest {
         search_documents: &search_documents,
         candidate_ids: &candidate_ids,
@@ -253,9 +232,17 @@ fn load_tokenized_read_documents(
         .open_session_row_cursor(
             session,
             &spec.collection,
-            cassie_storage::adapter::RowDecode::ProjectedHistorical(fulltext_filtered_scan_fields(
-                spec,
-            )),
+            if spec
+                .residual_filter
+                .as_ref()
+                .is_some_and(Expr::contains_subquery)
+            {
+                cassie_storage::adapter::RowDecode::Full
+            } else {
+                cassie_storage::adapter::RowDecode::ProjectedHistorical(
+                    fulltext_filtered_scan_fields(spec),
+                )
+            },
             controls,
         )
         .map_err(QueryError::from)?
@@ -359,12 +346,15 @@ fn score_row_fulltext_documents(
 
 fn try_execute_persisted_fulltext_filtered_read(
     cassie: &Cassie,
-    session: Option<&CassieSession>,
-    user_functions: &HashMap<String, FunctionMeta>,
-    params: &[Value],
+    evaluation: Evaluation<'_>,
     spec: &FulltextFilteredReadSpec,
-    controls: &QueryExecutionControls,
 ) -> Result<FilteredFulltextSelection, QueryError> {
+    let Evaluation {
+        session,
+        params,
+        controls,
+        ..
+    } = evaluation;
     let persisted = match load_persisted_fulltext_read(cassie, session, spec, controls)? {
         PersistedFulltextReadSelection::Ready(persisted) => *persisted,
         PersistedFulltextReadSelection::Exact(reason) => {
@@ -389,12 +379,6 @@ fn try_execute_persisted_fulltext_filtered_read(
     let analyzer = persisted
         .search_context
         .analyzer_for_field(&spec.text_field);
-    let evaluation = Evaluation {
-        session,
-        user_functions,
-        params,
-        controls,
-    };
     let materialized = materialize_persisted_candidates(
         &PersistedMaterializeRequest {
             cassie,

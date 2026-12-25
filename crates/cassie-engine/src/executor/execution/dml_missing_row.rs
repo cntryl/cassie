@@ -1,6 +1,6 @@
 //! Rows that a statement matched but that are no longer current, or that it has
 //! already changed.
-use super::{row_id_from_batch_row, BatchRow, CassieSession, QueryError};
+use super::{row_id_ref_from_batch_row, BatchRow, CassieSession, QueryError};
 use crate::app::TransactionRowChange;
 use cassie_runtime::error::TransactionErrorKind;
 use cassie_runtime::CassieError;
@@ -66,16 +66,23 @@ pub(super) fn claim_row(
 pub(super) fn claim_rows(
     session: Option<&CassieSession>,
     table: &str,
-    rows: Vec<BatchRow>,
+    mut rows: Vec<BatchRow>,
 ) -> Result<Vec<BatchRow>, QueryError> {
     if !session.is_some_and(CassieSession::tracks_statement_rows) {
         return Ok(rows);
     }
-    let mut claimed = Vec::with_capacity(rows.len());
-    for row in rows {
-        if claim_row(session, table, &row_id_from_batch_row(&row)?)? {
-            claimed.push(row);
+    let mut failure = None;
+    rows.retain(|row| {
+        if failure.is_some() {
+            return false;
         }
-    }
-    Ok(claimed)
+        match row_id_ref_from_batch_row(row).and_then(|id| claim_row(session, table, id)) {
+            Ok(keep) => keep,
+            Err(error) => {
+                failure = Some(error);
+                false
+            }
+        }
+    });
+    failure.map_or(Ok(rows), Err)
 }

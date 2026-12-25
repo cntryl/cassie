@@ -5,18 +5,18 @@
 //! only a referential action changed do not count, because those actions run
 //! after the statement.
 
-use std::collections::HashMap;
-use std::mem::size_of;
-
 use super::{Arc, CassieSession, Mutex};
 use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
-use cassie_runtime::memory::retained::add;
+use cassie_runtime::memory::retained::{add, hash_table_bytes};
 use cassie_runtime::CassieError;
+use std::collections::HashMap;
+
+type RowClaims = HashMap<String, usize>;
 
 #[derive(Debug)]
 struct ChangedRows {
     /// The query that changed each row, by table and row.
-    queries: HashMap<String, HashMap<String, usize>>,
+    queries: HashMap<String, RowClaims>,
     memory: QueryMemoryReservation,
 }
 
@@ -35,9 +35,20 @@ impl StatementRows {
     /// attempt changed was discarded with it.
     pub(super) fn for_attempt(&self) -> Self {
         if self.keeps_rows {
-            for rows in self.changed.lock().queries.values_mut() {
-                rows.retain(|_, query| *query != self.query);
+            let mut changed = self.changed.lock();
+            let mut released = 0;
+            for rows in changed.queries.values_mut() {
+                rows.retain(|id, query| {
+                    if *query == self.query {
+                        released += id.len();
+                        return false;
+                    }
+                    true
+                });
             }
+            // Removing claims releases their strings. The maps retain their buckets.
+            let retained = changed.memory.bytes() - released;
+            changed.memory.shrink_to(retained);
         }
         self.clone()
     }
@@ -87,23 +98,47 @@ impl CassieSession {
             return Ok(*query == rows.query);
         }
         if rows.keeps_rows {
-            let bytes = add(size_of::<(String, usize)>(), id.len())?;
-            changed.memory.try_grow(bytes)?;
-            changed
-                .queries
-                .entry(table.to_owned())
-                .or_default()
-                .insert(id.to_owned(), rows.query);
+            changed.insert(table, id, rows.query)?;
         }
         Ok(true)
     }
+}
+
+impl ChangedRows {
+    fn insert(&mut self, table: &str, id: &str, query: usize) -> Result<(), CassieError> {
+        let (bytes, overlap) = if let Some(rows) = self.queries.get(table) {
+            growth(rows)?
+        } else {
+            let (tables, overlap) = growth(&self.queries)?;
+            let buckets = hash_table_bytes::<(String, usize)>(1)?;
+            (add(add(tables, table.len())?, buckets)?, overlap)
+        };
+        // A growing hash table may hold its old allocation while rehashing.
+        let _overlap = self.memory.try_sibling(overlap)?;
+        self.memory.try_grow(add(bytes, id.len())?)?;
+        if let Some(rows) = self.queries.get_mut(table) {
+            rows.insert(id.to_owned(), query);
+        } else {
+            self.queries
+                .insert(table.to_owned(), HashMap::from([(id.to_owned(), query)]));
+        }
+        Ok(())
+    }
+}
+
+fn growth<T>(map: &HashMap<String, T>) -> Result<(usize, usize), CassieError> {
+    if map.len() < map.capacity() {
+        return Ok((0, 0));
+    }
+    let before = hash_table_bytes::<(String, T)>(map.len())?;
+    let after = hash_table_bytes::<(String, T)>(add(map.len(), 1)?)?;
+    Ok((after - before, before))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::CassieRuntimeLimits;
-    use cassie_runtime::memory::retained::hash_table_bytes;
     use std::time::Instant;
 
     fn controls(bytes: usize) -> QueryExecutionControls {

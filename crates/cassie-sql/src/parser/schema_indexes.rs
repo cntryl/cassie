@@ -5,7 +5,7 @@ use super::{
     CreateIndexStatement, DropIndexStatement, Expr, IndexKind, ParsedStatement, QueryStatement,
     SqlError,
 };
-use crate::ast::IdentifierPath;
+use crate::ast::{DropIndexTarget, IdentifierPath};
 
 use super::{parse_if_exists, parse_if_not_exists, starts_with_keyword};
 
@@ -151,10 +151,7 @@ pub(in crate::parser) fn parse_drop_index_statement(
             }
             (name, table.to_string())
         }
-        None if !rest.is_empty() => {
-            crate::ast::IdentifierPath::parse(rest).map_err(SqlError::new)?;
-            (rest, String::new())
-        }
+        None if !rest.is_empty() => (rest, String::new()),
         None => {
             return Err(SqlError::new(
                 "unsupported tokens after DROP INDEX name".to_string(),
@@ -162,10 +159,28 @@ pub(in crate::parser) fn parse_drop_index_statement(
         }
     };
 
+    let name = ["cascade", "restrict"]
+        .into_iter()
+        .find_map(|behavior| super::strip_keyword_suffix(name, behavior))
+        .unwrap_or(name);
+    let mut names = super::super::expr::split_csv(name)
+        .into_iter()
+        .map(super::schema_identifiers::parse_relation_name)
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter();
+    let name = names
+        .next()
+        .ok_or_else(|| SqlError::syntax("DROP INDEX requires an index name".into()))?;
     Ok(ParsedStatement {
         raw_sql: trimmed.to_string(),
         statement: QueryStatement::DropIndex(DropIndexStatement {
-            name: name.to_string(),
+            name,
+            additional: names
+                .map(|name| DropIndexTarget {
+                    name,
+                    table: table.clone(),
+                })
+                .collect(),
             table,
             if_exists,
         }),

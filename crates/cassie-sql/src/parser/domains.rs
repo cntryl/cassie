@@ -3,7 +3,10 @@
 use super::clauses::find_top_level_keyword_span;
 use super::expr::split_csv;
 use super::lexical::{matching_paren, pattern_end, quoted_end, trim_separators};
-use super::schema::{parse_constant_literal, parse_identifier, parse_if_exists, split_first_token};
+use super::schema::{
+    parse_constant_literal, parse_identifier, parse_if_exists, parse_relation_name,
+    split_first_token,
+};
 use super::{ParsedStatement, QueryStatement, SqlError};
 use crate::ast::{
     CastIdentity, DomainAction, DomainAlteration, DomainCheckDefinition, DomainDefaultDefinition,
@@ -214,7 +217,7 @@ pub(super) fn parse_create_domain_statement(sql: &str) -> Result<ParsedStatement
     let rest = after_keywords(trimmed, "create domain")?;
     let (name_token, after_name) = split_first_token(rest)
         .ok_or_else(|| SqlError::syntax("CREATE DOMAIN requires a name".into()))?;
-    let name = parse_identifier(&name_token)?;
+    let name = parse_relation_name(&name_token)?;
     if name.is_empty() {
         return Err(SqlError::syntax("CREATE DOMAIN requires a name".into()));
     }
@@ -257,7 +260,7 @@ pub(super) fn parse_drop_domain_statement(sql: &str) -> Result<ParsedStatement, 
     };
     let mut names = Vec::new();
     for item in split_csv(list) {
-        let name = parse_identifier(item.trim())?;
+        let name = parse_relation_name(item.trim())?;
         if name.is_empty() {
             return Err(SqlError::syntax(
                 "DROP DOMAIN requires a domain name".into(),
@@ -414,7 +417,7 @@ pub(super) fn parse_alter_domain_statement(sql: &str) -> Result<ParsedStatement,
     let rest = after_keywords(trimmed, "alter domain")?;
     let (name_token, tail) = split_first_token(rest)
         .ok_or_else(|| SqlError::syntax("ALTER DOMAIN requires a name".into()))?;
-    let name = parse_identifier(&name_token)?;
+    let name = parse_relation_name(&name_token)?;
     if name.is_empty() {
         return Err(SqlError::syntax("ALTER DOMAIN requires a name".into()));
     }

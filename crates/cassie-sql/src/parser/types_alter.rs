@@ -1,7 +1,8 @@
 //! `ALTER TYPE` for composite (#828) and enum (#827) types.
 use super::expr::split_csv;
 use super::schema::{
-    parse_column_identifier, parse_data_type, parse_identifier, split_first_token,
+    parse_column_identifier, parse_data_type, parse_identifier, parse_relation_name,
+    split_first_token,
 };
 use super::{ParsedStatement, QueryStatement, SqlError};
 use crate::ast::{TypeAction, TypeAlteration, TypeAttribute, TypeStatement};
@@ -139,7 +140,7 @@ pub(super) fn parse_alter_type_statement(sql: &str) -> Result<ParsedStatement, S
     let rest = after_alter["type".len()..].trim_start();
     let (name_token, after_name) =
         split_first_token(rest).ok_or_else(|| syntax("ALTER TYPE requires a name"))?;
-    let name = parse_identifier(&name_token)?;
+    let name = parse_relation_name(&name_token)?;
     if name.is_empty() {
         return Err(syntax("ALTER TYPE requires a name"));
     }

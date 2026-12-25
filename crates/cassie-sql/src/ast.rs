@@ -687,7 +687,16 @@ pub struct DropIndexStatement {
     pub name: String,
     /// Empty when the SQL omits the optional `ON` relation qualifier.
     pub table: String,
+    /// Further indexes of the same statement.
+    #[serde(default)]
+    pub additional: Vec<DropIndexTarget>,
     pub if_exists: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DropIndexTarget {
+    pub name: String,
+    pub table: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

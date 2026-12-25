@@ -42,6 +42,7 @@ pub(crate) fn bind_initial_with_declared_types(
     declared_oids: &[i32],
 ) -> Result<BoundStatement, CassieError> {
     let mut statement = statement;
+    super::output_names::name_result_columns(&mut statement.statement);
     prepare_write_names(&mut statement.statement, catalog, context)?;
     // Before `WITH` queries are copied to their readers: a name means what it
     // means where it is written.

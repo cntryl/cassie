@@ -127,7 +127,8 @@ fn parse_field_type_token(
     if type_token.eq_ignore_ascii_case("double")
         && parts
             .peek()
-            .is_some_and(|next| next.trim().eq_ignore_ascii_case("precision"))
+            .and_then(|next| next.split('[').next())
+            .is_some_and(|word| word.trim().eq_ignore_ascii_case("precision"))
     {
         if let Some(precision) = parts.next() {
             type_token = format!("{type_token} {precision}");

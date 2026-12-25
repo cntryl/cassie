@@ -589,11 +589,6 @@ fn plan_create_table<A: Clone>(
     statement: &CreateTableStatement<A>,
 ) -> Result<LogicalPlan<A>, LogicalPlanError> {
     require_name(&statement.table, "CREATE TABLE requires a table name")?;
-    if statement.fields.is_empty() && statement.like.is_none() && statement.as_query.is_none() {
-        return Err(LogicalPlanError::Planner(
-            "CREATE TABLE requires at least one column".into(),
-        ));
-    }
     plan_table_command(
         &statement.table,
         "CREATE TABLE requires a table name",

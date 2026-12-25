@@ -1,6 +1,7 @@
 use super::expr::split_csv;
 use super::schema::{
-    parse_column_identifier, parse_data_type, parse_identifier, parse_if_exists, split_first_token,
+    parse_column_identifier, parse_data_type, parse_if_exists, parse_relation_name,
+    split_first_token,
 };
 use super::{ParsedStatement, QueryStatement, SqlError};
 use crate::ast::{TypeAction, TypeAttribute, TypeStatement};
@@ -18,7 +19,7 @@ pub(super) fn parse_create_type_statement(sql: &str) -> Result<ParsedStatement, 
         ),
         _ => (name_token, after_name.to_owned()),
     };
-    let name = parse_identifier(&name_token)?;
+    let name = parse_relation_name(&name_token)?;
     if name.is_empty() {
         return Err(SqlError::syntax("CREATE TYPE requires a name".into()));
     }
@@ -98,7 +99,7 @@ pub(super) fn parse_drop_type_statement(sql: &str) -> Result<ParsedStatement, Sq
     };
     let mut names = Vec::new();
     for item in split_csv(list) {
-        let name = parse_identifier(item.trim())?;
+        let name = parse_relation_name(item.trim())?;
         if name.is_empty() {
             return Err(SqlError::syntax("DROP TYPE requires a type name".into()));
         }

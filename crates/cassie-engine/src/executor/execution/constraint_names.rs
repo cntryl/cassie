@@ -48,6 +48,96 @@ pub(super) fn name_added_constraint(
     Ok(())
 }
 
+/// Gives the keys that a new `table` leaves unnamed a number after their usual
+/// name when another relation of the schema has that name. The parser names a
+/// key of several columns, so its usual name counts as none.
+pub(in crate::executor::execution) fn name_created_keys(
+    cassie: &Cassie,
+    table: &str,
+    constraints: &mut [FieldConstraint],
+) -> Result<(), QueryError> {
+    let relation = local_name(table);
+    let primary = format!("{relation}_pkey");
+    if constraints.iter().any(|entry| entry.primary_key) {
+        let free = free_relation_name(cassie, table, &primary)?;
+        for entry in constraints.iter_mut().filter(|entry| entry.primary_key) {
+            let composite = entry.primary_key_ordinal.is_some();
+            let usual = match &entry.primary_key_name {
+                None => true,
+                Some(name) => composite && *name == primary,
+            };
+            if usual && free != primary {
+                entry.primary_key_name = Some(free.clone());
+            }
+        }
+    }
+    name_composite_unique_keys(cassie, table, constraints)?;
+    let unnamed = constraints
+        .iter_mut()
+        .filter(|entry| entry.unique && entry.unique_name.is_none());
+    for entry in unnamed {
+        let usual = crate::catalog::generated_constraint_name(table, &entry.field, "UNIQUE");
+        let free = free_relation_name(cassie, table, &usual)?;
+        if free != usual {
+            entry.unique_name = Some(free);
+        }
+    }
+    Ok(())
+}
+
+fn name_composite_unique_keys(
+    cassie: &Cassie,
+    table: &str,
+    constraints: &mut [FieldConstraint],
+) -> Result<(), QueryError> {
+    let relation = local_name(table);
+    let mut keys = std::collections::BTreeMap::<String, Vec<(u32, String)>>::new();
+    for entry in constraints.iter().filter(|entry| entry.unique) {
+        if let (Some(name), Some(ordinal)) = (&entry.unique_name, entry.unique_ordinal) {
+            let columns = keys.entry(name.clone()).or_default();
+            columns.push((ordinal, entry.field.clone()));
+        }
+    }
+    for (name, mut columns) in keys {
+        columns.sort_unstable();
+        let columns = columns.into_iter().map(|(_, column)| column);
+        let columns = columns.collect::<Vec<_>>().join("_");
+        if name != format!("{relation}_{columns}_key") {
+            continue;
+        }
+        let free = free_relation_name(cassie, table, &name)?;
+        let named = constraints
+            .iter_mut()
+            .filter(|entry| entry.unique && entry.unique_name.as_ref() == Some(&name));
+        for entry in named {
+            entry.unique_name = Some(free.clone());
+        }
+    }
+    Ok(())
+}
+
+/// `usual`, or it with the first number that makes it a new relation name beside
+/// `table`.
+fn free_relation_name(cassie: &Cassie, table: &str, usual: &str) -> Result<String, QueryError> {
+    let table = cassie.midge.canonical_collection_name(table);
+    let database = crate::catalog::relation_database_name(&table)
+        .unwrap_or_else(|| cassie.default_database.clone());
+    let mut name = usual.to_owned();
+    let mut number = 0_usize;
+    loop {
+        let relation = scalar_index_rename::name_beside(&table, name.clone());
+        let taken = cassie
+            .catalog
+            .index_relation_name_occupied(&relation, &database, true, None)
+            .map_err(QueryError::from)?;
+        if !taken {
+            return Ok(name);
+        }
+        number += 1;
+        name = format!("{usual}{number}");
+    }
+}
+
 /// The kind and the name of the rule that `addition` declares without a name.
 fn unnamed_rule(addition: &mut FieldConstraint) -> Option<(&'static str, &mut Option<String>)> {
     let (kind, name) = if addition.unique {

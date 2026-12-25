@@ -10,8 +10,8 @@ pub(in crate::parser) fn parse_transaction_statement(
     sql: &str,
 ) -> Result<ParsedStatement, SqlError> {
     let trimmed = sql.trim().trim_end_matches(';').trim();
-    let normalized = trimmed.replace(',', " , ").to_ascii_lowercase();
-    let tokens = normalized.split_whitespace().collect::<Vec<_>>();
+    let tokens = words(trimmed);
+    let tokens = tokens.iter().map(String::as_str).collect::<Vec<_>>();
     let mut statement = TransactionStatement {
         action: TransactionAction::Begin,
         isolation: None,
@@ -66,6 +66,32 @@ pub(in crate::parser) fn parse_transaction_statement(
     };
     parse_modes(remaining, &mut statement)?;
     Ok(parsed(trimmed, statement))
+}
+
+/// The words and commas of `sql`. A quoted name is one word and keeps its case.
+fn words(sql: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quoted = false;
+    for character in sql.chars() {
+        quoted ^= character == '"';
+        if quoted || character == '"' {
+            word.push(character);
+        } else if character.is_whitespace() || character == ',' {
+            if !word.is_empty() {
+                words.push(std::mem::take(&mut word));
+            }
+            if character == ',' {
+                words.push(",".to_owned());
+            }
+        } else {
+            word.push(character.to_ascii_lowercase());
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
 }
 
 fn parsed(sql: &str, statement: TransactionStatement) -> ParsedStatement {
@@ -207,10 +233,10 @@ fn invalid_transaction() -> SqlError {
 }
 
 fn parse_savepoint_name(raw: &str, command: &str) -> Result<String, SqlError> {
-    let name = raw
-        .strip_prefix('"')
-        .and_then(|raw| raw.strip_suffix('"'))
-        .unwrap_or(raw);
+    if raw.len() > 2 && raw.starts_with('"') && raw.ends_with('"') {
+        return Ok(raw[1..raw.len() - 1].replace("\"\"", "\""));
+    }
+    let name = raw.trim_matches('"');
     if name.is_empty() {
         return Err(SqlError::syntax(format!(
             "{command} requires a savepoint name"

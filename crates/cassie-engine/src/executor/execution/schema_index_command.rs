@@ -158,19 +158,37 @@ pub(in crate::executor::execution) fn drop_index(
     statement: &DropIndexStatement,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
-    let table = statement.table.as_str();
+    let output = empty_command("DROP INDEX", controls)?;
+    drop_one_index(
+        cassie,
+        &statement.table,
+        &statement.name,
+        statement.if_exists,
+    )?;
+    for target in &statement.additional {
+        drop_one_index(cassie, &target.table, &target.name, statement.if_exists)?;
+    }
+    Ok(output)
+}
+
+fn drop_one_index(
+    cassie: &Cassie,
+    table: &str,
+    name: &str,
+    if_exists: bool,
+) -> Result<(), QueryError> {
     if table.trim().is_empty() {
-        if statement.if_exists {
-            return empty_command("DROP INDEX", controls);
+        if if_exists {
+            return Ok(());
         }
         return Err(QueryError::General(
             "DROP INDEX was not bound to an owning table".to_string(),
         ));
     }
-    let index = cassie.catalog.get_index(table, &statement.name);
+    let index = cassie.catalog.get_index(table, name);
 
-    if statement.if_exists && index.is_none() {
-        return empty_command("DROP INDEX", controls);
+    if if_exists && index.is_none() {
+        return Ok(());
     }
 
     if let Some(index) = index.as_ref() {
@@ -184,7 +202,6 @@ pub(in crate::executor::execution) fn drop_index(
         )?;
     }
 
-    let output = empty_command("DROP INDEX", controls)?;
     if let Some(index) = index.as_ref() {
         // A repair that startup refused for the index has nothing left to report.
         let repair = if matches!(index.kind, catalog::IndexKind::Vector) {
@@ -199,12 +216,10 @@ pub(in crate::executor::execution) fn drop_index(
     }
     cassie
         .midge
-        .defer_drop_index(table, &statement.name, cassie.runtime.schema_epoch())
+        .defer_drop_index(table, name, cassie.runtime.schema_epoch())
         .map_err(|error| QueryError::General(error.to_string()))?;
-    cassie.catalog.unregister_index(table, &statement.name);
-    refresh_table_cardinality_stats(cassie, table)?;
-
-    Ok(output)
+    cassie.catalog.unregister_index(table, name);
+    refresh_table_cardinality_stats(cassie, table)
 }
 
 pub(in crate::executor::execution) fn reindex(

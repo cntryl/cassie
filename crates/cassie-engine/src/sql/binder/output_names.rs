@@ -1,7 +1,6 @@
-//! PostgreSQL's names for the unaliased function columns of a query whose columns
-//! are read by name: by another query, or as the columns of a view or table. The
-//! parser keeps a function's name as it is written and reads some syntax as a
-//! call of an internal function.
+//! PostgreSQL's names for the unaliased function columns of a query. The parser
+//! keeps a function's name as it is written and reads some syntax as a call of an
+//! internal function.
 
 use crate::catalog::Catalog;
 use crate::sql::ast::{CteQuery, Expr, QuerySource, QueryStatement, SelectItem, SelectStatement};
@@ -46,10 +45,15 @@ pub(crate) fn stored_type(data_type: DataType, typmod: i32) -> DataType {
     }
 }
 
-/// Names the columns of the query that fills a new table.
-pub(crate) fn name_table_columns(statement: &mut QueryStatement) {
-    if let QueryStatement::Select(select) = statement {
-        name_function_columns(&mut select.projection);
+/// Names the function columns that `statement` returns.
+pub(crate) fn name_result_columns(statement: &mut QueryStatement) {
+    match statement {
+        QueryStatement::Select(select) => name_function_columns(&mut select.projection),
+        QueryStatement::Insert(insert) => name_function_columns(&mut insert.returning),
+        QueryStatement::Update(update) => name_function_columns(&mut update.returning),
+        QueryStatement::Delete(delete) => name_function_columns(&mut delete.returning),
+        QueryStatement::Merge(merge) => name_function_columns(&mut merge.returning),
+        _ => {}
     }
 }
 
@@ -113,14 +117,7 @@ pub(super) fn name_with_query_columns(query: &mut CteQuery) {
         CteQuery::Simple(statement) => statement,
         CteQuery::Recursive { base, .. } => base,
     };
-    match &mut statement.statement {
-        QueryStatement::Select(select) => name_function_columns(&mut select.projection),
-        QueryStatement::Insert(insert) => name_function_columns(&mut insert.returning),
-        QueryStatement::Update(update) => name_function_columns(&mut update.returning),
-        QueryStatement::Delete(delete) => name_function_columns(&mut delete.returning),
-        QueryStatement::Merge(merge) => name_function_columns(&mut merge.returning),
-        _ => {}
-    }
+    name_result_columns(&mut statement.statement);
 }
 
 /// The function whose name an expression without an alias takes.
@@ -130,6 +127,7 @@ fn naming_function(expr: &Expr) -> Option<&str> {
         Expr::Cast { expr, .. }
         | Expr::Collate { expr, .. }
         | Expr::ArraySubscript { array: expr, .. } => naming_function(expr),
+        Expr::Case { else_expr, .. } => naming_function(else_expr.as_deref()?),
         _ => None,
     }
 }

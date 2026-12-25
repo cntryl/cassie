@@ -198,7 +198,7 @@ impl Cassie {
             }
             _ => (query.clone(), declared_oids),
         };
-        crate::sql::binder::name_table_columns(&mut named.statement);
+        crate::sql::binder::name_result_columns(&mut named.statement);
         let fingerprint = crate::runtime::sql_fingerprint(&named);
         self.describe_parsed_statement_for_session(session, named, fingerprint, declared_oids)
     }

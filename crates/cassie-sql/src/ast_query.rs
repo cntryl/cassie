@@ -602,17 +602,24 @@ impl<A> Expr<A> {
             Self::Collate { expr, .. } | Self::ArraySubscript { array: expr, .. } => {
                 expr.implicit_output_name()
             }
+            Self::Case {
+                else_expr: Some(result),
+                ..
+            } if result.names_its_casts() => result.implicit_output_name(),
             Self::Case { .. } => "case".to_owned(),
             Self::Exists(_) => "exists".to_owned(),
             _ => "?column?".to_owned(),
         }
     }
 
-    /// Whether a cast of this expression keeps its name, as in `PostgreSQL`: it
-    /// reads a column or calls a function.
+    /// Whether a cast or a `CASE` around this expression takes its name, as in
+    /// `PostgreSQL`: it reads a column or calls a function.
     fn names_its_casts(&self) -> bool {
         match self {
-            Self::Column(_) | Self::Function(_) => true,
+            Self::Column(_) | Self::Function(_) | Self::Exists(_) => true,
+            Self::Case { else_expr, .. } => else_expr
+                .as_ref()
+                .is_some_and(|result| result.names_its_casts()),
             Self::Cast { expr, .. }
             | Self::Collate { expr, .. }
             | Self::ArraySubscript { array: expr, .. } => expr.names_its_casts(),

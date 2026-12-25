@@ -8,7 +8,7 @@ pub(super) fn parse_relation_path(raw: &str) -> Result<IdentifierPath, SqlError>
 
 /// Reads a relation name and renders it so that reading it again finds the
 /// same parts: a quoted part keeps its spelling, spaces and dots.
-pub(super) fn parse_relation_name(raw: &str) -> Result<String, SqlError> {
+pub(in crate::parser) fn parse_relation_name(raw: &str) -> Result<String, SqlError> {
     let path = parse_relation_path(raw.trim())?;
     let split_by_a_space = path.components().iter().any(|component| {
         !component.is_delimited() && component.value().chars().any(char::is_whitespace)

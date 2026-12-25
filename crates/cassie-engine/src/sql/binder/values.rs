@@ -65,6 +65,7 @@ pub(super) fn pg_name(data_type: &DataType) -> String {
         DataType::BigInt => "bigint".into(),
         DataType::SmallInt => "smallint".into(),
         DataType::Float => "double precision".into(),
+        DataType::Array(element) => format!("{}[]", pg_name(element)),
         _ => data_type.type_name(),
     }
 }

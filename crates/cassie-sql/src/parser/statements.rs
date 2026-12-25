@@ -272,7 +272,7 @@ pub(super) fn parse_create_view_statement(sql: &str) -> Result<ParsedStatement, 
     if name.is_empty() {
         return Err(SqlError::new("CREATE VIEW requires a name".into()));
     }
-    if name.split_whitespace().count() != 1 {
+    if super::schema::split_first_token(name).is_none_or(|(_, rest)| !rest.is_empty()) {
         return Err(SqlError::new(
             "CREATE VIEW supports only one view name".into(),
         ));

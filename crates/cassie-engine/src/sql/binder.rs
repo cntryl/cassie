@@ -211,7 +211,7 @@ pub(crate) use view_dependencies::{select_referenced_graphs, select_referenced_r
 mod order_positions;
 #[path = "binder/output_names.rs"]
 mod output_names;
-pub(crate) use output_names::{name_table_columns, relation_schema, stored_type};
+pub(crate) use output_names::{name_result_columns, relation_schema, stored_type};
 #[path = "binder/search_field_case.rs"]
 mod search_field_case;
 #[path = "binder/select.rs"]

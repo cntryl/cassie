@@ -32,6 +32,8 @@ mod operand_checks;
 use operand_checks::{
     validate_between_expression, validate_collation_pair, validate_concatenation_comparison,
 };
+#[path = "known_casts.rs"]
+mod known_casts;
 #[path = "comparison_operands.rs"]
 mod comparison_operands;
 #[path = "enum_operands.rs"]
@@ -838,19 +840,8 @@ fn validate_cast(
         validate_expression(expr, types, catalog, context)?;
     }
     *source_type = cast_source_type(expr, data_type, types, catalog);
-    if *data_type == DataType::Boolean {
-        if let Some(DataType::Extended(
-            kind @ (crate::types::extended::ExtendedType::Numeric(_)
-            | crate::types::extended::ExtendedType::Real),
-        )) = types.expression_type(expr)
-        {
-            return Err(CassieError::TypeInput(
-                crate::types::extended::TypeInputError {
-                    sqlstate: "42846",
-                    message: format!("cannot cast type {} to boolean", kind.name()),
-                },
-            ));
-        }
+    if *identity == crate::sql::ast::CastIdentity::Scalar {
+        known_casts::require(types.expression_type(expr).as_ref(), data_type)?;
     }
     Ok(())
 }

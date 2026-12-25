@@ -345,28 +345,21 @@ pub(super) fn cte_output_fields(cte_query: &CteQuery) -> Result<Vec<String>, Cas
 }
 
 pub(super) fn projected_column_names(projection: &[SelectItem]) -> Vec<String> {
+    let label = |function: &str| {
+        cassie_sql::output_label::function_label(function).unwrap_or_else(|| function.to_owned())
+    };
     projection
         .iter()
         .map(|item| match item {
-            SelectItem::Wildcard => "*".to_string(),
-            SelectItem::Column {
-                name: _,
-                alias: Some(alias),
-                ..
-            } => alias.clone(),
-            SelectItem::Column { name, alias: None } => {
-                crate::sql::ColumnIdentifierPath::parse(name)
-                    .map_or_else(|_| name.clone(), |column| column.implicit_output_label())
-            }
-            SelectItem::Function { function, alias } => alias
-                .as_deref()
-                .unwrap_or(&function.name)
-                .to_ascii_lowercase(),
-            SelectItem::Expr { .. } => item.output_name().to_ascii_lowercase(),
-            SelectItem::WindowFunction { function, alias } => alias
-                .as_deref()
-                .unwrap_or(&function.name)
-                .to_ascii_lowercase(),
+            SelectItem::Function {
+                function,
+                alias: None,
+            } => label(&function.name),
+            SelectItem::WindowFunction {
+                function,
+                alias: None,
+            } => label(&function.name),
+            item => item.output_name(),
         })
         .collect()
 }

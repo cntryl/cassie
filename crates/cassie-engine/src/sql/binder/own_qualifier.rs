@@ -47,6 +47,11 @@ fn strip_result_name(expr: &mut Expr, projection: &[SelectItem], qualifiers: &[S
     let stripped = strip_expr(expr, qualifiers);
     if !matches!(&stripped, Expr::Column(name) if output_takes(name, projection)) {
         *expr = stripped;
+    } else if let Expr::Column(name) = expr {
+        // Rows know the relation by its folded name.
+        if let Ok(path) = ColumnIdentifierPath::parse(name) {
+            *name = path.lookup_key();
+        }
     }
 }
 

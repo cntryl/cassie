@@ -11,20 +11,20 @@ fn should_map_planner_error_to_the_existing_query_diagnostic_variant() {
     let QueryStatement::CreateTable(create) = &mut statement.statement else {
         panic!("expected CREATE TABLE statement");
     };
-    create.fields.clear();
+    create.table = crate::sql::ast::IdentifierPath::from_field_name("");
     let bound = BoundStatement {
         statement,
         indexes: Vec::new(),
     };
 
     // Act
-    let error = plan(&bound).expect_err("empty table definition is rejected");
+    let error = plan(&bound).expect_err("empty table name is rejected");
 
     // Assert
     assert!(matches!(
         error,
         CassieError::Planner(message)
-            if message == "CREATE TABLE requires at least one column"
+            if message == "CREATE TABLE requires a table name"
     ));
 }
 

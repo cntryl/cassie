@@ -71,15 +71,15 @@ fn should_preserve_planner_error_category_for_invalid_create_table() {
     let QueryStatement::CreateTable(statement) = &mut parsed.statement else {
         panic!("expected CREATE TABLE statement");
     };
-    statement.fields.clear();
+    statement.table = cassie_sql::ast::IdentifierPath::from_field_name("");
 
     // Act
-    let error = plan(&parsed.statement).expect_err("empty table definition is rejected");
+    let error = plan(&parsed.statement).expect_err("empty table name is rejected");
 
     // Assert
     assert_eq!(
         error,
-        LogicalPlanError::Planner("CREATE TABLE requires at least one column".to_owned())
+        LogicalPlanError::Planner("CREATE TABLE requires a table name".to_owned())
     );
 }
 

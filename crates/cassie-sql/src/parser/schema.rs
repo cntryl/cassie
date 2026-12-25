@@ -53,10 +53,11 @@ mod schema_table_constraints;
 #[path = "sequence_options.rs"]
 mod sequence_options;
 use schema_fields::parse_field_definition_for_table;
+pub(super) use schema_identifiers::parse_relation_name;
+use schema_identifiers::parse_relation_path;
 pub(super) use schema_identifiers::{
     parse_column_identifier, parse_column_reference, parse_identifier,
 };
-use schema_identifiers::{parse_relation_name, parse_relation_path};
 pub(super) use schema_indexes::{
     parse_alter_index_statement, parse_create_index_statement, parse_drop_index_statement,
     parse_index_options, parse_reindex_statement,
@@ -505,19 +506,21 @@ pub(super) fn parse_if_exists(raw: &str) -> (bool, &str) {
     (false, raw.trim())
 }
 
-pub(super) fn split_first_token(raw: &str) -> Option<(String, &str)> {
+pub(in crate::parser) fn split_first_token(raw: &str) -> Option<(String, &str)> {
     let raw = raw.trim();
     if raw.is_empty() {
         return None;
     }
 
-    let mut parts = raw.splitn(2, char::is_whitespace);
-    let first = parts.next()?.trim();
-    if first.is_empty() {
-        return None;
-    }
-
-    Some((first.to_string(), parts.next().unwrap_or("").trim_start()))
+    let mut quoted = false;
+    let end = raw
+        .char_indices()
+        .find(|(_, character)| {
+            quoted ^= *character == '"';
+            !quoted && character.is_whitespace()
+        })
+        .map_or(raw.len(), |(end, _)| end);
+    Some((raw[..end].to_string(), raw[end..].trim_start()))
 }
 
 pub(super) fn starts_with_keyword(raw: &str, keyword: &str) -> bool {

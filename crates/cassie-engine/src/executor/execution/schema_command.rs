@@ -27,7 +27,7 @@ mod using;
 #[path = "schema_command/add_column.rs"]
 mod add_column;
 #[path = "constraint_names.rs"]
-mod constraint_names;
+pub(super) mod constraint_names;
 #[path = "scalar_index_rename.rs"]
 mod scalar_index_rename;
 #[path = "schema_constraint_helpers.rs"]

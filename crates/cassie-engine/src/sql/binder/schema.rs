@@ -8,6 +8,7 @@ use super::{
 };
 use cassie_runtime::CassieError;
 use cassie_runtime::CatalogObjectKind;
+use cassie_sql::ast::DropIndexTarget;
 
 #[path = "schema_create_schema.rs"]
 mod schema_create_schema;
@@ -197,6 +198,27 @@ pub(super) fn bind_drop_index(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<DropIndexStatement, CassieError> {
+    for target in std::mem::take(&mut statement.additional) {
+        let one = DropIndexStatement {
+            name: target.name,
+            table: target.table,
+            additional: Vec::new(),
+            if_exists: statement.if_exists,
+        };
+        let bound = bind_one_dropped_index(one, catalog, context)?;
+        statement.additional.push(DropIndexTarget {
+            name: bound.name,
+            table: bound.table,
+        });
+    }
+    bind_one_dropped_index(statement, catalog, context)
+}
+
+fn bind_one_dropped_index(
+    mut statement: DropIndexStatement,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<DropIndexStatement, CassieError> {
     let name = statement.name.trim().to_string();
     if name.is_empty() {
         return Err(CassieError::Planner(
@@ -255,7 +277,11 @@ pub(crate) fn finds_dropped_index(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> bool {
-    bind_drop_index(statement.clone(), catalog, context)
+    let statement = DropIndexStatement {
+        additional: Vec::new(),
+        ..statement.clone()
+    };
+    bind_drop_index(statement, catalog, context)
         .is_ok_and(|bound| catalog.get_index(&bound.table, &bound.name).is_some())
 }
 

@@ -29,7 +29,8 @@ pub(crate) mod table_sources;
 pub(crate) use cassie_expressions::functions::timetz_format_signature;
 pub(crate) use source_identity::physical_collection;
 pub(crate) use source_types::{
-    source_field_type_map_with_ctes, source_field_type_map_with_parameters,
+    source_field_type_map_in_scope, source_field_type_map_with_ctes,
+    source_field_type_map_with_parameters,
 };
 
 pub use ast::{

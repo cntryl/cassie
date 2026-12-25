@@ -96,7 +96,7 @@ fn push_derived(
     ctes: &[CommonTableExpression],
     catalog: &Catalog,
 ) -> Result<(), CassieError> {
-    let fields = wildcard::held_star_fields(bound, ctes, catalog, &HashMap::new(), &[])?;
+    let fields = wildcard::held_star_fields(bound, ctes, catalog, &HashMap::new(), &[], None)?;
     let starred = matches!(written, QuerySource::Subquery { select, .. }
         if column_list::has_star(&select.projection));
     let identities = if starred {

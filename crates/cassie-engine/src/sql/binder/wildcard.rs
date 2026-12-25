@@ -151,7 +151,7 @@ pub(crate) fn wildcard_output_fields_and_identity(
     catalog: &Catalog,
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
 ) -> Result<(Vec<FieldSchema>, bool), CassieError> {
-    wildcard_output_shape_with_parameters(source, ctes, catalog, user_functions, &[])
+    wildcard_output_shape_with_parameters(source, ctes, catalog, user_functions, &[], None)
 }
 
 pub(super) fn wildcard_output_fields_with_parameters(
@@ -161,18 +161,27 @@ pub(super) fn wildcard_output_fields_with_parameters(
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
     parameter_types: &[i32],
 ) -> Result<Vec<FieldSchema>, CassieError> {
-    wildcard_output_shape_with_parameters(source, ctes, catalog, user_functions, parameter_types)
-        .map(|(fields, _)| fields)
+    held_star_fields(source, ctes, catalog, user_functions, parameter_types, None)
 }
 
+/// [`wildcard_output_fields_and_identity`] for a source that can read the
+/// columns `outer` of the relations around it.
 pub(crate) fn wildcard_output_shape_with_parameters(
     source: &QuerySource,
     ctes: &[CommonTableExpression],
     catalog: &Catalog,
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
     parameter_types: &[i32],
+    outer: Option<&Schema>,
 ) -> Result<(Vec<FieldSchema>, bool), CassieError> {
-    let fields = held_star_fields(source, ctes, catalog, user_functions, parameter_types)?;
+    let fields = held_star_fields(
+        source,
+        ctes,
+        catalog,
+        user_functions,
+        parameter_types,
+        outer,
+    )?;
     Ok((fields, false))
 }
 
@@ -183,6 +192,7 @@ pub(super) fn held_star_fields(
     catalog: &Catalog,
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
     parameter_types: &[i32],
+    outer: Option<&Schema>,
 ) -> Result<Vec<FieldSchema>, CassieError> {
     let functions = visible_or_declared_functions(user_functions, catalog);
     let scope = cte_scope(
@@ -192,7 +202,7 @@ pub(super) fn held_star_fields(
         &functions,
         parameter_types,
     )?;
-    source_fields(source, &scope, catalog, &functions, parameter_types, None)
+    source_fields(source, &scope, catalog, &functions, parameter_types, outer)
 }
 
 /// The columns that a `*` in the list of `select` stands for, or `None` when

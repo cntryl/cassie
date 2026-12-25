@@ -64,7 +64,7 @@ pub(crate) fn derived_source_schema(
     catalog: &Catalog,
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
 ) -> Option<cassie_catalog::CollectionSchema> {
-    derived_source_schema_with_parameters(source, ctes, catalog, user_functions, &[])
+    derived_source_schema_with_parameters(source, ctes, catalog, user_functions, &[], None)
 }
 
 /// Table functions whose output columns can be typed in result metadata.
@@ -75,12 +75,15 @@ fn described_source(name: &str) -> bool {
         || crate::sql::functions::graph_weighted::is_weighted_paths(name)
 }
 
+/// [`derived_source_schema`] with the declared types of parameters. A `LATERAL`
+/// query can also read the columns `outer` of the relations around it.
 pub(crate) fn derived_source_schema_with_parameters(
     source: &QuerySource,
     ctes: &[CommonTableExpression],
     catalog: &Catalog,
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
     parameter_types: &[i32],
+    outer: Option<&Schema>,
 ) -> Option<cassie_catalog::CollectionSchema> {
     let functions = visible_or_declared_functions(user_functions, catalog);
     let user_functions = &*functions;
@@ -132,15 +135,20 @@ pub(crate) fn derived_source_schema_with_parameters(
                 cte_schemas_with_parameters(ctes, catalog, user_functions, parameter_types);
             (name, schemas.get(name)?.clone())
         }
-        QuerySource::Subquery { alias, select, .. } => {
+        QuerySource::Subquery {
+            alias,
+            select,
+            lateral,
+        } => {
             let schemas =
                 cte_schemas_with_parameters(ctes, catalog, user_functions, parameter_types);
-            let schema = super::inference::infer_select_schema_with_parameters(
+            let schema = super::inference::infer_select_schema_with_outer(
                 select,
                 catalog,
                 &schemas,
                 user_functions,
                 parameter_types,
+                outer.filter(|_| *lateral),
             )
             .ok()?;
             (alias, schema)

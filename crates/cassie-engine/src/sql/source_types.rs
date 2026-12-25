@@ -4,6 +4,7 @@ use super::{
     ast, binder, field_type_map, infer_projected_field_types, source_field_type_map, FieldTypeMap,
     HashMap,
 };
+use crate::types::{FieldSchema, Schema};
 
 mod case_twins;
 
@@ -24,6 +25,18 @@ pub(crate) fn source_field_type_map_with_parameters(
     catalog: &crate::catalog::Catalog,
     parameter_types: &[i32],
 ) -> FieldTypeMap {
+    source_field_type_map_in_scope(source, ctes, catalog, parameter_types, &[])
+}
+
+/// [`source_field_type_map_with_parameters`] for a source whose `LATERAL`
+/// queries can also read the columns of `outer`, the nearest relations first.
+pub(crate) fn source_field_type_map_in_scope(
+    source: &ast::QuerySource,
+    ctes: &[ast::CommonTableExpression],
+    catalog: &crate::catalog::Catalog,
+    parameter_types: &[i32],
+    outer: &[&FieldTypeMap],
+) -> FieldTypeMap {
     // A list that is not bound yet skips no hidden identity by itself.
     let ctes = &binder::written_ctes(ctes, catalog);
     match source {
@@ -40,18 +53,19 @@ pub(crate) fn source_field_type_map_with_parameters(
             ctes,
             catalog,
             parameter_types,
+            outer,
         ),
         ast::QuerySource::Collection(collection) => match with_query(source, ctes) {
             Some(query) => {
-                source_field_type_map_with_parameters(&query, ctes, catalog, parameter_types)
+                source_field_type_map_in_scope(&query, ctes, catalog, parameter_types, outer)
             }
             None => collection_field_type_map(collection, catalog),
         },
         ast::QuerySource::TableSample { source, .. } => {
-            source_field_type_map_with_parameters(source, ctes, catalog, parameter_types)
+            source_field_type_map_in_scope(source, ctes, catalog, parameter_types, outer)
         }
         ast::QuerySource::Join { left, right, .. } => {
-            join_field_type_map(left, right, ctes, catalog, parameter_types)
+            join_field_type_map(left, right, ctes, catalog, parameter_types, outer)
         }
         ast::QuerySource::Subquery { select, .. } => {
             if let Some(schema) = binder::derived_source_schema_with_parameters(
@@ -60,6 +74,7 @@ pub(crate) fn source_field_type_map_with_parameters(
                 catalog,
                 &HashMap::new(),
                 parameter_types,
+                lateral_columns(source, outer).as_ref(),
             ) {
                 return field_type_map(schema.fields.iter());
             }
@@ -77,6 +92,7 @@ pub(crate) fn source_field_type_map_with_parameters(
             catalog,
             &HashMap::new(),
             parameter_types,
+            None,
         )
         .map_or_default(|schema| field_type_map(schema.fields.iter())),
         ast::QuerySource::TableFunction { .. } => binder::wildcard_output_shape_with_parameters(
@@ -85,6 +101,7 @@ pub(crate) fn source_field_type_map_with_parameters(
             catalog,
             &HashMap::new(),
             parameter_types,
+            None,
         )
         .map_or_default(|(fields, _)| {
             fields
@@ -96,6 +113,25 @@ pub(crate) fn source_field_type_map_with_parameters(
     }
 }
 
+/// The columns of `outer` for a `LATERAL` query that `source` is. A lateral
+/// function is typed where it is bound: a column that is missing here would
+/// leave it without any columns.
+fn lateral_columns(source: &ast::QuerySource, outer: &[&FieldTypeMap]) -> Option<Schema> {
+    if outer.is_empty() || !matches!(source, ast::QuerySource::Subquery { lateral: true, .. }) {
+        return None;
+    }
+    let columns = outer.iter().flat_map(|fields| fields.iter());
+    Some(Schema {
+        fields: columns
+            .map(|(name, data_type)| FieldSchema {
+                name: name.clone(),
+                data_type: data_type.clone(),
+                nullable: true,
+            })
+            .collect(),
+    })
+}
+
 /// The columns of an aliased source under their visible and stored names, bare
 /// and qualified.
 fn aliased_field_type_map(
@@ -105,6 +141,7 @@ fn aliased_field_type_map(
     ctes: &[ast::CommonTableExpression],
     catalog: &crate::catalog::Catalog,
     parameter_types: &[i32],
+    outer: &[&FieldTypeMap],
 ) -> FieldTypeMap {
     let column_aliases = &binder::written_list(source, column_aliases, ctes, catalog);
     let bound = with_query(source, ctes);
@@ -120,6 +157,7 @@ fn aliased_field_type_map(
         catalog,
         &HashMap::new(),
         parameter_types,
+        lateral_columns(source, outer).as_ref(),
     ) {
         for (index, field) in shape.into_iter().enumerate() {
             let visible = column_aliases
@@ -189,11 +227,16 @@ fn join_field_type_map(
     ctes: &[ast::CommonTableExpression],
     catalog: &crate::catalog::Catalog,
     parameter_types: &[i32],
+    outer: &[&FieldTypeMap],
 ) -> FieldTypeMap {
-    let mut fields = source_field_type_map_with_parameters(left, ctes, catalog, parameter_types);
+    let mut fields = source_field_type_map_in_scope(left, ctes, catalog, parameter_types, outer);
     qualify_source_fields(left, &mut fields);
-    let mut right_fields =
-        source_field_type_map_with_parameters(right, ctes, catalog, parameter_types);
+    let mut right_fields = {
+        let outer: Vec<_> = std::iter::once(&fields)
+            .chain(outer.iter().copied())
+            .collect();
+        source_field_type_map_in_scope(right, ctes, catalog, parameter_types, &outer)
+    };
     qualify_source_fields(right, &mut right_fields);
     // The hidden identity of one side must not type a bare `id` that
     // names a declared column of the other.

@@ -211,11 +211,15 @@ impl<'a, 'c> Fold<'a, 'c> {
                     &user_functions,
                 )
             } else {
-                crate::sql::source_field_type_map_with_parameters(
+                // A `LATERAL` source can read the columns of the queries around.
+                let contexts = self.contexts.values.iter().rev();
+                let outer: Vec<_> = contexts.map(|context| &context.fields).collect();
+                crate::sql::source_field_type_map_in_scope(
                     &select.source,
                     &self.with_queries(select),
                     self.catalog,
                     &self.occurrences.slots.values,
+                    &outer,
                 )
             };
             self.contexts.try_push(

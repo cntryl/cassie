@@ -31,7 +31,7 @@ fn should_evaluate_lax_json_paths_as_postgresql_does() {
             .returns(&["[1, 2, 1, 2]"]),
         sql(r#"SELECT '{"a":[1,2]}'::jsonb @@ '$.a == 1'"#).returns(&["t"]),
         sql(r#"SELECT '{"a":[1,2]}'::jsonb @@ '2 == $.a'"#).returns(&["t"]),
-        sql(r#"SELECT '[1,2]'::jsonb @@ '$ == 2'"#).returns(&["t"]),
+        sql("SELECT '[1,2]'::jsonb @@ '$ == 2'").returns(&["t"]),
         sql(r#"SELECT '{"a":1}'::jsonb @? 'strict $.zz'"#).returns(&["NULL"]),
         sql("DELETE FROM jp WHERE NOT (j @? '$.items.sku') RETURNING id").returns(&["1", "2"]),
     ];

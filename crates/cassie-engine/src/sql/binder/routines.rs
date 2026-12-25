@@ -288,17 +288,21 @@ pub(super) fn bind_call_procedure(
     )?;
     for (argument, declared) in bound.args.iter_mut().zip(&metadata.args) {
         bind_call_argument(argument)?;
+        // A parameterized calculation must first acquire its parameter OIDs.
+        // Its provisional integer width is not a declared argument type.
+        if argument.any_descendant_or_self(&mut |expr| matches!(expr, Expr::Param(_))) {
+            continue;
+        }
         let target = &declared.data_type;
         let source = types.expression_type(argument);
-        if !matches!(
-            argument,
-            Expr::StringLiteral(_) | Expr::Null | Expr::Param(_)
-        ) && source.as_ref().is_some_and(|kind| {
-            !super::boolean_contexts::known_signatures::accepts_argument(kind, target)
-        }) {
+        if !matches!(argument, Expr::StringLiteral(_) | Expr::Null)
+            && source.as_ref().is_some_and(|kind| {
+                !super::boolean_contexts::known_signatures::accepts_argument(kind, target)
+            })
+        {
             return Err(missing_procedure(&bound.name));
         }
-        if !matches!(argument, Expr::Param(_) | Expr::Null) && source.as_ref() != Some(target) {
+        if !matches!(argument, Expr::Null) && source.as_ref() != Some(target) {
             *argument = Expr::Cast {
                 expr: Box::new(std::mem::replace(argument, Expr::Null)),
                 data_type: target.clone(),

@@ -40,6 +40,8 @@ struct ParameterInference<'a> {
     oids: Vec<i32>,
     context_demands: Vec<u8>,
     record_context_demands: bool,
+    /// An embedded NULL without a declared type can still take the write target's type.
+    default_source_parameters: bool,
     catalog: Option<&'a crate::catalog::Catalog>,
     scope: Option<&'a crate::catalog::FunctionInputScope<'a>>,
     controls: Option<&'a QueryExecutionControls>,
@@ -59,6 +61,7 @@ impl ParameterInference<'_> {
             context_demands: vec![0; oids.len()],
             oids,
             record_context_demands: true,
+            default_source_parameters: true,
             catalog: None,
             scope: None,
             controls: None,
@@ -491,6 +494,7 @@ fn checked_legacy_parameter_types(
     }
     let mut actual = AccountedInference::new(count, &normalized.values, catalog, controls, scope)?;
     check_controls(controls)?;
+    actual.value.default_source_parameters = matches!(input, PrivateParameterTypeInput::Wire(_));
     infer_parameter_type_oids_query(&statement.statement, catalog, &mut actual.value);
     actual.value.finish_pass()?;
     let AccountedInference {
@@ -502,6 +506,7 @@ fn checked_legacy_parameter_types(
         oids,
         context_demands,
         record_context_demands: _,
+        default_source_parameters: _,
         catalog: _,
         scope: _,
         controls: _,
@@ -604,6 +609,7 @@ impl<'a> AccountedInference<'a> {
                 oids: oids.values,
                 context_demands: demands.values,
                 record_context_demands: true,
+                default_source_parameters: true,
                 catalog: Some(catalog),
                 scope,
                 controls: Some(controls),

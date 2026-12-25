@@ -101,6 +101,9 @@ pub(super) fn infer_source_select(
     oids: &mut ParameterInference,
 ) {
     infer_select_parameter_type_oids(select, catalog, oids);
+    if !oids.default_source_parameters {
+        return;
+    }
     for item in &select.projection {
         if let ast::SelectItem::Expr {
             expr: ast::Expr::Param(index),

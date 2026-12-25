@@ -38,6 +38,7 @@ impl Fold<'_, '_> {
     /// A bare name that qualifies columns of this scope is a whole-row
     /// reference, typed `record` (OID 2249).
     fn whole_row_oid(&self, context: usize, name: &str) -> Option<i32> {
+        let name = name.strip_suffix(".*").unwrap_or(name);
         if name.contains(['.', '"']) {
             return None;
         }

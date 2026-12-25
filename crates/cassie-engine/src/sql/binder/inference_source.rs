@@ -208,7 +208,17 @@ impl SourceScope<'_> {
                 let inner = self.infer(source, false, outer_fields)?;
                 let listed =
                     super::super::column_list::written_list(source, column_aliases, &[], catalog);
-                alias_fields(inner, alias, &listed)?
+                let mut schemas = alias_fields(inner, alias, &listed)?;
+                if matches!(source.as_ref(), QuerySource::TableFunction { .. }) {
+                    if let [value] = schemas.output.fields.as_slice() {
+                        // Before lowering, a scalar subquery may still spell the
+                        // value by its function alias. Only lookup sees that name.
+                        let mut field = value.clone();
+                        field.name = crate::sql::ColumnIdentifierPath::reference_field_key(alias);
+                        schemas.lookup.fields.push(field);
+                    }
+                }
+                schemas
             }
             QuerySource::TableSample { source, .. } => self.infer(source, qualify, outer_fields)?,
             QuerySource::Collection(name)

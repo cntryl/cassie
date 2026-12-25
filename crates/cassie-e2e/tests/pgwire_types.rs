@@ -199,6 +199,8 @@ mod issue_behavior_after_truncate;
 #[path = "issue_behavior/busy_workers.rs"]
 mod issue_behavior_busy_workers;
 
+#[path = "issue_behavior/canceled_commit.rs"]
+mod issue_behavior_canceled_commit;
 #[path = "issue_behavior/dropped_function.rs"]
 mod issue_behavior_dropped_function;
 
@@ -246,3 +248,7 @@ mod issue_behavior_upsert_race;
 
 #[path = "issue_behavior/vector_clusters.rs"]
 mod issue_behavior_vector_clusters;
+#[path = "issue_behavior/vector_reach.rs"]
+mod issue_behavior_vector_reach;
+#[path = "issue_behavior/vector_rebuild.rs"]
+mod issue_behavior_vector_rebuild;

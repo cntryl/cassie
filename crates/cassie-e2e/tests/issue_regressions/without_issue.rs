@@ -191,3 +191,176 @@ fn should_return_the_sequence_value_of_each_updated_row() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Each further operand multiplies the time by about four: 13 columns take seconds, 18 give no
+/// answer in 40 seconds. The timeout only makes the test end early.
+#[test]
+fn should_add_many_columns_in_one_expression() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE t (n INT)", "INSERT INTO t VALUES (1)"]);
+    let script = [
+        sql("SET statement_timeout = '1s'").completes("SET"),
+        sql("SELECT n + n + n + n + n + n + n + n + n + n + n + n + n FROM t").returns(&["13"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// The same for `||` and for constants.
+#[test]
+fn should_join_many_texts_in_one_expression() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE t (s TEXT)", "INSERT INTO t VALUES ('ab')"]);
+    let script = [sql("SET statement_timeout = '1s'").completes("SET"),sql("SELECT length(s || s || s || s || s || s || s || s || s || s || s || s || s || s || s || s || s || s) FROM t").returns(&["36"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// One NULL stands for each wildcard, without an error.
+#[test]
+fn should_return_all_columns_of_the_old_and_the_new_row() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO t VALUES (1, 2), (3, 4)",
+        "CREATE TABLE s (id INT PRIMARY KEY, m INT)",
+        "INSERT INTO s VALUES (1, 10)",
+    ]);
+    let script = [
+        sql("UPDATE t SET n = 5 WHERE id = 3 RETURNING WITH (OLD AS o, NEW AS n) o.*, n.*")
+            .returns(&["3|4|3|5"]),
+        sql("DELETE FROM t USING s WHERE s.id = t.id RETURNING WITH (OLD AS o, NEW AS n) o.*, n.*")
+            .returns(&["1|2|NULL|NULL"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// The statement writes its rows and returns NULL for each of them.
+#[test]
+fn should_refuse_an_aggregate_in_returning() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO t VALUES (1, 2), (3, 4)",
+    ]);
+    let script = [
+        sql("UPDATE t SET n = 0 RETURNING count(*)").fails("42803"),
+        sql("DELETE FROM t RETURNING sum(n)").fails("42803"),
+        sql("INSERT INTO t VALUES (5, 5) RETURNING max(n)").fails("42803"),
+        sql("SELECT id, n FROM t ORDER BY id").returns(&["1|2", "3|4"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// `UPDATE 3` is followed by `23503`, and nothing is changed.
+#[test]
+fn should_cascade_a_key_change_within_one_table() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE tree (id INT PRIMARY KEY, parent INT, FOREIGN KEY (parent) REFERENCES tree (id) ON UPDATE CASCADE)","INSERT INTO tree VALUES (1, NULL)","INSERT INTO tree VALUES (2, 1)","INSERT INTO tree VALUES (3, 2)"]);
+    let script = [
+        sql("UPDATE tree SET id = id + 10").completes("UPDATE 3"),
+        sql("SELECT id, parent FROM tree ORDER BY id").returns(&["11|NULL", "12|11", "13|12"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// `1.5e10` lies between two values of the type. `PostgreSQL` prints the digits that name the
+/// stored one.
+#[test]
+fn should_print_the_digits_that_name_a_stored_real() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT 1.5e10::real, 3e10::real, 8.5e9::real")
+            .returns(&["1.5000001e+10|3.0000001e+10|8.4999997e+09"]),
+        sql("SELECT 2e10::real, 1e7::real").returns(&["2e+10|1e+07"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// A constant that is no date finds no rows instead of failing, or fails as a syntax error.
+#[test]
+fn should_refuse_a_constant_that_is_no_date() {
+    // Arrange
+    let mut database =
+        Database::with(&["CREATE TABLE t (id INT PRIMARY KEY, d DATE, at TIMESTAMPTZ)"]);
+    let script = [
+        sql("SELECT id FROM t WHERE d = '28/02/2026'").fails("22008"),
+        sql("SELECT id FROM t WHERE at = 'nonsense'").fails("22007"),
+        sql("SELECT id FROM t WHERE d IN ('2026-02-30')").fails("22008"),
+        sql("DELETE FROM t WHERE d = '2026-02-30'").fails("22008"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// The spaces of the JSONB text are lost.
+#[test]
+fn should_build_json_from_the_text_of_a_jsonb_value() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, b JSONB)",
+        "INSERT INTO t VALUES (1, '{\"b\":1,\"a\":[1,2]}')",
+    ]);
+    let script = [sql("SELECT json_build_object('d', b) FROM t")
+        .returns(&["{\"d\" : {\"a\": [1, 2], \"b\": 1}}"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// `42P18`: a CASE whose branches are all parameters without a type has the type text.
+#[test]
+fn should_read_untyped_parameters_in_every_branch_of_a_case() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY)",
+        "INSERT INTO t VALUES (1), (2)",
+    ]);
+    let script = [
+        sql("SELECT CASE WHEN id = 1 THEN $1 ELSE $2 END FROM t ORDER BY id")
+            .bind(&["a", "b"])
+            .returns(&["a", "b"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

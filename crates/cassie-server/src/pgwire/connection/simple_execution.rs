@@ -10,11 +10,13 @@ mod result_error_tests;
 
 use super::failure_event::FailureEvent;
 use super::failure_fingerprint::statement_shape;
-use super::result_frames::QueryResultFrames;
+use super::result_frames::OwnedFrameStorage;
 use super::state::SessionState;
 use super::statement_trace;
 use super::trace_parent;
-use super::writers::{self, write_simple_query_result, write_wire_notice, WireNotice};
+use super::writers::{
+    self, write_simple_query_result, write_simple_query_rows, write_wire_notice, WireNotice,
+};
 use super::{
     cassie_pg_error, run_pgwire_blocking, transactions, write_empty_query_response,
     write_error_response, AsyncWrite, AsyncWriteExt, Cassie, CassieSession, PgWireError,
@@ -224,21 +226,8 @@ async fn execute_simple_statement(
                     .await
                     .map_err(|_| ())?;
             }
-            let response = if registration.is_some() && !result.returns_rows() {
-                // Admit and encode the tag before committing. A failed commit
-                // must publish only the error, with no successful command tag.
-                QueryResultFrames::try_new(&result, result.rows(), &[])
-                    .map_err(std::io::Error::other)
-                    .and_then(|mut frames| {
-                        frames.completion(false)?;
-                        Ok(Some(frames.into_storage()))
-                    })
-            } else {
-                write_simple_query_result(write_half, result)
-                    .await
-                    .map(|()| None)
-            };
-            match response {
+            let holds_tag = registration.is_some() || matches!(committed, Some(Err(_)));
+            match write_statement_result(write_half, result, holds_tag).await {
                 Ok(completion) => {
                     report_worker_commit(write_half, session, committed).await?;
                     Ok(StatementOutcome::Succeeded(registration.map(
@@ -300,8 +289,23 @@ fn execute_on_worker(
     Ok((result, controls, committed))
 }
 
-/// Reports a failed COMMIT that ran on the statement worker, after the
-/// statement's result, as `finish_query` reports its own commit failure.
+/// Writes a statement's result. With `holds_tag` the encoded command tag comes
+/// back instead of being sent, because a failed COMMIT publishes only the error.
+async fn write_statement_result(
+    write_half: &mut (impl AsyncWrite + Unpin),
+    result: cassie_runtime::QueryResult,
+    holds_tag: bool,
+) -> std::io::Result<Option<OwnedFrameStorage>> {
+    if holds_tag {
+        return write_simple_query_rows(write_half, &result).await.map(Some);
+    }
+    write_simple_query_result(write_half, result)
+        .await
+        .map(|()| None)
+}
+
+/// Reports a failed COMMIT that ran on the statement worker in place of the
+/// command tag, as `finish_query` reports its own commit failure.
 async fn report_worker_commit(
     write_half: &mut (impl AsyncWrite + Unpin),
     session: &CassieSession,

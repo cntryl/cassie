@@ -177,6 +177,48 @@ fn should_export_the_storage_commit_beneath_simple_or_prepared_updates() {
     assert_private_storage_spans(&exports);
 }
 
+/// The tag of an implicit transaction waits for its commit, and is still a
+/// phase of the statement.
+#[test]
+fn should_write_the_tag_of_an_autocommit_write_beneath_its_statement() {
+    let _subscriber_lock = subscriber_test_lock();
+
+    // Arrange
+    let runtime = runtime();
+
+    // Act
+    let (exports, answers) = runtime.block_on(export_traces(1.0, true, async {
+        let (fixture, mut wire) =
+            session(&[&format!("CREATE TABLE {TABLE} (id INT, v TEXT)")]).await;
+        let insert = format!("INSERT INTO {TABLE} VALUES (1, '{VALUE}')");
+        let answers = [
+            simple(&mut wire, &insert).await,
+            simple(&mut wire, &format!("{insert} RETURNING id")).await,
+        ];
+        drop(wire);
+        fixture.stop().await;
+        answers
+    }));
+
+    // Assert
+    assert_eq!(answers, [b"CZ".to_vec(), b"TDCZ".to_vec()]);
+    let inserts = statements(&exports, "INSERT");
+    assert_eq!(inserts.len(), 2);
+    for insert in inserts {
+        let writes = exports
+            .iter()
+            .filter(|span| {
+                span.name == "pgwire.response.write" && span.parent_span_id == insert.span_id
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].trace_id, insert.trace_id);
+        assert!(writes[0].end_time_unix_nano <= insert.end_time_unix_nano);
+        assert_ne!(commits_under(&exports, insert).len(), 0);
+    }
+    assert_private_storage_spans(&exports);
+}
+
 #[test]
 fn should_link_one_commit_to_every_statement_it_serves() {
     let _subscriber_lock = subscriber_test_lock();

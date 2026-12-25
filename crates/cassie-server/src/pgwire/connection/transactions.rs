@@ -97,7 +97,7 @@ pub(super) fn clear_idle_portals(
 pub(super) struct ActiveQuery {
     pub(super) registration: PgwireQueryCancellationGuard,
     pub(super) controls: QueryExecutionControls,
-    /// The command-only statement's encoded tag waits for successful publication.
+    /// The statement's encoded tag, which waits for successful publication.
     pub(super) completion: Option<OwnedFrameStorage>,
 }
 
@@ -160,6 +160,26 @@ pub(super) fn finish_commit_trace(trace: Option<tracing::Span>, error: Option<&C
     crate::trace_context::finish_span(trace);
 }
 
+/// Sends the tag a commit held back within its statement span, then ends the
+/// span, so that the write is a child of the statement as for every other tag.
+async fn write_held_tag(
+    write_half: &mut (impl AsyncWrite + Unpin),
+    trace: Option<tracing::Span>,
+    completion: Option<OwnedFrameStorage>,
+) -> Result<(), std::io::Error> {
+    let mut written = Ok(());
+    if let Some(completion) = completion {
+        written = super::response_write::write_terminal(write_half, completion.bytes())
+            .instrument(trace.clone().unwrap_or_else(tracing::Span::current))
+            .await;
+    }
+    if let (Some(trace), Err(_)) = (&trace, &written) {
+        trace.record("otel.status_code", "ERROR");
+    }
+    finish_commit_trace(trace, None);
+    written
+}
+
 pub(super) async fn finish_query(
     cassie: Arc<Cassie>,
     runtime: &RuntimeState,
@@ -194,12 +214,12 @@ pub(super) async fn finish_query(
             .await;
         failed = result.err();
     }
-    finish_commit_trace(trace, failed.as_ref());
     if let Some(error) = failed {
+        finish_commit_trace(trace, Some(&error));
         fail_owned_transaction(session).await;
         super::write_error_response(write_half, &super::cassie_pg_error(&error)).await?;
-    } else if let Some(completion) = completion {
-        super::response_write::write_terminal(write_half, completion.bytes()).await?;
+    } else {
+        write_held_tag(write_half, trace, completion).await?;
     }
     clear_owned_idle_portals(runtime, state, session);
     super::writers::write_changed_parameter_statuses(

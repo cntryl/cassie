@@ -1,6 +1,6 @@
 use super::codecs::{validate_result_formats, value_to_text};
 use super::errors::PgWireError;
-use super::result_frames::QueryResultFrames;
+use super::result_frames::{OwnedFrameStorage, QueryResultFrames};
 use super::{AsyncWrite, AsyncWriteExt, CassieSession};
 use crate::types::Value;
 use std::{collections::HashMap, convert::TryFrom, io, str};
@@ -190,6 +190,15 @@ pub(super) async fn write_simple_query_result(
     write_half: &mut (impl AsyncWrite + Unpin),
     result: cassie_runtime::QueryResult,
 ) -> io::Result<()> {
+    let completion = write_simple_query_rows(write_half, &result).await?;
+    super::response_write::write_terminal(write_half, completion.bytes()).await
+}
+
+/// Writes the frames before the command tag and returns the encoded tag.
+pub(super) async fn write_simple_query_rows(
+    write_half: &mut (impl AsyncWrite + Unpin),
+    result: &cassie_runtime::QueryResult,
+) -> io::Result<OwnedFrameStorage> {
     let columns = result.columns();
     let rows = result.rows();
     let returns_rows = result.returns_rows();
@@ -206,8 +215,7 @@ pub(super) async fn write_simple_query_result(
                 .collect::<Vec<_>>()
         });
     let formats = formats.as_deref().unwrap_or_default();
-    let mut frames =
-        QueryResultFrames::try_new(&result, rows, formats).map_err(io::Error::other)?;
+    let mut frames = QueryResultFrames::try_new(result, rows, formats).map_err(io::Error::other)?;
 
     if returns_rows {
         frames.description(columns, formats)?;
@@ -218,7 +226,7 @@ pub(super) async fn write_simple_query_result(
         }
     }
     frames.completion(false)?;
-    super::response_write::write_terminal(write_half, frames.bytes()).await
+    Ok(frames.into_storage())
 }
 
 pub(super) async fn write_parse_complete(

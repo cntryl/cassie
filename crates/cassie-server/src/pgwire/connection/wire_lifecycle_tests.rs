@@ -661,6 +661,37 @@ fn should_cancel_simple_query_before_implicit_commit() {
 }
 
 #[test]
+fn should_send_no_tag_after_the_returned_rows_of_a_canceled_commit() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(2).await;
+        let mut pause = Pause::install(
+            &harness.cassie,
+            "pgwire_implicit_commit",
+            WorkerBoundary::Before,
+        );
+
+        // Act
+        client
+            .simple(b"INSERT INTO wire_commit_rows VALUES (1) RETURNING id\0")
+            .await;
+        pause.wait().await;
+        client.cancel(harness.address).await;
+        pause.release();
+        let messages = client.through_ready().await;
+
+        // Assert
+        assert_cancellation(&messages);
+        assert_eq!(
+            messages.iter().map(|(tag, _)| *tag).collect::<Vec<_>>(),
+            b"TDEZ"
+        );
+        assert_connection_reusable(&mut client).await;
+        harness.stop().await;
+    });
+}
+
+#[test]
 fn should_cancel_standalone_execute_before_implicit_commit() {
     run_test(async {
         // Arrange

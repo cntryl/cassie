@@ -138,6 +138,11 @@ fn infer_signature_inputs(
             infer_regexp_replace_inputs(function, field_types, catalog, inference)?;
             None
         }
+        Some(FunctionInputSignature::Text)
+            if function_id == functions::FunctionId::ConcatWs =>
+        {
+            None
+        }
         Some(FunctionInputSignature::Text) => Some(DataType::Text),
         Some(FunctionInputSignature::Digest) => {
             for argument in &function.args {

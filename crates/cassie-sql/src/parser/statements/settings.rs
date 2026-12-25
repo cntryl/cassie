@@ -107,6 +107,12 @@ pub(in crate::parser) fn parse_set_statement(sql: &str) -> Result<ParsedStatemen
     if variable.is_empty() || value.is_empty() {
         return Err(SqlError::syntax("invalid SET statement".into()));
     }
+    let parameter = crate::parser::max_positional_parameter(value);
+    if parameter > 0 {
+        return Err(SqlError::syntax(format!(
+            "syntax error at or near \"${parameter}\""
+        )));
+    }
     if variable.eq_ignore_ascii_case("role")
         || variable.eq_ignore_ascii_case("session authorization")
     {

@@ -79,6 +79,7 @@ impl Fold<'_, '_> {
                 | ast::Expr::Collate { .. }
                 | ast::Expr::Subquery(_)
                 | ast::Expr::ArraySubscript { .. }
+                | ast::Expr::Function(_)
         ) {
             return None;
         }

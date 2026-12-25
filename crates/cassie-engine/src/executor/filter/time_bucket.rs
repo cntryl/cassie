@@ -53,7 +53,13 @@ fn temporal_special_bucket(value: &Value, width_ns: i128) -> Option<Result<Value
     if raw.as_deref() == Some("infinity") || raw.as_deref() == Some("-infinity") {
         return raw.map(|text| Ok(Value::String(text)));
     }
-    if width_ns != 86_400_000_000_000 {
+    // Finite timestamps in the fixed UTC range must use the same RFC 3339
+    // bucket text as incremental rollup row keys, regardless of input type.
+    if width_ns != 86_400_000_000_000
+        || raw
+            .as_deref()
+            .is_some_and(crate::types::temporal::is_canonical_timestamp_text)
+    {
         return None;
     }
     let crate::types::typed::TypedValue::Timestamp(timestamp) = typed else {

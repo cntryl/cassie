@@ -88,6 +88,29 @@ fn should_preserve_signed_zero_float_partition_rows() {
 }
 
 #[test]
+fn should_use_the_same_daily_bucket_for_a_timestamp_with_or_without_an_origin() {
+    // Arrange
+    let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::from_env().expect("config"))
+        .expect("cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("qualification", None);
+
+    // Act
+    let result = cassie
+        .execute_sql(
+            &session,
+            "SELECT time_bucket('1 day', TIMESTAMP '2024-03-10 23:30:00'), \
+                    time_bucket('1 day', TIMESTAMP '2024-03-10 23:30:00', TIMESTAMP '1970-01-01')",
+            vec![],
+        )
+        .expect("bucket a typed timestamp");
+
+    // Assert
+    let bucket = Value::String("2024-03-10T00:00:00Z".into());
+    assert_eq!(result.rows(), &[vec![bucket.clone(), bucket]]);
+}
+
+#[test]
 fn should_use_fixed_utc_day_buckets_across_spring_dst_transition() {
     // Arrange
     let _suite_query_scan_guard =
@@ -106,7 +129,7 @@ fn should_use_fixed_utc_day_buckets_across_spring_dst_transition() {
             execute(
                 &cassie,
                 &session,
-                &format!("CREATE TABLE {table} (tenant TEXT, event_at TIMESTAMP, amount INT)"),
+                &format!("CREATE TABLE {table} (tenant TEXT, event_at TIMESTAMPTZ, amount INT)"),
             );
             execute(
                 &cassie,
@@ -131,8 +154,8 @@ fn should_use_fixed_utc_day_buckets_across_spring_dst_transition() {
                     &format!(
                         "SELECT event_at, amount \
                          FROM {table} WHERE tenant='a' \
-                         AND event_at >= '2024-03-10T00:00:00Z' \
-                         AND event_at < '2024-03-12T00:00:00Z' ORDER BY event_at"
+                         AND event_at >= '2024-03-10 00:00:00+00' \
+                         AND event_at < '2024-03-12 00:00:00+00' ORDER BY event_at"
                     ),
                     vec![],
                 )
@@ -163,8 +186,8 @@ fn should_use_fixed_utc_day_buckets_across_spring_dst_transition() {
         assert_eq!(
             indexed,
             vec![
-                vec![Value::String("2024-03-10 05:30:00".into()), Value::Int64(1),],
-                vec![Value::String("2024-03-11 03:30:00".into()), Value::Int64(2),],
+                vec![Value::String("2024-03-10 05:30:00+00".into()), Value::Int64(1)],
+                vec![Value::String("2024-03-11 03:30:00+00".into()), Value::Int64(2)],
             ]
         );
         assert_eq!(

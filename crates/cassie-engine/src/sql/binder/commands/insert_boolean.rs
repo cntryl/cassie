@@ -64,17 +64,17 @@ fn validate_with_domains(
                     resolved_domains,
                 },
             )?;
-            assign_number_literals(select, &statement.columns, &statement.array_targets, schema);
+            assign_selected_literals(select, &statement.columns, &statement.array_targets, schema);
             Ok(())
         }
     }
 }
 
-/// A quoted constant that a plain `SELECT` of `INSERT` selects for a number
-/// column is a number, as in `INSERT ... VALUES`. One that the query reads as
-/// text was refused before (`untyped_nulls`), and a set operation gives its own
-/// type to the others.
-fn assign_number_literals(
+/// Plain selected literals take the destination type, as in `INSERT ... VALUES`.
+/// The earlier `untyped_nulls` check rejects literals the query reads as text.
+/// A set operation determines its own output types. Keeping the temporal cast
+/// here also identifies the constant when `PREPARE` freezes the defining zone.
+fn assign_selected_literals(
     select: &mut SelectStatement,
     columns: &[String],
     targets: &[crate::sql::ast::UpdateTarget],
@@ -94,20 +94,20 @@ fn assign_number_literals(
         if !matches!(expr, Expr::StringLiteral(_)) {
             continue;
         }
-        let number = expected_type(index, columns, targets, schema)
+        let destination = expected_type(index, columns, targets, schema)
             .map(DataType::flattened)
             .filter(|data_type| {
                 matches!(
                     data_type,
                     DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::Float
-                )
+                ) || crate::types::stored_text::follows_session(data_type)
             });
-        let Some(number) = number else {
+        let Some(destination) = destination else {
             continue;
         };
         *expr = Expr::Cast {
             expr: Box::new(std::mem::replace(expr, Expr::Null)),
-            data_type: number.clone(),
+            data_type: destination.clone(),
             source_type: None,
             identity: CastIdentity::Scalar,
         };

@@ -58,14 +58,13 @@ pub(in crate::sql::binder) fn convert(
     let targets = left
         .iter()
         .zip(&right)
+        .map(|(left, right)| (instant(&left.data_type), instant(&right.data_type)))
         .enumerate()
-        .filter_map(|(column, (left, right))| {
-            match (instant(&left.data_type), instant(&right.data_type)) {
-                (Some(left), Some(right)) if left != right => Some((column, left.max(right))),
-                (Some(kind), None) if right.data_type == DataType::Null => Some((column, kind)),
-                (None, Some(kind)) if left.data_type == DataType::Null => Some((column, kind)),
-                _ => None,
-            }
+        .filter_map(|(column, kinds)| match kinds {
+            (Some(left), Some(right)) if left != right => Some((column, left.max(right))),
+            (Some(kind), None) if is_untyped(&set.right, &right, column) => Some((column, kind)),
+            (None, Some(kind)) if is_untyped(&first, &left, column) => Some((column, kind)),
+            _ => None,
         })
         .collect::<Vec<_>>();
     if targets.is_empty() {
@@ -101,10 +100,13 @@ fn convert_operand(
     let earlier = targets
         .iter()
         .filter(|(column, target)| {
-            fields.get(*column).is_some_and(|field| {
-                field.data_type == DataType::Null
-                    || instant(&field.data_type).is_some_and(|own| own < *target)
-            })
+            let own = fields
+                .get(*column)
+                .and_then(|field| instant(&field.data_type));
+            own.map_or_else(
+                || is_untyped(operand, &fields, *column),
+                |own| own < *target,
+            )
         })
         .collect::<Vec<_>>();
     if earlier.is_empty() {
@@ -118,6 +120,42 @@ fn convert_operand(
         cast_item(&mut operand.projection[*column], &fields[*column], *target);
     }
     Ok(())
+}
+
+/// Whether `operand`, an input with these `fields`, gives a string, `NULL` or a
+/// parameter without a type in `column`. That takes the type of the other input.
+/// Any other column has a type, even one that is not known here, such as a column
+/// of an enclosing query.
+fn is_untyped(operand: &SelectStatement, fields: &[FieldSchema], column: usize) -> bool {
+    if fields
+        .get(column)
+        .is_none_or(|field| field.data_type != DataType::Null)
+    {
+        return false;
+    }
+    let is_star = |item: &SelectItem| match item {
+        SelectItem::Wildcard => true,
+        SelectItem::Column { name, .. } => name.ends_with('*'),
+        _ => false,
+    };
+    // A `*` hides how many columns stand on its side of the item.
+    let items = &operand.projection;
+    let item = if items.iter().take(column + 1).any(is_star) {
+        items
+            .iter()
+            .rev()
+            .take_while(|item| !is_star(item))
+            .nth(fields.len() - column - 1)
+    } else {
+        items.get(column)
+    };
+    matches!(
+        item,
+        Some(SelectItem::Expr {
+            expr: Expr::StringLiteral(_) | Expr::Null | Expr::Param(_),
+            ..
+        })
+    )
 }
 
 fn cast_item(item: &mut SelectItem, field: &FieldSchema, target: Instant) {

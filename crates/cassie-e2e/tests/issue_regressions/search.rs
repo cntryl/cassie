@@ -164,9 +164,25 @@ fn should_return_a_snippet_under_its_own_name() {
         "<mark>fox</mark> <mark>fox</mark>|2|0.5665797174469142",
         "a <mark>fox</mark>|1|0.5235483465015789",
     ]);
+    let script = [
+        statement,
+        sql(
+            "SELECT k, snippet(body, 'fox') AS sn, n, snippet(body, 'fox') AS sn2, \
+             search_score(body, 'fox') AS s FROM d WHERE search(body, 'fox') AND n = 5 \
+             ORDER BY s DESC LIMIT 1",
+        )
+        .names(&["k", "sn", "n", "sn2", "s"])
+        .types(&[23, 25, 23, 25, 701])
+        .returns(&["1|a <mark>fox</mark>|5|a <mark>fox</mark>|0.5235483465015789"]),
+        sql(
+            "SELECT snippet(body, 'fox') AS sn, k, search_score(body, 'fox') AS s FROM d \
+             WHERE search(body, 'fox') AND k = 1",
+        )
+        .returns(&["a <mark>fox</mark>|1|0.5235483465015789"]),
+    ];
 
     // Act
-    let differences = database.differences(&[statement]);
+    let differences = database.differences(&script);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");
@@ -185,14 +201,41 @@ fn should_run_a_ranked_search_whose_condition_has_a_subquery() {
         "INSERT INTO marks VALUES (1), (3)",
         "CREATE INDEX d_b ON d USING fulltext (body)",
     ]);
-    let statement = sql(
-        "SELECT k, search_score(body, 'fox') AS s FROM d WHERE search(body, 'fox') AND k IN \
-         (SELECT mark FROM marks) ORDER BY s DESC LIMIT 5",
-    )
-    .returns(&["1|0.5235483465015789"]);
+    let script = [
+        sql(
+            "SELECT k, search_score(body, 'fox') AS s FROM d WHERE search(body, 'fox') \
+             AND k IN (SELECT mark FROM marks) ORDER BY s DESC LIMIT 5",
+        )
+        .returns(&["1|0.5235483465015789"]),
+        sql(
+            "SELECT k, search_score(body, 'fox') AS s FROM d WHERE search(body, 'fox') \
+             AND EXISTS (SELECT 1 FROM marks m WHERE m.mark = d.n - 4) ORDER BY s DESC LIMIT 5",
+        )
+        .returns(&["1|0.5235483465015789"]),
+        sql(
+            "SELECT k, search_score(body, 'fox') AS s FROM d WHERE search(body, 'fox') \
+             AND k = (SELECT min(mark) FROM marks) ORDER BY s DESC LIMIT 5",
+        )
+        .returns(&["1|0.5235483465015789"]),
+        sql(
+            "SELECT k, search_score(body, 'fox') AS s FROM d WHERE search(body, 'fox') \
+             AND k = (SELECT mark FROM marks) ORDER BY s DESC LIMIT 0",
+        )
+        .returns_nothing(),
+        sql(
+            "SELECT k, v <-> '[1,0]' AS s FROM d WHERE k IN (SELECT mark FROM marks) \
+             ORDER BY s LIMIT 1",
+        )
+        .returns(&["1|0"]),
+        sql(
+            "SELECT count(*) FROM (SELECT _id, vector_distance(v, '[1,0]') AS s FROM d \
+             WHERE k IN (SELECT mark FROM marks) ORDER BY s LIMIT 5) q",
+        )
+        .returns(&["2"]),
+    ];
 
     // Act
-    let differences = database.differences(&[statement]);
+    let differences = database.differences(&script);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");

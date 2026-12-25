@@ -40,6 +40,11 @@ fn should_name_the_violated_constraint_beside_a_composite_key() {
         sql("INSERT INTO one VALUES (1, 1)")
             .fails("23505")
             .with_error_field('n', "one_b"),
+        sql("CREATE TABLE doubled (id INT PRIMARY KEY UNIQUE)").completes("CREATE TABLE"),
+        sql("INSERT INTO doubled VALUES (1)").completes("INSERT 0 1"),
+        sql("INSERT INTO doubled VALUES (1)")
+            .fails("23505")
+            .with_error_field('n', "doubled_pkey"),
     ];
 
     // Act

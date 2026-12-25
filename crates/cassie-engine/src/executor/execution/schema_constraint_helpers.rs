@@ -96,14 +96,15 @@ pub(in crate::executor::execution) fn assign_constraint_identities(
                 constraint.primary_key_oid = Some(oid(0, name)?);
             }
         }
-        if constraint.unique && (!constraint.primary_key || composite_primary_key) {
-            let name = constraint.unique_constraint_name(table);
+        if constraint.unique
+            && (!constraint.primary_key
+                || composite_primary_key
+                || constraint.unique_name.is_some())
+        {
+            let name = constraint.unique_name.clone().unwrap_or_else(|| {
+                crate::catalog::generated_constraint_name(table, &constraint.field, "UNIQUE")
+            });
             constraint.unique_name = Some(name.clone());
-            if constraint.unique_oid.is_none() {
-                constraint.unique_oid = Some(oid(1, name)?);
-            }
-        } else if constraint.unique && constraint.unique_name.is_some() {
-            let name = constraint.unique_name.clone().expect("UNIQUE name");
             if constraint.unique_oid.is_none() {
                 constraint.unique_oid = Some(oid(1, name)?);
             }

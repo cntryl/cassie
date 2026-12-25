@@ -35,7 +35,15 @@ fn should_refuse_a_time_that_a_unique_array_already_holds_as_text() {
         .map(|result| result.command().to_owned())
         .map_err(|error| error.sql_state().to_owned());
 
+    let different_bounds = fixture.execute(&format!(
+        "INSERT INTO t VALUES (3, '[0:0]={{\"{TIME}\"}}'::TIMESTAMPTZ[])"
+    ));
+    let other_zone =
+        fixture.execute("INSERT INTO t VALUES (4, ARRAY['2020-01-03 08:00:00+00']::TIMESTAMPTZ[])");
+
     // Assert
+    assert!(different_bounds.is_ok());
+    assert_eq!(other_zone.unwrap_err().sql_state(), "23505");
     let same = format!("SELECT count(*) FROM t WHERE a = ARRAY['{TIME}']::TIMESTAMPTZ[]");
     assert_eq!(
         (inserted, fixture.rows(&same)),

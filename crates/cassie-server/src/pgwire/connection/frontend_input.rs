@@ -52,6 +52,9 @@ impl<'a> DispatchAdmission<'a> {
     /// Reads more input of a statement that already runs. A client that has left does not end
     /// this read, because the statement notices that itself.
     pub(super) async fn read_more<T>(&self, read: impl Future<Output = T>) -> Option<T> {
+        if self.refused() {
+            return None;
+        }
         tokio::select! {
             biased;
             result = read => {

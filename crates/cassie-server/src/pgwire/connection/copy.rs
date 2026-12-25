@@ -559,6 +559,10 @@ async fn consume_database_restore(
         let message = message.unwrap_or(Err(HandshakeError::Closed));
         let error = match message {
             Ok(FrontendMessage::CopyData(chunk)) => {
+                if admission.refused() {
+                    let _ = abort_database_restore(cassie, restore).await;
+                    return SimpleCopyOutcome::ConnectionClosed;
+                }
                 match push_database_restore_chunk(cassie.clone(), restore, chunk).await {
                     Ok(Ok(next_restore)) => {
                         restore = next_restore;
@@ -574,6 +578,10 @@ async fn consume_database_restore(
             // The protocol ignores Flush and Sync while in copy-in mode.
             Ok(FrontendMessage::Flush | FrontendMessage::Sync) => continue,
             Ok(FrontendMessage::CopyDone) => {
+                if admission.refused() {
+                    let _ = abort_database_restore(cassie, restore).await;
+                    return SimpleCopyOutcome::ConnectionClosed;
+                }
                 return finish_database_restore(cassie, session, restore, write_half).await;
             }
             Ok(FrontendMessage::CopyFail(message)) => {
@@ -723,6 +731,9 @@ async fn handle_simple_copy_from_stdin(
         };
         match message {
             Ok(FrontendMessage::CopyData(chunk)) => {
+                if admission.refused() {
+                    return false;
+                }
                 if cancellation
                     .as_ref()
                     .is_some_and(cassie_runtime::controls::QueryCancellationHandle::is_canceled)
@@ -747,6 +758,9 @@ async fn handle_simple_copy_from_stdin(
             // The protocol ignores Flush and Sync while in copy-in mode.
             Ok(FrontendMessage::Flush | FrontendMessage::Sync) => {}
             Ok(FrontendMessage::CopyDone) => {
+                if admission.refused() {
+                    return false;
+                }
                 return finish_simple_copy(
                     cassie,
                     binding,

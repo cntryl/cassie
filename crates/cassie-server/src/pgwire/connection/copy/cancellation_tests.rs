@@ -390,6 +390,7 @@ fn should_return_a_ready_copy_message_when_not_cancelled() {
 
 struct PgwireCopyCancelHarness {
     cassie: std::sync::Arc<Cassie>,
+    shutdown: std::sync::Arc<crate::shutdown::Shutdown>,
     server: tokio::task::JoinHandle<Result<(), cassie_runtime::CassieError>>,
     server_addr: std::net::SocketAddr,
     process_id: i32,
@@ -418,10 +419,12 @@ impl PgwireCopyCancelHarness {
             .await
             .expect("bind pgwire listener");
         let server_addr = listener.local_addr().expect("pgwire address");
-        let server = tokio::spawn(crate::pgwire::server::run_with_listener(
+        let shutdown = std::sync::Arc::new(crate::shutdown::Shutdown::new());
+        let server = tokio::spawn(crate::pgwire::server::run_with_listener_and_shutdown(
             listener,
             std::sync::Arc::clone(&cassie),
             config,
+            std::sync::Arc::clone(&shutdown),
         ));
         let socket = tokio::net::TcpStream::connect(server_addr)
             .await
@@ -436,6 +439,7 @@ impl PgwireCopyCancelHarness {
         .expect("complete pgwire startup");
         let mut harness = Self {
             cassie,
+            shutdown,
             server,
             server_addr,
             process_id,
@@ -720,6 +724,44 @@ fn should_preserve_frontend_alignment_when_canceled_after_partial_copy_body() {
     runtime.block_on(run_partial_copy_frame_cancel(true, false));
 
     // Assert
+}
+
+#[test]
+fn should_stop_reading_continuous_copy_frames_after_shutdown() {
+    // Arrange
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let mut harness = PgwireCopyCancelHarness::start("copy_shutdown_probe", false).await;
+        let frames = (0..128)
+            .map(|id| frontend_frame(b'd', format!("{id}\n").as_bytes()))
+            .collect::<Vec<_>>();
+
+        // Act
+        write_frontend_frames(&mut harness.writer, frames).await;
+        harness.shutdown.request();
+        let mut tail = Vec::new();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            harness.reader.read_to_end(&mut tail),
+        )
+        .await
+        .expect("shutdown closes COPY")
+        .expect("read shutdown response");
+
+        // Assert
+        assert_eq!(
+            tail.windows(b"C57P01\0".len())
+                .filter(|bytes| *bytes == b"C57P01\0")
+                .count(),
+            1,
+            "one terminal shutdown error"
+        );
+        assert!(harness.target_is_empty(), "shutdown COPY must not publish");
+        harness.shutdown().await;
+    });
 }
 
 #[test]

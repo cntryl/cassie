@@ -5,6 +5,8 @@ use sha2::{Digest, Sha256};
 
 use super::Cassie;
 use cassie_runtime::CassieError;
+use cassie_runtime::controls::QueryMemoryReservation;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::StagedDatabaseFamily;
 
 mod restore_publication;
@@ -24,6 +26,7 @@ const FRAME_DATA: u8 = b'D';
 const FRAME_FOOTER: u8 = b'F';
 const IMAGE_CHUNK_BYTES: usize = 64 * 1024;
 const MAX_IMAGE_FRAME_BYTES: usize = 64 * 1024 * 1024;
+const MAX_IMAGE_CATALOG_BYTES: usize = 256 * 1024 * 1024;
 const IMAGE_SCAN_PAGE_ENTRIES: usize = 256;
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 
@@ -266,6 +269,8 @@ pub struct DatabaseRestoreSession {
     phase: RestorePhase,
     header: Option<DatabaseImageHeader>,
     catalog_entries: Vec<(Vec<u8>, Vec<u8>)>,
+    catalog_memory: QueryMemoryReservation,
+    controls: QueryExecutionControls,
     writes: staged_writes::StagedWrites,
     hasher: Sha256,
     catalog_count: u64,
@@ -393,6 +398,7 @@ impl DatabaseRestoreSession {
         self.cassie
             .midge
             .require_storage_layout_version(&header.storage_layout_version)?;
+        self.controls.check_interruption()?;
         self.cassie.check_storage_recovery_required()?;
         let staged = self.staged.take().ok_or_else(|| {
             CassieError::Execution("database restore staging is unavailable".to_string())
@@ -403,6 +409,7 @@ impl DatabaseRestoreSession {
             &header.storage_layout_version,
             &std::mem::take(&mut self.catalog_entries),
         );
+        self.catalog_memory.shrink_to(0);
         self.phase = RestorePhase::Closed;
         publication
     }
@@ -474,7 +481,58 @@ impl DatabaseRestoreSession {
         cassie_storage::adapter::validate_database_catalog_entry(&key, &value, source_database)?;
         self.hasher
             .update(frame_integrity_bytes(FRAME_CATALOG, &key, &value));
+        let retained = key
+            .capacity()
+            .checked_add(value.capacity())
+            .and_then(|bytes| bytes.checked_add(std::mem::size_of::<(Vec<u8>, Vec<u8>)>()))
+            .ok_or_else(|| CassieError::ResourceLimit("restore catalog entry overflow".into()))?;
+        let required_capacity = self.catalog_entries.len().saturating_add(1);
+        let (next_capacity, growth) = if required_capacity > self.catalog_entries.capacity() {
+            let next = self
+                .catalog_entries
+                .capacity()
+                .saturating_mul(2)
+                .max(4);
+            let growth = next
+                .checked_sub(self.catalog_entries.capacity())
+                .and_then(|entries| {
+                    entries.checked_mul(std::mem::size_of::<(Vec<u8>, Vec<u8>)>())
+                })
+                .ok_or_else(|| {
+                    CassieError::ResourceLimit("restore catalog directory overflow".into())
+                })?;
+            (next, growth)
+        } else {
+            (self.catalog_entries.capacity(), 0)
+        };
+        let admission = retained
+            .checked_add(growth)
+            .ok_or_else(|| CassieError::ResourceLimit("restore catalog admission overflow".into()))?;
+        if self.catalog_memory.bytes().saturating_add(admission) > MAX_IMAGE_CATALOG_BYTES {
+            return Err(CassieError::ResourceLimit(
+                "restore catalog exceeds the admitted image catalog limit".into(),
+            ));
+        }
+        self.controls.check_interruption()?;
+        if required_capacity > self.catalog_entries.capacity() {
+            self.catalog_memory.try_grow(admission)?;
+            self.catalog_entries
+                .try_reserve_exact(next_capacity - self.catalog_entries.capacity())
+                .map_err(|error| {
+                    CassieError::ResourceLimit(format!(
+                        "unable to allocate restore catalog directory: {error}"
+                    ))
+                })?;
+        } else {
+            self.catalog_memory.try_grow(retained)?;
+        }
         self.catalog_count = self.catalog_count.saturating_add(1);
+        let reserved = self.catalog_entries.capacity() >= self.catalog_entries.len().saturating_add(1);
+        if !reserved {
+            return Err(CassieError::ResourceLimit(
+                "allocator exceeded admitted restore catalog directory".into(),
+            ));
+        }
         self.catalog_entries.push((key, value));
         Ok(())
     }
@@ -596,6 +654,11 @@ impl Cassie {
     ) -> Result<DatabaseRestoreSession, CassieError> {
         let target_database = crate::sql::binder::normalize_database_name(target_database.trim())?;
         let staged = self.midge.stage_database_family(&target_database)?;
+        let controls = self.runtime.query_controls(std::time::Instant::now());
+        let catalog_memory = controls.reserve_query_memory(
+            std::mem::size_of::<Vec<(Vec<u8>, Vec<u8>)>>()
+                .saturating_add(2 * std::mem::size_of::<usize>()),
+        )?;
         Ok(DatabaseRestoreSession {
             cassie: self.clone(),
             staged: Some(staged),
@@ -603,6 +666,8 @@ impl Cassie {
             phase: RestorePhase::Magic,
             header: None,
             catalog_entries: Vec::new(),
+            catalog_memory,
+            controls,
             writes: staged_writes::StagedWrites::default(),
             hasher: Sha256::new(),
             catalog_count: 0,

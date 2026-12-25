@@ -6,6 +6,7 @@ use super::{
 use crate::adapter::{NativePublicationControlScope, NativeStatementReadScope};
 use crate::adapter::{OrderedRowScanRequest, RowDecode, StorageRequestContext};
 use crate::column_batch_format_v1::encode_manifest;
+use cassie_core::types::Value;
 use cntryl_lexkey::LexKey;
 
 // Midge 0.9.0 caps detached validation at 8 MiB and charges 512 bytes for
@@ -84,9 +85,9 @@ fn column_batch_segment_retained_bytes(
     bytes = add(bytes, segment.summary_checksum.capacity())?;
     bytes = add(
         bytes,
-        mul(
-            segment.field_chunks.len().saturating_mul(2),
-            size_of::<(String, super::ColumnBatchChunkMeta)>(),
+        cassie_core::request::accounted::json::retained_btree_directory_bytes(
+            segment.field_chunks.len(),
+            size_of::<String>().saturating_add(size_of::<super::ColumnBatchChunkMeta>()),
         )?,
     )?;
     for (field, chunk) in &segment.field_chunks {
@@ -97,19 +98,19 @@ fn column_batch_segment_retained_bytes(
     }
     bytes = add(
         bytes,
-        mul(
-            segment.summaries.len().saturating_mul(2),
-            size_of::<(String, super::ColumnBatchFieldSummary)>(),
+        cassie_core::request::accounted::json::retained_btree_directory_bytes(
+            segment.summaries.len(),
+            size_of::<String>().saturating_add(size_of::<super::ColumnBatchFieldSummary>()),
         )?,
     )?;
     for (field, summary) in &segment.summaries {
         bytes = add(bytes, field.capacity())?;
         if let Some(value) = &summary.min {
-            bytes = add(bytes, size_of::<crate::types::Value>())?;
+            bytes = add(bytes, size_of::<Value>())?;
             bytes = add(bytes, value_clone_bytes(value)?)?;
         }
         if let Some(value) = &summary.max {
-            bytes = add(bytes, size_of::<crate::types::Value>())?;
+            bytes = add(bytes, size_of::<Value>())?;
             bytes = add(bytes, value_clone_bytes(value)?)?;
         }
     }

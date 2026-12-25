@@ -8,7 +8,8 @@ use crate::sql::ast::{
     CteQuery, Expr, QuerySource, QueryStatement, SelectItem, SelectStatement,
     ARRAY_CONSTRUCTOR_FUNCTION, NAMED_ROW_FUNCTION, ROW_CONSTRUCTOR_FUNCTION,
 };
-use crate::types::Schema;
+use crate::types::extended::ExtendedType;
+use crate::types::{DataType, Schema};
 use cassie_binder::BindingContext;
 use cassie_runtime::CassieError;
 
@@ -27,6 +28,24 @@ pub(crate) fn relation_schema(
     let mut named = select.clone();
     name_function_columns(&mut named.projection);
     super::inference::infer_select_schema_with_context(&named, catalog, context)
+}
+
+/// The type of a new column that stores a query's result of the type `data_type`
+/// with the modifier `typmod`. A column of `char` or `bit` holds one character or
+/// bit when it has no length, so a result of any length needs `text` or
+/// `bit varying`.
+pub(crate) fn stored_type(data_type: DataType, typmod: i32) -> DataType {
+    if typmod >= 0 {
+        return data_type;
+    }
+    match data_type {
+        DataType::Array(element) => DataType::Array(Box::new(stored_type(*element, typmod))),
+        DataType::Char { .. } => DataType::Text,
+        DataType::Extended(ExtendedType::Bit { .. }) => {
+            DataType::Extended(ExtendedType::VarBit { length: None })
+        }
+        other => other,
+    }
 }
 
 /// Names the columns of the query that fills a new table.

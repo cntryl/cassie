@@ -837,6 +837,8 @@ pub(in crate::sql::binder) fn check_table_expression(
         reach: Reach::Target,
         inner: Vec::new(),
         depth: 0,
+        queries: None,
+        levels: Vec::new(),
         visit: &mut admit,
     };
     walker.expr(expression)

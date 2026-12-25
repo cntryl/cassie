@@ -310,6 +310,7 @@ pub(super) fn alter_column_set_default(
     default_expression: Option<String>,
     default_sequence: Option<String>,
 ) -> Result<(), QueryError> {
+    check_default_target(cassie, table, field, false)?;
     if let Some(sequence) = default_sequence.as_deref() {
         if !cassie.catalog.sequence_exists(sequence) {
             return Err(QueryError::General(format!(
@@ -332,12 +333,40 @@ pub(super) fn alter_column_drop_default(
     table: &str,
     field: &str,
 ) -> Result<(), QueryError> {
+    check_default_target(cassie, table, field, true)?;
     mutate_field_constraint(cassie, table, field, |constraint| {
         constraint.default_value = None;
         constraint.default_expression = None;
         constraint.default_sequence = None;
         constraint.default_sequence_owned = DefaultSequenceOwnership::shared();
     })
+}
+
+/// The identity sequence owns the column's default. Consult the current
+/// declaration, including earlier operations in the same ALTER TABLE.
+fn check_default_target(
+    cassie: &Cassie,
+    table: &str,
+    field: &str,
+    dropping: bool,
+) -> Result<(), QueryError> {
+    let identity = cassie
+        .catalog
+        .get_constraints(table)
+        .iter()
+        .any(|constraint| constraint.field == field && constraint.identity.is_some());
+    if !identity {
+        return Ok(());
+    }
+    let relation = crate::catalog::local_name(table);
+    let mut error = cassie_runtime::DiagnosticError::new(
+        "42601",
+        format!("column \"{field}\" of relation \"{relation}\" is an identity column"),
+    );
+    if dropping {
+        error = error.with_hint("Use ALTER TABLE ... ALTER COLUMN ... DROP IDENTITY instead.");
+    }
+    Err(QueryError::Cassie(error.into()))
 }
 
 pub(super) fn alter_column_set_not_null(

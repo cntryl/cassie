@@ -12,8 +12,9 @@ use super::{
     CteQuery, ParsedStatement, QuerySource, QueryStatement, SelectStatement,
 };
 use crate::sql::ast::{
-    CteMaterialization, DeleteStatement, IdentifierPath, InsertStatement, MergeStatement,
-    MutationSource, SelectItem, UpdateStatement,
+    CteMaterialization, DeleteStatement, Expr, IdentifierPath, InsertConflictAction,
+    InsertStatement, MergeAction, MergeStatement, MutationSource, RowSubqueryAssignment,
+    SelectItem, UpdateStatement,
 };
 use cassie_runtime::CassieError;
 
@@ -273,6 +274,16 @@ pub(super) fn insert(
     // A joined source binds against the inherited definitions too.
     let ctes = statement.ctes.clone();
     let mut bound = bind_insert(statement, catalog, context)?;
+    if let Some(conflict) = &bound.on_conflict {
+        if let InsertConflictAction::DoUpdate { assignments, .. } = &conflict.action {
+            validate_identity_updates(
+                catalog,
+                &bound.table,
+                assignments,
+                &conflict.update_row_subqueries,
+            )?;
+        }
+    }
     bound.ctes = bind_owned(ctes, catalog, context)?;
     Ok(bound)
 }
@@ -285,6 +296,12 @@ pub(super) fn update(
     // A joined source binds against the inherited definitions too.
     let ctes = statement.ctes.clone();
     let mut bound = bind_update(statement, catalog, context)?;
+    validate_identity_updates(
+        catalog,
+        &bound.table,
+        &bound.assignments,
+        &bound.row_subqueries,
+    )?;
     bound.ctes = bind_owned(ctes, catalog, context)?;
     Ok(bound)
 }
@@ -309,9 +326,50 @@ pub(super) fn merge(
     // A joined source binds against the inherited definitions too.
     let ctes = statement.ctes.clone();
     let mut bound = super::commands::bind_merge(statement, catalog, context)?;
+    for clause in &bound.clauses {
+        if let MergeAction::Update {
+            assignments,
+            row_subqueries,
+        } = &clause.action
+        {
+            validate_identity_updates(catalog, &bound.table, assignments, row_subqueries)?;
+        }
+    }
     bound.ctes = bind_owned(ctes, catalog, context)?;
     refuse_written_target(&bound)?;
     Ok(bound)
+}
+
+/// Check resolved target names before evaluating any rows or consuming sequence
+/// values. A row subquery supplies an explicit value for every target column.
+fn validate_identity_updates(
+    catalog: &Catalog,
+    table: &IdentifierPath,
+    assignments: &[(String, Expr)],
+    rows: &[RowSubqueryAssignment],
+) -> Result<(), CassieError> {
+    let constraints = catalog.get_constraints(table.as_ref());
+    let explicit = assignments
+        .iter()
+        .filter(|(_, value)| !value.is_default_assignment())
+        .map(|(name, _)| name)
+        .chain(rows.iter().flat_map(|row| &row.columns));
+    for name in explicit {
+        if constraints.iter().any(|constraint| {
+            constraint.field == *name
+                && constraint.identity == Some(crate::catalog::IdentityGeneration::Always)
+        }) {
+            return Err(cassie_runtime::DiagnosticError::new(
+                "428C9",
+                format!("column \"{name}\" can only be updated to DEFAULT"),
+            )
+            .with_detail(format!(
+                "Column \"{name}\" is an identity column defined as GENERATED ALWAYS."
+            ))
+            .into());
+        }
+    }
+    Ok(())
 }
 
 /// PostgreSQL refuses to change a row that a `WITH` query of the statement has

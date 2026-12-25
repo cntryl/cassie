@@ -94,6 +94,7 @@ fn should_refuse_a_default_on_an_identity_column() {
     ]);
     let script = [
         sql("ALTER TABLE a3 ALTER COLUMN id SET DEFAULT 7").fails("42601"),
+        sql("ALTER TABLE a3 ALTER COLUMN id DROP DEFAULT").fails("42601"),
         sql("INSERT INTO a3 (n) VALUES (1)").completes("INSERT 0 1"),
         sql("INSERT INTO a3 (n) VALUES (2)").completes("INSERT 0 1"),
     ];

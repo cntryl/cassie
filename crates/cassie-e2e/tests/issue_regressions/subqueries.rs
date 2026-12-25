@@ -33,6 +33,7 @@ fn should_read_an_outer_column_inside_values() {
     let script = [
         sql("SELECT (SELECT q.a + 1 FROM (VALUES (s.k)) q(a)) FROM s ORDER BY s.k")
             .returns(&["2", "3"]),
+        sql("SELECT (SELECT q.a FROM (VALUES (k)) q(a)) FROM s ORDER BY s.k").returns(&["1", "2"]),
         sql("SELECT (SELECT q.a FROM (VALUES (s.k + 1)) q(a)) FROM s ORDER BY s.k")
             .returns(&["2", "3"]),
         sql("SELECT s.k FROM s WHERE EXISTS (SELECT 1 FROM (VALUES (s.k)) q(a) WHERE q.a = 2)")

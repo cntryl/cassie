@@ -59,7 +59,7 @@ pub(super) fn execute(
             check_timeout(env.controls)?;
             let scratch = env
                 .controls
-                .reserve_query_memory(scratch_bytes(expression, env.params)?)?;
+                .reserve_query_memory(scratch_with_outer(expression, env.params, outer_row)?)?;
             let evaluation = super::filter::EvaluationMemory::new(env.controls)?;
             let empty = BatchRow::from_projected_values(Vec::new());
             let value = super::source_set_function::argument_value(
@@ -149,6 +149,14 @@ pub(in crate::executor::execution) fn scratch_bytes(
     expression: &Expr,
     params: &[Value],
 ) -> Result<usize, QueryError> {
+    scratch_with_outer(expression, params, None)
+}
+
+fn scratch_with_outer(
+    expression: &Expr,
+    params: &[Value],
+    outer: Option<&BatchRow>,
+) -> Result<usize, QueryError> {
     let own = match expression {
         Expr::StringLiteral(text) => text.len(),
         Expr::Param(index) => params.get(*index).map_or(Ok(0), value_clone_bytes)?,
@@ -170,11 +178,11 @@ pub(in crate::executor::execution) fn scratch_bytes(
             4,
         )?,
         Expr::Function(_) => 64,
-        Expr::Column(_) => {
-            return Err(cassie_runtime::CassieError::Unsupported(
-                "columns in VALUES are not yet supported".into(),
-            )
-            .into());
+        Expr::Column(name) => {
+            let value = outer
+                .and_then(|row| row.get(name))
+                .ok_or_else(|| cassie_runtime::CassieError::UndefinedColumn(name.clone()))?;
+            value_clone_bytes(value)?
         }
         _ => 0,
     };
@@ -182,7 +190,7 @@ pub(in crate::executor::execution) fn scratch_bytes(
     // together. Integer/float formatting and cast diagnostics fit the fixed tail.
     let mut total = add(mul(own, 32)?, 1024)?;
     expression.try_visit_children(|child| {
-        total = add(total, scratch_bytes(child, params)?)?;
+        total = add(total, scratch_with_outer(child, params, outer)?)?;
         Ok::<_, QueryError>(())
     })?;
     Ok(total)

@@ -63,15 +63,18 @@ python3 tools/database_schema_setup.py --image "$CASSIE_IMAGE"
 ```
 
 GitHub Actions uses `ubuntu-24.04-arm` and the Rust 1.100.0 toolchain pinned in
-`rust-toolchain.toml`. Bench Smoke (`bench-smoke.yml`) checks the shared registry once,
-then compiles three groups in parallel on ARM64. `cassie-e2e` and
-`cassie-engine` each have a job. A third job covers the rest of the workspace,
-including new crates and default library and binary harnesses. Manual runs
-also execute each group's registered timed and product benchmarks at the
-smoke profile. Artifact names include the group, run and attempt.
+`rust-toolchain.toml`. Bench Smoke (`bench-smoke.yml`) runs only when it is
+started manually. It checks the shared registry once, then compiles three groups
+one after the other on ARM64 and runs each group's registered timed and product
+benchmarks at the smoke profile. `cassie-e2e` and `cassie-engine` each have a
+job. A third job covers the rest of the workspace, including new crates and
+default library and binary harnesses. Artifact names include the group, run and
+attempt. On pull requests, the Clippy step of `ci.yml` checks that every
+benchmark target compiles.
 
 | Workflow | Profiles | Trigger |
 | --- | --- | --- |
+| **Bench Smoke** (`bench-smoke.yml`) | `smoke` | Manual |
 | **Bench Tiers 1–3** (`bench-tiers.yml`) | `smoke`, `standard`, `full` | Manual or daily |
 | **Bench Integration** (`bench-integration.yml`) | `smoke`, `standard`, `full` | Manual or weekly |
 | **Bench Endurance** (`bench-endurance.yml`) | `smoke`, `standard`, `full` | Manual or weekly |

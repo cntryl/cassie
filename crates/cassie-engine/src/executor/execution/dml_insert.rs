@@ -270,14 +270,16 @@ fn prepare_insert_source_rows(
         target_fields.len(),
     )
     .map_err(QueryError::General)?;
-    materialize_insert_array_targets(
+    let array_memory = materialize_insert_array_targets(
         statement,
         source_rows.rows_mut(),
         &target_fields,
         params,
         user_functions,
         session,
+        controls,
     )?;
+    source_rows.absorb_memory(array_memory);
     let (target_fields, rows) = super::identity_insert::apply_identity_policy(
         cassie,
         statement,
@@ -306,13 +308,14 @@ pub(super) fn insert_evaluated_row(
     })?;
     let target_fields = insert_target_fields(statement, &schema, row.len())?;
     let mut row = vec![row];
-    materialize_insert_array_target_values(
+    let _array_memory = materialize_insert_array_target_values(
         statement,
         row.first_mut().expect("one INSERT row"),
         &target_fields,
         params,
         user_functions,
         session,
+        controls,
     )?;
     let row = row.into_iter().next().expect("one INSERT row");
     let (target_fields, rows) = super::identity_insert::apply_identity_policy(
@@ -353,7 +356,9 @@ fn materialize_insert_array_targets(
     params: &[Value],
     user_functions: &HashMap<String, FunctionMeta>,
     session: Option<&CassieSession>,
-) -> Result<(), QueryError> {
+    controls: &QueryExecutionControls,
+) -> Result<cassie_runtime::controls::QueryMemoryReservation, QueryError> {
+    let mut memory = controls.reserve_query_memory(0)?;
     for row in rows {
         for target in &statement.array_targets {
             let Some(cell) = row.get_mut(target.assignment_index) else {
@@ -387,10 +392,11 @@ fn materialize_insert_array_targets(
                 params,
                 user_functions,
                 session,
+                &mut memory,
             )?);
         }
     }
-    Ok(())
+    Ok(memory)
 }
 
 fn materialize_insert_array_target_values(
@@ -400,7 +406,9 @@ fn materialize_insert_array_target_values(
     params: &[Value],
     user_functions: &HashMap<String, FunctionMeta>,
     session: Option<&CassieSession>,
-) -> Result<(), QueryError> {
+    controls: &QueryExecutionControls,
+) -> Result<cassie_runtime::controls::QueryMemoryReservation, QueryError> {
+    let mut memory = controls.reserve_query_memory(0)?;
     for target in &statement.array_targets {
         let Some(value) = row.get_mut(target.assignment_index) else {
             return Err(QueryError::General(
@@ -422,9 +430,10 @@ fn materialize_insert_array_target_values(
             params,
             user_functions,
             session,
+            &mut memory,
         )?;
     }
-    Ok(())
+    Ok(memory)
 }
 
 fn insert_array_value(
@@ -433,6 +442,7 @@ fn insert_array_value(
     params: &[Value],
     user_functions: &HashMap<String, FunctionMeta>,
     session: Option<&CassieSession>,
+    memory: &mut cassie_runtime::controls::QueryMemoryReservation,
 ) -> Result<Value, QueryError> {
     let [crate::sql::ast::ArraySubscript::Index(index)] = subscripts else {
         return Err(QueryError::General(
@@ -449,6 +459,16 @@ fn insert_array_value(
     }
     let length = usize::try_from(index)
         .map_err(|_| QueryError::General("array subscript is out of range".into()))?;
+    memory.try_grow(cassie_runtime::memory::retained::add(
+        cassie_runtime::memory::retained::mul(
+            cassie_runtime::memory::retained::grown_capacity(length, 4)?,
+            std::mem::size_of::<Value>(),
+        )?,
+        cassie_runtime::memory::retained::mul(
+            cassie_runtime::memory::retained::grown_capacity(1, 4)?,
+            std::mem::size_of::<crate::types::ArrayDimension>(),
+        )?,
+    )?)?;
     let mut elements = Vec::new();
     elements
         .try_reserve_exact(length)

@@ -3,6 +3,7 @@ use super::{
     QueryStatement, SqlError, parse_named_windows, parse_parenthesized_prefix,
     parse_projection_item_with_named_windows, parse_query_source,
 };
+use crate::ast::WindowFunctionCall;
 use crate::ast::{SelectSet, SelectStatement, SetOperator};
 use crate::parser::clauses::{
     Clause, ClauseMatch, ClauseToken, find_top_level_keyword, find_top_level_union, parse_clauses,
@@ -37,29 +38,6 @@ pub(super) fn parse_select_statement(
         return parse_parenthesized_with(trimmed);
     }
 
-    fn lift_set_functions_in_expr(
-        expression: &mut Expr,
-        calls: &mut Vec<Expr>,
-        labels: &mut Vec<String>,
-    ) {
-        if let Expr::Function(function) = expression {
-            if crate::registry::table_sources::is_generated(&function.name)
-                && !function
-                    .name
-                    .eq_ignore_ascii_case(crate::ast::SELECT_SET_FUNCTIONS)
-            {
-                let column = format!("srf_{}", calls.len() + 1);
-                calls.push(Expr::Function(Box::new((**function).clone())));
-                labels.push(column.clone());
-                *expression = Expr::Column(format!("__select_srf.{column}"));
-                return;
-            }
-        }
-        let _ = expression.try_visit_children_mut::<()>(|child| {
-            lift_set_functions_in_expr(child, calls, labels);
-            Ok(())
-        });
-    }
     if let Some(parts) = parentheses::split(trimmed) {
         return parentheses::parse(trimmed, parts, withs, recursive);
     }
@@ -183,7 +161,7 @@ fn parse_query_body(
     let wildcard_columns = graph_table_wildcard_columns(&source);
     let mut order = resolve_order_ordinals(order, &projection, &wildcard_columns)?;
     lift_window_expressions(&mut projection, &mut order)?;
-    lift_select_set_functions(&mut projection, &mut source);
+    lift_select_set_functions(&mut projection, &mut source)?;
 
     Ok(ParsedStatement {
         raw_sql: trimmed.to_string(),
@@ -206,7 +184,10 @@ fn parse_query_body(
     })
 }
 
-fn lift_select_set_functions(projection: &mut [super::SelectItem], source: &mut QuerySource) {
+fn lift_select_set_functions(
+    projection: &mut [super::SelectItem],
+    source: &mut QuerySource,
+) -> Result<(), SqlError> {
     let mut calls = Vec::new();
     let mut labels = Vec::new();
     for item in projection {
@@ -233,7 +214,7 @@ fn lift_select_set_functions(projection: &mut [super::SelectItem], source: &mut 
             _ => continue,
         };
         let mut expression = expression;
-        lift_set_functions_in_expr(&mut expression, &mut calls, &mut labels);
+        lift_set_functions_in_expr(&mut expression, &mut calls, &mut labels)?;
         match item {
             super::SelectItem::Function { function, alias } => {
                 if let Expr::Function(changed) = expression {
@@ -250,7 +231,7 @@ fn lift_select_set_functions(projection: &mut [super::SelectItem], source: &mut 
         }
     }
     if calls.is_empty() {
-        return;
+        return Ok(());
     }
     let generated = QuerySource::Aliased {
         source: Box::new(QuerySource::TableFunction {
@@ -278,6 +259,65 @@ fn lift_select_set_functions(projection: &mut [super::SelectItem], source: &mut 
             using: Vec::new(),
         }
     };
+    Ok(())
+}
+
+fn lift_set_functions_in_expr(
+    expression: &mut Expr,
+    calls: &mut Vec<Expr>,
+    labels: &mut Vec<String>,
+) -> Result<(), SqlError> {
+    if let Expr::Function(function) = expression {
+        if crate::registry::table_sources::is_generated(&function.name)
+            && !function
+                .name
+                .eq_ignore_ascii_case(crate::ast::SELECT_SET_FUNCTIONS)
+        {
+            if set_function_output_columns(function) > 1 {
+                return Err(SqlError::diagnostic(
+                    "0A000",
+                    format!(
+                        "multi-column set-returning function {} cannot stand in a SELECT expression",
+                        function.name
+                    ),
+                ));
+            }
+            if function.expressions().any(contains_window_expression) {
+                return Err(SqlError::diagnostic(
+                    "0A000",
+                    "a window function cannot provide a SELECT-list set function argument".into(),
+                ));
+            }
+            let column = format!("srf_{}", calls.len() + 1);
+            calls.push(Expr::Function(Box::new((**function).clone())));
+            labels.push(column.clone());
+            *expression = Expr::Column(format!("__select_srf.{column}"));
+            return Ok(());
+        }
+    }
+    let mut failure = None;
+    let _ = expression.try_visit_children_mut::<()>(|child| {
+        if failure.is_none() {
+            failure = lift_set_functions_in_expr(child, calls, labels).err();
+        }
+        Ok(())
+    });
+    failure.map_or(Ok(()), Err)
+}
+
+fn set_function_output_columns(function: &crate::ast::FunctionCall) -> usize {
+    if crate::registry::table_sources::json_element_source(&function.name)
+        .is_some_and(|source| source.each)
+    {
+        return 2;
+    }
+    if crate::registry::table_sources::record_source(&function.name).is_some() {
+        return 2;
+    }
+    if crate::registry::table_sources::is_unnest(&function.name) {
+        return function.args.len().max(1);
+    }
+    1
 }
 
 fn reject_window_expression(expression: Option<&Expr>, clause: &str) -> Result<(), SqlError> {

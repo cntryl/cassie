@@ -669,7 +669,9 @@ fn rightmost_join(raw: &str) -> Option<SourceJoinMatch> {
 }
 
 fn leftmost_join(raw: &str) -> Option<SourceJoinMatch> {
-    collect_join_matches(raw).min_by_key(|join_match| (join_match.position, join_match.end))
+    collect_join_matches(raw)
+        .into_iter()
+        .min_by_key(|join_match| (join_match.position, join_match.end))
 }
 
 fn collect_join_matches(raw: &str) -> Vec<SourceJoinMatch> {

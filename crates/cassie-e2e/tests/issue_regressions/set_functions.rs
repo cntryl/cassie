@@ -205,6 +205,9 @@ fn should_stream_and_wrap_select_list_set_functions() {
     let script = [
         sql("SELECT coalesce(generate_series(1, 100), 0) LIMIT 1").returns(&["1"]),
         sql("SELECT generate_series(1, 100) + 10 AS n LIMIT 2").returns(&["11", "12"]),
+        sql("SELECT jsonb_each('{\"a\":1}')").fails("0A000"),
+        sql("SELECT unnest(ARRAY[1], ARRAY[2])").fails("0A000"),
+        sql("SELECT generate_series(row_number() OVER (), 2)").fails("0A000"),
         sql("SELECT * FROM upper('a') WITH ORDINALITY AS u(v, n)")
             .names(&["v", "n"])
             .types(&[25, 20])
@@ -213,6 +216,12 @@ fn should_stream_and_wrap_select_list_set_functions() {
             .names(&["abs", "ordinality"])
             .types(&[23, 20])
             .returns(&["1|1"]),
+        sql("SELECT 1 UNION SELECT generate_series(1, 1)").returns(&["1"]),
+        sql(
+            "SELECT id + row_number() OVER (ORDER BY id) AS n FROM (VALUES (1), (2)) t(id) \
+             UNION ALL SELECT 7",
+        )
+        .returns(&["2", "4", "7"]),
     ];
 
     // Act

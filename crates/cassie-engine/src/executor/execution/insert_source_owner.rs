@@ -47,6 +47,14 @@ impl OwnedInsertSource {
     pub(super) fn replace_rows(&mut self, rows: Vec<Vec<InsertValue>>) {
         self.rows = rows;
     }
+
+    pub(super) fn absorb_memory(&mut self, memory: QueryMemoryReservation) {
+        if let Some(owner) = &mut self._memory {
+            owner.absorb(memory);
+        } else {
+            self._memory = Some(memory);
+        }
+    }
 }
 
 pub(super) fn from_select(

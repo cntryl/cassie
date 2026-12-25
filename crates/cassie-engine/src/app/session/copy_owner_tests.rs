@@ -45,6 +45,62 @@ fn stage_storage_only(cassie: &Cassie, session: &CassieSession) {
 }
 
 #[test]
+fn should_keep_a_copy_binding_after_a_committed_row_changes_only_maintenance_metadata() {
+    // Arrange
+    let (cassie, session) = fixture();
+    for sql in ["COMMIT", "INSERT INTO copy_owner_fence VALUES (1)", "BEGIN"] {
+        cassie.execute_sql(&session, sql, vec![]).expect(sql);
+    }
+    let controls = controls();
+    let owner = cassie
+        .capture_copy_command_owner(&session, "public.copy_owner_fence", &controls)
+        .expect("owner");
+    let writer = cassie.create_session("writer", None);
+    cassie
+        .execute_sql(&writer, "UPDATE copy_owner_fence SET id = 2", vec![])
+        .expect("concurrent write");
+
+    // Act
+    let fork = session.fork_copy_statement_batch(&owner, &controls);
+
+    // Assert
+    assert!(fork.is_ok(), "a row change preserves the COPY descriptor");
+}
+
+#[test]
+fn should_reject_a_copy_binding_after_a_concurrent_schema_change() {
+    // Arrange
+    let (cassie, session) = fixture();
+    for sql in ["COMMIT", "BEGIN"] {
+        cassie.execute_sql(&session, sql, vec![]).expect(sql);
+    }
+    let controls = controls();
+    let owner = cassie
+        .capture_copy_command_owner(&session, "public.copy_owner_fence", &controls)
+        .expect("owner");
+    let writer = cassie.create_session("writer", None);
+    cassie
+        .execute_sql(
+            &writer,
+            "ALTER TABLE copy_owner_fence ADD COLUMN added INT",
+            vec![],
+        )
+        .expect("concurrent schema change");
+
+    // Act
+    let fork = session.fork_copy_statement_batch(&owner, &controls);
+
+    // Assert
+    assert!(matches!(
+        fork,
+        Err(CassieError::Transaction {
+            kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn should_reject_a_copy_owner_from_a_retired_transaction_generation() {
     // Arrange
     let (cassie, session) = fixture();

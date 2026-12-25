@@ -128,6 +128,7 @@ pub fn validate_statement(
 ) -> Result<(), CassieError> {
     traversal::visit_statement(statement, &mut |bound, _| {
         if let Some(expr) = bound {
+            coerce_string_literals(expr);
             unary::validate(expr)?;
             if !cassie_planner::logical::is_admitted(expr) {
                 return Err(type_error());
@@ -138,6 +139,23 @@ pub fn validate_statement(
         }
         Ok(())
     })
+}
+
+fn coerce_string_literals(expr: &mut Expr) {
+    if matches!(expr, Expr::StringLiteral(_)) {
+        let value = std::mem::replace(expr, Expr::Null);
+        *expr = Expr::Cast {
+            expr: Box::new(value),
+            data_type: DataType::BigInt,
+            source_type: Some(DataType::Text),
+            identity: crate::sql::ast::CastIdentity::Scalar,
+        };
+        return;
+    }
+    let _ = expr.try_visit_children_mut(|child| {
+        coerce_string_literals(child);
+        Ok::<(), std::convert::Infallible>(())
+    });
 }
 
 fn validate_parameters(
@@ -261,6 +279,28 @@ fn evaluate(
     }
     match expr {
         Expr::Null => Ok((None, DataType::Int)),
+        Expr::StringLiteral(input) => {
+            let value = input.trim().parse::<i64>().map_err(|error| {
+                let sqlstate = match error.kind() {
+                    std::num::IntErrorKind::PosOverflow | std::num::IntErrorKind::NegOverflow => {
+                        "22003"
+                    }
+                    _ => "22P02",
+                };
+                CassieError::from(cassie_runtime::DiagnosticError::new(
+                    sqlstate,
+                    format!("invalid input syntax for type bigint: \"{input}\""),
+                ))
+            })?;
+            Ok((
+                Some(value),
+                if i32::try_from(value).is_ok() {
+                    DataType::Int
+                } else {
+                    DataType::BigInt
+                },
+            ))
+        }
         Expr::IntegerLiteral(value) => Ok((
             Some(*value),
             if i32::try_from(*value).is_ok() {

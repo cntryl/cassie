@@ -308,13 +308,16 @@ pub fn binary_type(
         | (TimeTz, Add, Date)
         | (TimestampTz, Add | Sub, Interval | Unknown)
         | (Interval, Add, TimestampTz) => TimestampTz,
-        (Timestamp, Sub, Timestamp)
-        | (TimestampTz, Sub, TimestampTz)
+        (Timestamp, Sub, Timestamp | TimestampTz)
+        | (TimestampTz, Sub, Timestamp | TimestampTz)
+        | (Date, Sub, Timestamp | TimestampTz)
+        | (Timestamp | TimestampTz, Sub, Date)
         | (Time, Sub, Time)
         | (Interval, Add | Sub, Interval | Unknown)
         | (Interval, Mul | Div, Integer | Number | Unknown)
         | (Integer | Number, Mul, Interval) => Interval,
         (Time, Add | Sub, Interval) | (Interval, Add, Time) => Time,
+        (Time, Mul | Div, Integer | Number | Unknown) | (Integer | Number, Mul, Time) => Time,
         (TimeTz, Add | Sub, Interval) | (Interval, Add, TimeTz) => TimeTz,
         _ => return None,
     };

@@ -9,7 +9,11 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
     subscripts: &[ArraySubscript],
     context: EvalContext<'_>,
 ) -> Result<ScalarValue, QueryError> {
-    let ScalarValue::Array(array) = eval_scalar_with_context(row, array_expr, context)? else {
+    let value = eval_scalar_with_context(row, array_expr, context)?;
+    if let ScalarValue::Json(document) = value {
+        return evaluate_json(row, &document, subscripts, context);
+    }
+    let ScalarValue::Array(array) = value else {
         return Ok(ScalarValue::Null);
     };
     if subscripts
@@ -36,6 +40,57 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
         return Ok(ScalarValue::Null);
     };
     Ok(value_to_scalar(array.elements()[offset].clone()))
+}
+
+fn evaluate_json<R: RowAccess + ?Sized>(
+    row: &R,
+    document: &str,
+    subscripts: &[ArraySubscript],
+    context: EvalContext<'_>,
+) -> Result<ScalarValue, QueryError> {
+    if subscripts
+        .iter()
+        .any(|subscript| matches!(subscript, ArraySubscript::Slice { .. }))
+    {
+        return Ok(ScalarValue::Null);
+    }
+    let mut value: serde_json::Value = serde_json::from_str(document)
+        .map_err(|_| QueryError::General("cannot decode JSONB subscript input".into()))?;
+    for subscript in subscripts {
+        let ArraySubscript::Index(index) = subscript else {
+            unreachable!("JSONB slices return above");
+        };
+        let key = eval_scalar_with_context(row, index, context)?;
+        value = match (value, key) {
+            (serde_json::Value::Object(mut object), ScalarValue::Str(key)) => {
+                match object.remove(&key) {
+                    Some(value) => value,
+                    None => return Ok(ScalarValue::Null),
+                }
+            }
+            (serde_json::Value::Array(values), ScalarValue::Int(index)) => {
+                let Ok(index) = usize::try_from(index) else {
+                    return Ok(ScalarValue::Null);
+                };
+                match values.get(index) {
+                    Some(value) => value.clone(),
+                    None => return Ok(ScalarValue::Null),
+                }
+            }
+            (serde_json::Value::Array(values), ScalarValue::Str(index)) => {
+                let Ok(index) = index.trim().parse::<usize>() else {
+                    return Ok(ScalarValue::Null);
+                };
+                match values.get(index) {
+                    Some(value) => value.clone(),
+                    None => return Ok(ScalarValue::Null),
+                }
+            }
+            (serde_json::Value::Null, _) => serde_json::Value::Null,
+            _ => return Ok(ScalarValue::Null),
+        };
+    }
+    Ok(ScalarValue::Json(value.to_string()))
 }
 
 fn evaluate_slice<R: RowAccess + ?Sized>(

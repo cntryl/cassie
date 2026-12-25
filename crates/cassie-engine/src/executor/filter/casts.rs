@@ -15,6 +15,9 @@ pub(super) fn scalar(
     if *target == DataType::Name {
         return name(value, source, controls);
     }
+    if let Some(value) = json_scalar_cast(value, target, source, controls)? {
+        return Ok(value);
+    }
     if let Some(value) = super::temporal::arrays::cast(value, target, source, controls) {
         return value;
     }
@@ -44,6 +47,62 @@ pub(super) fn scalar(
         return Ok(value);
     }
     cast_scalar(value, target, controls)
+}
+
+fn json_scalar_cast(
+    value: &ScalarValue,
+    target: &DataType,
+    source: Option<&DataType>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<Option<ScalarValue>, QueryError> {
+    if !source.is_some_and(DataType::is_json) {
+        return Ok(None);
+    }
+    if matches!(
+        target,
+        DataType::Text | DataType::Varchar { .. } | DataType::Json | DataType::Jsonb
+    ) {
+        return Ok(None);
+    }
+    let input = match value {
+        ScalarValue::Json(input) | ScalarValue::Str(input) => input,
+        ScalarValue::Null => return Ok(Some(ScalarValue::Null)),
+        _ => return Ok(None),
+    };
+    let document: serde_json::Value = serde_json::from_str(input)
+        .map_err(|error| QueryError::General(format!("cannot cast JSON value: {error}")))?;
+    if document.is_null() {
+        return Ok(Some(ScalarValue::Null));
+    }
+    if let serde_json::Value::Number(number) = &document {
+        if matches!(
+            target,
+            DataType::SmallInt
+                | DataType::Int
+                | DataType::BigInt
+                | DataType::Float
+                | DataType::Extended(
+                    crate::types::extended::ExtendedType::Numeric(_)
+                        | crate::types::extended::ExtendedType::Real
+                )
+        ) {
+            let parsed = crate::types::extended::numeric::parse_text(&number.to_string()).map_err(
+                |error| QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error)),
+            )?;
+            return super::cast_scalar(
+                &ScalarValue::Typed(crate::types::typed::TypedValue::Numeric(parsed)),
+                target,
+                controls,
+            )
+            .map(Some);
+        }
+    }
+    if let serde_json::Value::Bool(value) = document {
+        if *target == DataType::Boolean {
+            return Ok(Some(ScalarValue::Bool(value)));
+        }
+    }
+    Ok(None)
 }
 
 /// The text of the value, cut to the length of a name. A boolean has a cast of
@@ -392,7 +451,16 @@ pub(super) fn numeric_literal(
         );
     }
     if let Some(width) = crate::types::IntegerWidth::from_data_type(target) {
-        return super::integers::controlled_input(input, width, controls);
+        if !input.contains(['.', 'e', 'E']) {
+            return super::integers::controlled_input(input, width, controls);
+        }
+        let value = crate::types::extended::numeric::parse_text(input)
+            .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error)))?;
+        return super::cast_scalar(
+            &ScalarValue::Typed(crate::types::typed::TypedValue::Numeric(value)),
+            target,
+            controls,
+        );
     }
     if *target == DataType::Float {
         return crate::types::float_input::parse(input)

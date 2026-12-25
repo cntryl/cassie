@@ -1,8 +1,83 @@
 //! Preserve declared function identities before builtin evaluation and folding.
 use super::super::coalesce_results::ResultTypes;
-use crate::sql::ast::{Expr, FunctionCall, SelectItem, SelectStatement};
+use crate::sql::ast::{Expr, FunctionCall, SelectItem, SelectStatement, WindowFunctionCall};
 use crate::sql::functions::{self, FunctionInputSignature};
 use crate::types::DataType;
+
+pub(super) fn coerce_input_literals(function: &mut FunctionCall) {
+    let Some(metadata) = functions::function(&function.name) else {
+        return;
+    };
+    if matches!(
+        metadata.id,
+        functions::FunctionId::PgSizePretty | functions::FunctionId::PgCharToEncoding
+    ) {
+        return;
+    }
+    let Some(signature) = functions::input_signature(metadata.id) else {
+        return;
+    };
+    for (index, argument) in function.args.iter_mut().enumerate() {
+        if !matches!(argument, Expr::StringLiteral(_)) {
+            continue;
+        }
+        let Some(data_type) = signature
+            .argument_oid(index)
+            .and_then(super::super::parameter_data_type_for_oid)
+        else {
+            continue;
+        };
+        if matches!(
+            data_type,
+            DataType::Text | DataType::Varchar { .. } | DataType::Name
+        ) {
+            continue;
+        }
+        let value = std::mem::replace(argument, Expr::Null);
+        *argument = Expr::Cast {
+            expr: Box::new(value),
+            data_type,
+            source_type: Some(DataType::Text),
+            identity: crate::sql::ast::CastIdentity::Scalar,
+        };
+    }
+}
+
+pub(super) fn coerce_window_input_literals(function: &mut WindowFunctionCall, types: &ResultTypes) {
+    let name = function.name.to_ascii_lowercase();
+    let offset = match name.as_str() {
+        "lag" | "lead" => Some(1),
+        "nth_value" => Some(1),
+        "ntile" => Some(0),
+        _ => None,
+    };
+    if let Some(offset) = offset {
+        if matches!(function.args.get(offset), Some(Expr::StringLiteral(_))) {
+            cast_unknown(&mut function.args[offset], DataType::Int);
+        }
+    }
+    if matches!(name.as_str(), "lag" | "lead")
+        && matches!(function.args.get(2), Some(Expr::StringLiteral(_)))
+    {
+        if let Some(data_type) = function
+            .args
+            .first()
+            .and_then(|argument| types.expression_type(argument))
+        {
+            cast_unknown(&mut function.args[2], data_type);
+        }
+    }
+}
+
+fn cast_unknown(argument: &mut Expr, data_type: DataType) {
+    let value = std::mem::replace(argument, Expr::Null);
+    *argument = Expr::Cast {
+        expr: Box::new(value),
+        data_type,
+        source_type: Some(DataType::Text),
+        identity: crate::sql::ast::CastIdentity::Scalar,
+    };
+}
 
 pub(super) fn validate_argument_types(
     function: &FunctionCall,

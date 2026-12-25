@@ -28,6 +28,7 @@ impl ComparisonTypes {
             functions,
             declared_oids,
             controls: None,
+            expression_memo: std::cell::RefCell::new(HashMap::new()),
         };
         let mut origins = schemas
             .iter()
@@ -74,6 +75,7 @@ impl ComparisonTypes {
             functions,
             declared_oids,
             controls: None,
+            expression_memo: std::cell::RefCell::new(HashMap::new()),
         }
         .expression(expr, &self.lookup)
         .is_ok_and(|output| output.proven_float8)

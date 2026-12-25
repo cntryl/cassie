@@ -97,6 +97,15 @@ fn compare(left: &Value, right: &Value, float: bool) -> Result<Ordering, QueryEr
     ) {
         return Ok(ordering);
     }
+    if let (Value::Typed(left), Value::Typed(right)) = (left, right) {
+        if let Some(ordering) = crate::types::extended::temporal::ops::compare(
+            left,
+            right,
+            crate::types::extended::temporal::default_session(),
+        ) {
+            return Ok(ordering);
+        }
+    }
     match (left, right) {
         (
             Value::Typed(crate::types::typed::TypedValue::Enum(left)),
@@ -106,6 +115,31 @@ fn compare(left: &Value, right: &Value, float: bool) -> Result<Ordering, QueryEr
         }
         (Value::Bool(left), Value::Bool(right)) => Ok(left.cmp(right)),
         (Value::String(left), Value::String(right)) => Ok(left.cmp(right)),
+        (Value::Json(left), Value::Json(right)) => Ok(if left == right {
+            Ordering::Equal
+        } else {
+            left.to_string().cmp(&right.to_string())
+        }),
+        (Value::Json(left), Value::String(right)) => {
+            serde_json::from_str::<serde_json::Value>(right).map(|right| {
+                if left == &right {
+                    Ordering::Equal
+                } else {
+                    left.to_string().cmp(&right.to_string())
+                }
+            })
+        }
+        .map_err(|_| QueryError::General("invalid conditional JSON carrier".into())),
+        (Value::String(left), Value::Json(right)) => {
+            serde_json::from_str::<serde_json::Value>(left).map(|left| {
+                if &left == right {
+                    Ordering::Equal
+                } else {
+                    left.to_string().cmp(&right.to_string())
+                }
+            })
+        }
+        .map_err(|_| QueryError::General("invalid conditional JSON carrier".into())),
         _ => Err(QueryError::General(
             "incompatible conditional argument types".into(),
         )),

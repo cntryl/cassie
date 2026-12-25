@@ -1,5 +1,7 @@
 mod array_assignment;
 pub(crate) mod array_outputs;
+#[path = "binder/array_subscripts.rs"]
+mod array_subscripts;
 mod assigned_casts;
 pub(crate) mod assignment_casts;
 #[path = "binder/bound_checks.rs"]
@@ -140,6 +142,8 @@ mod temporal_arrays;
 mod temporal_comparison;
 mod text_assignment;
 mod typed_constants;
+#[path = "binder/unknown_coercion.rs"]
+mod unknown_coercion;
 pub(crate) use case_unify::coerce_parameterized_boolean_case_results;
 use rollup_statements::{
     bind_drop_retention_policy_statement, bind_drop_rollup_statement, bind_refresh_rollup_statement,

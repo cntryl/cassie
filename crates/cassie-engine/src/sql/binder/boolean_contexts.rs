@@ -223,6 +223,7 @@ pub(super) fn validate_select_with_types(
         match item {
             SelectItem::Expr { expr, .. } => validate_expression(expr, types, catalog, context)?,
             SelectItem::Function { function, .. } => {
+                declared_functions::coerce_input_literals(function);
                 super::typed_constants::rewrite_arguments(function, types, catalog)?;
                 for argument in function.expressions_mut() {
                     validate_expression(argument, types, catalog, context)?;
@@ -237,6 +238,7 @@ pub(super) fn validate_select_with_types(
                 validate_boolean_aggregate(function, types)?;
             }
             SelectItem::WindowFunction { function, .. } => {
+                declared_functions::coerce_window_input_literals(function, types);
                 for expression in function
                     .args
                     .iter_mut()
@@ -428,6 +430,9 @@ pub(super) fn validate_value(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
+    if let Some(expected) = expected {
+        super::unknown_coercion::assignment(expr, expected, types);
+    }
     validate_selected_value(expr, types, expected, catalog, context)?;
     if let Some(expected) = expected {
         super::array_assignment::assignment(expr, types, expected)?;
@@ -445,6 +450,16 @@ pub(super) fn validate_selected_value(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
+    if let (Some(expected), Some(source)) = (expected, types.expression_type(expr)) {
+        if source != DataType::Null
+            && !matches!(expr, Expr::StringLiteral(_))
+            && !super::assignment_casts::assignable(&source, expected)
+        {
+            return Err(super::unknown_coercion::assignment_type_error(
+                expected, &source,
+            ));
+        }
+    }
     if expected == Some(&DataType::Boolean) {
         require_boolean(expr, types, "Boolean assignment")?;
     }
@@ -486,6 +501,7 @@ fn validate_function_expression(
     context: &BindingContext,
     preserve_abs_width: bool,
 ) -> Result<Option<crate::types::IntegerWidth>, CassieError> {
+    declared_functions::coerce_input_literals(function);
     for argument in function.expressions_mut() {
         validate_expression(argument, types, catalog, context)?;
     }
@@ -539,7 +555,7 @@ fn validate_expression(
         expression @ Expr::Cast { .. } => validate_cast(expression, types, catalog, context)?,
         Expr::Collate { expr, .. } => validate_expression(expr, types, catalog, context)?,
         Expr::ArraySubscript { array, subscripts } => {
-            validate_subscripts(array, subscripts, types, catalog, context)?;
+            super::array_subscripts::validate(array, subscripts, types, catalog, context)?;
         }
         Expr::TruthTest {
             expr,
@@ -610,6 +626,7 @@ fn validate_binary(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
+    super::unknown_coercion::numeric_operands(left, op, right, types);
     enum_operands::qualify_quantified(op, left, right, types)?;
     super::network_literals::qualify(op, left, right, types);
     if matches!(
@@ -666,27 +683,13 @@ fn validate_in_list(
     Ok(())
 }
 
-fn validate_subscripts(
-    array: &mut Expr,
-    subscripts: &mut [crate::sql::ast::ArraySubscript],
+pub(super) fn validate_expression_for_subscript(
+    expression: &mut Expr,
     types: &ResultTypes,
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    validate_expression(array, types, catalog, context)?;
-    for subscript in subscripts {
-        match subscript {
-            crate::sql::ast::ArraySubscript::Index(index) => {
-                validate_value(index, types, Some(&DataType::Int), catalog, context)?;
-            }
-            crate::sql::ast::ArraySubscript::Slice { lower, upper } => {
-                for bound in lower.iter_mut().chain(upper) {
-                    validate_value(bound, types, Some(&DataType::Int), catalog, context)?;
-                }
-            }
-        }
-    }
-    Ok(())
+    validate_expression(expression, types, catalog, context)
 }
 
 fn resolve_integer_operator(
@@ -887,6 +890,7 @@ fn coerce_numeric_pair(left: &mut Expr, right: &mut Expr, types: &ResultTypes, c
     {
         return;
     }
+
     if NumericComparisonDomain::resolve(&left_type, &right_type) == NumericComparisonDomain::Float8
     {
         *left = cassie_binder::conditional::float_carrier(std::mem::replace(left, Expr::Null));

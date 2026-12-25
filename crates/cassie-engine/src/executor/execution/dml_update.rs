@@ -625,7 +625,7 @@ fn apply_array_update_value(
     field: &str,
     subscripts: &[crate::sql::ast::ArraySubscript],
     assigned: &Value,
-    assigned_unknown_literal: bool,
+    _assigned_unknown_literal: bool,
     evaluation: (
         &BatchRow,
         &[Value],
@@ -640,6 +640,16 @@ fn apply_array_update_value(
         .iter()
         .find(|candidate| candidate.name == field)
         .ok_or_else(|| QueryError::General(format!("array UPDATE column '{field}' is missing")))?;
+    if field_schema.data_type == crate::types::DataType::Jsonb {
+        return apply_jsonb_update_value(
+            payload,
+            field,
+            subscripts,
+            assigned,
+            assigned_unknown_literal,
+            (row, params, user_functions, session),
+        );
+    }
     let crate::types::DataType::Array(element_type) = &field_schema.data_type else {
         return Err(QueryError::General(format!(
             "array UPDATE target '{field}' is not an array"
@@ -716,6 +726,98 @@ fn apply_array_update_value(
         .unwrap_or(array);
     payload.insert(field.to_string(), array.to_storage_json());
     Ok(())
+}
+
+fn apply_jsonb_update_value(
+    payload: &mut serde_json::Map<String, serde_json::Value>,
+    field: &str,
+    subscripts: &[crate::sql::ast::ArraySubscript],
+    assigned: &Value,
+    assigned_unknown_literal: bool,
+    evaluation: (
+        &BatchRow,
+        &[Value],
+        &HashMap<String, FunctionMeta>,
+        Option<&CassieSession>,
+    ),
+) -> Result<(), QueryError> {
+    let (row, params, user_functions, session) = evaluation;
+    let mut document = payload
+        .get(field)
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let value = match assigned {
+        Value::String(text) => serde_json::from_str(text)
+            .map_err(|error| QueryError::General(format!("invalid JSONB assignment: {error}")))?,
+        other => super::value_to_json(other)?,
+    };
+    let mut path = Vec::with_capacity(subscripts.len());
+    for subscript in subscripts {
+        let crate::sql::ast::ArraySubscript::Index(index) = subscript else {
+            return Err(QueryError::General(
+                "JSONB subscripting does not support slices".into(),
+            ));
+        };
+        let index =
+            filter::evaluate_expr_value(row, index, params, None, user_functions, session, None)?;
+        match index {
+            Value::String(key) => path.push(JsonbSubscript::Key(key)),
+            Value::Int64(index) => {
+                let index = usize::try_from(index).map_err(|_| {
+                    QueryError::General("JSONB array subscript out of range".into())
+                })?;
+                path.push(JsonbSubscript::Index(index));
+            }
+            Value::Null => return Ok(()),
+            _ => {
+                return Err(QueryError::General(
+                    "JSONB subscript must be a text or integer value".into(),
+                ))
+            }
+        }
+    }
+    let Some((last, parents)) = path.split_last() else {
+        return Ok(());
+    };
+    let mut target = &mut document;
+    for subscript in parents {
+        target = match (target, subscript) {
+            (serde_json::Value::Object(object), JsonbSubscript::Key(key)) => {
+                object.entry(key.clone()).or_insert(serde_json::Value::Null)
+            }
+            (serde_json::Value::Array(values), JsonbSubscript::Index(index)) => values
+                .get_mut(*index)
+                .ok_or_else(|| QueryError::General("JSONB array subscript out of range".into()))?,
+            _ => {
+                return Err(QueryError::General(
+                    "JSONB path does not name a parent container".into(),
+                ))
+            }
+        };
+    }
+    match (target, last) {
+        (serde_json::Value::Object(object), JsonbSubscript::Key(key)) => {
+            object.insert(key.clone(), value);
+        }
+        (serde_json::Value::Array(values), JsonbSubscript::Index(index)) => {
+            let target = values
+                .get_mut(*index)
+                .ok_or_else(|| QueryError::General("JSONB array subscript out of range".into()))?;
+            *target = value;
+        }
+        _ => {
+            return Err(QueryError::General(
+                "JSONB subscript target is invalid".into(),
+            ))
+        }
+    }
+    payload.insert(field.to_owned(), document);
+    Ok(())
+}
+
+enum JsonbSubscript {
+    Key(String),
+    Index(usize),
 }
 
 fn evaluate_array_bound(

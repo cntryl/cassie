@@ -57,6 +57,11 @@ pub(super) fn evaluate(
     }
 }
 fn query_value(value: &serde_json::Value, data_type: &DataType) -> Result<Value, CassieError> {
+    if *data_type == DataType::Json {
+        if let Some(text) = value.as_str() {
+            return Ok(Value::String(text.to_owned()));
+        }
+    }
     if data_type.is_json() {
         return Ok(Value::Json(value.clone()));
     }
@@ -68,7 +73,7 @@ fn query_value(value: &serde_json::Value, data_type: &DataType) -> Result<Value,
     }
     if let DataType::Array(element) = data_type {
         let array = if value.is_object() {
-            crate::types::SqlArray::from_storage_json(value)
+            crate::types::SqlArray::from_storage_json_typed(value, element)
         } else {
             crate::types::SqlArray::from_nested_json_typed(value, element)
         };

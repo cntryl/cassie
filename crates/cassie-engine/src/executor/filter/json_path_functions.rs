@@ -505,14 +505,17 @@ fn evaluate_path(
     let path = sql_json_path::JsonPath::new(path_text)
         .map_err(|error| CassieError::Parse(error.to_string()))?;
     if exists {
-        return path
-            .exists(document.get())
-            .map(ScalarValue::Bool)
-            .map_err(|error| CassieError::Execution(error.to_string()).into());
+        return match path.exists(document.get()) {
+            Ok(value) => Ok(ScalarValue::Bool(value)),
+            Err(error) if error.can_silent() => Ok(ScalarValue::Null),
+            Err(error) => Err(CassieError::Execution(error.to_string()).into()),
+        };
     }
-    let result = path
-        .query(document.get())
-        .map_err(|error| CassieError::Execution(error.to_string()))?;
+    let result = match path.query(document.get()) {
+        Ok(result) => result,
+        Err(error) if error.can_silent() => return Ok(ScalarValue::Null),
+        Err(error) => return Err(CassieError::Execution(error.to_string()).into()),
+    };
     match result.as_slice() {
         [value] if value.as_ref().is_null() => Ok(ScalarValue::Null),
         [value] => value

@@ -46,13 +46,13 @@ fn evaluate_path(
     if exists {
         return match path.exists(document.get()) {
             Ok(value) => Ok(ScalarValue::Bool(value)),
-            Err(error) if error.can_silent() => Ok(ScalarValue::Bool(false)),
+            Err(error) if error.can_silent() => Ok(ScalarValue::Null),
             Err(error) => Err(jsonpath_runtime_error(&error)),
         };
     }
     let values = match path.query(document.get()) {
         Ok(values) => values,
-        Err(error) if error.can_silent() => return Ok(ScalarValue::Bool(false)),
+        Err(error) if error.can_silent() => return Ok(ScalarValue::Null),
         Err(error) => return Err(jsonpath_runtime_error(&error)),
     };
     match values.as_slice() {

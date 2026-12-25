@@ -10,6 +10,9 @@ use super::stored_text::stored_element;
 use super::DataType;
 use super::Value;
 
+#[path = "array_value/storage_decode.rs"]
+mod storage_decode;
+
 const STORAGE_KEY: &str = "$cassie_array_v1";
 const STORAGE_VERSION: u64 = 1;
 
@@ -337,6 +340,9 @@ impl SqlArray {
             .elements
             .iter()
             .map(|element| match element {
+                Value::Float64(value) if !value.is_finite() => {
+                    serde_json::to_value(Value::String(super::float_text::format(*value)))
+                }
                 // An enum element is stored as its member id, never with its descriptor.
                 Value::Typed(crate::types::typed::TypedValue::Enum(value)) => {
                     serde_json::to_value(Value::Json(value.to_storage_json()))

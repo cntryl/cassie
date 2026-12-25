@@ -773,11 +773,16 @@ pub(crate) fn json_to_typed_value(value: &serde_json::Value, data_type: &DataTyp
             .as_object()
             .is_some_and(|object| object.contains_key("$cassie_array_v1"))
         {
-            return crate::types::SqlArray::from_storage_json(value)
+            return crate::types::SqlArray::from_storage_json_typed(value, element_type)
                 .map_or(Value::Null, Value::Array);
         }
         return crate::types::SqlArray::from_nested_json_typed(value, element_type)
             .map_or(Value::Null, Value::Array);
+    }
+    if *data_type == DataType::Json {
+        if let Some(text) = value.as_str() {
+            return Value::String(text.to_owned());
+        }
     }
     if *data_type == DataType::Jsonb
         || (data_type.is_json() && crate::types::json::requires_document_carrier(value))

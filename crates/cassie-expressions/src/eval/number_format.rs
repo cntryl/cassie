@@ -71,6 +71,7 @@ fn contains_ascii_pair(template: &str, pair: [u8; 2]) -> bool {
 }
 
 struct DecimalInput {
+    digits: usize,
     scale: usize,
     negative: bool,
     saw_parenthesis: bool,
@@ -101,6 +102,7 @@ fn scan_decimal(
         return Err(invalid_numeric(input));
     }
     Ok(DecimalInput {
+        digits: digit_count,
         scale: fraction.map_or(0, |position| digit_count - position),
         negative,
         saw_parenthesis,
@@ -137,15 +139,54 @@ pub fn to_number(input: &str, template: &str) -> Result<Numeric, TypeInputError>
             .map_err(|_| invalid_numeric(input))?;
         (parsed, mantissa)
     };
-    let mantissa =
+    let mut mantissa =
         if parsed.negative || (parsed.saw_parenthesis && contains_ascii_pair(template, *b"PR")) {
             -mantissa
         } else {
             mantissa
         };
+    let mut scale = parsed.scale;
+    let digit_slots = |text: &str| {
+        text.bytes()
+            .filter(|byte| matches!(byte, b'9' | b'0'))
+            .count()
+    };
+    if let Some((_, fractional)) = template
+        .find(['V', 'v'])
+        .map(|position| (&template[..position], &template[position + 1..]))
+    {
+        let fractional_slots = digit_slots(fractional);
+        let has_point = input.contains('.');
+        if has_point {
+            let integer_digits = input
+                .bytes()
+                .take_while(|byte| *byte != b'.')
+                .filter(u8::is_ascii_digit)
+                .fold(String::new(), |mut text, byte| {
+                    text.push(char::from(byte));
+                    text
+                });
+            mantissa = integer_digits
+                .parse::<BigInt>()
+                .map_err(|_| invalid_numeric(input))?;
+            if parsed.negative || (parsed.saw_parenthesis && contains_ascii_pair(template, *b"PR"))
+            {
+                mantissa = -mantissa;
+            }
+        }
+        let shift = 18_usize.saturating_sub(fractional_slots);
+        mantissa *= BigInt::from(10_u8).pow(u32::try_from(shift).unwrap_or(u32::MAX));
+        scale = 18;
+    } else if parsed.digits > digit_slots(template)
+        && template.bytes().any(|byte| matches!(byte, b'G' | b'g'))
+    {
+        let excess = parsed.digits - digit_slots(template);
+        mantissa /= BigInt::from(10_u8).pow(u32::try_from(excess).unwrap_or(u32::MAX));
+        scale = parsed.scale.saturating_sub(excess);
+    }
     Ok(Numeric::finite(
         mantissa,
-        u32::try_from(parsed.scale).unwrap_or(u32::MAX),
+        u32::try_from(scale).unwrap_or(u32::MAX),
     ))
 }
 

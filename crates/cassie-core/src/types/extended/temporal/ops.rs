@@ -198,7 +198,8 @@ fn date_plus_timetz(date: i32, time: &TimeTz) -> Result<i64, TypeInputError> {
 }
 
 fn time_plus(time: i64, micros: i64) -> i64 {
-    (time + micros % USECS_PER_DAY).rem_euclid(USECS_PER_DAY)
+    (i128::from(time) + i128::from(micros % USECS_PER_DAY)).rem_euclid(i128::from(USECS_PER_DAY))
+        as i64
 }
 
 fn interval_factor(
@@ -300,11 +301,45 @@ pub fn arithmetic(
         (T(Ts(left)), Sub, T(Ts(right))) | (T(Tstz(left)), Sub, T(Tstz(right))) => {
             typed(timestamp_difference(*left, *right).map(I))
         }
+        (T(Ts(local)), Sub, T(Tstz(instant))) => {
+            typed(timestamp_difference(session.zone.local_to_utc(*local), *instant).map(I))
+        }
+        (T(Tstz(instant)), Sub, T(Ts(local))) => {
+            typed(timestamp_difference(*instant, session.zone.local_to_utc(*local)).map(I))
+        }
+        (T(Date(date)), Sub, T(Ts(timestamp))) => typed(
+            date_to_timestamp(*date)
+                .and_then(|date| timestamp_difference(date, *timestamp))
+                .map(I),
+        ),
+        (T(Ts(timestamp)), Sub, T(Date(date))) => typed(
+            date_to_timestamp(*date)
+                .and_then(|date| timestamp_difference(*timestamp, date))
+                .map(I),
+        ),
+        (T(Date(date)), Sub, T(Tstz(timestamp))) => typed(
+            date_to_timestamp(*date)
+                .map(|date| session.zone.local_to_utc(date))
+                .and_then(|date| timestamp_difference(date, *timestamp))
+                .map(I),
+        ),
+        (T(Tstz(timestamp)), Sub, T(Date(date))) => typed(
+            date_to_timestamp(*date)
+                .map(|date| session.zone.local_to_utc(date))
+                .and_then(|date| timestamp_difference(*timestamp, date))
+                .map(I),
+        ),
         (T(Time(time)), Add | Sub, T(I(span))) | (T(I(span)), Add, T(Time(time))) => {
+            if span.is_infinite() {
+                return Some(Err(timestamp_range()));
+            }
             let micros = if op == Sub { -span.micros } else { span.micros };
             typed(Ok(Time(time_plus(*time, micros))))
         }
         (T(Tz(value)), Add | Sub, T(I(span))) | (T(I(span)), Add, T(Tz(value))) => {
+            if span.is_infinite() {
+                return Some(Err(timestamp_range()));
+            }
             let micros = if op == Sub { -span.micros } else { span.micros };
             typed(Ok(Tz(TimeTz {
                 time: time_plus(value.time, micros),
@@ -320,6 +355,37 @@ pub fn arithmetic(
         }
         (T(I(span)), Mul | Div, N(number)) => typed(interval_factor(op, span, number.as_f64())),
         (N(number), Mul, T(I(span))) => typed(interval_factor(Mul, span, number.as_f64())),
+        (T(Time(time)), Mul | Div, N(number)) => {
+            let factor = number.as_f64();
+            if op == Div && factor == 0.0 {
+                return Some(Err(TypeInputError {
+                    sqlstate: "22012",
+                    message: "division by zero".to_string(),
+                }));
+            }
+            let scaled = if op == Mul {
+                crate::types::numeric::i64_to_f64(*time) * factor
+            } else {
+                crate::types::numeric::i64_to_f64(*time) / factor
+            };
+            if !scaled.is_finite() || scaled.abs() > crate::types::numeric::i64_to_f64(i64::MAX) {
+                return Some(Err(timestamp_range()));
+            }
+            typed(Ok(Time(time_plus(
+                0,
+                super::tokens::round_half_even(scaled),
+            ))))
+        }
+        (N(number), Mul, T(Time(time))) => {
+            let scaled = crate::types::numeric::i64_to_f64(*time) * number.as_f64();
+            if !scaled.is_finite() || scaled.abs() > crate::types::numeric::i64_to_f64(i64::MAX) {
+                return Some(Err(timestamp_range()));
+            }
+            typed(Ok(Time(time_plus(
+                0,
+                super::tokens::round_half_even(scaled),
+            ))))
+        }
         _ => None,
     }
 }

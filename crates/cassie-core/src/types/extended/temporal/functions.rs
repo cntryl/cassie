@@ -751,6 +751,9 @@ pub fn utc_of(value: i64, zone: &Zone) -> i64 {
 /// # Errors
 /// Returns `22023` for an unknown zone.
 pub fn zone_named(name: &str, session: &TemporalSession) -> Result<Zone, TypeInputError> {
+    if let Some(east) = numeric_zone_offset(name) {
+        return Ok(super::zone::fixed_zone(east));
+    }
     let lower = name.to_ascii_lowercase();
     let abbreviation = lower
         .chars()
@@ -770,6 +773,37 @@ pub fn zone_named(name: &str, session: &TemporalSession) -> Result<Zone, TypeInp
     }
     super::zone::lookup_zone(name)
         .ok_or_else(|| error("22023", format!("time zone \"{name}\" not recognized")))
+}
+
+fn numeric_zone_offset(name: &str) -> Option<i32> {
+    let (negative, digits) = match name.as_bytes() {
+        [b'+', rest @ ..] => (false, rest),
+        [b'-', rest @ ..] => (true, rest),
+        _ => return None,
+    };
+    let text = std::str::from_utf8(digits).ok()?;
+    let mut fields = text.split(':');
+    let hours = fields.next()?.parse::<u32>().ok()?;
+    let minutes = fields
+        .next()
+        .map(str::parse::<u32>)
+        .transpose()
+        .ok()?
+        .unwrap_or(0);
+    let seconds = fields
+        .next()
+        .map(str::parse::<u32>)
+        .transpose()
+        .ok()?
+        .unwrap_or(0);
+    if fields.next().is_some() {
+        return None;
+    }
+    if hours > 15 || minutes > 59 || seconds > 59 {
+        return None;
+    }
+    let west = i32::try_from(hours * 3600 + minutes * 60 + seconds).ok()?;
+    Some(if negative { west } else { -west })
 }
 
 /// A zone from an interval displacement (`AT TIME ZONE INTERVAL '...'`).

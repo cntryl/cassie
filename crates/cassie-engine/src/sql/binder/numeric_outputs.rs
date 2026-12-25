@@ -24,6 +24,7 @@ use crate::types::{DataType, FieldSchema, Schema};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 use domain::{OutputField, OutputType};
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 type OutputFields = Vec<OutputField>;
@@ -51,6 +52,7 @@ struct Analyzer<'a> {
     functions: &'a HashMap<String, crate::catalog::FunctionMeta>,
     declared_oids: &'a [i32],
     controls: Option<&'a QueryExecutionControls>,
+    expression_memo: RefCell<HashMap<(usize, usize, usize), OutputType>>,
 }
 
 impl Analyzer<'_> {
@@ -91,6 +93,7 @@ pub(crate) fn infer_plan_output_contract(
         functions: &functions,
         declared_oids,
         controls: Some(controls),
+        expression_memo: RefCell::new(HashMap::new()),
     };
     analyzer.check_controls()?;
     let fields = if let Some(command) = &logical.command {

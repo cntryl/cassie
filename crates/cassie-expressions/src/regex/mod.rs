@@ -181,6 +181,11 @@ fn regexp_replace(
 
     check_interruption(controls)?;
     let (leftmost, longest, global_flag) = compiler::compile_for_replace(pattern, flags, controls)?;
+    let preferred = if extract::prefers_shortest(pattern, flags)? {
+        &leftmost
+    } else {
+        &longest
+    };
     check_interruption(controls)?;
     let Some(start_byte) = character_start(input, start, controls)? else {
         return copy_input(input, controls);
@@ -190,7 +195,7 @@ fn regexp_replace(
     let matches = ReplacementWalk {
         input,
         leftmost: &leftmost,
-        longest: &longest,
+        longest: preferred,
         start: start_byte,
         occurrence,
         replace_all,

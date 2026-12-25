@@ -283,15 +283,15 @@ fn require_parameter(name: &str, value: i64, valid: bool) -> Result<(), CassieEr
 /// Whether `PostgreSQL` takes the shortest of the matches at one start, which it
 /// does when the pattern's quantifiers are non-greedy.
 ///
-/// A pattern with both kinds has parts with preferences of their own, which
-/// this engine cannot follow, so it is refused instead of answered differently.
-fn prefers_shortest(pattern: &str, flags: &str) -> Result<bool, CassieError> {
+/// A mixed pattern uses the native leftmost-first program, whose individual
+/// quantifiers retain their selected greedy or non-greedy preference.
+pub(super) fn prefers_shortest(pattern: &str, flags: &str) -> Result<bool, CassieError> {
     // Basic, extended and literal patterns have no non-greedy quantifiers.
     if flags.contains(['b', 'e', 'q']) || pattern.starts_with("***=") {
         return Ok(false);
     }
     let pattern = pattern.strip_prefix("***:").unwrap_or(pattern);
-    let (mut greedy, mut lazy, mut depth) = (false, false, 0_usize);
+    let mut lazy = false;
     let mut characters = pattern.chars().peekable();
     while let Some(character) = characters.next() {
         match character {
@@ -300,17 +300,12 @@ fn prefers_shortest(pattern: &str, flags: &str) -> Result<bool, CassieError> {
             }
             '[' => skip_bracket(&mut characters),
             '(' => {
-                depth += 1;
                 characters.next_if_eq(&'?');
             }
-            ')' => depth = depth.saturating_sub(1),
-            // Branches at the top level prefer the longest match.
-            '|' => greedy |= depth == 0,
+            ')' | '|' => {}
             '*' | '+' | '?' => {
                 if characters.next_if_eq(&'?').is_some() {
                     lazy = true;
-                } else {
-                    greedy = true;
                 }
             }
             '{' if characters.peek().is_some_and(char::is_ascii_digit) => {
@@ -324,16 +319,9 @@ fn prefers_shortest(pattern: &str, flags: &str) -> Result<bool, CassieError> {
                 // `{m}` repeats a fixed number of times and prefers nothing.
                 let non_greedy = characters.next_if_eq(&'?').is_some();
                 lazy |= range && non_greedy;
-                greedy |= range && !non_greedy;
             }
             _ => {}
         }
-    }
-    if lazy && greedy {
-        return Err(CassieError::Unsupported(
-            "regular expressions that mix greedy and non-greedy quantifiers are not supported"
-                .into(),
-        ));
     }
     Ok(lazy)
 }

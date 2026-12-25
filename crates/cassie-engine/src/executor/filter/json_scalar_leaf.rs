@@ -51,7 +51,7 @@ pub(super) fn from_column<R: RowAccess + ?Sized>(
     }
     match row.get(name) {
         // Derived projections can keep document text with a separate JSONB type.
-        Some(Value::String(document)) if row.column_type(name) == Some(&DataType::Jsonb) => {
+        Some(Value::String(document)) if row.column_type(name).is_some_and(DataType::is_json) => {
             Ok(ScalarValue::Json(document.clone()))
         }
         Some(value) => from_value(value, context),

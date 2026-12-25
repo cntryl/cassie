@@ -265,19 +265,24 @@ pub(super) fn compare_scalars(
 
 /// Unary minus on an interval.
 pub(super) fn negate(value: &ScalarValue) -> Option<Result<ScalarValue, QueryError>> {
-    let ScalarValue::Typed(TypedValue::Interval(interval)) = value else {
-        return None;
-    };
-    Some(
-        interval
-            .negate()
-            .map(|value| ScalarValue::Typed(TypedValue::Interval(value)))
-            .map_err(|_| {
-                type_error(crate::types::extended::temporal::range_error(
-                    "interval out of range",
-                ))
-            }),
-    )
+    match value {
+        ScalarValue::Typed(TypedValue::Interval(interval)) => Some(
+            interval
+                .negate()
+                .map(|value| ScalarValue::Typed(TypedValue::Interval(value)))
+                .map_err(|_| {
+                    type_error(crate::types::extended::temporal::range_error(
+                        "interval out of range",
+                    ))
+                }),
+        ),
+        ScalarValue::Typed(TypedValue::Time(time)) => {
+            Some(Ok(ScalarValue::Typed(TypedValue::Interval(
+                crate::types::extended::temporal::Interval::new(0, 0, -*time),
+            ))))
+        }
+        _ => None,
+    }
 }
 
 /// The native target of a temporal cast.

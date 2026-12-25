@@ -5,7 +5,8 @@
 //! limits its rows by the values as they are. So a cast is not written into the
 //! query, but recorded beside it for the executor.
 
-use super::array_assignment::{conversion, is_declared, reads_relations, receives};
+use super::array_assignment::{conversion, is_declared, reads_relations};
+use super::assignment_casts;
 use super::boolean_bindings::mutation_types;
 use super::boolean_contexts::resolve_nested_sources;
 use super::coalesce_results::ResultTypes;
@@ -146,9 +147,6 @@ impl Place<'_> {
         outer: Option<&ResultTypes>,
         targets: &[Option<&DataType>],
     ) -> Result<Vec<AssignedCast>, CassieError> {
-        if !targets.iter().flatten().any(|target| receives(target)) {
-            return Ok(Vec::new());
-        }
         let ctes = outer.map_or_else(HashMap::new, |outer| outer.cte_schemas().clone());
         let names = ctes.keys().cloned().collect();
         let mut resolved = select.clone();
@@ -184,11 +182,30 @@ impl Place<'_> {
             };
             let source = field.data_type;
             let is_certain = are_declared && output_is_declared(select, output);
-            if let Some(target) = conversion(&source, target, is_certain)? {
+            let untyped_literal = output_expression(select, output)
+                .is_some_and(|expression| matches!(expression, Expr::StringLiteral(_)));
+            if source == DataType::Null {
+                continue;
+            }
+            if let Some(target_type) = conversion(&source, target, is_certain)? {
                 casts.push(AssignedCast {
                     output,
                     source,
-                    target,
+                    target: target_type,
+                });
+                continue;
+            }
+            let assignable = assignment_casts::assignable(&source, target);
+            if !assignable && !untyped_literal {
+                return Err(assignment_error(target, &source));
+            }
+            if untyped_literal
+                || source != *target && !super::text_assignment::is_character(target) && assignable
+            {
+                casts.push(AssignedCast {
+                    output,
+                    source,
+                    target: target.clone(),
                 });
             }
         }
@@ -202,6 +219,26 @@ fn column_types<'s>(schema: &'s CollectionSchema, columns: &[String]) -> Vec<Opt
         .map(|name| schema.fields.iter().find(|field| field.name == *name))
         .map(|field| field.map(|field| &field.data_type))
         .collect()
+}
+
+fn output_expression(select: &SelectStatement, output: usize) -> Option<&Expr> {
+    match select.projection.get(output) {
+        Some(SelectItem::Expr { expr, .. }) => Some(expr),
+        _ => None,
+    }
+}
+
+fn assignment_error(target: &DataType, source: &DataType) -> CassieError {
+    cassie_runtime::DiagnosticError::new(
+        "42804",
+        format!(
+            "column is of type {} but expression is of type {}",
+            super::values::pg_name(target),
+            super::values::pg_name(source)
+        ),
+    )
+    .with_hint("You will need to rewrite or cast the expression.")
+    .into()
 }
 
 /// [`is_declared`] for an output of `select`. A `*` gives declared columns, but the

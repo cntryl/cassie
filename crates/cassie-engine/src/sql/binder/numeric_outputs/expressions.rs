@@ -12,6 +12,26 @@ impl Analyzer<'_> {
         lookup: &[OutputField],
     ) -> Result<OutputType, CassieError> {
         self.check_controls()?;
+        let key = (
+            std::ptr::from_ref(expression).addr(),
+            lookup.as_ptr().addr(),
+            lookup.len(),
+        );
+        if let Some(output) = self.expression_memo.borrow().get(&key) {
+            return Ok(output.clone());
+        }
+        let output = self.expression_uncached(expression, lookup)?;
+        self.expression_memo
+            .borrow_mut()
+            .insert(key, output.clone());
+        Ok(output)
+    }
+
+    fn expression_uncached(
+        &self,
+        expression: &Expr,
+        lookup: &[OutputField],
+    ) -> Result<OutputType, CassieError> {
         Ok(match expression {
             Expr::Param(index) => {
                 OutputType::parameter(self.declared_oids.get(*index).copied().unwrap_or(0))

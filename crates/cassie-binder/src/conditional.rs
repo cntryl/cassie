@@ -51,6 +51,10 @@ pub fn common_case_type(left: DataType, right: DataType) -> Option<DataType> {
     if left == right {
         return Some(left);
     }
+    if let (DataType::Array(left), DataType::Array(right)) = (&left, &right) {
+        return common_case_type((**left).clone(), (**right).clone())
+            .map(|element| DataType::Array(Box::new(element)));
+    }
     if let Some(common) = cassie_core::types::extended::numeric_types::common(&left, &right) {
         return Some(common);
     }
@@ -74,6 +78,9 @@ pub fn common_case_type(left: DataType, right: DataType) -> Option<DataType> {
             return Some(DataType::Int);
         }
         return Some(DataType::SmallInt);
+    }
+    if let Some(common) = common_temporal(&left, &right) {
+        return Some(common);
     }
     None
 }
@@ -136,13 +143,24 @@ pub fn coerce_function<A: Clone>(
     let types = function
         .args
         .iter()
-        .map(|argument| expression_type(argument).unwrap_or(DataType::Null))
+        .map(|argument| {
+            if matches!(argument, Expr::StringLiteral(_)) {
+                DataType::Null
+            } else {
+                expression_type(argument).unwrap_or(DataType::Null)
+            }
+        })
         .collect::<Vec<_>>();
-    if result_type(&function.name, &types).ok() != Some(DataType::Float) {
+    let Ok(result) = result_type(&function.name, &types) else {
+        return;
+    };
+    if result == DataType::Null {
         return;
     }
     for (argument, data_type) in function.args.iter_mut().zip(types) {
-        if is_integer_or_float(&data_type) {
+        if matches!(argument, Expr::StringLiteral(_)) {
+            *argument = scalar_carrier(argument.clone(), result.clone());
+        } else if result == DataType::Float && is_integer_or_float(&data_type) {
             *argument = float_carrier(argument.clone());
         }
     }
@@ -164,12 +182,19 @@ pub fn coerce_coalesce<A>(
     let result = function
         .args
         .iter()
-        .filter_map(&mut expression_type)
-        .try_fold(DataType::Null, common_case_type);
+        .map(|argument| {
+            if matches!(argument, Expr::StringLiteral(_)) {
+                Some(DataType::Null)
+            } else {
+                expression_type(argument)
+            }
+        })
+        .collect::<Option<Vec<_>>>()
+        .and_then(|types| types.into_iter().try_fold(DataType::Null, common_case_type));
     if result == Some(DataType::Float) {
         function.args.push(float_carrier(Expr::Null));
     }
-    if let Some(numeric @ DataType::Extended(ExtendedType::Numeric(_))) = result {
+    if let Some(numeric @ DataType::Extended(ExtendedType::Numeric(_))) = result.as_ref() {
         for argument in &mut function.args {
             if matches!(
                 expression_type(argument),
@@ -181,6 +206,13 @@ pub fn coerce_coalesce<A>(
                     source_type: None,
                     identity: CastIdentity::Scalar,
                 };
+            }
+        }
+    }
+    if let Some(result) = result.filter(|data_type| *data_type != DataType::Null) {
+        for argument in &mut function.args {
+            if matches!(argument, Expr::StringLiteral(_)) {
+                *argument = scalar_carrier(argument.clone(), result.clone());
             }
         }
     }
@@ -213,6 +245,22 @@ pub fn float_carrier<A>(operand: Expr<A>) -> Expr<A> {
     }
 }
 
+fn scalar_carrier<A>(operand: Expr<A>, data_type: DataType) -> Expr<A> {
+    if original_operand(&operand).is_some() {
+        return operand;
+    }
+    Expr::Cast {
+        expr: Box::new(Expr::Case {
+            operand: None,
+            branches: Vec::new(),
+            else_expr: Some(Box::new(operand)),
+        }),
+        data_type,
+        source_type: Some(DataType::Text),
+        identity: CastIdentity::Scalar,
+    }
+}
+
 fn is_integer_or_float(data_type: &DataType) -> bool {
     matches!(
         data_type,
@@ -221,18 +269,42 @@ fn is_integer_or_float(data_type: &DataType) -> bool {
 }
 
 fn is_supported_conditional_type(data_type: &DataType) -> bool {
-    matches!(
-        data_type,
-        DataType::Null
-            | DataType::SmallInt
-            | DataType::Int
-            | DataType::BigInt
-            | DataType::Float
-            | DataType::Extended(ExtendedType::Numeric(_) | ExtendedType::Real)
-            | DataType::Text
-            | DataType::Boolean
-            | DataType::Enum(_)
-    )
+    !matches!(data_type, DataType::Vector(_))
+}
+
+fn common_temporal(left: &DataType, right: &DataType) -> Option<DataType> {
+    use ExtendedType::{Date, Time, TimeTz, Timestamp, TimestampTz};
+
+    let kind = |data_type: &DataType| match data_type.flattened() {
+        DataType::Date | DataType::Extended(Date) => Some(Date),
+        DataType::Time | DataType::Extended(Time { .. }) => Some(Time { precision: None }),
+        DataType::Extended(TimeTz { .. }) => Some(TimeTz { precision: None }),
+        DataType::Timestamp | DataType::Extended(Timestamp { .. }) => {
+            Some(Timestamp { precision: None })
+        }
+        DataType::Extended(TimestampTz { .. }) => Some(TimestampTz { precision: None }),
+        _ => None,
+    };
+    let (left, right) = (kind(left)?, kind(right)?);
+    let rank = |kind: ExtendedType| match kind {
+        Date => Some((0, 0)),
+        Timestamp { .. } => Some((0, 1)),
+        TimestampTz { .. } => Some((0, 2)),
+        Time { .. } => Some((1, 0)),
+        TimeTz { .. } => Some((1, 1)),
+        _ => None,
+    };
+    let (left_family, left_rank) = rank(left)?;
+    let (right_family, right_rank) = rank(right)?;
+    if left_family != right_family {
+        return None;
+    }
+    Some(match if left_rank >= right_rank { left } else { right } {
+        Date => DataType::Date,
+        Time { .. } => DataType::Time,
+        Timestamp { .. } => DataType::Timestamp,
+        kind => DataType::Extended(kind),
+    })
 }
 
 fn incompatible_types(name: &str, left: &DataType, right: &DataType) -> ConditionalTypeError {

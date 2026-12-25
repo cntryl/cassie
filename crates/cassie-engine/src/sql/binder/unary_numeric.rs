@@ -79,6 +79,18 @@ pub(super) fn result_type(
     }
     if is_unknown_operand(operand) {
         (op == UnaryNumericOp::Plus).then_some(DataType::Float)
+    } else if op == UnaryNumericOp::Minus
+        && matches!(
+            inferred.as_ref(),
+            Some(
+                DataType::Time
+                    | DataType::Extended(crate::types::extended::ExtendedType::Time { .. })
+            )
+        )
+    {
+        Some(DataType::Extended(
+            crate::types::extended::ExtendedType::Interval { typmod: -1 },
+        ))
     } else if op == UnaryNumericOp::Complement {
         inferred
             .map(|kind| crate::types::extended::operations::complement_type(&kind).unwrap_or(kind))
@@ -117,6 +129,12 @@ pub(crate) fn validate_signature(
             Some(DataType::Extended(
                 crate::types::extended::ExtendedType::Interval { .. }
             ))
+        ) | (
+            UnaryNumericOp::Minus,
+            Some(
+                DataType::Time
+                    | DataType::Extended(crate::types::extended::ExtendedType::Time { .. })
+            )
         )
     ) {
         return Ok(());

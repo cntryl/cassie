@@ -52,18 +52,37 @@ fn timezone(value: &str) -> Option<String> {
         let east = i32::try_from(interval.micros / 1_000_000).ok()?;
         return Some(fixed_zone(east).name().to_string());
     }
-    if let Ok(hours) = value.parse::<f64>() {
+    if let Some(hours) = numeric_hours(value) {
         if !(-15.0..=15.0).contains(&hours) {
             return None;
         }
         let east =
-            crate::types::extended::temporal::tokens::truncate_f64_i32((hours * 3600.0).round())?;
+            crate::types::extended::temporal::tokens::truncate_f64_i32((-hours * 3600.0).round())?;
         return Some(fixed_zone(east).name().to_string());
     }
     if value.starts_with('<') {
         return crate::app::session::setting_zone(value).map(|zone| zone.name().to_string());
     }
     lookup_zone(value).map(|zone| zone.name().to_string())
+}
+
+fn numeric_hours(value: &str) -> Option<f64> {
+    if let Ok(hours) = value.parse::<f64>() {
+        return Some(hours);
+    }
+    let (negative, rest) = match value.as_bytes().first()? {
+        b'+' => (false, value.get(1..)?),
+        b'-' => (true, value.get(1..)?),
+        _ => return None,
+    };
+    let (hours, minutes) = rest.split_once(':')?;
+    let hours = hours.parse::<f64>().ok()?;
+    let minutes = minutes.parse::<f64>().ok()?;
+    if minutes >= 60.0 || minutes < 0.0 {
+        return None;
+    }
+    let magnitude = hours + minutes / 60.0;
+    Some(if negative { -magnitude } else { magnitude })
 }
 
 /// The quoted literal of `INTERVAL '...' [qualifier]`.

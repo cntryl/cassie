@@ -15,6 +15,11 @@ pub(super) fn evaluate_time_bucket(args: &[Value]) -> Result<Value, QueryError> 
     }
 
     let width_ns = duration_width_ns(&args[0])?;
+    if args.len() == 2 {
+        if let Some(text) = temporal_special_bucket(&args[1], width_ns) {
+            return text;
+        }
+    }
     let timestamp_ns = timestamp_arg_ns("time_bucket", &args[1])?;
     let origin_ns = if args.len() == 3 {
         timestamp_arg_ns("time_bucket", &args[2])?
@@ -38,6 +43,29 @@ pub(super) fn evaluate_time_bucket(args: &[Value]) -> Result<Value, QueryError> 
         .format(&Rfc3339)
         .map_err(|error| QueryError::General(error.to_string()))?;
     Ok(Value::String(formatted))
+}
+
+fn temporal_special_bucket(value: &Value, width_ns: i128) -> Option<Result<Value, QueryError>> {
+    let Value::Typed(typed) = value else {
+        return None;
+    };
+    let raw = crate::types::extended::temporal_legacy_text(typed);
+    if raw.as_deref() == Some("infinity") || raw.as_deref() == Some("-infinity") {
+        return raw.map(|text| Ok(Value::String(text)));
+    }
+    if width_ns != 86_400_000_000_000 {
+        return None;
+    }
+    let crate::types::typed::TypedValue::Timestamp(timestamp) = typed else {
+        return None;
+    };
+    Some(
+        crate::types::extended::temporal::functions::trunc_timestamp("day", *timestamp)
+            .map(|timestamp| {
+                Value::String(crate::types::typed::TypedValue::Timestamp(timestamp).text())
+            })
+            .map_err(super::temporal::type_error),
+    )
 }
 
 fn duration_width_ns(value: &Value) -> Result<i128, QueryError> {

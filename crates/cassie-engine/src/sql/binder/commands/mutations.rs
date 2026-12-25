@@ -451,6 +451,38 @@ pub(super) fn bind_assignments(
                 .iter_mut()
                 .find(|target| target.assignment_index == assignment_index)
         }) {
+            if data_type == DataType::Jsonb {
+                for subscript in &mut array_target.subscripts {
+                    match subscript {
+                        crate::sql::ast::ArraySubscript::Index(index) => {
+                            super::super::boolean_contexts::validate_expression_for_subscript(
+                                index,
+                                &scope.types,
+                                catalog,
+                                context,
+                            )?;
+                        }
+                        crate::sql::ast::ArraySubscript::Slice { .. } => {
+                            return Err(cassie_runtime::DiagnosticError::new(
+                                "42804",
+                                "JSONB subscripting does not support slices",
+                            )
+                            .into());
+                        }
+                    }
+                }
+                expected_type = DataType::Jsonb;
+                let relations = super::ambiguity::Relations::new(catalog, context);
+                super::ambiguity::check_expr(expression, &scope.ambiguous, &relations)?;
+                super::super::boolean_contexts::validate_value(
+                    expression,
+                    &scope.types,
+                    Some(&expected_type),
+                    catalog,
+                    context,
+                )?;
+                continue;
+            }
             let DataType::Array(element_type) = &data_type else {
                 return Err(CassieError::Parse(format!(
                     "UPDATE subscript target '{column}' is not an array"

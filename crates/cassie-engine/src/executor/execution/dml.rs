@@ -130,10 +130,11 @@ pub(super) fn value_to_json_for_field(
             }
             cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
         })?;
-        if *data_type == DataType::Jsonb {
-            crate::types::jsonb::format(parsed.get())
-                .map_err(cassie_runtime::CassieError::TypeInput)?;
+        if *data_type == DataType::Json {
+            return Ok(serde_json::Value::String(text.clone()));
         }
+        crate::types::jsonb::format(parsed.get())
+            .map_err(cassie_runtime::CassieError::TypeInput)?;
         return Ok(parsed.get().clone());
     }
 
@@ -199,21 +200,61 @@ fn converted_elements(
     };
     let element_type = element_type.flattened();
     let is_json = element_type.is_json();
-    if !is_json && crate::executor::filter::temporal::arrays::kind(element_type).is_none() {
+    let is_temporal = crate::executor::filter::temporal::arrays::kind(element_type).is_some();
+    let is_character = crate::sql::binder::assignment_casts::character_type(element_type);
+    let is_number = matches!(
+        element_type,
+        DataType::SmallInt
+            | DataType::Int
+            | DataType::BigInt
+            | DataType::Float
+            | DataType::Extended(
+                crate::types::extended::ExtendedType::Numeric(_)
+                    | crate::types::extended::ExtendedType::Real
+            )
+    );
+    if !(is_json || is_temporal || is_character || is_number) {
         return Ok(None);
     }
+    let controls = session.and_then(CassieSession::statement_execution_controls);
     let elements = array
         .elements()
         .iter()
-        .map(|element| match element {
-            Value::String(_) if is_json => {
-                value_to_json_for_field(field, element, element_type, session).map(Value::Json)
+        .map(|element| {
+            if matches!(element, Value::Null) {
+                return Ok(Value::Null);
             }
-            Value::String(_) | Value::Typed(_) if !is_json => {
-                value_to_json_for_field(field, element, element_type, session)
-                    .map(|stored| stored_time(stored, element_type).unwrap_or(element.clone()))
+            if is_json && matches!(element, Value::String(_)) {
+                return value_to_json_for_field(field, element, element_type, session).and_then(
+                    |stored| match stored {
+                        serde_json::Value::String(raw) => serde_json::from_str(&raw)
+                            .map(Value::Json)
+                            .map_err(|error| {
+                                QueryError::General(format!("invalid JSON array element: {error}"))
+                            }),
+                        document => Ok(Value::Json(document)),
+                    },
+                );
             }
-            other => Ok(other.clone()),
+            if is_temporal {
+                return match element {
+                    Value::String(_) | Value::Typed(_) => {
+                        value_to_json_for_field(field, element, element_type, session).map(
+                            |stored| stored_time(stored, element_type).unwrap_or(element.clone()),
+                        )
+                    }
+                    _ => Ok(element.clone()),
+                };
+            }
+            if is_character {
+                let fitted =
+                    fit_character_length(element, element_type).unwrap_or_else(|| element.clone());
+                return crate::executor::filter::cast_value_in(&fitted, element_type, controls);
+            }
+            if is_number {
+                return crate::executor::filter::cast_value_in(element, element_type, controls);
+            }
+            Ok(element.clone())
         })
         .collect::<Result<Vec<_>, _>>()?;
     SqlArray::new(array.dimensions().to_vec(), elements)
@@ -259,21 +300,33 @@ fn assigned_text(
 /// spaces, as the SQL standard requires. Any other excess keeps its length
 /// and is rejected with `22001` by payload validation.
 fn fit_character_length(value: &Value, data_type: &DataType) -> Option<Value> {
-    let limit = match data_type {
+    let (limit, padded) = match data_type {
         DataType::Varchar {
             length: Some(length),
-        } => *length as usize,
-        DataType::Char { length } => length.unwrap_or(1) as usize,
+        } => (*length as usize, false),
+        DataType::Char { length } => (length.unwrap_or(1) as usize, true),
         _ => return None,
     };
     let Value::String(text) = value else {
         return None;
     };
+    let count = text.chars().count();
+    if count <= limit {
+        if !padded || count == limit {
+            return Some(Value::String(text.clone()));
+        }
+        let mut text = text.clone();
+        text.extend(std::iter::repeat_n(' ', limit - count));
+        return Some(Value::String(text));
+    }
     let (kept, _) = text.char_indices().nth(limit)?;
-    text[kept..]
-        .chars()
-        .all(|excess| excess == ' ')
-        .then(|| Value::String(text[..kept].to_string()))
+    text[kept..].chars().all(|excess| excess == ' ').then(|| {
+        let mut kept = text[..kept].to_string();
+        if padded && kept.chars().count() < limit {
+            kept.extend(std::iter::repeat_n(' ', limit - kept.chars().count()));
+        }
+        Value::String(kept)
+    })
 }
 
 /// The type an untyped string literal is converted to when it is assigned to
@@ -286,6 +339,7 @@ fn unknown_literal_target(data_type: &DataType) -> Option<&DataType> {
         | DataType::BigInt
         | DataType::Float
         | DataType::Boolean
+        | DataType::Bytea
         | DataType::Array(_) => Some(data_type),
         _ => None,
     }
@@ -313,17 +367,25 @@ pub(super) fn unknown_literal_value(
 /// The assignment cast of a native `numeric` or `real` value into a
 /// `double precision` or integer column.
 fn numeric_assignment(value: &Value, data_type: &DataType) -> Result<Option<Value>, QueryError> {
-    let Value::Typed(typed) = value else {
-        return Ok(None);
+    let numeric = match value {
+        Value::Typed(
+            crate::types::typed::TypedValue::Numeric(_) | crate::types::typed::TypedValue::Real(_),
+        )
+        | Value::Float64(_) => true,
+        _ => false,
     };
-    if !matches!(
-        typed,
-        crate::types::typed::TypedValue::Numeric(_) | crate::types::typed::TypedValue::Real(_)
-    ) {
+    if !numeric {
         return Ok(None);
     }
     let target = match data_type {
-        DataType::Float | DataType::SmallInt | DataType::Int | DataType::BigInt => data_type,
+        DataType::Float
+        | DataType::SmallInt
+        | DataType::Int
+        | DataType::BigInt
+        | DataType::Extended(
+            crate::types::extended::ExtendedType::Numeric(_)
+            | crate::types::extended::ExtendedType::Real,
+        ) => data_type,
         _ => return Ok(None),
     };
     crate::executor::filter::cast_value(value, target).map(Some)

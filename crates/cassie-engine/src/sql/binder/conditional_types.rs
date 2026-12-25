@@ -68,7 +68,7 @@ fn validate_function_type(function: &FunctionCall, types: &ResultTypes) -> Resul
         let arguments = function
             .args
             .iter()
-            .map(|arg| types.expression_type(arg).unwrap_or(DataType::Null))
+            .map(|arg| conditional_type(arg, types))
             .collect::<Vec<_>>();
         result_type(&function.name, &arguments)?;
     }
@@ -117,8 +117,20 @@ pub(super) fn coerce_expression(expr: &mut Expr, types: &ResultTypes) {
 
 pub(super) fn coerce_function(function: &mut FunctionCall, types: &ResultTypes) {
     cassie_binder::conditional::coerce_function(function, |argument| {
-        types.expression_type(argument)
+        if matches!(argument, Expr::StringLiteral(_)) {
+            Some(DataType::Null)
+        } else {
+            types.expression_type(argument)
+        }
     });
+}
+
+fn conditional_type(expr: &Expr, types: &ResultTypes) -> DataType {
+    if matches!(expr, Expr::StringLiteral(_)) {
+        DataType::Null
+    } else {
+        types.expression_type(expr).unwrap_or(DataType::Null)
+    }
 }
 
 pub(super) fn coerce_item(item: &mut SelectItem, types: &ResultTypes) {

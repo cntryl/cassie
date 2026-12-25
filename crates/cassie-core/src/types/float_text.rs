@@ -97,7 +97,7 @@ pub fn format_to(value: f64, output: &mut impl fmt::Write) -> fmt::Result {
         .expect("Rust scientific notation");
     let exponent = exponent.parse::<i32>().expect("Rust decimal exponent");
     let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
-    if !(-4..15).contains(&exponent) {
+    if !(-4..21).contains(&exponent) {
         return write!(output, "{mantissa}e{exponent:+03}");
     }
     let digits = if let Some(magnitude) = mantissa.strip_prefix('-') {

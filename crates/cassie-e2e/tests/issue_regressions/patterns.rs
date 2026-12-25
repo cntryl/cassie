@@ -17,7 +17,8 @@ fn should_accept_like_with_escape_on_a_catalog_name_column() {
              '/' ORDER BY nspname",
         )
         .bind(&["pg/_"])
-        .returns(&["information_schema", "public"]),
+        // Cassie keeps its graph types in the schema `cassie_graph`.
+        .returns(&["cassie_graph", "information_schema", "public"]),
     ];
 
     // Act

@@ -118,9 +118,24 @@ pub(super) fn outer_row(
     existing_row: &BatchRow,
     excluded_args: &HashMap<String, Value>,
 ) -> BatchRow {
-    let types = existing_row.shared_data_types();
     let (values, mut aliases) =
         super::subquery_outer_row(existing_row, excluded_args, context.statement).into_parts();
+    // EXCLUDED carries the target's declared types too. A null or empty array
+    // cannot supply its element type from the runtime value.
+    let types = existing_row.type_list().map(|existing| {
+        let mut types = existing.as_ref().clone();
+        types.resize(existing_row.entries().len(), crate::types::DataType::Null);
+        types.extend(
+            values[existing_row.entries().len()..]
+                .iter()
+                .map(|(name, _)| {
+                    crate::executor::scan::field_data_type(Some(context.schema), name)
+                        .cloned()
+                        .unwrap_or(crate::types::DataType::Null)
+                }),
+        );
+        std::sync::Arc::new(types)
+    });
     for field in &context.schema.fields {
         if let Some(index) = values.iter().position(|(name, _)| name == &field.name) {
             aliases.push((format!("__cassie_ambiguous__.{}", field.name).into(), index));

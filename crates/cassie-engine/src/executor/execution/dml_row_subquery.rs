@@ -15,6 +15,7 @@ use super::dml_joined::{ExecutionScope, JoinedTarget, SourceRows};
 use super::{
     check_timeout, execute_plan, BatchRow, CteContext, Expr, QueryError, QuerySource, Value,
 };
+use crate::executor::batch::RowAccess;
 use crate::executor::execution::dispatch::build_exists_logical_plan;
 use crate::executor::execution::subquery_runs::{
     self, source_qualifiers, spells, written_qualifier, Need, Subqueries,
@@ -26,6 +27,7 @@ use crate::sql::ast::{
     CteQuery, ParsedStatement, QueryStatement, RowSubqueryAssignment, SelectItem, SelectStatement,
 };
 use crate::types::row_identity::is_identity_reference;
+use crate::types::DataType;
 use cassie_runtime::{CassieError, DiagnosticError};
 
 #[path = "dml_row_subquery_owner.rs"]
@@ -601,9 +603,26 @@ struct Substitution<'a> {
 impl Substitution<'_> {
     fn substitute(&self, expr: &Expr, params: &mut Vec<Value>) -> Expr {
         match expr {
-            Expr::Column(name) => self
-                .outer_value(name)
-                .map_or_else(|| expr.clone(), |value| literal(value, params)),
+            Expr::Column(name) => {
+                let Some(value) = self.outer_value(name) else {
+                    return expr.clone();
+                };
+                let input = literal(value, params);
+                // The subquery is rebound without the fresh parameter's OID.
+                // Carry the declared type, including for a SQL NULL, without
+                // converting the array or changing its bounds.
+                match self.outer.column_type(name) {
+                    Some(data_type) if matches!(data_type.flattened(), DataType::Array(_)) => {
+                        Expr::Cast {
+                            expr: Box::new(input),
+                            data_type: data_type.clone(),
+                            source_type: None,
+                            identity: crate::sql::ast::CastIdentity::Carried,
+                        }
+                    }
+                    _ => input,
+                }
+            }
             Expr::Exists(_) => expr.clone(),
             _ => expr.map_children(|child| self.substitute(child, params)),
         }

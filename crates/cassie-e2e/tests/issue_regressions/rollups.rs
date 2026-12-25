@@ -49,7 +49,7 @@ fn should_group_sql_null_separately_from_jsonb_null_in_a_rollup() {
     ]);
     let query = || {
         sql(
-            "SELECT g IS NULL, g::text, COUNT(*) FROM ev GROUP BY time_bucket('1 hour', at), g \
+            "SELECT g IS NULL, g::text AS doc, COUNT(*) FROM ev GROUP BY time_bucket('1 hour', at), g \
              ORDER BY g",
         )
         .returns(&["f|null|1", "f|\"null\"|1", "t|NULL|1"])

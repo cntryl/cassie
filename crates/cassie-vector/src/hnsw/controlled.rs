@@ -7,8 +7,8 @@ use cassie_core::request::{
 };
 
 use super::{
-    compare_hnsw_candidates, exact_distance, graph_distance, GraphDistanceQuery, HnswCandidate,
-    HnswSearchResult, OrderedCandidateSet, SearchCandidate,
+    compare_hnsw_candidates, graph_distance, nearest::stored_candidate, GraphDistanceQuery,
+    HnswCandidate, HnswSearchResult, OrderedCandidateSet, SearchCandidate,
 };
 
 #[cfg(test)]
@@ -67,7 +67,13 @@ pub fn search_graph_with_node_loader(
     let ef_search = options.ef_search.max(limit).max(1);
     let candidates =
         search_graph_layer_loaded(metric, &distance_query, &current, 0, ef_search, &mut load);
-    build_search_result(metric, query, limit, candidates, &mut load)
+    Some(build_search_result(
+        metric,
+        &distance_query,
+        limit,
+        candidates,
+        &mut load,
+    ))
 }
 
 pub struct ControlledHnswSearchRequest<'a> {
@@ -170,15 +176,12 @@ pub fn search_graph_with_controlled_node_loader<E>(
             let _ = error;
             HnswSearchError::Allocation
         })?;
-        exact.push(HnswCandidate {
-            id: candidate.id,
-            distance: exact_distance(
-                request.metric,
-                request.query,
-                &distance_query.normalized,
-                &node,
-            ),
-        });
+        exact.push(stored_candidate(
+            candidate.id,
+            request.metric,
+            &distance_query,
+            &node,
+        ));
     }
     exact.sort_by(compare_hnsw_candidates);
     exact.truncate(request.limit.max(1));
@@ -231,29 +234,25 @@ fn load_controlled_cached_node<E>(
 
 fn build_search_result(
     metric: DistanceMetric,
-    query: &[f32],
+    query: &GraphDistanceQuery,
     limit: usize,
     candidates: Vec<SearchCandidate>,
     load: &mut impl FnMut(&str) -> Option<HnswGraphNode>,
-) -> Option<HnswSearchResult> {
-    let normalized_query = crate::normalize(query)?;
+) -> HnswSearchResult {
     let candidate_count = candidates.len();
     let mut exact = candidates
         .into_iter()
         .filter_map(|candidate| {
             let node = load(&candidate.id)?;
-            Some(HnswCandidate {
-                id: candidate.id,
-                distance: exact_distance(metric, query, &normalized_query.values, &node),
-            })
+            Some(stored_candidate(candidate.id, metric, query, &node))
         })
         .collect::<Vec<_>>();
     exact.sort_by(compare_hnsw_candidates);
     exact.truncate(limit.max(1));
-    Some(HnswSearchResult {
+    HnswSearchResult {
         candidates: exact,
         candidate_count,
-    })
+    }
 }
 
 fn greedy_layer_search_loaded(

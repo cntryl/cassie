@@ -19,6 +19,9 @@ mod embedding_workloads;
 #[path = "vector_embeddings/vectors/exact_vector_cost.rs"]
 mod exact_vector_cost;
 
+#[path = "vector_embeddings/vectors/hnsw_rows_read.rs"]
+mod hnsw_rows_read;
+
 // Formerly tests/embedding_local.rs.
 #[path = "vector_embeddings/embeddings/embedding_local.rs"]
 mod embedding_local;

@@ -193,17 +193,28 @@ the unrelated collection is scanned, hydrated, read or rewritten.
 
 - **Insertion** follows the standard algorithm: a deterministic per-identity level
   from the same level distribution a rebuild uses, greedy descent from the entry
-  point, an `ef_construction` search per layer, nearest-first neighbor selection,
-  and bidirectional links pruned to `m` closest. The entry point moves to a new
-  node that is taller than the graph.
-- **Links are symmetric.** A neighbor that overflows `m` drops its farthest link
-  and that node drops the link back. A full build keeps the same invariant, so
+  point, an `ef_construction` search per layer, neighbor selection, and
+  bidirectional links pruned to `m`. The entry point moves to a new node that is
+  taller than the graph.
+- **Selection.** Of the candidates found, a node first links those that are
+  closer to it than to each candidate linked before them, nearest first. These
+  lead in different directions. The nearest of the others fill the remaining
+  places. The nearest candidates alone would lead only into the node's own
+  cluster, and most clusters would be out of reach
+  ([#2463](https://github.com/cntryl/cassie/issues/2463)).
+- **Links are symmetric.** A neighbor that overflows `m` gives up one link and
+  that node drops the link back. It prefers a link that another of its links
+  covers, and whose other end shares a neighbor with it, so both stay connected.
+  If no link has such an end, the dropped node is linked to the nearest neighbor
+  of the overflowing node that has room. A full build keeps the same rules, so
   the in-links of any node are exactly the nodes in its own lists.
 - **Update** of a changed vector is a delete followed by an insert. An unchanged
   vector writes nothing.
-- **Deletion** unlinks the node from each neighbor on every layer, reconnects
-  the orphaned neighbors to one another when both have room (nearest first), and
-  deletes the node record. A deleted entry point is replaced by a surviving
+- **Deletion** unlinks the node from each neighbor on every layer. Orphaned
+  neighbors that are neither linked to each other nor to a common node may have
+  been connected only through the deleted one, so the nearest pair of each two
+  such parts is linked. Then the neighbors are linked to one another when both
+  have room (nearest first), and the node record is deleted. A deleted entry point is replaced by a surviving
   neighbor at the highest remaining node layer. The maintainer checks that a
   candidate owns this layer, preferring the highest shared layer and then the
   nearest candidate by distance and ID. A valid rebuild publishes a replacement
@@ -236,6 +247,16 @@ height counts still supports same-height re-election and ordinary maintenance.
 A nonempty graph that might have to lower its entry-point layer without counts
 uses the existing rebuild path. The optional JSON field requires no layout
 migration. Older readers ignore it, and IVFFlat summaries omit it.
+
+Graph version 2 marks graphs that were linked by the selection above. The layout
+is that of version 1. Startup rebuilds each graph of version 1 from the rows of
+its table before a client connects, which takes as long as creating the index.
+If the rebuild fails, the server starts and the log names the index. A graph of
+version 1 in a restored database is rebuilt by the first write to its table or by
+the next start. Until then, searches read all rows and report
+`unsupported-graph-version`. An earlier Cassie version does the same with a graph
+of version 2.
+
 A rebuilt graph estimated at 256
 KiB or less is written inside the commit. A larger one is unpublished in the
 commit (manifest and source summary deleted, readers take the labelled exact
@@ -253,7 +274,8 @@ Counters in the `vector` metrics section: `index_maintenance_commits_total`,
 Contract: the incremental graph need not equal a fresh build, but it must pass
 `cassie::vector::hnsw::graph_validity_violation` (existing neighbors tall enough
 for their layer, symmetric links, at most `m` links, entry point on the highest
-layer) and keep recall@k at or above the declared 0.90 floor. Reads still exact
+layer) and keep recall@k at or above the declared 0.90 floor. The rules above keep
+rows within reach, but they do not prove it for each graph. Reads still exact
 rerank from source rows, so the index only affects candidate recall.
 
 ### Generation labels and stale attempts
@@ -280,10 +302,10 @@ labelled fallback instead of failing the query.
    indexed field; operator-shaped (`<->`) statements fall through to the generic
    scan and are timed by query latency.
 2. Rebuild: run the index repair statement for the collection, or restart.
-   Startup reconciles IVFFlat, and publishes the normalized vectors of an index
-   that has no finished publication or no vector left. It reads no row of a
-   published index and rewrites none of its vectors. Progress is
-   visible in `vector.index_rebuilds_total`, `index_sidecar_transactions_total`
+   Startup reconciles IVFFlat, rebuilds HNSW graphs of an earlier version, and
+   publishes the normalized vectors of an index that has no finished publication
+   or no vector left. It reads no row of any other published HNSW index and
+   rewrites none of its vectors. Progress is visible in `vector.index_rebuilds_total`, `index_sidecar_transactions_total`
    and `index_sidecar_bytes_written_total`; when it finishes,
    `index_last_rebuild_micros`, `index_last_rebuild_bytes_written` and
    `index_last_rebuild_transactions` describe it.

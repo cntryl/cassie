@@ -400,6 +400,9 @@ impl Cassie {
                 .reconcile_ivfflat_indexes_at_startup(&controls.storage_request())
                 .map_err(|error| CassieError::Storage(format!("IVFFlat recovery: {error}")))?,
         );
+        self.midge
+            .rebuild_outdated_hnsw_graphs()
+            .map_err(|error| CassieError::Storage(format!("HNSW recovery: {error}")))?;
         Ok(unrepaired)
     }
 

@@ -8,7 +8,7 @@ const RECALL_FLOOR: f64 = 0.90;
 /// Deterministic modular three-dimensional fixture: row `i` is
 /// `[(7i mod 101), (13i mod 103), (29i mod 107)]` centred and scaled to
 /// `[-1, 1)`. The moduli are pairwise coprime, so rows are distinct.
-fn modular_corpus(rows: usize) -> Vec<(String, [f32; 3])> {
+pub(super) fn modular_corpus(rows: usize) -> Vec<(String, [f32; 3])> {
     let component = |value: usize, modulus: usize| {
         let value = f32::from(u16::try_from(value % modulus).expect("small residue"));
         let modulus = f32::from(u16::try_from(modulus).expect("small modulus"));

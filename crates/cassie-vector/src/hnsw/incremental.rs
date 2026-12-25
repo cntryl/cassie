@@ -8,9 +8,9 @@
 //!
 //! The graph keeps one invariant that makes deletion local: links are
 //! symmetric. Insertion links the new node both ways and, when a neighbor
-//! overflows `m`, the neighbor drops its farthest link *and* that node drops
-//! the link back. Deletion therefore finds every in-link in the deleted node's
-//! own lists, unlinks them, and reconnects the orphaned neighbors to one
+//! overflows `m`, the neighbor drops a link that it can spare *and* that node
+//! drops the link back. Deletion therefore finds every in-link in the deleted
+//! node's own lists, unlinks them, and reconnects the orphaned neighbors to one
 //! another. When the entry point is deleted, a surviving neighbor becomes the
 //! replacement only if it owns the highest surviving layer.
 //!
@@ -22,8 +22,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    deterministic_level, graph_distance, pop_nearest, GraphDistanceQuery, OrderedCandidateSet,
-    SearchCandidate, MAX_DETERMINISTIC_LAYER,
+    deterministic_level, graph_distance, neighbors, pop_nearest, GraphDistanceQuery,
+    OrderedCandidateSet, SearchCandidate, MAX_DETERMINISTIC_LAYER,
 };
 use crate::source_fingerprint::{fold_record_fingerprint, normalized_vector_record_fingerprint};
 use crate::types::{DistanceMetric, HnswGraphNode, HnswIndexOptions, NormalizedVectorRecord};
@@ -231,29 +231,84 @@ where
         Ok(())
     }
 
-    /// Keeps the `m` links of `target` closest to it. A dropped neighbor drops
-    /// its link back, so links stay symmetric.
+    /// Gives up links of `target` until `m` are left. The other end drops its link back, so links
+    /// stay symmetric.
     fn prune(&mut self, target: &str, layer: usize) -> MaintainResult<(), E> {
-        let links = self.links(target, layer)?;
-        if links.len() <= self.m {
-            return Ok(());
+        loop {
+            let links = self.links(target, layer)?;
+            if links.len() <= self.m {
+                return Ok(());
+            }
+            let query = self.query_of(target)?;
+            let ranked = self.ranked(&query, links.clone())?;
+            let (dropped, connected) = neighbors::redundant(&ranked, self.distances(), |other| {
+                let theirs = self.loaded(other)?.layers.get(layer);
+                Ok(theirs.is_some_and(|theirs| theirs.iter().any(|link| links.contains(link))))
+            })?;
+            let (_, dropped) = &ranked[dropped];
+            self.remove_link(target, dropped, layer)?;
+            self.remove_link(dropped, target, layer)?;
+            if !connected {
+                self.hand_over(dropped, target, layer)?;
+            }
         }
-        let query = self.query_of(target)?;
-        let mut ranked = Vec::with_capacity(links.len());
-        for link in links {
-            ranked.push((self.distance_to(&query, &link)?, link));
+    }
+
+    /// Links `dropped` to the neighbor of `target` that is nearest to it and has room.
+    fn hand_over(&mut self, dropped: &str, target: &str, layer: usize) -> MaintainResult<(), E> {
+        let query = self.query_of(dropped)?;
+        let others = self.links(target, layer)?;
+        for (_, other) in self.ranked(&query, others)? {
+            if self.links(&other, layer)?.len() < self.m {
+                self.push_link(dropped, &other, layer)?;
+                return self.push_link(&other, dropped, layer);
+            }
+        }
+        Ok(())
+    }
+
+    /// Loads `ids` and puts them in ascending order of distance.
+    fn ranked(
+        &mut self,
+        query: &GraphDistanceQuery,
+        ids: Vec<String>,
+    ) -> MaintainResult<Vec<(f64, String)>, E> {
+        let mut ranked = Vec::with_capacity(ids.len());
+        for id in ids {
+            ranked.push((self.distance_to(query, &id)?, id));
         }
         ranked.sort_by(|left, right| {
             left.0
                 .total_cmp(&right.0)
                 .then_with(|| left.1.cmp(&right.1))
         });
-        let dropped = ranked.split_off(self.m);
-        self.node_mut(target)?.layers[layer] = ranked.into_iter().map(|(_, id)| id).collect();
-        for (_, dropped_id) in dropped {
-            self.remove_link(&dropped_id, target, layer)?;
+        Ok(ranked)
+    }
+
+    fn loaded(&self, id: &str) -> MaintainResult<&HnswGraphNode, E> {
+        match self.cache.get(id).and_then(Option::as_ref) {
+            Some(node) => Ok(node),
+            None => inconsistent("unknown-neighbor-id"),
         }
-        Ok(())
+    }
+
+    /// Distances between nodes that are loaded already.
+    fn distances(&self) -> impl FnMut(&String, &String) -> MaintainResult<f64, E> + '_ {
+        let mut queries = BTreeMap::<String, GraphDistanceQuery>::new();
+        move |from, to| {
+            if !queries.contains_key(from) {
+                let node = self.loaded(from)?;
+                queries.insert(
+                    from.clone(),
+                    GraphDistanceQuery::from_parts(node.vector.clone(), node.magnitude),
+                );
+            }
+            Ok(graph_distance(
+                self.metric,
+                &queries[from],
+                self.loaded(to)?,
+            ))
+        }
     }
 
     fn greedy_layer_search(
@@ -360,11 +415,11 @@ where
                 if let Some(nearest) = candidates.first() {
                     current.clone_from(&nearest.id);
                 }
-                layers[layer] = candidates
+                let ranked = candidates
                     .into_iter()
-                    .take(self.m)
-                    .map(|candidate| candidate.id)
+                    .map(|candidate| (candidate.distance, candidate.id))
                     .collect();
+                layers[layer] = neighbors::select(ranked, self.m, self.distances())?;
             }
         }
         let selected = layers.clone();
@@ -442,21 +497,16 @@ where
     /// Links each orphaned neighbor to its nearest former co-neighbors that
     /// still have room, so a deleted node does not split its neighborhood.
     fn reconnect(&mut self, ring: &[String], layer: usize) -> MaintainResult<(), E> {
+        self.join_parts(ring, layer)?;
         for member in ring {
             let query = self.query_of(member)?;
             let linked = self.links(member, layer)?;
-            let mut candidates = Vec::new();
-            for other in ring {
-                if other != member && !linked.contains(other) {
-                    candidates.push((self.distance_to(&query, other)?, other.clone()));
-                }
-            }
-            candidates.sort_by(|left, right| {
-                left.0
-                    .total_cmp(&right.0)
-                    .then_with(|| left.1.cmp(&right.1))
-            });
-            for (_, other) in candidates {
+            let others = ring
+                .iter()
+                .filter(|other| *other != member && !linked.contains(other))
+                .cloned()
+                .collect();
+            for (_, other) in self.ranked(&query, others)? {
                 if self.links(member, layer)?.len() >= self.m {
                     break;
                 }
@@ -465,6 +515,44 @@ where
                 }
                 self.push_link(member, &other, layer)?;
                 self.push_link(&other, member, layer)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Links the parts of `ring` that may have been connected only through the deleted node.
+    /// Members that are linked to each other or to the same node are in one part.
+    fn join_parts(&mut self, ring: &[String], layer: usize) -> MaintainResult<(), E> {
+        let mut parts = Vec::<(Vec<&String>, BTreeSet<String>)>::new();
+        for member in ring {
+            let mut part = (vec![member], BTreeSet::from([member.clone()]));
+            part.1.extend(self.links(member, layer)?);
+            parts.retain_mut(|other| {
+                let separate = part.1.is_disjoint(&other.1);
+                if !separate {
+                    part.0.append(&mut other.0);
+                    part.1.append(&mut other.1);
+                }
+                separate
+            });
+            parts.push(part);
+        }
+        while let Some((part, _)) = parts.pop() {
+            let mut nearest: Option<(f64, &String, &String)> = None;
+            for member in part {
+                let query = self.query_of(member)?;
+                for other in parts.iter().flat_map(|(members, _)| members) {
+                    let distance = self.distance_to(&query, other)?;
+                    if nearest.is_none_or(|(least, ..)| distance.total_cmp(&least).is_lt()) {
+                        nearest = Some((distance, member, other));
+                    }
+                }
+            }
+            if let Some((_, member, other)) = nearest {
+                self.push_link(member, other, layer)?;
+                self.push_link(other, member, layer)?;
+                self.prune(member, layer)?;
+                self.prune(other, layer)?;
             }
         }
         Ok(())

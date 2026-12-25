@@ -138,7 +138,8 @@ fill, residuals, EXPLAIN labels, update/delete, rollback, transaction isolation 
 budgets. Fixtures live in `tests/support/vector_filtered.rs` and reuse
 `tests/support/ranked_search.rs`. Pages are checked against independent oracles.
 
-Fixture note: HNSW graphs built from vectors inserted in distance order, or over a strong
-density gradient, can leave regions unreachable. The fixtures therefore insert in an order
-unrelated to distance and use constant density; the strategy additionally detects and labels
-the reach-limited case instead of returning an underfilled page.
+Fixture note: HNSW graphs of version 1 could leave regions unreachable when vectors were inserted
+in distance order or over a strong density gradient. The fixtures insert in an order unrelated to
+distance and use constant density. [Version 2](vector-index-publication.md#hnsw-write-maintenance)
+links in different directions to avoid this, but does not prove it, so the strategy still detects
+and labels the reach-limited case instead of returning an underfilled page.

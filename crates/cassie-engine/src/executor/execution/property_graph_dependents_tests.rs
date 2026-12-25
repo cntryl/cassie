@@ -412,7 +412,7 @@ fn should_reject_a_schema_cascade_that_would_orphan_an_outside_graph() {
 }
 
 #[test]
-fn should_reject_dropping_a_primary_key_that_keeps_a_mapped_key_not_null() {
+fn should_keep_the_mapping_after_dropping_a_primary_key_with_a_spare_index() {
     // Arrange
     let (cassie, session) = keyed(
         "CREATE TABLE codes (code TEXT, CONSTRAINT codes_pk PRIMARY KEY (code))",
@@ -423,14 +423,23 @@ fn should_reject_dropping_a_primary_key_that_keeps_a_mapped_key_not_null() {
     );
 
     // Act
-    let nullable = state(
+    let primary = run(
         &cassie,
         &session,
         "ALTER TABLE codes DROP CONSTRAINT codes_pk",
     );
+    let nullable = state(
+        &cassie,
+        &session,
+        "ALTER TABLE codes ALTER COLUMN code DROP NOT NULL",
+    );
+    let spare = state(&cassie, &session, "DROP INDEX codes_code_spare");
 
     // Assert
+    assert!(primary.is_ok());
     assert_eq!(nullable, "2BP01");
+    assert_eq!(spare, "2BP01");
+    assert!(graph(&cassie, "coded").is_some());
 }
 
 #[test]

@@ -33,7 +33,15 @@ fn scope_for(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Option<RowScope> {
-    let (path, alias, listed) = match &select.source {
+    source_scope(&select.source, catalog, context)
+}
+
+fn source_scope(
+    source: &QuerySource,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Option<RowScope> {
+    let (path, alias, listed) = match source {
         QuerySource::Collection(path) => (path, None, &[][..]),
         QuerySource::Aliased {
             source,
@@ -89,6 +97,25 @@ fn scope_for(
         listed: listed.to_vec(),
         schema_types,
     })
+}
+
+/// A row named inside a subquery uses qualified columns, so a column of the
+/// inner SELECT cannot capture a field of the enclosing row.
+pub(super) fn qualified_row(
+    source: &QuerySource,
+    name: &str,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Option<Expr> {
+    let scope = source_scope(source, catalog, context)?;
+    if !scope.is_whole_row_name(name) {
+        return None;
+    }
+    let fields = scope
+        .column_names()
+        .map(|field| Expr::Column(format!("{}.{field}", scope.binding)))
+        .collect();
+    Some(scope.row_value(fields))
 }
 
 pub(super) fn row_constructor(args: Vec<Expr>) -> Expr {
@@ -152,8 +179,12 @@ impl RowScope {
     }
 
     fn whole_row(&self) -> Expr {
+        self.row_value(self.columns())
+    }
+
+    fn row_value(&self, columns: Vec<Expr>) -> Expr {
         Expr::Cast {
-            expr: Box::new(row_constructor(self.columns())),
+            expr: Box::new(row_constructor(columns)),
             data_type: DataType::Composite(self.row_type.clone()),
             source_type: None,
             identity: CastIdentity::Scalar,

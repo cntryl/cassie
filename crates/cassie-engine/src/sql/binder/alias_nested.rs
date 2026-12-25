@@ -198,7 +198,21 @@ fn source(
         } => {
             expression(on, scope, outer)?;
             self::source(left, scope, outer)?;
-            self::source(right, scope, outer)?;
+            // A lateral right input sees the preceding left relation before
+            // a more distant alias of the same name. The right input's own
+            // alias is still outside its definition.
+            if super::join_using::lateral_source(right)
+                && outer.iter().any(|space| shadows(left, &space.name))
+            {
+                let visible = outer
+                    .iter()
+                    .copied()
+                    .filter(|space| !shadows(left, &space.name))
+                    .collect::<Vec<_>>();
+                self::source(right, scope, &visible)?;
+            } else {
+                self::source(right, scope, outer)?;
+            }
         }
         // These namespaces belong to a lexical ancestor. The separate
         // same-level source rewrite still requires LATERAL.

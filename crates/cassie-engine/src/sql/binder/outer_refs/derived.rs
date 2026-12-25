@@ -2,9 +2,11 @@
 //! enclosing query on. Binding inside it knows such a column by name only and
 //! would take its output for text, so the column is written with its type.
 
-use super::columns::{named, Relation};
+use super::columns::{self, named, Relation};
 use super::{column, Level, Reference, Walk};
-use crate::sql::ast::{Expr, QueryStatement, SelectItem, SelectStatement};
+use crate::sql::ast::{
+    CastIdentity, Expr, QuerySource, QueryStatement, SelectItem, SelectStatement,
+};
 use crate::sql::ColumnIdentifierPath;
 use crate::types::DataType;
 use cassie_runtime::CassieError;
@@ -21,6 +23,122 @@ pub(super) fn names_label(name: &str, labels: &[String]) -> bool {
 }
 
 impl Walk<'_> {
+    /// Walks the subqueries of a `FROM` item. `preceding` holds the items that
+    /// a lateral one also sees.
+    pub(super) fn source(
+        &mut self,
+        source: &mut QuerySource,
+        preceding: &mut Vec<QuerySource>,
+    ) -> Result<(), CassieError> {
+        match source {
+            QuerySource::Collection(_) | QuerySource::Cte(_) | QuerySource::SingleRow => Ok(()),
+            QuerySource::Aliased { source, .. } => self.source(source, preceding),
+            QuerySource::Values { rows } => {
+                let level = self.preceding_level(preceding);
+                for expr in rows.iter_mut().flatten() {
+                    self.expr(expr, &level)?;
+                    if !self.enclosing.is_empty() {
+                        self.carry_value_columns(expr, &level)?;
+                    }
+                }
+                Ok(())
+            }
+            QuerySource::TableSample {
+                source,
+                rate,
+                repeatable,
+                ..
+            } => {
+                self.source(source, preceding)?;
+                let level = self.preceding_level(preceding);
+                std::iter::once(rate)
+                    .chain(repeatable)
+                    .try_for_each(|expr| self.expr(expr, &level))
+            }
+            QuerySource::TableFunction { function, .. } => {
+                // The set functions of a select list may read its aggregates.
+                let level = if crate::sql::ast::SELECT_SET_FUNCTIONS == function.name {
+                    self.level(preceding.clone())
+                } else {
+                    self.preceding_level(preceding)
+                };
+                function
+                    .expressions_mut()
+                    .try_for_each(|expr| self.expr(expr, &level))
+            }
+            QuerySource::Subquery {
+                select, lateral, ..
+            } => {
+                if *lateral {
+                    let level = self.preceding_level(preceding);
+                    self.enclosing.push(level);
+                    let walked = self.select(select);
+                    self.type_passed_on(select, &[]);
+                    self.enclosing.pop();
+                    walked?;
+                } else {
+                    self.select(select)?;
+                    self.type_passed_on(select, &[]);
+                }
+                self.list_starred_columns(select).map(drop)
+            }
+            QuerySource::Join {
+                left, right, on, ..
+            } => {
+                self.source(left, preceding)?;
+                preceding.push(left.as_ref().clone());
+                let walked = self.source(right, preceding);
+                preceding.pop();
+                walked?;
+                let level = self.level(vec![left.as_ref().clone(), right.as_ref().clone()]);
+                self.expr(on, &level.without("JOIN conditions"))
+            }
+        }
+    }
+
+    /// A VALUES expression reads a column from an enclosing query, with the
+    /// column's own type. Its later binding has only the outer row's names.
+    fn carry_value_columns(&self, expr: &mut Expr, local: &Level) -> Result<(), CassieError> {
+        if let Expr::Column(name) = expr {
+            let owner = self
+                .level_of(name, local)
+                .and_then(|depth| self.enclosing.get(depth));
+            if let Some(data_type) =
+                owner.and_then(|level| columns::type_of(name, &self.relations(level)))
+            {
+                *expr = Expr::Cast {
+                    expr: Box::new(Expr::Column(std::mem::take(name))),
+                    data_type,
+                    source_type: None,
+                    identity: CastIdentity::Carried,
+                };
+            }
+            return Ok(());
+        }
+        expr.try_visit_children_mut(|child| self.carry_value_columns(child, local))
+    }
+
+    pub(super) fn whole_row(&self, name: &str, local: &Level) -> Option<Expr> {
+        if self.enclosing.is_empty() || ColumnIdentifierPath::parse(name).ok()?.is_qualified() {
+            return None;
+        }
+        let level = self
+            .enclosing
+            .get(self.level_of(name, local)?)
+            .unwrap_or(local);
+        let [source] = level.sources.as_slice() else {
+            return None;
+        };
+        if let QuerySource::Collection(path) = source {
+            if crate::sql::cte_identity::reference_name(path)
+                .is_some_and(|name| self.ctes[..level.ctes].iter().any(|cte| cte.name == name))
+            {
+                return None;
+            }
+        }
+        super::super::whole_row::qualified_row(source, name, self.catalog, self.context)
+    }
+
     /// The column of an enclosing query that the bare `name` reads, where the
     /// rows around the subquery do not hold it under this name.
     ///

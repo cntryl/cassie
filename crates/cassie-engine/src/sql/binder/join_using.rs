@@ -151,7 +151,7 @@ impl<'a, 'b> UsingScope<'a, 'b> {
     }
 }
 
-fn lateral_source(source: &QuerySource) -> bool {
+pub(super) fn lateral_source(source: &QuerySource) -> bool {
     match source {
         QuerySource::Subquery { lateral, .. } | QuerySource::TableFunction { lateral, .. } => {
             *lateral

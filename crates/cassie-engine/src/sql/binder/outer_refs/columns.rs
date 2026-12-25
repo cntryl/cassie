@@ -394,6 +394,13 @@ impl Sources<'_> {
         let mut spelled = false;
         let mut projection = Vec::with_capacity(select.projection.len());
         for item in std::mem::take(&mut select.projection) {
+            // The JOIN USING binder expands this star from the merged key
+            // expressions, including a cast of the preserved left value.
+            // Spelling it here would use the type of the left input alone.
+            if matches!(item, SelectItem::Wildcard) && joins_by_key(&select.source) {
+                projection.push(item);
+                continue;
+            }
             let columns = match starred(&item, &relations) {
                 None => {
                     projection.push(item);

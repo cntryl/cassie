@@ -41,7 +41,7 @@ impl<'a, 'c> ReferenceScope<'a, 'c> {
         let Some(nested) = self.nested else {
             return Ok(());
         };
-        super::inner_qualifiers::validate(statement, nested.catalog, nested.ctes)
+        super::inner_qualifiers::validate(statement, nested.catalog, nested.ctes, nested.context)
     }
 
     fn validate_nested(

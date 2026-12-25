@@ -33,6 +33,15 @@ fn should_read_an_outer_column_inside_values() {
     let script = [
         sql("SELECT (SELECT q.a + 1 FROM (VALUES (s.k)) q(a)) FROM s ORDER BY s.k")
             .returns(&["2", "3"]),
+        sql("SELECT (SELECT q.a FROM (VALUES (s.k + 1)) q(a)) FROM s ORDER BY s.k")
+            .returns(&["2", "3"]),
+        sql("SELECT s.k FROM s WHERE EXISTS (SELECT 1 FROM (VALUES (s.k)) q(a) WHERE q.a = 2)")
+            .returns(&["2"]),
+        sql(
+            "SELECT (SELECT (SELECT q.a FROM (VALUES (s.k)) q(a)) FROM s WHERE s.k = 2) \
+             FROM s ORDER BY s.k",
+        )
+        .returns(&["2", "2"]),
         sql("SELECT (SELECT q.a FROM (SELECT public.s.k AS a) q) FROM public.s ORDER BY 1")
             .returns(&["1", "2"]),
         sql(
@@ -61,6 +70,10 @@ fn should_compare_a_whole_row_of_the_outer_query() {
     let script = [
         sql("SELECT count(*) FROM g WHERE EXISTS (SELECT 1 FROM g k WHERE k = g)").returns(&["2"]),
         sql("SELECT count(*) FROM v WHERE EXISTS (SELECT 1 FROM v k WHERE k = v)").returns(&["2"]),
+        sql("SELECT count(*) FROM g WHERE EXISTS (SELECT 1 FROM g k WHERE k = g AND k.x = 1)")
+            .returns(&["1"]),
+        sql("SELECT count(*) FROM g o WHERE NOT EXISTS (SELECT 1 FROM g k WHERE k = o)")
+            .returns(&["0"]),
     ];
 
     // Act
@@ -135,6 +148,12 @@ fn should_read_the_table_of_a_subquery_from_the_current_database() {
         on("e", "SELECT (SELECT b.i FROM u b)")
             .in_database("o4")
             .returns(&["22"]),
+        on("e", "SELECT (SELECT b.i FROM u b JOIN t c ON c.i = b.i)")
+            .in_database("o4")
+            .returns(&["22"]),
+        on("b", "SELECT (SELECT b.i FROM u b)")
+            .in_database("o1")
+            .fails("42703"),
         on(
             "e",
             "SELECT k FROM s o WHERE EXISTS (SELECT 1 FROM s b WHERE b.i = o.i)",

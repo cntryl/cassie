@@ -26,6 +26,30 @@ fn should_keep_the_shared_type_of_a_using_key() {
 
 /// Refs #2255.
 #[test]
+fn should_keep_a_widened_using_key_when_the_right_row_is_missing() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t1 (k INT, x INT)",
+        "CREATE TABLE t2 (k BIGINT, y INT)",
+        "CREATE TABLE t3 (k INT, z INT)",
+        "INSERT INTO t1 VALUES (9, 1)",
+        "INSERT INTO t3 VALUES (5, 2)",
+    ]);
+    let statement =
+        sql("SELECT * FROM (SELECT *, 2 AS id FROM t1 LEFT JOIN t2 USING (k) CROSS JOIN t3) s")
+            .names(&["k", "x", "y", "k", "z", "id"])
+            .types(&[20, 23, 23, 23, 23, 23])
+            .returns(&["9|1|NULL|5|2|2"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2255.
+#[test]
 fn should_join_using_a_key_called_id_beside_another_id_column() {
     // Arrange
     let mut database = Database::with(&[
@@ -76,10 +100,38 @@ fn should_join_a_table_to_unnest_of_an_outer_column_with_on() {
              t2.id = u.v WHERE t2.n = 'a')",
         )
         .returns(&["1"]),
+        sql(
+            "SELECT id FROM c WHERE EXISTS (SELECT 1 FROM t2 JOIN unnest(c.arr) AS u(v) ON \
+             u.v = t2.id WHERE t2.n = 'a')",
+        )
+        .returns(&["1"]),
     ];
 
     // Act
     let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2532.
+#[test]
+fn should_read_the_nearest_alias_in_a_lateral_derived_table() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE users (id INT PRIMARY KEY)",
+        "CREATE TABLE posts (uid INT)",
+        "INSERT INTO users VALUES (1)",
+        "INSERT INTO posts VALUES (1)",
+    ]);
+    let statement = sql("SELECT u.id, p.m FROM users u LEFT JOIN LATERAL (\
+         SELECT q.m FROM (SELECT * FROM posts p WHERE p.uid = u.id) p \
+         LEFT JOIN LATERAL (SELECT v.id AS m FROM (SELECT id FROM users v WHERE v.id = p.uid) v) q \
+         ON true) p ON true")
+    .returns(&["1|1"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");

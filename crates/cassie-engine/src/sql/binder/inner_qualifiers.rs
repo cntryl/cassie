@@ -1,7 +1,7 @@
 //! A qualified reference binds to the innermost FROM item that defines its qualifier, so a
 //! subquery alias that reuses an enclosing alias hides the enclosing table's columns.
-use super::{Catalog, CteScope, Expr, HashSet, SelectItem};
-use crate::sql::ast::{ParsedStatement, QuerySource, QueryStatement};
+use super::{BindingContext, Catalog, CteScope, Expr, HashSet, SelectItem};
+use crate::sql::ast::{IdentifierPath, ParsedStatement, QuerySource, QueryStatement};
 use cassie_runtime::CassieError;
 
 /// Rejects a plain qualified column of `statement` whose qualifier names one of its own FROM
@@ -10,23 +10,28 @@ pub(super) fn validate(
     statement: &ParsedStatement,
     catalog: &Catalog,
     ctes: &CteScope<'_>,
+    context: &BindingContext,
 ) -> Result<(), CassieError> {
     let QueryStatement::Select(select) = &statement.statement else {
         return Ok(());
     };
-    validate_join_predicates(&select.source, catalog, ctes)?;
+    if !select.ctes.is_empty() {
+        // The local WITH definitions will be available during actual binding.
+        return Ok(());
+    }
+    validate_join_predicates(&select.source, catalog, ctes, context)?;
     // Only base tables without column aliases list their columns completely here; table
     // functions, graph tables and other sources keep the diagnostics of the binding that follows.
     if !base_tables_only(&select.source) {
         return Ok(());
     }
-    let Ok(fields) = super::select::source_fields(catalog, &select.source, ctes) else {
+    let Ok(fields) = local_fields(catalog, &select.source, ctes, context) else {
         return Ok(());
     };
     if fields.contains("*") {
         return Ok(());
     }
-    let scope = Scope::new(&fields, catalog, ctes);
+    let scope = Scope::new(&fields, catalog, ctes, context);
     for item in &select.projection {
         match item {
             SelectItem::Column { name, .. } => scope.column(name)?,
@@ -55,6 +60,7 @@ fn validate_join_predicates(
     source: &QuerySource,
     catalog: &Catalog,
     ctes: &CteScope<'_>,
+    context: &BindingContext,
 ) -> Result<(), CassieError> {
     let QuerySource::Join {
         left, right, on, ..
@@ -62,14 +68,14 @@ fn validate_join_predicates(
     else {
         return Ok(());
     };
-    validate_join_predicates(left, catalog, ctes)?;
-    validate_join_predicates(right, catalog, ctes)?;
+    validate_join_predicates(left, catalog, ctes, context)?;
+    validate_join_predicates(right, catalog, ctes, context)?;
     if !on.any_descendant_or_self(
         &mut |expr| matches!(expr, Expr::Column(name) if name.contains('.')),
     ) {
         return Ok(());
     }
-    let Ok(fields) = super::select::source_fields(catalog, source, ctes) else {
+    let Ok(fields) = local_fields(catalog, source, ctes, context) else {
         // A nested WITH or other deferred source may supply the schema when
         // the subquery is fully bound.
         return Ok(());
@@ -77,7 +83,66 @@ fn validate_join_predicates(
     if fields.contains("*") {
         return Ok(());
     }
-    Scope::new(&fields, catalog, ctes).expression(on)
+    Scope::new(&fields, catalog, ctes, context).expression(on)
+}
+
+/// The early check sees the written FROM, before the ordinary binder has
+/// resolved the current database or lowered an explicit column alias list.
+fn local_fields(
+    catalog: &Catalog,
+    source: &QuerySource,
+    ctes: &CteScope<'_>,
+    context: &BindingContext,
+) -> Result<HashSet<String>, CassieError> {
+    let mut resolved = source.clone();
+    let mut aliases = HashSet::new();
+    resolve(&mut resolved, catalog, ctes, context, &mut aliases)?;
+    let mut fields = super::select::source_fields(catalog, &resolved, ctes)?;
+    fields.extend(aliases);
+    Ok(fields)
+}
+
+fn resolve(
+    source: &mut QuerySource,
+    catalog: &Catalog,
+    ctes: &CteScope<'_>,
+    context: &BindingContext,
+    aliases: &mut HashSet<String>,
+) -> Result<(), CassieError> {
+    match source {
+        QuerySource::Collection(path) => {
+            if let Some(name) = crate::sql::cte_identity::reference_name(path)
+                .filter(|name| ctes.get(name).is_some())
+            {
+                *source = QuerySource::Cte(name.to_owned());
+            } else {
+                let resolved = super::resolve_relation_path(path, catalog, context)?;
+                *path = IdentifierPath::parse(&resolved).map_err(CassieError::Planner)?;
+            }
+        }
+        QuerySource::Aliased {
+            source,
+            alias,
+            column_aliases,
+        } => {
+            let qualifier = cassie_binder::aliases::qualifier(alias);
+            aliases.extend(
+                column_aliases
+                    .iter()
+                    .map(|field| format!("{qualifier}.{field}")),
+            );
+            resolve(source, catalog, ctes, context, aliases)?;
+        }
+        QuerySource::Join { left, right, .. } => {
+            resolve(left, catalog, ctes, context, aliases)?;
+            resolve(right, catalog, ctes, context, aliases)?;
+        }
+        QuerySource::TableSample { source, .. } => {
+            resolve(source, catalog, ctes, context, aliases)?
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn base_tables_only(source: &QuerySource) -> bool {
@@ -99,10 +164,16 @@ struct Scope<'a> {
     fields: &'a HashSet<String>,
     catalog: &'a Catalog,
     ctes: &'a CteScope<'a>,
+    context: &'a BindingContext,
 }
 
 impl<'a> Scope<'a> {
-    fn new(fields: &'a HashSet<String>, catalog: &'a Catalog, ctes: &'a CteScope<'a>) -> Self {
+    fn new(
+        fields: &'a HashSet<String>,
+        catalog: &'a Catalog,
+        ctes: &'a CteScope<'a>,
+        context: &'a BindingContext,
+    ) -> Self {
         Self {
             qualifiers: fields
                 .iter()
@@ -115,14 +186,19 @@ impl<'a> Scope<'a> {
             fields,
             catalog,
             ctes,
+            context,
         }
     }
 
     fn expression(&self, expr: &Expr) -> Result<(), CassieError> {
         match expr {
             Expr::Column(name) => return self.column(name),
-            Expr::Exists(statement) => return validate(statement, self.catalog, self.ctes),
-            Expr::Subquery(subquery) => validate(&subquery.query, self.catalog, self.ctes)?,
+            Expr::Exists(statement) => {
+                return validate(statement, self.catalog, self.ctes, self.context)
+            }
+            Expr::Subquery(subquery) => {
+                validate(&subquery.query, self.catalog, self.ctes, self.context)?
+            }
             _ => {}
         }
         expr.try_visit_children(|child| self.expression(child))

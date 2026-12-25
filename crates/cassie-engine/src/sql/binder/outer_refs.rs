@@ -353,75 +353,6 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    /// Walks the subqueries of a `FROM` item. `preceding` holds the items that
-    /// a lateral one also sees.
-    fn source(
-        &mut self,
-        source: &mut QuerySource,
-        preceding: &mut Vec<QuerySource>,
-    ) -> Result<(), CassieError> {
-        match source {
-            QuerySource::Collection(_) | QuerySource::Cte(_) | QuerySource::SingleRow => Ok(()),
-            QuerySource::Aliased { source, .. } => self.source(source, preceding),
-            QuerySource::Values { rows } => {
-                let level = self.preceding_level(preceding);
-                rows.iter_mut()
-                    .flatten()
-                    .try_for_each(|expr| self.expr(expr, &level))
-            }
-            QuerySource::TableSample {
-                source,
-                rate,
-                repeatable,
-                ..
-            } => {
-                self.source(source, preceding)?;
-                let level = self.preceding_level(preceding);
-                std::iter::once(rate)
-                    .chain(repeatable)
-                    .try_for_each(|expr| self.expr(expr, &level))
-            }
-            QuerySource::TableFunction { function, .. } => {
-                // The set functions of a select list may read its aggregates.
-                let level = if crate::sql::ast::SELECT_SET_FUNCTIONS == function.name {
-                    self.level(preceding.clone())
-                } else {
-                    self.preceding_level(preceding)
-                };
-                function
-                    .expressions_mut()
-                    .try_for_each(|expr| self.expr(expr, &level))
-            }
-            QuerySource::Subquery {
-                select, lateral, ..
-            } => {
-                if *lateral {
-                    let level = self.preceding_level(preceding);
-                    self.enclosing.push(level);
-                    let walked = self.select(select);
-                    self.type_passed_on(select, &[]);
-                    self.enclosing.pop();
-                    walked?;
-                } else {
-                    self.select(select)?;
-                    self.type_passed_on(select, &[]);
-                }
-                self.list_starred_columns(select).map(drop)
-            }
-            QuerySource::Join {
-                left, right, on, ..
-            } => {
-                self.source(left, preceding)?;
-                preceding.push(left.as_ref().clone());
-                let walked = self.source(right, preceding);
-                preceding.pop();
-                walked?;
-                let level = self.level(vec![left.as_ref().clone(), right.as_ref().clone()]);
-                self.expr(on, &level.without("JOIN conditions"))
-            }
-        }
-    }
-
     fn item(&mut self, item: &mut SelectItem, local: &Level) -> Result<(), CassieError> {
         if self.arguments.is_some() && matches!(item, SelectItem::Column { .. }) {
             self.argument_item(item, local);
@@ -484,6 +415,11 @@ impl<'a> Walk<'a> {
                     *expr = parameter;
                     self.changed = true;
                 }
+                return Ok(());
+            }
+            if let Some(row) = self.whole_row(name, local) {
+                *expr = row;
+                self.changed = true;
                 return Ok(());
             }
             if let Some(found) = self.resolve(name, local)? {

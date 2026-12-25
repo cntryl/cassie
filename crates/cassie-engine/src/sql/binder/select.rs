@@ -439,6 +439,21 @@ fn bind_query_source_with_lateral_fields(
 ) -> Result<QuerySource, CassieError> {
     match source {
         QuerySource::Values { mut rows } => {
+            // A carried column still needs an outer row at execution. Without
+            // that row the standalone subquery plan must be retried per row.
+            for expression in rows.iter().flatten() {
+                if expression.any_descendant_or_self(&mut |node| {
+                    matches!(node, Expr::Cast { identity: crate::sql::ast::CastIdentity::Carried, expr, .. }
+                        if matches!(expr.as_ref(), Expr::Column(_)))
+                }) {
+                    super::references::validate_expression(
+                        expression,
+                        lateral_scope.enclosing,
+                        &HashSet::new(),
+                        false,
+                    )?;
+                }
+            }
             let user_functions = crate::catalog::function_resolution::functions_for_scope(
                 &catalog.list_functions(),
                 &context.database,

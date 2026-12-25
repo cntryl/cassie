@@ -202,7 +202,9 @@ pub(super) fn source_types(
         parameter_types,
     )?
     .of_write(source_reads_relations(source));
-    Ok(with_source_fields(types, &source.fields))
+    let untyped =
+        super::outer_refs::untyped_nulls::source_columns(&source.source, ctes, (catalog, context));
+    Ok(with_source_fields(types, &source.fields).with_untyped_nulls(untyped))
 }
 
 fn with_source_fields(types: ResultTypes, fields: &[MutationSourceField]) -> ResultTypes {

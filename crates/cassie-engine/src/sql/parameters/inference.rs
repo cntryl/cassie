@@ -12,6 +12,7 @@ use crate::sql::{
     ast, binder, column_expr_type, field_type_for_column, FieldTypeMap, QueryStatement,
 };
 use crate::types::DataType;
+use std::collections::HashMap;
 
 #[path = "subquery_parameters.rs"]
 mod subquery_parameters;
@@ -129,7 +130,7 @@ pub(super) fn infer_source_parameter_type_oids(
             for expr in rows.iter().flatten() {
                 infer_parameter_type_oids_expr(expr, field_types, catalog, oids);
             }
-            if let Ok(schema) = binder::values::schema(rows, &Default::default(), &oids.oids) {
+            if let Ok(schema) = binder::values::schema(rows, &HashMap::new(), &oids.oids) {
                 for row in rows {
                     for (expr, field) in row.iter().zip(&schema.fields) {
                         if let ast::Expr::Param(index) = expr {

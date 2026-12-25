@@ -197,9 +197,9 @@ fn create_materialized_relation(
             }
 
             if build_before_publish {
-                let built = build_active_version(cassie, &mut metadata, user_functions, controls)
+                let result = build_active_version(cassie, &mut metadata, user_functions, controls)
                     .and_then(|count| super::command_output::counted("SELECT", count, controls));
-                match built {
+                match result {
                     Ok(result) => output = result,
                     Err(error) => {
                         discard_unpublished_output(cassie, &metadata);
@@ -208,16 +208,14 @@ fn create_materialized_relation(
                 }
             }
 
-            if let Some(output) = metadata.active_output_collection() {
-                if let Some(session) = session {
-                    session.retain_private_materialized_output(
-                        &cassie.midge,
-                        &cassie.default_database,
-                        name,
-                        output,
-                        controls,
-                    )?;
-                }
+            if let (Some(output), Some(session)) = (metadata.active_output_collection(), session) {
+                session.retain_private_materialized_output(
+                    &cassie.midge,
+                    &cassie.default_database,
+                    name,
+                    output,
+                    controls,
+                )?;
             }
             if let Err(error) = cassie.midge.put_projection_metadata(&metadata) {
                 if build_before_publish {

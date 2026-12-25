@@ -99,7 +99,7 @@ pub(super) fn rewrite(
     };
     let filter = filter.filter(|expr| {
         let name = written.alias.map_or_else(
-            || crate::catalog::local_name(&written.table.to_string()),
+            || crate::catalog::local_name(written.table.as_ref()),
             str::to_owned,
         );
         expr.any_descendant_or_self(
@@ -116,27 +116,7 @@ pub(super) fn rewrite(
         })?;
     }
     if let Some(target) = &target {
-        for item in &mut *returning {
-            let call = match &*item {
-                SelectItem::Function { function, .. } => function,
-                SelectItem::Expr {
-                    expr: Expr::Function(call),
-                    ..
-                } => call.as_ref(),
-                _ => continue,
-            };
-            if call.name != crate::sql::ast::FIELD_ACCESS_FUNCTION {
-                continue;
-            }
-            if let [Expr::Column(name), Expr::StringLiteral(field)] = call.args.as_slice() {
-                if field == crate::sql::ast::FIELD_ACCESS_ALL && target.is_named(name) {
-                    *item = SelectItem::Column {
-                        name: format!("{}.*", target.qualifier),
-                        alias: None,
-                    };
-                }
-            }
-        }
+        expand_target_stars(returning, target);
     }
     let row = |name: &str| match (&target, &written.source) {
         (Some(target), _) if target.is_named(name) => Ok(Some(target.row.clone())),
@@ -146,6 +126,30 @@ pub(super) fn rewrite(
     returning
         .iter_mut()
         .try_for_each(|item| rewrite_item(item, &row))
+}
+
+fn expand_target_stars(returning: &mut [SelectItem], target: &TargetRow) {
+    for item in returning {
+        let call = match &*item {
+            SelectItem::Function { function, .. } => function,
+            SelectItem::Expr {
+                expr: Expr::Function(call),
+                ..
+            } => call.as_ref(),
+            _ => continue,
+        };
+        if call.name != crate::sql::ast::FIELD_ACCESS_FUNCTION {
+            continue;
+        }
+        if let [Expr::Column(name), Expr::StringLiteral(field)] = call.args.as_slice() {
+            if field == crate::sql::ast::FIELD_ACCESS_ALL && target.is_named(name) {
+                *item = SelectItem::Column {
+                    name: format!("{}.*", target.qualifier),
+                    alias: None,
+                };
+            }
+        }
+    }
 }
 
 fn rewrite_queries(

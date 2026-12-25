@@ -130,8 +130,8 @@ pub fn normalize_new_relation_path(
     let parsed = path.parsed_name().map_err(CassieError::Planner)?;
     let target_schema = match &parsed {
         ParsedName::Unqualified(_) => Some(context.current_schema().to_string()),
-        ParsedName::SchemaQualified { schema, .. } => Some(schema.clone()),
-        ParsedName::DatabaseQualified { schema, .. } => Some(schema.clone()),
+        ParsedName::SchemaQualified { schema, .. }
+        | ParsedName::DatabaseQualified { schema, .. } => Some(schema.clone()),
     };
     if target_schema.is_some_and(|schema| is_system_schema(&schema)) {
         return Err(CassieError::InsufficientPrivilege);

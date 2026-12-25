@@ -787,7 +787,7 @@ fn should_keep_the_open_duration_for_due_batches_after_reopen() {
     assert_eq!(completed.pending_cutoff_us, None);
     assert_eq!(before_next_window, vec![vec![Value::Int64(257)]]);
     assert_eq!(next.command(), "ENFORCE RETENTION 1");
-    assert!(rows(&reopened).is_empty());
+    assert_eq!(rows(&reopened), Vec::<Vec<Value>>::new());
 }
 
 #[test]

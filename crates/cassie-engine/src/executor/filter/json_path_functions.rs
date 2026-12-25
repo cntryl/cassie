@@ -290,12 +290,13 @@ fn evaluate_jsonpath_function(
 
 fn silent_result(kind: JsonFunction) -> PathResult {
     match kind {
-        JsonFunction::PathExists | JsonFunction::PathExistsTz => PathResult::Match(None),
+        JsonFunction::PathExists | JsonFunction::PathExistsTz | JsonFunction::PathMatchTz => {
+            PathResult::Match(None)
+        }
         JsonFunction::PathQueryArray | JsonFunction::PathQueryArrayTz => {
             PathResult::Array(Vec::new())
         }
         JsonFunction::PathQueryFirst | JsonFunction::PathQueryFirstTz => PathResult::First(None),
-        JsonFunction::PathMatchTz => PathResult::Match(None),
         _ => unreachable!("path function dispatch selects a path function"),
     }
 }

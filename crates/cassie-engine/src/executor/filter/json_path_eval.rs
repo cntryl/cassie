@@ -1,4 +1,4 @@
-//! SQL/JSON path evaluation shared by operators, functions and JSON_TABLE.
+//! SQL/JSON path evaluation shared by operators, functions and `JSON_TABLE`.
 //!
 //! Keep grammar validation and item methods in sql-json-path. Its lax member
 //! accessor discards earlier matches on a missing key, its descendant accessor
@@ -261,12 +261,12 @@ fn chain(text: &str, strict: bool) -> Option<(Vec<Step>, bool)> {
                 steps.push(Step::Subscript { array, scalar });
             }
             rest = suffix;
-        } else if rest.starts_with('?') {
+        } else if let Some(filter) = rest.strip_prefix('?') {
             // A suffix using the root must retain the original document.
             if rest.contains('$') {
                 return None;
             }
-            let condition = rest[1..]
+            let condition = filter
                 .trim()
                 .strip_prefix('(')
                 .and_then(|text| text.strip_suffix(')'));

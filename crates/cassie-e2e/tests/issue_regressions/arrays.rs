@@ -299,6 +299,11 @@ fn should_type_the_element_parameter_of_array_append() {
             .parameter_types(&[25])
             .completes("UPDATE 1"),
         sql("SELECT tags FROM ev").returns(&["{p,q,r}"]),
+        sql("UPDATE ev SET tags = array_prepend($1, tags) WHERE id = 1")
+            .bind(&["a"])
+            .parameter_types(&[25])
+            .completes("UPDATE 1"),
+        sql("SELECT tags FROM ev").returns(&["{a,p,q,r}"]),
     ];
 
     // Act

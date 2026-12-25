@@ -727,6 +727,10 @@ impl Fold<'_, '_> {
                 result = Summary::known(oid);
             }
         }
+        // An all-unknown CASE resolves to text once every result has been visited.
+        if result.oid == 705 {
+            result = Summary::known(25);
+        }
         if result.oid == 16 {
             for (_, value) in branches {
                 check_controls(self.controls)?;

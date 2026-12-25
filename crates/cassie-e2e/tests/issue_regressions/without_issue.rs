@@ -379,6 +379,7 @@ fn should_read_untyped_parameters_in_every_branch_of_a_case() {
     ]);
     let script = [
         sql("SELECT CASE WHEN id = 1 THEN $1 ELSE $2 END FROM t ORDER BY id")
+            .parameter_types(&[25, 25])
             .bind(&["a", "b"])
             .returns(&["a", "b"]),
     ];

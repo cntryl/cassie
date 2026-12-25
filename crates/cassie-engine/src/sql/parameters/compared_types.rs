@@ -183,8 +183,8 @@ pub(super) fn infer_quantified(
     true
 }
 
-/// `NULLIF` compares its two arguments, and `array_position` the elements of an
-/// array with a value, so each side gives a parameter on the other its type.
+/// For a comparison or a single-element array operation, either operand
+/// can determine the type of an undeclared parameter on the other side.
 pub(super) fn infer_compared_arguments(
     function: &ast::FunctionCall,
     function_id: FunctionId,
@@ -202,7 +202,11 @@ pub(super) fn infer_compared_arguments(
                 }
             }
         }
-        (FunctionId::ArrayPosition | FunctionId::ArrayPositions, [array, value, ..]) => {
+        (
+            FunctionId::ArrayPosition | FunctionId::ArrayPositions | FunctionId::ArrayAppend,
+            [array, value, ..],
+        )
+        | (FunctionId::ArrayPrepend, [value, array]) => {
             if let Some(element) = column_expr_type(array, field_types).and_then(element_of) {
                 infer_parameter_type_from_expected_expr(value, &element, oids);
             } else if let Some(data_type) = column_expr_type(value, field_types).and_then(array_of)

@@ -9,7 +9,8 @@ use super::super::{
     resolve_relation_path, virtual_views, BindingContext, Catalog, CollectionSchema, Expr,
     SelectItem,
 };
-use super::mutations::{collection_qualifier, names_cte, relation_key};
+use super::ambiguity;
+use super::mutations::{collection_qualifier, names_cte, relation_key, JoinedScope};
 use crate::sql::ast::{
     ArraySubscript, CommonTableExpression, CteQuery, DeleteStatement, IdentifierPath, MergeAction,
     MergeMatch, MergeStatement, MutationSourceField, ParsedStatement, QuerySource, QueryStatement,
@@ -19,6 +20,7 @@ use crate::sql::ColumnIdentifierPath;
 use crate::types::row_identity::is_identity_reference;
 use crate::types::DataType;
 use cassie_runtime::CassieError;
+use std::collections::HashSet;
 
 /// One relation of a write.
 pub(super) struct Relation {
@@ -42,9 +44,16 @@ impl Relation {
     fn repeats(&self, column: &ColumnIdentifierPath) -> bool {
         self.columns
             .iter()
-            .filter(|name| column.matches_field_name(name))
+            .filter(|name| column.matches_field_name(name.trim_matches('"')))
             .nth(1)
             .is_some()
+    }
+
+    /// Whether some name stands for two of its columns.
+    fn has_repeats(&self) -> bool {
+        let mut names = self.columns.iter().map(|name| name.trim_matches('"'));
+        let mut seen = HashSet::new();
+        !names.all(|name| seen.insert(name))
     }
 
     /// Whether `column` is the hidden row identity of a stored table.
@@ -84,6 +93,12 @@ impl Reach {
     }
 }
 
+/// The `FROM` list of a subquery, with the `WITH` queries that it sees.
+struct Level<'a> {
+    source: QuerySource,
+    relations: ambiguity::Relations<'a>,
+}
+
 /// One column reference of a write.
 struct Reference<'a> {
     name: &'a mut String,
@@ -92,18 +107,33 @@ struct Reference<'a> {
     inner: &'a [String],
     /// Whether it is written in a subquery.
     nested: bool,
+    /// The subqueries around it, as far as the walk keeps them.
+    levels: &'a [Level<'a>],
+}
+
+impl Reference<'_> {
+    /// Whether a subquery around it has a column of the bare name `column`.
+    fn is_inner(&self, column: &ColumnIdentifierPath) -> bool {
+        let name = column.lookup_key();
+        self.levels
+            .iter()
+            .any(|level| level.relations.declares(&level.source, &name))
+    }
 }
 
 type Visit<'v> = dyn FnMut(&mut Reference<'_>) -> Result<(), CassieError> + 'v;
 
-struct Walker<'w, 'v> {
+struct Walker<'w, 'v, 'a> {
     reach: Reach,
     inner: Vec<String>,
     depth: usize,
+    /// The `WITH` queries in scope, where the walk keeps the subqueries.
+    queries: Option<ambiguity::Relations<'a>>,
+    levels: Vec<Level<'a>>,
     visit: &'w mut Visit<'v>,
 }
 
-impl Walker<'_, '_> {
+impl Walker<'_, '_, '_> {
     fn write(&mut self, write: Write<'_>) -> Result<(), CassieError> {
         match write {
             Write::Update(statement) => {
@@ -177,6 +207,7 @@ impl Walker<'_, '_> {
             reach: self.reach,
             inner: &self.inner,
             nested: self.depth > 0,
+            levels: &self.levels,
         })
     }
 
@@ -245,6 +276,15 @@ impl Walker<'_, '_> {
     }
 
     fn select(&mut self, select: &mut SelectStatement) -> Result<(), CassieError> {
+        let queries = self.queries.as_ref();
+        let queries = queries.map(|queries| queries.within(&select.ctes));
+        let around = std::mem::replace(&mut self.queries, queries);
+        let walked = self.parts(select);
+        self.queries = around;
+        walked
+    }
+
+    fn parts(&mut self, select: &mut SelectStatement) -> Result<(), CassieError> {
         for cte in &mut select.ctes {
             match &mut cte.query {
                 CteQuery::Simple(query) => self.query(query)?,
@@ -258,7 +298,14 @@ impl Walker<'_, '_> {
         }
         let around = self.inner.len();
         relation_names(&select.source, &mut self.inner);
+        let level = self.levels.len();
+        self.levels
+            .extend(self.queries.clone().map(|relations| Level {
+                source: select.source.clone(),
+                relations,
+            }));
         let walked = self.clauses(select);
+        self.levels.truncate(level);
         self.inner.truncate(around);
         walked?;
         select
@@ -312,7 +359,15 @@ impl Walker<'_, '_> {
                 }
                 Ok(())
             }
-            QuerySource::Subquery { select, .. } => self.nested(select),
+            QuerySource::Subquery {
+                select, lateral, ..
+            } => {
+                // Only a lateral one sees the `FROM` list that it is part of.
+                let list = if *lateral { None } else { self.levels.pop() };
+                let walked = self.nested(select);
+                self.levels.extend(list);
+                walked
+            }
             QuerySource::Join {
                 left, right, on, ..
             } => {
@@ -325,11 +380,19 @@ impl Walker<'_, '_> {
     }
 }
 
-fn walk(write: Write<'_>, visit: &mut Visit<'_>) -> Result<(), CassieError> {
+/// Visits each reference of `write`. With `queries`, the `WITH` queries of the
+/// write, a reference also tells what the subqueries around it declare.
+fn walk(
+    write: Write<'_>,
+    queries: Option<ambiguity::Relations<'_>>,
+    visit: &mut Visit<'_>,
+) -> Result<(), CassieError> {
     Walker {
         reach: Reach::Joined,
         inner: Vec::new(),
         depth: 0,
+        queries,
+        levels: Vec::new(),
         visit,
     }
     .write(write)
@@ -437,7 +500,7 @@ pub(super) fn target(table: &str, alias: Option<&str>, schema: &CollectionSchema
 /// The qualified references a write makes to a row identity.
 pub(super) fn identity_references(write: Write<'_>) -> Result<Vec<(String, String)>, CassieError> {
     let mut found = Vec::new();
-    walk(write, &mut |reference| {
+    walk(write, None, &mut |reference| {
         let Ok(column) = ColumnIdentifierPath::parse(reference.name) else {
             return Ok(());
         };
@@ -606,16 +669,16 @@ impl Relations<'_> {
         let unknown = || CassieError::UndefinedColumn(name.to_string());
         let ambiguous = || CassieError::AmbiguousColumn(name.to_string());
         let Some(qualifier) = qualifier(&column) else {
-            // A subquery reads its own relations first; running it refuses a
-            // name that no relation has.
-            if reference.nested {
-                return Ok(());
-            }
             let repeated = self
                 .visible(reference.reach)
                 .any(|relation| relation.repeats(&column));
-            if repeated {
+            // A subquery reads its own relations first.
+            if repeated && !reference.is_inner(&column) {
                 return Err(ambiguous());
+            }
+            // Running it refuses a name that no relation has.
+            if reference.nested {
+                return Ok(());
             }
             let found = self
                 .visible(reference.reach)
@@ -706,11 +769,15 @@ fn relations<'a>(
 pub(super) fn resolve(
     write: Write<'_>,
     target: Relation,
-    sources: &[Relation],
+    scope: &JoinedScope,
     aliases: Option<&ReturningAliases>,
+    (catalog, context): (&Catalog, &BindingContext),
 ) -> Result<(), CassieError> {
-    let relations = relations(target, sources, aliases);
-    walk(write, &mut |reference| {
+    let relations = relations(target, &scope.sources, aliases);
+    let has_repeats = scope.sources.iter().any(Relation::has_repeats);
+    let queries =
+        has_repeats.then(|| ambiguity::Relations::new(catalog, context).within(&scope.ctes));
+    walk(write, queries, &mut |reference| {
         relations.admit(reference)?;
         if let Some(key) = relations.row_key(reference) {
             *reference.name = key;
@@ -747,5 +814,5 @@ pub(super) fn check_target_only(
     };
     let target = target(&resolved, alias.as_deref(), &schema);
     let relations = relations(target, &[], aliases.as_ref());
-    walk(write, &mut |reference| relations.admit(reference))
+    walk(write, None, &mut |reference| relations.admit(reference))
 }

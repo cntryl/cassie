@@ -124,6 +124,8 @@ pub(super) struct JoinedScope {
     pub(super) ambiguous: HashSet<String>,
     /// The relations of the source.
     pub(super) sources: Vec<write_names::Relation>,
+    /// The `WITH` queries of the statement.
+    pub(super) ctes: Vec<CommonTableExpression>,
 }
 
 impl JoinedScope {
@@ -132,6 +134,7 @@ impl JoinedScope {
             types: self.types.with_extra_fields(fields),
             ambiguous: self.ambiguous,
             sources: self.sources,
+            ctes: self.ctes,
         }
     }
 }
@@ -201,12 +204,14 @@ pub(super) fn bind_mutation_source(
     // Later typing reads the written source; have it read the same tables.
     let found = found_relations(&source.source, &bound.ctes, (catalog, context))?;
     retain_resolved_relations(&mut source.source, &found);
+    let ctes = bound.ctes.clone();
     source.query = Some(Box::new(bound));
     source.fields = fields;
     Ok(JoinedScope {
         types,
         ambiguous,
         sources,
+        ctes,
     })
 }
 
@@ -657,8 +662,9 @@ pub(in crate::sql::binder) fn bind_merge(
     write_names::resolve(
         Write::Merge(&mut statement),
         target,
-        &scope.sources,
+        &scope,
         images.as_ref(),
+        (catalog, context),
     )?;
     let scope = scope.with_extra_fields(row_image_fields(
         &schema,

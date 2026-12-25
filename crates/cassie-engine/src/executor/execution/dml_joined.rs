@@ -78,6 +78,21 @@ pub(super) struct SourceRows {
 }
 
 impl SourceRows {
+    pub(super) fn use_derived_statistics(
+        &self,
+        source: &MutationSource,
+        controls: &QueryExecutionControls,
+    ) -> Result<(), QueryError> {
+        if source
+            .query
+            .as_ref()
+            .is_some_and(|query| super::super::source::is_derived_search_source(&query.source))
+        {
+            filter::SearchScope::use_source_rows(&self.fields, &self.rows, controls)?;
+        }
+        Ok(())
+    }
+
     /// A source of one empty row, for single-table statements that still bind
     /// through the joined path.
     pub(super) fn single_empty_row() -> Self {
@@ -204,10 +219,12 @@ pub(super) fn source_rows(
             source_values(row, source.fields.len())
         })
         .collect::<Result<_, _>>()?;
-    Ok(SourceRows {
+    let rows = SourceRows {
         fields: source.fields.clone(),
         rows,
-    })
+    };
+    rows.use_derived_statistics(source, &controls)?;
+    Ok(rows)
 }
 
 /// The values of a source row, which the statement reads by the place of the

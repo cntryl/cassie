@@ -10,6 +10,9 @@ pub(in crate::executor::execution) struct SearchFields {
     pub(in crate::executor::execution) expanded: HashSet<String>,
     /// The searched columns as written, which name their relation.
     pub(in crate::executor::execution) references: BTreeSet<String>,
+    /// Qualified columns named by searches in a subquery.
+    pub(in crate::executor::execution) nested: BTreeSet<String>,
+    pub(in crate::executor::execution) nested_statistics: bool,
     /// Whether a score or an expansion reads the statistics of a column.
     statistics: bool,
     /// Whether a search function is called at all.
@@ -78,6 +81,34 @@ impl SearchFields {
 
     /// Adds the requirements of one expression.
     pub(in crate::executor::execution) fn expression(&mut self, expr: &Expr, params: &[Value]) {
+        if let Some(statement) = expr.subquery_statement() {
+            if let crate::sql::ast::QueryStatement::Select(select) = &statement.statement {
+                let mut child = Self::default();
+                child.items(&select.projection, params);
+                for clause in select.filter.iter().chain(&select.having) {
+                    child.expression(clause, params);
+                }
+                let mut owned = HashSet::new();
+                super::super::subquery_runs::source_qualifiers(&select.source, &mut owned);
+                self.nested_statistics |= child.needs_statistics() || child.nested_statistics;
+                self.nested
+                    .extend(
+                        child
+                            .nested
+                            .into_iter()
+                            .chain(child.references)
+                            .filter(|name| {
+                                crate::sql::ColumnIdentifierPath::parse(name).is_ok_and(|path| {
+                                    path.is_qualified()
+                                        && !super::super::subquery_runs::spells(
+                                            &owned,
+                                            &super::super::subquery_runs::written_qualifier(&path),
+                                        )
+                                })
+                            }),
+                    );
+            }
+        }
         if let Expr::Function(call) = expr {
             self.function(call, params);
         } else {

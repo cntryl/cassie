@@ -79,6 +79,13 @@ mod source_collection_pull;
 #[path = "source_shape.rs"]
 mod source_shape;
 
+pub(super) fn is_derived_search_source(source: &QuerySource) -> bool {
+    matches!(
+        source_shape::unaliased(source),
+        QuerySource::Subquery { .. } | QuerySource::Cte(_)
+    )
+}
+
 #[path = "source_view.rs"]
 mod source_view;
 
@@ -561,11 +568,13 @@ pub(super) fn execute_source_query_with_outer_row(
     if let Some(rows) = source_graph_table::try_execute_count(env, plan, outer_row)? {
         return Ok(super::owned_rows::OwnedRows::untracked(rows));
     }
+    let started_at = Instant::now();
+    let fulltext_fields = plan_inspection::SearchFields::for_plan(plan, env.params);
+    let _enclosing_search =
+        source_search_context::enclosing_search(env, plan, cte_context, &fulltext_fields)?;
     if let Some(rows) = source_pull::try_execute(env, plan, cte_context, outer_row)? {
         return Ok(super::owned_rows::OwnedRows::untracked(rows));
     }
-    let started_at = Instant::now();
-    let fulltext_fields = plan_inspection::SearchFields::for_plan(plan, env.params);
     if let Some(rows) = try_aggregate_shortcuts(env, plan, cte_context, outer_row)? {
         return Ok(rows);
     }

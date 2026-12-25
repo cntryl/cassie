@@ -80,21 +80,28 @@ impl SearchStatistics {
             let Value::String(text) = value else {
                 continue;
             };
-            let analyzer = self.context.analyzer_for_field(&field);
-            let term_stats = SearchTermStats::from_text_with_analyzer(Some(text), &analyzer);
-            self.text_length
-                .entry(field.clone())
-                .and_modify(|value| *value += term_stats.doc_length)
-                .or_insert(term_stats.doc_length);
-            *self.term_occurrence.entry(field.clone()).or_insert(0) += 1;
-            for term in term_stats.term_counts.keys() {
-                let frequencies = self.context.doc_frequency.entry(field.clone()).or_default();
-                if let Some(count) = frequencies.get_mut(term) {
-                    *count += 1;
-                } else {
-                    added += term.len() + TERM_SLOT_BYTES;
-                    frequencies.insert(term.clone(), 1);
-                }
+            added += self.add_text(&field, text);
+        }
+        added
+    }
+
+    fn add_text(&mut self, field: &str, text: &str) -> usize {
+        let mut added = 0;
+        let analyzer = self.context.analyzer_for_field(field);
+        let term_stats = SearchTermStats::from_text_with_analyzer(Some(text), &analyzer);
+        *self.text_length.entry(field.to_owned()).or_default() += term_stats.doc_length;
+        *self.term_occurrence.entry(field.to_owned()).or_default() += 1;
+        let frequencies = self
+            .context
+            .doc_frequency
+            .entry(field.to_owned())
+            .or_default();
+        for term in term_stats.term_counts.keys() {
+            if let Some(count) = frequencies.get_mut(term) {
+                *count += 1;
+            } else {
+                added += term.len() + TERM_SLOT_BYTES;
+                frequencies.insert(term.clone(), 1);
             }
         }
         added
@@ -432,6 +439,33 @@ impl SearchContext {
 
     pub(crate) fn total_documents(&self) -> usize {
         self.total_documents
+    }
+
+    /// Count the materialized values of a derived column once, with the
+    /// analyzer and scoring options of the original stored column.
+    pub(super) fn for_source_values<'a>(
+        &self,
+        field: &str,
+        values: impl Iterator<Item = &'a Value>,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
+    ) -> Result<Self, cassie_runtime::CassieError> {
+        let field = crate::sql::ColumnIdentifierPath::reference_field_key(field);
+        let mut statistics = SearchStatistics::new(
+            std::slice::from_ref(&field),
+            &self.doc_boost,
+            &self.field_k1,
+            &self.field_b,
+            &self.field_analyzer,
+        );
+        let mut memory = controls.reserve_query_memory(0)?;
+        for value in values {
+            controls.check_interruption()?;
+            statistics.context.total_documents += 1;
+            if let Value::String(text) = value {
+                memory.try_grow(statistics.add_text(&field, text))?;
+            }
+        }
+        Ok(statistics.finish().with_memory(memory))
     }
 
     pub(crate) fn from_term_stats<'a, I>(

@@ -5,16 +5,15 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use super::super::plan_inspection::SearchFields;
-use super::super::source_shape::unaliased;
 use super::super::{Cassie, CassieSession, CteContext, FunctionMeta, SourceExecutionEnv};
-use super::relations::{relation_context, search_table};
+use super::relations::{context_with_options, options, relation_context};
 use super::QueryError;
 use crate::executor::execution::dml::RowMutation;
 use crate::executor::execution::entrypoints::{enter_statement_read, statement_read_controls};
-use crate::executor::filter::{ColumnSettings, SearchContext, SearchScope};
+use crate::executor::filter::{ColumnSettings, SearchScope};
 use crate::sql::ast::{
-    CommonTableExpression, Expr, IdentifierPath, InsertConflictAction, MergeAction, MergeStatement,
-    MutationSource, QuerySource, SelectItem,
+    CommonTableExpression, Expr, InsertConflictAction, MergeAction, MergeStatement, MutationSource,
+    QuerySource, SelectItem,
 };
 use crate::sql::ColumnIdentifierPath;
 use crate::types::Value;
@@ -52,11 +51,10 @@ impl<'a> WriteSearch<'a> {
         controls: &QueryExecutionControls,
     ) -> Result<Option<SearchScope>, QueryError> {
         let fields = searched_fields(self.mutation, self.params);
-        if !fields.uses_search() {
+        if !fields.uses_search() && fields.nested.is_empty() {
             return Ok(None);
         }
-        let read = fields
-            .needs_statistics()
+        let read = (fields.needs_statistics() || fields.nested_statistics)
             .then(|| statement_read_controls(cassie, session, controls))
             .transpose()?
             .map(|controls| controls.for_uncapped_input());
@@ -112,6 +110,7 @@ fn searched_fields(mutation: RowMutation<'_>, params: &[Value]) -> SearchFields 
         fields.expression(expression, params);
     }
     fields.items(returning, params);
+    fields.references.extend(fields.nested.iter().cloned());
     fields
 }
 
@@ -227,24 +226,29 @@ fn column_settings(
             source.and_then(|source| joined_position(reference, source, &joined, schema.as_ref()));
         searched.entry(position).or_default().push(reference);
     }
-    let statistics = fields.needs_statistics();
+    let statistics = fields.needs_statistics() || fields.nested_statistics;
     let mut cte_context = CteContext::new();
     let mut settings = ColumnSettings::new();
     for (position, references) in searched {
-        let relation = match position {
-            None => Some((QuerySource::Collection(table.clone()), table.to_string())),
-            Some(position) => statistics_source(env, &joined, position)?,
-        };
-        let context = match relation {
-            Some((rows, table)) => relation_context(
+        let context = if let Some(position) = position {
+            let leaf = joined.relations[position].1;
+            let settings = options(env, leaf, joined.ctes, &references)?;
+            context_with_options(
                 env,
-                (&rows, &table),
+                leaf,
+                &mut cte_context,
+                &references,
+                statistics && !super::super::is_derived_search_source(leaf),
+                settings,
+            )?
+        } else {
+            relation_context(
+                env,
+                (&QuerySource::Collection(table.clone()), table),
                 &mut cte_context,
                 &references,
                 statistics,
-            )?,
-            // A relation without a table searches with the default settings.
-            None => SearchContext::default(),
+            )?
         };
         let context = Rc::new(context);
         settings.extend(
@@ -254,23 +258,4 @@ fn column_settings(
         );
     }
     Ok(settings)
-}
-
-/// The table of a joined relation, and what its statistics are read from: the
-/// relation itself, or the table when only the statement can read it.
-fn statistics_source(
-    env: &SourceExecutionEnv<'_>,
-    joined: &Joined<'_>,
-    position: usize,
-) -> Result<Option<(QuerySource, String)>, QueryError> {
-    let leaf = joined.relations[position].1;
-    let Some(table) = search_table(env, leaf, joined.ctes)? else {
-        return Ok(None);
-    };
-    let rows = if matches!(unaliased(leaf), QuerySource::Collection(_)) {
-        leaf.clone()
-    } else {
-        QuerySource::Collection(IdentifierPath::parse(&table).map_err(QueryError::General)?)
-    };
-    Ok(Some((rows, table)))
 }

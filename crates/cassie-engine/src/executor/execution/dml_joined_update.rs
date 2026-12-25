@@ -298,6 +298,9 @@ pub(super) fn execute_joined_update(
     };
     let fresh_source;
     let (source, matches) = if let Some(join) = admitted.and_then(|initial| initial.join.as_ref()) {
+        if let Some(source) = &statement.from {
+            join.source.use_derived_statistics(source, scope.controls)?;
+        }
         let matches = recheck_join_pairs(&scope, &target, &targets, join)?;
         (&join.source, matches)
     } else {
@@ -502,6 +505,9 @@ pub(super) fn execute_joined_delete(
     let captured_source;
     let (targets, source, matches) = if let Some(admitted) = admitted {
         let join = admitted.join.as_ref().expect("joined DELETE admission");
+        if let Some(source) = &statement.using {
+            join.source.use_derived_statistics(source, scope.controls)?;
+        }
         let targets = current_target_rows(
             &ExecutionScope { controls, ..scope },
             &statement.table,

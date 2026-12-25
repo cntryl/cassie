@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use cassie_storage::adapter::RowDecode;
 
-use super::super::super::fulltext_options::{fulltext_base_collection, passes_columns_through};
 use super::super::plan_inspection::SearchFields;
 use super::super::source_shape::{null_row, unaliased};
 use super::super::source_view::view_source_plan;
@@ -16,7 +15,9 @@ use super::{table_search_options, QueryError, SearchContextOptions};
 use crate::executor::batch::BatchRow;
 use crate::executor::filter::{SearchContext, SearchStatistics};
 use crate::executor::scan;
-use crate::sql::ast::{CommonTableExpression, Expr, IdentifierPath, QuerySource, QueryStatement};
+use crate::sql::ast::{
+    CommonTableExpression, CteQuery, Expr, IdentifierPath, QuerySource, QueryStatement, SelectItem,
+};
 use crate::sql::ColumnIdentifierPath;
 
 /// The most views a searched column is followed through.
@@ -25,40 +26,155 @@ const MAX_VIEW_DEPTH: usize = 32;
 /// A joined relation whose columns are those of a table.
 struct Relation<'a> {
     source: &'a QuerySource,
-    table: String,
     template: BatchRow,
 }
 
-/// The table whose full-text indexes the columns of `source` search with: the
-/// source itself, or the table whose columns a view, derived table or CTE
-/// passes through.
-pub(super) fn search_table(
+/// Find the stored column that a projection passes through. The visible
+/// output name is used only to choose a slot, never as an index key.
+fn projected_column<'a>(items: &'a [SelectItem], field: &'a str) -> Option<&'a str> {
+    for item in items {
+        if ColumnIdentifierPath::reference_matches_stored(field, &item.output_name()) {
+            return match item {
+                SelectItem::Column { name, .. } => Some(name),
+                _ => None,
+            };
+        }
+    }
+    items
+        .iter()
+        .any(|item| matches!(item, SelectItem::Wildcard))
+        .then_some(field)
+}
+
+fn origin(
     env: &SourceExecutionEnv<'_>,
     source: &QuerySource,
     ctes: &[CommonTableExpression],
-) -> Result<Option<String>, QueryError> {
-    let mut table = fulltext_base_collection(source, ctes).map(str::to_owned);
-    for _ in 0..MAX_VIEW_DEPTH {
-        let Some(view) = table
-            .as_deref()
-            .and_then(|name| env.cassie.catalog.get_view(name))
-        else {
-            return Ok(table);
-        };
-        let parsed = env
-            .cassie
-            .parse_statement_for_session(env.session, &view.query)
-            .map_err(|error| QueryError::General(error.to_string()))?;
-        let QueryStatement::Select(select) = &parsed.statement else {
-            return Ok(None);
-        };
-        if select.set.is_some() || !passes_columns_through(&select.projection) {
-            return Ok(None);
-        }
-        let plan = view_source_plan(env, &parsed, &view)?;
-        table = fulltext_base_collection(&plan.source, &plan.ctes).map(str::to_owned);
+    reference: &str,
+    depth: usize,
+) -> Result<Option<(String, String)>, QueryError> {
+    if depth >= MAX_VIEW_DEPTH {
+        return Ok(None);
     }
-    Ok(None)
+    let field = ColumnIdentifierPath::reference_field_key(reference);
+    match source {
+        QuerySource::Collection(name) => {
+            if let Some(view) = env.cassie.catalog.get_view(name) {
+                let parsed = env
+                    .cassie
+                    .parse_statement_for_session(env.session, &view.query)
+                    .map_err(|error| QueryError::General(error.to_string()))?;
+                let plan = view_source_plan(env, &parsed, &view)?;
+                if plan.set.is_some() {
+                    return Ok(None);
+                }
+                let Some(column) = projected_column(&plan.projection, &field) else {
+                    return Ok(None);
+                };
+                return origin(env, &plan.source, &plan.ctes, column, depth + 1);
+            }
+            let stored = env.cassie.catalog.get_schema(name).and_then(|schema| {
+                schema.fields.into_iter().find(|entry| {
+                    ColumnIdentifierPath::reference_matches_stored(&field, &entry.name)
+                })
+            });
+            Ok(stored.map(|entry| {
+                (
+                    name.to_string(),
+                    ColumnIdentifierPath::stored_field_key(&entry.name),
+                )
+            }))
+        }
+        QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
+            origin(env, source, ctes, &field, depth + 1)
+        }
+        QuerySource::Join { left, right, .. } => {
+            let mut matches = Vec::new();
+            for side in [left.as_ref(), right.as_ref()] {
+                if let Ok(path) = ColumnIdentifierPath::parse(reference) {
+                    if path.is_qualified() {
+                        let mut names = HashSet::new();
+                        super::super::super::subquery_runs::source_qualifiers(side, &mut names);
+                        if !super::super::super::subquery_runs::spells(
+                            &names,
+                            &super::super::super::subquery_runs::written_qualifier(&path),
+                        ) {
+                            continue;
+                        }
+                    }
+                }
+                if let Some(column) = origin(env, side, ctes, &field, depth + 1)? {
+                    matches.push(column);
+                }
+            }
+            Ok(if matches.len() == 1 {
+                matches.pop()
+            } else {
+                None
+            })
+        }
+        QuerySource::Subquery { select, .. } if select.set.is_none() => {
+            let Some(column) = projected_column(&select.projection, &field) else {
+                return Ok(None);
+            };
+            let nested = if select.ctes.is_empty() {
+                ctes
+            } else {
+                &select.ctes
+            };
+            origin(env, &select.source, nested, column, depth + 1)
+        }
+        QuerySource::Cte(name) => {
+            let Some(index) = ctes.iter().position(|cte| cte.name == *name) else {
+                return Ok(None);
+            };
+            let CteQuery::Simple(statement) = &ctes[index].query else {
+                return Ok(None);
+            };
+            let QueryStatement::Select(select) = &statement.statement else {
+                return Ok(None);
+            };
+            if select.set.is_some() {
+                return Ok(None);
+            }
+            let Some(column) = projected_column(&select.projection, &field) else {
+                return Ok(None);
+            };
+            origin(env, &select.source, &ctes[..index], column, depth + 1)
+        }
+        _ => Ok(None),
+    }
+}
+
+pub(super) fn options(
+    env: &SourceExecutionEnv<'_>,
+    source: &QuerySource,
+    ctes: &[CommonTableExpression],
+    references: impl IntoIterator<Item = impl AsRef<str>>,
+) -> Result<SearchContextOptions, QueryError> {
+    let mut result = SearchContextOptions::default();
+    for reference in references {
+        let reference = reference.as_ref();
+        let Some((table, stored)) = origin(env, source, ctes, reference, 0)? else {
+            continue;
+        };
+        let visible = ColumnIdentifierPath::reference_field_key(reference);
+        let mut settings =
+            table_search_options(env.cassie, &table, &HashSet::from([stored.clone()]))?;
+        if let Some(value) = settings.analyzer.remove(&stored) {
+            result.analyzer.insert(visible.clone(), value);
+        }
+        for (target, source) in [
+            (&mut result.boost, &settings.boost),
+            (&mut result.k1, &settings.k1),
+            (&mut result.b, &settings.b),
+        ] {
+            if let Some(value) = source.get(&stored) {
+                target.insert(visible.clone(), *value);
+            }
+        }
+    }
+    Ok(result)
 }
 
 /// The context of each searched column of a join, keyed by the column as
@@ -80,7 +196,7 @@ pub(super) fn contexts(
         ..*env
     };
     let mut relations = Vec::new();
-    collect(env, source, ctes, cte_context, &mut relations)?;
+    collect(env, source, cte_context, &mut relations)?;
     let mut searched = BTreeMap::<usize, Vec<&String>>::new();
     for reference in &fields.references {
         let mut owners = relations
@@ -93,12 +209,14 @@ pub(super) fn contexts(
     }
     for (position, references) in searched {
         let relation = &relations[position];
-        let context = Arc::new(relation_context(
+        let settings = options(env, relation.source, ctes, &references)?;
+        let context = Arc::new(context_with_options(
             env,
-            (relation.source, &relation.table),
+            relation.source,
             cte_context,
             &references,
             statistics,
+            settings,
         )?);
         for reference in references {
             contexts.insert(reference.clone(), Arc::clone(&context));
@@ -119,11 +237,9 @@ pub(in crate::executor::execution) fn condition_settings(
     if matches!(source, QuerySource::Join { .. }) {
         return contexts(env, source, ctes, cte_context, fields, false);
     }
-    let Some(table) = search_table(env, source, ctes)? else {
-        return Ok(HashMap::new());
-    };
     let references = fields.references.iter().collect::<Vec<_>>();
-    let context = relation_context(env, (source, &table), cte_context, &references, false)?;
+    let settings = options(env, source, ctes, &references)?;
+    let context = context_with_options(env, source, cte_context, &references, false, settings)?;
     let context = Arc::new(context);
     Ok(references
         .into_iter()
@@ -151,27 +267,25 @@ pub(in crate::executor::execution) fn join_condition_context(
 fn collect<'a>(
     env: &SourceExecutionEnv<'_>,
     source: &'a QuerySource,
-    ctes: &[CommonTableExpression],
     cte_context: &mut CteContext,
     relations: &mut Vec<Relation<'a>>,
 ) -> Result<(), QueryError> {
     match source {
         QuerySource::Join { left, right, .. } => {
-            collect(env, left, ctes, cte_context, relations)?;
-            collect(env, right, ctes, cte_context, relations)
+            collect(env, left, cte_context, relations)?;
+            collect(env, right, cte_context, relations)
         }
         // Renamed columns, samples and lateral sources cannot be read again as
         // they are.
         QuerySource::Aliased { column_aliases, .. } if !column_aliases.is_empty() => Ok(()),
         QuerySource::TableSample { .. } | QuerySource::Subquery { lateral: true, .. } => Ok(()),
         _ => {
-            if let Some(table) = search_table(env, source, ctes)? {
+            if matches!(
+                unaliased(source),
+                QuerySource::Collection(_) | QuerySource::Subquery { .. } | QuerySource::Cte(_)
+            ) {
                 let template = null_row(env, source, cte_context)?;
-                relations.push(Relation {
-                    source,
-                    table,
-                    template,
-                });
+                relations.push(Relation { source, template });
             }
             Ok(())
         }
@@ -210,10 +324,31 @@ pub(super) fn relation_context(
         .map(|reference| ColumnIdentifierPath::reference_field_key(reference))
         .collect::<HashSet<_>>();
     let options = table_search_options(env.cassie, table, &fields)?;
+    context_with_options(env, source, cte_context, references, statistics, options)
+}
+
+pub(super) fn context_with_options(
+    env: &SourceExecutionEnv<'_>,
+    source: &QuerySource,
+    cte_context: &mut CteContext,
+    references: &[&String],
+    statistics: bool,
+    options: SearchContextOptions,
+) -> Result<SearchContext, QueryError> {
     if !statistics {
-        return Ok(SearchContext::with_analyzers(options.analyzer));
+        return Ok(SearchStatistics::new(
+            &[],
+            &options.boost,
+            &options.k1,
+            &options.b,
+            &options.analyzer,
+        )
+        .finish());
     }
-    let text_fields = fields.into_iter().collect::<Vec<_>>();
+    let text_fields = references
+        .iter()
+        .map(|reference| ColumnIdentifierPath::reference_field_key(reference))
+        .collect::<Vec<_>>();
     if let QuerySource::Collection(name) = unaliased(source) {
         if let Some(context) = stored_table_statistics(env, name, &text_fields, &options)? {
             return Ok(context);

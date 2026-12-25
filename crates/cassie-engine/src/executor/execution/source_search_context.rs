@@ -7,6 +7,7 @@ use super::{
     HashSet, LogicalPlan, QueryError,
 };
 use cassie_runtime::controls::QueryMemoryReservation;
+use std::rc::Rc;
 
 #[path = "source_search_relations.rs"]
 mod relations;
@@ -15,6 +16,51 @@ pub(in crate::executor::execution) use relations::{condition_settings, stored_ta
 #[path = "source_search_write.rs"]
 mod write;
 pub(in crate::executor::execution) use write::WriteSearch;
+
+/// Bind searches on enclosing columns once, before the subquery sees any
+/// outer rows. The qualifier distinguishes a column from an inner namesake.
+pub(super) fn enclosing_search(
+    env: &super::SourceExecutionEnv<'_>,
+    plan: &LogicalPlan,
+    ctes: &mut CteContext,
+    fields: &SearchFields,
+) -> Result<Option<filter::SearchScope>, QueryError> {
+    if fields.nested.is_empty() {
+        return Ok(None);
+    }
+    let mut names = HashSet::new();
+    super::super::subquery_runs::source_qualifiers(&plan.source, &mut names);
+    let references = fields
+        .nested
+        .iter()
+        .filter(|name| {
+            crate::sql::ColumnIdentifierPath::parse(name).is_ok_and(|path| {
+                super::super::subquery_runs::spells(
+                    &names,
+                    &super::super::subquery_runs::written_qualifier(&path),
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    if references.is_empty() {
+        return Ok(None);
+    }
+    let options = relations::options(env, &plan.source, &plan.ctes, &references)?;
+    let context = Rc::new(relations::context_with_options(
+        env,
+        &plan.source,
+        ctes,
+        &references,
+        fields.nested_statistics,
+        options,
+    )?);
+    Ok(Some(filter::SearchScope::enter_enclosing(
+        references
+            .into_iter()
+            .map(|name| (name.clone(), Rc::clone(&context)))
+            .collect(),
+    )))
+}
 
 pub(super) fn snippet_context(
     env: &super::SourceExecutionEnv<'_>,
@@ -42,12 +88,9 @@ fn table_snippet_context(
     if fields.snippets.is_empty() {
         return Ok(None);
     }
-    let Some(table) = relations::search_table(env, &plan.source, &plan.ctes)? else {
-        return Ok(None);
-    };
-    let options = load_fulltext_index_options(env.cassie, &table, &fields.snippets)?;
-    Ok((!options.field_analyzer.is_empty())
-        .then(|| filter::SearchContext::with_analyzers(options.field_analyzer)))
+    let options = relations::options(env, &plan.source, &plan.ctes, &fields.references)?;
+    Ok((!options.analyzer.is_empty())
+        .then(|| filter::SearchContext::with_analyzers(options.analyzer)))
 }
 
 type SearchContextWithMemory = (
@@ -116,11 +159,15 @@ fn source_wide(
         }
         return Ok((Some(context), Some(memory)));
     }
-    let requested = fields.scored.union(&fields.snippets).cloned().collect();
-    let options = match relations::search_table(env, &plan.source, &plan.ctes)? {
-        Some(table) => table_search_options(cassie, &table, &requested)?,
-        None => SearchContextOptions::default(),
-    };
+    let options = relations::options(
+        env,
+        &plan.source,
+        &plan.ctes,
+        fields
+            .references
+            .iter()
+            .filter(|field| !joined_fields.contains(*field)),
+    )?;
     cassie
         .runtime
         .record_fulltext_row_scan_fallback("authoritative_row_scan");

@@ -207,6 +207,20 @@ pub(super) fn of(
         return Ok(None);
     }
     let outer = Outer::new(context, select, columns);
+    // Replacing the searched column by a parameter would erase the identity
+    // of its analyzer. The generic correlated path keeps it as a column.
+    let mut searches = SearchFields::default();
+    searches.items(&select.projection, context.params);
+    for clause in select.filter.iter().chain(&select.having) {
+        searches.expression(clause, context.params);
+    }
+    if outer
+        .columns
+        .iter()
+        .any(|name| searches.references.contains(name) || searches.nested.contains(name))
+    {
+        return Ok(None);
+    }
     let scoped = scoped_outer_row(context, &select.source, row)?;
     if outer.columns.iter().any(|name| scoped.get(name).is_none()) {
         return Ok(None);

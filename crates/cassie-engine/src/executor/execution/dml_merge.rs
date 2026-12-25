@@ -524,7 +524,11 @@ impl<'a> MergeRun<'a> {
         if matches!(clause.action, MergeAction::DoNothing) {
             return Ok(());
         }
-        if !self.modified.insert(target_index) {
+        let row_id = row_id_from_batch_row(&self.targets[target_index])?;
+        let table = &self.target.schema.collection;
+        if !self.modified.insert(target_index)
+            || !super::dml_missing_row::claim_row(self.scope.session, table, &row_id)?
+        {
             return Err(QueryError::Cassie(
                 cassie_runtime::DiagnosticError::new(
                     "21000",
@@ -534,7 +538,6 @@ impl<'a> MergeRun<'a> {
                 .into(),
             ));
         }
-        let row_id = row_id_from_batch_row(&self.targets[target_index])?;
         match &clause.action {
             MergeAction::Update { assignments, .. } => {
                 let Some(change) = update_target_row(

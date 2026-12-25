@@ -1,5 +1,6 @@
-//! Rows that a statement matched but that are no longer current.
-use super::{CassieSession, QueryError};
+//! Rows that a statement matched but that are no longer current, or that it has
+//! already changed.
+use super::{row_id_from_batch_row, BatchRow, CassieSession, QueryError};
 use crate::app::TransactionRowChange;
 use cassie_runtime::error::TransactionErrorKind;
 use cassie_runtime::CassieError;
@@ -47,4 +48,34 @@ pub(super) fn check_skipped_row(
         return Err(missing_row_error(session, row_id, table));
     }
     Ok(())
+}
+
+/// Whether this query may change the row, which an earlier query of the same
+/// statement has not changed.
+pub(super) fn claim_row(
+    session: Option<&CassieSession>,
+    table: &str,
+    row_id: &str,
+) -> Result<bool, QueryError> {
+    session.map_or(Ok(true), |session| {
+        Ok(session.claim_statement_row(table, row_id)?)
+    })
+}
+
+/// The rows of `rows` that [`claim_row`] lets this query change.
+pub(super) fn claim_rows(
+    session: Option<&CassieSession>,
+    table: &str,
+    rows: Vec<BatchRow>,
+) -> Result<Vec<BatchRow>, QueryError> {
+    if !session.is_some_and(CassieSession::tracks_statement_rows) {
+        return Ok(rows);
+    }
+    let mut claimed = Vec::with_capacity(rows.len());
+    for row in rows {
+        if claim_row(session, table, &row_id_from_batch_row(&row)?)? {
+            claimed.push(row);
+        }
+    }
+    Ok(claimed)
 }

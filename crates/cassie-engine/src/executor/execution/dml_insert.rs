@@ -721,7 +721,7 @@ fn execute_insert_payload(
                     payload,
                     None,
                 )?;
-                reject_second_conflict_update(&conflict_id, affected_row_ids)?;
+                reject_second_conflict_update(context, &conflict_id, affected_row_ids)?;
                 conflict_intents::update_conflicting_row(
                     context,
                     payload,

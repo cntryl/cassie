@@ -1,5 +1,6 @@
 //! `ON CONFLICT DO UPDATE`: the conflicting row's update.
 
+use super::super::dml_missing_row::claim_row;
 use super::conflict::{excluded_local_args, find_insert_conflict_row_id};
 use super::{
     apply_update_value, dml_referential_actions, filter, inserted_row_to_batch_row, BatchRow,
@@ -12,13 +13,20 @@ mod action;
 
 /// Like PostgreSQL, one INSERT ... ON CONFLICT DO UPDATE may not affect the
 /// same row twice, whether it inserted that row earlier in the statement or
-/// already updated it.
+/// already updated it, nor one that an earlier query of the statement changed.
 pub(super) fn reject_second_conflict_update(
+    context: &InsertExecutionContext<'_>,
     conflict_id: &str,
     affected_row_ids: &std::collections::HashSet<String>,
 ) -> Result<(), QueryError> {
     cassie_mutations::reject_second_conflict_update(conflict_id, affected_row_ids)
-        .map_err(map_conflict_decision_error)
+        .map_err(map_conflict_decision_error)?;
+    if claim_row(context.session, &context.schema.collection, conflict_id)? {
+        return Ok(());
+    }
+    Err(map_conflict_decision_error(
+        cassie_mutations::ConflictDecisionError::CardinalityViolation,
+    ))
 }
 
 pub(super) fn resolve_autocommit_insert_conflict(

@@ -6,7 +6,7 @@ use super::dml_joined::{
     payload_row, row_image_entries, source_rows, target_rows, ExecutionScope, JoinedTarget,
     PairCondition, SourceRows,
 };
-use super::dml_missing_row::check_skipped_row;
+use super::dml_missing_row::{check_skipped_row, claim_row};
 use super::dml_row_claims::{AdmittedJoin, AdmittedRows};
 use super::dml_update::{
     stored_assignments, updated_payload_from_row, AdmittedUpdateRows, AssignmentTarget,
@@ -384,6 +384,10 @@ fn apply_joined_update(
         let Some(source_index) = source_index else {
             continue;
         };
+        let row_id = row_id_from_batch_row(&targets[target_index])?;
+        if !claim_row(scope.session, &target.schema.collection, &row_id)? {
+            continue;
+        }
         let source_row = source.rows[source_index].as_slice();
         let row = combined_row(
             target,
@@ -392,7 +396,6 @@ fn apply_joined_update(
             Some(source_row),
             Vec::new(),
         );
-        let row_id = row_id_from_batch_row(&targets[target_index])?;
         let Some(updated_row) =
             update_target_row(scope, target, &row_id, &row, &change, &mut keys)?
         else {
@@ -582,6 +585,9 @@ fn apply_joined_delete(
             continue;
         };
         let row_id = row_id_from_batch_row(&targets[target_index])?;
+        if !claim_row(scope.session, &target.schema.collection, &row_id)? {
+            continue;
+        }
         let Some(before) = delete_target_row(scope, target, &row_id)? else {
             continue;
         };

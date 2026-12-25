@@ -175,6 +175,8 @@ pub(in crate::executor::execution) fn execute_update(
         },
         admitted.map(|rows| (&rows.ids, &rows.selected)),
     )?;
+    let matched_rows =
+        super::dml_missing_row::claim_rows(session, &schema.collection, matched_rows)?;
     let assignments = stored_assignments(&schema, &statement.assignments);
     let mut returning = ReturningRows::new(DmlResultContext {
         cassie,

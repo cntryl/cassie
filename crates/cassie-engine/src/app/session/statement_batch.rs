@@ -66,6 +66,10 @@ impl CassieSession {
             defer_foreign_keys: false,
             owns_transaction_lifecycle: false,
             statement_rules: Some(Arc::default()),
+            statement_rows: self
+                .statement_rows
+                .as_ref()
+                .map(super::statement_rows::StatementRows::for_attempt),
             procedure_calls: Arc::new(Mutex::new(self.procedure_calls.lock().clone())),
             random: Arc::clone(&self.random),
             session_objects: Arc::clone(&self.session_objects),

@@ -45,6 +45,7 @@ use transaction_snapshot::TransactionReadSnapshot;
 
 mod statement_batch;
 mod statement_read;
+mod statement_rows;
 mod statement_rules;
 mod statement_text;
 mod write_memory;
@@ -125,6 +126,9 @@ pub struct CassieSession {
     /// Present only in the fork that runs one statement.
     #[serde(skip)]
     statement_rules: Option<Arc<statement_rules::StatementRules>>,
+    /// Present while a statement with several data-changing queries runs.
+    #[serde(skip)]
+    statement_rows: Option<statement_rows::StatementRows>,
     #[serde(skip)]
     procedure_calls: Arc<Mutex<Vec<String>>>,
     #[serde(skip)]
@@ -398,6 +402,7 @@ impl CassieSession {
             defer_foreign_keys: false,
             owns_transaction_lifecycle: true,
             statement_rules: None,
+            statement_rows: None,
             procedure_calls: Arc::new(Mutex::new(Vec::new())),
             random: Arc::new(Mutex::new(SessionRandom::default())),
             session_objects: Arc::default(),

@@ -76,6 +76,8 @@ pub(in crate::executor::execution) fn execute_delete(
             locked,
         )?
     };
+    let matched_rows =
+        super::dml_missing_row::claim_rows(session, &schema.collection, matched_rows)?;
     let mut returning = ReturningRows::new(DmlResultContext {
         cassie,
         session,

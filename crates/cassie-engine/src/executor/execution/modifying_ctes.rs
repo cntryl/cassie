@@ -6,6 +6,8 @@
 //! - all of them and the outer statement read one snapshot, taken before the
 //!   first runs, so the outer statement sees their `RETURNING` rows but not
 //!   their effects on the tables;
+//! - a row is changed once: a later query leaves alone what an earlier one
+//!   changed;
 //! - the statement is atomic: a failure anywhere discards every change.
 //!
 //! Each of these is replaced, wherever it is read, by an inline relation of its
@@ -65,11 +67,21 @@ pub(super) fn run(
     let result = if let Some(session) = inputs.session.filter(|_| modifies) {
         let mut working = session.clone();
         working.defer_foreign_keys = true;
+        let writers = listed.iter().filter(|cte| cte_is_modifying(cte)).count()
+            + usize::from(plan.logical.command.is_some());
+        let tracked = if writers > 1 {
+            working.track_statement_rows(inputs.controls)
+        } else {
+            Ok(())
+        };
         let scoped = StatementInputs {
             session: Some(&working),
             ..*inputs
         };
-        execute(&scoped, plan).and_then(|result| {
+        let result = tracked
+            .map_err(QueryError::from)
+            .and_then(|()| execute(&scoped, plan));
+        result.and_then(|result| {
             if !session.defer_foreign_keys {
                 inputs
                     .cassie
@@ -115,6 +127,19 @@ fn command_ctes(command: &LogicalCommand) -> &[CommonTableExpression] {
     }
 }
 
+/// Whether a query can read what a definition returns. PostgreSQL runs the
+/// others after the statement, so their changes do not come first.
+fn returns_rows(command: &LogicalCommand) -> bool {
+    let returning = match command {
+        LogicalCommand::Insert(statement) => &statement.returning,
+        LogicalCommand::Update(statement) => &statement.returning,
+        LogicalCommand::Delete(statement) => &statement.returning,
+        LogicalCommand::Merge(statement) => &statement.returning,
+        _ => return false,
+    };
+    !returning.is_empty()
+}
+
 fn execute(inputs: &StatementInputs<'_>, plan: &PhysicalPlan) -> Result<QueryResult, QueryError> {
     let snapshot = super::entrypoints::statement_read_controls(
         inputs.cassie,
@@ -132,11 +157,13 @@ fn execute(inputs: &StatementInputs<'_>, plan: &PhysicalPlan) -> Result<QueryRes
         snapshot: &snapshot,
         params,
         relation_memory,
+        writes: 0,
     };
     let relations = run.definitions(owned_ctes(&plan.logical), &[])?;
     let Run {
         params,
         mut relation_memory,
+        writes,
         ..
     } = run;
     match &plan.logical.command {
@@ -175,9 +202,13 @@ fn execute(inputs: &StatementInputs<'_>, plan: &PhysicalPlan) -> Result<QueryRes
                 enclosing: &relations,
             };
             inherit(&mut command, rows, &snapshot, &mut relation_memory)?;
+            // Nothing changes rows after the statement itself.
+            let session = inputs
+                .session
+                .map(|session| session.for_statement_query(writes, false));
             dml_command::execute_command_for_operation(
                 inputs.cassie,
-                inputs.session,
+                session.as_ref(),
                 &command,
                 params.as_slice(),
                 inputs.user_functions,
@@ -193,6 +224,8 @@ struct Run<'a, 'inputs> {
     snapshot: &'a QueryExecutionControls,
     params: AccountedVec<Value>,
     relation_memory: AccountedVec<QueryMemoryReservation>,
+    /// How many data-changing definitions have run.
+    writes: usize,
 }
 
 impl Run<'_, '_> {
@@ -256,9 +289,14 @@ impl Run<'_, '_> {
         };
         inherit(&mut command, rows, self.snapshot, &mut self.relation_memory)?;
         let controls = self.snapshot.for_uncapped_input().for_native_results();
+        let session = self
+            .inputs
+            .session
+            .map(|session| session.for_statement_query(self.writes, returns_rows(&command)));
+        self.writes += 1;
         dml_command::execute_command_for_operation(
             self.inputs.cassie,
-            self.inputs.session,
+            session.as_ref(),
             &command,
             self.params.as_slice(),
             self.inputs.user_functions,

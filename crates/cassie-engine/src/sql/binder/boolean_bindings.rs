@@ -160,7 +160,15 @@ pub(super) fn mutation_types(
     let types =
         ResultTypes::for_source_with_parameters(&target, &[], catalog, context, parameter_types)?;
     let fields = source.map_or(&[][..], |source| source.fields.as_slice());
+    let types = types.of_write(source.is_none_or(source_reads_relations));
     Ok(with_source_fields(types, fields))
+}
+
+fn source_reads_relations(source: &MutationSource) -> bool {
+    let ctes = source.query.as_ref().map(|query| query.ctes.as_slice());
+    super::array_assignment::reads_relations(&source.source, &|name| {
+        ctes.is_some_and(|ctes| ctes.iter().any(|cte| cte.name == name))
+    })
 }
 
 /// The types of the columns that a clause of `MERGE` can name for a source row
@@ -181,7 +189,8 @@ pub(super) fn source_types(
         catalog,
         context,
         parameter_types,
-    )?;
+    )?
+    .of_write(source_reads_relations(source));
     Ok(with_source_fields(types, &source.fields))
 }
 

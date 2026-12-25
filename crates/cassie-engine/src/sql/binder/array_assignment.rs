@@ -8,7 +8,7 @@
 use super::coalesce_results::ResultTypes;
 use super::text_assignment::{converts, is_character};
 use crate::executor::filter::temporal::arrays;
-use crate::sql::ast::{CastIdentity, Expr, ARRAY_CONSTRUCTOR_FUNCTION};
+use crate::sql::ast::{CastIdentity, Expr, QuerySource, ARRAY_CONSTRUCTOR_FUNCTION};
 use crate::types::extended::ExtendedType;
 use crate::types::DataType;
 use cassie_runtime::{CassieError, DiagnosticError};
@@ -34,7 +34,8 @@ pub(super) fn assignment(
     let Some(source) = types.expression_type(expression) else {
         return Ok(());
     };
-    let converted = conversion(&source, target, is_declared(expression))?;
+    let is_certain = types.reads_relations() && is_declared(expression);
+    let converted = conversion(&source, target, is_certain)?;
     // What a character column stores is cast by `text_assignment`.
     if let Some(data_type) = converted.filter(|_| !is_character(target)) {
         *expression = Expr::Cast {
@@ -117,15 +118,14 @@ pub(super) fn conversion(
     .into())
 }
 
-/// Whether the elements of an array have the type that their columns or casts
-/// declare, and are not text only because they are literals.
+/// Whether the elements of an array have the type that their columns declare, and
+/// are not text only for want of a type. The columns must be those of stored
+/// relations, which `reads_relations` tells. A cast can be one that the binder
+/// added.
 pub(super) fn is_declared(expression: &Expr) -> bool {
     match expression {
         Expr::Column(_) => true,
-        Expr::Cast { expr, .. } => !matches!(
-            expr.as_ref(),
-            Expr::StringLiteral(_) | Expr::Null | Expr::Param(_)
-        ),
+        Expr::Cast { expr, .. } => is_declared(expr),
         Expr::Function(function) => {
             function
                 .name
@@ -133,6 +133,27 @@ pub(super) fn is_declared(expression: &Expr) -> bool {
                 && function.args.iter().any(is_declared)
         }
         _ => false,
+    }
+}
+
+/// Whether `source` reads only stored relations. `is_query` tells the name of a
+/// `WITH` query.
+pub(super) fn reads_relations(source: &QuerySource, is_query: &dyn Fn(&str) -> bool) -> bool {
+    match source {
+        QuerySource::Collection(name) => {
+            !crate::sql::cte_identity::reference_name(name).is_some_and(is_query)
+        }
+        QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
+            reads_relations(source, is_query)
+        }
+        QuerySource::Join { left, right, .. } => {
+            reads_relations(left, is_query) && reads_relations(right, is_query)
+        }
+        QuerySource::SingleRow => true,
+        QuerySource::Cte(_)
+        | QuerySource::Subquery { .. }
+        | QuerySource::TableFunction { .. }
+        | QuerySource::Values { .. } => false,
     }
 }
 

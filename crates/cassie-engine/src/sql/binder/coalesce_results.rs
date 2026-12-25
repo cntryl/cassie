@@ -2,6 +2,26 @@ use super::{BindingContext, Catalog, Expr, SelectItem, SelectStatement};
 use crate::types::{DataType, Schema};
 use cassie_runtime::CassieError;
 
+/// Where the types of the columns come from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ColumnOrigin {
+    /// Each column is one of a stored relation, which declares its type.
+    Relations,
+    /// A query gives `text` also for a type that is not known, such as a
+    /// parameter's.
+    Queries,
+}
+
+impl ColumnOrigin {
+    const fn of(reads_relations: bool) -> Self {
+        if reads_relations {
+            Self::Relations
+        } else {
+            Self::Queries
+        }
+    }
+}
+
 pub(super) struct ResultTypes {
     controls: Option<cassie_runtime::controls::QueryExecutionControls>,
     schema: Schema,
@@ -14,6 +34,8 @@ pub(super) struct ResultTypes {
     resolved_coalesce_domains: bool,
     functions: std::collections::HashMap<String, crate::catalog::FunctionMeta>,
     graph: Option<crate::types::graph::GraphDescriptors>,
+    origin: ColumnOrigin,
+    is_write: bool,
 }
 
 impl ResultTypes {
@@ -37,6 +59,25 @@ impl ResultTypes {
         &self,
     ) -> &std::collections::HashMap<String, crate::catalog::FunctionMeta> {
         &self.functions
+    }
+
+    /// The types of a write whose joined source reads only stored relations when
+    /// `reads_relations` is set.
+    pub(super) fn of_write(mut self, reads_relations: bool) -> Self {
+        self.is_write = true;
+        self.origin = ColumnOrigin::of(reads_relations && self.reads_relations());
+        self
+    }
+
+    /// Whether each column has the type that a stored relation declares.
+    pub(super) const fn reads_relations(&self) -> bool {
+        matches!(self.origin, ColumnOrigin::Relations)
+    }
+
+    /// Whether the text of a column can stand for a type that is not known where a
+    /// write constructs an array.
+    pub(super) const fn guesses_text(&self) -> bool {
+        self.is_write && !self.reads_relations()
     }
 
     pub(super) fn with_resolved_coalesce_domains(mut self, resolved: bool) -> Self {
@@ -148,6 +189,8 @@ impl ResultTypes {
             .fields
             .extend(outer.schema.fields.iter().cloned());
         self.comparison_types.extend_outer(&outer.comparison_types);
+        self.origin = ColumnOrigin::of(self.reads_relations() && outer.reads_relations());
+        self.is_write |= outer.is_write;
         self
     }
 
@@ -362,10 +405,14 @@ impl ResultTypes {
                     })
             })
             .collect();
+        let reads_relations =
+            super::array_assignment::reads_relations(source, &|name| schemas.contains_key(name));
         Ok(Self {
             controls: None,
             schema,
             comparison_types,
+            origin: ColumnOrigin::of(reads_relations),
+            is_write: false,
             cte_schemas: schemas,
             percentile_array_functions,
             functions,

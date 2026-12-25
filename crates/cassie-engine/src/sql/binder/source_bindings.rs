@@ -395,10 +395,7 @@ fn typed_function_arguments(
         } else {
             common_element::Use::Elements
         };
-        common = common_element::of(&function.args, usage, |argument| {
-            Ok::<_, CassieError>(types.expression_type(argument).unwrap_or(DataType::Null))
-        })?
-        .ok_or_else(|| {
+        common = constructed_element(&function.args, usage, types)?.ok_or_else(|| {
             cassie_runtime::DiagnosticError::new("42804", "ARRAY types cannot be matched")
         })?;
     }
@@ -417,11 +414,45 @@ fn typed_function_arguments(
             }
         }
         expression(argument, types, catalog, context, parameters)?;
-        if constructor {
+        if constructor && !stays_unknown(argument, &common, types) {
             cast_input(argument, &common, types);
         }
     }
     Ok(())
+}
+
+/// The common type of the elements of `ARRAY[...]`. Where text can stand for a type
+/// that is not known, the elements of other types tell it.
+fn constructed_element(
+    elements: &[Expr],
+    usage: common_element::Use,
+    types: &ResultTypes,
+) -> Result<Option<DataType>, CassieError> {
+    let type_of = |element: &Expr| types.expression_type(element).unwrap_or(DataType::Null);
+    let common = common_element::of(elements, usage, |element| {
+        Ok::<_, CassieError>(type_of(element))
+    })?;
+    if common.is_some() || !types.guesses_text() {
+        return Ok(common);
+    }
+    common_element::of(elements, usage, |element| {
+        Ok(match type_of(element) {
+            DataType::Text => DataType::Null,
+            known => known,
+        })
+    })
+}
+
+/// Whether an element can have another type than the text that it seems to be, so
+/// that it is left as it is for the column that stores the array.
+fn stays_unknown(element: &Expr, common: &DataType, types: &ResultTypes) -> bool {
+    let mut innermost = common;
+    while let DataType::Array(element) = innermost {
+        innermost = element;
+    }
+    *innermost == DataType::Text
+        && types.guesses_text()
+        && types.expression_type(element).as_ref() == Some(common)
 }
 
 pub(super) fn cast_input(expr: &mut Expr, target: &DataType, types: &ResultTypes) {

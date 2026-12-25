@@ -5,7 +5,7 @@
 //! limits its rows by the values as they are. So a cast is not written into the
 //! query, but recorded beside it for the executor.
 
-use super::array_assignment::{conversion, is_declared, receives};
+use super::array_assignment::{conversion, is_declared, reads_relations, receives};
 use super::boolean_bindings::mutation_types;
 use super::boolean_contexts::resolve_nested_sources;
 use super::coalesce_results::ResultTypes;
@@ -175,13 +175,16 @@ impl Place<'_> {
         if outputs.fields.len() != targets.len() {
             return Ok(Vec::new());
         }
+        let are_declared = outer.is_none_or(ResultTypes::reads_relations)
+            && reads_relations(&resolved.source, &|name| ctes.contains_key(name));
         let mut casts = Vec::new();
         for (output, (field, target)) in outputs.fields.into_iter().zip(targets).enumerate() {
             let Some(target) = target else {
                 continue;
             };
             let source = field.data_type;
-            if let Some(target) = conversion(&source, target, output_is_declared(select, output))? {
+            let is_certain = are_declared && output_is_declared(select, output);
+            if let Some(target) = conversion(&source, target, is_certain)? {
                 casts.push(AssignedCast {
                     output,
                     source,
@@ -201,10 +204,14 @@ fn column_types<'s>(schema: &'s CollectionSchema, columns: &[String]) -> Vec<Opt
         .collect()
 }
 
-/// [`is_declared`] for an output of `select`. A `*` gives declared columns.
+/// [`is_declared`] for an output of `select`. A `*` gives declared columns, but the
+/// place of another output beside it is not known.
 fn output_is_declared(select: &SelectStatement, output: usize) -> bool {
     if super::column_list::has_star(&select.projection) {
-        return true;
+        return select
+            .projection
+            .iter()
+            .all(|item| matches!(item, SelectItem::Wildcard | SelectItem::Column { .. }));
     }
     match select.projection.get(output) {
         Some(SelectItem::Column { .. }) => true,

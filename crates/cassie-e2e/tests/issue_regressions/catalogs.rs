@@ -120,7 +120,7 @@ fn should_require_connect_for_database_size_by_name_and_oid() {
             .logged_in_as("reader")
             .returns(&["t"]),
         sql("SELECT pg_database_size(NULL::name), pg_database_size(NULL::oid)")
-            .returns(&["|"]),
+            .returns(&["NULL|NULL"]),
         sql("SELECT pg_database_size(0::oid)").fails("42704"),
         sql("SELECT pg_database_size('ANALYTICS')").fails("3D000"),
         sql("SELECT has_database_privilege('ANALYTICS', 'CONNECT')").fails("3D000"),
@@ -141,9 +141,9 @@ fn should_resolve_privileges_by_object_oid_for_admin_and_reader() {
     database.add_login("reader");
     let script = [
         sql("SELECT has_database_privilege(0::oid, 'CONNECT'), has_schema_privilege(0::oid, 'USAGE'), has_table_privilege(0::oid, 'SELECT')")
-            .returns(&["t|t|"]),
+            .returns(&["t|t|NULL"]),
         sql("SELECT has_database_privilege('reader', 0::oid, 'CONNECT'), has_schema_privilege('reader', 0::oid, 'USAGE'), has_table_privilege('reader', 0::oid, 'SELECT')")
-            .returns(&["||"]),
+            .returns(&["NULL|NULL|NULL"]),
         sql("GRANT SELECT ON TABLE a TO reader").completes("GRANT"),
         sql("SELECT has_table_privilege('reader', 'a'::regclass::oid, 'SELECT'), has_table_privilege('reader', 'a'::regclass::oid, 'INSERT')")
             .returns(&["t|f"]),

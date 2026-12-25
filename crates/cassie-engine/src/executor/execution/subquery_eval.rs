@@ -56,6 +56,7 @@ fn execute(
     }
     let controls = context.controls.for_uncapped_input();
     let logical = build_exists_logical_plan(context, &subquery.query)?;
+    super::subquery_runs::require_outer_row(context, &subquery.query)?;
     let (logical, _bound_memory) =
         if crate::sql::pagination::plan_needs_resolution(&logical, &controls)? {
             let (resolved, reservation) =

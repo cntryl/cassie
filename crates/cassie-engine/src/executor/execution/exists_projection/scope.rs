@@ -87,13 +87,21 @@ fn collect_names(
         collect_names(context, left, namespace, names, memory)?;
         return collect_names(context, right, namespace, names, memory);
     }
-    let fields = crate::sql::binder::source_row_fields(
-        source,
-        namespace,
-        &context.cassie.catalog,
-        context.user_functions,
-    )
-    .map_err(|error| QueryError::General(error.to_string()))?;
+    let fields_of = |source: &QuerySource| {
+        crate::sql::binder::source_row_fields(
+            source,
+            namespace,
+            &context.cassie.catalog,
+            context.user_functions,
+        )
+        .map_err(|error| QueryError::General(error.to_string()))
+    };
+    let mut fields = fields_of(source)?;
+    if let QuerySource::Aliased { source, .. } = source {
+        // A bound reference names a column as the rows hold it, whatever name a
+        // column list gives it.
+        fields.extend(fields_of(source)?);
+    }
     let qualifier = super::super::exists_correlated::outer_qualifier(source);
     let qualifiers = if let QuerySource::Collection(name) = source {
         crate::catalog::qualifier_variants(name)

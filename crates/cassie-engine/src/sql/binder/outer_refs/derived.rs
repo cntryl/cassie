@@ -3,12 +3,57 @@
 //! would take its output for text, so the column is written with its type.
 
 use super::columns::{named, Relation};
-use super::{column, Walk};
+use super::{column, Level, Reference, Walk};
 use crate::sql::ast::{Expr, QueryStatement, SelectItem, SelectStatement};
 use crate::sql::ColumnIdentifierPath;
 use crate::types::DataType;
 
+/// Whether `name` is one of the output names `labels`.
+pub(super) fn names_label(name: &str, labels: &[String]) -> bool {
+    !labels.is_empty()
+        && ColumnIdentifierPath::parse(name).is_ok_and(|path| {
+            !path.is_qualified()
+                && labels
+                    .iter()
+                    .any(|label| path.matches_field_name(label.trim_matches('"')))
+        })
+}
+
 impl Walk<'_> {
+    /// The column of an enclosing query that the bare `name` reads, where the
+    /// rows around the subquery do not hold it under this name.
+    pub(super) fn renamed_column(&mut self, name: &str, local: &Level) -> Option<Reference> {
+        let path = ColumnIdentifierPath::parse(name).ok()?;
+        if path.is_qualified() {
+            return None;
+        }
+        let depth = self.level_of(name, local)?;
+        let relations = self.relations(self.enclosing.get(depth)?);
+        let has_name = |relation: &&Relation| {
+            let mut columns = relation.columns.iter();
+            columns.any(|column| column.is_named(name))
+        };
+        let mut owners = relations.iter().filter(has_name);
+        let owner = owners.next().filter(|_| owners.next().is_none())?;
+        let is_hidden = self.enclosing[depth + 1..]
+            .iter()
+            .chain(std::iter::once(local))
+            .flat_map(|level| self.relations(level))
+            .any(|relation| relation.qualifier == owner.qualifier);
+        if !owner.renamed || owner.qualifier.is_empty() || is_hidden {
+            return None;
+        }
+        let column = owner.columns.iter().find(|column| column.is_named(name))?;
+        let found = Reference {
+            qualifier: owner.qualifier.clone(),
+            column: column.key(),
+            data_type: column.data_type.clone(),
+            argument: false,
+        };
+        self.changed = true;
+        Some(found)
+    }
+
     /// Casts each column of an enclosing query that `select` returns, or
     /// computes an output from, to its type. `inner` holds the relations between
     /// `select` and the enclosing queries.

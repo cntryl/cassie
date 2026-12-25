@@ -719,10 +719,11 @@ fn json_column_value(stored: &serde_json::Value) -> Value {
         return value;
     };
     let plain = json_to_value(document);
+    let written = document.to_string();
     let same_text = match &plain {
         Value::Bool(_) => true,
-        Value::Int64(number) => number.to_string() == *document,
-        Value::Float64(number) => crate::types::float_text::format(*number) == *document,
+        Value::Int64(number) => number.to_string() == written,
+        Value::Float64(number) => crate::types::float_text::format(*number) == written,
         _ => false,
     };
     if same_text {

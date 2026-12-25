@@ -101,7 +101,7 @@ fn should_reject_incompatible_operands_with_division_by_zero() {
     assert!(incompatible
         .expect_err("incompatible comparison should fail")
         .to_string()
-        .contains("incompatible"));
+        .contains("operator does not exist: integer = text"));
     assert_eq!(
         division
             .expect_err("division by zero should fail")

@@ -32,6 +32,8 @@ mod operand_checks;
 use operand_checks::{
     validate_between_expression, validate_collation_pair, validate_concatenation_comparison,
 };
+#[path = "comparison_operands.rs"]
+mod comparison_operands;
 #[path = "enum_operands.rs"]
 mod enum_operands;
 pub(super) use enum_operands::type_support_arguments;
@@ -605,7 +607,9 @@ fn validate_expression(
         Expr::Exists(statement) => {
             validate_nested_statement(statement, types, true, catalog, context)?;
         }
-        Expr::Subquery(subquery) => validate_sublink(subquery, types, catalog, context)?,
+        Expr::Subquery(subquery) => {
+            comparison_operands::validate_sublink(subquery, types, catalog, context)?
+        }
         Expr::NumericLiteral(_)
         | Expr::Column(_)
         | Expr::Param(_)
@@ -661,6 +665,7 @@ fn validate_binary(
         decimal_literals::narrow_pair(left, right, types);
         coerce_numeric_pair(left, right, types, catalog);
         validate_concatenation_comparison(left, right, types)?;
+        comparison_operands::validate_columns(left, op, right, types)?;
     }
     validate_expression(left, types, catalog, context)?;
     validate_expression(right, types, catalog, context)?;
@@ -739,24 +744,20 @@ fn resolve_integer_operator(
         types.expression_type(left).as_ref(),
         types.expression_type(right).as_ref(),
     );
-    let left_type = types.expression_type(left);
-    let right_type = types.expression_type(right);
-    super::integer_operators::require_arithmetic_types(
-        op,
-        (left, left_type.as_ref()),
-        (right, right_type.as_ref()),
-    )?;
     // Initial binding has no parameter OIDs. Select every binary signature
     // in the concrete pass, before the executor erases those input identities.
     if !types.parameter_types().is_empty()
         || (!super::validation::expr_contains_parameters(left)
             && !super::validation::expr_contains_parameters(right))
     {
-        super::integer_operators::resolve(
+        let left_type = types.expression_type(left);
+        let right_type = types.expression_type(right);
+        super::integer_operators::require_arithmetic_types(
             op,
-            types.expression_type(left).as_ref(),
-            types.expression_type(right).as_ref(),
+            (left, left_type.as_ref()),
+            (right, right_type.as_ref()),
         )?;
+        super::integer_operators::resolve(op, left_type.as_ref(), right_type.as_ref())?;
     }
     Ok(())
 }
@@ -940,25 +941,15 @@ fn canonicalize_boolean_pair(
     Ok(())
 }
 
-fn validate_sublink(
-    subquery: &mut crate::sql::ast::SubqueryExpr,
-    types: &ResultTypes,
-    catalog: &Catalog,
-    context: &BindingContext,
-) -> Result<(), CassieError> {
-    for operand in subquery.operands_mut() {
-        validate_expression(operand, types, catalog, context)?;
-    }
-    validate_nested_statement(&mut subquery.query, types, true, catalog, context)
-}
-
+/// Validates a query inside an expression or a `WITH` list and returns the types
+/// that its expressions see.
 fn validate_nested_statement(
     statement: &mut super::ParsedStatement,
     outer: &ResultTypes,
     correlated: bool,
     catalog: &Catalog,
     context: &BindingContext,
-) -> Result<(), CassieError> {
+) -> Result<Option<ResultTypes>, CassieError> {
     if let super::QueryStatement::Select(select) = &mut statement.statement {
         let names = outer.cte_schemas().keys().cloned().collect();
         let mut scoped = select.clone();
@@ -977,6 +968,7 @@ fn validate_nested_statement(
         }
         nested_catalog_sources::retain_resolved_virtual_views(select, &scoped);
         validate_select_with_types(select, &types, catalog, context)?;
+        return Ok(Some(types));
     }
-    Ok(())
+    Ok(None)
 }

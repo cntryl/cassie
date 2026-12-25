@@ -64,6 +64,8 @@ pub(super) struct Relation {
     pub(super) hidden: bool,
     /// Its columns are made by a function or a `VALUES` list.
     pub(super) produced: bool,
+    /// Its rows do not hold its columns under the names that a query reads.
+    pub(super) renamed: bool,
 }
 
 /// A column that a `*` stands for.
@@ -217,6 +219,7 @@ impl Sources<'_> {
                             columns,
                             hidden,
                             produced: false,
+                            renamed: false,
                         }
                     });
             }
@@ -226,6 +229,7 @@ impl Sources<'_> {
                     columns: Vec::new(),
                     hidden: false,
                     produced: false,
+                    renamed: false,
                 });
             }
             QuerySource::Aliased {
@@ -270,6 +274,9 @@ impl Sources<'_> {
             columns,
             hidden,
             produced: is_produced(source),
+            renamed: is_produced(source)
+                || matches!(source, QuerySource::Aliased { column_aliases, .. }
+                    if !column_aliases.is_empty()),
         }
     }
 
@@ -304,6 +311,7 @@ impl Sources<'_> {
             columns,
             hidden,
             produced: false,
+            renamed: false,
         })
     }
 

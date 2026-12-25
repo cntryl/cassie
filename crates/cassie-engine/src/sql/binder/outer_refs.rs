@@ -43,6 +43,7 @@ use aggregates::{Clause, Reading};
 use cassie_binder::BindingContext;
 use cassie_runtime::CassieError;
 use columns::{joins_by_key, label, Relation, Sources};
+use derived::names_label;
 use twins::Renames;
 
 /// The name under which a subquery of a function body reads its argument `id`.
@@ -123,10 +124,11 @@ impl Level {
     }
 }
 
-/// A declared `id` column, or the argument `id` of a function.
+/// A declared column, or the argument `id` of a function.
 struct Reference {
     /// Empty for the argument.
     qualifier: String,
+    column: String,
     data_type: Option<DataType>,
     argument: bool,
 }
@@ -136,7 +138,7 @@ impl Reference {
         if self.argument {
             ARGUMENT_ID.to_owned()
         } else {
-            format!("{}.{LEGACY_ID_COLUMN}", self.qualifier)
+            format!("{}.{}", self.qualifier, self.column)
         }
     }
 }
@@ -521,8 +523,11 @@ impl<'a> Walk<'a> {
     /// The declared column that `name` reads in a subquery when it is a bare
     /// `id` that would otherwise mean a row identity.
     fn resolve(&mut self, name: &str, local: &Level) -> Result<Option<Reference>, CassieError> {
-        if self.enclosing.is_empty() || !is_bare_id(name) {
+        if self.enclosing.is_empty() {
             return Ok(None);
+        }
+        if !is_bare_id(name) {
+            return Ok(self.renamed_column(name, local));
         }
         let declared = self.declared(local);
         if !declared.is_empty() {
@@ -632,6 +637,7 @@ impl<'a> Walk<'a> {
         self.read_past(&passed)?;
         Ok(Some(Reference {
             qualifier: String::new(),
+            column: String::new(),
             data_type: None,
             argument: true,
         }))
@@ -717,6 +723,7 @@ impl<'a> Walk<'a> {
                 .filter(|column| column.is_named(LEGACY_ID_COLUMN));
             found.extend(ids.map(|column| Reference {
                 qualifier: relation.qualifier.clone(),
+                column: LEGACY_ID_COLUMN.to_owned(),
                 data_type: column.data_type,
                 argument: false,
             }));
@@ -974,17 +981,6 @@ fn is_bare_id(name: &str) -> bool {
         .eq_ignore_ascii_case(LEGACY_ID_COLUMN)
         && ColumnIdentifierPath::parse(name)
             .is_ok_and(|path| !path.is_qualified() && path.field_lookup_key() == LEGACY_ID_COLUMN)
-}
-
-/// Whether `name` is one of the output names `labels`.
-fn names_label(name: &str, labels: &[String]) -> bool {
-    !labels.is_empty()
-        && ColumnIdentifierPath::parse(name).is_ok_and(|path| {
-            !path.is_qualified()
-                && labels
-                    .iter()
-                    .any(|label| path.matches_field_name(label.trim_matches('"')))
-        })
 }
 
 /// Whether `item` is an output column `id` that is not the bare `id` itself.

@@ -325,6 +325,29 @@ pub(super) fn seen_outer_names(
     }
 }
 
+/// Refuses to run a subquery without the row around it when a subquery inside
+/// it mentions that row: the name could be taken for a column in between. As a
+/// binding error does, this makes the caller run it for each row.
+///
+/// # Errors
+/// Returns the error of an unknown column for the first such name.
+pub(super) fn require_outer_row(
+    context: &ExistsResolutionContext<'_>,
+    statement: &ParsedStatement,
+) -> Result<(), QueryError> {
+    let QueryStatement::Select(select) = &statement.statement else {
+        return Ok(());
+    };
+    if context.outer_row.is_some() || !names::has_subquery(select) {
+        return Ok(());
+    }
+    let mentioned = names::seen_of_outer_rows(context, select).map_or_default(|outer| outer.names);
+    match mentioned.into_iter().next() {
+        Some(name) => Err(cassie_runtime::CassieError::UndefinedColumn(name).into()),
+        None => Ok(()),
+    }
+}
+
 /// Whether a subquery that binds on its own mentions a row around it, which
 /// only the subqueries inside it can do.
 pub(super) fn mentions_outer_row(

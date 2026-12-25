@@ -14,6 +14,7 @@ pub(super) fn execute<'a>(
         return Ok(Expr::BoolLiteral(!rows.rows.is_empty()));
     }
     let logical = build_exists_logical_plan(context, statement)?;
+    subquery_runs::require_outer_row(context, statement)?;
     let (logical, _bound_memory) =
         if crate::sql::pagination::plan_needs_resolution(&logical, context.controls)? {
             let (resolved, reservation) =

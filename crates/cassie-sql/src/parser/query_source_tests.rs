@@ -215,6 +215,34 @@ fn should_group_comma_items_as_cross_join_over_inner_join_given_join_after_comma
 }
 
 #[test]
+fn should_bind_a_cross_join_before_the_following_join_condition() {
+    // Arrange
+    let sql = "a CROSS JOIN b JOIN c ON a.id = c.id";
+
+    // Act
+    let source = parse_query_source(sql).expect("mixed join chain parses");
+
+    // Assert
+    let QuerySource::Join {
+        left,
+        right,
+        kind: crate::ast::JoinKind::Inner,
+        ..
+    } = source
+    else {
+        panic!("the final JOIN must own the ON condition");
+    };
+    assert!(matches!(*right, QuerySource::Collection(_)));
+    assert!(matches!(
+        *left,
+        QuerySource::Join {
+            kind: crate::ast::JoinKind::Cross,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn should_fold_three_comma_items_left_associatively() {
     // Arrange
     let sql = "a, b, c";

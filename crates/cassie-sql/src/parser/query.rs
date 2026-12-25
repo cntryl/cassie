@@ -519,9 +519,8 @@ fn collect_join_matches(raw: &str) -> Vec<SourceJoinMatch> {
 }
 
 fn trailing_join_without_condition(raw: &str) -> Option<SourceJoinMatch> {
-    let join = collect_join_matches(raw)
-        .into_iter()
-        .max_by_key(|join_match| join_match.end)?;
+    // Prefer the whole keyword over a bare JOIN ending at the same position.
+    let join = rightmost_join(raw)?;
     let tail = &raw[join.end..];
     let conditional = matches!(
         join.kind,

@@ -739,18 +739,7 @@ pub(super) fn parse_expr_token(raw: &str) -> Result<Expr, SqlError> {
         return Ok(Expr::StringLiteral(value.to_owned()));
     }
     if raw.starts_with('$') {
-        let value = raw.trim_start_matches('$');
-        if value.is_empty() {
-            return Err(SqlError::new("invalid parameter index".into()));
-        }
-
-        let idx = value
-            .parse::<usize>()
-            .map_err(|_| SqlError::new(format!("invalid parameter index '{raw}'")))?;
-        if idx == 0 {
-            return Err(SqlError::new(format!("invalid parameter index '{raw}'")));
-        }
-        return Ok(Expr::Param(idx - 1));
+        return parse_parameter_token(raw);
     }
     if starts_with_keyword(raw, "case") {
         return case::parse_case(raw);
@@ -819,6 +808,19 @@ pub(super) fn parse_expr_token(raw: &str) -> Result<Expr, SqlError> {
     let path =
         crate::column_identifier::ColumnIdentifierPath::parse_sql(raw).map_err(SqlError::new)?;
     Ok(Expr::Column(path.lookup_key()))
+}
+
+fn parse_parameter_token(raw: &str) -> Result<Expr, SqlError> {
+    let value = raw.trim_start_matches('$');
+    if value.is_empty() {
+        return Err(SqlError::new("invalid parameter index".into()));
+    }
+    let index = value
+        .parse::<usize>()
+        .ok()
+        .and_then(|index| index.checked_sub(1))
+        .ok_or_else(|| SqlError::new(format!("invalid parameter index '{raw}'")))?;
+    Ok(Expr::Param(index))
 }
 
 fn parse_typed_string_literal(raw: &str) -> Result<Option<Expr>, SqlError> {

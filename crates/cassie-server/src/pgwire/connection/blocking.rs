@@ -27,7 +27,12 @@ pub(super) async fn prepare_pgwire_worker(
     let admission = cassie.prepare_pgwire_query_admission(session, statement, cancellation);
     tokio::select! {
         biased;
-        () = crate::pgwire::server::wait_for_query_admission_shutdown() => Err(CassieError::QueryCanceled),
+        () = crate::pgwire::server::wait_for_query_admission_shutdown() => {
+            // No worker will capture this operation. A previous statement can
+            // still own an implicit transaction in this same Simple Query.
+            session.reject_operation_admission();
+            Err(CassieError::QueryCanceled)
+        }
         result = admission => Ok(result),
     }
 }

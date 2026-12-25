@@ -343,7 +343,8 @@ impl CassieSession {
         self.operation_failure_authority.as_ref()
     }
 
-    pub(crate) fn reject_operation_admission(&self) {
+    #[doc(hidden)]
+    pub fn reject_operation_admission(&self) {
         if let Some(authority) = self.operation_failure_authority.as_ref() {
             let mut owner = authority.owner.lock();
             if !owner.captured {

@@ -45,6 +45,8 @@ pub type ScalarExpressionEvaluator = fn(&str, &str, StoredRow<'_>) -> Result<Val
 #[doc(hidden)]
 pub type ScalarPredicateEvaluator = fn(&str, &str, StoredRow<'_>) -> Result<bool, StorageError>;
 
+pub(super) type DuplicateIndexDiagnostic = fn(&super::IndexMeta, StoredRow<'_>) -> StorageError;
+
 /// Engine policy callbacks required by concrete Midge operations.
 #[derive(Clone, Copy)]
 #[doc(hidden)]
@@ -53,6 +55,7 @@ pub struct StorageValueHooks {
     pub(crate) decode_typed_value: fn(&serde_json::Value, &DataType) -> Result<Value, StorageError>,
     pub(crate) validate_graph_fields:
         fn(&Schema, &serde_json::Map<String, serde_json::Value>) -> Result<(), StorageError>,
+    pub(crate) duplicate_index_diagnostic: Option<DuplicateIndexDiagnostic>,
     pub(crate) evaluate_scalar_expression: ScalarExpressionEvaluator,
     pub(crate) evaluate_scalar_predicate: ScalarPredicateEvaluator,
     pub(crate) scalar_expression_is_jsonb:
@@ -81,6 +84,7 @@ impl Default for StorageValueHooks {
                     "scalar index evaluation requires engine policy hooks".to_owned(),
                 ))
             },
+            duplicate_index_diagnostic: None,
             scalar_expression_is_jsonb: |_, _| Ok(false),
             evaluate_scalar_predicate: |_, _, _| {
                 Err(StorageError::Unsupported(
@@ -92,6 +96,16 @@ impl Default for StorageValueHooks {
 }
 
 impl StorageValueHooks {
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn with_duplicate_index_diagnostic(
+        mut self,
+        diagnostic: fn(&super::IndexMeta, StoredRow<'_>) -> StorageError,
+    ) -> Self {
+        self.duplicate_index_diagnostic = Some(diagnostic);
+        self
+    }
+
     #[doc(hidden)]
     #[must_use]
     pub const fn with_scalar_expression_jsonb_type(
@@ -119,6 +133,7 @@ impl StorageValueHooks {
             validate_graph_fields,
             evaluate_scalar_expression,
             evaluate_scalar_predicate,
+            duplicate_index_diagnostic: None,
             scalar_expression_is_jsonb: |_, _| Ok(false),
         }
     }

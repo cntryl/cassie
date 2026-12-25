@@ -164,6 +164,7 @@ pub(crate) fn engine_storage_value_hooks() -> cassie_storage::adapter::StorageVa
         crate::midge::scalar_expression::evaluate_stored_predicate,
     )
     .with_scalar_expression_jsonb_type(crate::midge::scalar_expression::storage_expression_is_jsonb)
+    .with_duplicate_index_diagnostic(crate::midge::scalar_expression::duplicate_index_diagnostic)
 }
 
 fn decode_storage_json(bytes: &[u8]) -> Result<serde_json::Value, cassie_storage::StorageError> {

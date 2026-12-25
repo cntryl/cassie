@@ -329,7 +329,7 @@ impl Midge {
         caller: PublicationCaller,
     ) -> Result<(), CassieError> {
         let index = publication.index.clone();
-        match self.publish_prepared_index_attempt(publication) {
+        match self.publish_prepared_index_attempt(publication, caller) {
             Err(error)
                 if caller == PublicationCaller::Statement
                     || is_deterministic_publication_failure(index.kind, &error) =>
@@ -396,6 +396,7 @@ impl Midge {
     fn publish_prepared_index_attempt(
         &self,
         mut publication: PendingIndexPublication,
+        caller: PublicationCaller,
     ) -> Result<(), CassieError> {
         self.ensure_no_pending_index_cleanup(
             &publication.index.collection,
@@ -422,7 +423,7 @@ impl Midge {
             }
             match publication.index.kind {
                 IndexKind::Scalar => {
-                    self.rebuild_prepared_scalar_index_for_index(&publication.index)?;
+                    self.rebuild_prepared_scalar_index_for_index(&publication.index, caller)?;
                 }
                 IndexKind::TimeSeries => {
                     self.rebuild_prepared_time_series_index_for_index(&publication.index)?;

@@ -254,6 +254,7 @@ impl Midge {
     pub(super) fn rebuild_prepared_scalar_index_for_index(
         &self,
         index: &IndexMeta,
+        caller: super::index_publication::PublicationCaller,
     ) -> Result<(), CassieError> {
         if !Self::scalar_index_supports_storage(index) {
             return Ok(());
@@ -265,7 +266,12 @@ impl Midge {
         let rows = self.scan_rows_for_rebuild(&index.collection, RowDecode::Full)?;
         let row_schema = self.row_schema(&index.collection)?;
         if index.unique {
-            self.validate_unique_index_rows(index, &rows)?;
+            let diagnostic = if caller == super::index_publication::PublicationCaller::Statement {
+                self.value_hooks().duplicate_index_diagnostic
+            } else {
+                None
+            };
+            self.validate_unique_index_rows_with(index, &rows, diagnostic)?;
             self.delete_data_keys_with_prefix_in_batches(
                 &index.collection,
                 &key_encoding::unique_index_reservation_prefix_for(
@@ -353,7 +359,16 @@ impl Midge {
         index: &IndexMeta,
         rows: &[crate::adapter::DocumentRef],
     ) -> Result<(), CassieError> {
-        let mut owners = HashMap::<Vec<u8>, String>::new();
+        self.validate_unique_index_rows_with(index, rows, None)
+    }
+
+    fn validate_unique_index_rows_with(
+        &self,
+        index: &IndexMeta,
+        rows: &[super::DocumentRef],
+        diagnostic: Option<super::core::DuplicateIndexDiagnostic>,
+    ) -> Result<(), CassieError> {
+        let mut owners = HashMap::<Vec<u8>, &super::DocumentRef>::new();
         let row_schema = self.row_schema(&index.collection)?;
         for row in rows {
             let canonical = scalar_index_canonical_payload(&row_schema, &row.payload);
@@ -378,7 +393,18 @@ impl Midge {
                     .map_err(CassieError::Parse)?,
                 &values,
             )?;
-            if owners.insert(key, row.id.clone()).is_some() {
+            if let Some(first) = owners.insert(key, row) {
+                // Key carriers can lose the original spelling (e.g. numeric
+                // display scale). Report the first row's values instead.
+                if let Some(diagnostic) = diagnostic {
+                    return Err(diagnostic(
+                        index,
+                        StoredRow {
+                            payload: &first.payload,
+                            schema: &row_schema,
+                        },
+                    ));
+                }
                 return Err(unique_index_violation(index, &index.collection));
             }
         }

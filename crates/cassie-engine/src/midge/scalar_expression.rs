@@ -64,6 +64,63 @@ pub(crate) fn matches_predicate(
     Midge::payload_matches_scalar_index_predicate(index, payload, row_schema, evaluate_predicate)
 }
 
+/// Render a failed CREATE UNIQUE INDEX from the original row, before key
+/// normalization hides display scale or replaces an expression with its key.
+pub(crate) fn duplicate_index_diagnostic(index: &IndexMeta, row: StoredRow<'_>) -> StorageError {
+    use cassie_catalog::object_identity::quote_identifier;
+
+    let fields = index.normalized_fields();
+    let labels =
+        fields
+            .iter()
+            .map(|field| quote_identifier(field))
+            .chain(index.expressions.iter().map(|expression| {
+                crate::catalog::virtual_views::format_stored_expression(expression)
+            }))
+            .collect::<Vec<_>>()
+            .join(", ");
+    let mut values = fields
+        .iter()
+        .map(|field| {
+            row.payload.get(field).map_or_else(
+                || "null".to_owned(),
+                |value| {
+                    value
+                        .as_str()
+                        .map_or_else(|| value.to_string(), str::to_owned)
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    for expression in &index.expressions {
+        let value = match evaluate_expression(&index.name, expression, row) {
+            Ok(value) => value,
+            Err(error) => return StorageError::EngineCallback(Box::new(error)),
+        };
+        values.push(match value {
+            Value::Null => "null".to_owned(),
+            Value::Bool(value) => value.to_string(),
+            Value::Int64(value) => value.to_string(),
+            Value::Float64(value) => value.to_string(),
+            Value::String(value) => value,
+            Value::Typed(value) => value.text(),
+            Value::Json(value) => value.to_string(),
+            Value::Array(value) => value.to_storage_json().to_string(),
+            Value::Vector(value) => format!("{:?}", value.values),
+        });
+    }
+    let name = crate::catalog::local_name(&index.name).replace('"', "\"\"");
+    StorageError::Diagnostic {
+        sql_state: "23505",
+        message: format!("could not create unique index \"{name}\""),
+        detail: Some(format!(
+            "Key ({labels})=({}) is duplicated.",
+            values.join(", ")
+        )),
+        hint: None,
+    }
+}
+
 pub(crate) fn storage_expression_is_jsonb(
     raw: &str,
     schema: &RowSchema,

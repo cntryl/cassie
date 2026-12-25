@@ -42,6 +42,10 @@ jobs:
       - name: Lint all workspace targets and features
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -D clippy::pedantic
 
+      # The tests enable all features, so this is the only default build.
+      - name: Build Cassie binaries
+        run: cargo build --locked -p cassie --bins
+
   # Run every crate on x86_64 and platform-specific tests on ARM64. The slowest
   # crates have their own job. `remaining` takes all others, new ones included.
   backend-crates:
@@ -76,20 +80,16 @@ jobs:
         with:
           key: ${{ matrix.group }}
 
-      - name: Build Cassie binaries
-        if: matrix.group == 'cassie'
-        run: cargo build --locked -p cassie --bins
-
       - name: Test crates and doctests
         run: cargo test --locked --all-features --no-fail-fast ${{ matrix.packages }}
 
+  # The suites take about the same time, and all run at once.
   backend-e2e:
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
-        suite: [pgwire, remaining]
+        suite: [pgwire, sql, storage]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -102,7 +102,7 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.suite }}
+          shared-key: backend-e2e
 
       - name: Install PostgreSQL 18 client tools
         run: |
@@ -122,18 +122,12 @@ jobs:
           --test pgwire_grammar
           --test pgwire_types
 
-      - name: Test remaining integration targets and library
-        if: matrix.suite == 'remaining'
+      - name: Test SQL integration targets
+        if: matrix.suite == 'sql'
         run: >-
-          cargo test --locked --all-features -p cassie-e2e --lib
-          --test analytics
-          --test bench_diagnostics
-          --test bench_operations
-          --test catalog_security
-          --test columnar_surface
+          cargo test --locked --all-features -p cassie-e2e
           --test compatibility
           --test composite_types
-          --test configuration_isolated
           --test constraint_ingress
           --test domain_models
           --test domain_types
@@ -145,15 +139,11 @@ jobs:
           --test graph_types
           --test graph_weighted
           --test json_writes
-          --test metrics
-          --test native_wal_background
           --test null_safe_predicates
           --test parser_types
           --test planner_controls
           --test query_scan_controls
           --test relational_qualification
-          --test rest
-          --test search
           --test sql_contextual_literals
           --test sql_derived_sources
           --test sql_exists_subqueries
@@ -161,13 +151,28 @@ jobs:
           --test sql_queries
           --test sql_relation_identifiers
           --test sql_set_operations
-          --test storage_indexes
           --test temporal_predicate_literals
+
+      - name: Test storage integration targets and library
+        if: matrix.suite == 'storage'
+        run: >-
+          cargo test --locked --all-features -p cassie-e2e --lib
+          --test analytics
+          --test bench_diagnostics
+          --test bench_operations
+          --test catalog_security
+          --test columnar_surface
+          --test configuration_isolated
+          --test metrics
+          --test native_wal_background
+          --test rest
+          --test search
+          --test storage_indexes
           --test time_series_float_partitions
           --test vector_embeddings
 
       - name: Test end-to-end doctests
-        if: matrix.suite == 'remaining'
+        if: matrix.suite == 'storage'
         run: cargo test --locked --all-features -p cassie-e2e --doc
 
   backend:

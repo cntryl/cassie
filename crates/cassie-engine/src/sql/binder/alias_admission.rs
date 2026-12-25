@@ -112,43 +112,7 @@ impl Walk<'_> {
                 self.child()
                     .statement_names(&explain.statement, outer, active)
             }
-            QueryStatement::Insert(insert) => {
-                let mut names = outer.clone();
-                mutation_names(
-                    &mut names,
-                    &insert.table,
-                    insert.alias.as_deref(),
-                    insert.returning_aliases.as_ref(),
-                );
-                let outer = &names;
-                match &insert.source {
-                    super::InsertSource::Select(select) => self.query(select, outer, active)?,
-                    super::InsertSource::Values(rows) => {
-                        for expr in rows.iter().flatten() {
-                            self.expression(expr, outer, active)?;
-                        }
-                    }
-                }
-                if let Some(conflict) = &insert.on_conflict {
-                    if let crate::sql::ast::InsertConflictAction::DoUpdate {
-                        assignments,
-                        filter,
-                        ..
-                    } = &conflict.action
-                    {
-                        let mut conflict_names = outer.clone();
-                        conflict_names.folded.insert("excluded".to_string());
-                        let outer = &conflict_names;
-                        for (_, expr) in assignments {
-                            self.expression(expr, outer, active)?;
-                        }
-                        if let Some(expr) = filter {
-                            self.expression(expr, outer, active)?;
-                        }
-                    }
-                }
-                self.items(&insert.returning, outer, active)
-            }
+            QueryStatement::Insert(insert) => self.insert_names(insert, outer, active),
             QueryStatement::Update(update) => {
                 let mut names = outer.clone();
                 mutation_names(
@@ -211,6 +175,49 @@ impl Walk<'_> {
             }
             _ => Ok(()),
         }
+    }
+
+    fn insert_names(
+        &self,
+        insert: &crate::sql::ast::InsertStatement,
+        outer: &Names,
+        active: bool,
+    ) -> Result<(), CassieError> {
+        let mut names = outer.clone();
+        mutation_names(
+            &mut names,
+            &insert.table,
+            insert.alias.as_deref(),
+            insert.returning_aliases.as_ref(),
+        );
+        let outer = &names;
+        match &insert.source {
+            super::InsertSource::Select(select) => self.query(select, outer, active)?,
+            super::InsertSource::Values(rows) => {
+                for expr in rows.iter().flatten() {
+                    self.expression(expr, outer, active)?;
+                }
+            }
+        }
+        if let Some(conflict) = &insert.on_conflict {
+            if let crate::sql::ast::InsertConflictAction::DoUpdate {
+                assignments,
+                filter,
+                ..
+            } = &conflict.action
+            {
+                let mut conflict_names = outer.clone();
+                conflict_names.folded.insert("excluded".to_string());
+                let outer = &conflict_names;
+                for (_, expr) in assignments {
+                    self.expression(expr, outer, active)?;
+                }
+                if let Some(expr) = filter {
+                    self.expression(expr, outer, active)?;
+                }
+            }
+        }
+        self.items(&insert.returning, outer, active)
     }
 
     /// The names of the table of a write with its schema, as in

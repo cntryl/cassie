@@ -118,56 +118,14 @@ fn namespaces(
             alias,
             column_aliases,
         } => {
-            let name = ColumnIdentifierPath::parse(alias)
-                .map_err(CassieError::Planner)?
-                .declared_name();
-            if result.iter().any(|namespace| namespace.name == name) {
-                return Err(CassieError::Planner(format!(
-                    "duplicate relation alias '{name}'"
-                )));
-            }
-            let cte_binding = match source.as_ref() {
-                QuerySource::Cte(name) => scope.get(name),
-                _ => None,
-            };
-            let (fields, identities, reserved_identity) = if let Some(binding) = cte_binding {
-                (
-                    columns(source, column_aliases, catalog, scope)?,
-                    binding.identities.clone(),
-                    false,
-                )
-            } else {
-                let aliased = QuerySource::Aliased {
-                    source: source.clone(),
-                    alias: alias.clone(),
-                    column_aliases: column_aliases.clone(),
-                };
-                let schemas = source_schemas_for(&aliased, catalog, scope)?;
-                let identities = schemas
-                    .fields
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, field)| field.hidden.then_some(index))
-                    .collect();
-                let reserved_identity = schemas
-                    .fields
-                    .iter()
-                    .any(|field| field.hidden && field.lookup_visible);
-                (namespace_fields(&schemas), identities, reserved_identity)
-            };
-            result.push(Namespace {
-                nullable: false,
-                qualifier_only: false,
-                hidden: match source.as_ref() {
-                    QuerySource::Collection(name) => crate::catalog::qualifier_variants(name),
-                    _ => Vec::new(),
-                },
-                name,
-                qualifier: alias_semantics::qualifier(alias),
-                identities,
-                fields,
-                reserved_identity,
-            });
+            result.push(aliased_namespace(
+                source,
+                alias,
+                column_aliases,
+                catalog,
+                scope,
+                result,
+            )?);
         }
         QuerySource::Join {
             left, right, kind, ..
@@ -176,17 +134,7 @@ fn namespaces(
             namespaces(left, catalog, scope, result)?;
             let middle = result.len();
             namespaces(right, catalog, scope, result)?;
-            let (left, right) = result[first..].split_at_mut(middle - first);
-            if matches!(kind, JoinKind::Right | JoinKind::Full) {
-                for space in left {
-                    space.nullable = true;
-                }
-            }
-            if matches!(kind, JoinKind::Left | JoinKind::Full) {
-                for space in right {
-                    space.nullable = true;
-                }
-            }
+            mark_nullable(kind, &mut result[first..], middle - first);
         }
         QuerySource::TableSample { source, .. } => namespaces(source, catalog, scope, result)?,
         QuerySource::Collection(name) => result.push(Namespace {
@@ -217,38 +165,116 @@ fn namespaces(
         }
 
         QuerySource::TableFunction { name, .. } => {
-            result.push(Namespace {
-                nullable: false,
-                qualifier_only: false,
-                name: name.clone(),
-                qualifier: name.clone(),
-                hidden: Vec::new(),
-                identities: Vec::new(),
-                fields: columns(source, &[], catalog, scope)?,
-                reserved_identity: false,
-            });
+            result.push(plain_namespace(
+                name,
+                columns(source, &[], catalog, scope)?,
+                Vec::new(),
+            ));
         }
         QuerySource::Subquery { alias, .. } => {
             let schemas = source_schemas_for(source, catalog, scope)?;
-            result.push(Namespace {
-                nullable: false,
-                qualifier_only: false,
-                name: alias.clone(),
-                qualifier: alias.clone(),
-                hidden: Vec::new(),
-                identities: schemas
-                    .fields
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, field)| field.hidden.then_some(index))
-                    .collect(),
-                fields: namespace_fields(&schemas),
-                reserved_identity: false,
-            });
+            let identities = schemas
+                .fields
+                .iter()
+                .enumerate()
+                .filter_map(|(index, field)| field.hidden.then_some(index))
+                .collect();
+            result.push(plain_namespace(
+                alias,
+                namespace_fields(&schemas),
+                identities,
+            ));
         }
         QuerySource::Values { .. } | QuerySource::SingleRow => {}
     }
     Ok(())
+}
+
+fn aliased_namespace(
+    source: &QuerySource,
+    alias: &str,
+    column_aliases: &[String],
+    catalog: &Catalog,
+    scope: &CteScope<'_>,
+    result: &[Namespace],
+) -> Result<Namespace, CassieError> {
+    let name = ColumnIdentifierPath::parse(alias)
+        .map_err(CassieError::Planner)?
+        .declared_name();
+    if result.iter().any(|namespace| namespace.name == name) {
+        return Err(CassieError::Planner(format!(
+            "duplicate relation alias '{name}'"
+        )));
+    }
+    let cte_binding = match source {
+        QuerySource::Cte(name) => scope.get(name),
+        _ => None,
+    };
+    let (fields, identities, reserved_identity) = if let Some(binding) = cte_binding {
+        (
+            columns(source, column_aliases, catalog, scope)?,
+            binding.identities.clone(),
+            false,
+        )
+    } else {
+        let aliased = QuerySource::Aliased {
+            source: Box::new(source.clone()),
+            alias: alias.to_owned(),
+            column_aliases: column_aliases.to_vec(),
+        };
+        let schemas = source_schemas_for(&aliased, catalog, scope)?;
+        let identities = schemas
+            .fields
+            .iter()
+            .enumerate()
+            .filter_map(|(index, field)| field.hidden.then_some(index))
+            .collect();
+        let reserved_identity = schemas
+            .fields
+            .iter()
+            .any(|field| field.hidden && field.lookup_visible);
+        (namespace_fields(&schemas), identities, reserved_identity)
+    };
+    Ok(Namespace {
+        nullable: false,
+        qualifier_only: false,
+        hidden: match source {
+            QuerySource::Collection(name) => crate::catalog::qualifier_variants(name),
+            _ => Vec::new(),
+        },
+        name,
+        qualifier: alias_semantics::qualifier(alias),
+        identities,
+        fields,
+        reserved_identity,
+    })
+}
+
+fn plain_namespace(name: &str, fields: Vec<(String, String)>, identities: Vec<usize>) -> Namespace {
+    Namespace {
+        nullable: false,
+        qualifier_only: false,
+        name: name.to_owned(),
+        qualifier: name.to_owned(),
+        hidden: Vec::new(),
+        identities,
+        fields,
+        reserved_identity: false,
+    }
+}
+
+fn mark_nullable(kind: &JoinKind, spaces: &mut [Namespace], left_count: usize) {
+    let (left, right) = spaces.split_at_mut(left_count);
+    if matches!(kind, JoinKind::Right | JoinKind::Full) {
+        for space in left {
+            space.nullable = true;
+        }
+    }
+    if matches!(kind, JoinKind::Left | JoinKind::Full) {
+        for space in right {
+            space.nullable = true;
+        }
+    }
 }
 
 fn columns_with_id(

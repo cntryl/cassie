@@ -60,21 +60,7 @@ pub(super) fn validate_function_calls(
         if validate_pgcrypto_digest_call(&function, catalog, context)? {
             continue;
         }
-        if let Some(metadata) = crate::sql::functions::function(&function.name) {
-            if metadata.bypass_arity_validation {
-                continue;
-            }
-            if !metadata.arity.matches(function.args.len()) {
-                return Err(CassieError::Planner(format!(
-                    "function '{}' expects {}, got {}",
-                    function.name,
-                    metadata.arity.describe(),
-                    function.args.len()
-                )));
-            }
-            if metadata.id == crate::sql::functions::FunctionId::PgColumnSize {
-                crate::sql::functions::datum_size_kind(&function.args[0])?;
-            }
+        if validate_builtin(&function)? {
             continue;
         }
         if crate::sql::functions::primitive_casts::candidate(&function).is_some()
@@ -115,6 +101,27 @@ pub(super) fn validate_function_calls(
     }
 
     Ok(())
+}
+
+fn validate_builtin(function: &FunctionCall) -> Result<bool, CassieError> {
+    let Some(metadata) = crate::sql::functions::function(&function.name) else {
+        return Ok(false);
+    };
+    if metadata.bypass_arity_validation {
+        return Ok(true);
+    }
+    if !metadata.arity.matches(function.args.len()) {
+        return Err(CassieError::Planner(format!(
+            "function '{}' expects {}, got {}",
+            function.name,
+            metadata.arity.describe(),
+            function.args.len()
+        )));
+    }
+    if metadata.id == crate::sql::functions::FunctionId::PgColumnSize {
+        crate::sql::functions::datum_size_kind(&function.args[0])?;
+    }
+    Ok(true)
 }
 
 fn validate_pgcrypto_digest_call(

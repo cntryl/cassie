@@ -15,17 +15,6 @@ pub(super) fn prepare(
         .iter_mut()
         .filter_map(|constraint| constraint.check.as_mut())
     {
-        let op = match check.operator {
-            ConstraintOperator::Eq => BinaryOp::Eq,
-            ConstraintOperator::NotEq => BinaryOp::NotEq,
-            ConstraintOperator::Lt => BinaryOp::Lt,
-            ConstraintOperator::Lte => BinaryOp::Lte,
-            ConstraintOperator::Gt => BinaryOp::Gt,
-            ConstraintOperator::Gte => BinaryOp::Gte,
-            ConstraintOperator::Like => BinaryOp::Like,
-            ConstraintOperator::IsDistinctFrom => BinaryOp::IsDistinctFrom,
-            ConstraintOperator::IsNotDistinctFrom => BinaryOp::IsNotDistinctFrom,
-        };
         if check.field_cast.is_none()
             && check.value_cast.is_none()
             && !matches!(
@@ -82,7 +71,7 @@ pub(super) fn prepare(
         };
         let mut expression = Expr::Binary {
             left: Box::new(left),
-            op,
+            op: operator(check.operator),
             right: Box::new(right),
         };
         boolean_contexts::validate_predicate(&mut expression, &types, "CHECK", &catalog, &context)?;
@@ -110,6 +99,20 @@ pub(super) fn prepare(
         crate::sql::check_comparison::validate(check)?;
     }
     Ok(())
+}
+
+fn operator(operator: ConstraintOperator) -> BinaryOp {
+    match operator {
+        ConstraintOperator::Eq => BinaryOp::Eq,
+        ConstraintOperator::NotEq => BinaryOp::NotEq,
+        ConstraintOperator::Lt => BinaryOp::Lt,
+        ConstraintOperator::Lte => BinaryOp::Lte,
+        ConstraintOperator::Gt => BinaryOp::Gt,
+        ConstraintOperator::Gte => BinaryOp::Gte,
+        ConstraintOperator::Like => BinaryOp::Like,
+        ConstraintOperator::IsDistinctFrom => BinaryOp::IsDistinctFrom,
+        ConstraintOperator::IsNotDistinctFrom => BinaryOp::IsNotDistinctFrom,
+    }
 }
 
 fn literal(value: &serde_json::Value) -> Result<Expr, CassieError> {

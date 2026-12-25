@@ -71,28 +71,7 @@ fn validate_table_function(
         return super::weighted_paths::validate(function, lateral_fields);
     }
     if crate::sql::table_sources::is_unnest(&function.name) {
-        if function.args.is_empty() || function.has_modifiers() {
-            return Err(CassieError::Execution(
-                "function unnest(...) does not exist".into(),
-            ));
-        }
-        for argument in &function.args {
-            if matches!(argument, Expr::Null | Expr::StringLiteral(_)) {
-                return Err(CassieError::AmbiguousFunction(
-                    "function unnest(unknown) is not unique".into(),
-                ));
-            }
-            validate_expression(argument, lateral_fields, &HashSet::new(), false)?;
-        }
-        crate::sql::table_sources::unnest_columns(function, false, |argument| {
-            super::inference::infer_expr_type(
-                argument,
-                &Schema { fields: Vec::new() },
-                &HashMap::new(),
-                &[],
-            )
-        })?;
-        return Ok(());
+        return validate_unnest(function, lateral_fields);
     }
     if let Some(source) = crate::sql::table_sources::json_element_source(&function.name) {
         return validate_json_element_function(function, source, lateral_fields);
@@ -103,27 +82,10 @@ fn validate_table_function(
     if crate::sql::functions::is_server_file_helper(&function.name) {
         return Err(crate::sql::functions::reject_server_file_access());
     }
-    if crate::sql::table_sources::is_json_path_query(&function.name) {
-        if !(2..=4).contains(&function.args.len()) || function.has_modifiers() {
-            return Err(CassieError::Execution(format!(
-                "function {}(jsonb, jsonpath, jsonb, boolean) does not exist",
-                function.name
-            )));
-        }
-        for arg in &function.args {
-            validate_expression(arg, lateral_fields, &HashSet::new(), false)?;
-        }
-        return Ok(());
-    }
-    if crate::sql::table_sources::is_object_keys(&function.name) {
-        if function.args.len() != 1 || function.has_modifiers() {
-            return Err(CassieError::Execution(format!(
-                "function {}(...) does not exist",
-                function.name
-            )));
-        }
-        validate_expression(&function.args[0], lateral_fields, &HashSet::new(), false)?;
-        return Ok(());
+    if crate::sql::table_sources::is_json_path_query(&function.name)
+        || crate::sql::table_sources::is_object_keys(&function.name)
+    {
+        return validate_json_source(function, lateral_fields);
     }
     let modules = crate::sql::functions::is_loaded_modules(&function.name);
     let options = crate::sql::functions::is_options_table(&function.name);
@@ -168,6 +130,63 @@ fn validate_table_function(
     for arg in &function.args {
         validate_expression(arg, lateral_fields, &HashSet::new(), false)?;
     }
+    Ok(())
+}
+
+fn validate_json_source(
+    function: &FunctionCall,
+    lateral_fields: &HashSet<String>,
+) -> Result<(), CassieError> {
+    if crate::sql::table_sources::is_json_path_query(&function.name) {
+        if !(2..=4).contains(&function.args.len()) || function.has_modifiers() {
+            return Err(CassieError::Execution(format!(
+                "function {}(jsonb, jsonpath, jsonb, boolean) does not exist",
+                function.name
+            )));
+        }
+        for arg in &function.args {
+            validate_expression(arg, lateral_fields, &HashSet::new(), false)?;
+        }
+        return Ok(());
+    }
+    if crate::sql::table_sources::is_object_keys(&function.name) {
+        if function.args.len() != 1 || function.has_modifiers() {
+            return Err(CassieError::Execution(format!(
+                "function {}(...) does not exist",
+                function.name
+            )));
+        }
+        validate_expression(&function.args[0], lateral_fields, &HashSet::new(), false)?;
+        return Ok(());
+    }
+    Ok(())
+}
+
+fn validate_unnest(
+    function: &FunctionCall,
+    lateral_fields: &HashSet<String>,
+) -> Result<(), CassieError> {
+    if function.args.is_empty() || function.has_modifiers() {
+        return Err(CassieError::Execution(
+            "function unnest(...) does not exist".into(),
+        ));
+    }
+    for argument in &function.args {
+        if matches!(argument, Expr::Null | Expr::StringLiteral(_)) {
+            return Err(CassieError::AmbiguousFunction(
+                "function unnest(unknown) is not unique".into(),
+            ));
+        }
+        validate_expression(argument, lateral_fields, &HashSet::new(), false)?;
+    }
+    crate::sql::table_sources::unnest_columns(function, false, |argument| {
+        super::inference::infer_expr_type(
+            argument,
+            &Schema { fields: Vec::new() },
+            &HashMap::new(),
+            &[],
+        )
+    })?;
     Ok(())
 }
 
@@ -308,7 +327,14 @@ fn declared_columns(source: &QuerySource) -> Option<Vec<(String, DataType)>> {
         }
         return Some(columns);
     }
-    if let Some(TableFunctionForm::GraphElements(element)) = form.as_deref() {
+    catalog_columns(name, form.as_deref())
+}
+
+fn catalog_columns(
+    name: &str,
+    form: Option<&TableFunctionForm>,
+) -> Option<Vec<(String, DataType)>> {
+    if let Some(TableFunctionForm::GraphElements(element)) = form {
         if let Some(columns) =
             crate::sql::functions::graph_types::table_columns_typed(name, element)
         {

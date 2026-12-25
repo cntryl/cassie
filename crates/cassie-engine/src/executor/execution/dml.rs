@@ -72,9 +72,7 @@ fn value_to_json(value: &Value) -> Result<serde_json::Value, QueryError> {
         Value::Typed(value) => value.to_json(),
         Value::Bool(value) => serde_json::Value::Bool(*value),
         Value::Int64(value) => serde_json::Value::Number((*value).into()),
-        Value::Float64(value) => serde_json::Number::from_f64(*value)
-            .map(serde_json::Value::Number)
-            .ok_or_else(|| QueryError::General(NON_FINITE_WRITE_VALUE_ERROR.to_string()))?,
+        Value::Float64(value) => crate::types::float_input::to_json(*value),
         Value::String(value) => serde_json::Value::String(value.clone()),
         Value::Array(value) => value.to_storage_json(),
         Value::Vector(value) => serde_json::Value::Array(

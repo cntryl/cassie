@@ -149,10 +149,7 @@ fn copy_parameter(
             .parse::<i64>()
             .map(Value::Int64)
             .map_err(|error| CassieError::Parse(format!("invalid COPY integer: {error}")))?,
-        DataType::Float => raw
-            .parse::<f64>()
-            .map(Value::Float64)
-            .map_err(|error| CassieError::Parse(format!("invalid COPY float: {error}")))?,
+        DataType::Float => crate::types::float_input::parse(raw).map(Value::Float64)?,
         DataType::Boolean => crate::types::boolean::parse_text(raw)
             .map(Value::Bool)
             .ok_or_else(|| CassieError::Parse("invalid COPY boolean".to_string()))?,

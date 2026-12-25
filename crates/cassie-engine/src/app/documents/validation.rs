@@ -171,7 +171,7 @@ impl Cassie {
     }
 
     fn validate_float(_field: &str, value: &serde_json::Value) -> Result<(), CassieError> {
-        if value.is_number() {
+        if crate::types::float_input::from_json(value).is_some() {
             Ok(())
         } else {
             Self::invalid_type_input("double precision", value)

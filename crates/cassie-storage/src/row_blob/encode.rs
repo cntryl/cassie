@@ -1,7 +1,7 @@
 use super::RowBlobValueError;
 use cassie_core::types::composite::wire::record_field_is_document_null;
 use cassie_core::types::composite::{CompositeType, RECORD_STORAGE_KEY};
-use cassie_core::types::{DataType, DomainType, EnumType, EnumValue};
+use cassie_core::types::{float_input, DataType, DomainType, EnumType, EnumValue};
 use uuid::Uuid;
 
 use super::{
@@ -118,8 +118,7 @@ pub(crate) fn encode_value(
 }
 
 fn encode_float(value: &serde_json::Value) -> Result<(u8, Vec<u8>), RowBlobValueError> {
-    let value = value
-        .as_f64()
+    let value = float_input::from_json(value)
         .ok_or_else(|| RowBlobValueError::InvalidValue("float field expects f64".into()))?;
     Ok((TYPE_F64, value.to_be_bytes().to_vec()))
 }

@@ -19,6 +19,31 @@ impl FloatInputError {
     }
 }
 
+/// The value in a row document. JSON has no number for NaN or an infinity, so
+/// the document holds their text.
+#[must_use]
+pub fn to_json(value: f64) -> serde_json::Value {
+    serde_json::Number::from_f64(value).map_or_else(
+        || serde_json::Value::String(super::float_text::format(value)),
+        serde_json::Value::Number,
+    )
+}
+
+/// The value that a row document holds, as [`to_json`] writes it.
+#[must_use]
+pub fn from_json(value: &serde_json::Value) -> Option<f64> {
+    match value {
+        serde_json::Value::Number(number) => number.as_f64(),
+        serde_json::Value::String(text) => match text.as_str() {
+            "NaN" => Some(f64::NAN),
+            "Infinity" => Some(f64::INFINITY),
+            "-Infinity" => Some(f64::NEG_INFINITY),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Parses PostgreSQL FLOAT8 text input.
 ///
 /// # Errors

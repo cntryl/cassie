@@ -435,6 +435,31 @@ pub(super) fn numeric_literal(
     )
 }
 
+/// The `double precision` of a number or of its text. A `numeric` can be too
+/// large for it.
+pub(super) fn float(value: &ScalarValue) -> Result<ScalarValue, QueryError> {
+    use crate::types::float_input;
+    let input_error = |error| QueryError::Cassie(cassie_runtime::CassieError::FloatInput(error));
+    if let ScalarValue::Str(text) = value {
+        return float_input::parse(text)
+            .map(ScalarValue::Float)
+            .map_err(input_error);
+    }
+    let Some(float) = value.to_f64() else {
+        return Err(QueryError::General("cannot cast value to FLOAT".into()));
+    };
+    let written = match value {
+        ScalarValue::Typed(crate::types::typed::TypedValue::Numeric(number)) => {
+            matches!(number, Numeric::Finite { .. })
+        }
+        _ => false,
+    };
+    if written && float.is_infinite() {
+        return Err(input_error(float_input::FloatInputError::Range));
+    }
+    Ok(ScalarValue::Float(float))
+}
+
 pub(super) const fn character_width(target: &DataType, source: Option<&DataType>) -> Option<u32> {
     match (target, source) {
         (

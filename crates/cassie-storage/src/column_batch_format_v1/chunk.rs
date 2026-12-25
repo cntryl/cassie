@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::StorageCodecError;
+use cassie_core::types::float_input;
 
 use super::binary::{
     invalid, write_bytes, write_f64, write_i64, write_u16, write_u32, write_u64, Reader,
@@ -523,8 +524,7 @@ fn encode_plain(
             for value in values {
                 write_f64(
                     &mut out,
-                    value
-                        .as_f64()
+                    float_input::from_json(value)
                         .ok_or_else(|| invalid("column-batch float expected"))?,
                 );
             }
@@ -561,12 +561,7 @@ fn decode_plain(
             .map(|_| reader.read_i64().map(serde_json::Value::from))
             .collect::<Result<Vec<_>, _>>()?,
         LogicalType::Float64 => (0..count)
-            .map(|_| {
-                let value = reader.read_f64()?;
-                serde_json::Number::from_f64(value)
-                    .map(serde_json::Value::Number)
-                    .ok_or_else(|| invalid("invalid column-batch float"))
-            })
+            .map(|_| reader.read_f64().map(float_input::to_json))
             .collect::<Result<Vec<_>, _>>()?,
         LogicalType::Boolean => {
             let expected = count.div_ceil(8);
@@ -876,9 +871,7 @@ fn scalar_bytes(
         ),
         LogicalType::Float64 => write_f64(
             &mut out,
-            value
-                .as_f64()
-                .ok_or_else(|| invalid("column-batch float expected"))?,
+            float_input::from_json(value).ok_or_else(|| invalid("column-batch float expected"))?,
         ),
         LogicalType::Boolean => out.push(u8::from(
             value
@@ -912,12 +905,7 @@ pub(super) fn scalar_from_bytes(
     let mut reader = Reader::new(bytes);
     let value = match logical_type {
         LogicalType::Int64 => serde_json::Value::from(reader.read_i64()?),
-        LogicalType::Float64 => {
-            let value = reader.read_f64()?;
-            serde_json::Number::from_f64(value)
-                .map(serde_json::Value::Number)
-                .ok_or_else(|| invalid("invalid column-batch float"))?
-        }
+        LogicalType::Float64 => float_input::to_json(reader.read_f64()?),
         LogicalType::Boolean => match reader.read_u8()? {
             0 => serde_json::Value::Bool(false),
             1 => serde_json::Value::Bool(true),

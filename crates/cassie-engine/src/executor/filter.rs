@@ -648,18 +648,7 @@ fn cast_scalar(
             .cast_from(&value.to_value())
             .map(ScalarValue::Typed)
             .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error))),
-        DataType::Float => value
-            .to_f64()
-            .filter(|value| value.is_finite())
-            .map(ScalarValue::Float)
-            .or_else(|| {
-                value
-                    .as_str()
-                    .and_then(|value| value.parse::<f64>().ok())
-                    .filter(|value| value.is_finite())
-                    .map(ScalarValue::Float)
-            })
-            .ok_or_else(|| QueryError::General("cannot cast value to FLOAT".to_string())),
+        DataType::Float => casts::float(value),
         DataType::Boolean => cast_boolean_scalar(value),
         DataType::Name => Ok(ScalarValue::Str(crate::types::name::parse_text(
             &cast_string_scalar(value),

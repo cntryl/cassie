@@ -120,6 +120,14 @@ pub fn numeric_probe_is_lossless(value: &serde_json::Value) -> bool {
     }
 }
 
+/// The index carrier of a `double precision` value that is no number. Its key
+/// orders before the keys of all fractions, where a string orders after them:
+/// an integer stands for `-Infinity`.
+#[must_use]
+pub fn float_index_carrier(value: &serde_json::Value) -> Option<serde_json::Value> {
+    (value.as_str() == Some("-Infinity")).then(|| i64::MIN.into())
+}
+
 /// The index carrier of a stored `real` value, which is exactly its `f32`.
 #[must_use]
 pub fn real_stored_index_carrier(value: &serde_json::Value) -> Option<serde_json::Value> {

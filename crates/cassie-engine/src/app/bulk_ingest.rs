@@ -679,11 +679,7 @@ fn copy_non_json_value(value: String, field: &FieldMeta) -> Result<serde_json::V
         }
         DataType::Float => {
             let parsed = crate::types::float_input::parse(&value)?;
-            serde_json::Number::from_f64(parsed)
-                .map(serde_json::Value::Number)
-                .ok_or(CassieError::FloatInput(
-                    crate::types::FloatInputError::Range,
-                ))
+            Ok(crate::types::float_input::to_json(parsed))
         }
         DataType::ObjectId(_) => crate::types::object_id::parse_oid_text(&value)
             .map(serde_json::Value::from)

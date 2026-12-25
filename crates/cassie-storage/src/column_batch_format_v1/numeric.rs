@@ -103,7 +103,7 @@ pub fn decode(
             for lane in 0..expected_rows {
                 values.push(if bit_is_set(parts.validity, lane) {
                     match input.next() {
-                        Some(Scalar::Float(value)) if value.is_finite() => Some(value),
+                        Some(Scalar::Float(value)) => Some(value),
                         _ => return Err(invalid("invalid numeric FLOAT lane")),
                     }
                 } else {
@@ -132,13 +132,7 @@ fn read_scalar(
 ) -> Result<Scalar, StorageCodecError> {
     match logical_type {
         LogicalType::Int64 => reader.read_i64().map(Scalar::Integer),
-        LogicalType::Float64 => {
-            let value = reader.read_f64()?;
-            if !value.is_finite() {
-                return Err(invalid("invalid column-batch float"));
-            }
-            Ok(Scalar::Float(value))
-        }
+        LogicalType::Float64 => reader.read_f64().map(Scalar::Float),
         _ => Err(invalid("numeric scalar required")),
     }
 }

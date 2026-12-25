@@ -250,13 +250,9 @@ fn coerce_integer(value: Value) -> Result<Value, String> {
 fn coerce_float(value: Value) -> Result<Value, String> {
     match value {
         Value::Number(_) => Ok(value),
-        Value::String(text) => text
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .and_then(serde_json::Number::from_f64)
-            .map(Value::Number)
-            .ok_or_else(|| format!("invalid input syntax for type double precision: \"{text}\"")),
+        Value::String(text) => crate::types::float_input::parse(&text)
+            .map(crate::types::float_input::to_json)
+            .map_err(|_| format!("invalid input syntax for type double precision: \"{text}\"")),
         other => Err(format!(
             "default for a float column must be numeric, got {other}"
         )),

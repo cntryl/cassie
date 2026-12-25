@@ -815,6 +815,11 @@ pub(crate) fn json_to_typed_value(value: &serde_json::Value, data_type: &DataTyp
     if let Some(typed) = crate::types::extended::temporal_column_value(value, data_type) {
         return Value::Typed(typed);
     }
+    if *data_type == DataType::Float {
+        if let Some(value) = crate::types::float_input::from_json(value) {
+            return Value::Float64(value);
+        }
+    }
     if let DataType::Vector(expected_dimensions) = data_type {
         if let Some(values) = value.as_array() {
             if (1..=16_000).contains(&values.len())

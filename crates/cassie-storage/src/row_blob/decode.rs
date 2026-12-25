@@ -1,6 +1,8 @@
 use std::{collections::HashSet, hash::BuildHasher};
 
-use cassie_core::types::{extended::ExtendedType, ArrayDimension, DataType, SqlArray, Value};
+use cassie_core::types::{
+    extended::ExtendedType, float_input, ArrayDimension, DataType, SqlArray, Value,
+};
 use cassie_sql::column_identifier::ColumnIdentifierPath;
 
 use super::{
@@ -315,9 +317,7 @@ pub(crate) fn decode_value<E>(
         TYPE_NULL => Ok(serde_json::Value::Null),
         TYPE_BOOL => Ok(serde_json::Value::Bool(cursor.read_u8()? != 0)),
         TYPE_I64 => Ok(serde_json::Value::Number(cursor.read_i64()?.into())),
-        TYPE_F64 => serde_json::Number::from_f64(cursor.read_f64()?)
-            .map(serde_json::Value::Number)
-            .ok_or_else(|| invalid("invalid f64 in row blob").into()),
+        TYPE_F64 => Ok(float_input::to_json(cursor.read_f64()?)),
         TYPE_UUID => {
             let uuid = uuid::Uuid::from_slice(cursor.read_exact(16)?)
                 .map_err(|error| invalid(format!("invalid UUID in row blob: {error}")))?;
@@ -435,7 +435,7 @@ pub(crate) fn value_from_decoded_tag<E>(
     match tag {
         TYPE_BOOL => value.as_bool().map(Value::Bool),
         TYPE_I64 => value.as_i64().map(Value::Int64),
-        TYPE_F64 => value.as_f64().map(Value::Float64),
+        TYPE_F64 => float_input::from_json(&value).map(Value::Float64),
         TYPE_STRING | TYPE_DATE | TYPE_TIME | TYPE_TIMESTAMP | TYPE_BYTEA | TYPE_UUID => {
             value.as_str().map(|text| Value::String(text.to_owned()))
         }
@@ -761,14 +761,7 @@ pub fn decode_compact_scalar<'a, E>(
         })
     };
     match data_type {
-        DataType::Float => {
-            let value = f64::from_be_bytes(eight("f64")?);
-            if value.is_finite() {
-                Ok(CompactScalar::Float(value))
-            } else {
-                Err(invalid("invalid f64 in row blob").into())
-            }
-        }
+        DataType::Float => Ok(CompactScalar::Float(f64::from_be_bytes(eight("f64")?))),
         DataType::Boolean => match payload {
             [flag] => Ok(CompactScalar::Boolean(*flag != 0)),
             [] => Err(invalid("invalid bool in row blob").into()),

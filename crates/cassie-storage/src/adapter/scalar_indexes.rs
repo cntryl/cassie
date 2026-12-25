@@ -704,6 +704,7 @@ pub fn index_key_field_value(
         DataType::Extended(ExtendedType::Interval { .. }) => {
             index_key::interval_index_carrier(value)
         }
+        DataType::Float => index_key::float_index_carrier(value),
         data_type if index_key::is_keyed_by_date(data_type) => index_key::date_index_carrier(value),
         _ => None,
     }

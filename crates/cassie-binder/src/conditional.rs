@@ -122,6 +122,7 @@ pub fn result_type(name: &str, arguments: &[DataType]) -> Result<DataType, Condi
     }
     let result = if name.eq_ignore_ascii_case("nullif")
         && common != DataType::Float
+        && !matches!(common, DataType::Extended(ExtendedType::Numeric(_)))
         && !is_temporal_type(&common)
     {
         arguments
@@ -167,6 +168,9 @@ pub fn coerce_function<A>(
     };
     if result == DataType::Null {
         return;
+    }
+    if let DataType::Extended(ExtendedType::Numeric(_)) = &result {
+        coerce_integer_arguments(function, &types, &result);
     }
     for (argument, data_type) in function.args.iter_mut().zip(types) {
         if matches!(result, DataType::Array(_))
@@ -220,20 +224,8 @@ pub fn coerce_coalesce<A>(
     if result == DataType::Float {
         function.args.push(float_carrier(Expr::Null));
     }
-    if let numeric @ DataType::Extended(ExtendedType::Numeric(_)) = &result {
-        for (argument, data_type) in function.args.iter_mut().zip(types) {
-            if matches!(
-                data_type,
-                DataType::SmallInt | DataType::Int | DataType::BigInt
-            ) {
-                *argument = Expr::Cast {
-                    expr: Box::new(std::mem::replace(argument, Expr::Null)),
-                    data_type: numeric.clone(),
-                    source_type: None,
-                    identity: CastIdentity::Scalar,
-                };
-            }
-        }
+    if let DataType::Extended(ExtendedType::Numeric(_)) = &result {
+        coerce_integer_arguments(function, &types, &result);
     }
     if result != DataType::Null {
         for argument in &mut function.args {
@@ -268,6 +260,26 @@ pub fn float_carrier<A>(operand: Expr<A>) -> Expr<A> {
         data_type: DataType::Float,
         source_type: None,
         identity: CastIdentity::Scalar,
+    }
+}
+
+fn coerce_integer_arguments<A>(
+    function: &mut FunctionCall<A>,
+    types: &[DataType],
+    numeric: &DataType,
+) {
+    for (argument, data_type) in function.args.iter_mut().zip(types) {
+        if matches!(
+            data_type,
+            DataType::SmallInt | DataType::Int | DataType::BigInt
+        ) {
+            *argument = Expr::Cast {
+                expr: Box::new(std::mem::replace(argument, Expr::Null)),
+                data_type: numeric.clone(),
+                source_type: None,
+                identity: CastIdentity::Scalar,
+            };
+        }
     }
 }
 

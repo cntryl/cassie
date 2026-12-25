@@ -24,7 +24,18 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
         }
         let selected = if let Some(operand_value) = &operand_value {
             let controls = binary_expr::execution_controls(context);
-            eq_value(operand_value, &when_value, controls) == Some(true)
+            if let (ScalarValue::Array(left), ScalarValue::Array(right)) =
+                (operand_value, &when_value)
+            {
+                let ordering = if let Some(controls) = controls {
+                    super::compare_sql_arrays_controlled(left, right, controls)?
+                } else {
+                    super::compare_sql_arrays(left, right)
+                };
+                ordering.is_some_and(std::cmp::Ordering::is_eq)
+            } else {
+                eq_value(operand_value, &when_value, controls) == Some(true)
+            }
         } else {
             matches!(when_value, ScalarValue::Bool(true))
         };

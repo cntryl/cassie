@@ -1,7 +1,9 @@
 //! Keeps the source owners of moved rollup values through synchronous writes.
 use std::sync::Arc;
 
+use crate::catalog::RollupMeta;
 use crate::executor::batch::{BatchRow, OperatorMemory};
+use crate::types::{DataType, Schema};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 
@@ -14,6 +16,40 @@ mod tests;
 pub(super) struct OwnedRollupRows {
     rows: Vec<OwnedRollupRow>,
     _directory_memory: QueryMemoryReservation,
+}
+
+pub(super) fn output_row_id(
+    meta: &RollupMeta,
+    schema: &Schema,
+    payload: &serde_json::Value,
+) -> Result<String, QueryError> {
+    if !meta.group_keys.iter().any(|key| {
+        schema
+            .field(key)
+            .is_some_and(|field| field.data_type.is_json())
+    }) {
+        return super::stable_rollup_row_id(meta, payload);
+    }
+    // Use the same identity tuple and encoding as other groups. For JSONB
+    // keys the scalar-index carrier separates a document from SQL NULL.
+    let mut identity = serde_json::Map::new();
+    if let Some(bucket) = payload.get(&meta.bucket_expr) {
+        identity.insert(meta.bucket_expr.clone(), bucket.clone());
+    }
+    for key in &meta.group_keys {
+        let field = schema.field(key).map(|field| &field.data_type);
+        let value = match (field, payload.get(key)) {
+            (Some(DataType::Jsonb), Some(document)) => serde_json::Value::String(
+                cassie_storage::adapter::exact_jsonb_index_key(document)
+                    .map_err(QueryError::from)?,
+            ),
+            (Some(DataType::Json | DataType::Jsonb), None) => serde_json::Value::Null,
+            (_, Some(value)) => value.clone(),
+            (_, None) => continue,
+        };
+        identity.insert(key.clone(), value);
+    }
+    super::stable_rollup_row_id(meta, &serde_json::Value::Object(identity))
 }
 
 pub(super) fn json_value_heap_size(value: &serde_json::Value) -> Result<usize, QueryError> {
@@ -76,13 +112,15 @@ struct OwnedRollupRow {
 
 pub(super) fn serialize(
     rows: Vec<BatchRow>,
+    schema: &Schema,
     controls: &QueryExecutionControls,
 ) -> Result<OwnedRollupRows, QueryError> {
-    serialize_observing(rows, controls, |_, _| {})
+    serialize_observing(rows, Some(schema), controls, |_, _| {})
 }
 
 fn serialize_observing(
     rows: Vec<BatchRow>,
+    schema: Option<&Schema>,
     controls: &QueryExecutionControls,
     mut observe_field: impl FnMut(usize, usize),
 ) -> Result<OwnedRollupRows, QueryError> {
@@ -109,7 +147,17 @@ fn serialize_observing(
         let operator_memory = row.operator_memory();
         let mut payload = serde_json::Map::new();
         for (field_index, (name, value)) in row.into_entries().into_iter().enumerate() {
-            payload.insert(name.into(), super::value_to_json(value)?);
+            // A present JSON null is a document. SQL NULL is an absent field,
+            // as for INSERT into a JSON or JSONB column.
+            if value.is_null()
+                && schema
+                    .and_then(|schema| schema.field(&name))
+                    .is_some_and(|field| field.data_type.is_json())
+            {
+                payload.remove(name.as_str());
+            } else {
+                payload.insert(name.into(), super::value_to_json(value)?);
+            }
             observe_field(row_index, field_index);
             super::check_timeout(controls)?;
         }

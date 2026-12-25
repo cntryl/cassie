@@ -41,7 +41,7 @@ fn should_keep_query_with_operator_owners_until_each_payload_is_published() {
         drop(query);
         drop(operator);
         // Act
-        let mut rows = serialize_observing(vec![row], &controls, |_, _| {}).expect("payload");
+        let mut rows = serialize_observing(vec![row], None, &controls, |_, _| {}).expect("payload");
         rows.publish_with(|_, payload| {
             assert_eq!(payload["value"], "payload");
             assert_eq!(weak_query.upgrade().is_some(), query_owned);
@@ -66,7 +66,7 @@ fn should_preserve_duplicate_name_replacement_with_field_order() {
         ("a".into(), Value::Int64(2)),
         ("z".into(), Value::Int64(3)),
     ]);
-    let mut rows = serialize_observing(vec![row], &controls, |_, _| {}).expect("payload");
+    let mut rows = serialize_observing(vec![row], None, &controls, |_, _| {}).expect("payload");
     // Act
     rows.publish_with(|_, payload| {
         // Assert
@@ -94,7 +94,7 @@ fn should_release_all_owners_after_first_or_later_publication_failure() {
                 input(Value::String("value".into())).with_query_memory(Some(owner))
             })
             .collect();
-        let mut payloads = serialize_observing(rows, &controls, |_, _| {}).expect("payloads");
+        let mut payloads = serialize_observing(rows, None, &controls, |_, _| {}).expect("payloads");
         // Act
         let result = payloads.publish_with(|index, _payload| {
             assert!(weak[index].upgrade().is_some());
@@ -124,7 +124,7 @@ fn should_release_source_owner_after_a_later_field_conversion_fails() {
     .with_query_memory(Some(owner));
     let mut fields = 0;
     // Act
-    let result = serialize_observing(vec![row], &controls, |_, _| {
+    let result = serialize_observing(vec![row], None, &controls, |_, _| {
         fields += 1;
         assert!(weak.upgrade().is_some());
     });
@@ -143,7 +143,7 @@ fn should_admit_directory_at_exact_budget_with_release_on_field_cancellation() {
         let controls = controls(budget, QueryCancellationHandle::new());
         let rows = vec![input(Value::Int64(1)), input(Value::Int64(2))];
         // Act
-        let result = serialize_observing(rows, &controls, |_, _| {});
+        let result = serialize_observing(rows, None, &controls, |_, _| {});
         // Assert
         assert_eq!(result.is_ok(), succeeds);
         drop(result);
@@ -154,7 +154,7 @@ fn should_admit_directory_at_exact_budget_with_release_on_field_cancellation() {
     let owner = Arc::new(controls.reserve_query_memory(128).expect("source owner"));
     let input = input(Value::String("value".into())).with_query_memory(Some(owner));
     let mut fields = 0;
-    let result = serialize_observing(vec![input], &controls, |_, _| {
+    let result = serialize_observing(vec![input], None, &controls, |_, _| {
         fields += 1;
         cancellation.cancel();
     });

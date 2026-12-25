@@ -38,6 +38,41 @@ fn should_answer_from_a_rollup_as_from_its_table() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2445.
+#[test]
+fn should_keep_sql_null_and_jsonb_null_in_separate_rollup_groups() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE ev (id INT PRIMARY KEY, at TIMESTAMP, g JSONB)",
+        "INSERT INTO ev VALUES (1, '2026-01-01', NULL), (2, '2026-01-01', 'null'), \
+         (3, '2026-01-01', '\"null\"')",
+    ]);
+    let query = || {
+        sql(
+            "SELECT g IS NULL, g::text, COUNT(*) FROM ev GROUP BY time_bucket('1 hour', at), g \
+             ORDER BY g",
+        )
+        .returns(&["f|null|1", "f|\"null\"|1", "t|NULL|1"])
+    };
+    let script = [
+        query(),
+        sql(
+            "CREATE ROLLUP r ON ev USING time_bucket('1 hour', at) GROUP BY g \
+             AGGREGATES COUNT(*) AS total",
+        )
+        .succeeds(),
+        query(),
+        sql("REFRESH ROLLUP r").succeeds(),
+        query(),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2504.
 #[test]
 fn should_create_rollups_for_more_aggregates() {

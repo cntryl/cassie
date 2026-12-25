@@ -7,6 +7,15 @@ use cassie_maintenance::rollups::output::{
 
 use super::super::source::{aggregate_signature, legacy_rollup_expression_key};
 
+fn stored_bucket(expr: &Expr, bucket: &str) -> Expr {
+    if matches!(expr, Expr::Function(call) if call.name.eq_ignore_ascii_case("time_bucket"))
+        && legacy_rollup_expression_key(expr) == bucket
+    {
+        return Expr::Column(bucket.to_owned());
+    }
+    expr.map_children(|child| stored_bucket(child, bucket))
+}
+
 /// Rewrites query ordering to the stored rollup output columns.
 ///
 /// Rollup output rows keep the bucket under its canonical expression text and
@@ -33,7 +42,10 @@ pub(super) fn rollup_output_order(rollup: &RollupMeta, plan: &LogicalPlan) -> Ve
             });
             let column = order_output_column(&rollup.bucket_expr, aggregates, &expression);
             OrderExpr {
-                expr: column.map_or(resolved, |name| Expr::Column(name.to_owned())),
+                expr: column.map_or_else(
+                    || stored_bucket(&resolved, &rollup.bucket_expr),
+                    |name| Expr::Column(name.to_owned()),
+                ),
                 direction: order.direction.clone(),
                 nulls: order.nulls,
                 position: order.position,
@@ -67,7 +79,23 @@ pub(super) fn rollup_output_projection(rollup: &RollupMeta, plan: &LogicalPlan) 
             };
             let column = projection_output_column(&rollup.bucket_expr, &mut aliases, &projection);
             column.map_or_else(
-                || item.clone(),
+                || match item {
+                    SelectItem::Expr { expr, .. } => SelectItem::Expr {
+                        expr: stored_bucket(expr, &rollup.bucket_expr),
+                        alias: Some(item.output_name()),
+                    },
+                    SelectItem::Function { function, .. } => {
+                        let mut function = function.clone();
+                        for arg in &mut function.args {
+                            *arg = stored_bucket(arg, &rollup.bucket_expr);
+                        }
+                        SelectItem::Function {
+                            function,
+                            alias: Some(item.output_name()),
+                        }
+                    }
+                    _ => item.clone(),
+                },
                 |name| SelectItem::Column {
                     name: name.to_owned(),
                     alias: Some(item.output_name()),

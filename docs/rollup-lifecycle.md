@@ -12,6 +12,8 @@ An earlier unreleased version-2 definition stored aggregate signatures in `expre
 
 `output_key_format = 1` identifies rows keyed by the serialized bucket and group-key tuple. Older metadata defaults to format zero, which remains readable; the first successful full refresh replaces ordinal row IDs and publishes format one with the refreshed rows.
 
+For a JSONB group key, the tuple uses JSON null for SQL NULL and the canonical JSONB index text for each document, including the document `null`. The stored row omits a SQL NULL JSONB field and keeps a JSONB document in its native form. A full refresh rebuilds these keys. The tuple encoding stays the same.
+
 ## Build, publication, and recovery
 
 1. A create or refresh reparses the definition, computes all grouped rows, and converts every output value to JSON before changing persisted rollup state or output rows.

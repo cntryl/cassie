@@ -75,7 +75,7 @@ fn create_rollup_gated(
         .collection_generation(&meta.source_collection)
         .map_err(QueryError::from)?;
     let rows = build_rollup_rows(cassie, &meta, user_functions, controls)?;
-    let rows = rollup_payload::serialize(rows, controls)?;
+    let rows = rollup_payload::serialize(rows, &rollup_schema(cassie, &meta), controls)?;
     ensure_source_generation(cassie, &meta, source_generation)?;
 
     let output = empty_command("CREATE ROLLUP", controls)?;
@@ -142,7 +142,7 @@ fn refresh_rollup_data(
             None,
         )
     };
-    let rows = rollup_payload::serialize(rows, controls)?;
+    let rows = rollup_payload::serialize(rows, &rollup_schema(cassie, &meta), controls)?;
     // Serialized rows carry their own leases through publication.
     drop(projection_memory);
     ensure_source_generation(cassie, &meta, source_generation)?;
@@ -907,8 +907,9 @@ fn replace_rollup_rows(
             "rollup write allocation exceeded its admission".to_string(),
         ));
     }
+    let schema = rollup_schema(cassie, meta);
     rows.publish_with(|_index, payload| {
-        let id = stable_rollup_row_id(meta, &payload)?;
+        let id = rollup_payload::output_row_id(meta, &schema, &payload)?;
         let payload_bytes = rollup_payload::json_value_heap_size(&payload)?;
         let retained_bytes = id
             .capacity()

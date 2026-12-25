@@ -62,7 +62,14 @@ fn answer_with_shutdown(frame: &[u8], accepted: usize, stopping: bool) -> Vec<u8
         cassie.startup().expect("startup");
         let mut state = SessionState::for_runtime(cassie.runtime());
         state.backend_registration = Some(cassie.runtime().register_pgwire_backend());
-        state.session = Some(cassie.create_session("root", None));
+        // Dispatch starts after the initial ParameterStatus frames have
+        // already been sent during startup.
+        let session = cassie.create_session("root", None);
+        state.parameter_statuses =
+            super::super::write_parameter_statuses(&mut tokio::io::sink(), &session)
+                .await
+                .expect("initial parameter statuses");
+        state.session = Some(session);
         let shutdown = Arc::new(Shutdown::new());
         if stopping {
             shutdown.request();
@@ -144,7 +151,7 @@ fn should_not_send_the_notice_after_another_fatal_error() {
 }
 
 #[test]
-fn should_refuse_a_completed_sync_and_its_pipelined_query_once_during_shutdown() {
+fn should_acknowledge_only_the_completed_sync_before_shutdown() {
     // Arrange
     let frames = b"S\0\0\0\x04Q\0\0\0\x0dSELECT 1\0";
 

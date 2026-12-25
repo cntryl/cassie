@@ -644,6 +644,11 @@ fn should_cancel_simple_query_before_implicit_commit() {
         // Assert
         assert_cancellation(&messages);
         assert_eq!(
+            messages.iter().map(|(tag, _)| *tag).collect::<Vec<_>>(),
+            b"EZ",
+            "a canceled implicit commit must send no success tag"
+        );
+        assert_eq!(
             harness
                 .query("SELECT id FROM wire_commit_rows")
                 .unwrap()

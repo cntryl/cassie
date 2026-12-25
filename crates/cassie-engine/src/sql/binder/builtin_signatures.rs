@@ -168,6 +168,7 @@ pub(super) const SIGNATURES: &[(&str, &str)] = &[
     ("pg_column_toast_chunk_id", "any"),
     ("pg_conf_load_time", ""),
     ("pg_conversion_is_visible", "oid"),
+    ("pg_database_size", "name|oid"),
     ("pg_encoding_to_char", "int4"),
     ("pg_filenode_relation", "oid oid"),
     ("pg_function_is_visible", "oid"),

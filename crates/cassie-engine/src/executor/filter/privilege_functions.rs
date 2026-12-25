@@ -1,9 +1,9 @@
 use super::{text_arg, CassieSession, QueryError, Value};
 use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::{
-    normalize_role_name, Catalog, RoleGrantTarget, RoleMeta, RoleObjectPrivilege,
+    normalize_role_name, Catalog, DatabaseMeta, RoleGrantTarget, RoleMeta, RoleObjectPrivilege,
 };
-use crate::types::object_id::FIRST_NORMAL_OBJECT_ID;
+use crate::types::object_id::{oid_from_integer, ObjectIdentifierError, FIRST_NORMAL_OBJECT_ID};
 use crate::types::ObjectIdKind;
 use cassie_binder::BindingContext;
 use cassie_core::catalog::quoted_legacy_role_name;
@@ -35,51 +35,100 @@ pub(super) fn evaluate(
     }
 
     let kind = object_kind(name);
-    let inputs = args
-        .iter()
-        .map(|value| {
-            text_arg(name, value)?.ok_or_else(|| {
-                QueryError::General(format!("function '{name}' received a null input"))
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let privilege_input = inputs.last().ok_or_else(|| {
-        QueryError::General(format!("function '{name}' requires a privilege input"))
-    })?;
-    let requested = parse_privileges(name, kind, privilege_input)?;
-    if inputs.len() == 3 {
-        reject_oid_argument(name, "role", &inputs[0])?;
+    let text = |value: &Value| {
+        text_arg(name, value)?
+            .ok_or_else(|| QueryError::General(format!("function '{name}' received a null input")))
+    };
+    let requested = parse_privileges(name, kind, &text(&args[args.len() - 1])?)?;
+    let role_input = match args {
+        [Value::Int64(_), _, _] => return Err(unsupported_oid(name, "role")),
+        [role, _, _] => Some(text(role)?),
+        _ => None,
+    };
+    if let Some(role) = &role_input {
+        reject_oid_argument(name, "role", role)?;
     }
     let session = session
         .ok_or_else(|| QueryError::General(format!("function '{name}' requires a session")))?;
     let (catalog, context) = session.object_identifier_lookup_context().ok_or_else(|| {
         QueryError::General(format!("function '{name}' requires a session catalog"))
     })?;
-    let role = if inputs.len() == 3 {
-        explicit_role(&catalog, &inputs[0])?
-    } else {
-        current_role(&catalog, session)?
+    let role = match &role_input {
+        Some(role) => explicit_role(&catalog, role)?,
+        None => current_role(&catalog, session)?,
     };
-    let object_name = &inputs[usize::from(inputs.len() == 3)];
+    let current_session = role_input.is_none().then_some(session);
+    let object = &args[args.len() - 2];
+    if let Value::Int64(oid) = object {
+        let subject = (&catalog, &context, &role, current_session);
+        return privilege_by_oid(kind, subject, object_oid(*oid)?, &requested)
+            .map(|allowed| allowed.map_or(Value::Null, Value::Bool));
+    }
+    let object_name = &text(object)?;
     // A schema can be stored under digits, so only an unknown one is an OID.
     if !matches!(kind, ObjectKind::Schema) {
         reject_oid_argument(name, "object", object_name)?;
     }
 
     let allowed = match kind {
-        ObjectKind::Database => database_privilege(
-            &catalog,
-            &role,
-            object_name,
-            &requested,
-            (inputs.len() == 2).then_some(session),
-        )?,
+        ObjectKind::Database => {
+            database_privilege(&catalog, &role, object_name, &requested, current_session)?
+        }
         ObjectKind::Schema => {
             schema_privilege(name, &catalog, &context, &role, object_name, &requested)?
         }
         ObjectKind::Table => table_privilege(&catalog, &context, &role, object_name, &requested)?,
     };
     Ok(Value::Bool(allowed))
+}
+
+/// The privilege on the object that an OID identifies. An OID without an object
+/// gives NULL, but an administrator has every privilege on a schema or a database
+/// before `PostgreSQL` looks for it.
+fn privilege_by_oid(
+    kind: ObjectKind,
+    (catalog, context, role, current_session): (
+        &Catalog,
+        &BindingContext,
+        &RoleMeta,
+        Option<&CassieSession>,
+    ),
+    oid: u32,
+    requested: &[RequestedPrivilege],
+) -> Result<Option<bool>, QueryError> {
+    let scope = ObjectScope::new(catalog, context.lookup_scope());
+    let is_known = |kind| oid != 0 && scope.label(kind, oid) != oid.to_string();
+    Ok(match kind {
+        ObjectKind::Database => match database_by_oid(catalog, oid) {
+            Some(database) => Some(database_privilege(
+                catalog,
+                role,
+                &database.name,
+                requested,
+                current_session,
+            )?),
+            None => role.is_admin.then_some(true),
+        },
+        ObjectKind::Schema if role.is_admin || is_known(ObjectIdKind::RegNamespace) => {
+            Some(schema_oid_privilege(catalog, context, role, oid, requested))
+        }
+        ObjectKind::Table if is_known(ObjectIdKind::RegClass) => {
+            Some(table_oid_privilege(catalog, context, role, oid, requested))
+        }
+        ObjectKind::Schema | ObjectKind::Table => None,
+    })
+}
+
+pub(super) fn object_oid(oid: i64) -> Result<u32, QueryError> {
+    oid_from_integer(oid).map_err(|rejected| {
+        QueryError::Cassie(ObjectIdentifierError::OutOfRange(rejected.to_string()).into())
+    })
+}
+
+pub(super) fn database_by_oid(catalog: &Catalog, oid: u32) -> Option<DatabaseMeta> {
+    catalog.list_databases().into_iter().find(|database| {
+        cassie_catalog::virtual_views::pg::database_oid(&database.name) == i64::from(oid)
+    })
 }
 
 fn object_kind(name: &str) -> ObjectKind {
@@ -98,11 +147,15 @@ fn reject_oid_argument(name: &str, argument: &str, input: &str) -> Result<(), Qu
             .next()
             .is_some_and(|character| character.is_ascii_digit())
     {
-        return Err(QueryError::Cassie(CassieError::Unsupported(format!(
-            "{name} does not support {argument} OID arguments"
-        ))));
+        return Err(unsupported_oid(name, argument));
     }
     Ok(())
+}
+
+fn unsupported_oid(name: &str, argument: &str) -> QueryError {
+    QueryError::Cassie(CassieError::Unsupported(format!(
+        "{name} does not support {argument} OID arguments"
+    )))
 }
 
 fn parse_privileges(
@@ -184,23 +237,42 @@ fn database_privilege(
     let external_access =
         current_session.and_then(|session| session.external_database_access(name));
     let database = if external_access.is_some() {
-        catalog.get_database(name)
-    } else {
         catalog
-            .list_databases()
-            .into_iter()
-            .find(|database| database.name.eq_ignore_ascii_case(name))
-    }
-    .ok_or_else(|| {
-        QueryError::Cassie(CassieError::CatalogObjectNotFound {
-            kind: CatalogObjectKind::Database,
-            name: name.to_owned(),
-        })
-    })?;
+            .get_database(name)
+            .ok_or_else(|| unknown_database(name))?
+    } else {
+        database_named(catalog, name)?
+    };
     Ok(requested
         .iter()
         .any(|privilege| matches!(*privilege, RequestedPrivilege::Connect))
         && external_access.unwrap_or_else(|| role.can_access_database(&database.name)))
+}
+
+pub(super) fn database_named(catalog: &Catalog, name: &str) -> Result<DatabaseMeta, QueryError> {
+    catalog
+        .list_databases()
+        .into_iter()
+        .find(|database| database.name.eq_ignore_ascii_case(name))
+        .ok_or_else(|| unknown_database(name))
+}
+
+fn unknown_database(name: &str) -> QueryError {
+    QueryError::Cassie(CassieError::CatalogObjectNotFound {
+        kind: CatalogObjectKind::Database,
+        name: name.to_owned(),
+    })
+}
+
+/// Whether the role of `session` has CONNECT on `database`.
+pub(super) fn can_connect(
+    catalog: &Catalog,
+    session: &CassieSession,
+    database: &str,
+) -> Result<bool, QueryError> {
+    let role = current_role(catalog, session)?;
+    let requested = [RequestedPrivilege::Connect];
+    database_privilege(catalog, &role, database, &requested, Some(session))
 }
 
 fn schema_privilege(
@@ -217,35 +289,44 @@ fn schema_privilege(
         reject_oid_argument(function, "object", schema)?;
         return Err(undefined(ObjectIdKind::RegNamespace, schema));
     };
-    let system_schema =
-        crate::catalog::is_system_schema(&scope.label(ObjectIdKind::RegNamespace, oid));
+    Ok(schema_oid_privilege(catalog, context, role, oid, requested))
+}
+
+fn schema_oid_privilege(
+    catalog: &Catalog,
+    context: &BindingContext,
+    role: &RoleMeta,
+    oid: u32,
+    requested: &[RequestedPrivilege],
+) -> bool {
     if role.is_admin {
-        return Ok(true);
+        return true;
     }
-    if system_schema {
-        return Ok(requested.iter().any(|privilege| {
+    let scope = ObjectScope::new(catalog, context.lookup_scope());
+    if crate::catalog::is_system_schema(&scope.label(ObjectIdKind::RegNamespace, oid)) {
+        return requested.iter().any(|privilege| {
             matches!(
                 privilege,
                 RequestedPrivilege::Object(RoleObjectPrivilege::Usage)
             )
-        }));
+        });
     }
     let Some(namespace) = catalog.list_namespaces().into_iter().find(|namespace| {
         crate::catalog::object_identity::stored_namespace_oid(catalog, &namespace.name) == Some(oid)
     }) else {
-        return Ok(false);
+        return false;
     };
     let Some(database) = catalog.get_database(&context.database) else {
-        return Ok(false);
+        return false;
     };
     let grant = catalog.get_role_object_grant(
         &database.physical_family,
         role.object_id,
         &RoleGrantTarget::Schema(namespace.object_id),
     );
-    Ok(requested
+    requested
         .iter()
-        .any(|privilege| requested_object_grant(grant.as_ref(), *privilege)))
+        .any(|privilege| requested_object_grant(grant.as_ref(), *privilege))
 }
 
 fn table_privilege(
@@ -257,8 +338,18 @@ fn table_privilege(
 ) -> Result<bool, QueryError> {
     let scope = ObjectScope::new(catalog, context.lookup_scope());
     let oid = resolve_object_oid(&scope, ObjectIdKind::RegClass, name)?;
+    Ok(table_oid_privilege(catalog, context, role, oid, requested))
+}
+
+fn table_oid_privilege(
+    catalog: &Catalog,
+    context: &BindingContext,
+    role: &RoleMeta,
+    oid: u32,
+    requested: &[RequestedPrivilege],
+) -> bool {
     if role.is_admin || oid < FIRST_NORMAL_OBJECT_ID {
-        return Ok(true);
+        return true;
     }
     let Some(table) = catalog
         .list_collections_canonical()
@@ -267,19 +358,19 @@ fn table_privilege(
             crate::catalog::object_identity::stored_relation_oid(catalog, &table.name) == Some(oid)
         })
     else {
-        return Ok(false);
+        return false;
     };
     let Some(database) = catalog.get_database(&context.database) else {
-        return Ok(false);
+        return false;
     };
     let grant = catalog.get_role_object_grant(
         &database.physical_family,
         role.object_id,
         &RoleGrantTarget::Table(table.storage_id),
     );
-    Ok(requested
+    requested
         .iter()
-        .any(|privilege| requested_object_grant(grant.as_ref(), *privilege)))
+        .any(|privilege| requested_object_grant(grant.as_ref(), *privilege))
 }
 
 fn requested_object_grant(

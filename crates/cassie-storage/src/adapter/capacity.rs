@@ -7,7 +7,10 @@ use serde::Serialize;
 use crate::catalog::{IndexKind, IndexMeta};
 
 use super::key_encoding::{self, CapacityKeyKind, CapacityKeyPrefix};
-use super::{CassieError, DataReadTransaction, Midge, StorageFamily, DEFAULT_FAMILY_NAME};
+use super::{
+    CassieError, DataReadTransaction, Midge, StorageFamily, StorageRequestContext,
+    DEFAULT_FAMILY_NAME,
+};
 
 const FAMILY_SCHEMA: &str = "schema";
 const FAMILY_DATA: &str = "data";
@@ -232,6 +235,30 @@ impl Midge {
         }
 
         report
+    }
+
+    /// The bytes of all keys and values that `database` holds. The scan stops when
+    /// `controls` interrupt the request.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown database, a failed read or an interrupted request.
+    pub fn database_size(
+        &self,
+        database: &str,
+        controls: Option<&StorageRequestContext<'_>>,
+    ) -> Result<u64, CassieError> {
+        let tx = self.begin_database_readonly_tx(database)?;
+        let mut bytes = 0_u64;
+        for entry in tx.scan(&Query::new().prefix(Bytes::new()))? {
+            if let Some(controls) = controls {
+                controls.check_interruption()?;
+            }
+            let (key, value) = entry?;
+            bytes = bytes
+                .saturating_add(usize_to_u64(key.len()))
+                .saturating_add(usize_to_u64(value.len()));
+        }
+        Ok(bytes)
     }
 }
 

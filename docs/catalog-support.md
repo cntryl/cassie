@@ -295,8 +295,10 @@ run against these additions:
   `datacl`, and `encoding` is the PostgreSQL encoding number (6, `UTF8`).
   `dattablespace` identifies `pg_default` in `pg_tablespace`, which lists
   `pg_default` and `pg_global`. `shobj_description(oid, name)` returns NULL
-  for shared objects. Physical sizes for individual databases are unavailable
-  through the published Midge API, so `pg_database_size` remains unsupported.
+  for shared objects. `pg_database_size` takes a name or an OID and needs
+  CONNECT on the database. The published Midge API does not give the size of its
+  files, so the result is the sum of the stored keys and values. It is not the
+  space on disk, and every call reads the whole database.
 - `pg_attribute` has `attstattarget` (-1) and `attacl` (NULL); `pg_constraint`
   has `contypid`, `connoinherit`, `conislocal` and `coninhcount`, lists domain
   CHECK constraints, and types `conkey` and `confkey` as `smallint[]`.

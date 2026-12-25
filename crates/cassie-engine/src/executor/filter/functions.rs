@@ -33,6 +33,8 @@ mod bytea_slices;
 mod catalog_introspection;
 #[path = "catalog_sizes.rs"]
 mod catalog_sizes;
+#[path = "database_size.rs"]
+mod database_size;
 #[path = "datum_size.rs"]
 mod datum_size;
 use cassie_expressions::encoding;
@@ -154,6 +156,7 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
                     )
                 })
                 .or_else(|| catalog_sizes::evaluate(local, args))
+                .or_else(|| database_size::evaluate(local, args, session, controls))
                 .or_else(|| regex_functions::evaluate_substring(local, args, controls))
                 .or_else(|| text_selection::evaluate(local, args))
                 .or_else(|| {

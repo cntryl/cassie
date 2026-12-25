@@ -52,6 +52,14 @@ pub(super) const FUNCTIONS: &[ScalarFunction] = &[
         bypass_arity_validation: false,
     },
     ScalarFunction {
+        id: FunctionId::PgDatabaseSize,
+        name: "pg_database_size",
+        arity: FunctionArity::Exact(1),
+        return_type: FunctionReturnType::BigInt,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    },
+    ScalarFunction {
         id: FunctionId::PgCharToEncoding,
         name: "pg_char_to_encoding",
         arity: FunctionArity::Exact(1),

@@ -149,6 +149,7 @@ pub enum FunctionId {
     PgFunctionIsVisible,
     PgConversionIsVisible,
     PgTableSize,
+    PgDatabaseSize,
     Length,
     Cardinality,
     ArrayLength,

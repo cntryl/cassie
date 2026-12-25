@@ -95,7 +95,8 @@ Selected `has_database_privilege`, `has_schema_privilege` and
 `has_table_privilege` calls report CONNECT, USAGE and SELECT/INSERT/UPDATE/DELETE
 for the authenticated session role. Trusted embedded sessions use their
 existing internal administrator context for two-argument calls; explicit-role
-signatures require a persisted role. Unsupported privilege names do not return
+signatures require a persisted role. The object is a name or an OID. An OID
+without an object gives NULL. Unsupported privilege names do not return
 a fabricated success. Comma-separated supported table privileges return true
 when the role holds at least one requested privilege, matching
 [PostgreSQL 18](https://www.postgresql.org/docs/18/functions-info.html).

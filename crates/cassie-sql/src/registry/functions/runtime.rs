@@ -193,6 +193,7 @@ pub const fn is_runtime_helper(id: FunctionId) -> bool {
             | FunctionId::PgFunctionIsVisible
             | FunctionId::PgConversionIsVisible
             | FunctionId::PgTableSize
+            | FunctionId::PgDatabaseSize
     )
 }
 #[must_use]

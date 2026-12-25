@@ -1,0 +1,101 @@
+//! Open issues about functions: each test shows the right answers.
+
+use crate::support_sql_script::{sql, Database};
+
+/// Refs #2168.
+#[test]
+fn should_match_mixed_greedy_with_lazy_patterns() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let statement = sql("SELECT regexp_replace('<a><b>', '<.*?>', 'X')").returns(&["X<b>"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2318.
+#[test]
+fn should_find_a_built_in_function_with_its_schema() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE a (s TEXT)", "INSERT INTO a VALUES ('x')"]);
+    let statement = sql("SELECT pg_catalog.upper(s) FROM a").returns(&["X"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2372.
+#[test]
+fn should_accept_nullif_for_more_types() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT, d DATE, j JSONB, u UUID, c TIME, s TIMESTAMP)",
+        "INSERT INTO t VALUES (1, '2026-01-01', '{\"a\":1}', \
+         '00000000-0000-0000-0000-000000000001', '10:00', '2026-01-01 10:00')",
+    ]);
+    let script = [
+        sql("SELECT nullif('2026-01-01'::timestamptz, '2026-01-01'::timestamptz)")
+            .returns(&["NULL"]),
+        sql("SELECT nullif('1 day'::interval, '1 day'::interval)").returns(&["NULL"]),
+        sql("SELECT nullif(d, d), nullif(u, u), nullif(c, c), nullif(s, s) FROM t")
+            .returns(&["NULL|NULL|NULL|NULL"]),
+        sql("SELECT nullif(d, '2026-01-02'::date) FROM t").returns(&["2026-01-01"]),
+        sql("UPDATE t SET j = nullif(j, '{}') RETURNING j").returns(&[r#"{"a": 1}"#]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2385.
+#[test]
+fn should_evaluate_a_volatile_condition_once_per_row() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE h (id INT)",
+        "INSERT INTO h VALUES (1), (2), (3), (4)",
+        "CREATE SEQUENCE s1",
+    ]);
+    let script = [
+        sql(
+            "SELECT id FROM h WHERE EXISTS (SELECT 1 FROM h k WHERE k.id = h.id) AND \
+             nextval('s1') <= 4",
+        )
+        .returns(&["1", "2", "3", "4"]),
+        sql("SELECT nextval('s1')").returns(&["5"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2569.
+#[test]
+fn should_follow_the_template_in_to_number() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT to_number('<12>', '99PR')").returns(&["-12"]),
+        sql("SELECT to_number('123456', '99999V99')").returns(&["1234.560000000000000000"]),
+        sql("SELECT to_number('12.4', '99V9')").returns(&["1.20000000000000000"]),
+        sql("SELECT to_number('123,000', '999G')").returns(&["123"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

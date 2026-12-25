@@ -1,0 +1,143 @@
+//! What a client receives when the server stops while its statement runs.
+
+use crate::support_pgwire as wire;
+use crate::support_waiting_sessions::{answered, limited_cassie};
+use cassie::app::Cassie;
+use cassie::config::CassieRuntimeConfig;
+use cassie::shutdown::Shutdown;
+use cassie::types::Value;
+use cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::AsyncReadExt;
+use tokio::net::TcpStream;
+
+const HANG_GUARD: Duration = Duration::from_secs(10);
+/// An `INSERT` that calls `pg_sleep` before it stores its row.
+const SLOW_INSERT: &str = "INSERT INTO stopped SELECT 1 WHERE pg_sleep(0)::text = ''";
+
+/// Sends `prepared` and waits for an answer to each of these frames. Then sends
+/// `frames`, whose first statement calls `pg_sleep`, and requests the stop while
+/// that statement runs. Returns the tag of every message the client still
+/// receives, or the SQLSTATE of an error, and the stored ids.
+fn stop_while_running(
+    prepared: Vec<Vec<u8>>,
+    frames: Vec<Vec<u8>>,
+) -> (Vec<String>, Vec<Vec<Value>>) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let outcome = runtime.block_on(async {
+        let cassie = Arc::new(limited_cassie(2));
+        execute(&cassie, "CREATE TABLE stopped (id INT PRIMARY KEY)");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind listener");
+        let address = listener.local_addr().expect("listener address");
+        let shutdown = Arc::new(Shutdown::new());
+        let server = tokio::spawn(cassie::pgwire::server::run_with_listener_and_shutdown(
+            listener,
+            Arc::clone(&cassie),
+            crate::support_sql::with_test_root_password(CassieRuntimeConfig::default()),
+            Arc::clone(&shutdown),
+        ));
+        let mut socket = TcpStream::connect(address).await.expect("connect");
+        let (mut reader, mut writer) = socket.split();
+        wire::complete_startup(&mut reader, &mut writer).await;
+        let answers = prepared.len();
+        wire::write_frames(&mut writer, prepared).await;
+        wire::write_frames(&mut writer, vec![wire::flush_frame()]).await;
+        for _ in 0..answers {
+            let answer = answered("a prepared step", wire::read_wire_frame(&mut reader)).await;
+            assert_ne!(answer.0, b'E', "prepare the statement");
+        }
+
+        let (_pause, entered, resume) = pause_next_query_at_sleep_entry();
+        wire::write_frames(&mut writer, frames).await;
+        tokio::task::spawn_blocking(move || entered.recv_timeout(HANG_GUARD))
+            .await
+            .expect("observer task")
+            .expect("the statement reaches pg_sleep");
+        shutdown.request();
+        resume.send(()).expect("resume the statement");
+
+        let mut bytes = Vec::new();
+        answered("the stopped session", reader.read_to_end(&mut bytes))
+            .await
+            .expect("the server closes the connection");
+        answered("the server", server)
+            .await
+            .expect("server task")
+            .expect("graceful stop");
+        (
+            messages(&bytes),
+            execute(&cassie, "SELECT id FROM stopped ORDER BY id"),
+        )
+    });
+    runtime.shutdown_background();
+    outcome
+}
+
+fn execute(cassie: &Cassie, sql: &str) -> Vec<Vec<Value>> {
+    let session = cassie.create_session("root", None);
+    cassie
+        .execute_sql(&session, sql, vec![])
+        .unwrap_or_else(|error| panic!("{sql}: {error}"))
+        .rows()
+        .to_vec()
+}
+
+/// The tag of each message in `bytes`, with the SQLSTATE of an error.
+fn messages(mut bytes: &[u8]) -> Vec<String> {
+    let mut messages = Vec::new();
+    while let Some((&tag, rest)) = bytes.split_first() {
+        let (length, rest) = rest.split_first_chunk::<4>().expect("message length");
+        let length = usize::try_from(i32::from_be_bytes(*length)).expect("message length") - 4;
+        let (payload, rest) = rest.split_at(length);
+        let code = wire::error_code(&[(tag, payload.to_vec())]);
+        messages.push(code.unwrap_or_else(|| char::from(tag).to_string()));
+        bytes = rest;
+    }
+    messages
+}
+
+/// Refs #2446.
+#[test]
+fn should_commit_a_write_whose_sync_arrived_before_the_server_stopped() {
+    // Arrange
+    let prepared = vec![
+        wire::parse_frame("", SLOW_INSERT),
+        wire::bind_frame("", "", &[]),
+    ];
+    let frames = vec![
+        wire::execute_frame(""),
+        wire::sync_frame(),
+        wire::parse_frame("", "INSERT INTO stopped VALUES (2)"),
+        wire::bind_frame("", "", &[]),
+        wire::execute_frame(""),
+        wire::sync_frame(),
+    ];
+
+    // Act
+    let (messages, stored) = stop_while_running(prepared, frames);
+
+    // Assert
+    assert_eq!(messages, ["C", "Z", "57P01"]);
+    assert_eq!(stored, [[Value::Int64(1)]], "only the first statement ran");
+}
+
+/// Refs #2427.
+#[test]
+fn should_report_one_error_when_the_server_stops_before_a_later_statement() {
+    // Arrange
+    let message = format!("{SLOW_INSERT}; SELECT 5");
+
+    // Act
+    let (messages, stored) =
+        stop_while_running(Vec::new(), vec![wire::simple_query_frame(&message)]);
+
+    // Assert
+    assert_eq!(messages, ["C", "57014", "Z", "57P01"]);
+    assert_eq!(stored, [] as [Vec<Value>; 0], "rows of the message");
+}

@@ -1,0 +1,154 @@
+//! Open issues about constraint names: each test shows the right answers.
+
+use crate::support_sql_script::{sql, Database};
+
+/// Refs #2320.
+#[test]
+fn should_name_a_unique_constraint_as_postgresql_does() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE un (v INT UNIQUE)"]);
+    let statement = sql("SELECT conname FROM pg_constraint WHERE conrelid = 'un'::regclass")
+        .returns(&["un_v_key"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2320.
+#[test]
+fn should_refuse_to_drop_a_missing_constraint() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE s (v INT NOT NULL)"]);
+    let statement = sql("ALTER TABLE s DROP CONSTRAINT s_v_check").fails("42704");
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2358.
+#[test]
+fn should_refuse_a_second_unique_constraint_with_a_used_name() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE d (a INT, b INT)",
+        "ALTER TABLE d ADD CONSTRAINT zz UNIQUE (a)",
+    ]);
+    let script = [
+        sql("ALTER TABLE d ADD CONSTRAINT zz UNIQUE (b)").fails("42P07"),
+        sql("INSERT INTO d VALUES (1, 1), (1, 2)").fails("23505"),
+        sql("CREATE TABLE e (a INT, b INT, CONSTRAINT yy UNIQUE (a), CONSTRAINT yy UNIQUE (b))")
+            .fails("42P07"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2376.
+#[test]
+fn should_drop_a_unique_constraint_after_its_column_was_renamed() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE u (a INT UNIQUE, b INT)",
+        "ALTER TABLE u RENAME COLUMN a TO z",
+    ]);
+    let script = [
+        sql("ALTER TABLE u DROP CONSTRAINT u_a_key").completes("ALTER TABLE"),
+        sql("INSERT INTO u VALUES (1, 1), (1, 2)").completes("INSERT 0 2"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2376.
+#[test]
+fn should_refuse_a_used_name_for_a_new_constraint() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE w (a INT)",
+        "CREATE TABLE i (x INT)",
+        "CREATE TABLE p (id INT PRIMARY KEY)",
+        "CREATE TABLE c (pid INT, CONSTRAINT k CHECK (pid > 0))",
+    ]);
+    let script = [
+        sql("ALTER TABLE w ADD CONSTRAINT i UNIQUE (a)").fails("42P07"),
+        sql("ALTER TABLE c ADD CONSTRAINT k FOREIGN KEY (pid) REFERENCES p (id)").fails("42710"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2438.
+#[test]
+fn should_drop_a_primary_key_by_the_name_in_the_catalogs() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE dp (id INT PRIMARY KEY, v INT)",
+        "CREATE TABLE dr (id INT PRIMARY KEY)",
+    ]);
+    let script = [
+        sql("ALTER TABLE dp DROP CONSTRAINT dp_pkey").completes("ALTER TABLE"),
+        sql("INSERT INTO dp VALUES (1, 1), (1, 2)").completes("INSERT 0 2"),
+        sql("ALTER TABLE dr DROP CONSTRAINT dr_pkey, ADD COLUMN k INT, ADD PRIMARY KEY (k)")
+            .completes("ALTER TABLE"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2438.
+#[test]
+fn should_report_a_primary_key_by_the_name_in_the_catalogs() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE dp (id INT PRIMARY KEY, v INT)",
+        "INSERT INTO dp VALUES (1, 1)",
+    ]);
+    let statement = sql("INSERT INTO dp VALUES (1, 2)")
+        .fails("23505")
+        .with_error_field('n', "dp_pkey");
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2438.
+#[test]
+fn should_keep_not_null_after_a_primary_key_was_dropped() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE dq (id INT, CONSTRAINT my_key PRIMARY KEY (id))",
+        "ALTER TABLE dq DROP CONSTRAINT my_key",
+    ]);
+    let statement = sql("INSERT INTO dq VALUES (NULL)").fails("23502");
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

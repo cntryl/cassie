@@ -1,0 +1,188 @@
+//! Open issues about search: each test shows the right answers.
+
+use crate::support_sql_script::{sql, Database};
+
+/// Refs #2183.
+#[test]
+fn should_return_a_row_without_a_vector_from_hybrid_search() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE EXTENSION IF NOT EXISTS vector",
+        "CREATE TABLE d (id INT PRIMARY KEY, body TEXT, e VECTOR(2))",
+        "INSERT INTO d VALUES (1, 'red fox', '[1,0]'), (2, 'red red', NULL), (3, 'blue', \
+         '[1,0]'), (4, 'red', '[0,1]')",
+        "CREATE INDEX d_b ON d USING fulltext (body)",
+    ]);
+    let script = [
+        sql(
+            "SELECT id FROM (SELECT id, hybrid_score(search_score(body, 'red'), \
+             vector_score(e, '[1,0]')) AS s FROM d WHERE search(body, 'red') ORDER BY s DESC \
+             LIMIT 10) x ORDER BY id",
+        )
+        .returns(&["1", "2", "4"]),
+        sql(
+            "SELECT id FROM (SELECT id, hybrid_score(search_score(body, 'red'), \
+             vector_score(e, '[1,0]')) AS s FROM d WHERE search(body, 'red') ORDER BY s DESC) \
+             x ORDER BY id",
+        )
+        .returns(&["1", "2", "4"]),
+        sql(
+            "SELECT count(hybrid_score(search_score(body, 'red'), vector_score(e, '[1,0]'))) \
+             >= 3 FROM d",
+        )
+        .returns(&["t"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2188.
+#[test]
+fn should_use_the_index_settings_for_a_search_on_an_outer_column() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE docs (id INT PRIMARY KEY, body TEXT)",
+        "INSERT INTO docs VALUES (1, 'running shoes'), (2, 'apple')",
+        "CREATE INDEX docs_body ON docs USING fulltext (body) WITH (stemming = 'english')",
+        "CREATE TABLE picks (id INT PRIMARY KEY, word TEXT)",
+        "INSERT INTO picks VALUES (1, 'run'), (2, 'run')",
+    ]);
+    let statement = sql(
+        "SELECT id FROM docs WHERE EXISTS (SELECT 1 FROM picks p WHERE p.id = docs.id AND \
+         search(docs.body, p.word))",
+    )
+    .returns(&["1"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2214.
+#[test]
+fn should_score_a_joined_derived_table_in_a_write_as_in_a_select() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, s DOUBLE PRECISION)",
+        "CREATE TABLE docs (id INT PRIMARY KEY, kind INT, body TEXT)",
+        "INSERT INTO docs VALUES (1, 1, 'word'), (2, 1, 'word other thing'), (3, 2, 'nothing \
+         here at all'), (4, 2, 'more text without it'), (5, 2, 'word')",
+        "INSERT INTO t (id) VALUES (1), (2)",
+        "CREATE INDEX docs_b ON docs USING fulltext (body)",
+    ]);
+    let script = [
+        sql(
+            "UPDATE t SET s = search_score(d.body, 'word') FROM (SELECT * FROM docs WHERE kind \
+             = 1) d WHERE d.id = t.id",
+        )
+        .completes("UPDATE 2"),
+        sql(
+            "SELECT t.id, t.s = search_score(d.body, 'word') FROM t JOIN (SELECT * FROM docs \
+             WHERE kind = 1) d ON d.id = t.id ORDER BY t.id",
+        )
+        .returns(&["1|t", "2|t"]),
+        sql(
+            "WITH d AS (SELECT * FROM docs WHERE kind = 1) UPDATE t SET s = \
+             search_score(d.body, 'word') FROM d WHERE d.id = t.id",
+        )
+        .completes("UPDATE 2"),
+        sql(
+            "WITH d AS (SELECT * FROM docs WHERE kind = 1) SELECT t.id, t.s = \
+             search_score(d.body, 'word') FROM t JOIN d ON d.id = t.id ORDER BY t.id",
+        )
+        .returns(&["1|t", "2|t"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2356.
+#[test]
+fn should_use_the_index_settings_for_a_search_through_a_view_of_a_join() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE docs (id INT PRIMARY KEY, body TEXT, n INT)",
+        "CREATE TABLE auth (id INT PRIMARY KEY, name TEXT)",
+        "INSERT INTO docs VALUES (1, 'the running dogs', 1)",
+        "INSERT INTO auth VALUES (1, 'x')",
+        "CREATE INDEX docs_ft ON docs USING fulltext (body) WITH (analyzer = standard, \
+         stop_words = none, accent_folding = true)",
+        "CREATE VIEW v1 AS SELECT docs.id, docs.body, auth.name FROM docs JOIN auth ON auth.id \
+         = docs.n",
+    ]);
+    let script = [
+        sql("SELECT id FROM docs WHERE search(body, 'the')").returns(&["1"]),
+        sql("SELECT id FROM v1 WHERE search(body, 'the')").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2487.
+#[test]
+fn should_return_a_snippet_under_its_own_name() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE EXTENSION IF NOT EXISTS vector",
+        "CREATE TABLE d (k INT PRIMARY KEY, g INT, n INT, body TEXT, v VECTOR(2))",
+        "INSERT INTO d VALUES (1, 7, 5, 'a fox', '[1,0]'), (2, 7, 6, 'fox fox', NULL), (3, 8, \
+         7, 'dog', '[0,1]')",
+        "CREATE INDEX d_b ON d USING fulltext (body)",
+    ]);
+    let statement = sql(
+        "SELECT snippet(body, 'fox') AS sn, k, search_score(body, 'fox') AS s FROM d WHERE \
+         search(body, 'fox') ORDER BY s DESC LIMIT 5",
+    )
+    .names(&["sn", "k", "s"])
+    .types(&[25, 23, 701])
+    .returns(&[
+        "<mark>fox</mark> <mark>fox</mark>|2|0.5665797174469142",
+        "a <mark>fox</mark>|1|0.5235483465015789",
+    ]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2488.
+#[test]
+fn should_run_a_ranked_search_whose_condition_has_a_subquery() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE EXTENSION IF NOT EXISTS vector",
+        "CREATE TABLE d (k INT PRIMARY KEY, g INT, n INT, body TEXT, v VECTOR(2))",
+        "INSERT INTO d VALUES (1, 7, 5, 'a fox', '[1,0]'), (2, 7, 6, 'fox fox', NULL), (3, 8, \
+         7, 'dog', '[0,1]')",
+        "CREATE TABLE marks (mark INT)",
+        "INSERT INTO marks VALUES (1), (3)",
+        "CREATE INDEX d_b ON d USING fulltext (body)",
+    ]);
+    let statement = sql(
+        "SELECT k, search_score(body, 'fox') AS s FROM d WHERE search(body, 'fox') AND k IN \
+         (SELECT mark FROM marks) ORDER BY s DESC LIMIT 5",
+    )
+    .returns(&["1|0.5235483465015789"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

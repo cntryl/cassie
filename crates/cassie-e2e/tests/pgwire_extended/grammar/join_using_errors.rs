@@ -370,7 +370,7 @@ fn should_preserve_merged_character_padding_in_join_projections() {
             Some("3"),
             Some("2"),
             Some("3"),
-            Some("one"),
+            Some("one       "),
             Some("one"),
         ]],
     );

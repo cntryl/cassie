@@ -63,6 +63,10 @@ fn assert_named_foreign_key_rows(rows: &NamedForeignKeyRows) {
         rows.table_constraints,
         vec![
             vec![
+                Value::String("catalog_named_fk_children_id_not_null".to_string()),
+                Value::String("CHECK".to_string())
+            ],
+            vec![
                 Value::String("catalog_named_fk_children_parent_fkey".to_string()),
                 Value::String("FOREIGN KEY".to_string())
             ],

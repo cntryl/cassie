@@ -161,13 +161,14 @@ fn should_commit_disjoint_blocks_that_declare_a_check_constraint() {
         "disjoint-check",
         &[],
         &block,
-        "SELECT constraint_type::text FROM information_schema.table_constraints \
-         WHERE table_schema = '{s}' AND table_name = 'a' AND constraint_type = 'CHECK'",
+        "SELECT constraint_name::text FROM information_schema.table_constraints \
+         WHERE table_schema = '{s}' AND table_name = 'a' AND constraint_type = 'CHECK' \
+         ORDER BY constraint_name",
     ));
 
     // Assert
     commit.expect("commit the left block over the right one");
-    assert_eq!(checks, ["CHECK"]);
+    assert_eq!(checks, ["a_id_check", "a_id_not_null"]);
 }
 
 #[test]

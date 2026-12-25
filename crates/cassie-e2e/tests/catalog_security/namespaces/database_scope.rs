@@ -232,12 +232,24 @@ fn should_filter_catalog_views_plus_constraints_to_current_database() {
                     Value::String("shared_docs".to_string()),
                 ],
                 vec![
+                    Value::String("public".to_string()),
+                    Value::String("shared_docs".to_string()),
+                ],
+                vec![
                     Value::String("reporting".to_string()),
                     Value::String("orders".to_string()),
                 ],
                 vec![
                     Value::String("reporting".to_string()),
                     Value::String("orders".to_string()),
+                ],
+                vec![
+                    Value::String("reporting".to_string()),
+                    Value::String("orders".to_string()),
+                ],
+                vec![
+                    Value::String("reporting".to_string()),
+                    Value::String("shared_docs".to_string()),
                 ],
                 vec![
                     Value::String("reporting".to_string()),

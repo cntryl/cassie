@@ -225,8 +225,9 @@ fn should_apply_like_all_with_explicit_exclusions() {
             None
         );
         assert_eq!(observations.all_identity.get::<_, String>(0), "NO");
-        assert_eq!(observations.all_checks, 1);
-        assert_eq!(observations.excluded_checks, 0);
+        // The NOT NULL constraints of both columns are listed as CHECK.
+        assert_eq!(observations.all_checks, 3);
+        assert_eq!(observations.excluded_checks, 2);
         assert_eq!(observations.all_indexes, 3);
         assert_eq!(observations.excluded_indexes, 0);
         assert_eq!(copied_identity, 1);

@@ -344,11 +344,7 @@ fn rename_repeated(
     let shown = |index: &usize| !hidden.contains(index);
     let repeated = (0..columns.len())
         .filter(shown)
-        .filter(|&index| {
-            (0..columns.len())
-                .filter(shown)
-                .any(|other| other != index && columns[other] == columns[index])
-        })
+        .filter(|&index| is_repeated(columns, index))
         .collect::<Vec<_>>();
     if repeated.is_empty() {
         return Ok(false);
@@ -378,6 +374,13 @@ fn rename_repeated(
     Ok(true)
 }
 
+/// Whether another one of `columns` has the name of the column `index`. A hidden
+/// row identity counts: a row finds the first column of a name.
+fn is_repeated(columns: &[String], index: usize) -> bool {
+    let mut others = columns.iter().enumerate();
+    others.any(|(other, name)| other != index && *name == columns[index])
+}
+
 /// Whether a sort key is the bare name of the output `column`. Such a name
 /// means the output, also where a column of the source has it. Binding has
 /// refused a name that outputs of different values share.
@@ -403,8 +406,8 @@ fn reread_repeated_cte(
         return (source, starred);
     };
     let repeats = scope.get(name).is_some_and(|binding| {
-        binding.visible.iter().enumerate().any(|(index, column)| {
-            !binding.identities.contains(&index) && binding.visible[..index].contains(column)
+        (0..binding.visible.len()).any(|index| {
+            !binding.identities.contains(&index) && is_repeated(&binding.visible, index)
         })
     });
     if !repeats {

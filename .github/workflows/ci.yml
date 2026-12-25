@@ -29,6 +29,8 @@ jobs:
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
+        with:
+          key: checks-and-build
 
       - name: Format check
         run: cargo fmt --all -- --check

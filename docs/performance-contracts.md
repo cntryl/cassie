@@ -1301,9 +1301,9 @@ set `STRESS_PROFILE=smoke` for a diagnostic smoke case and `STRESS_OUTPUT_DIR`
 to retain raw `cntryl-stress` artifacts. See [Benchmark navigation](benchmarks.md) for local and hosted
 run instructions.
 
-GitHub Actions runs the suite on native Linux arm64. Bench Smoke compiles
-all workspace bench targets on relevant pull requests, and its manual dispatch
-runs registered timed and product smoke owners. The shared `bench-run.yml`
+GitHub Actions runs the suite on native Linux arm64. Bench Smoke runs only when
+it is started manually. It compiles all workspace bench targets and runs the
+registered timed and product smoke owners. The shared `bench-run.yml`
 runner gives every timed owner its own job: Bench Tiers 1–3 runs registry tiers
 1–3 daily, Bench Integration runs tier 4 and Bench Endurance runs tier 5 weekly,
 and Bench Soak runs each tier 6 soak monthly with a six-hour job limit and at

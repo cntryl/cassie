@@ -8,10 +8,36 @@
 use super::coalesce_results::ResultTypes;
 use super::text_assignment::{converts, is_character};
 use crate::executor::filter::temporal::arrays;
-use crate::sql::ast::{CastIdentity, Expr, QuerySource, ARRAY_CONSTRUCTOR_FUNCTION};
+use crate::sql::ast::{
+    ArraySubscript, CastIdentity, Expr, QuerySource, UpdateTarget, ARRAY_CONSTRUCTOR_FUNCTION,
+};
 use crate::types::extended::ExtendedType;
 use crate::types::DataType;
 use cassie_runtime::{CassieError, DiagnosticError};
+
+/// An indexed assignment takes an element. A slice takes the whole array type,
+/// and subscripting a JSONB field still takes JSONB.
+pub(super) fn destination<'a>(
+    column: &'a DataType,
+    targets: &[UpdateTarget],
+    index: usize,
+) -> &'a DataType {
+    let DataType::Array(element) = column else {
+        return column;
+    };
+    let indexed = targets.iter().any(|target| {
+        target.assignment_index == index
+            && target
+                .subscripts
+                .iter()
+                .all(|subscript| matches!(subscript, ArraySubscript::Index(_)))
+    });
+    if indexed {
+        element
+    } else {
+        column
+    }
+}
 
 /// Casts an expression assigned to a column of `target` when it is an array whose
 /// elements are converted.

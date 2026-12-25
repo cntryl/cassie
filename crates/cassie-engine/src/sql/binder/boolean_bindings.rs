@@ -7,7 +7,7 @@ use super::{
 };
 use crate::sql::ast::{
     IdentifierPath, InsertConflictAction, InsertStatement, MutationSource, MutationSourceField,
-    ReturningAliases, MERGE_ACTION_COLUMN,
+    ReturningAliases, UpdateTarget, MERGE_ACTION_COLUMN,
 };
 use crate::types::{DataType, FieldSchema};
 use cassie_runtime::CassieError;
@@ -43,6 +43,7 @@ pub(crate) fn bind_boolean_parameters(
             .with_resolved_coalesce_domains(true);
             validate_assignments(
                 &mut update.assignments,
+                &update.array_targets,
                 &update.table,
                 &types,
                 catalog,
@@ -120,6 +121,7 @@ fn bind_insert(
                 .with_excluded_fields(&schema);
             validate_assignments(
                 assignments,
+                &[],
                 &insert.table,
                 &conflict_types,
                 catalog,
@@ -271,6 +273,7 @@ fn table_types(
 
 fn validate_assignments(
     assignments: &mut [(String, Expr)],
+    targets: &[UpdateTarget],
     table: &crate::sql::ast::IdentifierPath,
     types: &ResultTypes,
     catalog: &Catalog,
@@ -279,12 +282,12 @@ fn validate_assignments(
     let schema = catalog
         .get_schema(table)
         .ok_or_else(|| CassieError::CollectionNotFound(table.to_string()))?;
-    for (name, expression) in assignments {
+    for (index, (name, expression)) in assignments.iter_mut().enumerate() {
         let expected = schema
             .fields
             .iter()
             .find(|field| field.name == *name)
-            .map(|field| &field.data_type);
+            .map(|field| super::array_assignment::destination(&field.data_type, targets, index));
         boolean_contexts::validate_value(expression, types, expected, catalog, context)?;
     }
     Ok(())

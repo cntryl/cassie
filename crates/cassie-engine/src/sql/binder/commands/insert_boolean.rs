@@ -143,20 +143,11 @@ fn expected_type<'a>(
             .and_then(|name| schema.fields.iter().find(|field| field.name == *name))
     }
     .map(|field| &field.data_type))?;
-    array_targets
-        .iter()
-        .find(|target| target.assignment_index == index)
-        .and_then(|target| match field_type {
-            DataType::Array(element)
-                if target.subscripts.iter().all(|subscript| {
-                    matches!(subscript, crate::sql::ast::ArraySubscript::Index(_))
-                }) =>
-            {
-                Some(element.as_ref())
-            }
-            _ => None,
-        })
-        .or(Some(field_type))
+    Some(super::super::array_assignment::destination(
+        field_type,
+        array_targets,
+        index,
+    ))
 }
 
 /// Whether `width` values fit the target: without a column list they fill the

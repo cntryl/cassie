@@ -357,20 +357,20 @@ fn should_store_the_wall_clock_times_of_instants_in_an_array_without_a_zone() {
 }
 
 #[test]
-fn should_store_the_text_elements_of_an_array_in_the_session_zone() {
+fn should_read_an_unknown_array_literal_but_refuse_an_array_of_text() {
     // Arrange
     let fixture = new_york("issue-2229-text");
-    let inserts = [
-        "INSERT INTO zoned (id, a) VALUES (1, ARRAY['2026-01-01 00:00:00'])",
-        "INSERT INTO zoned (id, a) VALUES (2, '{2026-01-01 00:00:00}')",
-    ];
+    let literal = "INSERT INTO zoned (id, a) VALUES (1, '{2026-01-01 00:00:00}')";
+    let constructor = "INSERT INTO zoned (id, a) VALUES (2, ARRAY['2026-01-01 00:00:00'])";
 
     // Act
-    run(&fixture, &inserts);
+    run(&fixture, &[literal]);
+    let error = fixture.error(constructor);
     let stored = texts(&fixture, "SELECT CAST(a AS TEXT) FROM zoned ORDER BY id");
 
     // Assert
-    assert_eq!(stored, [MIDNIGHT, MIDNIGHT]);
+    assert_eq!(error.sql_state(), "42804");
+    assert_eq!(stored, [MIDNIGHT]);
 }
 
 #[test]

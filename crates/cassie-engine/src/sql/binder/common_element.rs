@@ -42,9 +42,34 @@ pub(super) fn of<E>(
     }
     Ok(Some(match common {
         DataType::Null => DataType::Text,
-        common if has_literal => without_length(&common),
-        common => common,
+        common if !has_literal => common,
+        common if elements.iter().all(|element| fits(element, &common)) => {
+            common.flattened().clone()
+        }
+        common => without_length(&common),
     }))
+}
+
+/// Whether an element leaves its length to an array of `char` or `bit`, whose
+/// columns cannot be stored without one: a NULL does, and a literal that is as
+/// long as the type says. An element that is not a literal decided the type.
+fn fits(element: &Expr, kind: &DataType) -> bool {
+    let text = match element {
+        Expr::Null => None,
+        Expr::StringLiteral(text) => Some(text),
+        _ => return true,
+    };
+    let mut innermost = kind.flattened();
+    while let DataType::Array(element) = innermost {
+        innermost = element.flattened();
+    }
+    let length = match innermost {
+        DataType::Char { length } | DataType::Extended(ExtendedType::Bit { length }) => *length,
+        _ => return false,
+    };
+    text.is_none_or(|text| {
+        u32::try_from(text.chars().count()).is_ok_and(|count| Some(count) == length)
+    })
 }
 
 /// The type of an array whose elements have the type `element`, which is an

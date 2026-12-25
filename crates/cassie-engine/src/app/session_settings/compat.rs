@@ -1,11 +1,9 @@
 //! Validation of the timeout, encoding and `pg_dump` preamble settings,
 //! canonicalized as PostgreSQL 18 shows them.
 //!
-//! `statement_timeout` is enforced as a statement deadline. The remaining
-//! settings in this module are accepted with their PostgreSQL values but do
-//! not change execution: Cassie has no lock waits bounded by `lock_timeout`,
-//! no idle-session reaper, no XML type, no row-level security policies and a
-//! single table access method.
+//! Statement, lock and idle-session limits are read from these canonical
+//! settings. The remaining compatibility settings validate PostgreSQL input
+//! for XML, row-level security and the single table access method.
 use cassie_runtime::CassieError;
 
 /// The largest millisecond value PostgreSQL accepts for a timeout setting.

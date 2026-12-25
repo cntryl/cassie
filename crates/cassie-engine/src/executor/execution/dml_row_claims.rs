@@ -81,8 +81,8 @@ impl TemporaryOwner for AdmittedRows {
 pub(super) struct AdmittedJoin {
     pub(super) source: SourceRows,
     pub(super) matches: Vec<Vec<usize>>,
-    /// The condition of the statement, with the subqueries that take nothing
-    /// from the rows replaced by what they returned.
+    /// The condition used to recheck a changed target. Stable uncorrelated
+    /// subqueries keep their original result.
     pub(super) condition: Option<Expr>,
     /// The targets that `condition` matched, when it is volatile.
     pub(super) selected: SelectedRows,
@@ -123,8 +123,8 @@ impl AdmittedJoin {
     }
 
     /// Matches `source` with `targets` as the statement found them. The
-    /// subqueries of `condition` that take nothing from the rows run here and
-    /// nowhere else.
+    /// uncorrelated subqueries run here once. A volatile one runs again only
+    /// if an admitted target changes while its owner is holding it.
     pub(super) fn select(
         scope: &ExecutionScope<'_>,
         target: &JoinedTarget<'_>,
@@ -132,8 +132,8 @@ impl AdmittedJoin {
         source: SourceRows,
         condition: Option<&Expr>,
     ) -> Result<Self, QueryError> {
-        let condition = join_condition(scope, target, &source, condition)?;
-        let matches = matching_pairs(scope, target, targets, &source, condition.as_ref())?;
+        let folded = join_condition(scope, target, &source, condition)?;
+        let matches = matching_pairs(scope, target, targets, &source, folded.as_ref())?;
         let mut admitted = Self::new(source, targets, matches, scope.controls)?;
         let mut chosen = vec![false; targets.len()];
         for index in admitted.matches.iter().flatten() {
@@ -141,12 +141,17 @@ impl AdmittedJoin {
         }
         let rows = targets.iter().zip(chosen);
         admitted.selected = SelectedRows::of(
-            condition.as_ref(),
+            condition,
             rows.filter_map(|(row, chosen)| chosen.then_some(row)),
             &scope.cassie.catalog,
             scope.controls,
         )?;
-        admitted.condition = condition;
+        admitted.condition =
+            if !admitted.selected.is_empty() && condition.is_some_and(Expr::contains_subquery) {
+                condition.cloned()
+            } else {
+                folded
+            };
         Ok(admitted)
     }
 
@@ -355,7 +360,7 @@ pub(super) fn claim_with_wait(
             }
             claim @ RowKeyClaim::Wait { .. } => {
                 let (collection, id, blocker, wait_id) = claim.into_wait().expect("row wait claim");
-                let waited = context.wait(controls, || {
+                let waited = context.wait(controls, |controls| {
                     waits.wait_for_row(owner, blocker, &collection, &id, wait_id, controls)
                 });
                 if let Err(error) = waited {

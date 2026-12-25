@@ -108,7 +108,7 @@ impl InsertWait<'_> {
         cassie: &Cassie,
         session: &CassieSession,
         controls: &QueryExecutionControls,
-        wait: impl FnOnce() -> Result<(), CassieError>,
+        wait: impl FnOnce(&QueryExecutionControls) -> Result<(), CassieError>,
     ) -> Result<(), CassieError> {
         RowWaitContext {
             cassie,
@@ -221,7 +221,7 @@ fn execute_atomic_dml_attempt(
                     .zip(session)
                     .expect("only an INSERT of a session waits for a unique key");
                 let waits = &cassie.transaction_unique_waits;
-                let waited = insert.wait(cassie, session, controls, || {
+                let waited = insert.wait(cassie, session, controls, |controls| {
                     waits.wait_for_key(pending.owner, owner, &key, wait_id, controls)
                 });
                 if waited.is_err() {

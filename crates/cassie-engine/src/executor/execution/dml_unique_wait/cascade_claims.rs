@@ -132,7 +132,7 @@ impl<'a> CascadeClaims<'a> {
             admission_owner: session.with_row_admission_owner(None, controls, Ok)?,
         };
         let waits = &cassie.transaction_unique_waits;
-        let waited = context.wait(controls, || {
+        let waited = context.wait(controls, |controls| {
             waits.wait_for_row(
                 row.owner,
                 row.blocker,

@@ -86,7 +86,9 @@ impl Cassie {
                 return Ok(());
             };
             self.wait_without_statement_resources(controls, || {
-                waits.wait_for_row(owner, blocker, &collection, &id, wait_id, controls)
+                session.wait_for_lock(controls, |bounded| {
+                    waits.wait_for_row(owner, blocker, &collection, &id, wait_id, bounded)
+                })
             })
             .inspect_err(|_| waits.abandon_row_wait(owner, blocker, wait_id))?;
             if session.is_repeatable_read_write() {

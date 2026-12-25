@@ -76,21 +76,10 @@ impl CassieSession {
         controls: &mut cassie_runtime::controls::QueryExecutionControls,
         started: std::time::Instant,
     ) {
-        let millis = self
-            .settings
-            .lock()
-            .get_ref("statement_timeout")
-            .ok()
-            .and_then(|value| {
-                crate::app::session_settings::parse_milliseconds_setting("statement_timeout", value)
-                    .ok()
-            })
-            .and_then(|millis| u64::try_from(millis).ok())
-            .filter(|millis| *millis > 0);
-        let Some(millis) = millis else {
+        let Some(timeout) = self.timeout_setting("statement_timeout") else {
             return;
         };
-        let deadline = started + std::time::Duration::from_millis(millis);
+        let deadline = started + timeout;
         controls.deadline = Some(
             controls
                 .deadline
@@ -113,17 +102,40 @@ impl CassieSession {
                 IdleTimeoutKind::InTransaction,
             ),
         };
-        let millis = self
-            .settings
-            .lock()
-            .get_ref(name)
-            .ok()
-            .and_then(|value| {
-                crate::app::session_settings::parse_milliseconds_setting(name, value).ok()
-            })
-            .and_then(|millis| u64::try_from(millis).ok())
-            .filter(|millis| *millis > 0)?;
-        Some((std::time::Duration::from_millis(millis), kind))
+        Some((self.timeout_setting(name)?, kind))
+    }
+
+    fn timeout_setting(&self, name: &str) -> Option<std::time::Duration> {
+        let settings = self.settings.lock();
+        let value = settings.get_ref(name).ok()?;
+        let millis = crate::app::session_settings::parse_milliseconds_setting(name, value).ok()?;
+        let millis = u64::try_from(millis).ok()?;
+        (millis > 0).then(|| std::time::Duration::from_millis(millis))
+    }
+
+    /// Limit only the wait for an individual row or unique key. A shorter
+    /// statement deadline or an explicit cancellation retains its own error.
+    pub(crate) fn wait_for_lock(
+        &self,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
+        wait: impl FnOnce(&cassie_runtime::controls::QueryExecutionControls) -> Result<(), CassieError>,
+    ) -> Result<(), CassieError> {
+        let Some(timeout) = self.timeout_setting("lock_timeout") else {
+            return wait(controls);
+        };
+        let deadline = std::time::Instant::now() + timeout;
+        if controls.deadline.is_some_and(|current| current <= deadline) {
+            return wait(controls);
+        }
+        let mut bounded = controls.clone();
+        bounded.deadline = Some(deadline);
+        match wait(&bounded) {
+            Err(CassieError::DeadlineExceeded) => Err(CassieError::Transaction {
+                kind: cassie_runtime::error::TransactionErrorKind::LockNotAvailable,
+                message: "canceling statement due to lock timeout".into(),
+            }),
+            result => result,
+        }
     }
 }
 

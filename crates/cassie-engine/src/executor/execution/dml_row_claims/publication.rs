@@ -307,7 +307,7 @@ impl RowWaitContext<'_> {
     pub(in crate::executor::execution) fn wait(
         &self,
         controls: &QueryExecutionControls,
-        wait: impl FnOnce() -> Result<(), CassieError>,
+        wait: impl FnOnce(&QueryExecutionControls) -> Result<(), CassieError>,
     ) -> Result<(), CassieError> {
         let table = self.mutation.table();
         let published = &self.cassie.publication_catalog;
@@ -331,9 +331,20 @@ impl RowWaitContext<'_> {
                 Ok::<_, CassieError>((constraints, memory, references, revisions))
             })
             .transpose()?;
-        let enclosing_statement = self
-            .cassie
-            .wait_without_statement_resources(controls, wait)?;
+        let active_constraints = scoped_constraints
+            .as_ref()
+            .map_or(expected_constraints.as_slice(), |(scoped, ..)| {
+                scoped.as_slice()
+            });
+        let deferred = !self.mutation.is_evaluated_before_waiting()
+            && (self.mutation.has_deferred_bindings(self.functions)
+                || self.constraints_use_live_catalog(active_constraints));
+        let before_wait = deferred
+            .then(|| published.snapshot_with_controls(controls))
+            .transpose()?;
+        let enclosing_statement = self.cassie.wait_without_statement_resources(controls, || {
+            self.session.wait_for_lock(controls, wait)
+        })?;
 
         if expected_target != self.published_target()?
             || expected_encoding != self.target_encoding()?
@@ -364,19 +375,14 @@ impl RowWaitContext<'_> {
         let binding_changed = binding_revision != published.binding_revision();
         // The inner mutation cannot revalidate the bindings held by a CALL
         // or by the statement that owns a data-changing WITH query.
-        if binding_changed && enclosing_statement {
+        if binding_changed && enclosing_statement && !self.mutation.is_evaluated_before_waiting() {
             return Err(catalog_changed());
         }
         if binding_changed || catalog_version != published.version() {
-            let active_constraints = scoped_constraints
-                .as_ref()
-                .map_or(expected_constraints.as_slice(), |(scoped, ..)| {
-                    scoped.as_slice()
-                });
             let stale_bindings = binding_changed
-                && !self.mutation.is_evaluated_before_waiting()
-                && (self.mutation.has_deferred_bindings(self.functions)
-                    || self.constraints_use_live_catalog(active_constraints));
+                && before_wait.as_ref().map_or(Ok(false), |snapshot| {
+                    self.bindings_changed(snapshot.catalog(), controls)
+                })?;
             if stale_bindings
                 || expected_domains != self.published_domains()
                 || expected_arbiters != self.published_arbiters()
@@ -390,6 +396,28 @@ impl RowWaitContext<'_> {
             }
         }
         controls.check_interruption()
+    }
+
+    /// A change in another database advances the global binding revision.
+    /// Check the current database and shared dependencies under the restored
+    /// publication guard before rejecting a deferred expression.
+    fn bindings_changed(
+        &self,
+        before: &Catalog,
+        controls: &QueryExecutionControls,
+    ) -> Result<bool, CassieError> {
+        let published = &self.cassie.publication_catalog;
+        let database = self
+            .session
+            .current_database()
+            .unwrap_or(&self.cassie.default_database);
+        if published.matches_database_transaction_metadata(before, database, true, controls)? {
+            return Ok(false);
+        }
+        let Some(owner) = before.get_database(database) else {
+            return Ok(true);
+        };
+        Ok(!published.can_rebase_over_row_writes(before, before, &owner, controls)?)
     }
 
     fn constraints_use_live_catalog(&self, constraints: &[FieldConstraint]) -> bool {

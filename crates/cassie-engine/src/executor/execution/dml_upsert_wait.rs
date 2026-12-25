@@ -250,7 +250,7 @@ impl PendingUpsert<'_> {
             functions,
             admission_owner: self.identity,
         };
-        context.wait(controls, || match &blocked.on {
+        context.wait(controls, |controls| match &blocked.on {
             Contended::Key(key) => {
                 waits.wait_for_key(self.owner, blocked.by, key, blocked.wait_id, controls)
             }

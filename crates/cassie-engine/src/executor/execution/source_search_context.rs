@@ -51,7 +51,7 @@ pub(super) fn enclosing_search(
         ctes,
         &references,
         fields.nested_statistics,
-        options,
+        &options,
     )?);
     Ok(Some(filter::SearchScope::enter_enclosing(
         references

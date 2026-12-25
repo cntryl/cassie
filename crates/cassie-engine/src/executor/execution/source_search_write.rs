@@ -239,7 +239,7 @@ fn column_settings(
                 &mut cte_context,
                 &references,
                 statistics && !super::super::is_derived_search_source(leaf),
-                settings,
+                &settings,
             )?
         } else {
             relation_context(

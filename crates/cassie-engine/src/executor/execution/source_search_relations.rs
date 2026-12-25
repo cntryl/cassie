@@ -215,7 +215,7 @@ pub(super) fn contexts(
             cte_context,
             &references,
             statistics,
-            settings,
+            &settings,
         )?);
         for reference in references {
             contexts.insert(reference.clone(), Arc::clone(&context));
@@ -238,7 +238,7 @@ pub(in crate::executor::execution) fn condition_settings(
     }
     let references = fields.references.iter().collect::<Vec<_>>();
     let settings = options(env, source, ctes, &references)?;
-    let context = context_with_options(env, source, cte_context, &references, false, settings)?;
+    let context = context_with_options(env, source, cte_context, &references, false, &settings)?;
     let context = Arc::new(context);
     Ok(references
         .into_iter()
@@ -323,7 +323,7 @@ pub(super) fn relation_context(
         .map(|reference| ColumnIdentifierPath::reference_field_key(reference))
         .collect::<HashSet<_>>();
     let options = table_search_options(env.cassie, table, &fields)?;
-    context_with_options(env, source, cte_context, references, statistics, options)
+    context_with_options(env, source, cte_context, references, statistics, &options)
 }
 
 pub(super) fn context_with_options(
@@ -332,7 +332,7 @@ pub(super) fn context_with_options(
     cte_context: &mut CteContext,
     references: &[&String],
     statistics: bool,
-    options: SearchContextOptions,
+    options: &SearchContextOptions,
 ) -> Result<SearchContext, QueryError> {
     if !statistics {
         return Ok(SearchStatistics::new(
@@ -349,7 +349,7 @@ pub(super) fn context_with_options(
         .map(|reference| ColumnIdentifierPath::reference_field_key(reference))
         .collect::<Vec<_>>();
     if let QuerySource::Collection(name) = unaliased(source) {
-        if let Some(context) = stored_table_statistics(env, name, &text_fields, &options)? {
+        if let Some(context) = stored_table_statistics(env, name, &text_fields, options)? {
             return Ok(context);
         }
     }

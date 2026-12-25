@@ -12,10 +12,13 @@ fn should_store_nan_with_infinity_in_float_arrays() {
         sql("INSERT INTO f (id, a) VALUES (1, '{NaN,Infinity,1}')").completes("INSERT 0 1"),
         sql("INSERT INTO f (id, r) VALUES (2, '{-Infinity}')").completes("INSERT 0 1"),
         sql("INSERT INTO f (id, a) VALUES (3, ARRAY['NaN'::float8])").completes("INSERT 0 1"),
+        sql("INSERT INTO f (id, r) VALUES (4, ARRAY['NaN'::real, 'Infinity'::real])")
+            .completes("INSERT 0 1"),
         sql("SELECT * FROM f ORDER BY id").returns(&[
             "1|{NaN,Infinity,1}|NULL",
             "2|NULL|{-Infinity}",
             "3|{NaN}|NULL",
+            "4|NULL|{NaN,Infinity}",
         ]),
     ];
 

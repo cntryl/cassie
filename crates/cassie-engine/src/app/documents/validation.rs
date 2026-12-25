@@ -377,6 +377,23 @@ impl Cassie {
             return Self::invalid_type_input("array", value);
         };
 
+        // COPY supplies nested JSON rows. A SQL array has one scalar type
+        // regardless of its rank, while a JSON or vector element can itself be an array.
+        if !matches!(
+            Self::array_element_type(inner),
+            crate::types::DataType::Json
+                | crate::types::DataType::Jsonb
+                | crate::types::DataType::Vector(_)
+        ) && values.iter().any(serde_json::Value::is_array)
+        {
+            let array = crate::types::SqlArray::from_nested_json(value, false)
+                .map_err(CassieError::ArrayInput)?;
+            let element_type = Self::array_element_type(inner);
+            for element in array.elements_as_json() {
+                Self::validate_value_against_data_type(field, element_type, &element)?;
+            }
+            return Ok(());
+        }
         for value in values {
             Self::validate_value_against_data_type(field, inner, value)?;
         }

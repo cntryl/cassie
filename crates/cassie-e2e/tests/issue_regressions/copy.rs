@@ -39,11 +39,15 @@ fn should_load_arrays_with_more_than_one_dimension() {
         sql("COPY ar (id, v) FROM STDIN WITH (FORMAT csv)")
             .copy_input("5,\"{{1,2},{3,4}}\"\n")
             .completes("COPY 1"),
+        sql("COPY ar (id, v) FROM STDIN")
+            .copy_input("6\t{{1,NULL},{3,4}}\n")
+            .completes("COPY 1"),
         sql("SELECT id, v, w, n FROM ar ORDER BY id").returns(&[
             "2|{{1,2},{3,4}}|NULL|NULL",
             "3|NULL|{{a,b},{c,d}}|NULL",
             "4|NULL|NULL|{{1.5,2},{3,4}}",
             "5|{{1,2},{3,4}}|NULL|NULL",
+            "6|{{1,NULL},{3,4}}|NULL|NULL",
         ]),
     ];
 

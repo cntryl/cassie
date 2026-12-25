@@ -343,6 +343,11 @@ impl SqlArray {
                 Value::Float64(value) if !value.is_finite() => {
                     serde_json::to_value(Value::String(super::float_text::format(*value)))
                 }
+                Value::Typed(crate::types::typed::TypedValue::Real(value))
+                    if !value.is_finite() =>
+                {
+                    serde_json::to_value(Value::String(super::extended::real::format_text(*value)))
+                }
                 // An enum element is stored as its member id, never with its descriptor.
                 Value::Typed(crate::types::typed::TypedValue::Enum(value)) => {
                     serde_json::to_value(Value::Json(value.to_storage_json()))

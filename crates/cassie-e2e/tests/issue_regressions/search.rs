@@ -62,14 +62,41 @@ fn should_use_the_index_settings_for_a_search_on_an_outer_column() {
         "CREATE TABLE picks (id INT PRIMARY KEY, word TEXT)",
         "INSERT INTO picks VALUES (1, 'run'), (2, 'run')",
     ]);
-    let statement = sql(
-        "SELECT id FROM docs WHERE EXISTS (SELECT 1 FROM picks p WHERE p.id = docs.id AND \
-         search(docs.body, p.word))",
-    )
-    .returns(&["1"]);
+    let script = [
+        sql(
+            "SELECT id FROM docs WHERE EXISTS (SELECT 1 FROM picks p WHERE p.id = docs.id AND \
+             search(docs.body, p.word))",
+        )
+        .returns(&["1"]),
+        sql(
+            "SELECT d.id FROM docs d WHERE EXISTS (SELECT 1 FROM picks p WHERE p.id = d.id AND \
+             search(d.body, p.word))",
+        )
+        .returns(&["1"]),
+        sql(
+            "SELECT d.id FROM docs d WHERE EXISTS (SELECT 1 FROM picks p WHERE p.id = d.id AND \
+             search_score(d.body, p.word) > 0)",
+        )
+        .returns(&["1"]),
+        sql(
+            "SELECT id FROM docs WHERE EXISTS (SELECT 1 FROM picks p WHERE p.id = docs.id AND \
+             EXISTS (SELECT 1 WHERE search(docs.body, p.word)))",
+        )
+        .returns(&["1"]),
+        sql(
+            "UPDATE docs SET body = body WHERE EXISTS (SELECT 1 FROM picks p WHERE p.id = docs.id \
+             AND search(docs.body, p.word))",
+        )
+        .completes("UPDATE 1"),
+        sql(
+            "DELETE FROM docs WHERE EXISTS (SELECT 1 FROM picks p WHERE p.id = docs.id AND \
+             search(docs.body, p.word)) RETURNING id",
+        )
+        .returns(&["1"]),
+    ];
 
     // Act
-    let differences = database.differences(&[statement]);
+    let differences = database.differences(&script);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");
@@ -117,6 +144,39 @@ fn should_score_a_joined_derived_table_in_a_write_as_in_a_select() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2214.
+#[test]
+fn should_score_a_derived_write_without_running_its_volatile_projection_twice() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SEQUENCE seen",
+        "CREATE TABLE t (id INT PRIMARY KEY, s DOUBLE PRECISION)",
+        "CREATE TABLE docs (id INT PRIMARY KEY, body TEXT)",
+        "INSERT INTO t (id) VALUES (1)",
+        "INSERT INTO docs VALUES (1, 'word'), (2, 'other')",
+        "CREATE INDEX docs_b ON docs USING fulltext (body)",
+    ]);
+    let script = [
+        sql(
+            "UPDATE t SET s = search_score(d.body, 'word') FROM (SELECT id, body, \
+             nextval('seen') AS n FROM docs WHERE id = 1) d WHERE d.id = t.id AND d.n = 1",
+        )
+        .completes("UPDATE 1"),
+        sql("SELECT currval('seen')").returns(&["1"]),
+        sql(
+            "SELECT t.s = search_score(d.body, 'word') FROM t JOIN (SELECT id, body FROM docs \
+             WHERE id = 1) d ON d.id = t.id",
+        )
+        .returns(&["t"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2356.
 #[test]
 fn should_use_the_index_settings_for_a_search_through_a_view_of_a_join() {
@@ -130,10 +190,24 @@ fn should_use_the_index_settings_for_a_search_through_a_view_of_a_join() {
          stop_words = none, accent_folding = true)",
         "CREATE VIEW v1 AS SELECT docs.id, docs.body, auth.name FROM docs JOIN auth ON auth.id \
          = docs.n",
+        "CREATE VIEW v2 AS SELECT docs.id, docs.body AS content, auth.name FROM docs JOIN auth \
+         ON auth.id = docs.n",
     ]);
     let script = [
         sql("SELECT id FROM docs WHERE search(body, 'the')").returns(&["1"]),
         sql("SELECT id FROM v1 WHERE search(body, 'the')").returns(&["1"]),
+        sql(
+            "SELECT id, search_score(content, 'the') > 0, snippet(content, 'the') FROM v2 \
+             WHERE search(content, 'the')",
+        )
+        .returns(&["1|t|<mark>the</mark> running dogs"]),
+        sql("SELECT id FROM (SELECT body AS content, id FROM docs) d WHERE search(content, 'the')")
+            .returns(&["1"]),
+        sql(
+            "WITH notes AS (SELECT body AS content, id FROM docs) SELECT id FROM notes \
+             WHERE search(content, 'the')",
+        )
+        .returns(&["1"]),
     ];
 
     // Act

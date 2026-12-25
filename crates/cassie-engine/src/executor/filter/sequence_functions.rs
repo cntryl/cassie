@@ -71,6 +71,7 @@ fn nextval(args: &[Value], session: &CassieSession) -> Result<Value, CassieError
         return Ok(Value::Null);
     }
     let (sequence, _, identity) = sequence_name(argument, session)?;
+    session.ensure_transaction_writable()?;
     let (_, _, midge) = session
         .sequence_context()
         .ok_or_else(|| CassieError::Execution("nextval requires storage".into()))?;
@@ -118,6 +119,7 @@ fn setval(args: &[Value], session: &CassieSession) -> Result<Value, CassieError>
     }
     let value = bigint_argument(value)?;
     let (sequence, _, identity) = sequence_name(argument, session)?;
+    session.ensure_transaction_writable()?;
     let (_, _, midge) = session
         .sequence_context()
         .ok_or_else(|| CassieError::Execution("setval requires storage".into()))?;

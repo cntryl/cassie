@@ -118,6 +118,12 @@ fn should_evaluate_a_volatile_condition_once_per_row() {
         )
         .returns(&["1", "2", "3", "4"]),
         sql("SELECT nextval('s1')").returns(&["5"]),
+        sql(
+            "SELECT id FROM h WHERE (SELECT k.id FROM h k WHERE k.id = h.id) = id AND \
+             nextval('s1') <= 9",
+        )
+        .returns(&["1", "2", "3", "4"]),
+        sql("SELECT currval('s1')").returns(&["9"]),
     ];
 
     // Act

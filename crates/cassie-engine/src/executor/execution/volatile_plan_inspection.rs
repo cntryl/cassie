@@ -222,6 +222,18 @@ pub(super) fn expression_evaluates_volatile(
     )
 }
 
+pub(super) fn item_evaluates_volatile(
+    item: &SelectItem,
+    catalog: &crate::catalog::Catalog,
+) -> bool {
+    item_uses_with_views(
+        item,
+        catalog,
+        &mut HashSet::new(),
+        &mut VolatileCalls { catalog },
+    )
+}
+
 struct VolatileCalls<'a> {
     catalog: &'a crate::catalog::Catalog,
 }

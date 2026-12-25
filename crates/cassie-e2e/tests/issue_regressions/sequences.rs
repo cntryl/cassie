@@ -145,6 +145,30 @@ fn should_reuse_the_sequence_value_that_order_by_reads() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+#[test]
+fn should_draw_a_sequence_once_per_row_when_ordering_by_the_output() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE sorted_sequence (id INT PRIMARY KEY)",
+        "INSERT INTO sorted_sequence VALUES (1), (2)",
+        "CREATE SEQUENCE sorted_counter",
+    ]);
+    let script = [
+        sql("SELECT nextval('sorted_counter') AS n FROM sorted_sequence ORDER BY n")
+            .returns(&["1", "2"]),
+        sql("SELECT currval('sorted_counter')").returns(&["2"]),
+        sql("SELECT nextval('sorted_counter') + 1 AS n FROM sorted_sequence ORDER BY n DESC LIMIT 1")
+            .returns(&["5"]),
+        sql("SELECT currval('sorted_counter')").returns(&["4"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2594.
 #[test]
 fn should_rename_a_sequence() {

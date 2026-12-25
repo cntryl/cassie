@@ -41,7 +41,15 @@ pub(super) fn filter_rows_per_outer_row(
     let qualifier = outer_qualifier(source);
     let mut terms = Vec::new();
     crate::planner::lateral_filter::conjuncts(filter_expr, &mut terms);
-    terms.retain(|term| !contains_exists_or_routine_subquery(term, context.user_functions));
+    // A prefilter also runs in the complete predicate on retained rows.
+    // A volatile call can be evaluated only in the complete predicate.
+    terms.retain(|term| {
+        !contains_exists_or_routine_subquery(term, context.user_functions)
+            && !super::volatile_plan_inspection::expression_evaluates_volatile(
+                term,
+                &context.cassie.catalog,
+            )
+    });
     let mut kept = Vec::new();
     let mut names = OuterNames::default();
     for row in batch::flatten_batches(batches) {

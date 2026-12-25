@@ -24,6 +24,8 @@ pub(in super::super) struct ReturningRows<'a> {
     schema: Option<ProjectionSchema>,
     /// Rows can be projected before the statement has written its last row.
     reads_only_its_row: bool,
+    /// Volatile calls must observe the session state at this row's write.
+    project_each_row: bool,
     held: Vec<BatchRow>,
     held_memory: QueryMemoryReservation,
     projected: Vec<Batch>,
@@ -36,6 +38,12 @@ impl<'a> ReturningRows<'a> {
             schema: None,
             reads_only_its_row: !exists_projection::contains(context.returning)
                 && !calls_routine(context.returning, context.user_functions),
+            project_each_row: context.returning.iter().any(|item| {
+                super::super::super::volatile_plan_inspection::item_evaluates_volatile(
+                    item,
+                    &context.cassie.catalog,
+                )
+            }),
             held: Vec::new(),
             held_memory: context.controls.reserve_query_memory(0)?,
             projected: Vec::new(),
@@ -62,7 +70,9 @@ impl<'a> ReturningRows<'a> {
         self.held.push(row);
         self.count += 1;
         if self.reads_only_its_row
-            && (self.held.len() >= HELD_ROWS || self.held_memory.bytes() >= HELD_BYTES)
+            && (self.project_each_row
+                || self.held.len() >= HELD_ROWS
+                || self.held_memory.bytes() >= HELD_BYTES)
         {
             self.project_held()?;
         }

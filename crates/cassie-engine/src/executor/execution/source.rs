@@ -609,7 +609,13 @@ pub(super) fn execute_source_query_with_outer_row(
     let plan = grouped_subqueries.as_ref().unwrap_or(plan);
     batches = phases::aggregate(&phase_env, batches, plan, cte_context, outer_row)?;
     batches = phases::window(env, cte_context, batches, plan, search_context.as_ref())?;
-    let ordered = source_projection::ordered_sequences(env, cte_context, &mut batches, plan)?;
+    let ordered = source_projection::ordered_volatile_outputs(
+        env,
+        cte_context,
+        &mut batches,
+        plan,
+        search_context.as_ref(),
+    )?;
     let plan = ordered.as_ref().map_or(plan, |(plan, _)| plan);
     batches = phases::sort(env, cte_context, batches, plan, search_context.as_ref())?;
     let batches = if super::exists_projection::contains_routine_subquery(

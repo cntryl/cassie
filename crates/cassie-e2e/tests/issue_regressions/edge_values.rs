@@ -115,6 +115,13 @@ fn should_refuse_nextval_in_a_read_only_transaction() {
         sql("BEGIN READ ONLY").completes("BEGIN"),
         sql("SELECT nextval('sq')").fails("25006"),
         sql("ROLLBACK").completes("ROLLBACK"),
+        sql("BEGIN READ ONLY").completes("BEGIN"),
+        sql("SELECT setval('sq', 42)").fails("25006"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("SELECT nextval('sq')").returns(&["1"]),
+        sql("BEGIN READ ONLY").completes("BEGIN"),
+        sql("SELECT currval('sq'), lastval()").returns(&["1|1"]),
+        sql("ROLLBACK").completes("ROLLBACK"),
     ];
 
     // Act

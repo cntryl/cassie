@@ -1,5 +1,6 @@
 //! Private SQL-to-JSON conversion shared by scalar builders and collections.
 use crate::executor::QueryError;
+use crate::types::extended::ExtendedType;
 use crate::types::typed::TypedValue;
 use crate::types::{DataType, Value};
 use cassie_runtime::controls::QueryExecutionControls;
@@ -80,6 +81,14 @@ pub(super) fn bound_controlled(
     }
 }
 
+/// Whether text of this type is a timestamp without a zone, as an array holds it.
+fn is_timestamp(kind: Option<&DataType>) -> bool {
+    matches!(
+        kind.map(DataType::flattened),
+        Some(DataType::Timestamp | DataType::Extended(ExtendedType::Timestamp { .. }))
+    )
+}
+
 fn document_type(kind: Option<&DataType>) -> bool {
     matches!(
         kind,
@@ -94,9 +103,11 @@ pub(super) fn encode(
 ) -> Result<String, QueryError> {
     match value {
         Value::String(text) if document_type(kind) => Ok(text.clone()),
-        Value::String(text) if kind == Some(&DataType::Timestamp) => {
-            let text = crate::types::temporal::timestamp_text(text).map_err(QueryError::General)?;
-            quote(&text.replace(' ', "T"))
+        Value::String(text) if is_timestamp(kind) => {
+            let timestamp = ExtendedType::Timestamp { precision: None }
+                .parse_text(text)
+                .map_err(CassieError::TypeInput)?;
+            quote(&typed_value_text(&timestamp, controls))
         }
         Value::String(text) => quote(text),
         Value::Json(value) if kind == Some(&DataType::Jsonb) => crate::types::jsonb::format(value)

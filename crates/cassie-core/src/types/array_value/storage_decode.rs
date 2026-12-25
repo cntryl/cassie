@@ -1,4 +1,5 @@
 use super::super::extended::ExtendedType;
+use super::super::stored_text::stored_element;
 use super::super::{DataType, SqlArray, Value};
 use super::{scalar_from_json, value_to_json};
 use serde_json::Value as JsonValue;
@@ -8,7 +9,8 @@ impl SqlArray {
     ///
     /// Older arrays stored temporal and character values as strings. This
     /// retypes those carriers at the schema boundary without changing the
-    /// persisted envelope.
+    /// persisted envelope. Dates and times without a zone are text again, as in
+    /// an array that a query builds, so that the two compare alike.
     ///
     /// # Errors
     /// Returns an error for an invalid envelope or an element incompatible with
@@ -20,7 +22,7 @@ impl SqlArray {
         let mut array = Self::from_storage_json(value)?;
         for element in array.elements_mut() {
             if !matches!(element, Value::Null) {
-                *element = storage_element(element.clone(), element_type)?;
+                *element = stored_element(storage_element(element.clone(), element_type)?);
             }
         }
         Ok(array)

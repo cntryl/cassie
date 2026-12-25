@@ -501,34 +501,12 @@ fn array_position(args: &[Value]) -> Result<Value, QueryError> {
         }))
 }
 
-/// `search` in the form in which `array` holds its elements. Constructors
-/// canonicalize dates and times to text. Stored arrays restore typed elements.
+/// `search` in the form in which `array` holds its elements. An array holds
+/// dates and times without a zone as text, and enum labels as members.
 fn held_value<'a>(
     array: &crate::types::SqlArray,
     search: &'a Value,
 ) -> Result<Cow<'a, Value>, QueryError> {
-    use crate::types::extended::ExtendedType;
-    use crate::types::typed::TypedValue;
-    let first = array.elements().iter().find(|value| !value.is_null());
-    if let Some(Value::Typed(value)) = first {
-        let kind = match value {
-            TypedValue::Date(_) => Some(ExtendedType::Date),
-            TypedValue::Time(_) => Some(ExtendedType::Time { precision: None }),
-            TypedValue::Timestamp(_) => Some(ExtendedType::Timestamp { precision: None }),
-            _ => None,
-        };
-        if let Some(kind) = kind {
-            return match search {
-                Value::String(text) => kind
-                    .parse_text(text)
-                    .map(|value| Cow::Owned(Value::Typed(value)))
-                    .map_err(|error| {
-                        QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error))
-                    }),
-                _ => Ok(Cow::Borrowed(search)),
-            };
-        }
-    }
     match search {
         Value::Typed(_) => Ok(Cow::Owned(crate::types::stored_text::stored_element(
             search.clone(),

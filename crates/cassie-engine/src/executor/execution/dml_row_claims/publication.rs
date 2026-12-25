@@ -331,7 +331,8 @@ impl RowWaitContext<'_> {
                 Ok::<_, CassieError>((constraints, memory, references, revisions))
             })
             .transpose()?;
-        self.cassie
+        let enclosing_statement = self
+            .cassie
             .wait_without_statement_resources(controls, wait)?;
 
         if expected_target != self.published_target()?
@@ -361,6 +362,11 @@ impl RowWaitContext<'_> {
         // Keep the exact proofs, and only treat unverified bindings as stale
         // when a change could have affected them.
         let binding_changed = binding_revision != published.binding_revision();
+        // The inner mutation cannot revalidate the bindings held by a CALL
+        // or by the statement that owns a data-changing WITH query.
+        if binding_changed && enclosing_statement {
+            return Err(catalog_changed());
+        }
         if binding_changed || catalog_version != published.version() {
             let active_constraints = scoped_constraints
                 .as_ref()

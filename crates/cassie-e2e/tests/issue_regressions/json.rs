@@ -413,6 +413,9 @@ fn should_take_a_key_from_the_result_of_a_json_function() {
             .returns(&[r#"{"b": 2}"#]),
         sql("SELECT nullif(data, '{}') - 'a', greatest(data, '{}') - 'a' FROM ev")
             .returns(&["{}|{}"]),
+        sql("SELECT greatest(data, '{}'::jsonb) - 'missing' FROM ev").returns(&[r#"{"a": 1}"#]),
+        sql("SELECT greatest('10'::jsonb, '9'::jsonb), least('10'::jsonb, '9'::jsonb)")
+            .returns(&["10|9"]),
     ];
 
     // Act

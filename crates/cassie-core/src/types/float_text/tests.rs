@@ -105,3 +105,17 @@ fn should_preserve_shared_float8_formatter_against_previous_algorithm() {
         }
     }
 }
+
+#[test]
+fn should_keep_large_float8_values_in_scientific_notation() {
+    // Arrange
+    let cases = [(1e15, "1e+15"), (1e20, "1e+20")];
+
+    // Act
+    let formatted = cases.map(|(value, _)| format(value));
+
+    // Assert
+    for ((_, expected), actual) in cases.into_iter().zip(formatted) {
+        assert_eq!(actual, expected);
+    }
+}

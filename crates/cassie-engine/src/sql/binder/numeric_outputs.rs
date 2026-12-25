@@ -52,7 +52,7 @@ struct Analyzer<'a> {
     functions: &'a HashMap<String, crate::catalog::FunctionMeta>,
     declared_oids: &'a [i32],
     controls: Option<&'a QueryExecutionControls>,
-    expression_memo: RefCell<HashMap<(usize, usize, usize), OutputType>>,
+    expression_memo: RefCell<HashMap<(String, String), OutputType>>,
 }
 
 impl Analyzer<'_> {

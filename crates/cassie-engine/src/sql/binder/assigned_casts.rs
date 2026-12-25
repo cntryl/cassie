@@ -173,17 +173,25 @@ impl Place<'_> {
         if outputs.fields.len() != targets.len() {
             return Ok(Vec::new());
         }
+        let origins = output_origins(select, outputs.fields.len()).ok_or_else(|| {
+            CassieError::Planner("could not flatten INSERT/UPDATE SELECT outputs".to_string())
+        })?;
         let are_declared = outer.is_none_or(ResultTypes::reads_relations)
             && reads_relations(&resolved.source, &|name| ctes.contains_key(name));
         let mut casts = Vec::new();
-        for (output, (field, target)) in outputs.fields.into_iter().zip(targets).enumerate() {
+        for (output, ((field, target), origin)) in outputs
+            .fields
+            .into_iter()
+            .zip(targets)
+            .zip(origins)
+            .enumerate()
+        {
             let Some(target) = target else {
                 continue;
             };
             let source = field.data_type;
-            let is_certain = are_declared && output_is_declared(select, output);
-            let untyped_literal = output_expression(select, output)
-                .is_some_and(|expression| matches!(expression, Expr::StringLiteral(_)));
+            let is_certain = are_declared && origin.is_declared();
+            let untyped_literal = origin.is_untyped_literal();
             if source == DataType::Null {
                 continue;
             }
@@ -221,10 +229,81 @@ fn column_types<'s>(schema: &'s CollectionSchema, columns: &[String]) -> Vec<Opt
         .collect()
 }
 
-fn output_expression(select: &SelectStatement, output: usize) -> Option<&Expr> {
-    match select.projection.get(output) {
-        Some(SelectItem::Expr { expr, .. }) => Some(expr),
-        _ => None,
+#[derive(Clone, Copy)]
+enum OutputOrigin<'a> {
+    Declared,
+    Expression(&'a Expr),
+    Function(&'a crate::sql::ast::FunctionCall),
+    Window,
+}
+
+impl OutputOrigin<'_> {
+    fn is_declared(self) -> bool {
+        match self {
+            Self::Declared => true,
+            Self::Expression(expression) => is_declared(expression),
+            Self::Function(function) => is_declared(&Expr::Function(Box::new(function.clone()))),
+            Self::Window => false,
+        }
+    }
+
+    fn is_untyped_literal(self) -> bool {
+        matches!(self, Self::Expression(Expr::StringLiteral(_)))
+    }
+}
+
+fn output_origins(select: &SelectStatement, output_count: usize) -> Option<Vec<OutputOrigin<'_>>> {
+    let regular = select
+        .projection
+        .iter()
+        .filter(|item| !matches!(item, SelectItem::Wildcard))
+        .count();
+    let wildcards = select.projection.len() - regular;
+    let wildcard_width = if wildcards == 0 {
+        0
+    } else {
+        output_count
+            .checked_sub(regular)?
+            .checked_div(wildcards)
+            .filter(|_| (output_count - regular).is_multiple_of(wildcards))?
+    };
+    let mut origins = Vec::with_capacity(output_count);
+    for item in &select.projection {
+        match item {
+            SelectItem::Wildcard => {
+                origins.extend(std::iter::repeat_n(OutputOrigin::Declared, wildcard_width))
+            }
+            SelectItem::Column { .. } => origins.push(OutputOrigin::Declared),
+            SelectItem::Expr { expr, .. } => origins.push(OutputOrigin::Expression(expr)),
+            SelectItem::Function { function, .. } => origins.push(OutputOrigin::Function(function)),
+            SelectItem::WindowFunction { .. } => origins.push(OutputOrigin::Window),
+        }
+    }
+    (origins.len() == output_count).then_some(origins)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::output_origins;
+    use crate::sql::{ast::QueryStatement, parse_statement};
+
+    #[test]
+    fn should_flatten_wildcard_outputs_before_mapping_select_expressions() {
+        // Arrange
+        let parsed =
+            parse_statement("SELECT *, '7', id FROM source").expect("valid SELECT statement");
+        let QueryStatement::Select(select) = parsed.statement else {
+            panic!("expected SELECT");
+        };
+
+        // Act
+        let origins = output_origins(&select, 4).expect("two wildcard columns");
+
+        // Assert
+        assert!(origins[0].is_declared());
+        assert!(origins[1].is_declared());
+        assert!(origins[2].is_untyped_literal());
+        assert!(origins[3].is_declared());
     }
 }
 
@@ -239,23 +318,4 @@ fn assignment_error(target: &DataType, source: &DataType) -> CassieError {
     )
     .with_hint("You will need to rewrite or cast the expression.")
     .into()
-}
-
-/// [`is_declared`] for an output of `select`. A `*` gives declared columns, but the
-/// place of another output beside it is not known.
-fn output_is_declared(select: &SelectStatement, output: usize) -> bool {
-    if super::column_list::has_star(&select.projection) {
-        return select
-            .projection
-            .iter()
-            .all(|item| matches!(item, SelectItem::Wildcard | SelectItem::Column { .. }));
-    }
-    match select.projection.get(output) {
-        Some(SelectItem::Column { .. }) => true,
-        Some(SelectItem::Expr { expr, .. }) => is_declared(expr),
-        Some(SelectItem::Function { function, .. }) => {
-            is_declared(&Expr::Function(Box::new(function.clone())))
-        }
-        _ => false,
-    }
 }

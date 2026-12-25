@@ -502,10 +502,8 @@ fn inserted_row_to_batch_row(
 
 /// The SQL value of a column of `data_type` that a row holds as `value`.
 fn stored_field_value(value: &serde_json::Value, data_type: &DataType) -> Value {
-    // JSON document-only scalars stay exact. A missing key remains SQL NULL, as
-    // INSERT/UPDATE omit SQL-null JSON fields.
-    if data_type.is_json() && crate::types::json::requires_document_carrier(value) {
-        return Value::Json(value.clone());
+    if data_type.is_json() {
+        return crate::executor::scan::json_to_typed_value(value, data_type);
     }
     if matches!(
         data_type,
@@ -520,6 +518,26 @@ fn stored_field_value(value: &serde_json::Value, data_type: &DataType) -> Value 
     }
     crate::types::extended::temporal_column_value(value, data_type)
         .map_or_else(|| json_to_value(value), Value::Typed)
+}
+
+#[cfg(test)]
+mod json_carrier_tests {
+    use super::stored_field_value;
+    use crate::types::{DataType, Value};
+
+    #[test]
+    fn should_distinguish_raw_json_text_from_a_jsonb_document_string() {
+        // Arrange
+        let stored_string = serde_json::Value::String("\"value\"".into());
+
+        // Act
+        let json = stored_field_value(&stored_string, &DataType::Json);
+        let jsonb = stored_field_value(&stored_string, &DataType::Jsonb);
+
+        // Assert
+        assert_eq!(json, Value::String("\"value\"".into()));
+        assert_eq!(jsonb, Value::Json(stored_string));
+    }
 }
 
 fn dml_returning_columns(

@@ -5,6 +5,27 @@ use crate::sql::functions::FunctionReturnType;
 use cassie_runtime::CassieError;
 use cassie_sql::definition_guard::original_operand;
 
+fn memo_key(expression: &Expr, lookup: &[OutputField]) -> Result<(String, String), CassieError> {
+    let expression = serde_json::to_string(expression)
+        .map_err(|error| CassieError::Execution(error.to_string()))?;
+    let source = lookup
+        .iter()
+        .map(|field| {
+            (
+                &field.name,
+                &field.value.data_type,
+                &field.value.candidates,
+                field.value.unresolved_numeric,
+                field.value.proven_float8,
+                field.nullable,
+            )
+        })
+        .collect::<Vec<_>>();
+    let source = serde_json::to_string(&source)
+        .map_err(|error| CassieError::Execution(error.to_string()))?;
+    Ok((expression, source))
+}
+
 impl Analyzer<'_> {
     pub(super) fn expression(
         &self,
@@ -12,11 +33,7 @@ impl Analyzer<'_> {
         lookup: &[OutputField],
     ) -> Result<OutputType, CassieError> {
         self.check_controls()?;
-        let key = (
-            std::ptr::from_ref(expression).addr(),
-            lookup.as_ptr().addr(),
-            lookup.len(),
-        );
+        let key = memo_key(expression, lookup)?;
         if let Some(output) = self.expression_memo.borrow().get(&key) {
             return Ok(output.clone());
         }
@@ -698,6 +715,7 @@ fn numeric_argument(argument: Option<&OutputType>, policy: FunctionReturnType) -
         };
         push_distinct(&mut candidates, data_type);
     }
+
     let data_type = if candidates.contains(&DataType::Float) {
         DataType::Float
     } else {
@@ -762,4 +780,40 @@ fn column_type(fields: &[OutputField], name: &str) -> Result<OutputType, CassieE
     found
         .map(|field| field.value.clone())
         .ok_or_else(|| CassieError::Planner(format!("unresolved output column '{name}'")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{OutputField, OutputType};
+    use super::memo_key;
+    use crate::sql::parser::parse_expression;
+    use crate::types::DataType;
+
+    #[test]
+    fn should_memoize_semantically_equal_temporary_expressions_without_addresses() {
+        // Arrange
+        let first = parse_expression("n + 1").expect("first expression");
+        let second = first.clone();
+        let lookup = vec![OutputField {
+            name: "n".into(),
+            value: OutputType::fixed(DataType::Int),
+            nullable: false,
+            wildcard_identity: false,
+        }];
+        let different = vec![OutputField {
+            name: "n".into(),
+            value: OutputType::fixed(DataType::BigInt),
+            nullable: false,
+            wildcard_identity: false,
+        }];
+
+        // Act
+        let first_key = memo_key(&first, &lookup).expect("first key");
+        let second_key = memo_key(&second, &lookup).expect("second key");
+        let different_key = memo_key(&first, &different).expect("different key");
+
+        // Assert
+        assert_eq!(first_key, second_key);
+        assert_ne!(first_key, different_key);
+    }
 }

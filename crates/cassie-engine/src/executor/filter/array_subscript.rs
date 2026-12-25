@@ -69,7 +69,7 @@ fn evaluate_json<R: RowAccess + ?Sized>(
                 }
             }
             (serde_json::Value::Array(values), ScalarValue::Int(index)) => {
-                let Ok(index) = usize::try_from(index) else {
+                let Some(index) = jsonb_array_index(values.len(), index) else {
                     return Ok(ScalarValue::Null);
                 };
                 match values.get(index) {
@@ -78,7 +78,10 @@ fn evaluate_json<R: RowAccess + ?Sized>(
                 }
             }
             (serde_json::Value::Array(values), ScalarValue::Str(index)) => {
-                let Ok(index) = index.trim().parse::<usize>() else {
+                let Ok(index) = index.trim().parse::<i64>() else {
+                    return Ok(ScalarValue::Null);
+                };
+                let Some(index) = jsonb_array_index(values.len(), index) else {
                     return Ok(ScalarValue::Null);
                 };
                 match values.get(index) {
@@ -91,6 +94,17 @@ fn evaluate_json<R: RowAccess + ?Sized>(
         };
     }
     Ok(ScalarValue::Json(value.to_string()))
+}
+
+fn jsonb_array_index(length: usize, index: i64) -> Option<usize> {
+    if index >= 0 {
+        usize::try_from(index).ok().filter(|index| *index < length)
+    } else {
+        let distance = index
+            .checked_neg()
+            .and_then(|index| usize::try_from(index).ok())?;
+        length.checked_sub(distance)
+    }
 }
 
 fn evaluate_slice<R: RowAccess + ?Sized>(

@@ -33,6 +33,30 @@ fn should_return_a_json_column_as_it_was_written() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2305.
+#[test]
+fn should_decode_raw_json_and_jsonb_documents_in_returning_and_excluded() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE d (id INT PRIMARY KEY, j JSON, jb JSONB)",
+        r#"INSERT INTO d VALUES (1, '{"b": 1, "a": 2}', '{"b": 1, "a": 2}')"#,
+    ]);
+    let script = [
+        sql(
+            r#"INSERT INTO d VALUES (1, '{"c": 3, "a": 4}', '{"c": 3, "a": 4}') ON CONFLICT \
+             (id) DO UPDATE SET j = excluded.j, jb = excluded.jb RETURNING j, jb"#,
+        )
+        .returns(&[r#"{"c": 3, "a": 4}|{"a": 4, "c": 3}"#]),
+        sql("SELECT j, jb FROM d").returns(&[r#"{"c": 3, "a": 4}|{"a": 4, "c": 3}"#]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2379.
 #[test]
 fn should_return_the_text_of_a_jsonb_value_from_a_subquery_once() {
@@ -228,7 +252,8 @@ fn should_read_a_jsonb_value_by_subscript() {
     ]);
     let script = [
         sql("SELECT id, jb['a'], jb->'a' FROM t ORDER BY id").returns(&["1|1|1", "2|2|2"]),
-        sql("SELECT jb['b']['c'], jb['d'][0] FROM t WHERE id = 1").returns(&[r#""x"|1"#]),
+        sql("SELECT jb['b']['c'], jb['d'][0], jb['d'][-1] FROM t WHERE id = 1")
+            .returns(&[r#""x"|1|2"#]),
         sql("SELECT (jb -> 'b')['c'] FROM t WHERE id = 1").returns(&[r#""x""#]),
         sql(r#"SELECT ('{"a": 1}'::jsonb)['a']"#).returns(&["1"]),
         sql("SELECT (SELECT jb FROM t WHERE id = 1)['a']").returns(&["1"]),
@@ -250,11 +275,12 @@ fn should_store_a_jsonb_value_by_subscript() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE t (id INT PRIMARY KEY, jb JSONB)",
-        r#"INSERT INTO t VALUES (1, '{"a":1,"b":{"c":"x"}}')"#,
+        r#"INSERT INTO t VALUES (1, '{"a":1,"b":{"c":"x"},"d":[1,2]}')"#,
     ]);
     let script = [
         sql("UPDATE t SET jb['a'] = '5' WHERE id = 1").completes("UPDATE 1"),
-        sql("SELECT jb FROM t").returns(&[r#"{"a": 5, "b": {"c": "x"}}"#]),
+        sql("UPDATE t SET jb['d'][-1] = '9' WHERE id = 1").completes("UPDATE 1"),
+        sql("SELECT jb FROM t").returns(&[r#"{"a": 5, "b": {"c": "x"}, "d": [1, 9]}"#]),
     ];
 
     // Act

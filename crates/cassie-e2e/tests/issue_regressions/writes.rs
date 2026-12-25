@@ -133,6 +133,27 @@ fn should_store_a_quoted_literal_from_select_in_a_number_column() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2302.
+#[test]
+fn should_map_a_literal_after_a_wildcard_to_its_target_column() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE source (id INT, n INT)",
+        "INSERT INTO source VALUES (1, 2)",
+        "CREATE TABLE target (id INT, n INT, x INT)",
+    ]);
+    let script = [
+        sql("INSERT INTO target SELECT *, '9' FROM source").completes("INSERT 0 1"),
+        sql("SELECT id, n, x FROM target").returns(&["1|2|9"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2324.
 #[test]
 fn should_refuse_a_null_without_a_type_for_a_number_column() {

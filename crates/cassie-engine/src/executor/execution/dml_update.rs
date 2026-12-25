@@ -625,7 +625,7 @@ fn apply_array_update_value(
     field: &str,
     subscripts: &[crate::sql::ast::ArraySubscript],
     assigned: &Value,
-    _assigned_unknown_literal: bool,
+    assigned_unknown_literal: bool,
     evaluation: (
         &BatchRow,
         &[Value],
@@ -746,10 +746,15 @@ fn apply_jsonb_update_value(
         .get(field)
         .cloned()
         .unwrap_or(serde_json::Value::Null);
-    let value = match assigned {
-        Value::String(text) => serde_json::from_str(text)
-            .map_err(|error| QueryError::General(format!("invalid JSONB assignment: {error}")))?,
-        other => super::value_to_json(other)?,
+    let value = if assigned_unknown_literal {
+        match assigned {
+            Value::String(text) => serde_json::from_str(text).map_err(|error| {
+                QueryError::General(format!("invalid JSONB assignment: {error}"))
+            })?,
+            other => super::value_to_json(other)?,
+        }
+    } else {
+        super::value_to_json(assigned)?
     };
     let mut path = Vec::with_capacity(subscripts.len());
     for subscript in subscripts {
@@ -763,9 +768,6 @@ fn apply_jsonb_update_value(
         match index {
             Value::String(key) => path.push(JsonbSubscript::Key(key)),
             Value::Int64(index) => {
-                let index = usize::try_from(index).map_err(|_| {
-                    QueryError::General("JSONB array subscript out of range".into())
-                })?;
                 path.push(JsonbSubscript::Index(index));
             }
             Value::Null => return Ok(()),
@@ -785,9 +787,14 @@ fn apply_jsonb_update_value(
             (serde_json::Value::Object(object), JsonbSubscript::Key(key)) => {
                 object.entry(key.clone()).or_insert(serde_json::Value::Null)
             }
-            (serde_json::Value::Array(values), JsonbSubscript::Index(index)) => values
-                .get_mut(*index)
-                .ok_or_else(|| QueryError::General("JSONB array subscript out of range".into()))?,
+            (serde_json::Value::Array(values), JsonbSubscript::Index(index)) => {
+                let index = jsonb_array_index(values.len(), *index).ok_or_else(|| {
+                    QueryError::General("JSONB array subscript out of range".into())
+                })?;
+                values.get_mut(index).ok_or_else(|| {
+                    QueryError::General("JSONB array subscript out of range".into())
+                })?
+            }
             _ => {
                 return Err(QueryError::General(
                     "JSONB path does not name a parent container".into(),
@@ -800,8 +807,10 @@ fn apply_jsonb_update_value(
             object.insert(key.clone(), value);
         }
         (serde_json::Value::Array(values), JsonbSubscript::Index(index)) => {
+            let index = jsonb_array_index(values.len(), *index)
+                .ok_or_else(|| QueryError::General("JSONB array subscript out of range".into()))?;
             let target = values
-                .get_mut(*index)
+                .get_mut(index)
                 .ok_or_else(|| QueryError::General("JSONB array subscript out of range".into()))?;
             *target = value;
         }
@@ -817,7 +826,18 @@ fn apply_jsonb_update_value(
 
 enum JsonbSubscript {
     Key(String),
-    Index(usize),
+    Index(i64),
+}
+
+fn jsonb_array_index(length: usize, index: i64) -> Option<usize> {
+    if index >= 0 {
+        usize::try_from(index).ok().filter(|index| *index < length)
+    } else {
+        let distance = index
+            .checked_neg()
+            .and_then(|index| usize::try_from(index).ok())?;
+        length.checked_sub(distance)
+    }
 }
 
 fn evaluate_array_bound(

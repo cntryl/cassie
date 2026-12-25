@@ -57,7 +57,7 @@ fn should_compare_an_array_of_a_selected_parameter_in_a_writing_query() {
                 session.rows(&table).await;
                 let insert = format!("INSERT INTO w VALUES (1, ARRAY['{value}']::{column}[])");
                 session.rows(&insert).await;
-                let statement = format!("WITH q AS ({body}) SELECT n FROM q");
+                let statement = format!("WITH q AS ({body}) SELECT n FROM q /* {column}[] */");
                 let (_, rows) = session
                     .described_rows(&statement, &[declared], &[value])
                     .await;

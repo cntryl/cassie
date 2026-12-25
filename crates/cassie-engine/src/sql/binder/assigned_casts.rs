@@ -184,6 +184,9 @@ impl Place<'_> {
         for item in &resolved.projection {
             let mut item_select = resolved.clone();
             item_select.projection = vec![item.clone()];
+            // Only the left operand supplies projection origins. The complete
+            // set operation above already determined the output types.
+            item_select.set = None;
             let Ok(item_outputs) = infer_select_schema_with_outer(
                 &item_select,
                 self.catalog,

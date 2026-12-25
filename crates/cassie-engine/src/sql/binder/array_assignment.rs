@@ -12,7 +12,7 @@ use crate::sql::ast::{
     ArraySubscript, CastIdentity, Expr, QuerySource, UpdateTarget, ARRAY_CONSTRUCTOR_FUNCTION,
 };
 use crate::types::extended::ExtendedType;
-use crate::types::DataType;
+use crate::types::{DataType, IntegerWidth};
 use cassie_runtime::{CassieError, DiagnosticError};
 
 /// An indexed assignment takes an element. A slice takes the whole array type,
@@ -129,8 +129,12 @@ pub(super) fn conversion(
         return Ok(None);
     };
     if given == wanted {
-        // An integer is stored in any number column with its own value.
-        let is_converted = given == Family::Number && !is_integer(from) && !is_same_kind(from, to);
+        // An integer keeps its value unless the destination has a narrower range.
+        let narrows = IntegerWidth::from_data_type(from)
+            .zip(IntegerWidth::from_data_type(to))
+            .is_some_and(|(source, target)| source > target);
+        let is_converted =
+            given == Family::Number && (narrows || !is_integer(from) && !is_same_kind(from, to));
         return Ok(is_converted.then(|| DataType::Array(Box::new(to.clone()))));
     }
     if given == Family::Character && !is_declared {

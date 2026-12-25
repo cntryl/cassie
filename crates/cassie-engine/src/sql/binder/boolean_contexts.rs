@@ -826,7 +826,12 @@ fn validate_cast(
         *identity,
         types.controls(),
     )?;
-    super::array_element_casts::push_down(expr, data_type, types);
+    // An explicit cast can convert individual constructor arguments. An
+    // assignment already knows the array's common type, which must be
+    // applied before converting its elements to the column's type.
+    if source_type.is_none() {
+        super::array_element_casts::push_down(expr, data_type, types);
+    }
     if matches!(expr.as_ref(), Expr::NumericLiteral(_)) {
         validate_numeric_literal_cast(data_type, *identity)?;
     } else if matches!(

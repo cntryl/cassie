@@ -605,7 +605,8 @@ fn should_preserve_declared_width_bucket_routine_parameter_inference_with_known_
         .iter()
         .find(|frame| frame.0 == b't')
         .expect("parameter description");
-    assert_eq!(wire::parse_parameter_description(&parameters.1), [25]);
+    // PostgreSQL 19 keeps the builtin: FLOAT8 has no implicit conversion to TEXT.
+    assert_eq!(wire::parse_parameter_description(&parameters.1), [701]);
 }
 
 #[test]
@@ -756,7 +757,8 @@ fn should_preserve_width_bucket_resolution_with_known_count() {
     let batches = run_script("issue-813-width-bucket-known-count-context", steps);
 
     // Assert
-    for (index, expected) in [(1, [701, 701, 701]), (5, [25, 25, 25])] {
+    // PostgreSQL 19 keeps the builtin: INTEGER has no implicit conversion to TEXT.
+    for (index, expected) in [(1, [701, 701, 701]), (5, [701, 701, 701])] {
         let parameters = batches[index]
             .iter()
             .find(|frame| frame.0 == b't')
@@ -898,9 +900,10 @@ fn should_preserve_smallint_width_bucket_null_resolution() {
         .iter()
         .find(|frame| frame.0 == b't')
         .expect("parameter description");
+    // PostgreSQL 19 keeps the builtin: SMALLINT has no implicit conversion to TEXT.
     assert_eq!(
         wire::parse_parameter_description(&parameters.1),
-        [25, 25, 25]
+        [701, 701, 701]
     );
 }
 

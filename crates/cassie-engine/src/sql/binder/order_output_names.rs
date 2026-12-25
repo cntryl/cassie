@@ -149,9 +149,22 @@ fn read_shared_order_names(
         let Some(name) = bare(&order.expr).filter(|name| source.shares(name)) else {
             continue;
         };
-        let Some(Reading::Expression(read)) = output_reading(&select.projection, source, name)?
-        else {
-            continue;
+        let read = match output_reading(&select.projection, source, name)? {
+            Some(Reading::Expression(read)) => read,
+            Some(Reading::Window) => {
+                // A sort on the result of a window must bypass the same-named
+                // input columns even when both sides of a join supply them.
+                if !select.projection.iter().any(is_star) {
+                    let key = ColumnIdentifierPath::reference_field_key(name);
+                    let at = select.projection.iter().position(|item| {
+                        matches!(item, SelectItem::WindowFunction { .. })
+                            && ColumnIdentifierPath::stored_field_key(&item.output_name()) == key
+                    });
+                    order.position = at.map(OrderPosition::Output);
+                }
+                continue;
+            }
+            None => continue,
         };
         // A bare column could be taken for another output of its name.
         let bound = match &read {

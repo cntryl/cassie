@@ -75,9 +75,16 @@ fn scope_for(
             .map(|field| (field.name, field.data_type))
             .collect()
     };
-    let binding = alias.map_or_else(|| crate::catalog::local_name(&canonical), str::to_owned);
+    let binding = alias.map_or_else(
+        || {
+            crate::sql::ColumnIdentifierPath::stored_field_key(&crate::catalog::local_name(
+                &canonical,
+            ))
+        },
+        crate::sql::ColumnIdentifierPath::reference_field_key,
+    );
     Some(RowScope {
-        binding: binding.to_ascii_lowercase(),
+        binding,
         row_type,
         listed: listed.to_vec(),
         schema_types,
@@ -129,7 +136,7 @@ impl RowScope {
             .enumerate()
             .map(|(index, field)| {
                 self.listed.get(index).map_or_else(
-                    || field.name.clone(),
+                    || crate::sql::ColumnIdentifierPath::stored_field_key(&field.name),
                     |name| crate::catalog::canonical_identifier_component(name),
                 )
             })
@@ -137,13 +144,7 @@ impl RowScope {
 
     /// A column called like the table makes the bare name a column reference.
     fn names_a_column(&self) -> bool {
-        self.row_type
-            .fields
-            .iter()
-            .map(|field| &field.name)
-            .skip(self.listed.len())
-            .chain(&self.listed)
-            .any(|name| name.eq_ignore_ascii_case(&self.binding))
+        self.column_names().any(|name| name == self.binding)
     }
 
     fn columns(&self) -> Vec<Expr> {
@@ -160,12 +161,17 @@ impl RowScope {
     }
 
     fn is_whole_row_name(&self, name: &str) -> bool {
-        !self.names_a_column() && name.eq_ignore_ascii_case(&self.binding)
+        self.matches_binding(name) && !self.names_a_column()
     }
 
     fn is_star_of_row(&self, name: &str) -> bool {
         name.strip_suffix(".*")
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(&self.binding))
+            .is_some_and(|prefix| self.matches_binding(prefix))
+    }
+
+    fn matches_binding(&self, name: &str) -> bool {
+        crate::sql::ColumnIdentifierPath::parse(name)
+            .is_ok_and(|path| !path.is_qualified() && path.field_lookup_key() == self.binding)
     }
 
     /// The composite type `expr` evaluates to, when it is evident from the schema.
@@ -201,6 +207,19 @@ impl RowScope {
         }
     }
 
+    fn rewrite_fields(&self, fields: &mut Vec<Expr>) {
+        let mut expanded = Vec::with_capacity(fields.len());
+        for mut field in std::mem::take(fields) {
+            if matches!(&field, Expr::Column(name) if self.is_star_of_row(name)) {
+                expanded.extend(self.columns());
+            } else {
+                self.rewrite_expr(&mut field);
+                expanded.push(field);
+            }
+        }
+        *fields = expanded;
+    }
+
     /// Replaces whole-row names and expands `ROW(t.*)` inside `expr`.
     fn rewrite_expr(&self, expr: &mut Expr) {
         match expr {
@@ -213,19 +232,11 @@ impl RowScope {
             Expr::Function(function)
                 if function.name.eq_ignore_ascii_case(ROW_CONSTRUCTOR_FUNCTION) =>
             {
-                let mut args = Vec::with_capacity(function.args.len());
-                for mut arg in std::mem::take(&mut function.args) {
-                    match &arg {
-                        Expr::Column(name) if self.is_star_of_row(name) => {
-                            args.extend(self.columns());
-                        }
-                        _ => {
-                            self.rewrite_expr(&mut arg);
-                            args.push(arg);
-                        }
-                    }
-                }
-                function.args = args;
+                self.rewrite_fields(&mut function.args);
+            }
+            Expr::RowCompare(comparison) => {
+                self.rewrite_fields(&mut comparison.left);
+                self.rewrite_fields(&mut comparison.right);
             }
             other => {
                 let _ = other.try_visit_children_mut::<()>(|child| {

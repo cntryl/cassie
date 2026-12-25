@@ -202,9 +202,7 @@ fn aliased_namespace(
         .map_err(CassieError::Planner)?
         .declared_name();
     if result.iter().any(|namespace| namespace.name == name) {
-        return Err(CassieError::Planner(format!(
-            "duplicate relation alias '{name}'"
-        )));
+        return Err(alias_scope::duplicate_name(&name));
     }
     let cte_binding = match source {
         QuerySource::Cte(name) => scope.get(name),
@@ -547,6 +545,9 @@ pub(super) fn lower_select(
     relation_row::rename_grouped_outputs(select, &spaces, lateral_fields, &output_aliases)?;
     rewrite_source_clauses(select, &spaces, single, lateral_fields, &output_aliases)?;
     for order in &mut select.order {
+        if order.position.is_some() {
+            continue;
+        }
         if let Expr::Column(name) = &order.expr {
             if ColumnIdentifierPath::parse(name).is_ok_and(|path| !path.is_qualified())
                 && output_aliases.contains(&ColumnIdentifierPath::reference_field_key(name))

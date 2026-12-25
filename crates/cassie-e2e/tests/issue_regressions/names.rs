@@ -15,7 +15,12 @@ fn should_refuse_a_wrong_name_for_the_target_of_a_write() {
         sql(r#"UPDATE held SET v = 3 WHERE "HELD".id = 1"#).fails("42P01"),
         sql("INSERT INTO held VALUES (1, 0) ON CONFLICT (id) DO UPDATE SET v = v + 1")
             .fails("42702"),
+        sql("INSERT INTO held VALUES (1, 0) ON CONFLICT (id) DO UPDATE SET v = excluded.v WHERE v > 0")
+            .fails("42702"),
         sql("SELECT v FROM held").returns(&["10"]),
+        sql("INSERT INTO held VALUES (1, 0) ON CONFLICT (id) DO UPDATE SET v = held.v + 1 WHERE held.v > 0")
+            .completes("INSERT 0 1"),
+        sql("SELECT v FROM held").returns(&["11"]),
     ];
 
     // Act
@@ -356,6 +361,8 @@ fn should_refuse_a_table_name_that_from_lists_twice() {
         sql("SELECT count(*) FROM t, t").fails("42712"),
         sql("SELECT count(*) FROM t JOIN t ON true").fails("42712"),
         sql("SELECT count(*) FROM t x, cap x").fails("42712"),
+        sql("SELECT count(*) FROM t, cap AS t").fails("42712"),
+        sql(r#"SELECT count(*) FROM t AS "T", cap AS t"#).returns(&["0"]),
     ];
 
     // Act

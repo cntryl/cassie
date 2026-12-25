@@ -357,10 +357,18 @@ fn should_expand_qualified_stars_inside_row_constructors() {
     // Act
     let result = fixture
         .execute("SELECT ROW(source.*) = ROW(1::BIGINT, 'one') FROM row_star_source AS source");
+    let reversed = fixture
+        .execute("SELECT ROW(1::BIGINT, 'one') = ROW(source.*) FROM row_star_source AS source");
 
     // Assert
     assert_eq!(
         result.expect("ROW with qualified star").rows(),
+        &[vec![Value::Bool(true)]]
+    );
+    assert_eq!(
+        reversed
+            .expect("ROW with qualified star on the right")
+            .rows(),
         &[vec![Value::Bool(true)]]
     );
 }

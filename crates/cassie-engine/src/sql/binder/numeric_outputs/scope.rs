@@ -176,17 +176,29 @@ impl Analyzer<'_> {
             QuerySource::Aliased { source, alias, .. } => {
                 let inner = self.source(source, ctes, outer_fields)?;
                 let qualifier = cassie_binder::aliases::qualifier(alias);
-                let mut result = exported_scope(inner.output, std::slice::from_ref(&qualifier));
-                let lookup = inner
+                let mut lookup = inner
                     .lookup
                     .into_iter()
                     .filter(|field| {
                         crate::sql::ColumnIdentifierPath::parse(&field.name)
                             .is_ok_and(|path| !path.is_qualified())
                     })
-                    .collect();
-                result.lookup = exported_scope(lookup, &[qualifier]).lookup;
-                Ok(result)
+                    .collect::<Vec<_>>();
+                // Inner lookup names already contain the canonical field key.
+                // Quoting that key again changes "Id" into a name containing quotes.
+                let qualified = lookup
+                    .iter()
+                    .map(|field| {
+                        let mut named = field.clone();
+                        named.name = format!("{qualifier}.{}", field.name);
+                        named
+                    })
+                    .collect::<Vec<_>>();
+                lookup.extend(qualified);
+                Ok(SourceScope {
+                    output: inner.output,
+                    lookup,
+                })
             }
             QuerySource::TableSample { source, .. } => self.source(source, ctes, outer_fields),
             QuerySource::SingleRow => Ok(SourceScope {

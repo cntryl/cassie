@@ -518,10 +518,8 @@ fn row_image_names(names: &mut Names, aliases: Option<&crate::sql::ast::Returnin
 
 /// A mutation target alias is visible to the statement's subqueries.
 fn target_alias(alias: &str) -> String {
-    ColumnIdentifierPath::parse(alias).map_or_else(
-        |_| alias.to_ascii_lowercase(),
-        |path| crate::catalog::canonical_identifier_component(&path.declared_name()),
-    )
+    // DML target aliases have already been decoded as a single identifier.
+    crate::catalog::canonical_identifier_component(alias)
 }
 
 #[cfg(test)]

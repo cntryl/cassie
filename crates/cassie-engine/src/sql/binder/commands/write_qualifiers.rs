@@ -599,9 +599,44 @@ fn merge(
     merge_clauses(statement, &mut names)
 }
 
+/// Check the written names before stripping the target qualifier. Every
+/// declared column of the target is also present on the excluded row.
+fn check_conflict_ambiguity(
+    statement: &InsertStatement,
+    scope: Scope<'_>,
+) -> Result<(), CassieError> {
+    let Some(conflict) = &statement.on_conflict else {
+        return Ok(());
+    };
+    let InsertConflictAction::DoUpdate {
+        assignments,
+        filter,
+    } = &conflict.action
+    else {
+        return Ok(());
+    };
+    let Ok(table) = resolve_relation_path(&statement.table, scope.0, scope.1) else {
+        return Ok(());
+    };
+    let Some(schema) = scope.0.get_schema(&table) else {
+        return Ok(());
+    };
+    let ambiguous = schema
+        .fields
+        .iter()
+        .map(|field| ColumnIdentifierPath::stored_field_key(&field.name))
+        .collect();
+    let relations = super::ambiguity::Relations::new(scope.0, scope.1);
+    for expr in assignments.iter().map(|(_, expr)| expr).chain(filter) {
+        super::ambiguity::check_expr(expr, &ambiguous, &relations)?;
+    }
+    Ok(())
+}
+
 /// `ON CONFLICT` and `RETURNING` of an `INSERT` read only the target, so its
 /// columns are read bare there.
 fn insert(statement: &mut InsertStatement, scope: Scope<'_>) -> Result<(), CassieError> {
+    check_conflict_ambiguity(statement, scope)?;
     // An alias hides the table's name, and `excluded` is the other row.
     if statement.alias.is_some()
         || crate::catalog::local_name(&statement.table).eq_ignore_ascii_case("excluded")

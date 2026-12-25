@@ -35,16 +35,26 @@ pub(super) fn resolve_order_ordinals(
                         )
                     });
                     let mut matching = matching;
-                    let first = matching.next();
-                    let ambiguous = first.is_some_and(|first| {
-                        matching.any(|output| !same_output_expression(first, output))
-                    });
-                    if ambiguous {
+                    let Some(first) = matching.next() else {
+                        return Ok(item);
+                    };
+                    let repeated = matching.clone().next().is_some();
+                    if matching.any(|output| !same_output_expression(first, output)) {
                         return Err(SqlError::diagnostic(
                             "42702",
                             format!("ORDER BY \"{name}\" is ambiguous"),
                         ));
                     }
+                    // A repeated expression and an implicit function label
+                    // both read the expression itself, as an ordinal does.
+                    let expr = match first {
+                        SelectItem::Function { function, alias } if repeated || alias.is_none() => {
+                            Expr::Function(Box::new(function.clone()))
+                        }
+                        SelectItem::Expr { expr, alias: None } => expr.clone(),
+                        _ => return Ok(item),
+                    };
+                    return Ok(OrderExpr { expr, ..item });
                 }
                 return Ok(item);
             };
@@ -123,6 +133,18 @@ fn same_output_expression(left: &SelectItem, right: &SelectItem) -> bool {
         (SelectItem::Expr { expr: left, .. }, SelectItem::Expr { expr: right, .. }) => {
             left.structurally_eq(right)
         }
+        (
+            SelectItem::Function { function: left, .. },
+            SelectItem::Function {
+                function: right, ..
+            },
+        ) => left.structurally_eq(right),
+        (
+            SelectItem::WindowFunction { function: left, .. },
+            SelectItem::WindowFunction {
+                function: right, ..
+            },
+        ) => left.structurally_eq(right),
         _ => false,
     }
 }

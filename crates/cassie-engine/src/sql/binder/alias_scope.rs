@@ -14,7 +14,17 @@ pub(super) fn allocate(
 ) -> Result<(), CassieError> {
     let mut declared = Vec::new();
     let mut visible = HashSet::new();
-    scope_names(&select.source, &mut declared, &mut visible);
+    scope_names(&select.source, &mut declared, &mut visible)?;
+    let mut alias_names = HashSet::new();
+    for (name, _) in &declared {
+        if !alias_names.insert(name)
+            || visible
+                .iter()
+                .any(|table| crate::catalog::local_name(table) == *name)
+        {
+            return Err(duplicate_name(name));
+        }
+    }
     let mut occupied = HashSet::new();
     query_names(select, &mut occupied);
     if !declared
@@ -24,14 +34,6 @@ pub(super) fn allocate(
         return Ok(());
     }
     let mut spaces = Vec::new();
-    let mut alias_names = HashSet::new();
-    for (name, _) in &declared {
-        if !alias_names.insert(name.clone()) {
-            return Err(CassieError::Planner(format!(
-                "duplicate relation alias '{name}'"
-            )));
-        }
-    }
     let mut allocated = HashMap::new();
     for (name, alias) in declared {
         if !occupied.contains(&cassie_binder::aliases::qualifier(&alias)) {
@@ -64,15 +66,21 @@ pub(super) fn allocate(
     }
     let mut scalar_names = HashSet::new();
     generated_column_names(&select.source, &mut scalar_names);
-    if super::relation_row::may_be_in(select) {
-        column_names(&select.source, catalog, scope, &mut scalar_names);
-    }
+    column_names(&select.source, catalog, scope, &mut scalar_names);
     rename_source(&mut select.source, &allocated);
     rename_condition_rows(&mut select.source, &allocated, &scalar_names);
     rename_alias_references(select, &allocated, &scalar_names);
     // The fresh carriers no longer shadow original names at this scope; inner
     // scopes still shadow them according to the existing qualified-name laws.
     nested::query(select, &spaces)
+}
+
+pub(super) fn duplicate_name(name: &str) -> CassieError {
+    cassie_runtime::DiagnosticError::new(
+        "42712",
+        format!("table name \"{name}\" specified more than once"),
+    )
+    .into()
 }
 
 /// The columns of the aliased relations, which win over an alias of their name.
@@ -184,10 +192,15 @@ fn rename_alias_references(
     let rewrite = |expr: &mut Expr| *expr = with_carriers(expr, aliases, scalar_names);
     for item in &mut select.projection {
         match item {
-            SelectItem::Column { name, .. } => {
+            SelectItem::Column { name, alias } => {
                 if let Some(carrier) = aliases.get(name).filter(|_| {
                     !scalar_names.contains(&ColumnIdentifierPath::reference_field_key(name))
                 }) {
+                    // The private carrier is an execution key. A whole row
+                    // retains the alias the query wrote for its output label.
+                    if alias.is_none() {
+                        *alias = Some(name.clone());
+                    }
                     name.clone_from(carrier);
                 } else if let Some(carried) = carried_reference(name, aliases) {
                     *name = carried;
@@ -239,27 +252,31 @@ fn scope_names(
     source: &QuerySource,
     aliases: &mut Vec<(String, String)>,
     visible: &mut HashSet<String>,
-) {
-    match source {
+) -> Result<(), CassieError> {
+    let table = match source {
         QuerySource::Aliased { alias, .. } => {
             if let Ok(path) = ColumnIdentifierPath::parse(alias) {
                 aliases.push((path.declared_name(), alias.clone()));
             }
+            return Ok(());
         }
-        QuerySource::TableSample { source, .. } => scope_names(source, aliases, visible),
+        QuerySource::TableSample { source, .. } => return scope_names(source, aliases, visible),
         QuerySource::Join { left, right, .. } => {
-            scope_names(left, aliases, visible);
-            scope_names(right, aliases, visible);
+            scope_names(left, aliases, visible)?;
+            return scope_names(right, aliases, visible);
         }
-        QuerySource::Collection(name) => visible.extend(crate::catalog::qualifier_variants(name)),
-        QuerySource::Cte(name) => visible.extend(crate::catalog::qualifier_variants(
-            &crate::sql::cte_identity::qualifier(name),
-        )),
+        QuerySource::Collection(name) => name.to_string(),
+        QuerySource::Cte(name) => crate::sql::cte_identity::qualifier(name).to_string(),
         QuerySource::TableFunction { name, .. } | QuerySource::Subquery { alias: name, .. } => {
-            visible.extend(crate::catalog::qualifier_variants(name));
+            name.clone()
         }
-        QuerySource::Values { .. } | QuerySource::SingleRow => {}
+        QuerySource::Values { .. } | QuerySource::SingleRow => return Ok(()),
+    };
+    // Distinct schema-qualified tables can share an unaliased local name.
+    if !table.is_empty() && !visible.insert(table.clone()) {
+        return Err(duplicate_name(&crate::catalog::local_name(&table)));
     }
+    Ok(())
 }
 
 /// A bare alias in a join condition is the row of the renamed relation.

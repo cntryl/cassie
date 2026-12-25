@@ -98,6 +98,13 @@ fn key_after_lineage<R: RowAccess + ?Sized>(
         if matches!(declared, DataType::Char { .. }) || super::semantic::jsonb_type(declared) {
             return super::semantic::typed_value(value, Some(declared), controls);
         }
+        if let (DataType::Json, Value::Json(serde_json::Value::Number(number))) = (declared, value)
+        {
+            // `1` and `1.0` are one number, though each keeps its text.
+            if let Some(number) = plain_number(number) {
+                return super::semantic::typed_value(&number, None, controls);
+            }
+        }
         return typed_key(value, Some(declared), controls);
     }
     if matches!(expr, Expr::Column(_)) {
@@ -108,6 +115,16 @@ fn key_after_lineage<R: RowAccess + ?Sized>(
         return super::semantic::typed_value(value, inferred.as_ref(), controls);
     }
     typed_key(value, inferred.as_ref(), controls)
+}
+
+/// The value of a JSON number that an integer or a float holds exactly.
+fn plain_number(number: &serde_json::Number) -> Option<Value> {
+    if let Some(integer) = number.as_i64() {
+        return Some(Value::Int64(integer));
+    }
+    let float = number.as_f64().filter(|float| float.is_finite())?;
+    (float.to_string() == number.to_string() || format!("{float:.1}") == number.to_string())
+        .then_some(Value::Float64(float))
 }
 
 pub(super) fn sort_vector_key<R: RowAccess + ?Sized>(

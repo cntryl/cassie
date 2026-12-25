@@ -709,6 +709,29 @@ fn json_to_value(value: &serde_json::Value) -> Value {
     Value::Json(value.clone())
 }
 
+/// The value of a `json` column. A number or truth value whose text is the one
+/// of the plain value is that value, every other text is kept.
+fn json_column_value(stored: &serde_json::Value) -> Value {
+    let value = crate::types::json::read_stored(stored);
+    let Value::Json(document @ (serde_json::Value::Number(_) | serde_json::Value::Bool(_))) =
+        &value
+    else {
+        return value;
+    };
+    let plain = json_to_value(document);
+    let same_text = match &plain {
+        Value::Bool(_) => true,
+        Value::Int64(number) => number.to_string() == document.to_string(),
+        Value::Float64(number) => crate::types::float_text::format(*number) == document.to_string(),
+        _ => false,
+    };
+    if same_text {
+        plain
+    } else {
+        value
+    }
+}
+
 /// Like [`json_to_typed_value`] but a stored record that contradicts its column
 /// type is a data-corruption error (`XX001`) instead of SQL NULL.
 ///
@@ -778,13 +801,9 @@ pub(crate) fn json_to_typed_value(value: &serde_json::Value, data_type: &DataTyp
             .map_or(Value::Null, Value::Array);
     }
     if *data_type == DataType::Json {
-        if let Some(text) = value.as_str() {
-            return Value::String(text.to_owned());
-        }
+        return json_column_value(value);
     }
-    if *data_type == DataType::Jsonb
-        || (data_type.is_json() && crate::types::json::requires_document_carrier(value))
-    {
+    if *data_type == DataType::Jsonb {
         return Value::Json(value.clone());
     }
     if let DataType::Extended(kind) = data_type {

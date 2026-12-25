@@ -152,6 +152,7 @@ fn validate_table_function(
                 }
                 return super::function_validation::validate_function_calls(
                     vec![function.clone()],
+                    false,
                     catalog,
                     context,
                 );

@@ -904,13 +904,17 @@ pub(super) fn validate_functions(
 ) -> Result<(), CassieError> {
     let mut seen = Vec::new();
     collect_functions(statement, &mut seen);
-    validate_function_calls(seen, catalog, context)
+    if let Some(keys) = expanded_keys(statement) {
+        validate_function_calls(vec![keys.clone()], true, catalog, context)?;
+    }
+    validate_function_calls(seen, false, catalog, context)
 }
 
 pub(super) use super::function_validation::validate_function_calls;
 
 #[path = "validation_functions.rs"]
 mod function_calls;
+use function_calls::expanded_keys;
 pub(super) use function_calls::{collect_expr, collect_functions, collect_item};
 
 pub(super) fn recursive_cte_references_self(statement: &ParsedStatement, cte_name: &str) -> bool {

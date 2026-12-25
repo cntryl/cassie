@@ -140,7 +140,7 @@ pub const PAIRS: &[Pair] = &[
         "'{\"a\":1}'",
         "JSON",
         "{c}::json",
-        "{\"a\":1}",
+        "{\"a\": 1}",
         "json",
     ),
     pair(

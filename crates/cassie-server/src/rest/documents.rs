@@ -37,8 +37,11 @@ pub fn create_with_cancellation(
                 cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
             }
         })?;
-    let (document, parse_memory) = parsed.into_parts();
+    let (mut document, parse_memory) = parsed.into_parts();
     let collection = resolve_collection(cassie, collection)?;
+    each_json_field(cassie, &collection, &mut document, |document| {
+        crate::types::json::stored_text(&document.to_string(), &document)
+    });
 
     let id = cassie.ingest_document_with_cancellation(&collection, document, cancellation)?;
     drop(parse_memory);
@@ -51,14 +54,36 @@ pub fn create_with_cancellation(
 /// Returns an error when validation, storage, or execution fails.
 pub fn get(cassie: &Cassie, collection: &str, id: &str) -> Result<Value, CassieError> {
     let collection = resolve_collection(cassie, collection)?;
-    let doc = cassie.midge.get_document(&collection, id)?;
+    let Some(document) = cassie.midge.get_document(&collection, id)? else {
+        return Err(CassieError::NotFound("document not found".to_string()));
+    };
+    let mut payload = document.payload;
+    each_json_field(cassie, &collection, &mut payload, |stored| {
+        crate::types::json::stored_document(stored)
+    });
+    Ok(payload)
+}
 
-    Ok(match doc {
-        Some(document) => document.payload,
-        None => {
-            return Err(CassieError::NotFound("document not found".to_string()));
+/// Converts the value of every `json` column of a document.
+fn each_json_field(
+    cassie: &Cassie,
+    collection: &str,
+    payload: &mut Value,
+    convert: impl Fn(Value) -> Value,
+) {
+    let (Some(schema), Some(fields)) = (
+        cassie.catalog.get_schema(collection),
+        payload.as_object_mut(),
+    ) else {
+        return;
+    };
+    for field in schema.fields {
+        if field.data_type == crate::types::DataType::Json {
+            if let Some(value) = fields.get_mut(&field.name) {
+                *value = convert(value.take());
+            }
         }
-    })
+    }
 }
 
 /// # Errors

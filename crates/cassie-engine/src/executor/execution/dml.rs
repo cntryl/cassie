@@ -131,11 +131,16 @@ pub(crate) fn value_to_json_for_field(
             cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
         })?;
         if *data_type == DataType::Json {
-            return Ok(serde_json::Value::String(text.clone()));
+            return Ok(crate::types::json::stored_text(text, parsed.get()));
         }
         crate::types::jsonb::format(parsed.get())
             .map_err(cassie_runtime::CassieError::TypeInput)?;
         return Ok(parsed.get().clone());
+    }
+
+    if let (DataType::Json, Value::Json(document)) = (data_type, value) {
+        let text = document.to_string();
+        return Ok(crate::types::json::stored_text(&text, document));
     }
 
     if let (DataType::Vector(dimensions), Value::String(text)) = (data_type, value) {
@@ -233,16 +238,9 @@ fn converted_elements(
                 return Ok(Value::Null);
             }
             if is_json && matches!(element, Value::String(_)) {
-                return value_to_json_for_field(field, element, element_type, session).and_then(
-                    |stored| match stored {
-                        serde_json::Value::String(raw) => serde_json::from_str(&raw)
-                            .map(Value::Json)
-                            .map_err(|error| {
-                                QueryError::General(format!("invalid JSON array element: {error}"))
-                            }),
-                        document => Ok(Value::Json(document)),
-                    },
-                );
+                return value_to_json_for_field(field, element, element_type, session)
+                    .map(crate::types::json::stored_document)
+                    .map(Value::Json);
             }
             if is_temporal {
                 return match element {
@@ -545,16 +543,16 @@ mod json_carrier_tests {
     use crate::types::{DataType, Value};
 
     #[test]
-    fn should_distinguish_raw_json_text_from_a_jsonb_document_string() {
+    fn should_read_a_stored_string_as_a_string_document() {
         // Arrange
-        let stored_string = serde_json::Value::String("\"value\"".into());
+        let stored_string = serde_json::Value::String("value".into());
 
         // Act
         let json = stored_field_value(&stored_string, &DataType::Json);
         let jsonb = stored_field_value(&stored_string, &DataType::Jsonb);
 
         // Assert
-        assert_eq!(json, Value::String("\"value\"".into()));
+        assert_eq!(json, Value::Json(stored_string.clone()));
         assert_eq!(jsonb, Value::Json(stored_string));
     }
 }

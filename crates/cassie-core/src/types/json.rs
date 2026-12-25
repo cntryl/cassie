@@ -11,6 +11,70 @@ pub fn requires_document_carrier(value: &serde_json::Value) -> bool {
             .is_some_and(|number| i64::try_from(number).is_err())
 }
 
+/// The key of the stored form of a `json` text that its document does not tell.
+const TEXT_KEY: &str = "$cassie_json_v1";
+
+/// Accepts exactly the bytes it was made with.
+struct Expected<'a>(&'a [u8]);
+
+impl std::io::Write for Expected<'_> {
+    fn write(&mut self, written: &[u8]) -> std::io::Result<usize> {
+        self.0 = self
+            .0
+            .strip_prefix(written)
+            .ok_or_else(|| std::io::Error::other("another text"))?;
+        Ok(written.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn is_written_as(document: &serde_json::Value, text: &str) -> bool {
+    let mut expected = Expected(text.as_bytes());
+    serde_json::to_writer(&mut expected, document).is_ok() && expected.0.is_empty()
+}
+
+fn has_text_key(document: &serde_json::Value) -> bool {
+    document
+        .as_object()
+        .is_some_and(|object| object.contains_key(TEXT_KEY))
+}
+
+/// The stored form of the `json` text that was read as `document`.
+///
+/// It is the document itself where that is written as `text`. A text with other
+/// spacing, key order or repeated keys is kept beside its key, so a stored
+/// string is always a string document.
+#[must_use]
+pub fn stored_text(text: &str, document: &serde_json::Value) -> serde_json::Value {
+    if !has_text_key(document) && is_written_as(document, text) {
+        return document.clone();
+    }
+    let mut stored = serde_json::Map::new();
+    stored.insert(TEXT_KEY.to_owned(), text.into());
+    serde_json::Value::Object(stored)
+}
+
+/// The value of a `json` column that is stored as `stored`.
+#[must_use]
+pub fn read_stored(stored: &serde_json::Value) -> Value {
+    match stored.get(TEXT_KEY) {
+        Some(serde_json::Value::String(text)) => Value::String(text.clone()),
+        _ => Value::Json(stored.clone()),
+    }
+}
+
+/// The document of a `json` column that is stored as `stored`.
+#[must_use]
+pub fn stored_document(stored: serde_json::Value) -> serde_json::Value {
+    match read_stored(&stored) {
+        Value::String(text) => serde_json::from_str(&text).unwrap_or(stored),
+        _ => stored,
+    }
+}
+
 #[doc(hidden)]
 pub const NON_FINITE_JSON_NUMBER: &str =
     "non-finite floating-point values cannot be represented in JSON";
@@ -47,7 +111,7 @@ pub fn try_value_to_json(value: Value) -> Result<serde_json::Value, &'static str
 
 #[cfg(test)]
 mod tests {
-    use super::try_value_to_json;
+    use super::{read_stored, stored_text, try_value_to_json};
     use crate::types::{Value, Vector};
 
     #[test]
@@ -73,6 +137,37 @@ mod tests {
                 "spare capacity exceeds the query reservation"
             );
         }
+    }
+
+    #[test]
+    fn should_return_every_json_text_as_it_was_stored() {
+        // Arrange
+        let texts = [
+            "1",
+            "1.0",
+            "\"1\"",
+            "\"{}\"",
+            "null",
+            "{\"a\":1}",
+            "{\"a\": 1}",
+            "{\"b\":1,\"a\":2}",
+            "{\"a\":1,\"a\":2}",
+            " [1, 2]",
+            "{\"$cassie_json_v1\":\"1\"}",
+        ];
+
+        // Act
+        let read = texts.map(|text| {
+            let document = serde_json::from_str(text).expect("JSON text");
+            match read_stored(&stored_text(text, &document)) {
+                Value::String(text) => text,
+                Value::Json(document) => document.to_string(),
+                other => panic!("a JSON column returned {other:?}"),
+            }
+        });
+
+        // Assert
+        assert_eq!(read, texts);
     }
 
     #[test]

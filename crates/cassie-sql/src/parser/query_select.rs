@@ -189,6 +189,9 @@ fn lift_select_set_functions(
     order: &mut [super::OrderExpr],
     source: &mut QuerySource,
 ) -> Result<(), SqlError> {
+    if order.is_empty() && is_object_keys_alone(projection) {
+        return Ok(());
+    }
     let mut calls = Vec::new();
     let mut labels = Vec::new();
     for item in projection {
@@ -265,6 +268,19 @@ fn lift_select_set_functions(
         }
     };
     Ok(())
+}
+
+/// Whether the select list is one call for the keys of an object. The projection
+/// expands its rows itself, within the memory of the query.
+fn is_object_keys_alone(projection: &[super::SelectItem]) -> bool {
+    let [super::SelectItem::Function { function, .. }] = projection else {
+        return false;
+    };
+    crate::registry::table_sources::is_bare_object_keys(&function.name)
+        && !function
+            .args
+            .iter()
+            .any(|argument| argument.any_descendant_or_self(&mut is_select_set_function))
 }
 
 fn is_select_set_function(expression: &Expr) -> bool {

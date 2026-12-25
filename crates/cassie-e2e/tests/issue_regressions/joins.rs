@@ -197,3 +197,54 @@ fn should_give_an_outer_column_of_a_lateral_subquery_its_type() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// A row that a join fills up has no value for a column that the source calls
+/// `column1`, whatever the other side holds under that name.
+#[test]
+fn should_fill_up_the_columns_of_generated_sources_with_nulls() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql(
+            "SELECT a.x, b.y FROM (VALUES (1), (2)) AS a(x) FULL JOIN (VALUES (2), (3)) AS b(y) \
+             ON a.x = b.y ORDER BY 1, 2",
+        )
+        .returns(&["1|NULL", "2|2", "NULL|3"]),
+        sql(
+            "SELECT a.x, g FROM (VALUES (1), (2)) AS a(x) LEFT JOIN generate_series(2, 3) AS g \
+             ON a.x = g ORDER BY 1",
+        )
+        .returns(&["1|NULL", "2|2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// The list of an alias may name only the first columns of a table.
+#[test]
+fn should_rename_the_columns_of_a_joined_table_with_an_alias_list() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE l (x INT, z INT)",
+        "CREATE TABLE r (y INT, w TEXT)",
+        "INSERT INTO l VALUES (1, 8), (2, 9)",
+        "INSERT INTO r VALUES (2, 'q'), (3, 's')",
+    ]);
+    let script = [
+        sql("SELECT * FROM l AS k(a) ORDER BY a")
+            .names(&["a", "z"])
+            .returns(&["1|8", "2|9"]),
+        sql("SELECT a, w FROM l k(a) FULL JOIN r AS s(b) ON a = b ORDER BY 1, 2")
+            .returns(&["1|NULL", "2|q", "NULL|s"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

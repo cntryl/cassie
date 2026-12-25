@@ -197,6 +197,12 @@ fn extract_from_text(
     context: EvalContext<'_>,
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
+    // The binder has checked the type. The text of a `json` column arrives as a
+    // plain string where a row passes its values on without their types.
+    let document = match document {
+        ScalarValue::Str(text) => ScalarValue::Json(text),
+        document => document,
+    };
     let document = json_operand(
         document,
         true,

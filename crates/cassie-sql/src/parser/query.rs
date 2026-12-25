@@ -1040,7 +1040,11 @@ fn parse_non_subquery_source(raw: &str, lateral: bool) -> Result<QuerySource, Sq
     }
 
     if let Some(open) = raw.find('(') {
-        if crate::ast::IdentifierPath::parse(raw[..open].trim()).is_err() {
+        // The arguments of a call follow its name. `t AS a(x)` lists columns,
+        // and the parenthesis may stand in a quoted name.
+        let is_call = parse_relation_path_prefix(&raw[..open])
+            .is_ok_and(|(_, rest)| super::lexical::trim_separators(rest).is_empty());
+        if !is_call {
             let (path, rest) = parse_relation_path_prefix(raw)?;
             return relation_alias::parse(QuerySource::Collection(path), rest);
         }

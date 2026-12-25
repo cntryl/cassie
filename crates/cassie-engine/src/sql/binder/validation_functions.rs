@@ -3,10 +3,29 @@ use super::{
     CteQuery, Expr, FunctionCall, QuerySource, QueryStatement, SelectItem, SelectStatement,
 };
 
+/// The call for the keys of an object that is the whole select list. The
+/// projection expands its rows.
+pub(super) fn expanded_keys(statement: &SelectStatement) -> Option<&FunctionCall> {
+    match statement.projection.as_slice() {
+        [SelectItem::Function { function, .. }]
+            if crate::sql::table_sources::is_bare_object_keys(&function.name) =>
+        {
+            Some(function)
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn collect_functions(statement: &SelectStatement, out: &mut Vec<FunctionCall>) {
     collect_source_functions(&statement.source, out);
-    for item in &statement.projection {
-        collect_item(item, out);
+    if let Some(keys) = expanded_keys(statement) {
+        for argument in &keys.args {
+            collect_expr(argument, out);
+        }
+    } else {
+        for item in &statement.projection {
+            collect_item(item, out);
+        }
     }
     if let Some(expr) = &statement.filter {
         collect_expr(expr, out);

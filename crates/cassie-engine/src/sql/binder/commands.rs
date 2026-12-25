@@ -764,5 +764,5 @@ pub(super) fn validate_returning_items(
         }
     }
 
-    validate_function_calls(functions, catalog, context)
+    validate_function_calls(functions, false, catalog, context)
 }

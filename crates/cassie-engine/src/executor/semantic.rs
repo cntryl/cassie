@@ -22,11 +22,16 @@ pub(crate) fn typed_value(
         (Value::String(text), Some(DataType::Char { .. })) => Ok(SemanticValue::String(
             crate::types::char_text::canonical_char_text(text).to_owned(),
         )),
-        (Value::String(text), Some(DataType::Jsonb)) => {
+        (Value::String(text), Some(DataType::Json | DataType::Jsonb)) => {
             JsonbKey::from_text(text, controls).map(SemanticValue::Jsonb)
         }
-        (Value::Json(value), Some(DataType::Jsonb)) => {
+        (Value::Json(value), Some(DataType::Json | DataType::Jsonb)) => {
             JsonbKey::from_json(value, controls).map(SemanticValue::Jsonb)
+        }
+        (Value::Bool(_) | Value::Int64(_) | Value::Float64(_), Some(DataType::Json)) => {
+            let document = crate::types::json::try_value_to_json(value.clone())
+                .map_err(|error| CassieError::Execution(error.into()))?;
+            JsonbKey::from_json(&document, controls).map(SemanticValue::Jsonb)
         }
         (_, Some(DataType::Array(element))) if jsonb_type(element) => jsonb_array(value, controls),
         (_, Some(DataType::Jsonb)) => Err(crate::types::extended::TypeInputError::new(

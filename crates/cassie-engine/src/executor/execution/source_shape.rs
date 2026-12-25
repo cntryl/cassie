@@ -127,7 +127,9 @@ pub(super) fn null_row(
     } else {
         None
     };
-    let mut fields = source_fields(env, source, &namespace)
+    // Rows hold the columns of an aliased source under the names that the
+    // source gives them, whatever the alias calls them.
+    let mut fields = source_fields(env, unaliased(source), &namespace)
         .map_err(|error| QueryError::General(error.to_string()))?;
     let base_table = is_base_table(env, unaliased(source));
     if base_table && fields.iter().all(|field| field.name != "_id") {

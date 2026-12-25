@@ -181,7 +181,7 @@ fn validate_conflict_update(
         validate_expression(filter, &known_fields, &HashSet::new(), false)?;
         super::super::collect_expr(filter, &mut functions);
     }
-    validate_function_calls(functions, catalog, context)?;
+    validate_function_calls(functions, false, catalog, context)?;
     if let Some(filter) = filter {
         super::super::boolean_contexts::validate_predicate(
             filter,

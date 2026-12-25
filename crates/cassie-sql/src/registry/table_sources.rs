@@ -50,6 +50,12 @@ pub fn is_object_keys(name: &str) -> bool {
     )
 }
 
+/// The spelling whose rows a select list of nothing else expands itself.
+#[must_use]
+pub fn is_bare_object_keys(name: &str) -> bool {
+    !name.contains('.') && is_object_keys(name)
+}
+
 #[must_use]
 pub fn is_json_path_query(name: &str) -> bool {
     matches!(

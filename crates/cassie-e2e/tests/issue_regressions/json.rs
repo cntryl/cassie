@@ -520,3 +520,28 @@ fn should_read_the_text_of_a_json_column_as_a_document() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// An outer row and `EXCLUDED` pass on their values without the types.
+///
+/// Refs #2305.
+#[test]
+fn should_read_a_json_column_of_an_outer_row_as_a_document() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, a TEXT, j JSON)",
+        r#"INSERT INTO t VALUES (1, 'x', '{"b": 1, "a": 2.50}')"#,
+    ]);
+    let script = [
+        sql("SELECT (SELECT t.j ->> 'a') FROM t").returns(&["2.50"]),
+        sql(
+            r#"INSERT INTO t VALUES (1, 'y', '{"b": 1, "a": 3.50}') ON CONFLICT (id) DO UPDATE SET a = excluded.j ->> 'a' RETURNING a"#,
+        )
+        .returns(&["3.50"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

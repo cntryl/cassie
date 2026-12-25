@@ -2,8 +2,10 @@
 use super::{Catalog, FunctionCall};
 use cassie_runtime::CassieError;
 
+/// `expands` tells that the calls return rows where they stand.
 pub(super) fn validate_function_calls(
     functions: Vec<FunctionCall>,
+    expands: bool,
     catalog: &Catalog,
     context: &super::BindingContext,
 ) -> Result<(), CassieError> {
@@ -25,7 +27,7 @@ pub(super) fn validate_function_calls(
         {
             continue;
         }
-        if crate::sql::table_sources::is_generated(&function.name) {
+        if !expands && crate::sql::table_sources::is_generated(&function.name) {
             return Err(CassieError::Unsupported(
                 "set-returning functions are selected only as FROM sources".into(),
             ));

@@ -153,6 +153,72 @@ pub(in crate::executor::execution) fn reject_constraint_relation_name_collisions
     additions: &[FieldConstraint],
     dropped_indexes: &std::collections::BTreeSet<String>,
 ) -> Result<(), QueryError> {
+    reject_duplicate_constraint_kinds(table, existing, additions)?;
+    let backing_names = additions
+        .iter()
+        .flat_map(|constraint| {
+            [
+                constraint
+                    .primary_key
+                    .then_some(constraint.primary_key_name.as_deref())
+                    .flatten(),
+                constraint
+                    .unique
+                    .then_some(constraint.unique_name.as_deref())
+                    .flatten(),
+            ]
+            .into_iter()
+            .flatten()
+        })
+        .map(str::to_owned)
+        .collect::<std::collections::BTreeSet<_>>();
+    for name in backing_names {
+        let scoped = cassie_core::catalog::scope::derive_scoped_name(table, |_| name.clone());
+        let attached = additions.iter().any(|constraint| {
+            constraint.unique
+                && constraint
+                    .unique_name
+                    .as_deref()
+                    .is_some_and(|held| held.eq_ignore_ascii_case(&name))
+                && constraint
+                    .constraint_index_name
+                    .as_deref()
+                    .is_some_and(|held| crate::catalog::name_matches(held, &scoped))
+        });
+        let relation_collision = cassie.catalog.relation_exists(&scoped)
+            || cassie.catalog.sequence_exists(&scoped)
+            || cassie.catalog.all_indexes_snapshot().iter().any(|index| {
+                let candidate =
+                    cassie_core::catalog::scope::derive_scoped_name(&index.collection, |_| {
+                        crate::catalog::local_name(&index.name).clone()
+                    });
+                let own = crate::catalog::name_matches(&index.collection, table);
+                candidate.eq_ignore_ascii_case(&scoped)
+                    && !(own
+                        && dropped_indexes
+                            .iter()
+                            .any(|dropped| crate::catalog::name_matches(&index.name, dropped)))
+                    && !(attached
+                        && crate::catalog::name_matches(&index.collection, table)
+                        && crate::catalog::local_name(&index.name) == name)
+            });
+        if relation_collision {
+            return Err(QueryError::Cassie(cassie_runtime::CassieError::from(
+                cassie_runtime::DiagnosticError::new(
+                    "42P07",
+                    format!("relation \"{name}\" already exists"),
+                ),
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn reject_duplicate_constraint_kinds(
+    table: &str,
+    existing: &[FieldConstraint],
+    additions: &[FieldConstraint],
+) -> Result<(), QueryError> {
     let mut names = std::collections::BTreeMap::<String, u8>::new();
     for constraint in existing.iter().chain(additions) {
         for (kind, name) in [
@@ -227,63 +293,6 @@ pub(in crate::executor::execution) fn reject_constraint_relation_name_collisions
                     ),
                 )));
             }
-        }
-    }
-    let backing_names = additions
-        .iter()
-        .flat_map(|constraint| {
-            [
-                constraint
-                    .primary_key
-                    .then_some(constraint.primary_key_name.as_deref())
-                    .flatten(),
-                constraint
-                    .unique
-                    .then_some(constraint.unique_name.as_deref())
-                    .flatten(),
-            ]
-            .into_iter()
-            .flatten()
-        })
-        .map(str::to_owned)
-        .collect::<std::collections::BTreeSet<_>>();
-    for name in backing_names {
-        let scoped = cassie_core::catalog::scope::derive_scoped_name(table, |_| name.clone());
-        let attached = additions.iter().any(|constraint| {
-            constraint.unique
-                && constraint
-                    .unique_name
-                    .as_deref()
-                    .is_some_and(|held| held.eq_ignore_ascii_case(&name))
-                && constraint
-                    .constraint_index_name
-                    .as_deref()
-                    .is_some_and(|held| crate::catalog::name_matches(held, &scoped))
-        });
-        let relation_collision = cassie.catalog.relation_exists(&scoped)
-            || cassie.catalog.sequence_exists(&scoped)
-            || cassie.catalog.all_indexes_snapshot().iter().any(|index| {
-                let candidate =
-                    cassie_core::catalog::scope::derive_scoped_name(&index.collection, |_| {
-                        crate::catalog::local_name(&index.name).clone()
-                    });
-                let own = crate::catalog::name_matches(&index.collection, table);
-                candidate.eq_ignore_ascii_case(&scoped)
-                    && !(own
-                        && dropped_indexes
-                            .iter()
-                            .any(|dropped| crate::catalog::name_matches(&index.name, dropped)))
-                    && !(attached
-                        && crate::catalog::name_matches(&index.collection, table)
-                        && crate::catalog::local_name(&index.name) == name)
-            });
-        if relation_collision {
-            return Err(QueryError::Cassie(cassie_runtime::CassieError::from(
-                cassie_runtime::DiagnosticError::new(
-                    "42P07",
-                    format!("relation \"{name}\" already exists"),
-                ),
-            )));
         }
     }
     Ok(())

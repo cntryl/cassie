@@ -213,23 +213,13 @@ impl Cassie {
                 || self.canonical_referenced_value(reference),
                 |schema| Self::canonical_referenced_value_in(reference, Some(schema)),
             );
-            if extra_rows.iter().any(|(table, payload)| {
-                crate::catalog::name_matches(table, &reference.referenced_table)
-                    && payload
-                        .get(&reference.referenced_column)
-                        .is_some_and(|held| {
-                            let schema = extra_schema
-                                .filter(|_| crate::catalog::name_matches(table, collection))
-                                .cloned()
-                                .or_else(|| self.catalog.get_schema(table));
-                            column_value_key(schema.as_ref(), &reference.referenced_column, held)
-                                == column_value_key(
-                                    schema.as_ref(),
-                                    &reference.referenced_column,
-                                    &value,
-                                )
-                        })
-            }) {
+            if self.extra_rows_hold_reference(
+                collection,
+                reference,
+                &value,
+                extra_rows,
+                extra_schema,
+            ) {
                 found[index] = true;
                 continue;
             }
@@ -300,10 +290,45 @@ impl Cassie {
             }
         }
 
+        Self::check_missing_reference(collection, references, &found)
+    }
+
+    fn extra_rows_hold_reference(
+        &self,
+        collection: &str,
+        reference: &ForeignKeyReference,
+        value: &serde_json::Value,
+        extra_rows: &[(String, serde_json::Value)],
+        extra_schema: Option<&cassie_catalog::CollectionSchema>,
+    ) -> bool {
+        extra_rows.iter().any(|(table, payload)| {
+            crate::catalog::name_matches(table, &reference.referenced_table)
+                && payload
+                    .get(&reference.referenced_column)
+                    .is_some_and(|held| {
+                        let schema = extra_schema
+                            .filter(|_| crate::catalog::name_matches(table, collection))
+                            .cloned()
+                            .or_else(|| self.catalog.get_schema(table));
+                        column_value_key(schema.as_ref(), &reference.referenced_column, held)
+                            == column_value_key(
+                                schema.as_ref(),
+                                &reference.referenced_column,
+                                value,
+                            )
+                    })
+        })
+    }
+
+    fn check_missing_reference(
+        collection: &str,
+        references: &ForeignKeyReferences,
+        found: &[bool],
+    ) -> Result<(), CassieError> {
         let Some(missing) = references
             .references
             .iter()
-            .zip(&found)
+            .zip(found)
             .find_map(|(reference, found)| (!found).then_some(reference))
         else {
             return Ok(());

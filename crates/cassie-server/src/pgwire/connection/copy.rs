@@ -734,22 +734,12 @@ async fn handle_simple_copy_from_stdin(
                 if admission.refused() {
                     return false;
                 }
-                if cancellation
-                    .as_ref()
-                    .is_some_and(cassie_runtime::controls::QueryCancellationHandle::is_canceled)
-                {
-                    break cassie_pg_error(&CassieError::QueryCanceled);
-                }
-                if copy_payload_exceeds_limit(
-                    payload.len(),
-                    chunk.len(),
-                    MAX_FRONTEND_MESSAGE_BYTES,
+                if let Err(error) = append_copy_chunk(
+                    &mut payload,
+                    &chunk,
+                    binding.controls(),
+                    cancellation.as_ref(),
                 ) {
-                    break cassie_pg_error(&CassieError::ResourceLimit(format!(
-                        "COPY FROM STDIN payload exceeds {MAX_FRONTEND_MESSAGE_BYTES} bytes"
-                    )));
-                }
-                if let Err(error) = payload.append(&chunk, binding.controls()) {
                     break cassie_pg_error(&error);
                 }
                 #[cfg(test)]
@@ -798,6 +788,23 @@ async fn handle_simple_copy_from_stdin(
         write_copy_error(write_half, &session, &error).await,
         SimpleCopyOutcome::Handled
     )
+}
+
+fn append_copy_chunk(
+    payload: &mut CopyPayload,
+    chunk: &[u8],
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+    cancellation: Option<&cassie_runtime::controls::QueryCancellationHandle>,
+) -> Result<(), CassieError> {
+    if cancellation.is_some_and(cassie_runtime::controls::QueryCancellationHandle::is_canceled) {
+        return Err(CassieError::QueryCanceled);
+    }
+    if copy_payload_exceeds_limit(payload.len(), chunk.len(), MAX_FRONTEND_MESSAGE_BYTES) {
+        return Err(CassieError::ResourceLimit(format!(
+            "COPY FROM STDIN payload exceeds {MAX_FRONTEND_MESSAGE_BYTES} bytes"
+        )));
+    }
+    payload.append(chunk, controls)
 }
 
 async fn write_copy_fail(

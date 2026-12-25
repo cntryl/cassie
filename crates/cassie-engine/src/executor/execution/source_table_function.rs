@@ -29,27 +29,7 @@ pub(super) fn execute(
     {
         return execute_select_set_functions(env, function, outer, qualify, row_budget, ctes);
     }
-    if crate::sql::table_sources::is_series(&function.name) {
-        return super::source_series::execute(
-            env,
-            function,
-            *with_ordinality,
-            outer_row,
-            row_budget,
-            ctes,
-        );
-    }
-    if crate::sql::table_sources::is_unnest(&function.name) {
-        return super::source_set_function::execute(
-            env,
-            function,
-            *with_ordinality,
-            outer_row,
-            row_budget,
-            ctes,
-        );
-    }
-    if let Some(result) = super::source_json_records::dispatch(
+    if let Some(result) = generated_source(
         env,
         function,
         (form.as_deref(), *with_ordinality),
@@ -57,16 +37,6 @@ pub(super) fn execute(
         ctes,
     ) {
         return result;
-    }
-    if crate::sql::table_sources::json_element_source(&function.name).is_some() {
-        return super::source_json_elements::execute(
-            env,
-            function,
-            *with_ordinality,
-            outer_row,
-            row_budget,
-            ctes,
-        );
     }
     if crate::sql::table_sources::is_object_keys(&function.name) {
         return execute_object_keys(
@@ -126,6 +96,55 @@ pub(super) fn execute(
         return execute_jsonpath(env, name, function, outer, *with_ordinality, qualify);
     }
     execute_scalar(env, name, function, outer, *with_ordinality, qualify, ctes)
+}
+
+fn generated_source(
+    env: &SourceExecutionEnv<'_>,
+    function: &crate::sql::ast::FunctionCall,
+    (form, with_ordinality): (Option<&str>, bool),
+    (outer_row, row_budget): (Option<&BatchRow>, Option<usize>),
+    ctes: &super::CteContext,
+) -> Option<SourceExecution> {
+    if crate::sql::table_sources::is_series(&function.name) {
+        return Some(super::source_series::execute(
+            env,
+            function,
+            with_ordinality,
+            outer_row,
+            row_budget,
+            ctes,
+        ));
+    }
+    if crate::sql::table_sources::is_unnest(&function.name) {
+        return Some(super::source_set_function::execute(
+            env,
+            function,
+            with_ordinality,
+            outer_row,
+            row_budget,
+            ctes,
+        ));
+    }
+    if let Some(result) = super::source_json_records::dispatch(
+        env,
+        function,
+        (form, with_ordinality),
+        (outer_row, row_budget),
+        ctes,
+    ) {
+        return Some(result);
+    }
+    if crate::sql::table_sources::json_element_source(&function.name).is_some() {
+        return Some(super::source_json_elements::execute(
+            env,
+            function,
+            with_ordinality,
+            outer_row,
+            row_budget,
+            ctes,
+        ));
+    }
+    None
 }
 
 fn execute_scalar(

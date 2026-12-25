@@ -97,6 +97,20 @@ struct CopyRowsContext<'a, 'guard, 'options> {
     controls: &'a cassie_runtime::controls::QueryExecutionControls,
 }
 
+impl CopyRowsContext<'_, '_, '_> {
+    fn fork_batch(&self) -> Result<StatementMutationBatch, CassieError> {
+        if let Some(owner) = self.owner {
+            let publication = self
+                .publication
+                .ok_or_else(|| CassieError::Execution("COPY lost catalog guard".into()))?;
+            self.session
+                .fork_copy_statement_batch_guarded(owner, self.controls, publication)
+        } else {
+            self.session.fork_statement_batch()
+        }
+    }
+}
+
 impl Cassie {
     /// # Errors
     ///
@@ -337,18 +351,11 @@ impl Cassie {
             columns,
             cancellation,
             options,
-            owner,
-            publication,
             controls,
+            ..
         } = *context;
         let transactional = session.is_transaction_active();
-        let batch = if let Some(owner) = owner {
-            let publication = publication
-                .ok_or_else(|| CassieError::Execution("COPY lost catalog guard".into()))?;
-            session.fork_copy_statement_batch_guarded(owner, controls, publication)?
-        } else {
-            session.fork_statement_batch()?
-        };
+        let batch = context.fork_batch()?;
         let staging = batch.session();
         let _storage_scope = if transactional {
             Some(self.midge.enter_transactional_ddl_scope(

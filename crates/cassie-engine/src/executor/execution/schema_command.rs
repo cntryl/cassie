@@ -450,45 +450,7 @@ fn execute_alter_table_operation(
     };
     match &statement.operation {
         AlterTableOperation::Multiple { operations } => {
-            let mut prepared = using_context
-                .prepare(&statement.table, operations)?
-                .into_iter();
-            let mut preserved = using::Preserved::default();
-            for operation in operations {
-                if matches!(operation, AlterTableOperation::AlterColumnType { .. }) {
-                    let using = prepared.next().ok_or_else(|| {
-                        QueryError::General(
-                            "ALTER COLUMN TYPE preimage was not prepared".to_owned(),
-                        )
-                    })?;
-                    if let AlterTableOperation::AlterColumnType { field, .. } = operation {
-                        super::property_graph_dependents::reject_column_change(
-                            cassie,
-                            &statement.table,
-                            field,
-                            false,
-                        )?;
-                        super::view_dependents::reject_column_type_under_views(
-                            cassie,
-                            &statement.table,
-                            field,
-                        )?;
-                    }
-                    using_context.apply_prepared(&statement.table, using, &mut preserved)?;
-                    continue;
-                }
-                execute_alter_table_operation(
-                    cassie,
-                    session,
-                    &AlterTableStatement {
-                        table: statement.table.clone(),
-                        if_exists: statement.if_exists,
-                        operation: operation.clone(),
-                    },
-                    controls,
-                )?;
-            }
-            Ok(())
+            execute_alter_table_operations(&using_context, statement, operations)
         }
         AlterTableOperation::AddColumn {
             field,
@@ -570,6 +532,53 @@ fn execute_alter_table_operation(
             using_context.apply(table, field, data_type, using)
         }
     }
+}
+
+fn execute_alter_table_operations(
+    using_context: &using::Context<'_>,
+    statement: &AlterTableStatement,
+    operations: &[AlterTableOperation],
+) -> Result<(), QueryError> {
+    let using::Context {
+        cassie,
+        session,
+        controls,
+    } = *using_context;
+    let mut prepared = using_context
+        .prepare(&statement.table, operations)?
+        .into_iter();
+    let mut preserved = using::Preserved::default();
+    for operation in operations {
+        if let AlterTableOperation::AlterColumnType { field, .. } = operation {
+            let using = prepared.next().ok_or_else(|| {
+                QueryError::General("ALTER COLUMN TYPE preimage was not prepared".to_owned())
+            })?;
+            super::property_graph_dependents::reject_column_change(
+                cassie,
+                &statement.table,
+                field,
+                false,
+            )?;
+            super::view_dependents::reject_column_type_under_views(
+                cassie,
+                &statement.table,
+                field,
+            )?;
+            using_context.apply_prepared(&statement.table, using, &mut preserved)?;
+            continue;
+        }
+        execute_alter_table_operation(
+            cassie,
+            session,
+            &AlterTableStatement {
+                table: statement.table.clone(),
+                if_exists: statement.if_exists,
+                operation: operation.clone(),
+            },
+            controls,
+        )?;
+    }
+    Ok(())
 }
 
 fn alter_table_constraint(

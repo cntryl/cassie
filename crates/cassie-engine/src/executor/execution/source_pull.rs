@@ -172,30 +172,7 @@ impl<'a> Cursor<'a> {
                     .name
                     .eq_ignore_ascii_case(crate::sql::ast::SELECT_SET_FUNCTIONS) =>
             {
-                let mut inputs = Vec::new();
-                for argument in &function.args {
-                    let Expr::Function(call) = argument else {
-                        return Err(QueryError::General(
-                            "invalid SELECT-list set function source".into(),
-                        ));
-                    };
-                    let child = QuerySource::TableFunction {
-                        name: call.name.clone(),
-                        function: (**call).clone(),
-                        lateral: true,
-                        with_ordinality: false,
-                        form: None,
-                    };
-                    inputs.push(Self::open(
-                        env,
-                        &child,
-                        ctes,
-                        outer,
-                        false,
-                        traversal.unnamed(),
-                    )?);
-                }
-                Ok(Self::SelectSetFunctions(inputs))
+                Self::open_select_set_functions(env, function, ctes, outer, traversal)
             }
             QuerySource::Subquery { select, .. } if select.ctes.is_empty() => {
                 Self::open_derived(env, source, ctes, outer, qualify, traversal)
@@ -209,6 +186,39 @@ impl<'a> Cursor<'a> {
                 ))
             }
         }
+    }
+
+    fn open_select_set_functions(
+        env: &SourceExecutionEnv<'a>,
+        function: &crate::sql::ast::FunctionCall,
+        ctes: &mut CteContext,
+        outer: Option<&BatchRow>,
+        traversal: cassie_storage::adapter::RowTraversal<'_>,
+    ) -> Result<Self, QueryError> {
+        let mut inputs = Vec::new();
+        for argument in &function.args {
+            let Expr::Function(call) = argument else {
+                return Err(QueryError::General(
+                    "invalid SELECT-list set function source".into(),
+                ));
+            };
+            let child = QuerySource::TableFunction {
+                name: call.name.clone(),
+                function: (**call).clone(),
+                lateral: true,
+                with_ordinality: false,
+                form: None,
+            };
+            inputs.push(Self::open(
+                env,
+                &child,
+                ctes,
+                outer,
+                false,
+                traversal.unnamed(),
+            )?);
+        }
+        Ok(Self::SelectSetFunctions(inputs))
     }
 
     fn open_derived(

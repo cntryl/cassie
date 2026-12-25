@@ -84,15 +84,7 @@ impl Cassie {
         ),
     ) -> Result<QueryExplainOutput, CassieError> {
         let (controls, authority) = scope;
-        let statement = match &statement.statement {
-            crate::sql::ast::QueryStatement::SessionObject(
-                crate::sql::ast::SessionObjectStatement::Execute(execute),
-            ) => self.prepared_sql_query(session, execute)?,
-            crate::sql::ast::QueryStatement::SessionObject(
-                crate::sql::ast::SessionObjectStatement::DeclareCursor(declare),
-            ) => (*declare.query).clone(),
-            _ => statement,
-        };
+        let statement = self.explain_target(session, statement)?;
         let (params, parameter_type_oids) = parameters;
         let admitted = crate::app::query_parameters::admit_parameter_types(
             self,
@@ -189,6 +181,22 @@ impl Cassie {
                 CassieError::ExplainReportDeadlineExceeded
             }
             error => error,
+        })
+    }
+
+    fn explain_target(
+        &self,
+        session: &CassieSession,
+        statement: crate::sql::ast::ParsedStatement,
+    ) -> Result<crate::sql::ast::ParsedStatement, CassieError> {
+        Ok(match &statement.statement {
+            crate::sql::ast::QueryStatement::SessionObject(
+                crate::sql::ast::SessionObjectStatement::Execute(execute),
+            ) => self.prepared_sql_query(session, execute)?,
+            crate::sql::ast::QueryStatement::SessionObject(
+                crate::sql::ast::SessionObjectStatement::DeclareCursor(declare),
+            ) => (*declare.query).clone(),
+            _ => statement,
         })
     }
 

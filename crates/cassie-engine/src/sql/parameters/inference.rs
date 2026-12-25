@@ -1,5 +1,6 @@
 //! Statement and operand traversal with shared scalar function input inference.
 
+use super::array_elements;
 use super::calculation_types;
 use super::compared_types;
 use super::function_inputs::{
@@ -363,6 +364,7 @@ pub(super) fn infer_parameter_type_oids_expr(
             expr, data_type, ..
         } => {
             oids.without_context_demands(|oids| {
+                array_elements::infer_cast(expr, data_type, oids);
                 infer_parameter_type_from_expected_expr(expr, data_type, oids);
             });
             infer_parameter_type_oids_expr(expr, field_types, catalog, oids);
@@ -670,6 +672,9 @@ pub(super) fn infer_parameter_type_from_expected_expr(
         }
         ast::Expr::Collate { expr, .. } => {
             infer_parameter_type_from_expected_expr(expr, data_type, oids);
+        }
+        ast::Expr::Function(function) if function.name == ast::ARRAY_CONSTRUCTOR_FUNCTION => {
+            array_elements::infer_expected(function, data_type, oids);
         }
         ast::Expr::Function(function)
             if function.name.eq_ignore_ascii_case("coalesce")

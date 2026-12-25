@@ -78,7 +78,11 @@ impl Fold<'_, '_> {
                 first()
             }),
             ast::Expr::IntegerNegate { width, .. } => Ok(Summary::known(oid(&width.data_type()))),
-            ast::Expr::Cast { data_type, .. } => Ok(Summary::known(oid(data_type))),
+            ast::Expr::Cast { data_type, .. } => {
+                let mut summary = Summary::known(oid(data_type));
+                summary.qualified |= self.is_enum_oid(summary.oid);
+                Ok(summary)
+            }
             ast::Expr::Collate { expr, .. } => self.expression(expr, frame),
             ast::Expr::ArraySubscript { subscripts, .. } => {
                 Ok(array_subscript_summary(first(), subscripts))

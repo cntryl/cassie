@@ -96,9 +96,7 @@ impl<'a> ColumnNumbers<'a> {
             // A REPEATABLE READ view lists the columns from before a change
             // that another session has made since.
             let columns = match midge.retained_row_schema(&collection.name)? {
-                Some(retained) if !lists(catalog, &collection.name, &current) => {
-                    numbered(retained)
-                }
+                Some(retained) if !lists(catalog, &collection.name, &current) => numbered(retained),
                 _ => current,
             };
             tables.insert(collection.name, columns);

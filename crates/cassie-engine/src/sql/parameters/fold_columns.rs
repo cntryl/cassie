@@ -18,16 +18,21 @@ impl Fold<'_, '_> {
         };
         let mut summary = Summary::known(column_oid);
         if !summary.qualified {
-            summary.qualified = u32::try_from(column_oid).is_ok_and(|type_oid| {
-                self.catalog.get_enum_type_by_oid(type_oid).is_some()
-                    || self.catalog.get_enum_type_by_array_oid(type_oid).is_some()
-                    || matches!(
-                        binder::parameter_data_type_for_oid(column_oid),
-                        Some(DataType::Array(_) | DataType::Json | DataType::Jsonb)
-                    )
-            });
+            summary.qualified = self.is_enum_oid(column_oid)
+                || matches!(
+                    binder::parameter_data_type_for_oid(column_oid),
+                    Some(DataType::Array(_) | DataType::Json | DataType::Jsonb)
+                );
         }
         summary
+    }
+
+    /// Whether `type_oid` names an enum type or an array of one.
+    pub(super) fn is_enum_oid(&self, type_oid: i32) -> bool {
+        u32::try_from(type_oid).is_ok_and(|type_oid| {
+            self.catalog.get_enum_type_by_oid(type_oid).is_some()
+                || self.catalog.get_enum_type_by_array_oid(type_oid).is_some()
+        })
     }
 
     /// A bare name that qualifies columns of this scope is a whole-row

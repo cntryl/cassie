@@ -450,3 +450,10 @@ mod sequence_relations;
 
 #[path = "pgwire_extended/transactions/repeatable_catalog_drops.rs"]
 mod repeatable_catalog_drops;
+
+#[path = "pgwire_extended/parameters/array_element_parameters.rs"]
+mod array_element_parameters;
+#[path = "pgwire_extended/parameters/outer_column_parameters.rs"]
+mod outer_column_parameters;
+#[path = "pgwire_extended/parameters/schema_qualified_parameters.rs"]
+mod schema_qualified_parameters;

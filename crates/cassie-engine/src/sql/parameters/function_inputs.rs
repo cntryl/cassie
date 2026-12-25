@@ -3,6 +3,7 @@
 //! Catalog signatures are borrowed, never copied with their stored bodies. Unknown
 //! finalization is local to an eligible COALESCE, not a statement-wide fallback.
 
+use super::array_elements;
 use super::compared_types::infer_compared_arguments;
 use super::inference::{infer_parameter_type_from_expected_expr, infer_parameter_type_oids_expr};
 use super::{
@@ -10,7 +11,7 @@ use super::{
     UNKNOWN_PARAMETER_TYPE_OID,
 };
 use crate::catalog::Catalog;
-use crate::sql::ast::{CallProcedureStatement, Expr, FunctionCall};
+use crate::sql::ast::{CallProcedureStatement, Expr, FunctionCall, ARRAY_CONSTRUCTOR_FUNCTION};
 use crate::sql::functions::{self, FunctionInputSignature, FunctionReturnType};
 use crate::sql::{binder, FieldTypeMap};
 use crate::types::DataType;
@@ -82,6 +83,10 @@ fn infer_inputs(
     catalog: &Catalog,
     inference: &mut ParameterInference,
 ) -> Result<(), ParameterAdmissionError> {
+    if function.name == ARRAY_CONSTRUCTOR_FUNCTION {
+        array_elements::infer(function, field_types, catalog, inference);
+        return Ok(());
+    }
     let cast = functions::primitive_casts::candidate(function);
     if let Some(cast) = &cast {
         if matches!(cast.data_type, DataType::Text | DataType::Varchar { .. }) {

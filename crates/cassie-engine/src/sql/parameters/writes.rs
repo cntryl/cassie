@@ -1,5 +1,6 @@
 //! The parameters of `INSERT`, `UPDATE` and `DELETE`.
 
+use super::array_elements;
 use super::inference::{
     infer_assignment_parameter_type_oids, infer_parameter_type_from_expected_expr,
     infer_parameter_type_oids_expr, infer_parameter_type_oids_query,
@@ -166,7 +167,8 @@ fn infer_insert_select_boolean_parameter_type_oids(
 
 /// A parameter that is itself a column of the inserted query takes the type of
 /// the column it is written to. `DISTINCT` and set operations compare rows, so
-/// there `PostgreSQL` gives it a type before that.
+/// there `PostgreSQL` gives it a type before that. So does an array that is a
+/// column of the query.
 fn infer_inserted_output_parameter_type_oids(
     select: &ast::SelectStatement,
     fields: &[FieldMeta],
@@ -184,12 +186,18 @@ fn infer_inserted_output_parameter_type_oids(
         return;
     }
     for (item, field) in select.projection.iter().zip(fields) {
-        if let ast::SelectItem::Expr {
-            expr: expr @ ast::Expr::Param(_),
-            ..
-        } = item
-        {
-            infer_parameter_type_from_expected_expr(expr, &field.data_type, oids);
+        match item {
+            ast::SelectItem::Expr {
+                expr: expr @ ast::Expr::Param(_),
+                ..
+            } => infer_parameter_type_from_expected_expr(expr, &field.data_type, oids),
+            // `ARRAY[...]`, which is a call in a select list.
+            ast::SelectItem::Function { function, .. }
+                if function.name == ast::ARRAY_CONSTRUCTOR_FUNCTION =>
+            {
+                array_elements::infer_expected(function, &field.data_type, oids);
+            }
+            _ => {}
         }
     }
 }

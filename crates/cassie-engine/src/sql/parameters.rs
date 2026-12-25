@@ -5,6 +5,7 @@ use crate::types::DataType;
 use cassie_binder::BindingContext;
 
 mod admission;
+mod array_elements;
 mod calculation_types;
 mod compared_types;
 mod diagnostics;
@@ -45,6 +46,11 @@ struct ParameterInference<'a> {
     failure: Option<ParameterAdmissionError>,
     /// The `WITH` queries in scope, outer ones first.
     with_queries: Vec<ast::CommonTableExpression>,
+    /// The types that array constructors give their open parameters once every
+    /// other context has been read.
+    array_elements: Vec<(usize, DataType)>,
+    /// Parameters of arrays that are text arrays where no element gives a type.
+    text_array_elements: Vec<usize>,
 }
 
 impl ParameterInference<'_> {
@@ -58,6 +64,8 @@ impl ParameterInference<'_> {
             controls: None,
             failure: None,
             with_queries: Vec::new(),
+            array_elements: Vec::new(),
+            text_array_elements: Vec::new(),
         }
     }
 
@@ -74,7 +82,23 @@ impl ParameterInference<'_> {
         true
     }
 
+    fn type_array_elements(&mut self) {
+        let mut elements = std::mem::take(&mut self.array_elements);
+        let texts = std::mem::take(&mut self.text_array_elements);
+        elements.extend(texts.into_iter().map(|index| (index, DataType::Text)));
+        self.without_context_demands(|oids| {
+            for (index, data_type) in elements {
+                inference::infer_parameter_type_from_expected_expr(
+                    &ast::Expr::Param(index),
+                    &data_type,
+                    oids,
+                );
+            }
+        });
+    }
+
     fn finish_pass(&mut self) -> Result<(), ParameterAdmissionError> {
+        self.type_array_elements();
         self.check();
         self.failure.take().map_or(Ok(()), Err)
     }
@@ -202,6 +226,7 @@ pub(crate) fn contextual_string_parameter_type_oids(
     let mut inference = ParameterInference::new(parameter_type_oids(statement, &[]));
     inference.scope = Some(scope);
     infer_parameter_type_oids_query(&statement.statement, catalog, &mut inference);
+    inference.type_array_elements();
     inference.oids
 }
 
@@ -212,6 +237,7 @@ fn infer_parameter_types_with_catalog(
 ) -> ParameterInference<'static> {
     let mut inference = ParameterInference::new(parameter_type_oids(statement, provided));
     infer_parameter_type_oids_query(&statement.statement, catalog, &mut inference);
+    inference.type_array_elements();
     inference
 }
 
@@ -481,6 +507,8 @@ fn checked_legacy_parameter_types(
         controls: _,
         failure: _,
         with_queries: _,
+        array_elements: _,
+        text_array_elements: _,
     } = value;
     drop(context_demands);
     drop(demand_memory);
@@ -581,6 +609,8 @@ impl<'a> AccountedInference<'a> {
                 controls: Some(controls),
                 failure: None,
                 with_queries: Vec::new(),
+                array_elements: Vec::new(),
+                text_array_elements: Vec::new(),
             },
             oid_memory: oids.reservation,
             demand_memory: demands.reservation,

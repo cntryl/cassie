@@ -163,6 +163,15 @@ pub(super) fn infer_quantified(
         (value, ast::Expr::Param(_)) => known(value)
             .and_then(|value| array_of(&value))
             .map(|data_type| (right, data_type)),
+        (value, ast::Expr::Function(function))
+            if function.name == ast::ARRAY_CONSTRUCTOR_FUNCTION =>
+        {
+            // The elements are compared with `value`. The array stays undecided.
+            if let Some(data_type) = known(value).and_then(|value| array_of(&value)) {
+                infer_parameter_type_from_expected_expr(right, &data_type, oids);
+            }
+            None
+        }
         _ => None,
     };
     let Some((parameter, data_type)) = typed else {

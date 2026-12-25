@@ -495,5 +495,11 @@ mod staged_drop_columns;
 #[path = "sql_mutations/types/selected_literals.rs"]
 mod type_selected_literals;
 
+#[path = "sql_mutations/types/assigned_float_integers.rs"]
+mod type_assigned_float_integers;
+
+#[path = "sql_mutations/types/fraction_casts.rs"]
+mod type_fraction_casts;
+
 #[path = "sql_mutations/types/assigned_number_arrays.rs"]
 mod type_assigned_number_arrays;

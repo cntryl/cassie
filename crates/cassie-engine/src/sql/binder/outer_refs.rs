@@ -77,8 +77,9 @@ pub(crate) fn qualify_function_body(
     walk.expr(body, &level)
 }
 
-/// A copy of `statement` for parameter typing, in which each such reference is
-/// also cast to its column's type. `None` when there is none.
+/// A copy of `statement` for parameter typing, in which each such reference,
+/// and each other one to a column of an enclosing query, is also cast to its
+/// column's type. `None` when there is none.
 pub(crate) fn typed_outer_refs(
     statement: &ParsedStatement,
     catalog: &Catalog,
@@ -475,6 +476,12 @@ impl<'a> Walk<'a> {
             }
             if let Some(found) = self.resolve(name, local)? {
                 *expr = column(found.name(), found.data_type.filter(|_| self.typed));
+            } else if let Some(data_type) = self
+                .schema_qualified_type(name, local)
+                .or_else(|| self.outer_type(name, local))
+            {
+                *expr = column(std::mem::take(name), Some(data_type));
+                self.changed = true;
             }
             self.rename_reference(expr, local)?;
             let written = match &*expr {
@@ -546,6 +553,63 @@ impl<'a> Walk<'a> {
         }
         self.read_past(&between)?;
         Ok(Some(reference))
+    }
+
+    /// The type of the column that `name` reads from an enclosing query, for
+    /// parameter typing only, so that a parameter beside it takes that type.
+    /// `None` where this level supplies `name`, or only binding knows.
+    fn outer_type(&self, name: &str, local: &Level) -> Option<DataType> {
+        if !self.typed || self.enclosing.is_empty() {
+            return None;
+        }
+        let level = self.enclosing.get(self.level_of(name, local)?)?;
+        columns::type_of(name, &self.relations(level))
+    }
+
+    /// The type of the column that `name`, written with its schema, reads, for
+    /// parameter typing: `public.t.c` reads `t` of a `FROM t` that the search
+    /// path finds there.
+    fn schema_qualified_type(&self, name: &str, local: &Level) -> Option<DataType> {
+        if !self.typed {
+            return None;
+        }
+        let path = ColumnIdentifierPath::parse(name).ok()?;
+        if path.namespace_prefix_keys().len() < 2 {
+            return None;
+        }
+        let lookup = path.lookup_key();
+        let qualifier = lookup
+            .strip_suffix(&path.field_lookup_key())?
+            .strip_suffix('.')?;
+        let (level, table) = std::iter::once(local)
+            .chain(self.enclosing.iter().rev())
+            .find_map(|level| {
+                let mut sources = level.sources.iter();
+                sources
+                    .find_map(|source| self.table_named(source, qualifier))
+                    .map(|table| (level, table))
+            })?;
+        let mut relations = Vec::new();
+        self.sources(level.ctes).relations(table, &mut relations);
+        columns::type_of(name, &relations)
+    }
+
+    /// The table of `source` without an alias that `qualifier` names.
+    fn table_named<'s>(&self, source: &'s QuerySource, qualifier: &str) -> Option<&'s QuerySource> {
+        match source {
+            QuerySource::Collection(path) => {
+                let name = super::resolve_relation_path(path, self.catalog, self.context).ok()?;
+                crate::catalog::qualifier_variants(&name)
+                    .iter()
+                    .any(|candidate| candidate == qualifier)
+                    .then_some(source)
+            }
+            QuerySource::TableSample { source, .. } => self.table_named(source, qualifier),
+            QuerySource::Join { left, right, .. } => self
+                .table_named(left, qualifier)
+                .or_else(|| self.table_named(right, qualifier)),
+            _ => None,
+        }
     }
 
     /// The argument `id` of the function whose body is walked, which a bare

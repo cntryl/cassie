@@ -69,6 +69,11 @@ refused with `42804`, while an unknown literal takes the type of the column.
 A name in `ALTER COLUMN ... TYPE ... USING` means a column that the table had
 before the statement. Any other name refuses the statement with `42703`, or with
 `42P01` when it names another table, and nothing changes.
+A number that is assigned to a `smallint`, `integer` or `bigint` column, also to
+an element of an integer array, is rounded as in PostgreSQL: a `double precision`
+or `real` value half to even (`2.5` is stored as `2`), a `numeric` value half
+away from zero (`2.5` is stored as `3`). `NaN` and infinity of the floating point
+types and a value outside the range fail with `22003`.
 
 Known limits: `INSERT ... SELECT` from a `json` column stores the spacing of
 `jsonb` output, and refuses an array of an enum or composite type. `COPY`

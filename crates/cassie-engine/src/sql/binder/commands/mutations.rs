@@ -7,8 +7,8 @@
 
 use super::super::boolean_bindings::{row_image_fields, source_types};
 use super::super::boolean_contexts::{resolve_nested_source, retain_resolved_relations};
-use super::super::sequence_relations::{truncated_relation, written_relation};
 use super::super::outer_refs::untyped_nulls;
+use super::super::sequence_relations::{truncated_relation, written_relation};
 use super::super::{
     bind_select, coalesce_results::ResultTypes, virtual_views, wildcard, BindingContext, Catalog,
     CollectionSchema, CteScope, Expr, HashMap, HashSet, SelectItem,

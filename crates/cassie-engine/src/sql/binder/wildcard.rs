@@ -435,10 +435,12 @@ fn select_fields(
                 parameter_types,
                 outer_fields,
             )?;
+            if outer_fields.is_some() || select.projection.iter().any(is_qualified_star) {
+                append_source_qualifiers(&select.source, catalog, &cte_schemas, &mut schema)?;
+            }
             if let Some(outer) = outer_fields {
                 // Inner names precede outer names; outer fields are available
                 // only for typing explicit items, never wildcard expansion.
-                append_source_qualifiers(&select.source, catalog, &cte_schemas, &mut schema)?;
                 schema.fields.extend(outer.fields.iter().cloned());
             }
             lookup = Some(schema);
@@ -446,7 +448,7 @@ fn select_fields(
         if let Some(schema) = &lookup {
             fields.extend(
                 infer_projection_schema_with_parameters(
-                    std::slice::from_ref(item),
+                    &listed_items(item, &select.source, catalog, &scope)?,
                     schema,
                     user_functions,
                     parameter_types,
@@ -467,6 +469,39 @@ fn select_fields(
         super::inference::resolve_set_types(&mut fields, &right);
     }
     Ok(fields)
+}
+
+fn is_qualified_star(item: &SelectItem) -> bool {
+    matches!(item, SelectItem::Column { name, .. }
+        if crate::sql::ColumnIdentifierPath::is_qualified_wildcard(name))
+}
+
+/// The items that `item` of a list over `source` stands for: each column of the
+/// relation of a `relation.*`, else `item` itself.
+fn listed_items(
+    item: &SelectItem,
+    source: &QuerySource,
+    catalog: &Catalog,
+    scope: &WildcardScope,
+) -> Result<Vec<SelectItem>, CassieError> {
+    let SelectItem::Column { name, .. } = item else {
+        return Ok(vec![item.clone()]);
+    };
+    if !is_qualified_star(item) {
+        return Ok(vec![item.clone()]);
+    }
+    let ctes: super::CteScope<'_> = scope
+        .iter()
+        .map(|(name, fields)| {
+            let binding = super::CteBinding {
+                visible: fields.iter().map(|field| field.name.clone()).collect(),
+                row_fields: fields.clone(),
+                identities: Vec::new(),
+            };
+            (name.clone(), binding)
+        })
+        .collect();
+    super::aliases::qualified_wildcard_projection_items(name, source, catalog, &ctes)
 }
 
 fn source_fields(

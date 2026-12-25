@@ -157,6 +157,9 @@ impl Walk<'_> {
                     update.alias.as_deref(),
                     update.returning_aliases.as_ref(),
                 );
+                if update.alias.is_none() {
+                    names.folded.extend(self.schema_spellings(&update.table));
+                }
                 if let Some(source) = &update.from {
                     self.source_names(&source.source, &mut names)?;
                 }
@@ -177,6 +180,9 @@ impl Walk<'_> {
                     delete.alias.as_deref(),
                     delete.returning_aliases.as_ref(),
                 );
+                if delete.alias.is_none() {
+                    names.folded.extend(self.schema_spellings(&delete.table));
+                }
                 if let Some(source) = &delete.using {
                     self.source_names(&source.source, &mut names)?;
                 }
@@ -207,6 +213,15 @@ impl Walk<'_> {
         }
     }
 
+    /// The names of the table of a write with its schema, as in
+    /// `public.t.c`, which its clauses can use where no alias hides it.
+    fn schema_spellings(&self, table: &crate::sql::ast::IdentifierPath) -> Vec<String> {
+        super::resolve_relation_path(table, self.catalog, self.context).map_or_else(
+            |_| Vec::new(),
+            |name| crate::catalog::qualifier_variants(&name),
+        )
+    }
+
     fn merge_names(
         &self,
         merge: &crate::sql::ast::MergeStatement,
@@ -219,6 +234,9 @@ impl Walk<'_> {
         names
             .folded
             .extend(merge.alias.as_deref().map(target_alias));
+        if merge.alias.is_none() {
+            names.folded.extend(self.schema_spellings(&merge.table));
+        }
         self.source_names(&merge.source.source, &mut names)?;
         self.expression(&merge.on, &names, true)?;
         for clause in &merge.clauses {

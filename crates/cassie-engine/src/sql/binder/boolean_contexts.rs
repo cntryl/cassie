@@ -802,6 +802,7 @@ fn validate_cast(
         *identity,
         types.controls(),
     )?;
+    super::array_element_casts::push_down(expr, data_type, types);
     if matches!(expr.as_ref(), Expr::NumericLiteral(_)) {
         validate_numeric_literal_cast(data_type, *identity)?;
     } else if matches!(

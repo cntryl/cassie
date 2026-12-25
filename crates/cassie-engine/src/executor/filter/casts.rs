@@ -434,8 +434,9 @@ fn varchar(
     })
 }
 
-/// Conversions from exact integer NUMERIC tokens stay in the folding/runtime
-/// phase. They must never acquire unknown-string input semantics.
+/// Conversions from exact NUMERIC tokens stay in the folding/runtime phase.
+/// They must never acquire unknown-string input semantics: an integer type
+/// rounds a fraction and refuses a value out of its range, as `numeric` does.
 pub(super) fn numeric_literal(
     input: &str,
     target: &DataType,

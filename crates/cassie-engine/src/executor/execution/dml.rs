@@ -383,29 +383,35 @@ pub(super) fn unknown_literal_value(
     }
 }
 
-/// The assignment cast of a native `numeric` or `real` value into a
-/// `double precision` or integer column.
+/// The assignment cast of a number into a `double precision` or integer column,
+/// also one of a domain. A `double precision` or `real` value is rounded half to
+/// even and a `numeric` value half away from zero, as `PostgreSQL` does.
 fn numeric_assignment(value: &Value, data_type: &DataType) -> Result<Option<Value>, QueryError> {
     if !is_numeric_assignment(value, data_type) {
         return Ok(None);
     }
-    crate::executor::filter::cast_value(value, data_type).map(Some)
+    crate::executor::filter::cast_value(value, data_type.flattened()).map(Some)
 }
 
 fn is_numeric_assignment(value: &Value, data_type: &DataType) -> bool {
     use crate::types::extended::ExtendedType;
     use crate::types::typed::TypedValue;
-    matches!(
-        value,
-        Value::Typed(TypedValue::Numeric(_) | TypedValue::Real(_)) | Value::Float64(_)
-    ) && matches!(
-        data_type,
-        DataType::Float
-            | DataType::SmallInt
-            | DataType::Int
-            | DataType::BigInt
-            | DataType::Extended(ExtendedType::Numeric(_) | ExtendedType::Real)
-    )
+    let target = data_type.flattened();
+    let is_integer = matches!(
+        target,
+        DataType::SmallInt | DataType::Int | DataType::BigInt
+    );
+    let is_decimal = matches!(
+        target,
+        DataType::Extended(ExtendedType::Numeric(_) | ExtendedType::Real)
+    );
+    match value {
+        Value::Float64(_) => is_integer || is_decimal,
+        Value::Typed(TypedValue::Numeric(_) | TypedValue::Real(_)) => {
+            is_integer || is_decimal || *target == DataType::Float
+        }
+        _ => false,
+    }
 }
 
 /// Coerces a pgvector-style text literal such as `'[1,2,3]'` into a JSON array.
@@ -445,23 +451,6 @@ fn update_assignment_to_json(
     schema: &CollectionSchema,
     session: Option<&CassieSession>,
 ) -> Result<serde_json::Value, QueryError> {
-    if let Some(field_meta) = schema
-        .fields
-        .iter()
-        .find(|candidate| candidate.name == field)
-    {
-        if matches!(
-            field_meta.data_type,
-            DataType::SmallInt | DataType::Int | DataType::BigInt
-        ) {
-            if let Value::Float64(number) = value {
-                if let Some(integer) = integral_json_number(*number) {
-                    return Ok(serde_json::Value::Number(integer));
-                }
-            }
-        }
-    }
-
     if let Some(field_meta) = schema
         .fields
         .iter()

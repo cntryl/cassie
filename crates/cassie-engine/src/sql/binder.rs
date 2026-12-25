@@ -1,4 +1,5 @@
 mod array_assignment;
+mod array_element_casts;
 pub(crate) mod array_outputs;
 #[path = "binder/array_subscripts.rs"]
 mod array_subscripts;

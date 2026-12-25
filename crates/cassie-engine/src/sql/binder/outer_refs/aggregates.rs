@@ -211,7 +211,7 @@ impl Walk<'_> {
 
     /// The innermost level that supplies `name`, or `None` where the columns of
     /// a level in between are not known.
-    fn level_of(&self, name: &str, local: &Level) -> Option<usize> {
+    pub(super) fn level_of(&self, name: &str, local: &Level) -> Option<usize> {
         let path = ColumnIdentifierPath::parse(name).ok()?;
         let depth = self.enclosing.len();
         let levels = (0..=depth)

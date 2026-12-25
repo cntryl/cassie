@@ -1,10 +1,11 @@
 //! The rows of the relations that a write reads: in its `RETURNING` list, the
 //! name of a relation stands for its row (#2272).
 
+use super::super::resolve_relation_path;
 use super::super::whole_row::row_constructor;
 use super::mutations::{collection_qualifier, names_cte, relation_key};
 use super::source_columns::source_leaves;
-use super::{resolve_relation_path, virtual_views, BindingContext, Catalog, Expr};
+use super::{virtual_views, BindingContext, Catalog, Expr};
 use crate::sql::ast::{
     CastIdentity, CommonTableExpression, FunctionCall, IdentifierPath, JoinKind,
     MutationSourceField, QuerySource, NAMED_ROW_FUNCTION,
@@ -58,7 +59,12 @@ impl<'a> SourceRows<'a> {
             .ok()
             .and_then(|table| catalog.get_schema(&table));
         let mut columns = Vec::new();
-        let known = source_leaves((self.source, None), self.queries, (catalog, context), &mut columns);
+        let known = source_leaves(
+            (self.source, None),
+            self.queries,
+            (catalog, context),
+            &mut columns,
+        );
         let (Some(target), Ok(())) = (target, known) else {
             return Ok(None);
         };
@@ -162,7 +168,12 @@ impl<'a> SourceRows<'a> {
         (catalog, context): (&Catalog, &BindingContext),
     ) -> Result<Vec<MutationSourceField>, CassieError> {
         let mut fields = Vec::new();
-        source_leaves((source, None), self.queries, (catalog, context), &mut fields)?;
+        source_leaves(
+            (source, None),
+            self.queries,
+            (catalog, context),
+            &mut fields,
+        )?;
         fields.retain(|field| !field.hidden);
         Ok(fields)
     }

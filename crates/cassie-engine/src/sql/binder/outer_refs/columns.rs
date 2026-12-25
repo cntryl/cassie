@@ -612,6 +612,11 @@ pub(super) fn table_qualifier(path: &IdentifierPath) -> String {
         })
 }
 
+/// The type of the column that `name` reads from `relations`.
+pub(super) fn type_of(name: &str, relations: &[Relation]) -> Option<DataType> {
+    column_named(name, relations).and_then(|column| column.data_type.clone())
+}
+
 /// The column that `name` reads from `relations`.
 fn column_named<'r>(name: &str, relations: &'r [Relation]) -> Option<&'r Column> {
     named(relations, name)

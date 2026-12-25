@@ -1,6 +1,6 @@
 //! Open issues about window: each test shows the right answers.
 
-use crate::support_sql_script::{Database, sql};
+use crate::support_sql_script::{sql, Database};
 
 /// Refs #2339.
 #[test]
@@ -22,7 +22,7 @@ fn should_use_a_window_function_inside_an_expression() {
         )
         .returns(&["1|first", "2|other"]),
         sql("SELECT id FROM t ORDER BY row_number() OVER (ORDER BY id DESC)").returns(&["2", "1"]),
-        sql("SELECT id, n - lag(n) OVER (ORDER BY id) AS delta FROM t ORDER BY 2")
+        sql("SELECT id, n - lag(n) OVER (ORDER BY id) AS delta FROM t ORDER BY 2 NULLS FIRST")
             .names(&["id", "delta"])
             .types(&[23, 23])
             .returns(&["1|NULL", "2|2"]),

@@ -3,7 +3,11 @@
 use super::SqlError;
 
 pub(super) fn primary_key_timing_error(raw: &str, error: SqlError) -> SqlError {
-    if error.message() != "unsupported tokens after field list" {
+    if error.message() != "unsupported tokens after field list"
+        && !error
+            .message()
+            .starts_with("unsupported constraint index option '")
+    {
         return error;
     }
     let Some((_, end)) =

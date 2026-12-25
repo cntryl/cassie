@@ -744,6 +744,20 @@ pub fn canonical_field_value(
                 .map(types::char_text::canonical_char_text)
                 .map(|text| serde_json::Value::String(text.to_string()));
         }
+        DataType::Array(element)
+            if matches!(
+                element.flattened(),
+                DataType::Extended(
+                    types::extended::ExtendedType::TimestampTz { .. }
+                        | types::extended::ExtendedType::TimeTz { .. }
+                )
+            ) =>
+        {
+            // Older rows held a string in place of the typed instant. Compare
+            // their keys in the same representation, preserving array bounds.
+            let array = types::SqlArray::from_storage_json_typed(value, element).ok()?;
+            return Some(array.to_storage_json());
+        }
         data_type @ DataType::Extended(_) => {
             return types::stored_text::stored_text(value.as_str()?, data_type)
                 .map(serde_json::Value::String);

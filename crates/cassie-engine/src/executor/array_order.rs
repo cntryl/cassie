@@ -341,7 +341,19 @@ pub(super) fn compare<R: RowAccess + ?Sized>(
     let (left_type, right_type) = comparison_types(row, left, right, functions, local_args)?;
     let left = array_value(left.1, &left_type)?;
     let right = array_value(right.1, &right_type)?;
-    crate::executor::filter::compare_sql_arrays(&left, &right)
+    compare_elements(&left, &right, &left_type, &right_type)
+}
+
+fn compare_elements(
+    left: &SqlArray,
+    right: &SqlArray,
+    left_type: &DataType,
+    right_type: &DataType,
+) -> Option<Ordering> {
+    use crate::types::stored_text::stored_time_type;
+    let kind =
+        stored_time_type(left_type).filter(|kind| stored_time_type(right_type) == Some(*kind));
+    super::filter::array_operators::compare_with_kind(left, right, kind)
 }
 
 pub(super) fn compare_with_controls<R: RowAccess + ?Sized>(
@@ -371,9 +383,12 @@ pub(super) fn compare_with_controls<R: RowAccess + ?Sized>(
             controls,
         );
     }
-    let left = left_array.clone();
-    let right = right_array.clone();
-    Ok(crate::executor::filter::compare_sql_arrays(&left, &right))
+    Ok(compare_elements(
+        left_array,
+        right_array,
+        &left_type,
+        &right_type,
+    ))
 }
 
 pub(super) enum DirectArrayComparison {

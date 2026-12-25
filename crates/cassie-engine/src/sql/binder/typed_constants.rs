@@ -220,7 +220,15 @@ fn type_elements(
         (&*value, types.expression_type(elements))
     {
         if let Some(typed) = typed_literal(text, element.flattened())? {
-            *value = typed;
+            // A textual DATE carrier can sort differently from its date,
+            // for example at the transition from year 9999 to year 10000.
+            *value = if matches!(typed, Expr::StringLiteral(_))
+                && stored_text::stored_time_type(&element).is_some()
+            {
+                cast(typed, *element)
+            } else {
+                typed
+            };
         }
         return Ok(());
     }

@@ -29,7 +29,9 @@ fn should_refuse_a_time_that_a_unique_array_already_holds_as_text() {
 
     // Act
     let inserted = fixture
-        .execute(&format!("INSERT INTO t VALUES (2, ARRAY['{TIME}'])"))
+        .execute(&format!(
+            "INSERT INTO t VALUES (2, ARRAY['{TIME}']::TIMESTAMPTZ[])"
+        ))
         .map(|result| result.command().to_owned())
         .map_err(|error| error.sql_state().to_owned());
 

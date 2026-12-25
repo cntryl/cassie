@@ -189,11 +189,14 @@ fn should_compare_distant_dates_inside_arrays_by_their_value() {
         "CREATE TABLE t (d DATE[])",
         "INSERT INTO t VALUES ('{10001-01-01}')",
     ]);
-    let statement =
-        sql("SELECT d > ARRAY['2020-01-01'::date], '2020-01-01' < ANY(d) FROM t").returns(&["t|t"]);
+    let script = [
+        sql("SELECT d > ARRAY['2020-01-01'::date], '2020-01-01' < ANY(d) FROM t").returns(&["t|t"]),
+        sql("SELECT d > '{9999-12-31}', d = '{10001-01-01}', d < '{10002-01-01}' FROM t")
+            .returns(&["t|t|t"]),
+    ];
 
     // Act
-    let differences = database.differences(&[statement]);
+    let differences = database.differences(&script);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");

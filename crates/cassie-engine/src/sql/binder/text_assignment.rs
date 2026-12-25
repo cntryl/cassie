@@ -31,7 +31,11 @@ pub(super) fn assignment(expression: &mut Expr, types: &ResultTypes, target: &Da
     };
     *expression = Expr::Cast {
         expr: Box::new(std::mem::replace(expression, Expr::Null)),
-        data_type: DataType::Text,
+        data_type: if *target == DataType::Name && source == DataType::Boolean {
+            DataType::Name
+        } else {
+            DataType::Text
+        },
         source_type: Some(source),
         identity: CastIdentity::Scalar,
     };

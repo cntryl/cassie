@@ -79,7 +79,7 @@ use vector_distance::vector_distance;
 #[path = "filter/array_identity.rs"]
 mod array_identity;
 #[path = "filter/array_operators.rs"]
-mod array_operators;
+pub(super) mod array_operators;
 
 pub(crate) fn compare_sql_arrays(
     left: &crate::types::SqlArray,

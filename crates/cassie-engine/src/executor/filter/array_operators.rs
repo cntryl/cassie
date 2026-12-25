@@ -205,8 +205,22 @@ fn compare_result(
 }
 
 pub(crate) fn compare_arrays(left: &SqlArray, right: &SqlArray) -> Option<std::cmp::Ordering> {
+    compare_with_kind(left, right, None)
+}
+
+pub(in crate::executor) fn compare_with_kind(
+    left: &SqlArray,
+    right: &SqlArray,
+    kind: Option<crate::types::extended::ExtendedType>,
+) -> Option<std::cmp::Ordering> {
     for (left_element, right_element) in left.elements().iter().zip(right.elements()) {
-        let ordering = compare_elements(left_element, right_element)?;
+        let ordering = if let Some(kind) = kind {
+            let left = super::temporal::arrays::read(left_element.clone(), kind);
+            let right = super::temporal::arrays::read(right_element.clone(), kind);
+            compare_elements(&left, &right)?
+        } else {
+            compare_elements(left_element, right_element)?
+        };
         if !ordering.is_eq() {
             return Some(ordering);
         }

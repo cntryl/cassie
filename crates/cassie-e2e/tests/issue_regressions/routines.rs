@@ -163,6 +163,8 @@ fn should_resolve_a_table_reading_function_in_an_updated_subscript() {
     let script = [
         sql("UPDATE arr SET a[two()] = 9").completes("UPDATE 1"),
         sql("SELECT a FROM arr").returns(&["{1,9,3}"]),
+        sql("UPDATE arr SET a[1:two()] = ARRAY[7, 8]").completes("UPDATE 1"),
+        sql("SELECT a FROM arr").returns(&["{7,8,3}"]),
     ];
 
     // Act

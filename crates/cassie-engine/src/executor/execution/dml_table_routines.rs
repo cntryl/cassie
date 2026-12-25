@@ -24,18 +24,33 @@ pub(super) fn runs_subqueries(expr: &Expr, functions: &HashMap<String, FunctionM
     )
 }
 
+/// All expressions that determine which value is written and where it goes.
+pub(super) fn update_expressions(update: &UpdateStatement) -> impl Iterator<Item = &Expr> {
+    use crate::sql::ast::ArraySubscript;
+    let bounds = update
+        .array_targets
+        .iter()
+        .flat_map(|target| &target.subscripts)
+        .flat_map(|subscript| match subscript {
+            ArraySubscript::Index(index) => [Some(index), None],
+            ArraySubscript::Slice { lower, upper } => [lower.as_ref(), upper.as_ref()],
+        })
+        .flatten();
+    update
+        .assignments
+        .iter()
+        .map(|(_, value)| value)
+        .chain(&update.filter)
+        .chain(bounds)
+}
+
 /// Whether `update` takes the path that runs subqueries.
 pub(super) fn update_needs_join(
     update: &UpdateStatement,
     functions: &HashMap<String, FunctionMeta>,
 ) -> bool {
     super::dml_joined_update::update_is_joined(update)
-        || update
-            .assignments
-            .iter()
-            .map(|(_, value)| value)
-            .chain(&update.filter)
-            .any(|expr| runs_subqueries(expr, functions))
+        || update_expressions(update).any(|expr| runs_subqueries(expr, functions))
 }
 
 /// Whether `delete` takes the path that runs subqueries.
@@ -55,11 +70,7 @@ pub(super) fn check_update(
     functions: &HashMap<String, FunctionMeta>,
     update: &UpdateStatement,
 ) -> Result<(), QueryError> {
-    let expressions = update
-        .assignments
-        .iter()
-        .map(|(_, value)| value)
-        .chain(&update.filter);
+    let expressions = update_expressions(update);
     refuse_reading_the_target(
         catalog,
         functions,

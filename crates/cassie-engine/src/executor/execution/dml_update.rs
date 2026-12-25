@@ -263,11 +263,7 @@ fn expression_needs_snapshot(
             &statement.returning,
             user_functions,
         )
-        || statement
-            .assignments
-            .iter()
-            .map(|(_, expr)| expr)
-            .chain(&statement.filter)
+        || super::dml_table_routines::update_expressions(statement)
             .any(|expr| super::dml_table_routines::runs_subqueries(expr, user_functions))
 }
 
@@ -592,7 +588,24 @@ pub(super) fn updated_payload_from_row(
                 &array_target.subscripts,
                 &value,
                 matches!(expr, Expr::StringLiteral(_)),
-                (row, params, user_functions, session),
+                (
+                    &|bound: &Expr| {
+                        if let Some((scope, subqueries)) = target.joined {
+                            super::dml_subqueries::evaluate_joined(scope, subqueries, row, bound)
+                        } else {
+                            filter::evaluate_expr_value(
+                                row,
+                                bound,
+                                params,
+                                None,
+                                user_functions,
+                                session,
+                                None,
+                            )
+                        }
+                    },
+                    session,
+                ),
                 schema,
             )?;
         } else {
@@ -627,27 +640,19 @@ fn apply_array_update_value(
     assigned: &Value,
     assigned_unknown_literal: bool,
     evaluation: (
-        &BatchRow,
-        &[Value],
-        &HashMap<String, FunctionMeta>,
+        &impl Fn(&Expr) -> Result<Value, QueryError>,
         Option<&CassieSession>,
     ),
     schema: &CollectionSchema,
 ) -> Result<(), QueryError> {
-    let (row, params, user_functions, session) = evaluation;
+    let (evaluate, session) = evaluation;
     let field_schema = schema
         .fields
         .iter()
         .find(|candidate| candidate.name == field)
         .ok_or_else(|| QueryError::General(format!("array UPDATE column '{field}' is missing")))?;
     if field_schema.data_type == crate::types::DataType::Jsonb {
-        return apply_jsonb_update_value(
-            payload,
-            field,
-            subscripts,
-            assigned,
-            (row, params, user_functions, session),
-        );
+        return apply_jsonb_update_value(payload, field, subscripts, assigned, evaluation);
     }
     let crate::types::DataType::Array(element_type) = &field_schema.data_type else {
         return Err(QueryError::General(format!(
@@ -664,7 +669,7 @@ fn apply_array_update_value(
         .map_err(map_array_error)?;
     match &subscripts[0] {
         crate::sql::ast::ArraySubscript::Index(expression) => {
-            let index = evaluate_array_bound(expression, row, params, user_functions, session)?;
+            let index = array_index(&evaluate(expression)?)?;
             let assigned = if assigned_unknown_literal {
                 super::unknown_literal_value(assigned.clone(), element_type, session)?
             } else {
@@ -698,16 +703,12 @@ fn apply_array_update_value(
             };
             let lower = lower
                 .as_ref()
-                .map(|expression| {
-                    evaluate_array_bound(expression, row, params, user_functions, session)
-                })
+                .map(|expression| array_index(&evaluate(expression)?))
                 .transpose()?
                 .unwrap_or(default_lower);
             let upper = upper
                 .as_ref()
-                .map(|expression| {
-                    evaluate_array_bound(expression, row, params, user_functions, session)
-                })
+                .map(|expression| array_index(&evaluate(expression)?))
                 .transpose()?
                 .unwrap_or(default_upper);
             let assigned = if assigned_unknown_literal {
@@ -733,13 +734,11 @@ fn apply_jsonb_update_value(
     subscripts: &[crate::sql::ast::ArraySubscript],
     assigned: &Value,
     evaluation: (
-        &BatchRow,
-        &[Value],
-        &HashMap<String, FunctionMeta>,
+        &impl Fn(&Expr) -> Result<Value, QueryError>,
         Option<&CassieSession>,
     ),
 ) -> Result<(), QueryError> {
-    let (row, params, user_functions, session) = evaluation;
+    let (evaluate, session) = evaluation;
     let mut document = payload
         .get(field)
         .cloned()
@@ -753,8 +752,7 @@ fn apply_jsonb_update_value(
                 "JSONB subscripting does not support slices".into(),
             ));
         };
-        let index =
-            filter::evaluate_expr_value(row, index, params, None, user_functions, session, None)?;
+        let index = evaluate(index)?;
         match index {
             Value::String(key) => path.push(JsonbSubscript::Key(key)),
             Value::Int64(index) => {
@@ -839,6 +837,10 @@ pub(super) fn evaluate_array_bound(
 ) -> Result<i32, QueryError> {
     let value =
         filter::evaluate_expr_value(row, expression, params, None, user_functions, session, None)?;
+    array_index(&value)
+}
+
+fn array_index(value: &Value) -> Result<i32, QueryError> {
     let index = value
         .as_i64()
         .and_then(|index| i32::try_from(index).ok())

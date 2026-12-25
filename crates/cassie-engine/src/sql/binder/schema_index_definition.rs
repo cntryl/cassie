@@ -119,7 +119,10 @@ impl IndexDefinition {
         if expressions.any(reads_retyped) {
             let table = BoundTable::new(schema, catalog, context)?;
             definition
-                .map(|expression, is_predicate| table.unbind(expression, is_predicate))?
+                .map(|expression, is_predicate| {
+                    let unbound = table.unbind(expression, is_predicate)?;
+                    Ok(table.preserve_temporal_operands(&unbound))
+                })?
                 .bind(altered, catalog, context)?
                 .store_in(&mut index)?;
         }
@@ -348,6 +351,32 @@ impl<'a> BoundTable<'a> {
         }
     }
 
+    /// A comparison constant keeps its original SQL type across ALTER TYPE.
+    /// Otherwise a stored instant can silently turn into a timestamp without
+    /// a zone and change the set of rows covered by the predicate.
+    fn preserve_temporal_operands(&self, expression: &Expr) -> Expr {
+        let mut expression =
+            expression.map_children(|child| self.preserve_temporal_operands(child));
+        if let Expr::Binary { left, op, right } = &mut expression {
+            if super::typed_constants::is_comparison(op) {
+                let preserve = |value: &mut Expr, other: &Expr| {
+                    if matches!(value, Expr::StringLiteral(_)) {
+                        if let Some(kind) = self
+                            .types
+                            .expression_type(other)
+                            .filter(crate::types::stored_text::follows_session)
+                        {
+                            super::source_bindings::cast_input(value, &kind, &self.types);
+                        }
+                    }
+                };
+                preserve(left, right);
+                preserve(right, left);
+            }
+        }
+        expression
+    }
+
     fn bind(&self, expression: &Expr, is_predicate: bool) -> Result<Expr, CassieError> {
         let declared = declared_expression_columns(self.schema, expression);
         validate_index_expression(&declared, &self.known_columns)?;
@@ -360,6 +389,7 @@ impl<'a> BoundTable<'a> {
         } else {
             boolean_contexts::validate_value(&mut bound, types, None, catalog, context)?;
         }
+        super::conditional_bindings::type_coalesce_literals(&mut bound, types);
         let type_of = |expression: &Expr| types.expression_type(expression);
         if let Some(data_type) = type_of(&bound) {
             give_type(&mut bound, &data_type, &type_of);

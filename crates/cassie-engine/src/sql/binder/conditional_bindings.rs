@@ -94,7 +94,7 @@ fn coerce_written(
     Ok(())
 }
 
-fn type_coalesce_literals(expr: &mut Expr, types: &ResultTypes) {
+pub(super) fn type_coalesce_literals(expr: &mut Expr, types: &ResultTypes) {
     let _ = expr.try_visit_children_mut(|child| {
         type_coalesce_literals(child, types);
         Ok::<(), std::convert::Infallible>(())

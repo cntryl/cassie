@@ -12,6 +12,7 @@ fn should_refuse_a_type_change_that_moves_the_condition_of_an_index() {
         sql("SET TIME ZONE 'Europe/Berlin'").completes("SET"),
         sql("CREATE UNIQUE INDEX z_i ON z (k) WHERE z >= '2024-01-01'").completes("CREATE INDEX"),
         sql("ALTER TABLE z ALTER COLUMN z TYPE TIMESTAMP").fails("42P17"),
+        sql("ALTER TABLE z ALTER COLUMN z TYPE DATE").fails("42P17"),
         sql("INSERT INTO z VALUES (1, 1, '2023-12-31 23:30')").completes("INSERT 0 1"),
         sql("INSERT INTO z VALUES (2, 1, '2023-12-31 23:40')").completes("INSERT 0 1"),
         sql("INSERT INTO z VALUES (3, 1, '2024-01-01 00:10')").completes("INSERT 0 1"),

@@ -441,7 +441,11 @@ fn decode_reserved(reserved: Reserved, state: &mut State, session: &TemporalSess
                     Reserved::Yesterday => -1,
                     _ => 0,
                 };
-            set_fields(state, day * USECS_PER_DAY);
+            if let Some(date) = timestamp_to_fields(day * USECS_PER_DAY) {
+                state.fields.year = date.year;
+                state.fields.month = date.month;
+                state.fields.day = date.day;
+            }
             DATE_M
         }
         Reserved::Zulu => {

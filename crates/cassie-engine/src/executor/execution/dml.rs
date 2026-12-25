@@ -367,13 +367,12 @@ pub(super) fn unknown_literal_value(
 /// The assignment cast of a native `numeric` or `real` value into a
 /// `double precision` or integer column.
 fn numeric_assignment(value: &Value, data_type: &DataType) -> Result<Option<Value>, QueryError> {
-    let numeric = match value {
+    let numeric = matches!(
+        value,
         Value::Typed(
             crate::types::typed::TypedValue::Numeric(_) | crate::types::typed::TypedValue::Real(_),
-        )
-        | Value::Float64(_) => true,
-        _ => false,
-    };
+        ) | Value::Float64(_)
+    );
     if !numeric {
         return Ok(None);
     }

@@ -184,7 +184,9 @@ fn concatenate_text(
 /// Integer operands divide with truncation toward zero, as in PostgreSQL;
 /// `i64::MIN / -1` is the one overflowing quotient.
 fn divide(left: &ScalarValue, right: &ScalarValue) -> Result<ScalarValue, QueryError> {
-    if right.to_f64().is_some_and(|value| value == 0.0) && left.to_f64().is_some() {
+    if right.to_f64().is_some_and(|value| value == 0.0)
+        && left.to_f64().is_some_and(|value| !value.is_nan())
+    {
         return Err(QueryError::General("division by zero".to_string()));
     }
     checked_math_result(left, right, i64::checked_div, |a, b| a / b)

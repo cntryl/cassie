@@ -745,9 +745,13 @@ fn infer_function_policy_return_type(
             .first()
             .and_then(|expr| infer_expr_type(expr, source_schema, user_functions, parameter_types))
             .map(|data_type| match data_type {
-                DataType::SmallInt => DataType::SmallInt,
-                DataType::Int => DataType::Int,
-                DataType::BigInt => DataType::BigInt,
+                DataType::SmallInt
+                | DataType::Int
+                | DataType::BigInt
+                | DataType::Extended(
+                    crate::types::extended::ExtendedType::Numeric(_)
+                    | crate::types::extended::ExtendedType::Real,
+                ) => data_type,
                 _ => DataType::Float,
             })
             .or(Some(DataType::Float)),

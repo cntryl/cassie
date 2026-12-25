@@ -171,9 +171,7 @@ pub fn coerce_function<A>(
                 source_type: Some(data_type),
                 identity: CastIdentity::Scalar,
             };
-        } else if is_temporal_type(&result) {
-            *argument = scalar_carrier(std::mem::replace(argument, Expr::Null), result.clone());
-        } else if matches!(argument, Expr::StringLiteral(_)) {
+        } else if is_temporal_type(&result) || matches!(argument, Expr::StringLiteral(_)) {
             *argument = scalar_carrier(std::mem::replace(argument, Expr::Null), result.clone());
         } else if result == DataType::Float && is_integer_or_float(&data_type) {
             *argument = float_carrier(std::mem::replace(argument, Expr::Null));
@@ -289,7 +287,7 @@ fn is_integer_or_float(data_type: &DataType) -> bool {
 }
 
 fn is_supported_conditional_type(data_type: &DataType) -> bool {
-    !matches!(data_type, DataType::Uuid | DataType::Vector(_))
+    !matches!(data_type, DataType::Vector(_))
 }
 
 fn is_temporal_type(data_type: &DataType) -> bool {

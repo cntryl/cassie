@@ -28,7 +28,7 @@ impl Matcher {
         flags: &str,
         controls: Option<&QueryExecutionControls>,
     ) -> Result<Self, CassieError> {
-        let shortest = prefers_shortest(pattern, flags)?;
+        let shortest = prefers_shortest(pattern, flags);
         check_interruption(controls)?;
         let leftmost = compiler::compile(pattern, flags, controls)?;
         let longest = if shortest {
@@ -285,10 +285,10 @@ fn require_parameter(name: &str, value: i64, valid: bool) -> Result<(), CassieEr
 ///
 /// A mixed pattern uses the native leftmost-first program, whose individual
 /// quantifiers retain their selected greedy or non-greedy preference.
-pub(super) fn prefers_shortest(pattern: &str, flags: &str) -> Result<bool, CassieError> {
+pub(super) fn prefers_shortest(pattern: &str, flags: &str) -> bool {
     // Basic, extended and literal patterns have no non-greedy quantifiers.
     if flags.contains(['b', 'e', 'q']) || pattern.starts_with("***=") {
-        return Ok(false);
+        return false;
     }
     let pattern = pattern.strip_prefix("***:").unwrap_or(pattern);
     let mut lazy = false;
@@ -302,7 +302,6 @@ pub(super) fn prefers_shortest(pattern: &str, flags: &str) -> Result<bool, Cassi
             '(' => {
                 characters.next_if_eq(&'?');
             }
-            ')' | '|' => {}
             '*' | '+' | '?' => {
                 if characters.next_if_eq(&'?').is_some() {
                     lazy = true;
@@ -323,7 +322,7 @@ pub(super) fn prefers_shortest(pattern: &str, flags: &str) -> Result<bool, Cassi
             _ => {}
         }
     }
-    Ok(lazy)
+    lazy
 }
 
 /// Passes over a bracket expression, whose characters are not operators.

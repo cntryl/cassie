@@ -465,7 +465,7 @@ impl<'a> PostgresArrayParser<'a> {
                 let (value, quoted) = if self.characters.peek() == Some(&'"') {
                     (parse_quoted_element(&mut self.characters)?, true)
                 } else {
-                    (parse_unquoted_element(&mut self.characters)?, false)
+                    parse_unquoted_element(&mut self.characters)?
                 };
                 children.push(ParsedPostgresArray {
                     dimensions: Vec::new(),
@@ -614,10 +614,12 @@ fn parse_quoted_element(
     }
 }
 
+/// Returns the text and whether an escape in it keeps `NULL` from being the null value.
 fn parse_unquoted_element(
     characters: &mut std::iter::Peekable<std::str::Chars<'_>>,
-) -> Result<String, String> {
+) -> Result<(String, bool), String> {
     let mut value = String::new();
+    let mut escaped = false;
     let mut trailing_whitespace = String::new();
     loop {
         match characters.peek().copied() {
@@ -626,6 +628,7 @@ fn parse_unquoted_element(
                 return Err("invalid character in unquoted PostgreSQL array element".to_string());
             }
             Some('\\') => {
+                escaped = true;
                 characters.next();
                 value.push_str(&trailing_whitespace);
                 trailing_whitespace.clear();
@@ -651,7 +654,7 @@ fn parse_unquoted_element(
     if value.is_empty() {
         Err("empty unquoted PostgreSQL array element".to_string())
     } else {
-        Ok(value)
+        Ok((value, escaped))
     }
 }
 

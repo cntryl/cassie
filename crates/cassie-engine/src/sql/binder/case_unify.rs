@@ -213,12 +213,32 @@ pub(super) fn unify_select_case_results(
         .for_each(|order| unify(&mut order.expr));
 }
 
-fn unify_case_results(expr: &Expr, schema: &Schema) -> Expr {
-    let expr = expr.map_children(|child| unify_case_results(child, schema));
+/// Applies `change` to every result of a `CASE`.
+fn map_results(case: &Expr, change: impl Fn(&Expr) -> Expr) -> Expr {
     let Expr::Case {
         operand,
         branches,
         else_expr,
+    } = case
+    else {
+        return case.clone();
+    };
+    Expr::Case {
+        operand: operand.clone(),
+        branches: branches
+            .iter()
+            .map(|(when, then)| (when.clone(), change(then)))
+            .collect(),
+        else_expr: else_expr.as_deref().map(|result| Box::new(change(result))),
+    }
+}
+
+fn unify_case_results(expr: &Expr, schema: &Schema) -> Expr {
+    let expr = expr.map_children(|child| unify_case_results(child, schema));
+    let Expr::Case {
+        branches,
+        else_expr,
+        ..
     } = &expr
     else {
         return expr;
@@ -238,22 +258,11 @@ fn unify_case_results(expr: &Expr, schema: &Schema) -> Expr {
     };
     let has_boolean = results().any(|result| result_type(result) == Some(DataType::Boolean));
     if has_boolean {
-        let coerce_boolean_literal = |result: &Expr| match result {
+        return map_results(&expr, |result| match result {
             Expr::StringLiteral(input) => crate::types::boolean::parse_text(input)
                 .map_or_else(|| result.clone(), Expr::BoolLiteral),
             _ => result.clone(),
-        };
-        return Expr::Case {
-            operand: operand.clone(),
-            branches: branches
-                .iter()
-                .map(|(when, then)| (when.clone(), coerce_boolean_literal(then)))
-                .collect(),
-            else_expr: else_expr
-                .as_deref()
-                .map(coerce_boolean_literal)
-                .map(Box::new),
-        };
+        });
     }
     let mut common = DataType::Null;
     for result in results() {
@@ -284,32 +293,23 @@ fn unify_case_results(expr: &Expr, schema: &Schema) -> Expr {
         {
             return expr;
         }
-        let cast = |result: &Expr| {
-            if matches!(result, Expr::StringLiteral(_)) {
-                Expr::Cast {
-                    expr: Box::new(Expr::Case {
-                        operand: None,
-                        branches: Vec::new(),
-                        else_expr: Some(Box::new(result.clone())),
-                    }),
-                    data_type: common.clone(),
-                    source_type: Some(DataType::Text),
-                    identity: crate::sql::ast::CastIdentity::Scalar,
-                }
-            } else {
-                result.clone()
+        return map_results(&expr, |result| {
+            if !matches!(result, Expr::StringLiteral(_)) {
+                return result.clone();
             }
-        };
-        return Expr::Case {
-            operand: operand.clone(),
-            branches: branches
-                .iter()
-                .map(|(when, then)| (when.clone(), cast(then)))
-                .collect(),
-            else_expr: else_expr.as_deref().map(|value| Box::new(cast(value))),
-        };
+            Expr::Cast {
+                expr: Box::new(Expr::Case {
+                    operand: None,
+                    branches: Vec::new(),
+                    else_expr: Some(Box::new(result.clone())),
+                }),
+                data_type: common.clone(),
+                source_type: Some(DataType::Text),
+                identity: crate::sql::ast::CastIdentity::Scalar,
+            }
+        });
     }
-    let widen = |result: &Expr| {
+    map_results(&expr, |result| {
         if !result_type(result).is_some_and(|data_type| is_integer(&data_type)) {
             result.clone()
         } else if numeric {
@@ -322,15 +322,7 @@ fn unify_case_results(expr: &Expr, schema: &Schema) -> Expr {
         } else {
             cassie_binder::conditional::float_carrier(result.clone())
         }
-    };
-    Expr::Case {
-        operand: operand.clone(),
-        branches: branches
-            .iter()
-            .map(|(when, then)| (when.clone(), widen(then)))
-            .collect(),
-        else_expr: else_expr.as_deref().map(|result| Box::new(widen(result))),
-    }
+    })
 }
 
 fn is_integer(data_type: &DataType) -> bool {

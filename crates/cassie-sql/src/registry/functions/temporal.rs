@@ -316,8 +316,10 @@ pub fn binary_type(
         | (Interval, Add | Sub, Interval | Unknown)
         | (Interval, Mul | Div, Integer | Number | Unknown)
         | (Integer | Number, Mul, Interval) => Interval,
-        (Time, Add | Sub, Interval) | (Interval, Add, Time) => Time,
-        (Time, Mul | Div, Integer | Number | Unknown) | (Integer | Number, Mul, Time) => Time,
+        (Time, Add | Sub, Interval)
+        | (Interval, Add, Time)
+        | (Time, Mul | Div, Integer | Number | Unknown)
+        | (Integer | Number, Mul, Time) => Time,
         (TimeTz, Add | Sub, Interval) | (Interval, Add, TimeTz) => TimeTz,
         _ => return None,
     };

@@ -388,6 +388,65 @@ fn replace_merge_action(expr: &Expr) -> Expr {
     }
 }
 
+/// Validates the subscripts of one `SET` target and returns the type of its value.
+fn bind_subscripts(
+    target: &mut crate::sql::ast::UpdateTarget,
+    column: &str,
+    data_type: DataType,
+    scope: &JoinedScope,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<DataType, CassieError> {
+    use crate::sql::ast::ArraySubscript;
+    if data_type == DataType::Jsonb {
+        for subscript in &mut target.subscripts {
+            let ArraySubscript::Index(index) = subscript else {
+                return Err(cassie_runtime::DiagnosticError::new(
+                    "42804",
+                    "JSONB subscripting does not support slices",
+                )
+                .into());
+            };
+            super::super::boolean_contexts::validate_expression_for_subscript(
+                index,
+                &scope.types,
+                catalog,
+                context,
+            )?;
+        }
+        return Ok(data_type);
+    }
+    let DataType::Array(element_type) = &data_type else {
+        return Err(CassieError::Parse(format!(
+            "UPDATE subscript target '{column}' is not an array"
+        )));
+    };
+    let mut is_slice = false;
+    for subscript in &mut target.subscripts {
+        let bounds = match subscript {
+            ArraySubscript::Index(index) => vec![index],
+            ArraySubscript::Slice { lower, upper } => {
+                is_slice = true;
+                lower.iter_mut().chain(upper.iter_mut()).collect()
+            }
+        };
+        for bound in bounds {
+            super::super::boolean_contexts::validate_value(
+                bound,
+                &scope.types,
+                Some(&DataType::Int),
+                catalog,
+                context,
+            )?;
+        }
+    }
+    if is_slice {
+        Ok(data_type)
+    } else {
+        Ok(element_type.as_ref().clone())
+    }
+}
+
 /// Validates `SET` targets and values against the target and joined scope.
 pub(super) fn bind_assignments(
     assignments: &mut [(String, Expr)],
@@ -434,74 +493,8 @@ pub(super) fn bind_assignments(
                 .iter_mut()
                 .find(|target| target.assignment_index == assignment_index)
         }) {
-            if data_type == DataType::Jsonb {
-                for subscript in &mut array_target.subscripts {
-                    match subscript {
-                        crate::sql::ast::ArraySubscript::Index(index) => {
-                            super::super::boolean_contexts::validate_expression_for_subscript(
-                                index,
-                                &scope.types,
-                                catalog,
-                                context,
-                            )?;
-                        }
-                        crate::sql::ast::ArraySubscript::Slice { .. } => {
-                            return Err(cassie_runtime::DiagnosticError::new(
-                                "42804",
-                                "JSONB subscripting does not support slices",
-                            )
-                            .into());
-                        }
-                    }
-                }
-                expected_type = DataType::Jsonb;
-                let relations = super::ambiguity::Relations::new(catalog, context);
-                super::ambiguity::check_expr(expression, &scope.ambiguous, &relations)?;
-                super::super::boolean_contexts::validate_value(
-                    expression,
-                    &scope.types,
-                    Some(&expected_type),
-                    catalog,
-                    context,
-                )?;
-                continue;
-            }
-            let DataType::Array(element_type) = &data_type else {
-                return Err(CassieError::Parse(format!(
-                    "UPDATE subscript target '{column}' is not an array"
-                )));
-            };
-            let mut is_slice = false;
-            for subscript in &mut array_target.subscripts {
-                match subscript {
-                    crate::sql::ast::ArraySubscript::Index(index) => {
-                        super::super::boolean_contexts::validate_value(
-                            index,
-                            &scope.types,
-                            Some(&DataType::Int),
-                            catalog,
-                            context,
-                        )?;
-                    }
-                    crate::sql::ast::ArraySubscript::Slice { lower, upper } => {
-                        is_slice = true;
-                        for bound in lower.iter_mut().chain(upper.iter_mut()) {
-                            super::super::boolean_contexts::validate_value(
-                                bound,
-                                &scope.types,
-                                Some(&DataType::Int),
-                                catalog,
-                                context,
-                            )?;
-                        }
-                    }
-                }
-            }
-            expected_type = if is_slice {
-                data_type.clone()
-            } else {
-                element_type.as_ref().clone()
-            };
+            expected_type =
+                bind_subscripts(array_target, column, data_type, scope, catalog, context)?;
         }
         let relations = super::ambiguity::Relations::new(catalog, context);
         super::ambiguity::check_expr(expression, &scope.ambiguous, &relations)?;

@@ -656,10 +656,12 @@ fn array_sample(args: &[Value]) -> Result<Value, QueryError> {
             Err(invalid_call("array_sample"))
         };
     };
-    if *count < 0 {
-        return Err(cassie_runtime::CassieError::InvalidParameterValue(
-            "sample size must not be negative".into(),
-        )
+    let length = array.elements().len();
+    if array.dimensions().len() <= 1 && !usize::try_from(*count).is_ok_and(|count| count <= length)
+    {
+        return Err(cassie_runtime::CassieError::InvalidParameterValue(format!(
+            "sample size must be between 0 and {length}"
+        ))
         .into());
     }
     if array.dimensions().len() > 1 {

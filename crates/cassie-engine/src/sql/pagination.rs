@@ -265,6 +265,28 @@ fn checked_domain(value: i64, domain: &DataType) -> Result<i64, CassieError> {
     }
 }
 
+fn quoted_integer(input: &str) -> Result<i64, CassieError> {
+    input.trim().parse::<i64>().map_err(|error| {
+        let sqlstate = match error.kind() {
+            std::num::IntErrorKind::PosOverflow | std::num::IntErrorKind::NegOverflow => "22003",
+            _ => "22P02",
+        };
+        cassie_runtime::DiagnosticError::new(
+            sqlstate,
+            format!("invalid input syntax for type bigint: \"{input}\""),
+        )
+        .into()
+    })
+}
+
+fn literal_domain(value: i64) -> DataType {
+    if i32::try_from(value).is_ok() {
+        DataType::Int
+    } else {
+        DataType::BigInt
+    }
+}
+
 fn evaluate(
     expr: &Expr,
     params: &[Value],
@@ -280,35 +302,10 @@ fn evaluate(
     match expr {
         Expr::Null => Ok((None, DataType::Int)),
         Expr::StringLiteral(input) => {
-            let value = input.trim().parse::<i64>().map_err(|error| {
-                let sqlstate = match error.kind() {
-                    std::num::IntErrorKind::PosOverflow | std::num::IntErrorKind::NegOverflow => {
-                        "22003"
-                    }
-                    _ => "22P02",
-                };
-                CassieError::from(cassie_runtime::DiagnosticError::new(
-                    sqlstate,
-                    format!("invalid input syntax for type bigint: \"{input}\""),
-                ))
-            })?;
-            Ok((
-                Some(value),
-                if i32::try_from(value).is_ok() {
-                    DataType::Int
-                } else {
-                    DataType::BigInt
-                },
-            ))
+            let value = quoted_integer(input)?;
+            Ok((Some(value), literal_domain(value)))
         }
-        Expr::IntegerLiteral(value) => Ok((
-            Some(*value),
-            if i32::try_from(*value).is_ok() {
-                DataType::Int
-            } else {
-                DataType::BigInt
-            },
-        )),
+        Expr::IntegerLiteral(value) => Ok((Some(*value), literal_domain(*value))),
         Expr::Param(index) => {
             let domain = match declared_oids.get(*index) {
                 Some(21) => DataType::SmallInt,

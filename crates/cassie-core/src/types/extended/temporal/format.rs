@@ -400,7 +400,16 @@ struct Builder {
     month: Option<i32>,
     day: Option<i32>,
     year_day: Option<i32>,
+    /// `CC`.
+    century: Option<i32>,
+    /// Whether the year has at most two digits in the template, which a century completes.
+    short_year: bool,
+    /// `WW`, which counts from the first of January.
+    week: Option<i32>,
+    /// `W`, which counts from the first of the month.
+    month_week: Option<i32>,
     iso_year: Option<i32>,
+    iso_year_day: Option<i32>,
     iso_week: Option<i32>,
     iso_day: Option<i32>,
     julian: Option<i64>,
@@ -543,7 +552,9 @@ pub fn parse_with_precision_checked<E>(
                     }
                 }
             }
-            Node::Field { keyword, .. } => {
+            Node::Field {
+                keyword, ordinal, ..
+            } => {
                 while chars.get(cursor).is_some_and(|c| c.is_whitespace()) {
                     if cursor.is_multiple_of(128) {
                         check().map_err(ParseExecutionError::Check)?;
@@ -560,6 +571,10 @@ pub fn parse_with_precision_checked<E>(
                     abbreviations,
                     check,
                 )?;
+                if ordinal.is_some() {
+                    // `TH` stands for any two characters.
+                    cursor = chars.len().min(cursor + 2);
+                }
             }
         }
     }
@@ -885,17 +900,23 @@ fn numeric_field<E>(
     let (value, length) = read_digits(chars, cursor, limit, keyword, check)?;
     let value32 = narrow(value);
     match keyword {
-        "yyyy" | "yyy" | "yy" | "y" => {
-            let mut year = value32?;
-            if keyword != "yyyy" && length <= 2 && keyword != "y" {
-                year += if year < 70 { 2000 } else { 1900 };
-            }
-            builder.year = Some(year);
+        "yyyy" => builder.year = Some(value32?),
+        "yyy" | "yy" | "y" => {
+            builder.year = Some(nearest_year(value32?, length));
+            builder.short_year = keyword != "yyy";
         }
-        "iyyy" | "iyy" | "iy" | "i" => builder.iso_year = Some(value32?),
+        "iyyy" => builder.iso_year = Some(value32?),
+        "iyy" | "iy" | "i" => {
+            builder.iso_year = Some(nearest_year(value32?, length));
+            builder.short_year = keyword != "iyy";
+        }
         "mm" => builder.month = Some(value32?),
         "dd" => builder.day = Some(value32?),
-        "ddd" | "iddd" => builder.year_day = Some(value32?),
+        "ddd" => builder.year_day = Some(value32?),
+        "iddd" => builder.iso_year_day = Some(value32?),
+        "cc" => builder.century = Some(value32?),
+        "ww" => builder.week = Some(value32?),
+        "w" => builder.month_week = Some(value32?),
         "iw" => builder.iso_week = Some(value32?),
         "id" => builder.iso_day = Some(value32?),
         "hh" | "hh12" => {
@@ -912,41 +933,94 @@ fn numeric_field<E>(
             builder.second = total % 60;
         }
         "j" => builder.julian = Some(value),
-        "cc" | "q" | "w" | "ww" | "d" => {}
+        "q" | "d" => {}
         _ => return Err(invalid_value(&value.to_string(), keyword).into()),
     }
     Ok(())
 }
 
+/// Completes a year of fewer than four digits to the one nearest to 2020.
+fn nearest_year(year: i32, digits: usize) -> i32 {
+    match year {
+        _ if digits >= 4 => year,
+        ..70 | 100..520 => year + 2000,
+        70..100 => year + 1900,
+        520..1000 => year + 1000,
+        _ => year,
+    }
+}
+
+/// The first day of a week of seven days, counted from one.
+fn first_day_of_week(week: i32) -> Result<i32, TypeInputError> {
+    week.checked_sub(1)
+        .and_then(|weeks| weeks.checked_mul(7))
+        .and_then(|days| days.checked_add(1))
+        .ok_or_else(|| field_overflow("date/time field value out of range"))
+}
+
 impl Builder {
+    /// The year of the fields, where 0 is 1 BC.
+    fn astronomical_year(&self) -> Result<Option<i32>, TypeInputError> {
+        let century = self
+            .century
+            .map(|century| i64::from(if self.bc { -century } else { century }));
+        let year = match (self.year.or(self.iso_year).map(i64::from), century) {
+            // The 21st century runs from 2001 to 2100, the 6th century BC from 600 BC to 501 BC.
+            (Some(year), Some(century)) if self.short_year => match (year % 100, century < 0) {
+                (0, false) => century * 100,
+                (0, true) => century * 100 + 1,
+                (year, false) => (century - 1) * 100 + year,
+                (year, true) => (century + 1) * 100 - year + 1,
+            },
+            (Some(year), _) => {
+                let year = if self.bc { -year } else { year };
+                year + i64::from(year < 0)
+            }
+            (None, Some(century)) if century < 0 => century * 100 + 1,
+            (None, Some(century)) => (century - 1) * 100 + 1,
+            (None, None) => return Ok(None),
+        };
+        narrow(year).map(Some)
+    }
+
+    /// The year, month and day that the template names.
+    fn date(&self) -> Result<(i32, i32, i32), TypeInputError> {
+        if let Some(julian) = self.julian {
+            return Ok(j2date(julian));
+        }
+        let year = self.astronomical_year()?.unwrap_or(0);
+        if let Some(week) = self.iso_week {
+            let day = self.iso_day.unwrap_or(1);
+            return Ok(j2date(iso_week_to_julian(year, week) + i64::from(day) - 1));
+        }
+        if let Some(day) = self.iso_year_day {
+            return Ok(j2date(iso_week_to_julian(year, 1) + i64::from(day) - 1));
+        }
+        let year_day = match self.week {
+            Some(week) => Some(first_day_of_week(week)?),
+            None => self.year_day,
+        };
+        let month_day = match self.month_week {
+            Some(week) => Some(first_day_of_week(week)?),
+            None => self.day,
+        };
+        // `PostgreSQL` takes a one for a field that the template does not have.
+        let given = |field: Option<i32>| field.filter(|value| *value != 1);
+        let (given_month, given_day) = (given(self.month), given(month_day));
+        let Some(year_day) = year_day.filter(|_| given_month.is_none() || given_day.is_none())
+        else {
+            return Ok((year, self.month.unwrap_or(1), month_day.unwrap_or(1)));
+        };
+        let (found_year, month, day) = j2date(date2j(year, 1, 1) + i64::from(year_day) - 1);
+        if found_year != year {
+            return Err(field_overflow("date/time field value out of range"));
+        }
+        Ok((year, given_month.unwrap_or(month), given_day.unwrap_or(day)))
+    }
+
     fn finish(self) -> Result<Parsed, TypeInputError> {
         let mut fields = Fields::default();
-        if let Some(julian) = self.julian {
-            let (year, month, day) = j2date(julian);
-            fields.year = year;
-            fields.month = month;
-            fields.day = day;
-        } else if let (Some(year), Some(week)) = (self.iso_year, self.iso_week) {
-            let day = self.iso_day.unwrap_or(1);
-            let (y, m, d) = j2date(iso_week_to_julian(year, week) + i64::from(day - 1));
-            fields.year = y;
-            fields.month = m;
-            fields.day = d;
-        } else {
-            fields.year = self.year.unwrap_or(1);
-            if self.bc {
-                fields.year = -(fields.year - 1);
-            }
-            if let Some(year_day) = self.year_day {
-                let (y, m, d) = j2date(date2j(fields.year, 1, 1) + i64::from(year_day - 1));
-                fields.year = y;
-                fields.month = m;
-                fields.day = d;
-            } else {
-                fields.month = self.month.unwrap_or(1);
-                fields.day = self.day.unwrap_or(1);
-            }
-        }
+        (fields.year, fields.month, fields.day) = self.date()?;
         if !(1..=12).contains(&fields.month) {
             return Err(field_overflow(format!(
                 "date/time field value out of range: \"{}\"",

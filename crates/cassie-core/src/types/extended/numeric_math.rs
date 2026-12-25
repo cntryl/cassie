@@ -678,7 +678,19 @@ pub fn log(base: &Numeric, value: &Numeric) -> Result<Numeric, TypeInputError> {
     if base.is_nan() || value.is_nan() {
         return Ok(Numeric::NaN);
     }
-    let (base_mantissa, base_scale) = ln_checked(base)?;
+    let (base_mantissa, base_scale) = match base {
+        Numeric::Infinity => {
+            return if matches!(value, Numeric::Infinity) {
+                Ok(Numeric::NaN)
+            } else {
+                ln_checked(value).map(|_| Numeric::from_i64(0))
+            }
+        }
+        base => ln_checked(base)?,
+    };
+    if matches!(value, Numeric::Infinity) {
+        return Ok(Numeric::Infinity);
+    }
     let (mantissa, scale) = ln_checked(value)?;
     let result_dweight = estimate_ln_dweight(value) - estimate_ln_dweight(base);
     let result_scale = clamp_scale(

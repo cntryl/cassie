@@ -177,7 +177,7 @@ pub(super) fn arithmetic_with_resources(
                 BinaryOp::Add => real_result(left + right, finite),
                 BinaryOp::Sub => real_result(left - right, finite),
                 BinaryOp::Mul => real_result(left * right, finite),
-                BinaryOp::Div if right == 0.0 => Err(division_by_zero()),
+                BinaryOp::Div if right == 0.0 && !left.is_nan() => Err(division_by_zero()),
                 BinaryOp::Div => real_result(left / right, finite),
                 _ => double_arithmetic(f64::from(left), op, f64::from(right)),
             }
@@ -192,7 +192,7 @@ fn double_arithmetic(left: f64, op: &BinaryOp, right: f64) -> Result<ScalarValue
         BinaryOp::Add => double_result(left + right, finite),
         BinaryOp::Sub => double_result(left - right, finite),
         BinaryOp::Mul => double_result(left * right, finite),
-        BinaryOp::Div if right == 0.0 => Err(division_by_zero()),
+        BinaryOp::Div if right == 0.0 && !left.is_nan() => Err(division_by_zero()),
         BinaryOp::Div => double_result(left / right, finite),
         BinaryOp::Power => super::functions::math::power(left, right).map(ScalarValue::Float),
         _ => Err(QueryError::General(

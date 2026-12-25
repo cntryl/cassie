@@ -287,7 +287,7 @@ fn output_origins<'select>(
     for (item, width) in select.projection.iter().zip(projection_widths) {
         match item {
             SelectItem::Wildcard => {
-                origins.extend(std::iter::repeat_n(OutputOrigin::Declared, *width))
+                origins.extend(std::iter::repeat_n(OutputOrigin::Declared, *width));
             }
             SelectItem::Column { name, .. }
                 if crate::sql::ColumnIdentifierPath::is_qualified_wildcard(name) =>

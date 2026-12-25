@@ -94,7 +94,7 @@ fn scan_decimal(
             }
             b'.' if decimal && fraction.is_none() => fraction = Some(digit_count),
             b'-' => negative = true,
-            b'(' => saw_parenthesis = true,
+            b'(' | b'<' => saw_parenthesis = true,
             _ => {}
         }
     }
@@ -174,9 +174,9 @@ pub fn to_number(input: &str, template: &str) -> Result<Numeric, TypeInputError>
                 mantissa = -mantissa;
             }
         }
-        let shift = 18_usize.saturating_sub(fractional_slots);
-        mantissa *= BigInt::from(10_u8).pow(u32::try_from(shift).unwrap_or(u32::MAX));
-        scale = 18;
+        // `PostgreSQL` multiplies by a power of ten that has 16 significant digits.
+        mantissa *= BigInt::from(10_u8).pow(16);
+        scale = 16 + fractional_slots;
     } else if parsed.digits > digit_slots(template)
         && template.bytes().any(|byte| matches!(byte, b'G' | b'g'))
     {

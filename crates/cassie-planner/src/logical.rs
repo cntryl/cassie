@@ -743,7 +743,8 @@ fn is_admitted_at_depth<A>(expr: &Expr<A>, depth: usize) -> bool {
         return false;
     }
     match expr {
-        Expr::IntegerLiteral(_) | Expr::Null | Expr::Param(_) => true,
+        // The quoted text is read as an integer when the bound is evaluated.
+        Expr::IntegerLiteral(_) | Expr::StringLiteral(_) | Expr::Null | Expr::Param(_) => true,
         Expr::Subquery(subquery) => matches!(subquery.kind, SubqueryKind::Scalar),
         Expr::UnaryNumeric { expr, .. } | Expr::IntegerNegate { expr, .. } => {
             is_admitted_at_depth(expr, depth + 1)

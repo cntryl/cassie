@@ -198,8 +198,7 @@ fn date_plus_timetz(date: i32, time: &TimeTz) -> Result<i64, TypeInputError> {
 }
 
 fn time_plus(time: i64, micros: i64) -> i64 {
-    (i128::from(time) + i128::from(micros % USECS_PER_DAY)).rem_euclid(i128::from(USECS_PER_DAY))
-        as i64
+    (time + micros % USECS_PER_DAY).rem_euclid(USECS_PER_DAY)
 }
 
 fn interval_factor(
@@ -223,6 +222,47 @@ fn interval_factor(
         .map_err(|_| interval_range())
 }
 
+fn time_factor(op: ArithmeticOp, time: i64, factor: f64) -> Result<TypedValue, TypeInputError> {
+    let time = crate::types::numeric::i64_to_f64(time);
+    let scaled = if op == ArithmeticOp::Mul {
+        time * factor
+    } else if factor == 0.0 {
+        return Err(TypeInputError {
+            sqlstate: "22012",
+            message: "division by zero".to_string(),
+        });
+    } else {
+        time / factor
+    };
+    if !scaled.is_finite() || scaled.abs() > crate::types::numeric::i64_to_f64(i64::MAX) {
+        return Err(timestamp_range());
+    }
+    Ok(TypedValue::Time(time_plus(
+        0,
+        super::tokens::round_half_even(scaled),
+    )))
+}
+
+fn date_plus_time(date: i32, time: i64) -> Result<i64, TypeInputError> {
+    let value = date_to_timestamp(date)?;
+    if is_infinite_timestamp(value) {
+        return Ok(value);
+    }
+    value
+        .checked_add(time)
+        .filter(|value| is_valid_timestamp(*value))
+        .ok_or_else(timestamp_range)
+}
+
+/// The interval that `op` adds; `None` when its negation has no value.
+fn added_span(op: ArithmeticOp, span: &Interval) -> Option<Interval> {
+    if op == ArithmeticOp::Sub {
+        span.negate().ok()
+    } else {
+        Some(*span)
+    }
+}
+
 /// Applies a temporal arithmetic overload; `None` when no overload applies.
 #[must_use]
 pub fn arithmetic(
@@ -231,163 +271,131 @@ pub fn arithmetic(
     right: &Operand,
     session: &TemporalSession,
 ) -> Option<Result<Outcome, TypeInputError>> {
-    use ArithmeticOp::{Add, Div, Mul, Sub};
+    date_arithmetic(left, op, right).or_else(|| {
+        timestamp_arithmetic(left, op, right, session)
+            .or_else(|| clock_arithmetic(left, op, right))
+            .map(|value| value.map(Outcome::Typed))
+    })
+}
+
+fn date_arithmetic(
+    left: &Operand,
+    op: ArithmeticOp,
+    right: &Operand,
+) -> Option<Result<Outcome, TypeInputError>> {
+    use ArithmeticOp::{Add, Sub};
     use Operand::{Number as N, Typed as T};
     use TypedValue::{
         Date, Interval as I, Time, TimeTz as Tz, Timestamp as Ts, TimestampTz as Tstz,
     };
-    let typed = |value: Result<TypedValue, TypeInputError>| Some(value.map(Outcome::Typed));
     let integer = |number: &Number| match number {
         Number::Int(value) => Some(*value),
         Number::Float(_) => None,
     };
-    match (left, op, right) {
+    let value = match (left, op, right) {
         (T(Date(date)), Add, N(days)) | (N(days), Add, T(Date(date))) => {
-            typed(date_plus_days(*date, integer(days)?).map(Date))
+            date_plus_days(*date, integer(days)?).map(Date)
         }
-        (T(Date(date)), Sub, N(days)) => typed(
-            integer(days)?
-                .checked_neg()
-                .ok_or_else(date_range)
-                .and_then(|days| date_plus_days(*date, days))
-                .map(Date),
-        ),
-        (T(Date(left)), Sub, T(Date(right))) => Some(date_difference(*left, *right)),
+        (T(Date(date)), Sub, N(days)) => integer(days)?
+            .checked_neg()
+            .ok_or_else(date_range)
+            .and_then(|days| date_plus_days(*date, days))
+            .map(Date),
+        (T(Date(left)), Sub, T(Date(right))) => return Some(date_difference(*left, *right)),
         (T(Date(date)), Add | Sub, T(I(span))) | (T(I(span)), Add, T(Date(date))) => {
-            let span = if op == Sub {
-                span.negate().ok()?
-            } else {
-                *span
-            };
-            typed(
-                date_to_timestamp(*date)
-                    .and_then(|value| timestamp_plus_interval(value, &span, None))
-                    .map(Ts),
-            )
-        }
-        (T(Date(date)), Add, T(Time(time))) | (T(Time(time)), Add, T(Date(date))) => typed(
+            let span = added_span(op, span)?;
             date_to_timestamp(*date)
-                .and_then(|value| {
-                    if is_infinite_timestamp(value) {
-                        Ok(value)
-                    } else {
-                        value
-                            .checked_add(*time)
-                            .filter(|value| is_valid_timestamp(*value))
-                            .ok_or_else(timestamp_range)
-                    }
-                })
-                .map(Ts),
-        ),
-        (T(Date(date)), Add, T(Tz(time))) | (T(Tz(time)), Add, T(Date(date))) => {
-            typed(date_plus_timetz(*date, time).map(Tstz))
+                .and_then(|value| timestamp_plus_interval(value, &span, None))
+                .map(Ts)
         }
+        (T(Date(date)), Add, T(Time(time))) | (T(Time(time)), Add, T(Date(date))) => {
+            date_plus_time(*date, *time).map(Ts)
+        }
+        (T(Date(date)), Add, T(Tz(time))) | (T(Tz(time)), Add, T(Date(date))) => {
+            date_plus_timetz(*date, time).map(Tstz)
+        }
+        _ => return None,
+    };
+    Some(value.map(Outcome::Typed))
+}
+
+fn timestamp_arithmetic(
+    left: &Operand,
+    op: ArithmeticOp,
+    right: &Operand,
+    session: &TemporalSession,
+) -> Option<Result<TypedValue, TypeInputError>> {
+    use ArithmeticOp::{Add, Sub};
+    use Operand::Typed as T;
+    use TypedValue::{Date, Interval as I, Timestamp as Ts, TimestampTz as Tstz};
+    let instant = |local: i64| session.zone.local_to_utc(local);
+    let midnight = |date: i32| date_to_timestamp(date).map(instant);
+    Some(match (left, op, right) {
         (T(Ts(value)), Add | Sub, T(I(span))) | (T(I(span)), Add, T(Ts(value))) => {
-            let span = if op == Sub {
-                span.negate().ok()?
-            } else {
-                *span
-            };
-            typed(timestamp_plus_interval(*value, &span, None).map(Ts))
+            timestamp_plus_interval(*value, &added_span(op, span)?, None).map(Ts)
         }
         (T(Tstz(value)), Add | Sub, T(I(span))) | (T(I(span)), Add, T(Tstz(value))) => {
-            let span = if op == Sub {
-                span.negate().ok()?
-            } else {
-                *span
-            };
-            typed(timestamp_plus_interval(*value, &span, Some(&session.zone)).map(Tstz))
+            timestamp_plus_interval(*value, &added_span(op, span)?, Some(&session.zone)).map(Tstz)
         }
         (T(Ts(left)), Sub, T(Ts(right))) | (T(Tstz(left)), Sub, T(Tstz(right))) => {
-            typed(timestamp_difference(*left, *right).map(I))
+            timestamp_difference(*left, *right).map(I)
         }
-        (T(Ts(local)), Sub, T(Tstz(instant))) => {
-            typed(timestamp_difference(session.zone.local_to_utc(*local), *instant).map(I))
+        (T(Ts(left)), Sub, T(Tstz(right))) => timestamp_difference(instant(*left), *right).map(I),
+        (T(Tstz(left)), Sub, T(Ts(right))) => timestamp_difference(*left, instant(*right)).map(I),
+        (T(Date(date)), Sub, T(Ts(right))) => date_to_timestamp(*date)
+            .and_then(|left| timestamp_difference(left, *right))
+            .map(I),
+        (T(Ts(left)), Sub, T(Date(date))) => date_to_timestamp(*date)
+            .and_then(|right| timestamp_difference(*left, right))
+            .map(I),
+        (T(Date(date)), Sub, T(Tstz(right))) => midnight(*date)
+            .and_then(|left| timestamp_difference(left, *right))
+            .map(I),
+        (T(Tstz(left)), Sub, T(Date(date))) => midnight(*date)
+            .and_then(|right| timestamp_difference(*left, right))
+            .map(I),
+        _ => return None,
+    })
+}
+
+fn clock_arithmetic(
+    left: &Operand,
+    op: ArithmeticOp,
+    right: &Operand,
+) -> Option<Result<TypedValue, TypeInputError>> {
+    use ArithmeticOp::{Add, Div, Mul, Sub};
+    use Operand::{Number as N, Typed as T};
+    use TypedValue::{Interval as I, Time, TimeTz as Tz};
+    let added_micros = |span: &Interval| {
+        if span.is_infinite() {
+            Err(timestamp_range())
+        } else if op == Sub {
+            Ok(-span.micros)
+        } else {
+            Ok(span.micros)
         }
-        (T(Tstz(instant)), Sub, T(Ts(local))) => {
-            typed(timestamp_difference(*instant, session.zone.local_to_utc(*local)).map(I))
-        }
-        (T(Date(date)), Sub, T(Ts(timestamp))) => typed(
-            date_to_timestamp(*date)
-                .and_then(|date| timestamp_difference(date, *timestamp))
-                .map(I),
-        ),
-        (T(Ts(timestamp)), Sub, T(Date(date))) => typed(
-            date_to_timestamp(*date)
-                .and_then(|date| timestamp_difference(*timestamp, date))
-                .map(I),
-        ),
-        (T(Date(date)), Sub, T(Tstz(timestamp))) => typed(
-            date_to_timestamp(*date)
-                .map(|date| session.zone.local_to_utc(date))
-                .and_then(|date| timestamp_difference(date, *timestamp))
-                .map(I),
-        ),
-        (T(Tstz(timestamp)), Sub, T(Date(date))) => typed(
-            date_to_timestamp(*date)
-                .map(|date| session.zone.local_to_utc(date))
-                .and_then(|date| timestamp_difference(*timestamp, date))
-                .map(I),
-        ),
+    };
+    Some(match (left, op, right) {
         (T(Time(time)), Add | Sub, T(I(span))) | (T(I(span)), Add, T(Time(time))) => {
-            if span.is_infinite() {
-                return Some(Err(timestamp_range()));
-            }
-            let micros = if op == Sub { -span.micros } else { span.micros };
-            typed(Ok(Time(time_plus(*time, micros))))
+            added_micros(span).map(|micros| Time(time_plus(*time, micros)))
         }
         (T(Tz(value)), Add | Sub, T(I(span))) | (T(I(span)), Add, T(Tz(value))) => {
-            if span.is_infinite() {
-                return Some(Err(timestamp_range()));
-            }
-            let micros = if op == Sub { -span.micros } else { span.micros };
-            typed(Ok(Tz(TimeTz {
-                time: time_plus(value.time, micros),
-                zone: value.zone,
-            })))
+            added_micros(span).map(|micros| {
+                Tz(TimeTz {
+                    time: time_plus(value.time, micros),
+                    zone: value.zone,
+                })
+            })
         }
-        (T(Time(left)), Sub, T(Time(right))) => typed(Ok(I(Interval::new(0, 0, left - right)))),
-        (T(I(left)), Add, T(I(right))) => {
-            typed(left.add(right).map(I).map_err(|_| interval_range()))
-        }
-        (T(I(left)), Sub, T(I(right))) => {
-            typed(left.sub(right).map(I).map_err(|_| interval_range()))
-        }
-        (T(I(span)), Mul | Div, N(number)) => typed(interval_factor(op, span, number.as_f64())),
-        (N(number), Mul, T(I(span))) => typed(interval_factor(Mul, span, number.as_f64())),
-        (T(Time(time)), Mul | Div, N(number)) => {
-            let factor = number.as_f64();
-            if op == Div && factor == 0.0 {
-                return Some(Err(TypeInputError {
-                    sqlstate: "22012",
-                    message: "division by zero".to_string(),
-                }));
-            }
-            let scaled = if op == Mul {
-                crate::types::numeric::i64_to_f64(*time) * factor
-            } else {
-                crate::types::numeric::i64_to_f64(*time) / factor
-            };
-            if !scaled.is_finite() || scaled.abs() > crate::types::numeric::i64_to_f64(i64::MAX) {
-                return Some(Err(timestamp_range()));
-            }
-            typed(Ok(Time(time_plus(
-                0,
-                super::tokens::round_half_even(scaled),
-            ))))
-        }
-        (N(number), Mul, T(Time(time))) => {
-            let scaled = crate::types::numeric::i64_to_f64(*time) * number.as_f64();
-            if !scaled.is_finite() || scaled.abs() > crate::types::numeric::i64_to_f64(i64::MAX) {
-                return Some(Err(timestamp_range()));
-            }
-            typed(Ok(Time(time_plus(
-                0,
-                super::tokens::round_half_even(scaled),
-            ))))
-        }
-        _ => None,
-    }
+        (T(Time(left)), Sub, T(Time(right))) => Ok(I(Interval::new(0, 0, left - right))),
+        (T(I(left)), Add, T(I(right))) => left.add(right).map(I).map_err(|_| interval_range()),
+        (T(I(left)), Sub, T(I(right))) => left.sub(right).map(I).map_err(|_| interval_range()),
+        (T(I(span)), Mul | Div, N(number)) => interval_factor(op, span, number.as_f64()),
+        (N(number), Mul, T(I(span))) => interval_factor(Mul, span, number.as_f64()),
+        (T(Time(time)), Mul | Div, N(number)) => time_factor(op, *time, number.as_f64()),
+        (N(number), Mul, T(Time(time))) => time_factor(Mul, *time, number.as_f64()),
+        _ => return None,
+    })
 }
 
 fn date_difference(left: i32, right: i32) -> Result<Outcome, TypeInputError> {
@@ -407,7 +415,8 @@ fn common(
     session: &TemporalSession,
 ) -> Option<(TypedValue, TypedValue)> {
     use TypedValue::{Date, Interval as Span, Time, Timestamp as Ts, TimestampTz as Tstz};
-    let as_timestamp = |date: i32| date_to_timestamp(date).ok();
+    // A date that no timestamp can hold is later than every one of them.
+    let as_timestamp = |date: i32| Some(date_to_timestamp(date).unwrap_or(i64::MAX));
     let since_midnight = |time: i64| Span(Interval::new(0, 0, time));
     let zoned = |local: i64| {
         if is_infinite_timestamp(local) {

@@ -46,8 +46,7 @@ pub(super) fn coerce_input_literals(function: &mut FunctionCall) {
 pub(super) fn coerce_window_input_literals(function: &mut WindowFunctionCall, types: &ResultTypes) {
     let name = function.name.to_ascii_lowercase();
     let offset = match name.as_str() {
-        "lag" | "lead" => Some(1),
-        "nth_value" => Some(1),
+        "lag" | "lead" | "nth_value" => Some(1),
         "ntile" => Some(0),
         _ => None,
     };

@@ -26,7 +26,7 @@ pub(super) fn numeric_operands(
     let right_type = types.expression_type(right);
     for (literal, other) in [(left, right_type.as_ref()), (right, left_type.as_ref())] {
         if matches!(literal, Expr::StringLiteral(_)) {
-            if let Some(data_type) = other.filter(is_numeric) {
+            if let Some(data_type) = other.filter(|data_type| is_numeric(data_type)) {
                 cast(literal, data_type.clone());
             }
         }
@@ -60,7 +60,7 @@ pub(super) fn assignment_type_error(expected: &DataType, source: &DataType) -> C
     .into()
 }
 
-fn is_numeric(data_type: &&DataType) -> bool {
+fn is_numeric(data_type: &DataType) -> bool {
     matches!(
         data_type.flattened(),
         DataType::SmallInt

@@ -181,7 +181,7 @@ fn regexp_replace(
 
     check_interruption(controls)?;
     let (leftmost, longest, global_flag) = compiler::compile_for_replace(pattern, flags, controls)?;
-    let preferred = if extract::prefers_shortest(pattern, flags)? {
+    let preferred = if extract::prefers_shortest(pattern, flags) {
         &leftmost
     } else {
         &longest

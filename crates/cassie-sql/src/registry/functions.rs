@@ -514,81 +514,11 @@ fn qualified_function(name: &str) -> Option<&'static ScalarFunction> {
     name.get(..11)
         .filter(|prefix| prefix.eq_ignore_ascii_case("pg_catalog."))
         .and_then(|_| name.get(11..))
-        .filter(|local| {
-            [
-                "pg_show_all_settings",
-                "substring",
-                "trim",
-                "power",
-                "abs",
-                "string_agg",
-                "array_agg",
-                "json_agg",
-                "json_agg_strict",
-                "jsonb_agg",
-                "jsonb_agg_strict",
-                "json_object_agg",
-                "json_object_agg_strict",
-                "json_object_agg_unique",
-                "json_object_agg_unique_strict",
-                "jsonb_object_agg",
-                "jsonb_object_agg_strict",
-                "jsonb_object_agg_unique",
-                "jsonb_object_agg_unique_strict",
-                "any_value",
-                "cardinality",
-                "array_length",
-                "array_cat",
-                "array_append",
-                "array_prepend",
-                "array_fill",
-                "array_to_string",
-                "string_to_array",
-                "array_dims",
-                "array_lower",
-                "array_upper",
-                "array_position",
-                "array_positions",
-                "array_ndims",
-                "array_reverse",
-                "array_sort",
-                "array_shuffle",
-                "array_sample",
-                "trim_array",
-            ]
-            .iter()
-            .any(|candidate| candidate.eq_ignore_ascii_case(local))
-                || runtime::FUNCTIONS
-                    .iter()
-                    .chain(temporal::FUNCTIONS)
-                    .any(|metadata| metadata.name.eq_ignore_ascii_case(local))
-                || catalog::FUNCTIONS
-                    .iter()
-                    .chain(object_identity::FUNCTIONS)
-                    .chain(sequences::FUNCTIONS)
-                    .any(|metadata| metadata.name.eq_ignore_ascii_case(local))
-                || text::FUNCTIONS
-                    .iter()
-                    .any(|metadata| metadata.name.eq_ignore_ascii_case(local))
-                || pattern_matching::FUNCTIONS
-                    .iter()
-                    .any(|metadata| metadata.name.eq_ignore_ascii_case(local))
-                || bytea::FUNCTIONS
-                    .iter()
-                    .chain(json::FUNCTIONS)
-                    .chain(math::FUNCTIONS)
-                    .any(|metadata| metadata.name.eq_ignore_ascii_case(local))
-                || regression::FUNCTIONS
-                    .iter()
-                    .any(|metadata| metadata.name.eq_ignore_ascii_case(local))
-                || bitwise::FUNCTIONS
-                    .iter()
-                    .any(|metadata| metadata.name.eq_ignore_ascii_case(local))
-        })
         .and_then(|local| {
             scalar_functions()
                 .chain(any_value::FUNCTIONS)
                 .chain(bitwise::FUNCTIONS)
+                .chain(ordered_set::FUNCTIONS)
                 .chain(statistical::FUNCTIONS)
                 .chain(regression::FUNCTIONS)
                 .chain(collection_aggregates::FUNCTIONS)
@@ -618,14 +548,18 @@ fn is_qualified_digest(name: &str) -> bool {
     })
 }
 
-const POWER_FUNCTION: &[ScalarFunction] = &[ScalarFunction {
-    id: FunctionId::Power,
-    name: "power",
-    arity: FunctionArity::Exact(2),
-    return_type: FunctionReturnType::Float,
-    is_aggregate: false,
-    bypass_arity_validation: false,
-}];
+const fn power(name: &'static str) -> ScalarFunction {
+    ScalarFunction {
+        id: FunctionId::Power,
+        name,
+        arity: FunctionArity::Exact(2),
+        return_type: FunctionReturnType::Float,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    }
+}
+
+const POWER_FUNCTION: &[ScalarFunction] = &[power("power"), power("pow")];
 
 const SCALAR_FUNCTIONS: &[ScalarFunction] = &[
     ScalarFunction {

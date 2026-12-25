@@ -59,6 +59,8 @@ use super::collection_json::{
 use super::{check_timeout, AggregateExecutionContext, QueryError};
 
 struct EvaluatedFractions {
+    /// The dimensions of an array that has more than one.
+    dimensions: Vec<crate::types::ArrayDimension>,
     values: Vec<Option<f64>>,
     is_array: bool,
     all_null: bool,
@@ -330,7 +332,7 @@ fn evaluate_percentile_owned_observed(
     }
 
     percentile_array_values(
-        &fractions.values,
+        &fractions,
         &sorted.values,
         &sorted.memory,
         context,
@@ -434,8 +436,13 @@ fn collect_fractions(
         _ => (1, false),
     };
     let (values, memory) = cassie_runtime::memory::owned::try_reserve_vec(length, input_memory)?;
+    let dimensions = match input {
+        Value::Array(values) if values.dimensions().len() > 1 => values.dimensions().to_vec(),
+        _ => Vec::new(),
+    };
     let mut output = EvaluatedFractions {
         values,
+        dimensions,
         is_array,
         all_null: true,
         memory,
@@ -537,18 +544,34 @@ fn collect_sorted_values_using(
     Ok(sorted)
 }
 
+/// Gives the results the dimensions of the array of fractions.
+fn shaped_results(
+    mut results: Vec<serde_json::Value>,
+    dimensions: &[crate::types::ArrayDimension],
+) -> Vec<serde_json::Value> {
+    for dimension in dimensions.iter().skip(1).rev() {
+        let length = usize::try_from(dimension.length).unwrap_or(1).max(1);
+        let mut elements = results.into_iter().peekable();
+        results = Vec::new();
+        while elements.peek().is_some() {
+            results.push(elements.by_ref().take(length).collect());
+        }
+    }
+    results
+}
+
 fn percentile_array_values(
-    fractions: &[Option<f64>],
+    fractions: &EvaluatedFractions,
     values: &[Value],
     retained: &QueryMemoryReservation,
     context: &AggregateExecutionContext<'_>,
     is_continuous: bool,
 ) -> Result<AggregateOutput, QueryError> {
     let (reserved_results, mut memory) =
-        cassie_runtime::memory::owned::try_reserve_vec(fractions.len(), retained)?;
+        cassie_runtime::memory::owned::try_reserve_vec(fractions.values.len(), retained)?;
     // Drop partial output before its reservation on cancellation or error.
     let mut results = reserved_results;
-    for fraction in fractions {
+    for fraction in &fractions.values {
         check_timeout(context.controls)?;
         let result = fraction
             .map(|fraction| percentile_value(values, fraction, is_continuous))
@@ -557,7 +580,10 @@ fn percentile_array_values(
         results.push(to_json(result, &mut memory)?);
     }
     Ok(AggregateOutput::from_owned(
-        Value::Json(serde_json::Value::Array(results)),
+        Value::Json(serde_json::Value::Array(shaped_results(
+            results,
+            &fractions.dimensions,
+        ))),
         memory,
     ))
 }

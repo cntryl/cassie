@@ -111,6 +111,9 @@ pub(super) fn coerce_expression(expr: &mut Expr, types: &ResultTypes) {
     });
     if let Expr::Function(function) = &mut rewritten {
         coerce_function(function, types);
+        if let Some(checked) = range_checked(function, types) {
+            rewritten = checked;
+        }
     }
     *expr = rewritten;
 }
@@ -125,6 +128,38 @@ pub(super) fn coerce_function(function: &mut FunctionCall, types: &ResultTypes) 
     });
 }
 
+/// `lcm` of two small integers can leave their range. The values do not carry their width, so a
+/// cast checks it.
+fn range_checked(function: &FunctionCall, types: &ResultTypes) -> Option<Expr> {
+    if !is_lcm(function) {
+        return None;
+    }
+    let arguments = function
+        .args
+        .iter()
+        .map(|argument| types.expression_type(argument))
+        .collect::<Option<Vec<_>>>()?;
+    let result = crate::sql::functions::math::result_type(
+        crate::sql::functions::math::MathFunction::Lcm,
+        &arguments,
+    );
+    matches!(result, DataType::SmallInt | DataType::Int).then(|| Expr::Cast {
+        expr: Box::new(Expr::Function(Box::new(function.clone()))),
+        data_type: result,
+        source_type: Some(DataType::BigInt),
+        identity: crate::sql::ast::CastIdentity::Scalar,
+    })
+}
+
+fn is_lcm(function: &FunctionCall) -> bool {
+    crate::sql::functions::function(&function.name).is_some_and(|metadata| {
+        metadata.id
+            == crate::sql::functions::FunctionId::Math(
+                crate::sql::functions::math::MathFunction::Lcm,
+            )
+    })
+}
+
 fn conditional_type(expr: &Expr, types: &ResultTypes) -> DataType {
     if matches!(expr, Expr::StringLiteral(_)) {
         DataType::Null
@@ -135,12 +170,16 @@ fn conditional_type(expr: &Expr, types: &ResultTypes) -> DataType {
 
 pub(super) fn coerce_item(item: &mut SelectItem, types: &ResultTypes) {
     match item {
-        SelectItem::Function { function, .. } => {
+        SelectItem::Function { function, alias } => {
             function
                 .args
                 .iter_mut()
                 .for_each(|arg| coerce_expression(arg, types));
             coerce_function(function, types);
+            if let Some(expr) = range_checked(function, types) {
+                let alias = alias.take().or_else(|| Some(function.name.clone()));
+                *item = SelectItem::Expr { expr, alias };
+            }
         }
         SelectItem::Expr { expr, .. } => coerce_expression(expr, types),
         SelectItem::WindowFunction { function, .. } => {
@@ -157,6 +196,6 @@ pub(super) fn coerce_item(item: &mut SelectItem, types: &ResultTypes) {
 }
 
 fn contains_expression(expr: &Expr) -> bool {
-    matches!(expr, Expr::Function(function) if is_conditional(&function.name))
+    matches!(expr, Expr::Function(function) if is_conditional(&function.name) || is_lcm(function))
         || expr.any_child(contains_expression)
 }

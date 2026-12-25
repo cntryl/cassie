@@ -103,7 +103,7 @@ fn should_accept_a_parameter_of_a_composite_type() {
     let binary = [2_i32, 23, 4, 2, 25, 1]
         .into_iter()
         .flat_map(i32::to_be_bytes)
-        .chain([b'y'])
+        .chain(*b"y")
         .collect::<Vec<_>>();
 
     // Act

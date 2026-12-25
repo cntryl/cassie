@@ -73,7 +73,10 @@ fn should_emit_complete_null_extensions_for_empty_outer_join_sources() {
         );
         assert_eq!(explicit.rows().len(), 2);
         for row in explicit.rows() {
-            assert!(matches!(row.as_slice(), [Value::String(_), Value::Null]), "{row:?}");
+            assert!(
+                matches!(row.as_slice(), [Value::String(_), Value::Null]),
+                "{row:?}"
+            );
         }
         for source in [
             "(SELECT k,total FROM shape_right) AS empty",
@@ -299,10 +302,7 @@ fn should_preserve_nested_outer_join_shapes_in_each_execution_mode() {
                     assert_eq!(result.rows().len(), 2);
                     for row in result.rows() {
                         assert_eq!(row.len(), 3, "{row:?}");
-                        assert_eq!(
-                            &row[1..],
-                            &[Value::Null, Value::Null]
-                        );
+                        assert_eq!(&row[1..], &[Value::Null, Value::Null]);
                     }
                     let qualified=sql(cassie,session,&format!("SELECT nested_empty.k,nested_other.k FROM nested_populated LEFT JOIN nested_empty ON {predicate} LEFT JOIN nested_other ON nested_empty.k=nested_other.k"));
                     assert_eq!(qualified.rows(), vec![vec![Value::Null, Value::Null]; 2]);

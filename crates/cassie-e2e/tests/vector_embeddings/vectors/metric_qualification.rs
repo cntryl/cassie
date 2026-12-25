@@ -628,11 +628,13 @@ fn should_preserve_vector_window_boundary_contract() {
                  ORDER BY distance LIMIT 1 OFFSET 9223372036854775807";
     assert!(cassie.execute_sql(&session, limit, vec![]).is_err());
     let last = limit.replace("9223372036854775807", "9223372036854775806");
-    assert!(cassie
-        .execute_sql(&session, &last, vec![])
-        .expect("last representable vector window")
-        .rows()
-        .is_empty());
+    assert_eq!(
+        cassie
+            .execute_sql(&session, &last, vec![])
+            .expect("last representable vector window")
+            .rows(),
+        []
+    );
     assert_eq!(
         cassie.metrics()["query"]["current_accounted_memory_bytes"],
         0

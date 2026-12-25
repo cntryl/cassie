@@ -223,7 +223,7 @@ fn age(fixture: &SqlFixture) {
     definition.options.remove("cassie.declared_stars");
     // Old definitions retained the original wildcard. New ones persist its
     // expanded columns, so the old output schema alone cannot model a star.
-    definition.query = "SELECT * FROM g".to_owned();
+    "SELECT * FROM g".clone_into(&mut definition.query);
     let fields = &mut definition.output_schema.fields;
     fields.retain(|field| field.name != "id");
     fields.insert(

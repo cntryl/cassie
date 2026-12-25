@@ -93,10 +93,18 @@ fn should_resolve_an_explicit_identity_through_an_alias_on_a_declared_id_table()
             vec![],
         )
         .expect("aliased identity");
+    let listed = cassie
+        .execute_sql(
+            &session,
+            "SELECT u._id FROM underscore_declared AS u(_id, n)",
+            vec![],
+        )
+        .expect("listed column that shadows the hidden identity");
 
     // Assert
     assert_eq!(aliased.rows()[0][0], direct.rows()[0][0]);
     assert_eq!(aliased.rows()[0][1], Value::Int64(42));
+    assert_eq!(listed.rows()[0][0], Value::Int64(42));
     let _ = std::fs::remove_dir_all(path);
 }
 

@@ -288,7 +288,7 @@ fn resolve_field<'a>(
     if matches.next().is_some() {
         return Err(AliasResolutionError::AmbiguousColumn(name.to_string()));
     }
-    if field == "_id" && namespace.reserved_identity {
+    if first.is_none() && field == "_id" && namespace.reserved_identity {
         return Ok(Some("_id"));
     }
     Ok(first.map(|(_, physical)| physical.as_str()))

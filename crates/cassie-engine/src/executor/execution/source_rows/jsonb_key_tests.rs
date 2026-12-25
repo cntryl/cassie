@@ -39,7 +39,7 @@ fn should_admit_decorated_jsonb_union_rows_at_the_measured_boundary() {
     let rows = admitted.expect("exact decorated-key boundary");
     assert_eq!(
         rows[0].get("payload"),
-        Some(&Value::Json(serde_json::from_str("2.00").expect("number")))
+        Some(&Value::Json(serde_json::from_str("10").expect("number")))
     );
     assert!(matches!(
         denied,

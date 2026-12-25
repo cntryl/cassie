@@ -27,9 +27,11 @@ pub(super) fn allocate(
     let mut alias_names = HashSet::new();
     for (name, _) in &declared {
         if !alias_names.insert(name.clone()) {
-            return Err(CassieError::Planner(format!(
-                "duplicate relation alias '{name}'"
-            )));
+            return Err(cassie_runtime::DiagnosticError::new(
+                "42712",
+                format!("table name \"{name}\" specified more than once"),
+            )
+            .into());
         }
     }
     let mut allocated = HashMap::new();

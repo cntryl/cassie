@@ -150,3 +150,51 @@ fn should_merge_by_the_target_beside_its_twin() {
     // Assert
     assert_eq!(actual, expected(&cases));
 }
+
+#[test]
+fn should_reject_the_wrong_case_qualifier_of_a_write_target_in_a_subquery() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-2292-wrong-case-write-target-subquery",
+        &[
+            r#"CREATE SCHEMA "S3""#,
+            r#"CREATE TABLE "S3"."W4" (id INT PRIMARY KEY, v INT)"#,
+            "CREATE SCHEMA s3",
+            r#"CREATE TABLE s3."W4" (id INT PRIMARY KEY, v INT)"#,
+            "CREATE TABLE src (id INT)",
+            r#"INSERT INTO "S3"."W4" VALUES (1, 0)"#,
+            r#"INSERT INTO s3."W4" VALUES (2, 0)"#,
+            "INSERT INTO src VALUES (1), (2)",
+        ],
+    );
+
+    // Act
+    let wrong = fixture.error(
+        r#"UPDATE "S3"."W4" SET v = 1
+           WHERE EXISTS (SELECT 1 FROM src
+                         WHERE src.id = S3."W4".id)"#,
+    );
+    let upper = fixture.execute(
+        r#"UPDATE "S3"."W4" SET v = 1
+           WHERE EXISTS (SELECT 1 FROM src
+                         WHERE src.id = "S3"."W4".id)"#,
+    );
+    let lower = fixture.execute(
+        r#"UPDATE s3."W4" SET v = 2
+           WHERE EXISTS (SELECT 1 FROM src
+                         WHERE src.id = s3."W4".id)"#,
+    );
+
+    // Assert
+    assert_eq!(wrong.sql_state(), "42P01");
+    upper.expect("upper-case schema target qualifier");
+    lower.expect("lower-case schema target qualifier");
+    assert_eq!(
+        fixture.rows(r#"SELECT id, v FROM "S3"."W4""#),
+        vec![vec![Value::Int64(1), Value::Int64(1)]]
+    );
+    assert_eq!(
+        fixture.rows(r#"SELECT id, v FROM s3."W4""#),
+        vec![vec![Value::Int64(2), Value::Int64(2)]]
+    );
+}

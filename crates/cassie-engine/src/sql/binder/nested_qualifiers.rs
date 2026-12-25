@@ -33,6 +33,35 @@ pub(super) fn rename_delete_alias(statement: &mut crate::sql::ast::DeleteStateme
     );
 }
 
+/// `INSERT INTO t AS alias`: the alias names `t` inside RETURNING and conflict subqueries.
+pub(super) fn rename_insert_alias(
+    statement: &mut crate::sql::ast::InsertStatement,
+    alias: &str,
+    target: &str,
+) {
+    let target =
+        crate::catalog::canonical_identifier_component(&crate::catalog::local_name(target));
+    rename_in_subqueries(item_exprs(&mut statement.returning), alias, &target);
+    if let Some(conflict) = statement.on_conflict.as_mut() {
+        if let crate::sql::ast::InsertConflictAction::DoUpdate {
+            assignments,
+            filter,
+        } = &mut conflict.action
+        {
+            let expressions = assignments
+                .iter_mut()
+                .map(|(_, expr)| expr)
+                .chain(filter.iter_mut());
+            rename_in_subqueries(expressions, alias, &target);
+        }
+        for row in &mut conflict.update_row_subqueries {
+            let from = ColumnIdentifierPath::parse(alias)
+                .map_or_else(|_| alias.to_ascii_lowercase(), |path| path.declared_name());
+            statement(&mut row.query.statement, &from, &target);
+        }
+    }
+}
+
 /// Renames `from.column` to `to.column` in every subquery of `exprs`.
 fn rename_in_subqueries<'a>(exprs: impl IntoIterator<Item = &'a mut Expr>, from: &str, to: &str) {
     let from = ColumnIdentifierPath::parse(from)

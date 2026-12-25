@@ -11,6 +11,7 @@ use crate::sql::ast::{
     CastIdentity, FunctionCall, ParsedStatement, QueryStatement, FIELD_ACCESS_ALL,
     FIELD_ACCESS_FUNCTION, ROW_CONSTRUCTOR_FUNCTION,
 };
+use crate::sql::ColumnIdentifierPath;
 use crate::types::composite::CompositeRef;
 use crate::types::DataType;
 use cassie_runtime::CassieError;
@@ -124,7 +125,7 @@ impl RowScope {
             .map(|field| &field.name)
             .skip(self.listed.len())
             .chain(&self.listed)
-            .any(|name| name.eq_ignore_ascii_case(&self.binding))
+            .any(|name| ColumnIdentifierPath::matches_stored_field(&self.binding, name))
     }
 
     fn columns(&self) -> Vec<Expr> {
@@ -141,12 +142,12 @@ impl RowScope {
     }
 
     fn is_whole_row_name(&self, name: &str) -> bool {
-        !self.names_a_column() && name.eq_ignore_ascii_case(&self.binding)
+        !self.names_a_column() && ColumnIdentifierPath::matches_stored_field(name, &self.binding)
     }
 
     fn is_star_of_row(&self, name: &str) -> bool {
         name.strip_suffix(".*")
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(&self.binding))
+            .is_some_and(|prefix| ColumnIdentifierPath::matches_stored_field(prefix, &self.binding))
     }
 
     /// The composite type `expr` evaluates to, when it is evident from the schema.
@@ -156,7 +157,7 @@ impl RowScope {
             Expr::Column(name) => self
                 .schema_types
                 .iter()
-                .find(|(field, _)| field.eq_ignore_ascii_case(name))
+                .find(|(field, _)| ColumnIdentifierPath::matches_stored_field(name, field))
                 .and_then(|(_, data_type)| match data_type {
                     DataType::Composite(descriptor) => Some(descriptor.clone()),
                     _ => None,
@@ -366,11 +367,11 @@ fn aliases_of(source: &QuerySource, out: &mut Vec<String>) {
 fn is_whole_row(bindings: &Bindings, name: &str) -> bool {
     bindings
         .iter()
-        .any(|(binding, _)| name.eq_ignore_ascii_case(binding))
+        .any(|(binding, _)| ColumnIdentifierPath::matches_stored_field(name, binding))
         && !bindings.iter().any(|(_, columns)| {
             columns
                 .iter()
-                .any(|column| column.eq_ignore_ascii_case(name))
+                .any(|column| ColumnIdentifierPath::matches_stored_field(name, column))
         })
 }
 
@@ -419,7 +420,9 @@ fn names_output_alias(expr: &Expr, aliases: &[&str]) -> bool {
     let Expr::Column(name) = expr else {
         return false;
     };
-    aliases.iter().any(|alias| alias.eq_ignore_ascii_case(name))
+    aliases
+        .iter()
+        .any(|alias| ColumnIdentifierPath::matches_stored_field(name, alias))
 }
 
 fn mentions_in_clauses(select: &SelectStatement, bindings: &Bindings) -> bool {

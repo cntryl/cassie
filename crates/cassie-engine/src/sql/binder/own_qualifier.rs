@@ -73,7 +73,7 @@ fn collection_qualifiers(
     catalog: &super::Catalog,
     context: &super::BindingContext,
 ) -> Vec<String> {
-    let mut qualifiers = crate::catalog::qualifier_variants(name);
+    let mut qualifiers = name.exact_qualifier_variants();
     let Ok(parsed) = name.parsed_name() else {
         return qualifiers;
     };
@@ -117,7 +117,11 @@ fn collection_qualifiers(
                 && super::resolve_relation_name(&local_name, catalog, context)
                     .is_ok_and(|resolved| resolved == name.as_str()));
         if resolves_to_source {
-            for qualifier in crate::catalog::qualifier_variants(&candidate) {
+            let exact_candidate = crate::sql::ast::IdentifierPath::parse(&candidate).map_or_else(
+                |_| crate::catalog::qualifier_variants(&candidate),
+                |path| path.exact_qualifier_variants(),
+            );
+            for qualifier in exact_candidate {
                 if !qualifiers.contains(&qualifier) {
                     qualifiers.push(qualifier);
                 }
@@ -130,17 +134,13 @@ fn collection_qualifiers(
 /// Rewrites an `UPDATE`'s own-qualified references in its `WHERE` and
 /// `RETURNING` clauses and assignment values.
 pub(super) fn strip_update_own_qualifiers(statement: &mut UpdateStatement) {
-    let qualifiers = crate::catalog::qualifier_variants(&statement.table);
+    let qualifiers = statement.table.exact_qualifier_variants();
     strip_update_qualifiers(statement, &qualifiers);
 }
 
 /// Rewrites `UPDATE` references qualified by any of `qualifiers`, such as the
 /// target's alias, to bare names.
 pub(super) fn strip_update_qualifiers(statement: &mut UpdateStatement, qualifiers: &[String]) {
-    let qualifiers = qualifiers
-        .iter()
-        .map(|qualifier| qualifier.to_ascii_lowercase())
-        .collect::<Vec<_>>();
     let qualifiers = qualifiers.as_slice();
     for (_, value) in &mut statement.assignments {
         *value = strip_expr(value, qualifiers);
@@ -171,16 +171,12 @@ pub(super) fn strip_update_qualifiers(statement: &mut UpdateStatement, qualifier
 /// Rewrites a `DELETE`'s own-qualified references in its `WHERE` and
 /// `RETURNING` clauses.
 pub(super) fn strip_delete_own_qualifiers(statement: &mut DeleteStatement) {
-    let qualifiers = crate::catalog::qualifier_variants(&statement.table);
+    let qualifiers = statement.table.exact_qualifier_variants();
     strip_delete_qualifiers(statement, &qualifiers);
 }
 
 /// Rewrites `DELETE` references qualified by any of `qualifiers` to bare names.
 pub(super) fn strip_delete_qualifiers(statement: &mut DeleteStatement, qualifiers: &[String]) {
-    let qualifiers = qualifiers
-        .iter()
-        .map(|qualifier| qualifier.to_ascii_lowercase())
-        .collect::<Vec<_>>();
     strip_optional(&mut statement.filter, &qualifiers);
     for item in &mut statement.returning {
         strip_select_item(item, &qualifiers);
@@ -193,10 +189,6 @@ pub(super) fn strip_insert_qualifiers(
     statement: &mut crate::sql::ast::InsertStatement,
     qualifiers: &[String],
 ) {
-    let qualifiers = qualifiers
-        .iter()
-        .map(|qualifier| qualifier.to_ascii_lowercase())
-        .collect::<Vec<_>>();
     if let Some(on_conflict) = statement.on_conflict.as_mut() {
         if let crate::sql::ast::InsertConflictAction::DoUpdate {
             assignments,
@@ -212,6 +204,18 @@ pub(super) fn strip_insert_qualifiers(
     }
     for item in &mut statement.returning {
         strip_select_item(item, &qualifiers);
+    }
+}
+
+pub(super) fn exact_alias(qualifier: &str) -> String {
+    let Ok(path) = crate::sql::ColumnIdentifierPath::parse(qualifier) else {
+        return crate::catalog::canonical_identifier_component(&qualifier.to_ascii_lowercase());
+    };
+    let name = path.final_name();
+    if qualifier.trim_start().starts_with('"') {
+        crate::catalog::canonical_identifier_component(name)
+    } else {
+        crate::catalog::canonical_identifier_component(&name.to_ascii_lowercase())
     }
 }
 
@@ -273,14 +277,13 @@ fn strip_name(name: &mut String, qualifiers: &[String]) {
         return;
     }
     let field = column.field_lookup_key();
-    let lookup_path = column.lookup_key();
-    let Some(qualifier) = lookup_path.strip_suffix(&format!(".{field}")) else {
+    let exact_keys = column.exact_namespace_keys();
+    let Some(exact) = exact_keys.first() else {
         return;
     };
-    if !qualifiers.iter().any(|candidate| candidate == qualifier) {
-        return;
+    if qualifiers.iter().any(|candidate| candidate == exact) {
+        *name = field;
     }
-    *name = field;
 }
 
 #[cfg(test)]

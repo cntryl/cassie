@@ -516,6 +516,102 @@ fn should_select_merge_actions_by_match_conditions() {
 }
 
 #[test]
+fn should_return_merge_source_columns_before_target_columns_for_returning_star() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-2273-merge-returning-star-order",
+        &[
+            "CREATE TABLE n (id INT PRIMARY KEY, r INT)",
+            "CREATE TABLE t (tid INT PRIMARY KEY, a INT)",
+            "INSERT INTO n VALUES (1, 0)",
+            "INSERT INTO t VALUES (1, 7)",
+        ],
+    );
+
+    // Act
+    let star = fixture.execute(
+        "MERGE INTO n USING t ON n.id = t.tid \
+         WHEN MATCHED THEN UPDATE SET r = 5 RETURNING *",
+    );
+    let target = fixture.execute(
+        "MERGE INTO n USING t ON n.id = t.tid \
+         WHEN MATCHED THEN UPDATE SET r = 5 RETURNING target.*",
+    );
+    let source = fixture.execute(
+        "MERGE INTO n USING t ON n.id = t.tid \
+         WHEN MATCHED THEN UPDATE SET r = 5 RETURNING source.*",
+    );
+
+    // Assert
+    let star = star.expect("MERGE RETURNING *");
+    assert_eq!(
+        star.columns()
+            .iter()
+            .map(|column| column.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["tid", "a", "id", "r"]
+    );
+    assert_eq!(
+        star.rows(),
+        &[vec![
+            Value::Int64(1),
+            Value::Int64(7),
+            Value::Int64(1),
+            Value::Int64(5)
+        ]]
+    );
+    let target = target.expect("MERGE RETURNING target.*");
+    assert_eq!(
+        target
+            .columns()
+            .iter()
+            .map(|column| column.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["id", "r"]
+    );
+    let source = source.expect("MERGE RETURNING source.*");
+    assert_eq!(
+        source
+            .columns()
+            .iter()
+            .map(|column| column.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["tid", "a"]
+    );
+}
+
+#[test]
+fn should_refuse_merge_clauses_after_an_unconditional_clause_of_the_same_kind() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-2437-unreachable-merge-clauses",
+        &[
+            "CREATE TABLE m (id INT PRIMARY KEY, v INT)",
+            "CREATE TABLE s (id INT, v INT)",
+            "INSERT INTO m VALUES (1, 1)",
+            "INSERT INTO s VALUES (1, 1)",
+        ],
+    );
+    let statements = [
+        "MERGE INTO m USING s ON m.id = s.id \
+         WHEN MATCHED THEN UPDATE SET v = 2 \
+         WHEN MATCHED THEN DELETE",
+        "MERGE INTO m USING s ON m.id = s.id \
+         WHEN NOT MATCHED BY TARGET THEN INSERT (id, v) VALUES (s.id, s.v) \
+         WHEN NOT MATCHED BY TARGET AND s.v > 0 THEN INSERT (id, v) VALUES (s.id, s.v)",
+        "MERGE INTO m USING s ON m.id = s.id \
+         WHEN NOT MATCHED BY SOURCE THEN DELETE \
+         WHEN NOT MATCHED BY SOURCE AND m.v > 0 THEN UPDATE SET v = 3",
+    ];
+
+    // Act
+    let states = statements.map(|sql| fixture.error(sql).sql_state().to_owned());
+
+    // Assert
+    assert_eq!(states, ["42601", "42601", "42601"]);
+}
+
+#[test]
 fn should_apply_conditional_merge_actions_to_rows_missing_from_the_source() {
     // Arrange
     let fixture = sql_fixture(

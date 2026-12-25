@@ -61,8 +61,13 @@ pub(super) fn bind_insert(
         &mut statement.returning_aliases,
         &qualifier,
     );
-    if let Some(alias) = statement.alias.clone() {
-        super::own_qualifier::strip_insert_qualifiers(&mut statement, &[alias]);
+    if let Some(alias) = statement.alias.take() {
+        super::nested_qualifiers::rename_insert_alias(&mut statement, &alias, &table);
+        super::own_qualifier::strip_insert_qualifiers(
+            &mut statement,
+            &[super::own_qualifier::exact_alias(&alias)],
+        );
+        statement.alias = Some(alias);
     }
 
     let mut seen_columns = HashSet::new();
@@ -273,7 +278,10 @@ pub(super) fn bind_update(
 fn normalize_update_alias(statement: &mut crate::sql::ast::UpdateStatement) {
     if let Some(alias) = statement.alias.take() {
         super::nested_qualifiers::rename_update_alias(statement, &alias);
-        super::own_qualifier::strip_update_qualifiers(statement, &[alias]);
+        super::own_qualifier::strip_update_qualifiers(
+            statement,
+            &[super::own_qualifier::exact_alias(&alias)],
+        );
     }
 }
 
@@ -310,7 +318,10 @@ pub(super) fn bind_delete(
     check_target_only(Write::Delete(&mut statement), (catalog, context))?;
     if let Some(alias) = statement.alias.take() {
         super::nested_qualifiers::rename_delete_alias(&mut statement, &alias);
-        super::own_qualifier::strip_delete_qualifiers(&mut statement, &[alias]);
+        super::own_qualifier::strip_delete_qualifiers(
+            &mut statement,
+            &[super::own_qualifier::exact_alias(&alias)],
+        );
     }
     let table = resolve_relation_path(&statement.table, catalog, context)?;
     if table.is_empty() {

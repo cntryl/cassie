@@ -269,7 +269,11 @@ pub(crate) fn set_positions(
             &left_keys.values[entry.1]
         }
     };
-    output.sort_unstable_by(|left, right| key(left).cmp(key(right)).then_with(|| left.cmp(right)));
+    if operator != SetOperator::UnionAll {
+        output.sort_unstable_by(|left, right| {
+            key(left).cmp(key(right)).then_with(|| left.cmp(right))
+        });
+    }
     check_controls(controls)?;
     if !matches!(
         operator,

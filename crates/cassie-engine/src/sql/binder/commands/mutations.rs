@@ -547,13 +547,14 @@ pub(super) fn bind_returning(
     returning: &mut Vec<SelectItem>,
     target: (&CollectionSchema, &str),
     source: Option<&MutationSource>,
+    source_first: bool,
     scope: &JoinedScope,
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
     let relations = super::ambiguity::Relations::new(catalog, context);
     super::ambiguity::check_returning(returning, &scope.ambiguous, &relations)?;
-    expand_returning_wildcard(returning, target, source);
+    expand_returning_wildcard(returning, target, source, source_first);
     for item in returning.iter() {
         scope.types.item(item)?;
     }
@@ -603,12 +604,14 @@ fn wildcard_relations<'a>(
     )
 }
 
-/// `RETURNING *` names every target column, then every source column, and
-/// `RETURNING relation.*` those of one relation.
+/// `RETURNING *` names every source column, then every target column for
+/// `MERGE`, but every target column first for `UPDATE ... FROM`. `RETURNING
+/// relation.*` names the one relation selected.
 fn expand_returning_wildcard(
     returning: &mut Vec<SelectItem>,
     (schema, qualifier): (&CollectionSchema, &str),
     source: Option<&MutationSource>,
+    source_first: bool,
 ) {
     let source_fields = source.map_or(&[][..], |source| source.fields.as_slice());
     let mut expanded = Vec::with_capacity(returning.len());
@@ -624,19 +627,36 @@ fn expand_returning_wildcard(
             expanded.push(item);
             continue;
         }
-        for field in schema.fields.iter().filter(|_| of_target) {
-            let column =
-                crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key();
-            expanded.push(SelectItem::Column {
-                name: format!("{qualifier}.{column}"),
-                alias: Some(field.name.clone()),
-            });
-        }
-        for field in of_source.into_iter().filter(|field| !field.hidden) {
-            expanded.push(SelectItem::Column {
-                name: column_reference(field, source_fields),
-                alias: Some(write_names::stored_spelling(&field.column)),
-            });
+        if source_first {
+            for field in of_source.iter().filter(|field| !field.hidden) {
+                expanded.push(SelectItem::Column {
+                    name: column_reference(field, source_fields),
+                    alias: Some(write_names::stored_spelling(&field.column)),
+                });
+            }
+            for field in schema.fields.iter().filter(|_| of_target) {
+                let column =
+                    crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key();
+                expanded.push(SelectItem::Column {
+                    name: format!("{qualifier}.{column}"),
+                    alias: Some(field.name.clone()),
+                });
+            }
+        } else {
+            for field in schema.fields.iter().filter(|_| of_target) {
+                let column =
+                    crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key();
+                expanded.push(SelectItem::Column {
+                    name: format!("{qualifier}.{column}"),
+                    alias: Some(field.name.clone()),
+                });
+            }
+            for field in of_source.iter().filter(|field| !field.hidden) {
+                expanded.push(SelectItem::Column {
+                    name: column_reference(field, source_fields),
+                    alias: Some(write_names::stored_spelling(&field.column)),
+                });
+            }
         }
     }
     *returning = expanded;
@@ -735,6 +755,7 @@ pub(in crate::sql::binder) fn bind_merge(
         &mut statement.returning,
         (&schema, &qualifier),
         Some(&statement.source),
+        true,
         &scope,
         catalog,
         context,

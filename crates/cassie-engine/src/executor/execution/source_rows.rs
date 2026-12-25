@@ -712,16 +712,11 @@ fn sort_union_all_rows(
             )?;
         }
     }
-    // Admit decorated tuples, key slots and stable-sort scratch before any new backing.
+    // Admit decorated tuples and stable-concatenation scratch before any new backing.
     let _workspace = controls.reserve_query_memory(bytes)?;
     left.extend(right);
-    let mut keyed = left
-        .into_iter()
-        .map(|row| Ok((row_signature(&row, controls)?, row)))
-        .collect::<Result<Vec<_>, QueryError>>()?;
-    keyed.sort_by(|(left, _), (right, _)| left.cmp(right));
     super::check_timeout(controls)?;
-    Ok(keyed.into_iter().map(|(_, row)| row).collect())
+    Ok(left)
 }
 
 fn set_signatures(

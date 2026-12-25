@@ -35,6 +35,31 @@ fn sorted(fixture: &SqlFixture, sql: &str) -> Vec<i64> {
 }
 
 #[test]
+fn should_keep_sorted_union_all_operand_rows_in_their_own_order() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-2310-union-all-sorted-order",
+        &[
+            "CREATE TABLE s (k INT)",
+            "INSERT INTO s VALUES (10), (20), (30)",
+        ],
+    );
+
+    // Act
+    let rows = fixture.rows("(SELECT k FROM s ORDER BY k DESC LIMIT 2) UNION ALL SELECT 1");
+
+    // Assert
+    assert_eq!(
+        rows,
+        vec![
+            vec![Value::Int64(30)],
+            vec![Value::Int64(20)],
+            vec![Value::Int64(1)],
+        ]
+    );
+}
+
+#[test]
 fn should_evaluate_mixed_set_operators_left_to_right_with_intersect_first() {
     // Arrange
     let fixture = chain_fixture("set_chain_precedence");

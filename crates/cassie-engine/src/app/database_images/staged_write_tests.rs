@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::{set_document_write_storage_failures, DocumentWriteStorageFailure};
 
 use super::{Cassie, DatabaseRestoreSession};
@@ -207,6 +208,23 @@ fn should_wait_for_storage_that_refuses_a_restore_commit() {
         restored_rows(&cassie, RESTORED),
         vec![vec![Value::Int64(300), Value::Int64(12_000)]]
     );
+}
+
+#[test]
+fn should_stop_a_memory_restore_after_persistent_write_stalls() {
+    // Arrange
+    let cassie = memory();
+    let image = image(&cassie, 1, 40);
+    let mut restore = stage(&cassie);
+    set_document_write_storage_failures(DocumentWriteStorageFailure::WriteStall, 4);
+
+    // Act
+    let result = restore.push_chunk(&image).and_then(|()| restore.finish());
+
+    // Assert
+    assert!(matches!(result, Err(CassieError::ResourceLimit(message))
+        if message.contains("memory storage is full")));
+    assert!(!is_visible(&cassie));
 }
 
 #[test]

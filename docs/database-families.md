@@ -158,8 +158,10 @@ Restore writes the staged entries in commits of at most 5,000 entries or 1 MiB;
 a larger entry has a commit of its own. Commits get smaller when the storage
 memory budget cannot hold one of that size. The staged family is flushed after
 every eighth commit, because all databases share the memory for unflushed
-writes. When that memory is full, a restore waits for a flush, for up to about
-100 seconds at each commit. After any other error the session accepts no more
+writes. Persistent storage waits for a flush for up to about 100 seconds at
+each commit. In memory mode a restore reports a full store after four consecutive
+write stalls. The final publication of a restore or a new database skips the
+flush wait in memory mode. After any other error the session accepts no more
 data and can only be aborted.
 Abort uses Midge's discard-unflushed drop for the unpublished staging family
 and is idempotent after cleanup. See [storage qualification](storage-recovery-qualification.md)

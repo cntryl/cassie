@@ -5,7 +5,6 @@ use crate::adapter::database_catalog_rewrite::{
     key_family, rewrite_catalog_value, rewrite_index_catalog_entry, rewrite_key_component,
     rewrite_string_list, validate_database_catalog_entry,
 };
-use crate::adapter::vector_indexes::retry_bulk_write_stall;
 use crate::adapter::{key_encoding, CassieError, IndexMeta, RawStorageEntry, TransactionMode};
 use crate::catalog::graph_schema::graph_schema_namespace;
 
@@ -25,7 +24,7 @@ impl Midge {
         source: &str,
         entries: &[RawStorageEntry],
     ) -> Result<RestoredDatabaseCatalog, CassieError> {
-        retry_bulk_write_stall(|| self.write_restored_catalog(staged, source, entries))?;
+        self.retry_database_write(|| self.write_restored_catalog(staged, source, entries))?;
         let tx = self.begin_raw_adapter_tx(staged.handle.id(), TransactionMode::ReadOnly)?;
         let mut catalog = Self::load_restored_catalog(&tx, &staged.metadata)?;
         catalog.imported_frontier = catalog.object_id_frontier(&tx)?;

@@ -498,7 +498,7 @@ impl Midge {
             name: metadata.name.clone(),
             physical_family: metadata.physical_family.clone(),
         };
-        let sequence = retry_bulk_write_stall(|| {
+        let sequence = self.retry_database_write(|| {
             let mut tx = self.begin_schema_rw_tx()?;
             self.journal_lifecycle(&mut tx, &record)?;
             self.commit_before_family_change(tx)
@@ -528,7 +528,7 @@ impl Midge {
         let mut size = entries.len();
         while !rest.is_empty() {
             let (group, later) = rest.split_at(size.min(rest.len()));
-            match retry_bulk_write_stall(|| self.commit_staged_database_entries(staged, group)) {
+            match self.retry_database_write(|| self.commit_staged_database_entries(staged, group)) {
                 Ok(()) => rest = later,
                 Err(CassieError::Native(cntryl_midge::MidgeError::ResourceLimit(_)))
                     if group.len() > 1 =>
@@ -550,10 +550,24 @@ impl Midge {
         &self,
         staged: &StagedDatabaseFamily,
     ) -> Result<(), CassieError> {
-        retry_bulk_write_stall(|| {
+        self.retry_database_write(|| {
             self.engine
                 .flush_cf(&staged.handle)
                 .map_err(CassieError::from)
+        })
+    }
+
+    /// Database staging waits for flushes on persistent storage, but uses the
+    /// same memory-store capacity limit as an ordinary document write.
+    fn retry_database_write<T>(
+        &self,
+        mut write: impl FnMut() -> Result<T, CassieError>,
+    ) -> Result<T, CassieError> {
+        let mut attempts = 0;
+        retry_bulk_write_stall(|| {
+            super::NativePublicationControlScope::check_current()?;
+            attempts += 1;
+            write().map_err(|error| self.memory_write_error(error, attempts))
         })
     }
 
@@ -617,7 +631,7 @@ impl Midge {
     ) -> Result<(), CassieError> {
         let _completion = super::NativePublicationControlScope::terminal_completion();
         self.drop_physical_family_if_present(&staged.metadata.physical_family)?;
-        retry_bulk_write_stall(|| {
+        self.retry_database_write(|| {
             let mut tx = self.begin_schema_rw_tx()?;
             self.clear_lifecycle_journal(&mut tx, &staged.operation_id)?;
             tx.commit(self.write_options_buffered())

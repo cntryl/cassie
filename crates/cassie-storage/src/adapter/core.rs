@@ -247,6 +247,12 @@ impl Midge {
     /// Waits until Midge admits writes to the schema family, or for as long as a
     /// flush may take. A commit that is still refused then reports the pressure.
     pub(super) fn wait_for_schema_write_admission(&self) -> Result<(), CassieError> {
+        NativePublicationControlScope::check_current()?;
+        if self.uses_memory_storage() {
+            // Memory storage has no flush. Let the single publication commit
+            // report any refusal without waiting for a flush that cannot run.
+            return Ok(());
+        }
         let schema = self.ensure_families_ready()?.schema.id();
         let _cleared = self
             .engine

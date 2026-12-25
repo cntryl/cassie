@@ -232,25 +232,36 @@ impl Midge {
         error: CassieError,
         attempts: u32,
     ) -> Result<Duration, CassieError> {
-        if self.uses_memory_storage()
-            && attempts >= FULL_MEMORY_ATTEMPTS
-            && error.storage_retry_kind() == Some(StorageRetryKind::WriteStall)
-        {
-            let memory = self.native_memory_configuration();
-            // The automatic memtable size is a third of the budget, about the
-            // most that starts. Only one set well below it can grow alone.
-            let (setting, now) = if memory.flush_threshold < memory.total / 4 {
-                ("CASSIE_STORAGE_MEMTABLE_SIZE_BYTES", memory.flush_threshold)
-            } else {
-                ("CASSIE_STORAGE_MEMORY_BUDGET_BYTES", memory.total)
-            };
-            return Err(CassieError::ResourceLimit(format!(
-                "memory storage is full: its rows and indexes reached {} bytes; raise {setting} \
-                 (now {now}) or use local storage",
-                memory.flush_threshold.saturating_mul(2)
-            )));
-        }
+        let error = self.memory_write_error(error, attempts);
         document_write_retry_delay(&error, attempts).ok_or(error)
+    }
+
+    /// A short stall may clear when readers release memory. An in-memory
+    /// store has no backing storage to flush into after persistent stalls.
+    pub(in crate::adapter) fn memory_write_error(
+        &self,
+        error: CassieError,
+        attempts: u32,
+    ) -> CassieError {
+        if !self.uses_memory_storage()
+            || attempts < FULL_MEMORY_ATTEMPTS
+            || error.storage_retry_kind() != Some(StorageRetryKind::WriteStall)
+        {
+            return error;
+        }
+        let memory = self.native_memory_configuration();
+        // The automatic memtable size is a third of the budget, about the
+        // most that starts. Only one set well below it can grow alone.
+        let (setting, now) = if memory.flush_threshold < memory.total / 4 {
+            ("CASSIE_STORAGE_MEMTABLE_SIZE_BYTES", memory.flush_threshold)
+        } else {
+            ("CASSIE_STORAGE_MEMORY_BUDGET_BYTES", memory.total)
+        };
+        CassieError::ResourceLimit(format!(
+            "memory storage is full: its rows and indexes reached {} bytes; raise {setting} \
+             (now {now}) or use local storage",
+            memory.flush_threshold.saturating_mul(2)
+        ))
     }
 }
 

@@ -261,25 +261,7 @@ pub(super) fn validate_select_with_types(
             }
             SelectItem::Wildcard | SelectItem::Column { .. } => {}
         }
-        if let SelectItem::Function { function, alias } = item {
-            if let Some(width) = abs_result_width(function, types) {
-                let function = std::mem::take(function);
-                let alias = alias.take().or_else(|| {
-                    Some(
-                        function
-                            .name
-                            .rsplit('.')
-                            .next()
-                            .unwrap_or(&function.name)
-                            .to_ascii_lowercase(),
-                    )
-                });
-                *item = SelectItem::Expr {
-                    expr: integer_width_cast(Expr::Function(Box::new(function)), width),
-                    alias,
-                };
-            }
-        }
+        preserve_projected_abs_width(item, types);
         super::conditional_types::validate_item(item, types)?;
     }
     for expression in select
@@ -491,6 +473,30 @@ pub(super) fn validate_selected_value(
         super::temporal_arrays::assignment(expr, types, expected);
     }
     Ok(())
+}
+
+fn preserve_projected_abs_width(item: &mut SelectItem, types: &ResultTypes) {
+    let SelectItem::Function { function, alias } = item else {
+        return;
+    };
+    let Some(width) = abs_result_width(function, types) else {
+        return;
+    };
+    let function = std::mem::take(function);
+    let alias = alias.take().or_else(|| {
+        Some(
+            function
+                .name
+                .rsplit('.')
+                .next()
+                .unwrap_or(&function.name)
+                .to_ascii_lowercase(),
+        )
+    });
+    *item = SelectItem::Expr {
+        expr: integer_width_cast(Expr::Function(Box::new(function)), width),
+        alias,
+    };
 }
 
 fn abs_result_width(

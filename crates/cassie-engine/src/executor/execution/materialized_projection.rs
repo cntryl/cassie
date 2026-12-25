@@ -3,7 +3,7 @@ mod query;
 use cassie_maintenance::projections::{identity, output_names};
 use query::{
     capture_source_generations, plan_projection_query, projection_binding_context,
-    reject_nondeterministic_select, reject_unsupported_sources,
+    reject_nondeterministic_select, reject_unsupported_sources, without_char_blanks,
 };
 
 #[path = "materialized_projection_payload.rs"]
@@ -783,7 +783,7 @@ pub(super) fn build_specific_version(
             .and_then(|_| capture_source_generations(cassie, session, &build.source_collections));
         (rows, source_generations)
     };
-    let root = replace_output_rows(cassie, &output_collection, &build.schema, rows, controls)?;
+    let root = replace_output_rows(cassie, &output_collection, &build, rows, controls)?;
     cassie
         .runtime
         .record_materialized_projection_build(metadata.collection.clone());
@@ -921,22 +921,25 @@ struct ProjectionBuildPlan {
     logical: LogicalPlan,
     select: crate::sql::ast::SelectStatement,
     schema: Schema,
+    /// The outputs that are stored as another type than the query gives them.
+    retyped: Vec<usize>,
     source_collections: Vec<String>,
 }
 
 fn replace_output_rows(
     cassie: &Cassie,
     output_collection: &str,
-    schema: &Schema,
+    build: &ProjectionBuildPlan,
     rows: Vec<BatchRow>,
     controls: &QueryExecutionControls,
 ) -> Result<RootHashRecord, QueryError> {
+    let rows = without_char_blanks(rows, &build.retyped);
     crate::executor::projection_refresh_hooks::pause_before_materialized_projection_replace();
     let gated_collection = output_collection.to_string();
     cassie
         .midge
         .with_collection_write_gates(std::slice::from_ref(&gated_collection), || {
-            replace_output_rows_gated(cassie, output_collection, schema, rows, controls)
+            replace_output_rows_gated(cassie, output_collection, &build.schema, rows, controls)
         })
 }
 

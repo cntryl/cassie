@@ -375,7 +375,7 @@ pub(super) fn lower_select(
             continue;
         }
         match &mut item {
-            SelectItem::Column { name, .. } if is_slot(name) => bind_slot(name, &spaces),
+            SelectItem::Column { name, .. } if is_slot(name) => bind_slot(name, &spaces, single),
             SelectItem::Column { name, alias } => {
                 let output = ColumnIdentifierPath::parse(name)
                     .map_err(CassieError::Planner)?
@@ -441,10 +441,11 @@ fn is_slot(name: &str) -> bool {
 }
 
 /// Has the projection slot `name` read the rows of an aliased relation, which
-/// hold its columns under other names. The slot counts the visible ones.
-fn bind_slot(name: &mut String, spaces: &[Namespace]) {
+/// hold its columns under other names. The slot counts the visible ones. The
+/// rows of a `single` table have no qualifier.
+fn bind_slot(name: &mut String, spaces: &[Namespace], single: bool) {
     let Some(bound) = crate::sql::projection_slot::ProjectionSlot::parse(name)
-        .and_then(|slot| bound_slot(&slot, spaces))
+        .and_then(|slot| bound_slot(&slot, spaces, single))
     else {
         return;
     };
@@ -454,6 +455,7 @@ fn bind_slot(name: &mut String, spaces: &[Namespace]) {
 fn bound_slot(
     slot: &crate::sql::projection_slot::ProjectionSlot<'_>,
     spaces: &[Namespace],
+    single: bool,
 ) -> Option<String> {
     let path = ColumnIdentifierPath::parse(slot.column).ok()?;
     let (qualifier, field) = (path.namespace_qualifier()?, path.field_lookup_key());
@@ -470,7 +472,11 @@ fn bound_slot(
         let held = fields.iter().filter(|(_, held)| held == physical);
         held.count()
     };
-    let name = format!("{}.{physical}", space.qualifier);
+    let name = if single {
+        physical.clone()
+    } else {
+        format!("{}.{physical}", space.qualifier)
+    };
     Some(if alike(&space.fields) > 1 {
         crate::sql::projection_slot::encode(&name, alike(&space.fields[..index]))
     } else {

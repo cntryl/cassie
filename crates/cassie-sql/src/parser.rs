@@ -692,7 +692,9 @@ fn parse_table_or_schema_statement(
     trimmed: &str,
     lower: &str,
 ) -> Result<Option<ParsedStatement>, SqlError> {
-    if starts_statement(lower, "create table") {
+    if starts_statement(lower, "create unlogged table") {
+        Ok(Some(parse_create_table_statement(trimmed)?))
+    } else if starts_statement(lower, "create table") {
         Ok(Some(parse_create_table_statement(trimmed)?))
     } else if starts_statement(lower, "create sequence")
         || starts_statement(lower, "create temporary sequence")
@@ -785,6 +787,25 @@ mod benchmark_fixture_tests;
 mod projection_diagnostic_tests {
     use super::parse_statement;
     use crate::sql::ast::SelectItem;
+
+    #[test]
+    fn should_parse_a_parenthesized_table_statement() {
+        // Arrange
+        let sql = "(TABLE h)";
+
+        // Act
+        let parsed = parse_statement(sql).expect("parenthesized TABLE");
+
+        // Assert
+        let crate::sql::QueryStatement::Select(select) = parsed.statement else {
+            panic!("expected SELECT");
+        };
+        assert_eq!(parsed.raw_sql, sql);
+        assert!(matches!(
+            select.source,
+            crate::sql::QuerySource::Collection(name) if name.as_str() == "h"
+        ));
+    }
 
     #[test]
     fn should_preserve_quoted_projection_alias_with_whitespace() {

@@ -92,8 +92,41 @@ impl From<ScalarExpressionEvaluationError<CassieError>> for CassieError {
     }
 }
 
-pub(super) fn unique_index_violation(index: &IndexMeta, collection: &str) -> CassieError {
+pub(super) fn unique_index_violation(
+    index: &IndexMeta,
+    collection: &str,
+    values: &[serde_json::Value],
+) -> CassieError {
     let details = index.unique_violation_details(collection);
+    if let Some(expression) = details.expression {
+        let rendered = values
+            .iter()
+            .map(|value| match value {
+                serde_json::Value::String(value) => value.clone(),
+                other => other.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut diagnostic = cassie_runtime::DiagnosticError::new(
+            "23505",
+            format!(
+                "duplicate key value violates unique constraint \"{}\"",
+                details.constraint
+            ),
+        )
+        .with_detail(format!("Key ({expression})=({rendered}) already exists."));
+        if rendered.is_empty() {
+            diagnostic = cassie_runtime::DiagnosticError::new(
+                "23505",
+                format!(
+                    "duplicate key value violates unique constraint \"{}\"",
+                    details.constraint
+                ),
+            )
+            .with_detail(format!("Key ({expression}) already exists."));
+        }
+        return diagnostic.into();
+    }
     CassieError::UniqueViolation {
         table: details.table,
         column: details.column,
@@ -379,7 +412,7 @@ impl Midge {
                 &values,
             )?;
             if owners.insert(key, row.id.clone()).is_some() {
-                return Err(unique_index_violation(index, &index.collection));
+                return Err(unique_index_violation(index, &index.collection, &values));
             }
         }
         Ok(())

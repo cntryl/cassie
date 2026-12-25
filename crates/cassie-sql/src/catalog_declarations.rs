@@ -23,6 +23,7 @@ pub struct UniqueViolationDetails {
     pub table: String,
     pub column: String,
     pub constraint: String,
+    pub expression: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -654,15 +655,22 @@ impl IndexMeta {
 
     #[must_use]
     pub fn unique_violation_details(&self, collection: &str) -> UniqueViolationDetails {
-        let column = if self.normalized_fields().is_empty() {
-            self.normalized_expressions().join(", ")
-        } else {
-            self.normalized_fields().join(", ")
-        };
+        let fields = self.normalized_fields();
+        let expressions = self.expressions_as_sql();
+        let column = fields.join(", ");
+        let expression = (!expressions.is_empty()).then(|| {
+            fields
+                .iter()
+                .cloned()
+                .chain(expressions)
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
         UniqueViolationDetails {
             table: collection.to_owned(),
             column,
             constraint: cassie_core::catalog::scope::local_name(&self.name),
+            expression,
         }
     }
 }
@@ -738,5 +746,18 @@ mod tests {
             "SELECT id FROM public.events"
         );
         assert_eq!(materialized_bytes["versions"][0]["version_id"], "v1");
+    }
+
+    #[test]
+    fn should_name_an_unnamed_unique_constraint_as_postgresql_does() {
+        // Arrange
+        let table = "public.un";
+        let field = "v";
+
+        // Act
+        let name = crate::declarations::generated_constraint_name(table, field, "UNIQUE");
+
+        // Assert
+        assert_eq!(name, "un_v_key");
     }
 }

@@ -63,6 +63,41 @@ fn cleanup(cassie: Cassie, path: String) {
     let _ = std::fs::remove_dir_all(path);
 }
 
+#[test]
+fn should_name_expression_unique_index_violations_as_sql() {
+    // Arrange
+    let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    for sql in [
+        "CREATE TABLE u (e TEXT)",
+        "CREATE UNIQUE INDEX ue ON u (lower(e))",
+        "INSERT INTO u VALUES ('A')",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect(sql);
+    }
+
+    // Act
+    let error = cassie
+        .execute_sql(&session, "INSERT INTO u VALUES ('a')", vec![])
+        .expect_err("expression index duplicate");
+
+    // Assert
+    let descriptor = error.descriptor();
+    assert_eq!(descriptor.sql_state, "23505");
+    assert_eq!(descriptor.constraint.as_deref(), Some("ue"));
+    assert_eq!(descriptor.column, None);
+    match error {
+        cassie::CassieError::Diagnostic(diagnostic) => {
+            assert_eq!(
+                diagnostic.detail.as_deref(),
+                Some("Key (lower(e))=(a) already exists.")
+            );
+        }
+        other => panic!("expression index must return a structured diagnostic: {other:?}"),
+    }
+}
+
 include!("expression_index_upsert/contracts/semantics.rs");
 
 include!("expression_index_upsert/contracts/transactions.rs");

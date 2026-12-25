@@ -56,6 +56,27 @@ fn should_preserve_known_virtual_schema_column_types() {
 }
 
 #[test]
+fn should_publish_postgresql_catalog_types_for_relkind_and_attnum() {
+    // Arrange
+    let class = super::schema("pg_catalog.pg_class").expect("pg_class schema");
+    let attribute = super::schema("pg_catalog.pg_attribute").expect("pg_attribute schema");
+
+    // Act
+    let relkind = class
+        .iter()
+        .find(|(name, _)| name == "relkind")
+        .map(|(_, data_type)| data_type.clone());
+    let attnum = attribute
+        .iter()
+        .find(|(name, _)| name == "attnum")
+        .map(|(_, data_type)| data_type.clone());
+
+    // Assert
+    assert_eq!(relkind, Some(DataType::Char { length: Some(1) }));
+    assert_eq!(attnum, Some(DataType::SmallInt));
+}
+
+#[test]
 fn should_retain_every_existing_virtual_schema_name() {
     // Arrange
     let names = [

@@ -228,6 +228,38 @@ pub(in crate::parser) fn parse_drop_role_statement(sql: &str) -> Result<ParsedSt
     })
 }
 
+#[cfg(test)]
+mod tests {
+    use crate::sql::{parse_statement, QueryStatement};
+
+    #[test]
+    fn should_keep_spaces_around_a_quoted_role_name() {
+        // Arrange
+        let sql = r#"CREATE ROLE " spaced ""#;
+
+        // Act
+        let parsed = parse_statement(sql).expect("parse spaced role");
+
+        // Assert
+        let QueryStatement::CreateRole(role) = parsed.statement else {
+            panic!("expected CREATE ROLE");
+        };
+        assert_eq!(role.name, " spaced ");
+    }
+
+    #[test]
+    fn should_accept_references_before_a_quoted_relation_name() {
+        // Arrange
+        let sql = r#"CREATE TABLE c (pid INT REFERENCES"public"."p"("id"))"#;
+
+        // Act
+        let parsed = parse_statement(sql);
+
+        // Assert
+        assert!(parsed.is_ok(), "REFERENCES should accept adjacent quotes");
+    }
+}
+
 pub(in crate::parser) fn parse_database_connect_privilege_statement(
     sql: &str,
     grant: bool,

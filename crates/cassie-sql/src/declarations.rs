@@ -338,11 +338,15 @@ pub fn rebind_field_constraints<A>(
 
 #[must_use]
 pub fn generated_constraint_name(collection: &str, field: &str, kind: &str) -> String {
+    let suffix = match kind.to_ascii_uppercase().as_str() {
+        "UNIQUE" => "key".to_string(),
+        _ => kind.to_ascii_lowercase().replace(' ', "_"),
+    };
     format!(
         "{}_{}_{}",
         cassie_core::catalog::scope::local_name(collection),
         field,
-        kind.to_ascii_lowercase().replace(' ', "_")
+        suffix
     )
 }
 

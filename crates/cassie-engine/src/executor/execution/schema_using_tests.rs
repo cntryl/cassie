@@ -95,6 +95,100 @@ fn should_reject_using_padding_before_any_rewrite_mutation() {
 }
 
 #[test]
+fn should_reject_add_then_drop_column_without_changing_the_table() {
+    // Arrange
+    let cassie =
+        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("add-drop-setup", None);
+    cassie
+        .execute_sql(&session, "CREATE TABLE w (a INT)", vec![])
+        .expect("create table");
+
+    // Act
+    let error = cassie
+        .execute_sql(
+            &session,
+            "ALTER TABLE w ADD COLUMN c INT, DROP COLUMN c",
+            vec![],
+        )
+        .expect_err("add then drop must fail");
+
+    // Assert
+    assert_eq!(error.sql_state(), "42703");
+    let schema = cassie.execute_sql(&session, "SELECT a FROM w", vec![]);
+    assert!(schema.is_ok());
+}
+
+#[test]
+fn should_reject_foreign_key_references_broken_by_using_retypes() {
+    // Arrange
+    let cassie =
+        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("fk-using-setup", None);
+    for sql in [
+        "CREATE TABLE using_fk_p (id INT PRIMARY KEY)",
+        "INSERT INTO using_fk_p VALUES (1), (2)",
+        "CREATE TABLE using_fk_c (id INT PRIMARY KEY, x INT REFERENCES using_fk_p(id))",
+        "INSERT INTO using_fk_c VALUES (1, 2)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect(sql);
+    }
+
+    // Act
+    let child = cassie.execute_sql(
+        &session,
+        "ALTER TABLE using_fk_c ALTER COLUMN x TYPE BIGINT USING x + 10",
+        vec![],
+    );
+
+    // Assert
+    assert_eq!(
+        child
+            .expect_err("child reference must be checked")
+            .sql_state(),
+        "23503"
+    );
+    let row = cassie
+        .execute_sql(&session, "SELECT x FROM using_fk_c", vec![])
+        .expect("original child value");
+    assert_eq!(row.rows(), &[vec![Value::Int64(2)]]);
+}
+
+#[test]
+fn should_reject_parent_references_broken_by_using_retypes() {
+    // Arrange
+    let cassie =
+        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("fk-parent-using-setup", None);
+    for sql in [
+        "CREATE TABLE using_parent_p (id INT PRIMARY KEY)",
+        "INSERT INTO using_parent_p VALUES (1), (2)",
+        "CREATE TABLE using_parent_c (id INT PRIMARY KEY, x INT REFERENCES using_parent_p(id))",
+        "INSERT INTO using_parent_c VALUES (1, 2)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect(sql);
+    }
+
+    // Act
+    let parent = cassie.execute_sql(
+        &session,
+        "ALTER TABLE using_parent_p ALTER COLUMN id TYPE BIGINT USING id + 10",
+        vec![],
+    );
+
+    // Assert
+    assert_eq!(
+        parent
+            .expect_err("parent reference must be checked")
+            .sql_state(),
+        "23503"
+    );
+}
+
+#[test]
 fn should_cancel_using_preparation_before_rewrite_mutation() {
     // Arrange
     let (session, cassie) = fixture();

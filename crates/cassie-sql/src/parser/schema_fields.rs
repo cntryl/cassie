@@ -159,12 +159,19 @@ fn parse_field_type_token(
             let zone = parts.next().ok_or_else(|| {
                 SqlError::new(format!("{zone_modifier} TIME must be followed by ZONE"))
             })?;
+            let (zone, bracket_array) = match zone.strip_suffix("[]") {
+                Some(zone) => (zone, true),
+                None => (zone.as_str(), false),
+            };
             if !time.eq_ignore_ascii_case("time") || !zone.eq_ignore_ascii_case("zone") {
                 return Err(SqlError::new(format!(
                     "unsupported temporal type qualifier '{zone_modifier} {time} {zone}'"
                 )));
             }
             type_token = format!("{type_token} {zone_modifier} {time} {zone}");
+            if bracket_array {
+                type_token.push_str("[]");
+            }
         }
     }
     if parts

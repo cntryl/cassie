@@ -71,3 +71,51 @@ fn should_read_a_name_that_begins_like_a_clause_as_a_column_name() {
         assert!(actual.starts_with(expected), "{action}: {actual}");
     }
 }
+
+#[test]
+fn should_parse_multiword_array_alter_types() {
+    // Arrange
+    let types = [
+        "DOUBLE PRECISION[]",
+        "CHARACTER VARYING(5)[]",
+        "TIMESTAMP WITH TIME ZONE[]",
+        "TIME WITHOUT TIME ZONE[]",
+    ];
+
+    // Act
+    let results = types.map(|data_type| {
+        parse_statement(&format!(
+            "ALTER TABLE probe ALTER COLUMN f TYPE {data_type}"
+        ))
+    });
+
+    // Assert
+    for result in results {
+        let parsed = result.expect("multiword array ALTER COLUMN type");
+        let QueryStatement::AlterTable(statement) = parsed.statement else {
+            panic!("expected ALTER TABLE");
+        };
+        assert!(matches!(
+            statement.operation,
+            crate::ast::AlterTableOperation::AlterColumnType { .. }
+        ));
+    }
+}
+
+#[test]
+fn should_preserve_add_then_drop_column_actions_in_one_statement() {
+    // Arrange
+    let sql = "ALTER TABLE w ADD COLUMN c INT, DROP COLUMN c";
+
+    // Act
+    let parsed = parse_statement(sql).expect("parse combined column actions");
+
+    // Assert
+    let QueryStatement::AlterTable(statement) = parsed.statement else {
+        panic!("expected ALTER TABLE");
+    };
+    let crate::ast::AlterTableOperation::Multiple { operations } = statement.operation else {
+        panic!("expected multiple ALTER TABLE actions");
+    };
+    assert_eq!(operations.len(), 2);
+}

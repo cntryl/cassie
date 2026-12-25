@@ -214,7 +214,16 @@ impl UniqueRule {
             table,
             column,
             constraint,
+            expression,
         } = self.violation.clone();
+        if let Some(expression) = expression {
+            return cassie_runtime::DiagnosticError::new(
+                "23505",
+                format!("duplicate key value violates unique constraint \"{constraint}\""),
+            )
+            .with_detail(format!("Key ({expression}) already exists."))
+            .into();
+        }
         CassieError::UniqueViolation {
             table,
             column,
@@ -581,6 +590,7 @@ impl RuledTable<'_> {
                 table: self.collection.to_owned(),
                 column: constraint.field.clone(),
                 constraint: constraint.unique_constraint_name(self.collection),
+                expression: None,
             },
             constraint: None,
         })

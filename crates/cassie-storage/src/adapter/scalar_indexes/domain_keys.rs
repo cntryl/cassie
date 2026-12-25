@@ -215,7 +215,7 @@ impl Midge {
                             &values,
                         )?;
                         if owners.insert(key, row.id.clone()).is_some() {
-                            return Err(unique_index_violation(index, collection));
+                            return Err(unique_index_violation(index, collection, &values));
                         }
                     }
                 }

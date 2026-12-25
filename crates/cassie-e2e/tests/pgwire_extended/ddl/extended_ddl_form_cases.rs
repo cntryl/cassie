@@ -105,7 +105,7 @@ pub const FORMS: &[Form] = &[
         "CREATE TABLE ctas_select (k, v) USING heap AS SELECT id, label FROM src",
         rel!("ctas_select"),
         ("0", "1"),
-        "SELECT",
+        "CREATE TABLE AS",
     ),
     form(
         "CREATE TABLE AS TABLE",
@@ -113,7 +113,7 @@ pub const FORMS: &[Form] = &[
         "CREATE TABLE ctas_table AS TABLE src",
         rel!("ctas_table"),
         ("0", "1"),
-        "SELECT",
+        "CREATE TABLE AS",
     ),
     form(
         "CREATE TABLE AS VALUES",
@@ -121,7 +121,7 @@ pub const FORMS: &[Form] = &[
         "CREATE TABLE ctas_values AS VALUES (1, 'a'), (2, 'b')",
         rel!("ctas_values"),
         ("0", "1"),
-        "SELECT",
+        "CREATE TABLE AS",
     ),
     form(
         "CREATE TABLE AS EXECUTE",
@@ -129,7 +129,7 @@ pub const FORMS: &[Form] = &[
         "CREATE TABLE ctas_exec AS EXECUTE ctas_stmt",
         rel!("ctas_exec"),
         ("0", "1"),
-        "SELECT",
+        "CREATE TABLE AS",
     ),
     form(
         "CREATE TABLE AS WITH NO DATA",
@@ -137,13 +137,21 @@ pub const FORMS: &[Form] = &[
         "CREATE TABLE ctas_empty AS SELECT id FROM src WITH NO DATA",
         rel!("ctas_empty"),
         ("0", "1"),
-        "SELECT",
+        "CREATE TABLE AS",
     ),
     form(
         "CREATE MATERIALIZED VIEW",
         &[SOURCE, SOURCE_ROW],
         "CREATE MATERIALIZED VIEW mv_made AS SELECT id, label FROM src WITH DATA",
         rel!("mv_made"),
+        ("0", "1"),
+        "SELECT 1",
+    ),
+    form(
+        "CREATE MATERIALIZED VIEW WITH NO DATA",
+        &[SOURCE, SOURCE_ROW],
+        "CREATE MATERIALIZED VIEW mv_empty AS SELECT id FROM src WITH NO DATA",
+        rel!("mv_empty"),
         ("0", "1"),
         "CREATE MATERIALIZED VIEW",
     ),

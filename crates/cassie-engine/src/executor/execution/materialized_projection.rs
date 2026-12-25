@@ -172,6 +172,7 @@ fn create_materialized_relation(
         definition_fingerprint: identity::definition_fingerprint(query),
         created_ms: now_ms(),
     });
+    let output_collection = metadata.active_output_collection().map(str::to_string);
     if let Some(definition) = &metadata.materialized {
         cassie
             .midge
@@ -236,6 +237,16 @@ fn create_materialized_relation(
         )
     {
         refresh_materialized_projection_data(cassie, name, user_functions, controls, &[])?;
+    }
+    if with_data && command_tag == "CREATE MATERIALIZED VIEW" {
+        if let Some(output_collection) = output_collection {
+            let count = cassie
+                .midge
+                .scan_documents(&output_collection)
+                .map_err(QueryError::from)?
+                .len();
+            return empty_command(&format!("SELECT {count}"), controls);
+        }
     }
     Ok(output)
 }

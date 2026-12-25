@@ -3,6 +3,7 @@ use cassie_storage::adapter::QueryStorageRequest;
 use std::mem::size_of;
 
 use super::refresh_table_cardinality_stats;
+use crate::app::foreign_key_checks::RetypedForeignKeyRow;
 use crate::app::{Cassie, CassieSession, TransactionRowChange};
 use crate::catalog::IndexMeta;
 use crate::executor::batch::BatchRow;
@@ -53,6 +54,7 @@ impl Context<'_> {
         table: &str,
         operations: &[AlterTableOperation],
     ) -> Result<(), QueryError> {
+        let mut retypes = Vec::new();
         for operation in operations {
             if let AlterTableOperation::AlterColumnType {
                 field,
@@ -60,9 +62,27 @@ impl Context<'_> {
                 using,
             } = operation
             {
-                self.evaluate(table, field, data_type, using)?;
+                let prepared = self.evaluate(table, field, data_type, using)?;
+                let staged = self.staged_rows(&self.rewrite(table, field, data_type, using)?)?;
+                let mut payloads = prepared
+                    .as_slice()
+                    .iter()
+                    .map(|(_, payload)| payload.clone())
+                    .collect::<Vec<_>>();
+                for (_, rows) in staged {
+                    payloads.extend(rows.as_slice().iter().map(|(_, payload)| payload.clone()));
+                }
+                retypes.push(RetypedForeignKeyRow {
+                    table: table.to_string(),
+                    field: field.clone(),
+                    data_type: data_type.clone(),
+                    payloads,
+                });
             }
         }
+        self.cassie
+            .validate_retyped_foreign_keys(self.session, &retypes)
+            .map_err(QueryError::Cassie)?;
         Ok(())
     }
 
@@ -73,7 +93,8 @@ impl Context<'_> {
         data_type: &DataType,
         expression: &Expr,
     ) -> Result<Prepared, QueryError> {
-        self.stored_rows(&self.rewrite(table, field, data_type, expression)?)
+        let rewrite = self.rewrite(table, field, data_type, expression)?;
+        self.stored_rows(&rewrite)
     }
 
     fn rewrite<'a>(
@@ -314,6 +335,25 @@ impl Context<'_> {
         let rewrite = self.rewrite(table, field, data_type, using)?;
         let prepared = self.stored_rows(&rewrite)?;
         let staged = self.staged_rows(&rewrite)?;
+        let mut payloads = prepared
+            .as_slice()
+            .iter()
+            .map(|(_, payload)| payload.clone())
+            .collect::<Vec<_>>();
+        for (_, rows) in &staged {
+            payloads.extend(rows.as_slice().iter().map(|(_, payload)| payload.clone()));
+        }
+        self.cassie
+            .validate_retyped_foreign_keys(
+                self.session,
+                &[RetypedForeignKeyRow {
+                    table: table.to_string(),
+                    field: field.to_string(),
+                    data_type: data_type.clone(),
+                    payloads,
+                }],
+            )
+            .map_err(QueryError::Cassie)?;
         let (prepared, prepared_memory) = prepared.into_parts();
         let mut writes = AccountedVec::try_new(self.controls)?;
         for (id, payload) in prepared {

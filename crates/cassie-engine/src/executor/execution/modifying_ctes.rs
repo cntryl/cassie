@@ -49,7 +49,8 @@ pub(super) fn run(
     let listed = owned_ctes(&plan.logical);
     // A query runs its list itself unless one of the definitions modifies data.
     let modifies = listed.iter().any(cte_is_modifying);
-    let runs_list = modifies || (plan.logical.command.is_some() && listed.iter().any(cte_runs_once));
+    let runs_list =
+        modifies || (plan.logical.command.is_some() && listed.iter().any(cte_runs_once));
     if !runs_list {
         return Ok(None);
     }
@@ -70,7 +71,9 @@ pub(super) fn run(
         };
         execute(&scoped, plan).and_then(|result| {
             if !session.defer_foreign_keys {
-                inputs.cassie.validate_statement_foreign_keys(session)?;
+                inputs
+                    .cassie
+                    .validate_statement_foreign_keys(session, None)?;
             }
             Ok(result)
         })

@@ -125,7 +125,7 @@ impl Cassie {
         if batch.session().defer_foreign_keys
             && !original.is_some_and(|session| session.defer_foreign_keys)
         {
-            self.validate_statement_foreign_keys(batch.session())?;
+            self.validate_statement_foreign_keys(batch.session(), Some(&batch))?;
         }
         if batch.has_enclosing_transaction() {
             let original = original.ok_or_else(|| {

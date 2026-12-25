@@ -202,6 +202,39 @@ fn assert_parent_change_rejected(
 }
 
 #[test]
+fn should_recheck_an_earlier_reference_at_commit_after_an_unrelated_statement() {
+    // Arrange
+    let cassie = crate::support_sql::new_in_memory_cassie().expect("create Cassie");
+    cassie.startup().expect("start Cassie");
+    let session = cassie.create_session("tester", None);
+    let writer = cassie.create_session("tester", None);
+    create_copy_tables(&cassie, &session);
+    for sql in [
+        "CREATE TABLE unrelated (id INT)",
+        "BEGIN",
+        "INSERT INTO fk_copy_children VALUES (1)",
+    ] {
+        cassie
+            .execute_sql(&session, sql, vec![])
+            .expect("stage child");
+    }
+    cassie
+        .execute_sql(&writer, "DELETE FROM fk_copy_parents", vec![])
+        .expect("remove parent");
+
+    // Act
+    let unrelated = cassie.execute_sql(&session, "INSERT INTO unrelated VALUES (1)", vec![]);
+    let commit = cassie.execute_sql(&session, "COMMIT", vec![]);
+
+    // Assert
+    assert!(unrelated.is_ok(), "{unrelated:?}");
+    assert!(matches!(
+        commit,
+        Err(cassie_runtime::CassieError::ForeignKeyViolation { .. })
+    ));
+}
+
+#[test]
 fn should_reject_a_parent_delete_commit_after_a_concurrent_child_insert() {
     // Arrange
     let (commit, parents, children, path) = staged_parent_change_commit(

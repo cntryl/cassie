@@ -5,7 +5,7 @@ use super::foreign_key_checks::{
     column_value_key, key_for_type, stored_field_type, ForeignKeyReferences,
 };
 use super::foreign_key_lookup::ReferenceLookups;
-use super::{Cassie, CassieSession, FieldConstraint, TransactionRowChange};
+use super::{Cassie, CassieSession, FieldConstraint, StatementMutationBatch, TransactionRowChange};
 use cassie_runtime::CassieError;
 
 const REFERENCE_SCAN_BATCH_SIZE: usize = 1024;
@@ -23,31 +23,53 @@ impl Cassie {
     pub(crate) fn validate_statement_foreign_keys(
         &self,
         session: &CassieSession,
+        batch: Option<&StatementMutationBatch>,
     ) -> Result<(), CassieError> {
         let _read = super::StatementReadScope::enter(None);
         let _overlay = super::SessionReadScope::enter(None);
+        if let Some(batch) = batch.filter(|batch| batch.has_enclosing_transaction()) {
+            // Earlier statements keep their own commit-time checks. A parent
+            // another session removed must not fail an unrelated statement.
+            let changed = batch.changed_row_ids()?;
+            for (collection, ids) in &changed {
+                self.validate_collection_foreign_keys(session, collection, |id| ids.contains(id))?;
+            }
+            for (collection, ids) in &changed {
+                self.validate_selected_parent_rows(session, collection, |id| ids.contains(id))
+                    .map_err(statement_parent_error)?;
+            }
+            return Ok(());
+        }
         self.validate_staged_foreign_keys(session)?;
         self.validate_staged_parent_references(session)
-            .map_err(|error| {
-                let CassieError::ForeignKeyViolation {
-                    constraint,
-                    table,
-                    referenced_table,
-                    referenced_column,
-                    ..
-                } = error
-                else {
-                    return error;
-                };
-                CassieError::Execution(
-                    cassie_mutations::write::referential_action::referenced_row_message(
-                        &constraint,
-                        &table,
-                        &referenced_table,
-                        &referenced_column,
-                    ),
-                )
-            })
+            .map_err(statement_parent_error)
+    }
+
+    fn validate_collection_foreign_keys(
+        &self,
+        session: &CassieSession,
+        collection: &str,
+        includes: impl Fn(&str) -> bool,
+    ) -> Result<(), CassieError> {
+        let constraints = self.catalog.get_constraints(collection);
+        if constraints
+            .iter()
+            .all(|constraint| constraint.references_table.is_none())
+        {
+            return Ok(());
+        }
+        let mut references = ForeignKeyReferences::default();
+        let schema = self.catalog.get_schema(collection);
+        let snapshot = session.exact_current_write_snapshot(collection);
+        for (id, change) in snapshot.ordered_changes().iter() {
+            if !includes(id) {
+                continue;
+            }
+            if let TransactionRowChange::Upsert(payload) = change {
+                references.collect(collection, &constraints, payload, schema.as_ref())?;
+            }
+        }
+        self.validate_foreign_key_references(Some(session), collection, &references)
     }
 
     fn canonical_referential_name(&self, name: &str) -> String {
@@ -136,25 +158,7 @@ impl Cassie {
         session: &CassieSession,
     ) -> Result<(), CassieError> {
         for collection in session.transaction_write_collections() {
-            let constraints = self.catalog.get_constraints(&collection);
-            if constraints
-                .iter()
-                .all(|constraint| constraint.references_table.is_none())
-            {
-                continue;
-            }
-            let mut references = ForeignKeyReferences::default();
-            let schema = self.catalog.get_schema(&collection);
-            for change in session
-                .exact_current_write_snapshot(&collection)
-                .ordered_changes()
-                .values()
-            {
-                if let TransactionRowChange::Upsert(payload) = change {
-                    references.collect(&collection, &constraints, payload, schema.as_ref())?;
-                }
-            }
-            self.validate_foreign_key_references(Some(session), &collection, &references)?;
+            self.validate_collection_foreign_keys(session, &collection, |_| true)?;
         }
         Ok(())
     }
@@ -185,7 +189,18 @@ impl Cassie {
         collection: &str,
         only: Option<&str>,
     ) -> Result<(), CassieError> {
-        let removed = self.removed_parent_keys(session, collection, only)?;
+        self.validate_selected_parent_rows(session, collection, |id| {
+            only.is_none_or(|only| only == id)
+        })
+    }
+
+    fn validate_selected_parent_rows(
+        &self,
+        session: &CassieSession,
+        collection: &str,
+        includes: impl Fn(&str) -> bool,
+    ) -> Result<(), CassieError> {
+        let removed = self.removed_parent_keys(session, collection, includes)?;
         if removed.is_empty() {
             return Ok(());
         }
@@ -247,7 +262,7 @@ impl Cassie {
         &self,
         session: &CassieSession,
         collection: &str,
-        only: Option<&str>,
+        includes: impl Fn(&str) -> bool,
     ) -> Result<RemovedParentKeys, CassieError> {
         let referencing = self.referencing_constraints(collection);
         let schema = self.catalog.get_schema(collection);
@@ -257,7 +272,7 @@ impl Cassie {
         }
         let snapshot = session.exact_current_write_snapshot(collection);
         for (row_id, change) in snapshot.ordered_changes().iter() {
-            if only.is_some_and(|only| only != row_id.as_str()) {
+            if !includes(row_id) {
                 continue;
             }
             let Some(committed) = self.midge.get_document(collection, row_id)? else {
@@ -411,4 +426,25 @@ impl Cassie {
             .flatten()
             .any(|document| references(&document.payload)))
     }
+}
+
+fn statement_parent_error(error: CassieError) -> CassieError {
+    let CassieError::ForeignKeyViolation {
+        constraint,
+        table,
+        referenced_table,
+        referenced_column,
+        ..
+    } = error
+    else {
+        return error;
+    };
+    CassieError::Execution(
+        cassie_mutations::write::referential_action::referenced_row_message(
+            &constraint,
+            &table,
+            &referenced_table,
+            &referenced_column,
+        ),
+    )
 }

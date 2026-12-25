@@ -163,7 +163,7 @@ pub(super) fn bind_mutation_source(
         (catalog, context),
         &mut held,
     )?;
-    let (mut fields, names) = readable_columns(held);
+    let (mut fields, slots) = readable_columns(held);
     refuse_repeated_target(&fields, qualifier)?;
     let ambiguous = catalog
         .get_schema(table)
@@ -178,7 +178,7 @@ pub(super) fn bind_mutation_source(
         .enumerate()
         .map(|(index, field)| SelectItem::Column {
             // The row identities that the write names come after the columns.
-            name: names
+            name: slots
                 .get(index)
                 .cloned()
                 .unwrap_or_else(|| field.qualified_name()),

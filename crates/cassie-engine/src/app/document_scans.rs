@@ -5,6 +5,8 @@ use super::{
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
+#[path = "document_scans/retained_columns.rs"]
+mod retained_columns;
 #[path = "document_scans/session_cursor.rs"]
 mod session_cursor;
 
@@ -41,7 +43,14 @@ impl Cassie {
         else {
             return Ok(None);
         };
+        let added_columns =
+            if session.is_some_and(|session| session.transaction_catalog_snapshot().is_some()) {
+                retained_columns::AddedColumns::for_snapshot(self, collection, &decode, controls)?
+            } else {
+                None
+            };
         let mut cursor = SessionRowCursor::new(session, collection, persisted, decode, controls)?;
+        cursor.added_columns = added_columns;
         if let cassie_storage::adapter::RowTraversal::Named(rows) = traversal {
             cursor.restrict_to(rows, controls)?;
         }

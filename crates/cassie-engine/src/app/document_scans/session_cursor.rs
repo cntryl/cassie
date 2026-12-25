@@ -20,6 +20,7 @@ enum StagedProjection {
 pub(crate) struct SessionRowCursor {
     persisted: MidgeRowCursor,
     persisted_pending: Option<AccountedDocument>,
+    pub(super) added_columns: Option<super::retained_columns::AddedColumns>,
     staged: StagedRowCursor,
     projection: StagedProjection,
 }
@@ -77,6 +78,7 @@ impl SessionRowCursor {
         Ok(Self {
             persisted,
             persisted_pending: None,
+            added_columns: None,
             staged,
             projection,
         })
@@ -91,7 +93,10 @@ impl SessionRowCursor {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        if self.persisted_pending.is_none() && self.staged.changes().is_empty() {
+        if self.added_columns.is_none()
+            && self.persisted_pending.is_none()
+            && self.staged.changes().is_empty()
+        {
             if let Some(page) = self.persisted.try_next_typed_documents(
                 midge,
                 limit,
@@ -112,7 +117,10 @@ impl SessionRowCursor {
         controls: &QueryExecutionControls,
         filter: Option<(&str, std::ops::RangeInclusive<i64>)>,
     ) -> Result<Option<cassie_storage::adapter::LanePage>, CassieError> {
-        if self.persisted_pending.is_some() || !self.staged.changes().is_empty() {
+        if self.added_columns.is_some()
+            || self.persisted_pending.is_some()
+            || !self.staged.changes().is_empty()
+        {
             return Ok(None);
         }
         let request = controls.storage_request();
@@ -133,7 +141,10 @@ impl SessionRowCursor {
         ids: &[String],
         controls: &QueryExecutionControls,
     ) -> Result<Option<cassie_storage::adapter::LanePage>, CassieError> {
-        if self.persisted_pending.is_some() || !self.staged.changes().is_empty() {
+        if self.added_columns.is_some()
+            || self.persisted_pending.is_some()
+            || !self.staged.changes().is_empty()
+        {
             return Ok(None);
         }
         Ok(self
@@ -147,7 +158,10 @@ impl SessionRowCursor {
         limit: usize,
         controls: &QueryExecutionControls,
     ) -> Result<Vec<AccountedDocument>, CassieError> {
-        if self.persisted_pending.is_none() && self.staged.changes().is_empty() {
+        if self.added_columns.is_none()
+            && self.persisted_pending.is_none()
+            && self.staged.changes().is_empty()
+        {
             return Ok(self.persisted.next_accounted_rows(
                 midge,
                 limit,
@@ -176,9 +190,13 @@ impl SessionRowCursor {
         loop {
             check_controls(controls)?;
             if self.persisted_pending.is_none() {
-                self.persisted_pending = self
+                let persisted = self
                     .persisted
                     .next_accounted_document(midge, &controls.storage_request())?;
+                self.persisted_pending = match (&self.added_columns, persisted) {
+                    (Some(columns), Some(document)) => Some(columns.restore(document, controls)?),
+                    (_, document) => document,
+                };
             }
             let persisted_id = self.persisted_pending.as_ref().map(AccountedDocument::id);
             let staged_id = self.staged.peek_id();

@@ -225,10 +225,11 @@ impl<F: FnMut(Progress)> Cursor<'_, F> {
             }
         }
     }
-    fn unquoted(&mut self) -> Result<TextBuffer, QueryError> {
+    fn unquoted(&mut self) -> Result<Option<TextBuffer>, QueryError> {
         let mut output = TextBuffer::new(self.controls)?;
         let mut trailing = TextBuffer::new(self.controls)?;
         let mut encoded = [0; 4];
+        let mut escaped = false;
         loop {
             match self.peek() {
                 Some(',' | '}') => break,
@@ -238,6 +239,7 @@ impl<F: FnMut(Progress)> Cursor<'_, F> {
                     ))
                 }
                 Some('\\') => {
+                    escaped = true;
                     let _consumed = self.next()?;
                     self.append(&mut output, &trailing.text)?;
                     trailing.text.clear();
@@ -261,8 +263,10 @@ impl<F: FnMut(Progress)> Cursor<'_, F> {
         }
         if output.text.is_empty() {
             Err(syntax("empty unquoted PostgreSQL array element"))
+        } else if !escaped && output.text.eq_ignore_ascii_case("NULL") {
+            Ok(None)
         } else {
-            Ok(output)
+            Ok(Some(output))
         }
     }
 }
@@ -344,18 +348,12 @@ fn parse_flat_observing(
         let _consumed = cursor.next()?;
     } else {
         loop {
-            let quoted = cursor.peek() == Some('"');
-            let value = if quoted {
-                cursor.quoted()?
+            let value = if cursor.peek() == Some('"') {
+                Some(cursor.quoted()?)
             } else {
                 cursor.unquoted()?
             };
-            let is_null = !quoted && value.text.eq_ignore_ascii_case("NULL");
-            output.push(
-                if is_null { None } else { Some(value) },
-                controls,
-                &mut cursor.observe,
-            )?;
+            output.push(value, controls, &mut cursor.observe)?;
             cursor.whitespace()?;
             match cursor.next()? {
                 Some(',') => {

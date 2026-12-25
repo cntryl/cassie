@@ -10,13 +10,13 @@ use super::super::{
     coalesce_results::ResultTypes, BindingContext, Catalog, Expr, HashMap, InsertSource,
     QuerySource, QueryStatement, SelectItem,
 };
-use super::{expression, items, select_inputs, statement_with_outer};
+use super::{expression, is_constructed, items, select_inputs, statement_with_outer, Untyped};
 use crate::sql::ast::{
     CommonTableExpression, CteQuery, DeleteStatement, IdentifierPath, InsertConflictAction,
     InsertConflictClause, InsertStatement, MergeAction, MergeClause, MergeMatch, MergeStatement,
     MutationSource, ReturningAliases, RowSubqueryAssignment, UpdateStatement,
 };
-use crate::types::Schema;
+use crate::types::{DataType, Schema};
 use cassie_runtime::CassieError;
 
 /// Where a write is bound.
@@ -26,6 +26,8 @@ pub(super) struct Scope<'a> {
     pub(super) parameters: &'a [i32],
     pub(super) ctes: &'a HashMap<String, Schema>,
     pub(super) outer: Option<&'a ResultTypes>,
+    /// The elements that the statement leaves alone where no column decides it.
+    pub(super) untyped: Untyped,
 }
 
 impl Scope<'_> {
@@ -54,6 +56,7 @@ impl Scope<'_> {
                 self.parameters,
                 self.ctes,
                 self.outer,
+                self.untyped,
             )?,
         }
         if let Some(conflict) = &mut insert.on_conflict {
@@ -81,14 +84,15 @@ impl Scope<'_> {
     fn update(&self, update: &mut UpdateStatement) -> Result<(), CassieError> {
         self.bodies(&mut update.ctes)?;
         self.source(update.from.as_mut())?;
-        let types = mutation_types(
+        let mut types = mutation_types(
             (&update.table, update.alias.as_deref(), update.from.as_ref()),
             self.catalog,
             self.context,
             self.parameters,
         )?;
-        let assigned = update.assignments.iter_mut().map(|(_, value)| value);
-        self.values(assigned.chain(&mut update.filter), &types)?;
+        types.untyped = self.untyped;
+        self.assigned(&mut update.assignments, &update.table, &mut types)?;
+        self.values(&mut update.filter, &types)?;
         self.row_queries(&mut update.row_subqueries, &types)?;
         let images = (&update.table, update.returning_aliases.as_ref(), false);
         self.returning(&mut update.returning, types, images)
@@ -97,7 +101,7 @@ impl Scope<'_> {
     fn delete(&self, delete: &mut DeleteStatement) -> Result<(), CassieError> {
         self.bodies(&mut delete.ctes)?;
         self.source(delete.using.as_mut())?;
-        let types = mutation_types(
+        let mut types = mutation_types(
             (
                 &delete.table,
                 delete.alias.as_deref(),
@@ -107,6 +111,7 @@ impl Scope<'_> {
             self.context,
             self.parameters,
         )?;
+        types.untyped = self.untyped;
         self.values(&mut delete.filter, &types)?;
         let images = (&delete.table, delete.returning_aliases.as_ref(), false);
         self.returning(&mut delete.returning, types, images)
@@ -115,20 +120,23 @@ impl Scope<'_> {
     fn merge(&self, merge: &mut MergeStatement) -> Result<(), CassieError> {
         self.bodies(&mut merge.ctes)?;
         self.source(Some(&mut merge.source))?;
-        let types = mutation_types(
+        let mut types = mutation_types(
             (&merge.table, merge.alias.as_deref(), Some(&merge.source)),
             self.catalog,
             self.context,
             self.parameters,
         )?;
+        types.untyped = Untyped::KEPT;
         // A source row without a target row has no column of the target.
-        let unmatched = source_types(&merge.source, self.catalog, self.context, self.parameters)?;
+        let mut unmatched =
+            source_types(&merge.source, self.catalog, self.context, self.parameters)?;
+        unmatched.untyped = Untyped::KEPT;
         self.values([&mut merge.on], &types)?;
         for clause in &mut merge.clauses {
             let types = if clause.kind == MergeMatch::NotMatchedByTarget {
-                &unmatched
+                &mut unmatched
             } else {
-                &types
+                &mut types
             };
             self.values(&mut clause.condition, types)?;
             match &mut clause.action {
@@ -136,12 +144,12 @@ impl Scope<'_> {
                     assignments,
                     row_subqueries,
                 } => {
-                    self.values(assignments.iter_mut().map(|(_, value)| value), types)?;
+                    self.assigned(assignments, &merge.table, types)?;
                     self.row_queries(row_subqueries, types)?;
                 }
-                MergeAction::Insert { values, .. } => {
-                    self.values(values.iter_mut().flatten(), types)?;
-                }
+                MergeAction::Insert {
+                    columns, values, ..
+                } => self.inserted(columns, values, &merge.table, types)?,
                 MergeAction::Delete | MergeAction::DoNothing => {}
             }
         }
@@ -150,13 +158,15 @@ impl Scope<'_> {
     }
 
     fn table_types(&self, table: &IdentifierPath) -> Result<ResultTypes, CassieError> {
-        ResultTypes::for_source_with_parameters(
+        let mut types = ResultTypes::for_source_with_parameters(
             &QuerySource::Collection(table.clone()),
             &[],
             self.catalog,
             self.context,
             self.parameters,
-        )
+        )?;
+        types.untyped = self.untyped;
+        Ok(types)
     }
 
     /// The `WITH` queries that change data, which run once from the list of the
@@ -171,6 +181,7 @@ impl Scope<'_> {
                     self.parameters,
                     self.ctes,
                     None,
+                    Untyped::KEPT,
                 )?;
             }
         }
@@ -189,6 +200,7 @@ impl Scope<'_> {
             self.parameters,
             self.ctes,
             None,
+            self.untyped,
         )
     }
 
@@ -201,6 +213,63 @@ impl Scope<'_> {
             expression(value, types, self.catalog, self.context, self.parameters)?;
         }
         Ok(())
+    }
+
+    /// The values that an `UPDATE` or `MERGE` assigns to columns.
+    fn assigned(
+        &self,
+        assignments: &mut [(String, Expr)],
+        table: &IdentifierPath,
+        types: &mut ResultTypes,
+    ) -> Result<(), CassieError> {
+        let schema = self.catalog.get_schema(table);
+        for (name, value) in assignments {
+            let field = schema
+                .iter()
+                .flat_map(|schema| &schema.fields)
+                .find(|field| field.name == *name);
+            self.value(value, field.map(|field| &field.data_type), types)?;
+        }
+        Ok(())
+    }
+
+    /// The values of a new row of `MERGE`. Without a list of columns they are in the
+    /// order of the table.
+    fn inserted(
+        &self,
+        columns: &[String],
+        values: &mut Option<Vec<Expr>>,
+        table: &IdentifierPath,
+        types: &mut ResultTypes,
+    ) -> Result<(), CassieError> {
+        let schema = self.catalog.get_schema(table);
+        let fields = schema
+            .as_ref()
+            .map_or(&[][..], |schema| schema.fields.as_slice());
+        for (index, value) in values.iter_mut().flatten().enumerate() {
+            let field = match columns.get(index) {
+                Some(name) => fields.iter().find(|field| field.name == *name),
+                None => fields.get(index),
+            };
+            self.value(value, field.map(|field| &field.data_type), types)?;
+        }
+        Ok(())
+    }
+
+    /// An array that is stored follows the rule for its column.
+    fn value(
+        &self,
+        value: &mut Expr,
+        column: Option<&DataType>,
+        types: &mut ResultTypes,
+    ) -> Result<(), CassieError> {
+        let stated = types.untyped;
+        if let Some(column) = column.filter(|_| is_constructed(value)) {
+            types.untyped = stated.of_column(column);
+        }
+        let bound = self.values([value], types);
+        types.untyped = stated;
+        bound
     }
 
     fn row_queries(
@@ -216,6 +285,7 @@ impl Scope<'_> {
                 self.parameters,
                 types.cte_schemas(),
                 Some(types),
+                Untyped::KEPT,
             )?;
         }
         Ok(())

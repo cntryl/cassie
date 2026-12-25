@@ -448,3 +448,44 @@ fn should_refresh_a_materialized_view_of_char_arrays_with_a_short_literal() {
     assert_eq!(created, Ok("ab,a".to_owned()));
     assert_eq!(refreshed, Ok("xyz,a".to_owned()));
 }
+
+#[test]
+fn should_find_a_char_value_of_a_created_table_or_view_without_its_blanks() {
+    // Arrange
+    let fixture = sql_fixture(
+        "char-created-search",
+        &[
+            "CREATE TABLE s (n INT PRIMARY KEY, c3 CHAR(3))",
+            "INSERT INTO s VALUES (1, 'ab'), (2, 'a')",
+            "CREATE TABLE made AS SELECT n, (ARRAY[c3, 'a'])[1] AS v FROM s",
+            "CREATE MATERIALIZED VIEW seen AS SELECT n, (ARRAY[c3, 'a'])[1] AS v FROM s",
+            "REFRESH MATERIALIZED VIEW seen",
+        ],
+    );
+    let joined = "{r} r JOIN s ON s.c3 = r.v";
+    let reads = [
+        (
+            "SELECT string_agg(n::text, ',') FROM {r} WHERE v = 'ab'",
+            "1",
+        ),
+        ("SELECT length(v)::text FROM {r} WHERE n = 1", "2"),
+    ];
+
+    // Act
+    let found = ["made", "seen"].map(|relation| {
+        let read = reads.map(|(query, _)| text(&fixture, &query.replace("{r}", relation)));
+        let joined = joined.replace("{r}", relation);
+        let pairs = format!("SELECT string_agg(s.n::text, ',' ORDER BY s.n) FROM {joined}");
+        (relation, read, text(&fixture, &pairs))
+    });
+
+    // Assert
+    let expected = ["made", "seen"].map(|relation| {
+        (
+            relation,
+            reads.map(|(_, value)| value.to_owned()),
+            "1,2".to_owned(),
+        )
+    });
+    assert_eq!(found, expected);
+}

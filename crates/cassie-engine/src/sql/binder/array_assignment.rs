@@ -55,7 +55,8 @@ pub(super) fn receives(target: &DataType) -> bool {
 
 /// The type that a value of the type `source` is cast to for a column of
 /// `target`. `None` when it is stored as it is. A value that is not an array has
-/// one only when nothing else than its type tells its text.
+/// one only when nothing else than its type tells its text: the name of an object,
+/// or a `char` of any length, whose blanks `text` does not keep.
 ///
 /// # Errors
 ///
@@ -70,8 +71,11 @@ pub(super) fn conversion(
     is_declared: bool,
 ) -> Result<Option<DataType>, CassieError> {
     let Some(from) = arrays::element(source).map(DataType::flattened) else {
-        let is_named = names_object(source.flattened()) && is_character(target);
-        return Ok(is_named.then_some(DataType::Text));
+        let source = source.flattened();
+        let is_padded = *source == DataType::Char { length: None }
+            && !matches!(target.flattened(), DataType::Char { .. });
+        let is_converted = (names_object(source) || is_padded) && is_character(target);
+        return Ok(is_converted.then_some(DataType::Text));
     };
     if names_object(from) && is_character(arrays::element(target).unwrap_or(target)) {
         return Err(DiagnosticError::new(

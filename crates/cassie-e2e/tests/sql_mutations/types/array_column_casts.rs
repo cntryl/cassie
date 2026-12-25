@@ -321,3 +321,79 @@ fn should_store_an_array_of_a_parameter_that_a_source_selects() {
     // Assert
     assert_eq!(wrong, Vec::<String>::new());
 }
+
+#[test]
+fn should_keep_the_type_of_a_subquery_in_an_array_of_a_writing_with_query() {
+    // Arrange
+    let queries = [
+        "INSERT INTO l (n, ia) SELECT 1, ARRAY[(SELECT 5)] RETURNING n, ia AS v",
+        "INSERT INTO l (n, ia) VALUES (1, ARRAY[(SELECT 5)]) RETURNING n, ia AS v",
+        "UPDATE l SET n = 1 RETURNING n, ARRAY[(SELECT 5)] AS v",
+        "DELETE FROM l RETURNING 1 AS n, ARRAY[(SELECT 5)] AS v",
+    ];
+    let writes = [
+        "UPDATE w SET ia = q.v FROM q WHERE w.n = q.n",
+        "MERGE INTO w USING q ON w.n = q.n WHEN MATCHED THEN UPDATE SET ia = q.v",
+        "INSERT INTO w (n, ia) SELECT q.n + 1, q.v FROM q",
+    ];
+
+    // Act
+    let found = queries.map(|query| {
+        writes.map(|write| {
+            let fixture = sql_fixture(
+                "array-writing-query",
+                &[
+                    "CREATE TABLE w (n INT PRIMARY KEY, ia INT[])",
+                    "INSERT INTO w VALUES (1, '{7}')",
+                    "CREATE TABLE l (n INT, ia INT[])",
+                    "INSERT INTO l (n) VALUES (3)",
+                ],
+            );
+            let written = fixture.execute(&format!("WITH q AS ({query}) {write}"));
+            let held = fixture.rows("SELECT ia::text FROM w ORDER BY n DESC LIMIT 1");
+            (query, write, written.err().map(|e| e.to_string()), held)
+        })
+    });
+
+    // Assert
+    let expected = queries.map(|query| {
+        writes.map(|write| {
+            let held = vec![vec![Value::String("{5}".to_owned())]];
+            (query, write, None, held)
+        })
+    });
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn should_keep_the_fraction_of_a_subquery_in_an_array_of_a_writing_with_query() {
+    // Arrange
+    let queries = [
+        "INSERT INTO l (n, na) SELECT 1, ARRAY[(SELECT 2.5), 1]",
+        "INSERT INTO l (n, na) VALUES (1, ARRAY[(SELECT 2.5), 1])",
+        "INSERT INTO l (n, na) SELECT 1, ARRAY[(SELECT 2.5), 1] UNION ALL SELECT 2, NULL",
+        "UPDATE l SET n = 1, na = ARRAY[(SELECT 2.5), 1]",
+    ];
+
+    // Act
+    let found = queries.map(|query| {
+        let fixture = sql_fixture(
+            "array-writing-fraction",
+            &[
+                "CREATE TABLE w (n INT PRIMARY KEY, na NUMERIC(8,2)[])",
+                "INSERT INTO w VALUES (1, NULL)",
+                "CREATE TABLE l (n INT, na NUMERIC(8,2)[])",
+                "INSERT INTO l (n) VALUES (3)",
+            ],
+        );
+        let write = format!(
+            "WITH q AS ({query} RETURNING n, na) UPDATE w SET na = q.na FROM q WHERE w.n = q.n"
+        );
+        let written = fixture.execute(&write).err().map(|e| e.to_string());
+        (query, written, fixture.rows("SELECT na::text FROM w"))
+    });
+
+    // Assert
+    let stored = vec![vec![Value::String("{2.50,1.00}".to_owned())]];
+    assert_eq!(found, queries.map(|query| (query, None, stored.clone())));
+}

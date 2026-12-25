@@ -12,7 +12,7 @@ use super::{
     ParsedStatement, QuerySource, QueryStatement, SelectItem, SqlError, SqlErrorKind,
     WindowFunctionCall,
 };
-use crate::ast::WindowFrame;
+use crate::ast::{WindowFrame, UNNAMED_SUBQUERY_ALIAS};
 pub(super) use window_specs::{
     parse_named_windows, parse_window_function_with_named_windows, NamedWindows, WindowSpec,
 };
@@ -753,10 +753,13 @@ fn parse_parenthesized_query_source(raw: &str, lateral: bool) -> Result<QuerySou
         }
         return relation_alias::parse(select.source, alias_raw);
     }
-    if alias.contains('(') || alias.starts_with('"') {
+    if alias.contains('(')
+        || alias.starts_with('"')
+        || alias.eq_ignore_ascii_case(UNNAMED_SUBQUERY_ALIAS)
+    {
         return relation_alias::parse(
             QuerySource::Subquery {
-                alias: "__derived_query".to_string(),
+                alias: UNNAMED_SUBQUERY_ALIAS.to_string(),
                 select,
                 lateral,
             },
@@ -765,7 +768,7 @@ fn parse_parenthesized_query_source(raw: &str, lateral: bool) -> Result<QuerySou
     }
     if alias.is_empty() {
         return Ok(QuerySource::Subquery {
-            alias: "__derived_query".to_owned(),
+            alias: UNNAMED_SUBQUERY_ALIAS.to_owned(),
             select,
             lateral,
         });

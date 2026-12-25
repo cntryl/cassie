@@ -266,7 +266,10 @@ fn scope_names(
             return scope_names(right, aliases, visible);
         }
         QuerySource::Collection(name) => name.to_string(),
-        QuerySource::Cte(name) => crate::sql::cte_identity::qualifier(name).to_string(),
+        QuerySource::Cte(name) => crate::sql::cte_identity::qualifier(name),
+        QuerySource::Subquery { alias, .. } if alias == crate::sql::ast::UNNAMED_SUBQUERY_ALIAS => {
+            return Ok(());
+        }
         QuerySource::TableFunction { name, .. } | QuerySource::Subquery { alias: name, .. } => {
             name.clone()
         }

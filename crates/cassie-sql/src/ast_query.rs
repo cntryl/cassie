@@ -67,6 +67,9 @@ pub enum CteQuery<A = ()> {
     },
 }
 
+/// Internal row name for a FROM subquery without its own visible alias.
+pub const UNNAMED_SUBQUERY_ALIAS: &str = "__derived_query";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound(serialize = "", deserialize = ""))]
 pub enum QuerySource<A = ()> {

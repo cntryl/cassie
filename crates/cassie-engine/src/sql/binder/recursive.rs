@@ -85,6 +85,9 @@ pub(super) fn bind_recursive_cte_query(
     if clauses.search.is_some() || clauses.cycle.is_some() {
         list_own_columns(&mut recursive, cte_name, &recursive_aliases);
     }
+    // Reject repeated self-references before their identical names reach
+    // the ordinary FROM namespace checks.
+    reject_multiple_references(&recursive, cte_name)?;
     let bound_recursive = bind_simple_body(
         *recursive,
         catalog,
@@ -93,15 +96,10 @@ pub(super) fn bind_recursive_cte_query(
         context,
     )?;
 
-    let reference_count = recursive_cte_reference_count(&bound_recursive, cte_name);
-    if reference_count == 0 {
+    reject_multiple_references(&bound_recursive, cte_name)?;
+    if !recursive_cte_references_self(&bound_recursive, cte_name) {
         return Err(CassieError::Planner(format!(
             "recursive CTE '{cte_name}' must reference itself in recursive term"
-        )));
-    }
-    if reference_count > 1 {
-        return Err(CassieError::Planner(format!(
-            "recursive CTE '{cte_name}' has unsupported multiple recursive references"
         )));
     }
     validate_recursive_cte_shape(
@@ -119,6 +117,18 @@ pub(super) fn bind_recursive_cte_query(
         base: Box::new(bound_base),
         recursive: Box::new(bound_recursive),
     })
+}
+
+fn reject_multiple_references(
+    term: &crate::sql::ast::ParsedStatement,
+    cte_name: &str,
+) -> Result<(), CassieError> {
+    if recursive_cte_reference_count(term, cte_name) > 1 {
+        return Err(CassieError::Planner(format!(
+            "recursive CTE '{cte_name}' has unsupported multiple recursive references"
+        )));
+    }
+    Ok(())
 }
 
 /// Writes a `*` over the recursive query itself as its declared columns. The

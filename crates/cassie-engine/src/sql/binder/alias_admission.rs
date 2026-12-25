@@ -238,9 +238,7 @@ impl Walk<'_> {
         names
             .folded
             .extend(crate::catalog::qualifier_variants(&merge.table));
-        names
-            .folded
-            .extend(merge.alias.as_deref().map(target_alias));
+        names.aliases.extend(merge.alias.iter().cloned());
         if merge.alias.is_none() {
             names.folded.extend(self.schema_spellings(&merge.table));
         }
@@ -504,7 +502,8 @@ fn mutation_names(
     names
         .folded
         .extend(crate::catalog::qualifier_variants(table));
-    names.folded.extend(alias.map(target_alias));
+    // The parser has already decoded the target alias as a single identifier.
+    names.aliases.extend(alias.map(str::to_owned));
     row_image_names(names, returning);
 }
 
@@ -512,14 +511,8 @@ fn row_image_names(names: &mut Names, aliases: Option<&crate::sql::ast::Returnin
     let Some(aliases) = aliases else {
         return;
     };
-    names.folded.insert(target_alias(&aliases.old));
-    names.folded.insert(target_alias(&aliases.new));
-}
-
-/// A mutation target alias is visible to the statement's subqueries.
-fn target_alias(alias: &str) -> String {
-    // DML target aliases have already been decoded as a single identifier.
-    crate::catalog::canonical_identifier_component(alias)
+    names.aliases.insert(aliases.old.clone());
+    names.aliases.insert(aliases.new.clone());
 }
 
 #[cfg(test)]

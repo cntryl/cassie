@@ -1,6 +1,47 @@
 //! Pending name-only cleanup must not delete a replacement scalar index.
 use crate::support_sql_fixture::sql_fixture;
 
+/// Refs #2377.
+#[test]
+fn should_reinstate_the_same_staged_scalar_index_and_keep_it_after_cleanup() {
+    // Arrange
+    let fixture = sql_fixture(
+        "index-replacement-unchanged",
+        &[
+            "CREATE TABLE guarded_rows (id INT, payload INT)",
+            "CREATE INDEX guarded_idx ON guarded_rows (id)",
+            "INSERT INTO guarded_rows VALUES (1, 10)",
+            "BEGIN",
+            "DROP INDEX guarded_idx",
+        ],
+    );
+
+    // Act
+    let replacement = fixture.execute("CREATE INDEX guarded_idx ON guarded_rows (id)");
+    fixture
+        .execute("INSERT INTO guarded_rows VALUES (2, 20)")
+        .unwrap();
+    fixture.execute("COMMIT").unwrap();
+    fixture
+        .cassie
+        .run_deferred_schema_cleanup_for_diagnostics()
+        .unwrap();
+
+    // Assert
+    replacement.expect("reinstall the identical index");
+    let index = fixture
+        .cassie
+        .midge
+        .get_index("guarded_rows", "guarded_idx")
+        .expect("read index")
+        .expect("index survives cleanup");
+    assert_eq!(index.field, "id");
+    assert_eq!(
+        fixture.rows("SELECT payload FROM guarded_rows WHERE id = 2"),
+        vec![vec![cassie::types::Value::Int64(20)]]
+    );
+}
+
 #[test]
 fn should_reject_replacement_while_drop_is_pending_in_savepoint() {
     // Arrange

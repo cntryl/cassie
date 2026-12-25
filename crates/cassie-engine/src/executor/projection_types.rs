@@ -120,7 +120,8 @@ mod tests {
         assert!(matches!(ops.as_slice(), [ProjectionOp::Wildcard]));
 
         // Act
-        let types = projected(&row, &ops, &Default::default()).expect("wildcard types");
+        let types =
+            projected(&row, &ops, &std::collections::HashMap::default()).expect("wildcard types");
 
         // Assert
         assert_eq!(

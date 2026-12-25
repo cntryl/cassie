@@ -50,7 +50,7 @@ macro_rules! merge {
 }
 
 /// Statements whose inner `WITH` list hides a name that it reads.
-const HIDDEN_BY_AN_INNER_LIST: [&str; 16] = [
+const HIDDEN_BY_AN_INNER_LIST: [&str; 15] = [
     concat!(
         outer!(),
         "UPDATE held SET v = ",
@@ -125,12 +125,6 @@ const HIDDEN_BY_AN_INNER_LIST: [&str; 16] = [
     // The inner `a` hides what `s` reads.
     "WITH a AS (SELECT id, v FROM src), s AS (SELECT id, v FROM a) \
      UPDATE held SET v = (WITH a AS (SELECT 5 AS id, 7 AS v) SELECT max(v) FROM s) WHERE id = 1",
-    // A later name under `RECURSIVE` in an inner list.
-    concat!(
-        outer!(),
-        "UPDATE held SET v = (WITH RECURSIVE x AS (SELECT max(v) AS v FROM t), \
-         t AS (SELECT 5 AS v) SELECT v FROM x) WHERE id = 1"
-    ),
     concat!(
         outer!(),
         "UPDATE held SET v = (WITH i AS (SELECT * FROM s), s AS (SELECT * FROM i) \
@@ -201,7 +195,18 @@ macro_rules! deleted {
     };
 }
 
-const SCOPED_READS: [Read; 29] = [
+const SCOPED_READS: [Read; 30] = [
+    // A later name under `RECURSIVE` in an inner list.
+    (
+        concat!(
+            outer!(),
+            "UPDATE held SET v = (WITH RECURSIVE x AS (SELECT max(v) AS v FROM t), ",
+            "t AS (SELECT 5 AS v) SELECT v FROM x) WHERE id = 1"
+        ),
+        &[],
+        HELD,
+        &[&[1, 5], &[2, 20], &[5, 50]],
+    ),
     // Inner lists that read nothing they hide.
     (
         concat!(

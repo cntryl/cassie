@@ -279,25 +279,27 @@ fn should_replay_the_nested_arrays_that_insert_accepts() {
 }
 
 #[test]
-fn should_refuse_a_non_finite_element_of_a_replayed_float_array() {
+fn should_store_only_the_numbers_of_a_replayed_float_array() {
     // Arrange
     with_tables(
         &["CREATE TABLE readings (id INT PRIMARY KEY, samples FLOAT[])"],
         |cassie, session| {
-            let reading = serde_json::json!({"id": 1, "samples": [["NaN"], [1.5]]});
+            let replayed = |id: i64, element: &str| {
+                let reading = serde_json::json!({"id": id, "samples": [[element], [1.5]]});
+                let name = format!("reading-{id}");
+                replay(cassie, "readings", vec![event(&name, &name, Some(reading))])
+            };
 
             // Act
-            let result = replay(
-                cassie,
-                "readings",
-                vec![event("bad", "reading-1", Some(reading))],
-            );
+            let not_a_number = replayed(1, "NaN");
+            let word = replayed(2, "many");
 
             // Assert
-            assert!(message(result).contains("event 'bad'"));
+            assert_eq!(not_a_number.expect("NaN is a float"), 1);
+            assert!(message(word).contains("event 'reading-2'"));
             assert_eq!(
-                rows(cassie, session, "SELECT count(*) FROM readings"),
-                vec![vec![Value::Int64(0)]]
+                rows(cassie, session, "SELECT samples::text FROM readings"),
+                vec![vec![Value::String("{{NaN},{1.5}}".to_owned())]]
             );
         },
     );

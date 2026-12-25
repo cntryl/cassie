@@ -106,7 +106,7 @@ pub(super) fn store(
             &constraints,
         )?;
     cassie.catalog.unregister_index(collection, current);
-    updated.collection = collection.to_owned();
+    collection.clone_into(&mut updated.collection);
     cassie.catalog.register_index(updated);
     cassie.catalog.register_constraints(collection, constraints);
     Ok(())

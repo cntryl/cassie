@@ -235,8 +235,8 @@ fn infer_binary_type(
             | BinaryOp::Gte
             | BinaryOp::Like
             | BinaryOp::JsonPathExists
-            | BinaryOp::JsonPathMatch => Some(DataType::Boolean),
-            BinaryOp::JsonbKeyExists
+            | BinaryOp::JsonPathMatch
+            | BinaryOp::JsonbKeyExists
             | BinaryOp::JsonbKeyExistsAny
             | BinaryOp::JsonbKeyExistsAll => Some(DataType::Boolean),
             BinaryOp::JsonbDeletePath => left_type
@@ -256,7 +256,7 @@ fn infer_binary_type(
             BinaryOp::Concat => types::infer_concatenation_type(
                 left,
                 right,
-                [left_type.clone(), right_type.clone()],
+                &[left_type.clone(), right_type.clone()],
             ),
             BinaryOp::ByteaConcat => Some(DataType::Bytea),
             BinaryOp::Bitwise { operation } if operation.is_shift() => left_type.clone(),

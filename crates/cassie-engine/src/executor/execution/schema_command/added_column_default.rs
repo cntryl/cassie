@@ -114,7 +114,7 @@ impl RowDefault<'_> {
                             column.data_type,
                             &clock,
                         );
-                        Cassie::stored_field_value(&field, value.unwrap_or_default())
+                        Cassie::stored_field_value(&field, &value.unwrap_or_default())
                     })
                     .collect::<Result<Vec<_>, _>>()?
             }

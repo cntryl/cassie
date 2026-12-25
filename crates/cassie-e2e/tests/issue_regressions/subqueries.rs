@@ -407,3 +407,26 @@ fn should_read_a_bare_column_from_two_queries_out() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2607.
+#[test]
+fn should_refuse_an_ambiguous_name_two_queries_deep() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE held (id INT PRIMARY KEY, v INT)",
+        "INSERT INTO held VALUES (1, 10)",
+    ]);
+    let script = [
+        sql(
+            "INSERT INTO held VALUES (1, 0) ON CONFLICT (id) DO UPDATE SET v = (SELECT (SELECT v))",
+        )
+        .fails("42702"),
+        sql("SELECT v FROM held").returns(&["10"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

@@ -99,7 +99,7 @@ fn accepts(overload: &str, arguments: &[Option<DataType>]) -> bool {
     let mut declared = overload.split_whitespace();
     let mut last = "";
     // The types that `anyelement` and `anycompatible` stand for so far.
-    let mut same = None;
+    let mut same = Element::None;
     let mut compatible = DataType::Null;
     arguments.iter().all(|argument| {
         last = if last.starts_with('*') {
@@ -133,14 +133,25 @@ fn accepts(overload: &str, arguments: &[Option<DataType>]) -> bool {
     })
 }
 
+/// What the arguments so far say about `anyelement`.
+enum Element {
+    None,
+    /// An argument of a type whose name is not known here.
+    Unnamed,
+    Named(String),
+}
+
 /// Whether `argument` is the type that an earlier argument had.
-fn unify(found: &mut Option<Option<String>>, argument: &DataType) -> bool {
+fn unify(found: &mut Element, argument: &DataType) -> bool {
     let name = type_name(argument);
-    let Some(found) = found else {
-        *found = Some(name);
-        return true;
-    };
-    found.is_none() || name.is_none() || *found == name
+    match found {
+        Element::None => {
+            *found = name.map_or(Element::Unnamed, Element::Named);
+            true
+        }
+        Element::Unnamed => true,
+        Element::Named(found) => name.is_none_or(|name| *found == name),
+    }
 }
 
 /// Whether `argument` has a common type with the earlier arguments.

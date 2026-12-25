@@ -298,11 +298,6 @@ fn portal_projection_values<'a>(
                     name.as_str()
                 })
             }
-            SelectItem::Column { .. }
-            | SelectItem::Expr {
-                expr: crate::sql::ast::Expr::Column(_),
-                ..
-            } => None,
             _ => None,
         };
         schema

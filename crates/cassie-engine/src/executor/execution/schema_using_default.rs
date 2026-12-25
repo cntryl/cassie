@@ -8,9 +8,11 @@ use super::Context;
 use crate::catalog::{
     volatile_default_accepts, FieldConstraint, SequenceOptions, SequenceParameters,
 };
+use crate::executor::batch::BatchRow;
+use crate::executor::execution::dml::value_to_json_for_field;
 use crate::executor::{scan, QueryError};
-use crate::sql::binder::assigned_column;
 use crate::sql::binder::assignment_casts::{assignable, family, Family};
+use crate::sql::binder::{assigned_column, assigned_default};
 use crate::types::DataType;
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::{CassieError, DiagnosticError};
@@ -20,6 +22,9 @@ use cassie_runtime::{CassieError, DiagnosticError};
 #[derive(Default)]
 pub(super) struct DefaultChange {
     literal: Option<serde_json::Value>,
+    /// The default as it was first written. The next type change starts from
+    /// it again, so that no conversion in between loses a part of it.
+    written: Option<String>,
     identity_sequence: Option<(String, SequenceParameters)>,
 }
 
@@ -64,12 +69,23 @@ impl Context<'_> {
             };
         }
         match (&constraint.default_value, &constraint.default_expression) {
-            (Some(value), _) if !value.is_null() => {
-                if !assignable(source, data_type) {
-                    return Err(refused(field, data_type));
-                }
+            (Some(value), expression) if !value.is_null() => {
+                let written = expression.clone().or_else(|| written(value, source));
+                let folded = written
+                    .as_deref()
+                    .map(|written| self.folded(field, schema, data_type, written))
+                    .transpose()?
+                    .flatten();
+                let literal = match folded {
+                    Some(literal) => literal,
+                    None if assignable(source, data_type) => {
+                        self.converted(field, schema, data_type, value)?
+                    }
+                    None => return Err(refused(field, data_type)),
+                };
                 Ok(DefaultChange {
-                    literal: Some(self.converted(field, schema, data_type, value)?),
+                    literal: Some(literal),
+                    written,
                     ..unchanged
                 })
             }
@@ -78,6 +94,30 @@ impl Context<'_> {
             }
             _ => Ok(unchanged),
         }
+    }
+
+    /// The value that the default `written` has in a column of the type
+    /// `target`, or `None` when its own type is not known.
+    fn folded(
+        &self,
+        field: &str,
+        schema: &CollectionSchema,
+        target: &DataType,
+        written: &str,
+    ) -> Result<Option<serde_json::Value>, QueryError> {
+        let context = self.cassie.binding_context_for_session(self.session);
+        let catalog = &self.cassie.catalog;
+        let Some((source, expression)) =
+            assigned_default(field, target, written, schema, catalog, &context)?
+        else {
+            return Ok(None);
+        };
+        if !assignable(&source, target) {
+            return Err(refused(field, target));
+        }
+        let (value, _memory) = self.evaluated(&expression, &BatchRow::new(Vec::new()))?;
+        let session = self.session;
+        value_to_json_for_field(field, &value, target, session).map(Some)
     }
 
     /// Converts the literal default through the same assignment cast used for
@@ -97,12 +137,7 @@ impl Context<'_> {
             scan::RowTemplate::whole(Some(schema)).row("", &serde_json::Value::Object(values));
         let row = scan::hydrate_character_arrays(row, self.controls)?;
         let (value, _memory) = self.evaluated(&expression, &row)?;
-        crate::executor::execution::dml::value_to_json_for_field(
-            field,
-            &value,
-            target,
-            self.session,
-        )
+        value_to_json_for_field(field, &value, target, self.session)
     }
 
     pub(super) fn publish_default(
@@ -125,13 +160,14 @@ impl Context<'_> {
             self.cassie.catalog.register_sequence(updated);
         }
         if let Some(value) = change.literal {
+            let written = change.written;
             crate::executor::execution::sequence_command::mutate_field_constraint(
                 self.cassie,
                 table,
                 field,
                 |constraint: &mut FieldConstraint| {
                     constraint.default_value = Some(value);
-                    constraint.default_expression = None;
+                    constraint.default_expression = written;
                 },
             )?;
         }
@@ -180,6 +216,23 @@ impl Context<'_> {
         };
         SequenceParameters::resolve(Some(&current), &options, &current.data_type)
             .map_err(|error| QueryError::Cassie(error.into()))
+    }
+}
+
+/// The stored default `value` of a `source` column as SQL with its type.
+fn written(value: &serde_json::Value, source: &DataType) -> Option<String> {
+    match value {
+        serde_json::Value::String(text) => Some(format!(
+            "'{}'::{}",
+            text.replace('\'', "''"),
+            source.type_name()
+        )),
+        // A bare number with a decimal point would be a numeric.
+        serde_json::Value::Number(number) if number.is_f64() => {
+            Some(format!("'{number}'::{}", source.type_name()))
+        }
+        serde_json::Value::Number(_) | serde_json::Value::Bool(_) => Some(value.to_string()),
+        _ => None,
     }
 }
 

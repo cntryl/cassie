@@ -187,7 +187,7 @@ impl Context<'_> {
         Ok(Rewrite {
             table,
             field,
-            data_type,
+            data_type: data_type.flattened(),
             expression,
             schema,
             rows,
@@ -285,6 +285,7 @@ impl Context<'_> {
             let payload = self.row_with_value(rewrite, document.payload, value)?;
             if current {
                 rewrite.retyped.verify(rewrite.table, &payload)?;
+                self.verify_domain(&rewrite.retyped, &payload)?;
             }
             Ok((document.id, payload))
         })?;
@@ -434,7 +435,7 @@ impl Context<'_> {
             stored,
             staged,
         } = prepared;
-        let default_change = self.default_change(table, &field, &data_type)?;
+        let default_change = self.default_change(table, &field, data_type.flattened())?;
         let (mut prepared, prepared_memory) = stored.into_parts();
         for (id, payload) in &mut prepared {
             preserved.restore(payload, table, id);
@@ -484,11 +485,10 @@ impl Context<'_> {
         }
         self.cassie
             .catalog
-            .set_collection_field_type(table, &field, data_type.clone());
-        // The column has the new type itself, without the old type's domain.
+            .set_collection_field_type(table, &field, data_type.flattened().clone());
         self.cassie
             .catalog
-            .clear_collection_field_domain(table, &field);
+            .set_collection_field_domain(table, &field, data_type.domain());
         self.publish_checks(table, &field, &retyped)?;
         self.publish_default(table, &field, default_change)?;
         for index in indexes {
@@ -563,9 +563,12 @@ impl Context<'_> {
             references.collect(table, &constraints, payload, schema)?;
         }
         for index in indexes.iter().filter(|index| index.unique) {
-            let definition = self
-                .cassie
-                .index_key_definition_with_type(table, index, field, data_type)?;
+            let definition = self.cassie.index_key_definition_with_type(
+                table,
+                index,
+                field,
+                data_type.flattened(),
+            )?;
             let mut keys = Vec::new();
             for payload in &rows {
                 let Some(key) = definition.key_of(payload)? else {
@@ -639,15 +642,18 @@ impl Context<'_> {
         let mut altered = schema.clone();
         for stored in &mut altered.fields {
             if stored.name == field {
-                stored.data_type.clone_from(data_type);
+                stored.data_type.clone_from(data_type.flattened());
             }
         }
         let context = self.cassie.binding_context_for_session(self.session);
         for index in &mut indexes {
             *index = IndexDefinition::with_types(index, &schema, &altered, catalog, &context)?;
-            let keys = self
-                .cassie
-                .index_key_definition_with_type(table, index, field, data_type)?;
+            let keys = self.cassie.index_key_definition_with_type(
+                table,
+                index,
+                field,
+                data_type.flattened(),
+            )?;
             for payload in payloads.clone() {
                 self.controls.check_interruption()?;
                 keys.key_of(payload)?;

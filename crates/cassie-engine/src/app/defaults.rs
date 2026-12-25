@@ -159,7 +159,7 @@ impl Cassie {
         let as_text = is_character_type(&field.data_type);
         values
             .into_iter()
-            .map(|value| Self::stored_field_value(field, sequence_value(value, as_text)))
+            .map(|value| Self::stored_field_value(field, &sequence_value(value, as_text)))
             .collect()
     }
 

@@ -123,7 +123,10 @@ fn prepare_verification(
                 .saturating_add(report.stale_count);
             version.verification.unverifiable_ranges =
                 report.missing_count.saturating_add(report.stale_count);
-            version.verification.failure_reason = report.last_error.clone();
+            version
+                .verification
+                .failure_reason
+                .clone_from(&report.last_error);
         }
     }
     Ok(Verification {

@@ -146,7 +146,7 @@ impl Cassie {
     /// compares equal to parent keys the row encoder canonicalized on write
     /// (for example TIMESTAMP text or a whole-number FLOAT).
     fn canonical_referenced_value(&self, reference: &ForeignKeyReference) -> serde_json::Value {
-        self.canonical_referenced_value_in(
+        Self::canonical_referenced_value_in(
             reference,
             self.catalog
                 .get_schema(&reference.referenced_table)
@@ -155,7 +155,6 @@ impl Cassie {
     }
 
     fn canonical_referenced_value_in(
-        &self,
         reference: &ForeignKeyReference,
         schema: Option<&cassie_catalog::CollectionSchema>,
     ) -> serde_json::Value {
@@ -212,7 +211,7 @@ impl Cassie {
                 .filter(|_| crate::catalog::name_matches(collection, &reference.referenced_table));
             let value = latest_schema.map_or_else(
                 || self.canonical_referenced_value(reference),
-                |schema| self.canonical_referenced_value_in(reference, Some(schema)),
+                |schema| Self::canonical_referenced_value_in(reference, Some(schema)),
             );
             if extra_rows.iter().any(|(table, payload)| {
                 crate::catalog::name_matches(table, &reference.referenced_table)

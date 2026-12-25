@@ -16,6 +16,8 @@ use cassie_runtime::CassieError;
 
 /// The table as the type change leaves it.
 pub(super) struct Retyped {
+    /// The column with the declared type, which can be a domain.
+    column: FieldSchema,
     pub(super) schema: CollectionSchema,
     /// The constraints of the column, each CHECK bound typed for the new type,
     /// as if the constraint had been created on it.
@@ -34,6 +36,20 @@ impl Retyped {
 }
 
 impl Context<'_> {
+    /// Fails when the new type is a domain that refuses the converted value.
+    pub(super) fn verify_domain(
+        &self,
+        retyped: &Retyped,
+        payload: &serde_json::Value,
+    ) -> Result<(), CassieError> {
+        let column = &retyped.column;
+        let value = payload
+            .get(&column.name)
+            .unwrap_or(&serde_json::Value::Null);
+        self.cassie
+            .check_added_domain_values(self.session, &column.data_type, [value])
+    }
+
     pub(super) fn retyped(
         &self,
         table: &str,
@@ -42,22 +58,28 @@ impl Context<'_> {
         data_type: &DataType,
     ) -> Result<Retyped, QueryError> {
         let mut altered = schema.clone();
-        let mut previous = data_type.clone();
+        let base = data_type.flattened();
+        let mut previous = base.clone();
         for stored in &mut altered.fields {
             if stored.name == field {
-                previous = std::mem::replace(&mut stored.data_type, data_type.clone());
+                previous = std::mem::replace(&mut stored.data_type, base.clone());
+                stored.domain = data_type.domain().cloned();
             }
         }
         let mut constraints = self.cassie.catalog.get_constraints(table);
         constraints.retain(|constraint| constraint.field == field);
         let column = FieldSchema {
             name: field.to_owned(),
-            data_type: data_type.clone(),
+            data_type: base.clone(),
             nullable: true,
         };
         let context = self.cassie.binding_context_for_session(self.session);
         retype_check_bounds(&mut constraints, &previous, &column, &context)?;
         Ok(Retyped {
+            column: FieldSchema {
+                data_type: data_type.clone(),
+                ..column
+            },
             schema: altered,
             constraints,
         })

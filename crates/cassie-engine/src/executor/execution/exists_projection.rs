@@ -100,45 +100,39 @@ pub(super) fn classify(
             outer_row: None,
             ..*context
         };
-        match super::dispatch::build_exists_logical_plan(&independent, statement) {
-            Ok(_) => {
-                if !ancestor::contains_nested(statement) {
-                    return super::resolve_exists_expr(context, expr);
-                }
-                if scope.is_none() {
-                    *scope = Some(scope::Scope::new(context, source)?);
-                }
-                let fields = &scope.as_ref().expect("admitted enclosing scope").fields;
-                if ancestor::references(context, statement, fields)?
-                    || takes_enclosing_name(context, statement, fields)?
-                {
-                    return Ok(expr.clone());
-                }
-                return super::resolve_exists_expr(context, expr);
-            }
-            Err(_) => {
-                check_timeout(context.controls)?;
-                if scope.is_none() {
-                    *scope = Some(scope::Scope::new(context, source)?);
-                }
-                let fields = &scope.as_ref().expect("admitted enclosing scope").fields;
-                return match super::dispatch::build_exists_logical_plan_with_fields(
-                    context, statement, fields,
-                ) {
-                    Ok(_) => Ok(expr.clone()),
-                    // Next to an aggregate, a column of the outer row is only
-                    // valid as the constant that it is there.
-                    Err(_)
-                        if super::subquery_runs::binds_with_values(context, statement, fields) =>
-                    {
-                        Ok(expr.clone())
-                    }
-                    // Without the columns around it, the query fails on the first
-                    // of them, whatever else is wrong with it.
-                    Err(error) => Err(error),
-                };
-            }
+        let independent_plan = super::dispatch::build_exists_logical_plan(&independent, statement);
+        if independent_plan.is_ok() && !ancestor::contains_nested(statement) {
+            return super::resolve_exists_expr(context, expr);
         }
+        if independent_plan.is_err() {
+            check_timeout(context.controls)?;
+        }
+        if scope.is_none() {
+            *scope = Some(scope::Scope::new(context, source)?);
+        }
+        let fields = &scope.as_ref().expect("admitted enclosing scope").fields;
+        if independent_plan.is_ok() {
+            let is_dependent = ancestor::references(context, statement, fields)?
+                || takes_enclosing_name(context, statement, fields)?;
+            return if is_dependent {
+                Ok(expr.clone())
+            } else {
+                super::resolve_exists_expr(context, expr)
+            };
+        }
+        return match super::dispatch::build_exists_logical_plan_with_fields(
+            context, statement, fields,
+        ) {
+            Ok(_) => Ok(expr.clone()),
+            // Next to an aggregate, a column of the outer row is only valid as
+            // the constant that it is there.
+            Err(_) if super::subquery_runs::binds_with_values(context, statement, fields) => {
+                Ok(expr.clone())
+            }
+            // Without the columns around it, the query fails on the first of
+            // them, whatever else is wrong with it.
+            Err(error) => Err(error),
+        };
     }
     let mut failure = None;
     let resolved = expr.map_children(|child| match classify(context, source, child, scope) {

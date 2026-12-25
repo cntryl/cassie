@@ -20,7 +20,7 @@ struct SourceOwners {
 pub(super) struct OwnedInsertSource {
     rows: Vec<Vec<InsertValue>>,
     owners: Vec<SourceOwners>,
-    _memory: Option<QueryMemoryReservation>,
+    memory: Option<QueryMemoryReservation>,
 }
 
 impl OwnedInsertSource {
@@ -28,7 +28,7 @@ impl OwnedInsertSource {
         Self {
             rows,
             owners: Vec::new(),
-            _memory: None,
+            memory: None,
         }
     }
 
@@ -49,10 +49,10 @@ impl OwnedInsertSource {
     }
 
     pub(super) fn absorb_memory(&mut self, memory: QueryMemoryReservation) {
-        if let Some(owner) = &mut self._memory {
+        if let Some(owner) = &mut self.memory {
             owner.absorb(memory);
         } else {
-            self._memory = Some(memory);
+            self.memory = Some(memory);
         }
     }
 }
@@ -75,7 +75,7 @@ fn from_select_observing(
     let mut source = OwnedInsertSource {
         rows: Vec::with_capacity(count),
         owners: Vec::new(),
-        _memory: Some(memory),
+        memory: Some(memory),
     };
     source
         .owners

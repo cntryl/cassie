@@ -616,7 +616,7 @@ fn validate_expression(
             validate_nested_statement(statement, types, true, catalog, context)?;
         }
         Expr::Subquery(subquery) => {
-            comparison_operands::validate_sublink(subquery, types, catalog, context)?
+            comparison_operands::validate_sublink(subquery, types, catalog, context)?;
         }
         Expr::NumericLiteral(_)
         | Expr::Column(_)
@@ -846,7 +846,7 @@ fn validate_cast(
         validate_expression(expr, types, catalog, context)?;
     }
     *source_type = cast_source_type(expr, data_type, types, catalog);
-    if *identity == crate::sql::ast::CastIdentity::Scalar && !matches!(**expr, Expr::Param(_)) {
+    if *identity == crate::sql::ast::CastIdentity::Scalar {
         known_casts::require(types.expression_type(expr).as_ref(), data_type)?;
     }
     Ok(())

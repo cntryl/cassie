@@ -332,8 +332,9 @@ fn answer(frames: &[(u8, Vec<u8>)]) -> String {
     let columns = frames
         .iter()
         .find(|(tag, _)| *tag == b'T')
-        .map(|(_, payload)| wire::parse_row_description(payload))
-        .unwrap_or_default()
+        .map_or_else(Vec::new, |(_, payload)| {
+            wire::parse_row_description(payload)
+        })
         .iter()
         .map(|column| format!("{}:{}", column.name, column.type_oid))
         .collect::<Vec<_>>()

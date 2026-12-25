@@ -39,7 +39,7 @@ impl Cassie {
     /// Returns an error when the column cannot hold the value.
     pub(crate) fn stored_field_value(
         field: &cassie_catalog::FieldMeta,
-        value: serde_json::Value,
+        value: &serde_json::Value,
     ) -> Result<serde_json::Value, CassieError> {
         let mut payload = serde_json::json!({ field.name.as_str(): value });
         super::canonical_values::canonicalize_typed_values(

@@ -25,9 +25,9 @@ pub(super) fn temporal_function_type(
 pub(super) fn infer_concatenation_type(
     left: &Expr,
     right: &Expr,
-    operands: [Option<DataType>; 2],
+    operands: &[Option<DataType>; 2],
 ) -> Option<DataType> {
-    infer_concatenation_result_type(left, right, &operands)
+    infer_concatenation_result_type(left, right, operands)
         .map(super::super::array_outputs::unmodified_result)
 }
 
@@ -56,14 +56,14 @@ fn infer_concatenation_result_type(
     {
         None
     } else if let [Some(DataType::Array(left_element)), Some(DataType::Array(right_element))] =
-        &operands
+        operands
     {
         concatenated((**left_element).clone(), (**right_element).clone())
             .map(|element| DataType::Array(Box::new(element)))
-    } else if let [Some(DataType::Array(element)), Some(scalar)] = &operands {
+    } else if let [Some(DataType::Array(element)), Some(scalar)] = operands {
         concatenated((**element).clone(), scalar.clone())
             .map(|element| DataType::Array(Box::new(element)))
-    } else if let [Some(scalar), Some(DataType::Array(element))] = &operands {
+    } else if let [Some(scalar), Some(DataType::Array(element))] = operands {
         concatenated(scalar.clone(), (**element).clone())
             .map(|element| DataType::Array(Box::new(element)))
     } else if operands.iter().flatten().any(DataType::is_json)

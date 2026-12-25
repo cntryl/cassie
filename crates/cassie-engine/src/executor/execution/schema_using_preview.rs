@@ -139,7 +139,8 @@ impl<'a> Preview<'a> {
         if let Some(column) =
             fields.find(|column| ColumnIdentifierPath::same_stored_field(&column.name, field))
         {
-            column.data_type.clone_from(data_type);
+            column.data_type.clone_from(data_type.flattened());
+            column.domain = data_type.domain().cloned();
         }
     }
 

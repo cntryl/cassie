@@ -65,7 +65,7 @@ fn column(cassie: &Cassie, session: &CassieSession, sql: &str) -> Vec<String> {
         .rows()
         .iter()
         .map(|row| match &row[0] {
-            Value::String(name) => name.to_string(),
+            Value::String(name) => name.clone(),
             other => panic!("{sql}: {other:?} is not a name"),
         })
         .collect()

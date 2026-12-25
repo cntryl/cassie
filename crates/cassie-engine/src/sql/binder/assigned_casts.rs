@@ -308,6 +308,19 @@ fn output_origins<'select>(
     (origins.len() == output_count).then_some(origins)
 }
 
+fn assignment_error(target: &DataType, source: &DataType) -> CassieError {
+    cassie_runtime::DiagnosticError::new(
+        "42804",
+        format!(
+            "column is of type {} but expression is of type {}",
+            super::values::pg_name(target),
+            super::values::pg_name(source)
+        ),
+    )
+    .with_hint("You will need to rewrite or cast the expression.")
+    .into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::output_origins;
@@ -350,17 +363,4 @@ mod tests {
         assert!(origins[1].is_declared());
         assert!(origins[2].is_untyped_literal());
     }
-}
-
-fn assignment_error(target: &DataType, source: &DataType) -> CassieError {
-    cassie_runtime::DiagnosticError::new(
-        "42804",
-        format!(
-            "column is of type {} but expression is of type {}",
-            super::values::pg_name(target),
-            super::values::pg_name(source)
-        ),
-    )
-    .with_hint("You will need to rewrite or cast the expression.")
-    .into()
 }

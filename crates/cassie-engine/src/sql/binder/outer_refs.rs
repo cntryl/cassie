@@ -307,8 +307,10 @@ impl<'a> Walk<'a> {
         // A bare `id` sort or group key names the output column of that label,
         // unless that column is the bare `id` itself.
         let relabelled = select.projection.iter().any(relabels_id);
-        // A name that two tables have can still be that of an output column.
-        let shared = select.projection.iter().filter(|_| local.repeated);
+        // A name that two tables or a query further out have can still be that of
+        // an output column.
+        let elsewhere = local.repeated || self.enclosing.len() > 1;
+        let shared = select.projection.iter().filter(|_| elsewhere);
         let shared: Vec<_> = shared.map(label).collect();
         let labels = self.argument_labels(&select.projection);
         let names_output = |expr: &Expr| {
@@ -530,7 +532,7 @@ impl<'a> Walk<'a> {
             return Ok(None);
         }
         if !is_bare_id(name) {
-            return Ok(self.renamed_column(name, local));
+            return self.renamed_column(name, local);
         }
         let declared = self.declared(local);
         if !declared.is_empty() {

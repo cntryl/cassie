@@ -110,7 +110,8 @@ pub(super) fn apply_bound_alter_to_schema(
                 .iter_mut()
                 .find(|stored| stored.name == *field)
             {
-                stored.data_type.clone_from(data_type);
+                stored.data_type.clone_from(data_type.flattened());
+                stored.domain = data_type.domain().cloned();
             }
         }
         _ => {}

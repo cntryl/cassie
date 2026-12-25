@@ -280,7 +280,7 @@ fn should_fail_when_casting_scalar_to_unsupported_type_family() {
             assert!(
                 error
                     .to_string()
-                    .contains("cannot cast scalar value to ARRAY"),
+                    .contains("cannot cast type integer to integer[]"),
                 "unexpected array cast error: {error}"
             );
         }

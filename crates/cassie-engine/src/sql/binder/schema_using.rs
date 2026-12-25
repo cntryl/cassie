@@ -80,6 +80,30 @@ pub(crate) fn assigned_column(
     Ok(value)
 }
 
+/// The default `written` of the column `field` with its own type, converted to
+/// `data_type` as an assignment converts it. `None` when it is not a constant
+/// whose type is known.
+pub(crate) fn assigned_default(
+    field: &str,
+    data_type: &DataType,
+    written: &str,
+    schema: &CollectionSchema,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<Option<(DataType, Expr)>, CassieError> {
+    let Ok(mut value) = crate::sql::parser::parse_expression(written) else {
+        return Ok(None);
+    };
+    let types = column_types(&[], schema, catalog, context)?;
+    let Some(source) = types.expression_type(&value) else {
+        return Ok(None);
+    };
+    if assignment_casts::assignable(&source, data_type) {
+        assign(field, data_type, &mut value, &types, catalog, context)?;
+    }
+    Ok(Some((source, value)))
+}
+
 /// The types of the columns of `schema`, also behind each of the `qualifiers`.
 fn column_types(
     qualifiers: &[String],

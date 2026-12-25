@@ -466,23 +466,15 @@ pub(in crate::sql::binder) fn infer_select_source_fields(
             parameter_types,
             outer_fields,
         )?;
-        fields = merge_set_source_fields(fields, right);
+        fields = merge_set_source_fields(fields, &right);
     }
     Ok(fields)
 }
 
-fn merge_set_source_fields(left: Vec<SourceField>, right: Vec<SourceField>) -> Vec<SourceField> {
-    let visible = right
-        .iter()
-        .filter(|field| !field.hidden)
-        .cloned()
-        .collect::<Vec<_>>();
-    let hidden = right
-        .iter()
-        .filter(|field| field.hidden)
-        .cloned()
-        .collect::<Vec<_>>();
-    let (mut visible, mut hidden) = (visible.into_iter(), hidden.into_iter());
+fn merge_set_source_fields(left: Vec<SourceField>, right: &[SourceField]) -> Vec<SourceField> {
+    let visible = right.iter().filter(|field| !field.hidden);
+    let hidden = right.iter().filter(|field| field.hidden);
+    let (mut visible, mut hidden) = (visible, hidden);
     left.into_iter()
         .filter_map(|mut left| {
             let matching = if left.hidden {
@@ -568,7 +560,6 @@ pub(in crate::sql::binder) fn append_source_qualifiers(
             append_source_qualifiers(left, catalog, cte_schemas, schema)?;
             append_source_qualifiers(right, catalog, cte_schemas, schema)?;
         }
-        QuerySource::Aliased { .. } => {}
         _ => {}
     }
     Ok(())

@@ -27,8 +27,7 @@ pub(super) fn parse_alter_column_operation(raw: &str) -> Result<AlterTableOperat
         let type_text = using_offset
             .map_or(clause, |offset| &clause[..offset])
             .trim();
-        let data_type = super::parse_data_type(type_text)
-            .map_err(|error| crate::parser::enum_scope::enum_column_type_error(type_text, error))?;
+        let data_type = crate::parser::domain_scope::parse_declared_data_type(type_text)?;
         // Without USING the column's own value is converted.
         let using = match using_offset {
             None => Expr::Column(field.clone()),

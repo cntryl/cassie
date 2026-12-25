@@ -716,7 +716,7 @@ async fn handle_ready(
         let Some(session) = state.session.clone() else {
             return ConnectionStep::Break;
         };
-        let _ = extended::handle_frontend_message(
+        let _ = Box::pin(extended::handle_frontend_message(
             cassie,
             runtime,
             (reader, admission),
@@ -724,7 +724,7 @@ async fn handle_ready(
             state,
             awaiting_sync,
             &session,
-        )
+        ))
         .await;
         return ConnectionStep::Break;
     }
@@ -760,7 +760,7 @@ async fn handle_ready(
         ))
         .await;
     }
-    extended::handle_frontend_message(
+    Box::pin(extended::handle_frontend_message(
         cassie,
         runtime,
         (reader, admission),
@@ -768,7 +768,7 @@ async fn handle_ready(
         state,
         awaiting_sync,
         &session,
-    )
+    ))
     .await
 }
 

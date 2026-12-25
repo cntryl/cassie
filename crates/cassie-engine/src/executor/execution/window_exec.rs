@@ -171,7 +171,7 @@ fn apply_single_window(
 ) -> Result<(), QueryError> {
     let function_name = validated_window_function_name(function)?;
     let mut partitions = partition_window_rows(rows, function, context)?;
-    let linear = linear_fold::select(rows, function, source, context)?;
+    let linear = linear_fold::select(rows, function, source, context);
     let (values, mut values_memory) = evaluate_window_values(
         rows,
         function,

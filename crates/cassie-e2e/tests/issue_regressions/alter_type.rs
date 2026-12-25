@@ -255,9 +255,88 @@ fn should_convert_a_default_literal_and_not_rewrite_a_sequence_default() {
     ]);
     let script = [
         sql("ALTER TABLE converted_default ALTER COLUMN n TYPE INT").completes("ALTER TABLE"),
-        sql("INSERT INTO converted_default DEFAULT VALUES RETURNING n").returns(&["3"]),
+        sql("INSERT INTO converted_default (id) VALUES (1) RETURNING n").returns(&["3"]),
         sql("ALTER TABLE serial_default ALTER COLUMN id TYPE BIGINT").completes("ALTER TABLE"),
         sql("INSERT INTO serial_default DEFAULT VALUES RETURNING id").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2176.
+#[test]
+fn should_change_a_column_to_an_enum_type() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TYPE mood AS ENUM ('sad', 'ok')",
+        "CREATE TABLE e (id INT, c TEXT DEFAULT 'ok')",
+        "INSERT INTO e VALUES (1, 'sad')",
+    ]);
+    let script = [
+        sql("ALTER TABLE e ALTER COLUMN c TYPE mood").fails("42804"),
+        sql("ALTER TABLE e ALTER COLUMN c TYPE mood USING c::mood").fails("42804"),
+        sql("ALTER TABLE e ALTER COLUMN c DROP DEFAULT").completes("ALTER TABLE"),
+        sql("ALTER TABLE e ALTER COLUMN c TYPE mood USING c::mood").completes("ALTER TABLE"),
+        sql("SELECT c, pg_typeof(c) FROM e").returns(&["sad|mood"]),
+        sql("INSERT INTO e VALUES (2, 'x')").fails("22P02"),
+        sql("INSERT INTO e VALUES (2, 'ok')").completes("INSERT 0 1"),
+        sql("SELECT id, c FROM e ORDER BY c DESC").returns(&["2|ok", "1|sad"]),
+        sql("ALTER TABLE e ALTER COLUMN c TYPE TEXT").completes("ALTER TABLE"),
+        sql("SELECT c, pg_typeof(c) FROM e ORDER BY id").returns(&["sad|text", "ok|text"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2176.
+#[test]
+fn should_keep_a_domain_only_while_the_column_has_it() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE DOMAIN pos AS INT CHECK (VALUE > 0)",
+        "CREATE TABLE p (id INT, a INT DEFAULT 4, b TEXT)",
+        "INSERT INTO p VALUES (1, 5, '7')",
+    ]);
+    let script = [
+        sql("ALTER TABLE p ALTER COLUMN a TYPE pos, ALTER COLUMN b TYPE pos USING b::int")
+            .completes("ALTER TABLE"),
+        sql("INSERT INTO p VALUES (2, 1, -1)").fails("23514"),
+        sql("INSERT INTO p (id) VALUES (3) RETURNING *").returns(&["3|4|NULL"]),
+        sql("ALTER TABLE p ALTER COLUMN a TYPE BIGINT").completes("ALTER TABLE"),
+        sql("UPDATE p SET a = -1 WHERE id = 1").completes("UPDATE 1"),
+        sql("SELECT * FROM p ORDER BY id").returns(&["1|-1|7", "3|4|NULL"]),
+        sql("ALTER TABLE p ALTER COLUMN a TYPE pos").fails("23514"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2412, #2615.
+#[test]
+fn should_convert_quoted_defaults_from_the_first_type() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE c1 (id INT, a INT DEFAULT '7', d TIMESTAMP DEFAULT '2024-01-02 03:04:05', e FLOAT8 DEFAULT '2.5', g NUMERIC(4,1) DEFAULT 2.55)"]);
+    let script = [
+        sql("ALTER TABLE c1 ALTER COLUMN a TYPE TEXT").completes("ALTER TABLE"),
+        sql("ALTER TABLE c1 ALTER COLUMN a TYPE INT USING a::int").completes("ALTER TABLE"),
+        sql("ALTER TABLE c1 ALTER COLUMN d TYPE DATE").completes("ALTER TABLE"),
+        sql("ALTER TABLE c1 ALTER COLUMN d TYPE TIMESTAMP").completes("ALTER TABLE"),
+        sql("ALTER TABLE c1 ALTER COLUMN e TYPE INT").completes("ALTER TABLE"),
+        sql("ALTER TABLE c1 ALTER COLUMN g TYPE NUMERIC(6,3)").completes("ALTER TABLE"),
+        sql("INSERT INTO c1 (id) VALUES (1) RETURNING a, d, e, g")
+            .returns(&["7|2024-01-02 03:04:05|2|2.550"]),
     ];
 
     // Act

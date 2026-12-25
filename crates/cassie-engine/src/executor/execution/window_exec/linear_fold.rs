@@ -22,13 +22,11 @@ pub(super) fn select(
     function: &WindowFunctionCall,
     source: Option<DirectWindowSource<'_>>,
     context: &WindowExecutionContext<'_>,
-) -> Result<Option<Plan>, QueryError> {
+) -> Option<Plan> {
     if function.filter.is_some() || context.evaluate.is_some() {
-        return Ok(None);
+        return None;
     }
-    let Some(builtin) = aggregate_window_function(&function.name) else {
-        return Ok(None);
-    };
+    let builtin = aggregate_window_function(&function.name)?;
     let count_rows = builtin.id == FunctionId::Count
         && matches!(function.args.as_slice(), [Expr::IntegerLiteral(1)]);
     if count_rows
@@ -36,7 +34,7 @@ pub(super) fn select(
         && function.partition_by.is_empty()
         && function.order_by.is_empty()
     {
-        return Ok(Some(Plan::FullCount));
+        return Some(Plan::FullCount);
     }
     let explicit_cumulative = matches!(
         function.frame.as_ref(),
@@ -50,17 +48,15 @@ pub(super) fn select(
     let unique_default_order =
         function.frame.is_none() && proves_unique_order_key(function, source);
     if !explicit_cumulative && !unique_default_order {
-        return Ok(None);
+        return None;
     }
     if count_rows {
-        return Ok(Some(Plan::Cumulative));
+        return Some(Plan::Cumulative);
     }
     match builtin.id {
-        FunctionId::Count => Ok(Some(Plan::Cumulative)),
-        FunctionId::Sum if provably_integer_sum(rows, function, context) => {
-            Ok(Some(Plan::Cumulative))
-        }
-        _ => Ok(None),
+        FunctionId::Count => Some(Plan::Cumulative),
+        FunctionId::Sum if provably_integer_sum(rows, function, context) => Some(Plan::Cumulative),
+        _ => None,
     }
 }
 

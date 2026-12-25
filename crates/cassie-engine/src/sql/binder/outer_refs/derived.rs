@@ -7,6 +7,7 @@ use super::{column, Level, Reference, Walk};
 use crate::sql::ast::{Expr, QueryStatement, SelectItem, SelectStatement};
 use crate::sql::ColumnIdentifierPath;
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 /// Whether `name` is one of the output names `labels`.
 pub(super) fn names_label(name: &str, labels: &[String]) -> bool {
@@ -22,12 +23,29 @@ pub(super) fn names_label(name: &str, labels: &[String]) -> bool {
 impl Walk<'_> {
     /// The column of an enclosing query that the bare `name` reads, where the
     /// rows around the subquery do not hold it under this name.
-    pub(super) fn renamed_column(&mut self, name: &str, local: &Level) -> Option<Reference> {
-        let path = ColumnIdentifierPath::parse(name).ok()?;
-        if path.is_qualified() {
-            return None;
+    ///
+    /// # Errors
+    /// Returns `42702` for a column that the target of `ON CONFLICT DO UPDATE`
+    /// and `excluded` both have.
+    pub(super) fn renamed_column(
+        &mut self,
+        name: &str,
+        local: &Level,
+    ) -> Result<Option<Reference>, CassieError> {
+        let is_bare = ColumnIdentifierPath::parse(name).is_ok_and(|path| !path.is_qualified());
+        let Some(depth) = is_bare.then(|| self.level_of(name, local)).flatten() else {
+            return Ok(None);
+        };
+        // Binding looks a bare name up in the query directly around only.
+        let distant = depth + 1 < self.enclosing.len();
+        if distant && self.enclosing[depth].shared {
+            return Err(CassieError::AmbiguousColumn(name.to_owned()));
         }
-        let depth = self.level_of(name, local)?;
+        Ok(self.owned_column(name, local, depth))
+    }
+
+    fn owned_column(&mut self, name: &str, local: &Level, depth: usize) -> Option<Reference> {
+        let distant = depth + 1 < self.enclosing.len();
         let relations = self.relations(self.enclosing.get(depth)?);
         let has_name = |relation: &&Relation| {
             let mut columns = relation.columns.iter();
@@ -40,8 +58,6 @@ impl Walk<'_> {
             .chain(std::iter::once(local))
             .flat_map(|level| self.relations(level))
             .any(|relation| relation.qualifier == owner.qualifier);
-        // Binding looks a bare name up in the query directly around only.
-        let distant = depth + 1 < self.enclosing.len();
         if !(owner.renamed || distant) || owner.qualifier.is_empty() || is_hidden {
             return None;
         }

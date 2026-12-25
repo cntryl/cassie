@@ -5,7 +5,7 @@ use super::{
 pub use cassie_core::catalog::domain_type::{
     same_stored_relation, DomainTypeMeta, DOMAIN_TYPE_FORMAT_VERSION,
 };
-use cassie_core::types::DataType;
+use cassie_core::types::{DataType, DomainRef};
 
 impl Catalog {
     pub fn register_domain_type(&self, metadata: DomainTypeMeta) {
@@ -284,16 +284,21 @@ impl Catalog {
         }
     }
 
-    /// Forgets the domain of a column that was given another type, so the
-    /// domain's default and checks no longer apply to it.
-    pub fn clear_collection_field_domain(&self, collection: &str, field: &str) {
+    /// Gives a column the domain of its new declared type. Without one, the
+    /// default and the checks of its former domain no longer apply to it.
+    pub fn set_collection_field_domain(
+        &self,
+        collection: &str,
+        field: &str,
+        domain: Option<&DomainRef>,
+    ) {
         let mut schemas = self.state.schemas().write();
-        let cleared = schemas
+        let previous = schemas
             .get_mut(collection)
             .and_then(|schema| schema.fields.iter_mut().find(|entry| entry.name == field))
-            .and_then(|entry| entry.domain.take());
+            .map(|entry| std::mem::replace(&mut entry.domain, domain.cloned()));
         drop(schemas);
-        if cleared.is_some() {
+        if previous.is_some_and(|previous| previous.as_ref() != domain) {
             self.bump_version();
         }
     }

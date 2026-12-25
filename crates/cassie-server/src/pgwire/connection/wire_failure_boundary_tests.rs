@@ -416,7 +416,7 @@ fn should_keep_the_replacement_healthy_after_an_extended_worker_error() {
         let admission = super::DispatchAdmission::new(&shutdown, &disconnected);
         let mut output = Vec::new();
         let mut awaiting_sync = false;
-        extended::handle_frontend_message(
+        Box::pin(extended::handle_frontend_message(
             Arc::clone(&cassie),
             cassie.runtime(),
             (&mut reader, &admission),
@@ -424,7 +424,7 @@ fn should_keep_the_replacement_healthy_after_an_extended_worker_error() {
             &mut state,
             &mut awaiting_sync,
             &session,
-        )
+        ))
         .await;
         assert!(awaiting_sync);
     });

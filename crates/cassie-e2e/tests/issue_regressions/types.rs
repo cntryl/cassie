@@ -231,7 +231,7 @@ fn should_accept_a_built_in_type_name_in_double_quotes() {
         sql(r#"SELECT '{1}'::"int4"[]"#).returns(&["{1}"]),
         sql(r#"SELECT 'a'::"name""#).returns(&["a"]),
         sql(r#"SELECT 'a'::pg_catalog."varchar""#).returns(&["a"]),
-        sql(r#"SELECT 1::PG_CATALOG.INT4"#).returns(&["1"]),
+        sql("SELECT 1::PG_CATALOG.INT4").returns(&["1"]),
         sql(r#"SELECT 1::"INT4""#).fails("42704"),
         sql(r#"SELECT 1::"PG_CATALOG"."int4""#).fails("42704"),
         sql(r#"SELECT ARRAY[[1, 2]]::"int4"[][]"#).returns(&["{{1,2}}"]),

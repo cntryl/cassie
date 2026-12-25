@@ -71,6 +71,9 @@ mod bytea_functions;
 mod character_comparison;
 #[path = "binder/comments.rs"]
 mod comments;
+#[path = "binder/copy.rs"]
+mod copy;
+use copy::bind_copy;
 pub(crate) mod common_element;
 #[path = "binder/extended_inference.rs"]
 mod extended_inference;
@@ -261,8 +264,9 @@ use routines::{
 
 pub(crate) use routines::{missing_procedure, missing_routine, CTAS_IN_PROCEDURE};
 pub(crate) use schema::{
-    assigned_column, existing_index_skip, finds_dropped_index, finds_dropped_schema,
-    retype_check_bounds, unique_index_without_keys, unique_keys_of_another_form, IndexDefinition,
+    assigned_column, assigned_default, existing_index_skip, finds_dropped_index,
+    finds_dropped_schema, retype_check_bounds, unique_index_without_keys,
+    unique_keys_of_another_form, IndexDefinition,
 };
 use schema::{
     bind_alter_schema, bind_alter_table, bind_create_index, bind_create_table, bind_create_view,
@@ -954,48 +958,6 @@ fn bind_catalog_statement<T>(
     bind: impl FnOnce(T) -> QueryStatement,
 ) -> Result<ParsedStatement, CassieError> {
     statement.map(|statement| parsed_statement(raw_sql, bind(statement)))
-}
-
-fn bind_copy(
-    mut statement: CopyStatement,
-    catalog: &Catalog,
-    context: &BindingContext,
-) -> Result<CopyStatement, CassieError> {
-    statement.table = resolve_relation_name(statement.table.trim(), catalog, context)?;
-    if statement.table.is_empty() {
-        return Err(CassieError::Planner("COPY requires a target table".into()));
-    }
-    let schema = catalog.get_schema(&statement.table).ok_or_else(|| {
-        CassieError::Planner(format!("collection '{}' not found", statement.table))
-    })?;
-
-    if statement.columns.is_empty() {
-        return Ok(statement);
-    }
-
-    for column in &mut statement.columns {
-        *column = column.trim().to_string();
-        if column.is_empty() {
-            return Err(CassieError::Planner(
-                "COPY column list cannot include empty columns".into(),
-            ));
-        }
-        if crate::types::row_identity::is_identity_reference(column, schema.declares_id()) {
-            continue;
-        }
-        if let Some(field) = schema.fields.iter().find(|field| {
-            crate::sql::ColumnIdentifierPath::reference_matches_stored(column, &field.name)
-        }) {
-            column.clone_from(&field.name);
-            continue;
-        }
-        return Err(CassieError::Planner(format!(
-            "COPY target column '{column}' does not exist in '{}'",
-            statement.table
-        )));
-    }
-
-    Ok(statement)
 }
 
 #[cfg(test)]

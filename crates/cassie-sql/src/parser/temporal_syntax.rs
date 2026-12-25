@@ -6,7 +6,7 @@ use super::super::clauses::{split_top_level, strip_parentheses};
 use super::super::lexical;
 use super::qualified_operators::Index;
 use super::{
-    Expr, FunctionCall, SqlError, parse_expression, parse_prefix_expression_indexed, split_csv,
+    parse_expression, parse_prefix_expression_indexed, split_csv, Expr, FunctionCall, SqlError,
 };
 
 fn call(name: &str, args: Vec<Expr>) -> Expr {

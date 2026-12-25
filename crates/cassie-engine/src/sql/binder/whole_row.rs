@@ -8,11 +8,11 @@
 //! binding, so the rest of the engine only sees constructs it already handles.
 use super::{BindingContext, Catalog, Expr, QuerySource, SelectItem, SelectStatement};
 use crate::sql::ast::{
-    CastIdentity, FIELD_ACCESS_ALL, FIELD_ACCESS_FUNCTION, FunctionCall, ParsedStatement,
-    QueryStatement, ROW_CONSTRUCTOR_FUNCTION,
+    CastIdentity, FunctionCall, ParsedStatement, QueryStatement, FIELD_ACCESS_ALL,
+    FIELD_ACCESS_FUNCTION, ROW_CONSTRUCTOR_FUNCTION,
 };
-use crate::types::DataType;
 use crate::types::composite::CompositeRef;
+use crate::types::DataType;
 use cassie_runtime::CassieError;
 
 #[path = "whole_row_returning.rs"]

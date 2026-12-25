@@ -5,7 +5,7 @@ use super::expr::{parse_expression, split_csv};
 use super::identifiers::{normalize_column_identifier, normalize_identifier};
 use super::lexical::{matching_paren, pattern_end, trim_separators};
 use super::query::parse_projection_items;
-use super::{Expr, QueryStatement, SelectItem, SqlError, find_top_level_keyword, parse_statement};
+use super::{find_top_level_keyword, parse_statement, Expr, QueryStatement, SelectItem, SqlError};
 use crate::ast::{FunctionCall, ReturningAliases, RowSubqueryAssignment};
 
 /// Keywords that end a target relation and cannot be its bare alias.

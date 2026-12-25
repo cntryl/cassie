@@ -1,7 +1,7 @@
 //! Function-call structure, including aggregate-local query clauses.
 
 use super::expr::{parse_expression, parse_order_by, split_csv};
-use super::{FunctionCall, SqlError, lexical};
+use super::{lexical, FunctionCall, SqlError};
 use crate::ast::AggregateQuantifier;
 
 #[path = "text_call.rs"]
@@ -441,8 +441,8 @@ mod tests {
     use crate::ast::{Expr, FunctionCall, NullsOrder, SortDirection};
 
     #[test]
-    fn should_retain_aggregate_clause_structure_given_distinct_filter_and_order_when_a_call_is_parsed()
-     {
+    fn should_retain_aggregate_clause_structure_given_distinct_filter_and_order_when_a_call_is_parsed(
+    ) {
         // Arrange
         let sql = "SUM(DISTINCT amount ORDER BY amount DESC NULLS LAST) FILTER (WHERE included)";
 
@@ -544,8 +544,8 @@ mod tests {
     }
 
     #[test]
-    fn should_preserve_quoted_clause_words_given_nested_arguments_when_aggregate_options_are_parsed()
-     {
+    fn should_preserve_quoted_clause_words_given_nested_arguments_when_aggregate_options_are_parsed(
+    ) {
         // Arrange
         let sql = "COUNT(DISTINCT COALESCE($tag$FILTER (WHERE false), ORDER BY$tag$, 'x')) FILTER (WHERE TRUE)";
 

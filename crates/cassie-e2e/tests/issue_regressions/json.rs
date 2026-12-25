@@ -1,6 +1,6 @@
 //! Open issues about json: each test shows the right answers.
 
-use crate::support_sql_script::{Database, sql};
+use crate::support_sql_script::{sql, Database};
 
 /// Refs #2190.
 #[test]

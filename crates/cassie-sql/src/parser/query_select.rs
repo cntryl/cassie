@@ -1,12 +1,12 @@
 use super::{
-    CommonTableExpression, Expr, HashSet, NamedWindows, OrderExpr, ParsedStatement, QuerySource,
-    QueryStatement, SqlError, parse_named_windows, parse_parenthesized_prefix,
-    parse_projection_item_with_named_windows, parse_query_source,
+    parse_named_windows, parse_parenthesized_prefix, parse_projection_item_with_named_windows,
+    parse_query_source, CommonTableExpression, Expr, HashSet, NamedWindows, OrderExpr,
+    ParsedStatement, QuerySource, QueryStatement, SqlError,
 };
 use crate::ast::WindowFunctionCall;
 use crate::ast::{SelectSet, SelectStatement, SetOperator};
 use crate::parser::clauses::{
-    Clause, ClauseMatch, ClauseToken, find_top_level_keyword, find_top_level_union, parse_clauses,
+    find_top_level_keyword, find_top_level_union, parse_clauses, Clause, ClauseMatch, ClauseToken,
 };
 use crate::parser::expr::{parse_expression, parse_order_by, split_csv};
 use crate::parser::order_ordinals::{resolve_order_ordinals, resolve_set_order_ordinals};

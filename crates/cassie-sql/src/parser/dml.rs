@@ -1,7 +1,7 @@
 use super::expr::{parse_expression, split_csv};
 use super::identifiers::{normalize_column_identifier, parse_relation_path_prefix};
 use super::{
-    Expr, InsertSource, ParsedStatement, QueryStatement, SqlError, find_top_level_keyword,
+    find_top_level_keyword, Expr, InsertSource, ParsedStatement, QueryStatement, SqlError,
 };
 
 /// The rows of `INSERT ... VALUES`, checked against `column_count` named

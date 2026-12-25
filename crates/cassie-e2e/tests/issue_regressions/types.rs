@@ -1,6 +1,6 @@
 //! Open issues about types: each test shows the right answers.
 
-use crate::support_sql_script::{Database, on, sql};
+use crate::support_sql_script::{on, sql, Database};
 
 /// Refs #2090.
 #[test]

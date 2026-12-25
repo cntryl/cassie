@@ -2,10 +2,10 @@
 use super::{EvalContext, FunctionCall, QueryError, Value};
 use crate::executor::batch::RowAccess;
 use crate::executor::json_construction::{self as values, check, finish, reserve};
-use crate::sql::functions::{self, FunctionId, json::JsonFunction};
+use crate::sql::functions::{self, json::JsonFunction, FunctionId};
 use crate::types::DataType;
-use cassie_runtime::CassieError;
 use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::CassieError;
 
 #[cfg(test)]
 fn cancel_after_finish_once(handle: cassie_runtime::controls::QueryCancellationHandle) {

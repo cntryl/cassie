@@ -2,19 +2,19 @@ use crate::app::StatementReadControls;
 use std::collections::BTreeSet;
 
 use super::dml_row_claims::{
-    AdmittedJoin, RowMutation, RowWaitContext, SelectedRows, claim_with_wait,
+    claim_with_wait, AdmittedJoin, RowMutation, RowWaitContext, SelectedRows,
 };
 use super::{
-    BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext, Expr, FunctionMeta,
-    HashMap, QueryError, ReturningRows, Value, apply_update_value, check_timeout,
-    dml_referential_actions, filter, inserted_row_to_batch_row, row_id_from_batch_row,
+    apply_update_value, check_timeout, dml_referential_actions, filter, inserted_row_to_batch_row,
+    row_id_from_batch_row, BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext,
+    Expr, FunctionMeta, HashMap, QueryError, ReturningRows, Value,
 };
 use crate::executor::execution::subquery_runs::Subqueries;
 use cassie_mutations::write::array_assignment::{self, ArrayAssignmentError};
 use cassie_mutations::write::referential_action::ForeignKeyAction;
-use cassie_runtime::QueryResult;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::add;
+use cassie_runtime::QueryResult;
 use std::mem::size_of;
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! FROM-only UNNEST calls, including implicit lateral scope and ordinality.
 
 use super::super::lexical;
-use super::{QuerySource, SqlError, parse_function, relation_alias};
+use super::{parse_function, relation_alias, QuerySource, SqlError};
 
 pub(super) fn parse(raw: &str) -> Result<Option<QuerySource>, SqlError> {
     let Some(open) = raw.find('(') else {

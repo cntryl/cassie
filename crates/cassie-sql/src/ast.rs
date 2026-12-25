@@ -71,27 +71,26 @@ mod ast_row;
 pub use ast_row::{RowComparison, RowComparisonOp};
 #[path = "ast_subquery.rs"]
 mod ast_subquery;
-pub use ast_subquery::{SUBQUERY_MULTIPLE_ROWS, SubqueryExpr, SubqueryKind};
+pub use ast_subquery::{SubqueryExpr, SubqueryKind, SUBQUERY_MULTIPLE_ROWS};
 #[path = "ast_dml.rs"]
 mod ast_dml;
 #[path = "ast_visit.rs"]
 mod ast_visit;
 pub use ast_dml::{
-    AssignedCast, DEFAULT_ASSIGNMENT_MARKER, MERGE_ACTION_COLUMN, MergeAction, MergeClause,
-    MergeMatch, MergeStatement, MutationSource, MutationSourceField, ReturningAliases,
-    RowSubqueryAssignment, TruncateStatement,
+    AssignedCast, MergeAction, MergeClause, MergeMatch, MergeStatement, MutationSource,
+    MutationSourceField, ReturningAliases, RowSubqueryAssignment, TruncateStatement,
+    DEFAULT_ASSIGNMENT_MARKER, MERGE_ACTION_COLUMN,
 };
 pub use ast_query::{
-    ARRAY_CONSTRUCTOR_FUNCTION, AggregateQuantifier, ArraySubscript, BinaryOp, Bm25Params,
-    CastIdentity, CommonTableExpression, CteCycle, CteMaterialization, CteQuery, CteSearch,
-    CteSearchOrder, Expr, FIELD_ACCESS_ALL, FIELD_ACCESS_FUNCTION, FunctionCall,
-    JSON_ARRAY_NULL_ON_NULL, JSONB_ARRAY_ABSENT_ON_NULL, JSONB_ARRAY_NULL_ON_NULL, JoinKind,
-    NAMED_ROW_FUNCTION, NullsOrder, OrderExpr, OrderPosition, QuerySource,
-    ROW_CONSTRUCTOR_FUNCTION, SELECT_SET_FUNCTIONS, SelectItem, SelectSet, SelectStatement,
-    SetOperator, SortDirection, TableSampleMethod, UnaryNumericOp,
-    VARIADIC_ARRAY_ARGUMENT_FUNCTION, WINDOW_EXPRESSION_FUNCTION, WindowFrame, WindowFrameBound,
-    WindowFrameExclusion, WindowFrameUnit, WindowFunctionCall, is_record_syntax_function,
-    window_expression_call,
+    is_record_syntax_function, window_expression_call, AggregateQuantifier, ArraySubscript,
+    BinaryOp, Bm25Params, CastIdentity, CommonTableExpression, CteCycle, CteMaterialization,
+    CteQuery, CteSearch, CteSearchOrder, Expr, FunctionCall, JoinKind, NullsOrder, OrderExpr,
+    OrderPosition, QuerySource, SelectItem, SelectSet, SelectStatement, SetOperator, SortDirection,
+    TableSampleMethod, UnaryNumericOp, WindowFrame, WindowFrameBound, WindowFrameExclusion,
+    WindowFrameUnit, WindowFunctionCall, ARRAY_CONSTRUCTOR_FUNCTION, FIELD_ACCESS_ALL,
+    FIELD_ACCESS_FUNCTION, JSONB_ARRAY_ABSENT_ON_NULL, JSONB_ARRAY_NULL_ON_NULL,
+    JSON_ARRAY_NULL_ON_NULL, NAMED_ROW_FUNCTION, ROW_CONSTRUCTOR_FUNCTION, SELECT_SET_FUNCTIONS,
+    VARIADIC_ARRAY_ARGUMENT_FUNCTION, WINDOW_EXPRESSION_FUNCTION,
 };
 
 /// Array subscripts attached to one UPDATE assignment target.

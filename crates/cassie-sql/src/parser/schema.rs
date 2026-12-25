@@ -2,13 +2,13 @@ use super::expr::split_csv;
 use super::identifiers::parse_relation_path_prefix;
 use super::lexical::strip_keyword_suffix;
 use super::{
-    AlterIndexOperation, AlterIndexStatement, AlterSchemaOperation, AlterSchemaStatement,
-    AlterSequenceStatement, AlterTableOperation, AlterTableStatement, ConstraintCheck,
-    ConstraintOperator, CreateDatabaseStatement, CreateIndexStatement, CreateSchemaStatement,
-    CreateSequenceStatement, CreateTableStatement, DataType, DropDatabaseStatement,
-    DropIndexStatement, DropSchemaStatement, DropSequenceStatement, DropTableStatement, Expr,
-    FieldConstraint, FieldDefinition, HashSet, IndexKind, ParsedStatement, QueryStatement,
-    SqlError, Value, find_matching_paren, find_top_level_keyword, strip_parentheses,
+    find_matching_paren, find_top_level_keyword, strip_parentheses, AlterIndexOperation,
+    AlterIndexStatement, AlterSchemaOperation, AlterSchemaStatement, AlterSequenceStatement,
+    AlterTableOperation, AlterTableStatement, ConstraintCheck, ConstraintOperator,
+    CreateDatabaseStatement, CreateIndexStatement, CreateSchemaStatement, CreateSequenceStatement,
+    CreateTableStatement, DataType, DropDatabaseStatement, DropIndexStatement, DropSchemaStatement,
+    DropSequenceStatement, DropTableStatement, Expr, FieldConstraint, FieldDefinition, HashSet,
+    IndexKind, ParsedStatement, QueryStatement, SqlError, Value,
 };
 use crate::column_identifier::ColumnIdentifierPath;
 

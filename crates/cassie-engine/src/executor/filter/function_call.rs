@@ -12,9 +12,9 @@ mod cardinality_memory_tests;
 mod json_object_keys_argument_tests;
 
 use super::{
-    EvalContext, FunctionCall, QueryError, RowAccess, Value, array_functions, datum_size,
-    evaluate_builtin_function, evaluate_coalesce, evaluate_user_defined_function, json_builders,
-    text_selection,
+    array_functions, datum_size, evaluate_builtin_function, evaluate_coalesce,
+    evaluate_user_defined_function, json_builders, text_selection, EvalContext, FunctionCall,
+    QueryError, RowAccess, Value,
 };
 use crate::executor::filter::EvaluationMemory;
 

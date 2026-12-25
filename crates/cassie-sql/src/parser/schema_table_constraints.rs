@@ -4,8 +4,8 @@ use super::schema_identifiers::{
 use super::schema_indexes::{parse_index_include_fields, parse_index_options};
 use super::schema_references::{parse_references_target, take_foreign_key_actions};
 use super::{
-    AlterTableOperation, FieldConstraint, FieldDefinition, SqlError, parse_check_constraint,
-    starts_with_keyword,
+    parse_check_constraint, starts_with_keyword, AlterTableOperation, FieldConstraint,
+    FieldDefinition, SqlError,
 };
 
 pub(super) fn parse_table_constraint(

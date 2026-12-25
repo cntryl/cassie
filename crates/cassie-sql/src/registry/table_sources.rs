@@ -2,7 +2,7 @@
 
 use crate::ast::{
     Expr, FunctionCall, GraphTable, JsonQuotes, JsonTableValueColumn, JsonWrapper,
-    SELECT_SET_FUNCTIONS, TableFunctionForm,
+    TableFunctionForm, SELECT_SET_FUNCTIONS,
 };
 use cassie_core::types::{CompositeRef, DataType};
 
@@ -93,13 +93,21 @@ impl RecordSource {
     /// Position of the JSON document argument.
     #[must_use]
     pub const fn document_index(self) -> usize {
-        if self.populate { 1 } else { 0 }
+        if self.populate {
+            1
+        } else {
+            0
+        }
     }
 
     /// Number of function arguments.
     #[must_use]
     pub const fn argument_count(self) -> usize {
-        if self.populate { 2 } else { 1 }
+        if self.populate {
+            2
+        } else {
+            1
+        }
     }
 }
 
@@ -249,7 +257,11 @@ impl JsonElementSource {
     /// Number of expansion columns, excluding ordinality.
     #[must_use]
     pub const fn column_count(self) -> usize {
-        if self.each { 2 } else { 1 }
+        if self.each {
+            2
+        } else {
+            1
+        }
     }
 
     /// PostgreSQL's output column name before any column alias list.

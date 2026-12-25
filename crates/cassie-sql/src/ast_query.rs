@@ -759,8 +759,8 @@ impl BinaryOp {
     /// The family operator this operator names, if it has one.
     #[must_use]
     pub const fn typed_operator(&self) -> Option<cassie_core::types::extended::TypedOperator> {
-        use cassie_core::types::IntegerOperation;
         use cassie_core::types::extended::TypedOperator;
+        use cassie_core::types::IntegerOperation;
         let operation = match self {
             Self::Typed { operator } => return Some(*operator),
             Self::Add => return Some(TypedOperator::Add),

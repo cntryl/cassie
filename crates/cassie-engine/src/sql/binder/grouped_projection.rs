@@ -2,9 +2,9 @@
 
 use std::collections::HashSet;
 
-use crate::sql::ColumnIdentifierPath;
 use crate::sql::ast::{IdentifierPath, OrderExpr};
 use crate::sql::functions::{projection_or_order_has_aggregate, window_inputs};
+use crate::sql::ColumnIdentifierPath;
 
 use super::{Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
 use cassie_runtime::CassieError;

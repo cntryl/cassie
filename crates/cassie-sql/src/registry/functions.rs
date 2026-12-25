@@ -24,7 +24,7 @@ pub mod text;
 pub mod window;
 
 pub use bytea::{
-    BitInputSelection, bit_input_selection, has_distinct_builtin_arity, is_bytea_function,
+    bit_input_selection, has_distinct_builtin_arity, is_bytea_function, BitInputSelection,
 };
 pub use math::MathFunction;
 pub use object_identity::is_identify_object;
@@ -36,7 +36,7 @@ pub use temporal::{
     binary_type as temporal_binary_type, clock_dependent as temporal_clock_dependent,
     is_clock_input, return_type as temporal_return_type,
 };
-pub use window::{WindowArgumentType, WindowFunction, aggregate_window_function, window_function};
+pub use window::{aggregate_window_function, window_function, WindowArgumentType, WindowFunction};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FunctionId {
@@ -744,7 +744,7 @@ const SCALAR_FUNCTIONS: &[ScalarFunction] = &[
 
 #[cfg(test)]
 mod tests {
-    use super::{FunctionArity, FunctionId, function, registry};
+    use super::{function, registry, FunctionArity, FunctionId};
     use std::collections::HashSet;
 
     #[test]

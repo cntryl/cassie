@@ -2,7 +2,7 @@
 
 use super::super::clauses::find_top_level_keyword_span;
 use super::super::expr::parse_expression;
-use super::super::{Expr, SqlError, lexical};
+use super::super::{lexical, Expr, SqlError};
 
 pub(super) fn arguments(name: &str, body: &str) -> Result<Option<(String, Vec<Expr>)>, SqlError> {
     if name.eq_ignore_ascii_case("position") {

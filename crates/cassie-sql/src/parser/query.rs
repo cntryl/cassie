@@ -6,9 +6,9 @@ use super::clauses::{split_top_level, strip_parentheses};
 use super::expr::{parse_alias, parse_expression, parse_function, split_csv, split_csv_spans};
 use super::identifiers::parse_relation_path_prefix;
 use super::{
-    CommonTableExpression, Expr, HashMap, HashSet, JoinKind, OrderExpr, ParsedStatement,
-    QuerySource, QueryStatement, SelectItem, SqlError, SqlErrorKind, WindowFunctionCall,
-    parse_decoded_child,
+    parse_decoded_child, CommonTableExpression, Expr, HashMap, HashSet, JoinKind, OrderExpr,
+    ParsedStatement, QuerySource, QueryStatement, SelectItem, SqlError, SqlErrorKind,
+    WindowFunctionCall,
 };
 use crate::ast::WindowFrame;
 use std::cell::RefCell;
@@ -572,7 +572,7 @@ fn parse_query_source_body(raw: &str) -> Result<QuerySource, SqlError> {
 
 #[cfg(test)]
 mod window_aggregate_tests {
-    use super::{NamedWindows, parse_window_function_with_named_windows};
+    use super::{parse_window_function_with_named_windows, NamedWindows};
 
     #[test]
     fn should_reject_unsupported_modifiers_on_window_aggregates() {

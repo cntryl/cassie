@@ -2,8 +2,8 @@ use super::clauses::{split_top_level, strip_parentheses};
 use super::identifiers::{normalize_identifier, parse_quoted_identifier_chain};
 use super::schema::{parse_data_type, starts_with_keyword};
 use super::{
-    BinaryOp, Expr, FunctionCall, NullsOrder, OrderExpr, QueryStatement, SortDirection, SqlError,
-    parse_statement,
+    parse_statement, BinaryOp, Expr, FunctionCall, NullsOrder, OrderExpr, QueryStatement,
+    SortDirection, SqlError,
 };
 #[path = "array_subscript.rs"]
 mod array_subscript;
@@ -231,8 +231,8 @@ fn json_extraction(path: bool, as_text: bool) -> BinaryOp {
 }
 
 fn prefix_operators() -> [(&'static str, Option<BinaryOp>); 22] {
-    use cassie_core::types::IntegerOperation;
     use cassie_core::types::extended::TypedOperator;
+    use cassie_core::types::IntegerOperation;
     [
         ("->", Some(json_extraction(false, false))),
         ("->>", Some(json_extraction(false, true))),

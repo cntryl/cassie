@@ -13,10 +13,10 @@ use crate::catalog::FunctionMeta;
 use crate::sql::ast::{IdentifierPath, InsertSource, InsertStatement};
 use crate::types::Value;
 use cassie_catalog::CollectionSchema;
-use cassie_runtime::accounted::Accounted;
 use cassie_runtime::accounted::json_arena::{
-    ValueParseError, parse_value_in_reserved_memory, parse_value_with_optional_controls,
+    parse_value_in_reserved_memory, parse_value_with_optional_controls, ValueParseError,
 };
+use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, mul};

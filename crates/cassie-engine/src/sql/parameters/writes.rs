@@ -1,11 +1,11 @@
 //! The parameters of `INSERT`, `UPDATE` and `DELETE`.
 
-use super::ParameterInference;
 use super::inference::{
     infer_assignment_parameter_type_oids, infer_parameter_type_from_expected_expr,
     infer_parameter_type_oids_expr, infer_parameter_type_oids_query,
     infer_select_item_parameter_type_oids, infer_select_parameter_type_oids,
 };
+use super::ParameterInference;
 use crate::sql::{ast, field_type_for_column, field_type_map};
 use crate::types::DataType;
 use cassie_catalog::FieldMeta;

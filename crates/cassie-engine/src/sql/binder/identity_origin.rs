@@ -7,8 +7,8 @@
 
 use super::{BindingContext, Catalog, CommonTableExpression, CteQuery, CteScope, HashMap};
 use super::{QuerySource, QueryStatement, SelectItem, SelectStatement};
-use crate::sql::ColumnIdentifierPath;
 use crate::sql::projection_slot::ProjectionSlot;
+use crate::sql::ColumnIdentifierPath;
 use crate::types::row_identity::{is_legacy_id_column, is_row_identity_column};
 
 /// A column as a row holds it.

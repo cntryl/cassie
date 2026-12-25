@@ -1,7 +1,7 @@
 //! Resolve admitted qualified builtin spellings at generic operator precedence.
 use super::depth;
-use crate::SqlError;
 use crate::ast::{BinaryOp, Expr, UnaryNumericOp};
+use crate::SqlError;
 use cassie_core::types::IntegerOperation;
 
 #[derive(Clone, Copy)]

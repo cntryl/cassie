@@ -1,7 +1,7 @@
 //! Existing catalog/graph table-function dispatch and selected generated sources.
 use super::{
-    BatchRow, QueryError, QuerySource, SourceExecution, SourceExecutionEnv, Value, batch, filter,
-    finalize_source_batches, jsonpath_table, source_graph_types, source_options,
+    batch, filter, finalize_source_batches, jsonpath_table, source_graph_types, source_options,
+    BatchRow, QueryError, QuerySource, SourceExecution, SourceExecutionEnv, Value,
 };
 
 pub(super) fn execute(

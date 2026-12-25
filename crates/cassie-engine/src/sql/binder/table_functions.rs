@@ -1,7 +1,7 @@
 //! Binding and schemas for FROM table functions.
 use super::{
-    BindingContext, Catalog, DataType, Expr, FunctionCall, HashMap, HashSet, QuerySource, Schema,
-    validate_expression,
+    validate_expression, BindingContext, Catalog, DataType, Expr, FunctionCall, HashMap, HashSet,
+    QuerySource, Schema,
 };
 use crate::sql::ast::TableFunctionForm;
 use cassie_runtime::CassieError;

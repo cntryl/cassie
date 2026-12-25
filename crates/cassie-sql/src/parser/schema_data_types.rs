@@ -269,7 +269,7 @@ fn legacy_sql_type_alias(raw: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DataType, parse_data_type};
+    use super::{parse_data_type, DataType};
     use crate::parser::with_type_scope;
     use cassie_core::types::{CompositeField, CompositeRef, CompositeType};
     use std::cell::RefCell;
@@ -301,26 +301,19 @@ mod tests {
         };
 
         // Act
-        let [
-            integer,
-            bracket_array,
-            standard_array,
-            custom,
-            custom_brackets,
-            custom_standard,
-            missing,
-        ] = with_type_scope(resolver, || {
-            [
-                "BIGINT",
-                "BIGINT[]",
-                "TEXT ARRAY",
-                "address",
-                "address[][]",
-                "address ARRAY",
-                "unregistered_type",
-            ]
-            .map(parse_data_type)
-        });
+        let [integer, bracket_array, standard_array, custom, custom_brackets, custom_standard, missing] =
+            with_type_scope(resolver, || {
+                [
+                    "BIGINT",
+                    "BIGINT[]",
+                    "TEXT ARRAY",
+                    "address",
+                    "address[][]",
+                    "address ARRAY",
+                    "unregistered_type",
+                ]
+                .map(parse_data_type)
+            });
 
         // Assert
         assert_eq!(integer.unwrap(), DataType::BigInt);

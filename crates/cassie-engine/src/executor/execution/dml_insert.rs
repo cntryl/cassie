@@ -3,17 +3,17 @@ mod wait_inputs;
 use super::dml_assigned_casts::AssignedCasts;
 use super::dml_returning;
 use super::{
-    BatchRow, Cassie, CassieSession, CollectionSchema, CteContext, DataType, DmlResultContext,
-    Expr, FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan, QueryError, QuerySource,
-    ReturningRows, Value, apply_update_value, check_timeout, dml_referential_actions, execute_plan,
-    filter, inserted_row_to_batch_row, integral_json_number, json_to_value, stored_field_value,
-    value_to_json_for_field,
+    apply_update_value, check_timeout, dml_referential_actions, execute_plan, filter,
+    inserted_row_to_batch_row, integral_json_number, json_to_value, stored_field_value,
+    value_to_json_for_field, BatchRow, Cassie, CassieSession, CollectionSchema, CteContext,
+    DataType, DmlResultContext, Expr, FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan,
+    QueryError, QuerySource, ReturningRows, Value,
 };
 use cassie_mutations::InsertValue;
-use cassie_runtime::QueryResult;
 use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::QueryResult;
 pub(in crate::executor::execution) use wait_inputs::{
-    WaitingInsert, execute_prepared_insert, prepare_waiting_insert,
+    execute_prepared_insert, prepare_waiting_insert, WaitingInsert,
 };
 
 #[path = "insert_cells.rs"]

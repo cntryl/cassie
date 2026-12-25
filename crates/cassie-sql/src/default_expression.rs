@@ -77,6 +77,18 @@ fn strip_precision(normalized: &str) -> &str {
     }
 }
 
+/// Row-independent defaults that can be folded at DDL binding time. The
+/// parser represents an array constructor as a function with constant inputs.
+#[must_use]
+pub fn is_constant(expression: &crate::ast::Expr) -> bool {
+    use crate::ast::Expr;
+    !expression.any_descendant_or_self(&mut |node| match node {
+        Expr::Column(_) | Expr::Exists(_) | Expr::Subquery(_) | Expr::Param(_) => true,
+        Expr::Function(call) => call.name != crate::ast::ARRAY_CONSTRUCTOR_FUNCTION,
+        _ => false,
+    })
+}
+
 /// Returns the canonical stored expression for a supported volatile column default.
 #[must_use]
 pub fn parse_volatile_default_expression(raw: &str) -> Option<String> {

@@ -274,7 +274,13 @@ impl Walk<'_> {
                 | crate::sql::ast::MergeAction::Insert { values: None, .. } => {}
             }
         }
-        row_image_names(&mut names, merge.returning_aliases.as_ref());
+        let mut images = merge.returning_aliases.clone();
+        let target = merge
+            .alias
+            .clone()
+            .unwrap_or_else(|| crate::catalog::local_name(&merge.table));
+        super::commands::infer_row_image_aliases(&merge.returning, &mut images, &target);
+        row_image_names(&mut names, images.as_ref());
         self.items(&merge.returning, &names, true)
     }
 

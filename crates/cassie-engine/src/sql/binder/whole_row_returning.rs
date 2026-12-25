@@ -117,12 +117,13 @@ pub(super) fn rewrite(
     }
     if let Some(target) = &target {
         for item in &mut *returning {
-            let SelectItem::Expr {
-                expr: Expr::Function(call),
-                ..
-            } = item
-            else {
-                continue;
+            let call = match item {
+                SelectItem::Function { function, .. } => function,
+                SelectItem::Expr {
+                    expr: Expr::Function(call),
+                    ..
+                } => call.as_ref(),
+                _ => continue,
             };
             if call.name != crate::sql::ast::FIELD_ACCESS_FUNCTION {
                 continue;

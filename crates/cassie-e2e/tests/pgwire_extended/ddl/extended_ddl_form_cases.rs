@@ -137,7 +137,7 @@ pub const FORMS: &[Form] = &[
         "CREATE TABLE ctas_empty AS SELECT id FROM src WITH NO DATA",
         rel!("ctas_empty"),
         ("0", "1"),
-        "SELECT",
+        "CREATE TABLE AS",
     ),
     form(
         "CREATE MATERIALIZED VIEW",
@@ -145,7 +145,7 @@ pub const FORMS: &[Form] = &[
         "CREATE MATERIALIZED VIEW mv_made AS SELECT id, label FROM src WITH DATA",
         rel!("mv_made"),
         ("0", "1"),
-        "CREATE MATERIALIZED VIEW",
+        "SELECT 1",
     ),
     form(
         "REFRESH MATERIALIZED VIEW",

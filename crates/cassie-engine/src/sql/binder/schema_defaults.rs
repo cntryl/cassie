@@ -64,17 +64,9 @@ pub(super) fn bind_column_default(
         return Ok(());
     }
     if let Some(expression) = default_expression {
-        if crate::sql::parser::parse_expression(expression).is_ok_and(|expression| {
-            !expression.any_descendant_or_self(&mut |node| {
-                matches!(
-                    node,
-                    crate::sql::ast::Expr::Column(_)
-                        | crate::sql::ast::Expr::Function(_)
-                        | crate::sql::ast::Expr::Exists(_)
-                        | crate::sql::ast::Expr::Subquery(_)
-                )
-            })
-        }) {
+        if crate::sql::parser::parse_expression(expression)
+            .is_ok_and(|expr| cassie_sql::default_expression::is_constant(&expr))
+        {
             let (value, sql_null) = fold_constant_default(expression, data_type, context)?;
             if value.is_null() {
                 remember_json_null(data_type, default_expression, sql_null);
@@ -174,14 +166,22 @@ fn fold_null_safe_default(expression: &str) -> Result<serde_json::Value, CassieE
             "DEFAULT must bind a scalar constant".into(),
         ));
     };
-    let Some(SelectItem::Expr { expr, .. }) = select.projection.first() else {
-        return Err(CassieError::InvalidQuery(
-            "DEFAULT must bind a scalar constant".into(),
-        ));
+    let expression = match select.projection.first() {
+        Some(SelectItem::Expr { expr, .. }) => expr.clone(),
+        Some(SelectItem::Function { function, .. })
+            if function.name == crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION =>
+        {
+            crate::sql::ast::Expr::Function(Box::new(function.clone()))
+        }
+        _ => {
+            return Err(CassieError::InvalidQuery(
+                "DEFAULT must bind a scalar constant".into(),
+            ))
+        }
     };
     let value = crate::executor::filter::evaluate_expr_value(
         &crate::executor::batch::BatchRow::new(Vec::new()),
-        expr,
+        &expression,
         &[],
         None,
         &std::collections::HashMap::new(),

@@ -510,16 +510,7 @@ pub(super) fn apply_default_constraint(
         return Ok(());
     }
     if let Ok(expression) = crate::parser::parse_expression(raw) {
-        let object_dependent = expression.any_descendant_or_self(&mut |node| {
-            matches!(
-                node,
-                crate::ast::Expr::Column(_)
-                    | crate::ast::Expr::Function(_)
-                    | crate::ast::Expr::Exists(_)
-                    | crate::ast::Expr::Subquery(_)
-            )
-        });
-        if !object_dependent {
+        if crate::default_expression::is_constant(&expression) {
             constraint.default_value = None;
             constraint.default_expression = Some(raw.trim().to_owned());
             constraint.default_sequence = None;

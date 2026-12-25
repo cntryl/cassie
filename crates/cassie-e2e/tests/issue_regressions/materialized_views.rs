@@ -58,6 +58,33 @@ fn should_find_a_table_through_the_search_path_in_a_materialized_view() {
 
 /// Refs #2401.
 #[test]
+fn should_keep_the_schema_of_a_qualified_view_source_after_search_path_changes() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA app",
+        "CREATE TABLE app.src (k INT)",
+        "INSERT INTO app.src VALUES (1)",
+        "SET search_path = app, public",
+        "CREATE MATERIALIZED VIEW public.kept AS SELECT src.* FROM src",
+        "CREATE TABLE public.src (k INT)",
+        "INSERT INTO public.src VALUES (2)",
+        "SET search_path = public",
+        "ALTER TABLE app.src ADD COLUMN extra TEXT",
+    ]);
+    let script = [
+        sql("REFRESH MATERIALIZED VIEW kept").completes("REFRESH MATERIALIZED VIEW"),
+        sql("SELECT * FROM kept").names(&["k"]).returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2401.
+#[test]
 fn should_refresh_a_materialized_view_over_star_after_a_new_column() {
     // Arrange
     let mut database = Database::with(&[
@@ -70,6 +97,9 @@ fn should_refresh_a_materialized_view_over_star_after_a_new_column() {
         sql("REFRESH MATERIALIZED VIEW mba").completes("REFRESH MATERIALIZED VIEW"),
         sql("SELECT * FROM mba").returns(&["1"]),
         sql("ALTER TABLE ba DROP COLUMN a").fails("2BP01"),
+        sql("ALTER TABLE ba DROP COLUMN b").completes("ALTER TABLE"),
+        sql("ALTER TABLE ba DROP COLUMN a CASCADE").completes("ALTER TABLE"),
+        sql("SELECT * FROM mba").fails("42P01"),
     ];
 
     // Act
@@ -258,6 +288,8 @@ fn should_refuse_to_drop_what_a_materialized_view_uses() {
     let script = [
         sql("ALTER TABLE src DROP COLUMN v").fails("2BP01"),
         sql("DROP TABLE src").fails("2BP01"),
+        sql("DROP TABLE src CASCADE").completes("DROP TABLE"),
+        sql("SELECT * FROM mv").fails("42P01"),
     ];
 
     // Act

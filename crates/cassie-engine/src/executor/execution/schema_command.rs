@@ -309,10 +309,11 @@ fn drop_table_target(
         cascade,
         dropped_together,
     )?;
-    let dependent_views = super::view_dependents::with_transitive_dependents(
-        cassie,
-        super::view_dependents::views_reading(cassie, table),
-    );
+    let mut direct = super::view_dependents::views_reading(cassie, table);
+    direct.extend(super::view_dependents::materialized_views_reading(
+        cassie, table, None,
+    ));
+    let dependent_views = super::view_dependents::with_transitive_dependents(cassie, direct);
     if !cascade && !dependent_views.is_empty() {
         return Err(dependent_object_error("table", table, &dependent_views));
     }
@@ -360,6 +361,9 @@ fn drop_table_target(
 }
 
 fn drop_stored_view(cassie: &Cassie, view: &crate::catalog::ViewMeta) -> Result<(), QueryError> {
+    if cassie.catalog.is_sql_materialized_view(&view.name) {
+        return super::materialized_projection::drop_dependent_view(cassie, &view.name);
+    }
     cassie
         .midge
         .defer_drop_view(&view.name, cassie.runtime.schema_epoch())
@@ -773,10 +777,13 @@ fn alter_table_drop_column(
     if !cascade {
         schema_foreign_keys::reject_referenced_column_drop(cassie, table, field)?;
     }
-    let dependent_views = super::view_dependents::with_transitive_dependents(
+    let mut direct = super::view_dependents::views_using_column(cassie, table, field);
+    direct.extend(super::view_dependents::materialized_views_reading(
         cassie,
-        super::view_dependents::views_using_column(cassie, table, field),
-    );
+        table,
+        Some(field),
+    ));
+    let dependent_views = super::view_dependents::with_transitive_dependents(cassie, direct);
     if !cascade && !dependent_views.is_empty() {
         return Err(dependent_object_error("column", field, &dependent_views));
     }

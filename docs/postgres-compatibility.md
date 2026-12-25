@@ -137,6 +137,17 @@ views. Rewrite resolved references and preserve literal values. If any
 dependent definition cannot be safely resolved and rewritten, return `2BP01`
 and leave the table and all dependent definitions unchanged.
 
+SQL materialized views retain the table bindings and output columns selected
+when they are created. A refresh after a change of search path, a restart, or
+an added source column reads the original relations and columns. Cassie stores
+resolved relation names and expanded output stars in the definition SQL. A
+rename rewrites the dependent definition in the same catalog publication and
+leaves its public output names intact. Already built versions retain their
+original build evidence until rebuilt. A renamed source invalidates the prior
+freshness check. Dropping a referenced table or column requires `CASCADE`,
+which drops its dependent materialized views. A definition that cannot be
+safely rewritten blocks the change with `2BP01`.
+
 ## Expression Semantics
 
 - `ORDER BY <n>` with a bare integer sorts by the n-th output column of the select list (1-based), including after `GROUP BY` and after a set operation. A position outside the select list is an error (`ORDER BY position N is not in select list`). A position counts the columns that PostgreSQL shows, those of a `*` included and the hidden row identity of a table without an `id` column left out. An aggregate position behaves exactly like `ORDER BY <its alias>`. An output column name sorts by that column only when it is the whole `ORDER BY` item: inside an expression a name is a column of the `FROM` items or of an enclosing query, as in PostgreSQL.

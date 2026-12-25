@@ -2,9 +2,9 @@
 mod query;
 use cassie_maintenance::projections::identity;
 use query::{
-    capture_source_generations, leading_column_names, plan_projection_query,
+    capture_source_generations, plan_projection_query, prepare_definition,
     projection_binding_context, reject_nondeterministic_select, reject_unsupported_sources,
-    rename_output_schema, rename_rebuilt_output, without_char_blanks,
+    rename_rebuilt_output, without_char_blanks,
 };
 
 #[path = "materialized_projection_payload.rs"]
@@ -161,30 +161,23 @@ fn create_materialized_relation(
     let mut build = plan_projection_query(cassie, query, None, &context)?;
     reject_unsupported_sources(cassie, &build.source_collections, require_source_collection)?;
     reject_nondeterministic_select(&build.select, user_functions)?;
-    let names = leading_column_names(cassie, &context, query, output_columns, &build.schema)?;
-    if !require_source_collection {
-        let names = if names.is_empty() {
-            build
-                .schema
-                .fields
-                .iter()
-                .map(|field| &field.name)
-                .collect::<Vec<_>>()
-        } else {
-            names.iter().collect()
-        };
-        crate::sql::binder::validate_unique_output_column_names(names).map_err(QueryError::from)?;
-    }
-    rename_output_schema(&mut build.schema, &names)?;
+    let query = prepare_definition(
+        cassie,
+        &context,
+        query,
+        output_columns,
+        &mut build,
+        (!require_source_collection).then_some(name),
+    )?;
 
     let mut metadata = catalog::ProjectionMeta::materialized(catalog::MaterializedProjectionSpec {
         name: name.to_string(),
-        query: query.to_string(),
+        query: query.clone(),
         source_collections: build.source_collections,
         output_schema: build.schema,
         options: options.clone(),
         schema_epoch: cassie.catalog.version(),
-        definition_fingerprint: identity::definition_fingerprint(query),
+        definition_fingerprint: identity::definition_fingerprint(&query),
         created_ms: now_ms(),
     });
     if let Some(definition) = &metadata.materialized {
@@ -507,6 +500,15 @@ fn sql_materialized_view_metadata(
         .ok_or_else(|| QueryError::General(format!("materialized view '{name}' does not exist")))
 }
 
+pub(super) fn drop_dependent_view(cassie: &Cassie, name: &str) -> Result<(), QueryError> {
+    let metadata = sql_materialized_view_metadata(cassie, name)?;
+    cassie
+        .midge
+        .with_collection_gates(std::slice::from_ref(&metadata.collection), || {
+            drop_materialized_projection_gated(cassie, &metadata.collection, &metadata)
+        })
+}
+
 fn drop_materialized_relation(
     cassie: &Cassie,
     name: &str,
@@ -801,6 +803,7 @@ pub(super) fn build_specific_version(
         .find(|version| version.version_id == version_id)
     {
         version.state = catalog::ProjectionVersionState::Built;
+        version.definition_fingerprint = materialized.definition_fingerprint;
         version.last_error = None;
         version.verification = verification.clone();
         version.source_generations = source_generations;

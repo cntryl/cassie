@@ -9,6 +9,79 @@ use cassie_ddl::lifecycle::relation_reference_text::{
     apply_relation_replacements, possible_table_reference, RelationRewriteNames,
 };
 
+struct Dependents {
+    views: Vec<crate::catalog::ViewMeta>,
+    projections: Vec<crate::catalog::ProjectionMeta>,
+}
+
+impl Dependents {
+    fn validate(
+        cassie: &Cassie,
+        catalog: &crate::catalog::Catalog,
+        views: Vec<crate::catalog::ViewMeta>,
+        kind: &str,
+        moved: Option<(&str, &str)>,
+    ) -> Result<Self, QueryError> {
+        let mut rewritten = Self {
+            views: Vec::new(),
+            projections: Vec::new(),
+        };
+        for view in views {
+            if cassie.catalog.is_sql_materialized_view(&view.name) {
+                validate_rewritten_view_in_catalog(cassie, catalog, &view, kind)?;
+                let mut projection = cassie
+                    .catalog
+                    .get_materialized_projection(&view.name)
+                    .ok_or_else(|| unsafe_dependent_view_error(&view.name, kind))?;
+                let definition = projection
+                    .materialized
+                    .as_mut()
+                    .ok_or_else(|| unsafe_dependent_view_error(&view.name, kind))?;
+                definition.query = view.query;
+                definition.definition_fingerprint =
+                    cassie_maintenance::projections::identity::definition_fingerprint(
+                        &definition.query,
+                    );
+                if let Some((previous, next)) = moved {
+                    for source in &mut definition.source_collections {
+                        if same_relation(cassie, source, previous) {
+                            next.clone_into(source);
+                        }
+                    }
+                    definition.source_collections.sort();
+                    projection.source_identity = definition.source_collections.first().cloned();
+                }
+                definition.state = crate::catalog::MaterializedProjectionState::Stale;
+                projection.freshness = crate::catalog::ProjectionFreshness::Stale;
+                projection.verification.state =
+                    crate::catalog::ProjectionVerificationState::Pending;
+                projection.hashes.rows.state = crate::catalog::ProjectionVerificationState::Stale;
+                projection.hashes.ranges.state = crate::catalog::ProjectionVerificationState::Stale;
+                projection.hashes.root.state = crate::catalog::ProjectionVerificationState::Stale;
+                for version in &mut projection.versions {
+                    version.source_generations = None;
+                }
+                rewritten.projections.push(projection);
+            } else {
+                catalog.unregister_view(&view.name);
+                catalog.register_view(view.clone());
+                validate_rewritten_view_in_catalog(cassie, catalog, &view, kind)?;
+                rewritten.views.push(view);
+            }
+        }
+        Ok(rewritten)
+    }
+
+    fn publish(self, cassie: &Cassie) {
+        for view in self.views {
+            cassie.catalog.register_view(view);
+        }
+        for projection in self.projections {
+            cassie.catalog.register_projection_metadata(projection);
+        }
+    }
+}
+
 pub(super) fn alter_table_rename_column(
     cassie: &Cassie,
     table: &str,
@@ -18,13 +91,17 @@ pub(super) fn alter_table_rename_column(
     let rewritten_views = prepare_column_view_renames(cassie, table, from, to)?;
     let prepublication = cassie.catalog.detached_transaction_snapshot();
     prepublication.rename_collection_field(table, from, to);
-    for view in &rewritten_views {
-        prepublication.register_view(view.clone());
-        validate_rewritten_view_in_catalog(cassie, &prepublication, view, "column")?;
-    }
+    let dependents =
+        Dependents::validate(cassie, &prepublication, rewritten_views, "column", None)?;
     cassie
         .midge
-        .alter_collection_rename_column_with_views(table, from, to, &rewritten_views)
+        .alter_collection_rename_column_with_dependents(
+            table,
+            from,
+            to,
+            &dependents.views,
+            &dependents.projections,
+        )
         .map_err(QueryError::from)?;
     cassie.catalog.rename_collection_field(table, from, to);
     schema_sequence_rename::follow_sequence_owners(cassie, |owner| {
@@ -35,9 +112,7 @@ pub(super) fn alter_table_rename_column(
         }
         owned
     })?;
-    for view in rewritten_views {
-        cassie.catalog.register_view(view);
-    }
+    dependents.publish(cassie);
     schema_foreign_keys::rename_referenced_field(cassie, table, from, to)?;
     crate::executor::execution::property_graph_dependents::rename_column(cassie, table, from, to)?;
     cassie
@@ -162,8 +237,15 @@ fn prepare_column_view_renames(
         .get_collection(table)
         .map(|collection| collection.name)
         .ok_or_else(|| QueryError::General(format!("table '{table}' does not exist")))?;
-    let dependents =
+    let mut dependents =
         crate::executor::execution::view_dependents::views_using_column(cassie, table, from);
+    dependents.extend(
+        crate::executor::execution::view_dependents::materialized_views_reading(
+            cassie,
+            table,
+            Some(from),
+        ),
+    );
     let mut rewritten = Vec::with_capacity(dependents.len());
     for mut view in dependents {
         let Some(select) =
@@ -400,28 +482,27 @@ pub(super) fn alter_table_rename_table(
     prepublication
         .rename_collection(table, next_table)
         .map_err(|error| QueryError::General(error.to_string()))?;
-    for view in &rewritten_views {
-        prepublication.unregister_view(&view.name);
-        prepublication.register_view(view.clone());
-        validate_rewritten_view_in_catalog(cassie, &prepublication, view, "table")?;
-    }
+    let dependents = Dependents::validate(
+        cassie,
+        &prepublication,
+        rewritten_views,
+        "table",
+        Some((table, next_table)),
+    )?;
     cassie
         .midge
-        .rename_collection(table, next_table)
+        .rename_collection_with_dependents(
+            table,
+            next_table,
+            &dependents.views,
+            &dependents.projections,
+        )
         .map_err(QueryError::from)?;
-    for view in &rewritten_views {
-        cassie
-            .midge
-            .put_view(view)
-            .map_err(|error| QueryError::General(error.to_string()))?;
-    }
     cassie
         .catalog
         .rename_collection(table, next_table)
         .map_err(|error| QueryError::General(error.to_string()))?;
-    for view in rewritten_views {
-        cassie.catalog.register_view(view);
-    }
+    dependents.publish(cassie);
     // PostgreSQL retains the local name of a SERIAL sequence across a table
     // rename. Only the owner reference moves with the table.
     schema_sequence_rename::follow_sequence_owners(cassie, |owner| {
@@ -449,7 +530,13 @@ fn prepare_table_view_renames(
         .map(|collection| collection.name)
         .ok_or_else(|| QueryError::General(format!("table '{table}' does not exist")))?;
     let mut rewritten = Vec::new();
-    for mut view in cassie.catalog.list_views() {
+    let mut views = cassie.catalog.list_views();
+    views.extend(
+        crate::executor::execution::view_dependents::materialized_views_reading(
+            cassie, table, None,
+        ),
+    );
+    for mut view in views {
         let Some(select) =
             crate::executor::execution::view_dependents::parsed_select(cassie, &view)
         else {
@@ -673,29 +760,28 @@ pub(super) fn alter_table_set_schema(
     prepublication
         .rename_collection(table, &next_table)
         .map_err(|error| QueryError::General(error.to_string()))?;
-    for view in &rewritten_views {
-        prepublication.unregister_view(&view.name);
-        prepublication.register_view(view.clone());
-        validate_rewritten_view_in_catalog(cassie, &prepublication, view, "schema")?;
-    }
+    let dependents = Dependents::validate(
+        cassie,
+        &prepublication,
+        rewritten_views,
+        "schema",
+        Some((table, &next_table)),
+    )?;
 
     cassie
         .midge
-        .rename_collection(table, &next_table)
+        .rename_collection_with_dependents(
+            table,
+            &next_table,
+            &dependents.views,
+            &dependents.projections,
+        )
         .map_err(QueryError::from)?;
-    for view in &rewritten_views {
-        cassie
-            .midge
-            .put_view(view)
-            .map_err(|error| QueryError::General(error.to_string()))?;
-    }
     cassie
         .catalog
         .rename_collection(table, &next_table)
         .map_err(QueryError::from)?;
-    for view in rewritten_views {
-        cassie.catalog.register_view(view);
-    }
+    dependents.publish(cassie);
     if let Some(session) = session {
         session
             .rename_transaction_collections(&[(table.to_owned(), next_table.clone())])

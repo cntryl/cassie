@@ -6,15 +6,137 @@ use crate::app::CassieSession;
 use crate::types::{char_text::canonical_char_text, Value};
 use cassie_core::catalog::projection::ProjectionSourceGeneration;
 use cassie_maintenance::projections::output_names;
-use cassie_maintenance::projections::references::{
-    functions_in_select, source_collections as collect_source_collections,
-};
+use cassie_maintenance::projections::references::functions_in_select;
 use std::collections::BTreeMap;
+
+/// Resolve the SQL definition while the creating session's scope is still
+/// available. Rebinding the stored text also checks the refresh path before
+/// the view or any of its rows can be published.
+pub(super) fn prepare_definition(
+    cassie: &Cassie,
+    context: &cassie_binder::BindingContext,
+    query: &str,
+    listed: &[String],
+    build: &mut ProjectionBuildPlan,
+    view_name: Option<&str>,
+) -> Result<String, QueryError> {
+    let Some(view_name) = view_name else {
+        return Ok(query.to_owned());
+    };
+    let stored = stored_query(cassie, context, query, &build.schema)?;
+    let refresh = projection_binding_context(cassie, None, Some(view_name));
+    if stored != query || refresh.search_path != context.search_path {
+        let rebound = plan_projection_query(cassie, &stored, None, &refresh)?;
+        if rebound.source_collections != build.source_collections
+            || rebound.schema.fields.len() != build.schema.fields.len()
+            || rebound
+                .schema
+                .fields
+                .iter()
+                .zip(&build.schema.fields)
+                .any(|(new, old)| new.name != old.name || new.data_type != old.data_type)
+        {
+            return Err(QueryError::General(
+                "materialized view definition changed while binding its sources".into(),
+            ));
+        }
+    }
+    let names = leading_column_names(cassie, context, query, listed, &build.schema)?;
+    if names.is_empty() {
+        crate::sql::binder::validate_unique_output_column_names(
+            build.schema.fields.iter().map(|field| &field.name),
+        )
+    } else {
+        crate::sql::binder::validate_unique_output_column_names(&names)
+    }
+    .map_err(QueryError::from)?;
+    rename_output_schema(&mut build.schema, &names)?;
+    Ok(stored)
+}
+
+fn stored_query(
+    cassie: &Cassie,
+    context: &cassie_binder::BindingContext,
+    sql: &str,
+    schema: &Schema,
+) -> Result<String, QueryError> {
+    use crate::sql::ast::{IdentifierPath, QuerySource, SelectItem};
+    use cassie_ddl::lifecycle::relation_reference_text::apply_relation_replacements;
+    use cassie_ddl::sql_text_tokens::{chains, tokenize};
+
+    let parsed = crate::sql::parse_statement_in_catalog(&cassie.catalog, context, sql)
+        .map_err(|error| QueryError::General(error.to_string()))?;
+    let QueryStatement::Select(select) = &parsed.statement else {
+        return Err(QueryError::General(
+            "materialized view requires a SELECT".into(),
+        ));
+    };
+    let references = crate::sql::binder::select_referenced_relations(select);
+    let tokens = tokenize(sql);
+    let mut replacements = Vec::new();
+    for chain in chains(sql, &tokens) {
+        let first = chain.parts[0];
+        if first == 0
+            || !["from", "join"]
+                .iter()
+                .any(|word| tokens[first - 1].is_keyword(sql, word))
+        {
+            continue;
+        }
+        let start = tokens[first].start;
+        let end = tokens[*chain.parts.last().expect("nonempty identifier chain")].end;
+        let Ok(path) = IdentifierPath::parse(&sql[start..end]) else {
+            continue;
+        };
+        if !references.iter().any(|name| name == path.as_str()) {
+            continue;
+        }
+        let resolved = crate::sql::binder::resolve_relation_path(&path, &cassie.catalog, context)
+            .map_err(QueryError::Cassie)?;
+        if resolved != path.as_str() {
+            replacements.push((start, end, resolved));
+        }
+    }
+    // A lone output star over a table has exactly the declared field order.
+    // The original output labels can differ from names supplied by a view list.
+    let qualifier = match select.projection.as_slice() {
+        [SelectItem::Wildcard] => Some(""),
+        [SelectItem::Column { name, .. }] if name.ends_with(".*") => name.strip_suffix('*'),
+        _ => None,
+    };
+    if let Some(qualifier) = qualifier.filter(|_| {
+        select.set.is_none()
+            && select.ctes.is_empty()
+            && matches!(
+                select.source,
+                QuerySource::Collection(_) | QuerySource::Aliased { .. }
+            )
+    }) {
+        if let Some(star) = tokens.iter().find(|token| token.is_punct(sql, b'*')) {
+            let expanded = schema
+                .fields
+                .iter()
+                .enumerate()
+                .map(|(offset, field)| {
+                    let prefix = if offset == 0 { "" } else { qualifier };
+                    format!(
+                        "{prefix}{}",
+                        cassie_catalog::object_identity::quote_identifier(&field.name)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            replacements.push((star.start, star.end, expanded));
+        }
+    }
+    replacements.sort_by_key(|(start, _, _)| *start);
+    Ok(apply_relation_replacements(sql, replacements).unwrap_or_else(|| sql.to_owned()))
+}
 
 /// The names of all columns of a view with the column list `listed`. A shorter
 /// list names the first columns that PostgreSQL shows; the others, and a hidden
 /// row identity, keep theirs.
-pub(super) fn leading_column_names(
+fn leading_column_names(
     cassie: &Cassie,
     context: &cassie_binder::BindingContext,
     query: &str,
@@ -53,10 +175,7 @@ pub(super) fn leading_column_names(
         .collect())
 }
 
-pub(super) fn rename_output_schema(
-    schema: &mut Schema,
-    column_names: &[String],
-) -> Result<(), QueryError> {
+fn rename_output_schema(schema: &mut Schema, column_names: &[String]) -> Result<(), QueryError> {
     output_names::apply_column_names(schema, column_names).map_err(QueryError::General)
 }
 
@@ -139,7 +258,13 @@ pub(super) fn plan_projection_query(
             field.data_type = stored;
         }
     }
-    let source_collections = collect_source_collections(&select.source);
+    let mut source_collections = crate::sql::binder::select_referenced_relations(select)
+        .into_iter()
+        .map(|name| crate::sql::binder::resolve_relation_name(&name, &cassie.catalog, context))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(QueryError::Cassie)?;
+    source_collections.sort();
+    source_collections.dedup();
     let mut logical = crate::planner::logical::plan(&bound)
         .map_err(|error| QueryError::General(error.to_string()))?;
     crate::planner::logical::rewrite_reserved_id_references(&mut logical, &cassie.catalog);

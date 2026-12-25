@@ -179,23 +179,69 @@ pub(super) fn views_using_column(cassie: &Cassie, table: &str, column: &str) -> 
         .catalog
         .list_views()
         .into_iter()
-        .filter(|view| {
-            parsed_select(cassie, view).is_some_and(|select| {
-                let mut walker = Walker {
-                    cassie,
-                    target: &target,
-                    column,
-                    view,
-                    scopes: Vec::new(),
-                    depth: 0,
-                    ctes: Vec::new(),
-                    found: false,
-                };
-                walker.select(&select);
-                walker.found
-            })
+        .filter(|view| uses_column(cassie, &target, column, view))
+        .collect()
+}
+
+/// SQL materialized views use the same relation and column bindings as
+/// ordinary views. Their output storage and version evidence stay in the
+/// projection catalog, outside the ordinary view registry.
+pub(super) fn materialized_views_reading(
+    cassie: &Cassie,
+    table: &str,
+    column: Option<&str>,
+) -> Vec<ViewMeta> {
+    let Some(target) = canonical_relation(cassie, table) else {
+        return Vec::new();
+    };
+    cassie
+        .catalog
+        .list_projection_metadata_matching(|projection| {
+            projection
+                .materialized
+                .as_ref()
+                .is_some_and(crate::catalog::is_sql_materialized_view)
+        })
+        .into_iter()
+        .filter_map(|projection| {
+            let definition = projection.materialized?;
+            if !definition
+                .source_collections
+                .iter()
+                .any(|name| same_relation(cassie, name, &target))
+            {
+                return None;
+            }
+            let mut view = ViewMeta::new(
+                projection.collection,
+                definition.query,
+                definition.output_schema,
+            );
+            view.definition_semantics_version = definition.definition_semantics_version;
+            if column.is_none_or(|column| uses_column(cassie, &target, column, &view)) {
+                Some(view)
+            } else {
+                None
+            }
         })
         .collect()
+}
+
+fn uses_column(cassie: &Cassie, target: &str, column: &str, view: &ViewMeta) -> bool {
+    parsed_select(cassie, view).is_some_and(|select| {
+        let mut walker = Walker {
+            cassie,
+            target,
+            column,
+            view,
+            scopes: Vec::new(),
+            depth: 0,
+            ctes: Vec::new(),
+            found: false,
+        };
+        walker.select(&select);
+        walker.found
+    })
 }
 
 struct Source {

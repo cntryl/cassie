@@ -457,6 +457,27 @@ impl Midge {
         next_name: &str,
         views: &[crate::catalog::ViewMeta],
     ) -> Result<(), CassieError> {
+        self.alter_collection_rename_column_with_dependents(
+            collection,
+            current_name,
+            next_name,
+            views,
+            &[],
+        )
+    }
+
+    /// Publishes rewritten definitions alongside the renamed schema.
+    ///
+    /// # Errors
+    /// Returns an error on validation, catalog publication or data migration failure.
+    pub fn alter_collection_rename_column_with_dependents(
+        &self,
+        collection: &str,
+        current_name: &str,
+        next_name: &str,
+        views: &[crate::catalog::ViewMeta],
+        projections: &[ProjectionMeta],
+    ) -> Result<(), CassieError> {
         let collection_storage = self.canonical_collection_name(collection);
         let collection = collection_storage.as_str();
         let write_gate = self.collection_write_gate(collection);
@@ -532,17 +553,7 @@ impl Midge {
         )
         .map_err(CassieError::from)?;
 
-        for view in views {
-            cassie_sql::definition_guard::query(view.definition_semantics_version, &view.query)?;
-            self.require_definition_version(view.definition_semantics_version)?;
-            let canonical = self.canonical_collection_name(&view.name);
-            tx.put(
-                Self::view_key(&canonical),
-                serde_json::to_vec(view).map_err(|error| CassieError::Parse(error.to_string()))?,
-                None,
-            )
-            .map_err(CassieError::from)?;
-        }
+        schema_ops_helpers::save_renamed_dependents(self, &mut tx, views, projections)?;
         super::check_view_rename_publication_failure_point()?;
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
@@ -558,6 +569,20 @@ impl Midge {
         &self,
         current_name: &str,
         next_name: &str,
+    ) -> Result<(), CassieError> {
+        self.rename_collection_with_dependents(current_name, next_name, &[], &[])
+    }
+
+    /// Publishes the collection name and its dependent definitions together.
+    ///
+    /// # Errors
+    /// Returns an error on validation, catalog publication or data migration failure.
+    pub fn rename_collection_with_dependents(
+        &self,
+        current_name: &str,
+        next_name: &str,
+        views: &[crate::catalog::ViewMeta],
+        projections: &[ProjectionMeta],
     ) -> Result<(), CassieError> {
         let current_name_storage = self.canonical_collection_name(current_name);
         let next_name_storage = self.canonical_collection_name(next_name);
@@ -589,6 +614,7 @@ impl Midge {
         )?;
         schema_ops_helpers::transfer_collection_sidecars(&mut schema_tx, current_name, next_name)?;
         Self::rename_projection_event_ledger(&mut schema_tx, current_name, next_name)?;
+        schema_ops_helpers::save_renamed_dependents(self, &mut schema_tx, views, projections)?;
 
         let pending = PendingCollectionRename {
             current_name: current_name.to_string(),

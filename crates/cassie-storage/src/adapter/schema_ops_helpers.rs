@@ -465,6 +465,31 @@ pub(super) fn rename_normalized_vector_records(
 ) {
 }
 
+pub(super) fn save_renamed_dependents(
+    midge: &Midge,
+    tx: &mut crate::adapter::AdapterTransaction,
+    views: &[crate::catalog::ViewMeta],
+    projections: &[ProjectionMeta],
+) -> Result<(), CassieError> {
+    for view in views {
+        cassie_sql::definition_guard::query(view.definition_semantics_version, &view.query)?;
+        midge.require_definition_version(view.definition_semantics_version)?;
+        let canonical = midge.canonical_collection_name(&view.name);
+        tx.put(
+            Midge::view_key(&canonical),
+            serde_json::to_vec(view).map_err(|error| CassieError::Parse(error.to_string()))?,
+            None,
+        )
+        .map_err(CassieError::from)?;
+    }
+    for projection in projections {
+        midge.require_projection_definition(projection)?;
+        Midge::save_projection_metadata_to_tx(tx, projection)?;
+        crate::adapter::check_projection_metadata_persistence_failure_point()?;
+    }
+    Ok(())
+}
+
 pub(super) fn rename_collection_projection_metadata(
     tx: &mut crate::adapter::AdapterTransaction,
     current_name: &str,

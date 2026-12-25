@@ -56,3 +56,36 @@ fn should_read_a_listed_view_over_star_after_a_restart() {
     drop(cassie);
     let _ = std::fs::remove_dir_all(path);
 }
+
+/// Refs #2401, #2508 and #2613.
+#[test]
+fn should_keep_the_original_materialized_view_columns_across_renames_and_restart() {
+    // Arrange
+    let path = support::data_dir("matview-renamed-source-restart");
+    let (cassie, session) = open(&path);
+    for sql in [
+        r#"CREATE TABLE src ("Num" INT, num INT)"#,
+        "INSERT INTO src VALUES (1, 2)",
+        "CREATE MATERIALIZED VIEW mv AS SELECT * FROM src",
+        r#"ALTER TABLE src RENAME COLUMN "Num" TO moved"#,
+        "ALTER TABLE src RENAME TO live",
+        r#"ALTER TABLE live ADD COLUMN "Num" INT DEFAULT 99"#,
+        "CREATE TABLE src (num INT)",
+        "UPDATE live SET moved = 7",
+    ] {
+        let _ = run(&cassie, &session, sql);
+    }
+    drop(session);
+    drop(cassie);
+
+    // Act
+    let (cassie, session) = open(&path);
+    let _ = run(&cassie, &session, "REFRESH MATERIALIZED VIEW mv");
+    let rows = run(&cassie, &session, r#"SELECT "Num", num FROM mv"#);
+
+    // Assert
+    assert_eq!(rows, [[Value::Int64(7), Value::Int64(2)]]);
+    drop(session);
+    drop(cassie);
+    let _ = std::fs::remove_dir_all(path);
+}

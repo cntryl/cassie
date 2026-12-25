@@ -730,7 +730,7 @@ impl Relations<'_> {
                     let written = crate::catalog::split_identifier_path(&qualifier);
                     matches!((parts, written), (Ok(parts), Ok(written))
                     if parts.len() == written.len()
-                        && parts.iter().zip(written).all(|(a, b)| a.eq_ignore_ascii_case(&b)))
+                        && parts.iter().zip(&written).all(|(a, b)| a.eq_ignore_ascii_case(b)))
                 })
             })
         {

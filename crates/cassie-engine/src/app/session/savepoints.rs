@@ -176,6 +176,9 @@ impl CassieSession {
 
         let index = savepoint_index(&transaction, name)?;
 
+        // As in PostgreSQL, the access mode is the only setting that a release
+        // gives back. `SET TRANSACTION READ ONLY` holds for the subtransaction.
+        transaction.modes.read_only = transaction.savepoints[index].modes.read_only;
         transaction.savepoints.truncate(index);
         Ok(())
     }

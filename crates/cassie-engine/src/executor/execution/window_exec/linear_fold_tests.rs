@@ -133,6 +133,36 @@ fn should_fold_cumulative_windows_with_a_computed_partition_key() {
 }
 
 #[test]
+fn should_fold_the_default_frame_on_a_unique_order_key() {
+    // Arrange
+    let cassie = fixture();
+    let statement =
+        "SELECT SUM(n) OVER (ORDER BY id) AS total FROM window_rows WHERE id <= 4 ORDER BY id";
+
+    // Act
+    let (result, work) = observe_window_work(None, || sql(&cassie, statement));
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        [
+            Value::Null,
+            Value::Int64(-4),
+            Value::Int64(-4),
+            Value::Int64(3)
+        ]
+        .map(|value| vec![value])
+    );
+    assert_eq!(
+        work,
+        WindowWork {
+            scalar: 0,
+            linear: 4
+        }
+    );
+}
+
+#[test]
 fn should_keep_noneligible_window_shapes_on_the_scalar_fold() {
     // Arrange
     let cassie = fixture();

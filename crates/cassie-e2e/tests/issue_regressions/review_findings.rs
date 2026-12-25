@@ -111,6 +111,25 @@ fn should_keep_a_time_constant_in_every_clause_of_a_view() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+#[test]
+fn should_freeze_only_the_temporal_occurrence_of_a_prepared_insert_literal() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE events (label TEXT, instant TIMESTAMPTZ)"]);
+    let script = [
+        sql("SET TimeZone = 'UTC'").completes("SET"),
+        sql("PREPARE ins AS INSERT INTO events (instant, label) SELECT '2026-03-03 10:00', '2026-03-03 10:00'").completes("PREPARE"),
+        sql("SET TimeZone = 'America/New_York'").completes("SET"),
+        sql("EXECUTE ins").completes("INSERT 0 1"),
+        sql("SELECT label, instant FROM events").returns(&["2026-03-03 10:00|2026-03-03 05:00:00-05"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// A prepared write keeps the instant read at `PREPARE`.
 #[test]
 fn should_keep_a_time_constant_of_a_prepared_write() {

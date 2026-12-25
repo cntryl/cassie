@@ -114,6 +114,23 @@ fn should_refuse_a_selected_literal_that_is_no_number() {
 }
 
 #[test]
+fn should_distinguish_identical_literals_at_different_order_positions() {
+    // Arrange
+    let fixture = numbers("ordered-literal-positions");
+    fixture
+        .execute("CREATE TABLE pairs (id INT, label TEXT)")
+        .expect("pairs");
+
+    // Act
+    let ordered_text = fixture.execute("INSERT INTO pairs SELECT '11', '11' FROM src ORDER BY 2");
+    let ordered_number = fixture.error("INSERT INTO pairs SELECT '11', '11' FROM src ORDER BY 1");
+
+    // Assert
+    ordered_text.expect("the first literal takes the column type");
+    assert_eq!(ordered_number.sql_state(), "42804");
+}
+
+#[test]
 fn should_refuse_a_literal_that_the_query_reads_as_text() {
     // Arrange
     let fixture = numbers("selected-literal-text");

@@ -62,6 +62,59 @@ fn should_reject_the_lowest_unresolved_parameter_slot_during_parse() {
 }
 
 #[test]
+fn should_match_postgresql_for_undeclared_parameters_beside_count_concat_ws_and_set() {
+    // Arrange
+    let steps = vec![
+        Step::ThroughReady(vec![wire::simple_query_frame(
+            "CREATE TABLE parameter_context (id INT)",
+        )]),
+        Step::ParseFlush(wire::parse_frame_with_types(
+            "count_context",
+            "SELECT (SELECT count(*) + $1 FROM parameter_context)",
+            &[0],
+        )),
+        Step::ThroughReady(vec![
+            wire::describe_statement_frame("count_context"),
+            wire::sync_frame(),
+        ]),
+        Step::ParseFlush(wire::parse_frame_with_types(
+            "concat_ws_context",
+            "SELECT concat_ws(',', $1, 'x')",
+            &[0],
+        )),
+        Step::ThroughReady(vec![wire::sync_frame()]),
+        Step::ParseFlush(wire::parse_frame_with_types(
+            "set_context",
+            "SET work_mem = $1",
+            &[0],
+        )),
+        Step::ThroughReady(vec![wire::sync_frame()]),
+    ];
+
+    // Act
+    let batches = run_script("parameter-undeclared-context", steps);
+
+    // Assert
+    assert_eq!(
+        batches[0].iter().map(|(tag, _)| *tag).collect::<Vec<_>>(),
+        vec![b'C', b'Z']
+    );
+    assert_eq!(
+        batches[1].iter().map(|(tag, _)| *tag).collect::<Vec<_>>(),
+        vec![b'1']
+    );
+    assert_parameter_description(&batches[2], &[20]);
+    assert_error(
+        &batches[3],
+        "42P18",
+        "could not determine data type of parameter $1",
+    );
+    assert_ready(&batches[4]);
+    assert_error(&batches[5], "42601", "syntax error at or near \"$1\"");
+    assert_ready(&batches[6]);
+}
+
+#[test]
 fn should_reject_unused_slots_for_non_select_parse_statements() {
     // Arrange
     let steps = vec![

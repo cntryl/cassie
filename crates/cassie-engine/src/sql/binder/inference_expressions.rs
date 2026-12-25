@@ -367,6 +367,8 @@ pub(crate) fn known_expr_type(
         Expr::IntegerLiteral(value) => Some(integer_literal_type(*value)),
         Expr::RowCompare(_) | Expr::BoolLiteral(_) => Some(DataType::Boolean),
         Expr::Null => Some(DataType::Null),
+        Expr::Function(function) => crate::sql::functions::function(&function.name)
+            .and_then(|metadata| metadata.return_type.fixed_type()),
         _ => None,
     }
 }

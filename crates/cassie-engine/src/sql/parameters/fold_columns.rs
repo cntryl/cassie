@@ -2,7 +2,7 @@
 
 use super::expressions::oid;
 use super::{Fold, Summary};
-use crate::sql::{ast, binder, ColumnIdentifierPath};
+use crate::sql::{ast, binder, functions, ColumnIdentifierPath};
 use crate::types::DataType;
 
 impl Fold<'_, '_> {
@@ -126,6 +126,9 @@ impl Fold<'_, '_> {
             ast::Expr::IntegerLiteral(value) => Some(oid(&binder::integer_literal_type(*value))),
             ast::Expr::RowCompare(_) | ast::Expr::BoolLiteral(_) => Some(16),
             ast::Expr::Null => Some(oid(&crate::types::DataType::Null)),
+            ast::Expr::Function(function) => functions::function(&function.name)
+                .and_then(|metadata| metadata.return_type.fixed_type())
+                .map(|data_type| oid(&data_type)),
             ast::Expr::UnaryNumeric { .. }
             | ast::Expr::NumericLiteral(_)
             | ast::Expr::Param(_)
@@ -136,7 +139,6 @@ impl Fold<'_, '_> {
             | ast::Expr::IsNull { .. }
             | ast::Expr::TruthTest { .. }
             | ast::Expr::Not { .. }
-            | ast::Expr::Function(_)
             | ast::Expr::Exists(_)
             | ast::Expr::Case { .. } => None,
             ast::Expr::Subquery(subquery) => {

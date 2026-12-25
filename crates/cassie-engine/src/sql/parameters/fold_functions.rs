@@ -367,6 +367,10 @@ impl Fold<'_, '_> {
                 frame,
             ),
             Some(FunctionInputSignature::Text) => {
+                if metadata.is_some_and(|metadata| metadata.id == functions::FunctionId::ConcatWs)
+                {
+                    return Ok(Summary::known(25));
+                }
                 for summary in &mut self.summaries.values[frame.start..] {
                     check_controls(self.controls)?;
                     self.occurrences.coerce(summary, 25, true)?;

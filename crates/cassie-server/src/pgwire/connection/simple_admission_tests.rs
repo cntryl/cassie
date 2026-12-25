@@ -124,3 +124,105 @@ fn should_finish_open_transaction_while_other_pgwire_work_waits_for_capacity() {
     assert!(!completing.is_transaction_active());
     assert_eq!(runtime.snapshot().runtime.running_queries, 0);
 }
+
+#[test]
+fn should_roll_back_a_canceled_later_simple_statement_before_ready() {
+    // Arrange
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.max_query_workers = 1;
+    let cassie = Arc::new(Cassie::new_in_memory_with_config(config).expect("memory Cassie"));
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("root", None);
+    let runtime = cassie.runtime();
+    let held = runtime
+        .try_begin_running_query()
+        .expect("hold sole query permit");
+    let mut state = SessionState::new(&runtime.limits());
+    state.backend_registration = Some(runtime.register_pgwire_backend());
+    let rollback = cassie
+        .parse_statement_for_session(Some(&session), "ROLLBACK")
+        .expect("parse rollback");
+    let select = cassie
+        .parse_statement_for_session(Some(&session), "SELECT 5")
+        .expect("parse later select");
+    let mut frames = Vec::new();
+
+    // Act
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(async {
+            let mut request = pin!(run_batch(
+                Arc::clone(&cassie),
+                runtime,
+                &mut frames,
+                &mut state,
+                &session,
+                (
+                    vec!["ROLLBACK".to_owned(), "SELECT 5".to_owned()],
+                    "ROLLBACK; SELECT 5".to_owned(),
+                    None,
+                ),
+                vec![rollback, select],
+            ));
+            let queued = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let polled =
+                        poll_fn(|context| Poll::Ready(request.as_mut().poll(context))).await;
+                    if polled.is_ready() {
+                        return false;
+                    }
+                    if runtime.queued_statement_count() == 1 {
+                        return true;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("later statement wait");
+            assert!(queued, "the later statement should wait for the sole worker");
+            let registration = state.backend_registration.as_ref().expect("backend registration");
+            assert!(runtime.cancel_pgwire_backend(
+                registration.process_id(),
+                registration.secret_key()
+            ));
+            let (operation, active) = tokio::time::timeout(Duration::from_secs(5), request)
+                .await
+                .expect("canceled batch hang guard")
+                .expect("batch result");
+            super::super::transactions::finish_query(
+                Arc::clone(&cassie),
+                runtime,
+                &mut frames,
+                &mut state,
+                &operation,
+                active,
+            )
+            .await
+            .expect("ReadyForQuery");
+        });
+
+    // Assert
+    assert_eq!(
+        frames
+            .windows(7)
+            .filter(|window| *window == &b"C57014\0"[..])
+            .count(),
+        1
+    );
+    assert!(!frames
+        .windows(7)
+        .any(|window| window == b"C25000\0"));
+    assert!(frames.ends_with(&[
+        b'Z',
+        0,
+        0,
+        0,
+        5,
+        b'I',
+    ]));
+    assert!(!session.is_transaction_active());
+    assert!(!session.is_transaction_failed());
+    drop(held);
+}

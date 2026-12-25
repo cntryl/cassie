@@ -38,13 +38,17 @@ impl Cassie {
         statement: &QueryStatement,
         cancellation: &QueryCancellationHandle,
     ) -> Option<PgwireQueryAdmission> {
+        let local_transaction_control =
+            is_local_transaction_control(session, statement);
         let completes_transaction = completes_transaction(statement);
         if !completes_transaction && self.check_storage_recovery_required().is_err() {
             return None;
         }
         let started = Instant::now();
         let controls = self.pgwire_query_controls(session, cancellation, started);
-        let worker = if completes_transaction {
+        let worker = if local_transaction_control {
+            PgwireWorkerAdmission::LocalTransactionControl
+        } else if completes_transaction {
             PgwireWorkerAdmission::CompleteTransaction
         } else {
             match self
@@ -443,7 +447,11 @@ impl Cassie {
         admission.filter(|admission| {
             std::ptr::eq(admission.runtime.as_ptr(), Arc::as_ptr(&self.runtime))
                 && admission.cancellation.is_same_request(cancellation)
-                && (!matches!(admission.worker, PgwireWorkerAdmission::CompleteTransaction)
+                && (!matches!(
+                    admission.worker,
+                    PgwireWorkerAdmission::CompleteTransaction
+                        | PgwireWorkerAdmission::LocalTransactionControl
+                )
                     || is_completion())
         })
     }
@@ -460,6 +468,9 @@ impl Cassie {
         let completes_transaction = match admission {
             Some(PgwireWorkerAdmission::Reserved(permit)) => {
                 return Ok(Some(self.runtime.begin_reserved_query(permit)));
+            }
+            Some(PgwireWorkerAdmission::LocalTransactionControl) => {
+                return Ok(None);
             }
             Some(PgwireWorkerAdmission::CompleteTransaction) => true,
             Some(PgwireWorkerAdmission::Refused(error)) => {
@@ -505,9 +516,33 @@ fn completes_transaction(statement: &QueryStatement) -> bool {
         QueryStatement::Transaction(transaction)
             if matches!(
                 transaction.action,
-                TransactionAction::Commit | TransactionAction::Rollback | TransactionAction::RollbackTo { .. }
+                TransactionAction::Begin
+                    | TransactionAction::Commit
+                    | TransactionAction::Rollback
+                    | TransactionAction::RollbackTo { .. }
             )
     )
+}
+
+fn is_local_transaction_control(
+    session: &CassieSession,
+    statement: &QueryStatement,
+) -> bool {
+    let QueryStatement::Transaction(transaction) = statement else {
+        return false;
+    };
+    match transaction.action {
+        TransactionAction::Begin => true,
+        TransactionAction::Commit | TransactionAction::Rollback => {
+            matches!(
+                session.transaction_status_snapshot(),
+                SessionTransactionStatus::Idle | SessionTransactionStatus::Failed
+            )
+        }
+        TransactionAction::RollbackTo { .. }
+        | TransactionAction::Savepoint { .. }
+        | TransactionAction::Release { .. } => false,
+    }
 }
 
 fn query_admission_exhausted() -> CassieError {

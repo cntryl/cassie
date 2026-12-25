@@ -97,7 +97,7 @@ fn should_refuse_a_type_change_when_the_default_has_no_assignment_cast() {
 }
 
 #[test]
-fn should_refuse_a_default_that_does_not_fit_the_new_type() {
+fn should_refuse_a_row_whose_default_does_not_fit_the_new_type() {
     // Arrange
     let cases = [
         ("INT DEFAULT 100000", "SMALLINT USING 1", "22003"),
@@ -114,11 +114,12 @@ fn should_refuse_a_default_that_does_not_fit_the_new_type() {
             &[&format!("CREATE TABLE unfit (k INT, a {declared})")],
         );
 
+        fixture
+            .execute(&format!("ALTER TABLE unfit ALTER COLUMN a TYPE {altered}"))
+            .expect("change the type");
+
         // Act
-        let state = refusal(
-            &fixture,
-            &format!("ALTER TABLE unfit ALTER COLUMN a TYPE {altered}"),
-        );
+        let state = refusal(&fixture, "INSERT INTO unfit (k) VALUES (1)");
 
         // Assert
         assert_eq!(state, expected, "{declared} -> {altered}");

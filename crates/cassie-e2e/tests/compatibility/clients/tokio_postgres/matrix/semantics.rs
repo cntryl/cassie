@@ -711,7 +711,7 @@ fn should_enforce_foreign_keys_with_tokio_postgres() {
         assert_eq!(db_error.column(), Some("parent_id"));
         assert_eq!(
             db_error.constraint(),
-            Some("compat_fk_children_parent_id_foreign_key")
+            Some("compat_fk_children_parent_id_fkey")
         );
 
         drop(client);

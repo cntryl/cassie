@@ -483,7 +483,7 @@ fn should_keep_every_check_after_a_restart() {
 }
 
 #[test]
-fn should_refuse_a_second_unique_constraint_of_a_column() {
+fn should_add_a_second_unique_constraint_of_a_column() {
     // Arrange
     let fixture = sql_fixture(
         "unique-second",
@@ -491,11 +491,11 @@ fn should_refuse_a_second_unique_constraint_of_a_column() {
     );
 
     // Act
-    let refused = states(&fixture, &["ALTER TABLE u ADD CONSTRAINT u_b UNIQUE (v)"]);
+    let added = fixture.execute("ALTER TABLE u ADD CONSTRAINT u_b UNIQUE (v)");
 
     // Assert
-    assert_eq!(refused, ["0A000"]);
-    assert_eq!(listed(&fixture, "u"), names(&["u_a"]));
+    assert!(added.is_ok(), "{added:?}");
+    assert_eq!(listed(&fixture, "u"), names(&["u_a", "u_b"]));
 }
 
 #[test]

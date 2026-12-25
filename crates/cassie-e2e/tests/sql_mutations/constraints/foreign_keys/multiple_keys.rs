@@ -10,8 +10,8 @@ use super::support_sql_fixture::{sql_fixture, SqlFixture};
 
 const BOTH: &str = "CREATE TABLE c (pid INT REFERENCES p(id), \
                     FOREIGN KEY (pid) REFERENCES q(id))";
-const FIRST: &str = "c_pid_foreign_key";
-const SECOND: &str = "c_pid_foreign_key1";
+const FIRST: &str = "c_pid_fkey";
+const SECOND: &str = "c_pid_fkey1";
 /// The same key two times, once with a name.
 const EQUAL: &str = "CREATE TABLE c (pid INT CONSTRAINT k1 REFERENCES p(id) REFERENCES p(id))";
 
@@ -216,7 +216,7 @@ fn should_drop_only_the_named_key() {
 
     // Act
     fixture
-        .execute("ALTER TABLE c DROP CONSTRAINT c_pid_foreign_key")
+        .execute("ALTER TABLE c DROP CONSTRAINT c_pid_fkey")
         .expect("drop");
 
     // Assert
@@ -232,7 +232,7 @@ fn should_drop_a_numbered_key_by_its_name() {
 
     // Act
     fixture
-        .execute("ALTER TABLE c DROP CONSTRAINT c_pid_foreign_key1")
+        .execute("ALTER TABLE c DROP CONSTRAINT c_pid_fkey1")
         .expect("drop");
 
     // Assert

@@ -17,8 +17,8 @@ use crate::runtime::{PgwireQueryAdmission, RunningQueryGuard};
 use cassie_runtime::CassieError;
 
 impl Cassie {
-    /// Embedded standalone dependent renames and column type changes use the
-    /// existing transactional DDL overlay, matching the PostgreSQL wire's
+    /// Embedded standalone dependent renames, column type changes and several
+    /// actions on one table use the existing transactional DDL overlay, matching the PostgreSQL wire's
     /// implicit transaction owner.
     pub(super) fn execute_parsed_statement_with_ddl_transaction(
         &self,
@@ -58,25 +58,22 @@ impl Cassie {
         }
     }
 
-    /// Whether a failure halfway through `statement` would leave other
-    /// definitions behind, or, once a type change deleted the old rows, no rows.
+    /// Whether a failure halfway through `statement` would leave some of its
+    /// changes behind, or, once a type change deleted the old rows, no rows.
     fn requires_ddl_transaction(statement: &QueryStatement) -> bool {
-        let is_staged = |operation: &AlterTableOperation| {
-            matches!(
-                operation,
-                AlterTableOperation::RenameTo { .. }
-                    | AlterTableOperation::RenameColumn { .. }
-                    | AlterTableOperation::AlterColumnType { .. }
-            )
-        };
         match statement {
             QueryStatement::AlterSequence(alter) => {
                 alter.rename_to.is_some() || alter.owned_by.is_some()
             }
-            QueryStatement::AlterTable(alter) => match &alter.operation {
-                AlterTableOperation::Multiple { operations } => operations.iter().any(is_staged),
-                operation => is_staged(operation),
-            },
+            QueryStatement::AlterTable(alter) => {
+                matches!(
+                    alter.operation,
+                    AlterTableOperation::Multiple { .. }
+                        | AlterTableOperation::RenameTo { .. }
+                        | AlterTableOperation::RenameColumn { .. }
+                        | AlterTableOperation::AlterColumnType { .. }
+                )
+            }
             QueryStatement::AlterSchema(alter) => {
                 matches!(&alter.operation, AlterSchemaOperation::RenameTo { .. })
             }

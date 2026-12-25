@@ -182,25 +182,13 @@ pub(in crate::sql::binder) fn requalify_alter_add_column_sequences(
             continue;
         };
         let sequence = if constraint.default_sequence_owned.is_owned() {
-            let base = crate::catalog::serial_sequence_name(bound_table, field);
-            let base = if preserve_legacy_name {
-                crate::catalog::local_name(&base).clone()
+            let wanted = crate::catalog::serial_sequence_name(bound_table, field);
+            let free = crate::catalog::free_sequence_name(catalog, &wanted, &context.database)?;
+            if preserve_legacy_name {
+                crate::catalog::canonical_identifier_component(&crate::catalog::local_name(&free))
             } else {
-                base
-            };
-            std::iter::once(base.clone())
-                .chain((1..u64::MAX).map(|suffix| format!("{base}{suffix}")))
-                .find(|candidate| {
-                    !catalog.sequence_exists(candidate)
-                        && !catalog.relation_exists(candidate)
-                        && !catalog.all_indexes_snapshot().iter().any(|index| {
-                            crate::catalog::scope::derive_scoped_name(&index.collection, |_| {
-                                crate::catalog::local_name(&index.name).clone()
-                            })
-                            .eq_ignore_ascii_case(candidate)
-                        })
-                })
-                .unwrap_or(base)
+                free
+            }
         } else {
             resolve_default_sequence(sequence, bound_table, catalog, context)?
         };

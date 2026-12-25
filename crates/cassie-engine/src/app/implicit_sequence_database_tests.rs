@@ -212,7 +212,7 @@ fn should_keep_altered_table_sequences_in_the_table_database() {
         vec![
             "extra_db.app.scoped_id_seq".to_owned(),
             "extra_db.public.plain_id_seq".to_owned(),
-            "extra_db.public.renamed_to_id_seq".to_owned(),
+            "extra_db.public.renamed_from_id_seq".to_owned(),
         ]
     );
     assert_eq!(renamed_first, Value::Int64(1));

@@ -35,7 +35,7 @@ fn should_return_a_json_column_as_it_was_written() {
 
 /// Refs #2305.
 #[test]
-fn should_decode_raw_json_and_jsonb_documents_in_returning_and_excluded() {
+fn should_decode_raw_json_documents_in_returning_or_excluded() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE d (id INT PRIMARY KEY, j JSON, jb JSONB)",

@@ -6,16 +6,25 @@ use cassie_runtime::{CassieError, DiagnosticError};
 
 use super::schema_constraint_helpers::taken_constraint_name;
 use super::{scalar_index_rename, Cassie, QueryError};
-use crate::catalog::{derive_scoped_name, generated_object_name, local_name, FieldConstraint};
+use crate::catalog::{
+    canonical_identifier_component, derive_scoped_name, generated_object_name, local_name,
+    FieldConstraint,
+};
 
-/// Names the constraint of `additions`, unless it is a primary key or has a
-/// name, as PostgreSQL does: `<table>_<columns>_<kind>`, with a number when the
+/// Names the constraint of `additions`, unless it has a name, as PostgreSQL
+/// does: `<table>_<columns>_<kind>`, or `<table>_pkey`, with a number when the
 /// schema has that name.
 pub(super) fn name_added_constraint(
     cassie: &Cassie,
     table: &str,
     additions: &mut [FieldConstraint],
 ) -> Result<(), QueryError> {
+    if additions
+        .iter()
+        .all(|entry| entry.primary_key && entry.primary_key_name.is_none())
+    {
+        return name_primary_key(cassie, table, additions);
+    }
     let Some((kind, _)) = additions.first_mut().and_then(unnamed_rule) else {
         return Ok(());
     };
@@ -26,7 +35,7 @@ pub(super) fn name_added_constraint(
         .iter()
         .map(|addition| &addition.field)
         .chain(covered)
-        .map(|column| local_name(column))
+        .map(|column| column_name(column))
         .collect::<Vec<_>>()
         .join("_");
     let relation = local_name(table);
@@ -56,8 +65,27 @@ pub(in crate::executor::execution) fn name_created_keys(
     table: &str,
     constraints: &mut [FieldConstraint],
 ) -> Result<(), QueryError> {
-    let relation = local_name(table);
-    let primary = format!("{relation}_pkey");
+    name_primary_key(cassie, table, constraints)?;
+    name_composite_unique_keys(cassie, table, constraints)?;
+    let unnamed = constraints
+        .iter_mut()
+        .filter(|entry| entry.unique && entry.unique_name.is_none());
+    for entry in unnamed {
+        let usual = crate::catalog::generated_constraint_name(table, &entry.field, "UNIQUE");
+        let free = free_relation_name(cassie, table, &usual)?;
+        if free != usual {
+            entry.unique_name = Some(free);
+        }
+    }
+    Ok(())
+}
+
+fn name_primary_key(
+    cassie: &Cassie,
+    table: &str,
+    constraints: &mut [FieldConstraint],
+) -> Result<(), QueryError> {
+    let primary = format!("{}_pkey", local_name(table));
     if constraints.iter().any(|entry| entry.primary_key) {
         let free = free_relation_name(cassie, table, &primary)?;
         for entry in constraints.iter_mut().filter(|entry| entry.primary_key) {
@@ -69,17 +97,6 @@ pub(in crate::executor::execution) fn name_created_keys(
             if usual && free != primary {
                 entry.primary_key_name = Some(free.clone());
             }
-        }
-    }
-    name_composite_unique_keys(cassie, table, constraints)?;
-    let unnamed = constraints
-        .iter_mut()
-        .filter(|entry| entry.unique && entry.unique_name.is_none());
-    for entry in unnamed {
-        let usual = crate::catalog::generated_constraint_name(table, &entry.field, "UNIQUE");
-        let free = free_relation_name(cassie, table, &usual)?;
-        if free != usual {
-            entry.unique_name = Some(free);
         }
     }
     Ok(())
@@ -100,7 +117,7 @@ fn name_composite_unique_keys(
     }
     for (name, mut columns) in keys {
         columns.sort_unstable();
-        let columns = columns.into_iter().map(|(_, column)| local_name(&column));
+        let columns = columns.into_iter().map(|(_, column)| column_name(&column));
         let columns = columns.collect::<Vec<_>>().join("_");
         if name != format!("{relation}_{columns}_key") {
             continue;
@@ -114,6 +131,12 @@ fn name_composite_unique_keys(
         }
     }
     Ok(())
+}
+
+fn column_name(stored: &str) -> String {
+    crate::sql::ColumnIdentifierPath::from_field_name(stored)
+        .final_name()
+        .to_owned()
 }
 
 /// `usual`, or it with the first number that makes it a new relation name beside
@@ -213,15 +236,16 @@ pub(super) fn rename_constraint(
             cassie.catalog.register_constraints(table, constraints);
             return Ok(());
         };
+        let next = canonical_identifier_component(to);
         for constraint in &mut constraints {
             let names = [&constraint.primary_key_name, &constraint.unique_name];
             if constraint.constraint_index_name.is_some()
                 && names.into_iter().flatten().any(|name| name == to)
             {
-                constraint.constraint_index_name = Some(to.to_owned());
+                constraint.constraint_index_name = Some(next.clone());
             }
         }
-        scalar_index_rename::store(cassie, table, &index.name, to, constraints)
+        scalar_index_rename::store(cassie, table, &index.name, &next, constraints)
             .map_err(QueryError::from)
     })
 }

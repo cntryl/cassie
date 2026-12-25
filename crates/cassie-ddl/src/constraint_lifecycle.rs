@@ -4,7 +4,7 @@ use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
 use cassie_core::catalog::declarations::UniqueNullPolicy;
-use cassie_core::catalog::scope::local_name;
+use cassie_core::catalog::scope::{canonical_identifier_component, local_name};
 use cassie_sql::catalog_declarations::{IndexKind, IndexMeta};
 use cassie_sql::column_identifier::ColumnIdentifierPath;
 use cassie_sql::composite_unique::{
@@ -90,7 +90,7 @@ pub fn validate_constraint_index_attachment<A>(
         (constraint.unique || constraint.primary_key)
             && constraint
                 .unique_constraint_name(table)
-                .eq_ignore_ascii_case(&attached_index.name)
+                .eq_ignore_ascii_case(&local_name(&attached_index.name))
     }) {
         return Err(format!(
             "index '{}' already backs a table constraint",
@@ -259,7 +259,7 @@ pub fn unique_constraints_covering<A>(
         // a primary key column has no index.
         let covered = indexes
             .iter()
-            .find(|index| index.unique && index.name.eq_ignore_ascii_case(&name))
+            .find(|index| index.unique && local_name(&index.name).eq_ignore_ascii_case(&name))
             .map_or(&constraint.constraint_index_include_fields, |index| {
                 &index.include_fields
             });
@@ -823,10 +823,10 @@ pub fn prune_constraint_metadata<A>(
     remaining.retain(constraint_is_populated);
     let mut indexes = dropped_index.into_iter().collect::<Vec<_>>();
     if !remaining.iter().any(|constraint| constraint.primary_key) {
-        indexes.push(format!(
+        indexes.push(canonical_identifier_component(&format!(
             "{}_pkey",
-            cassie_core::catalog::scope::local_name(table)
-        ));
+            local_name(table)
+        )));
     }
     indexes
 }
@@ -871,6 +871,7 @@ fn constraint_index_to_drop<A>(
                 })
                 .map(|constraint| constraint.unique_constraint_name(names.table))
         })
+        .map(|name| canonical_identifier_component(&name))
 }
 
 fn primary_key_index_name<A>(table: &str, constraint: &FieldConstraint<A>) -> String {

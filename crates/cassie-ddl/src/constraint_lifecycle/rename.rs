@@ -1,5 +1,6 @@
 //! New names for the constraints of a table.
 
+use cassie_core::catalog::scope::canonical_identifier_component;
 use cassie_sql::declarations::{generated_constraint_name, FieldConstraint};
 
 use super::{primary_key_index_name, ConstraintKind, ConstraintNameMatcher};
@@ -28,6 +29,7 @@ pub fn constraint_index_name<A>(
             .into_iter()
             .find(|kind| names.is_name_of(*kind, constraint))
             .and_then(|kind| index_name(table, constraint, kind))
+            .map(|name| canonical_identifier_component(&name))
     })
 }
 

@@ -84,7 +84,7 @@ fn should_cast_temporal_conditionals_in_the_statement_time_zone() {
 
 /// Refs #2372.
 #[test]
-fn should_compare_arrays_in_greatest_least_and_nullif() {
+fn should_compare_arrays_in_greatest_least_nullif() {
     // Arrange
     let mut database = Database::with(&[]);
     let script = [

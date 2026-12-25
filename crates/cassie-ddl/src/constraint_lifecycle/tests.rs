@@ -520,7 +520,7 @@ fn should_match_only_the_canonical_generated_name_for_a_quoted_table() {
     // Assert
     assert_eq!(
         plan.dropped_index.as_deref(),
-        Some("Café.Orders_café_id__key")
+        Some("\"Café.Orders_café_id__key\"")
     );
     assert_eq!(plan.constrained_unique_fields, ["café_id_"]);
     unique.unique = false;

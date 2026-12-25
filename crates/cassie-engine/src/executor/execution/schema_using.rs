@@ -83,7 +83,7 @@ impl Context<'_> {
                     stored,
                     staged,
                 };
-                preview.retype(field, data_type);
+                preview.retype(field, data_type, &rewrite.retyped.constraints);
                 self.validate_preview(&using, &preview)?;
                 preview.preserved.remember_all(table, &using);
                 prepared.push(using);
@@ -101,13 +101,14 @@ impl Context<'_> {
             .scan_documents_batched_for_session(self.session, preview.table, 1024)
             .map_err(QueryError::from)?;
         let mut references = ForeignKeyReferences::default();
+        let keys = preview.changed_keys();
         let mut payloads = Vec::new();
         for document in rows.into_iter().flatten() {
             let payload = preview.row(preview.table, &document.id, document.payload);
             if preview.has_every_default(&payload) {
                 preview.check(&payload)?;
             }
-            preview.collect(&payload, &mut references)?;
+            preview.collect(&payload, &keys, &mut references)?;
             payloads.push(payload);
         }
         self.validate_references(preview.table, &preview.schema, &references, payloads)
@@ -139,9 +140,10 @@ impl Context<'_> {
             .filter(|payload| preview.has_every_default(payload))
             .collect::<Vec<_>>();
         let mut references = ForeignKeyReferences::default();
+        let keys = preview.changed_keys();
         for payload in &rows {
             preview.check(payload)?;
-            preview.collect(payload, &mut references)?;
+            preview.collect(payload, &keys, &mut references)?;
         }
         self.validate_references(preview.table, &preview.schema, &references, rows)
     }
@@ -552,13 +554,15 @@ impl Context<'_> {
             .get_schema(table)
             .ok_or_else(|| CassieError::CollectionNotFound(table.to_owned()))?;
         let retyped = self.retyped(table, &schema, field, data_type)?;
-        let constraints = self.cassie.catalog.get_constraints(table);
+        let mut constraints = self.cassie.catalog.get_constraints(table);
+        preview::replace_checks(&mut constraints, field, &retyped.constraints);
         let schema = Some(&retyped.schema);
         for payload in &rows {
             Cassie::validate_row_constraints_in(schema, table, payload, &constraints)?;
         }
         let indexes = self.indexes_with_type(table, field, data_type, &rows.iter())?;
         let mut references = ForeignKeyReferences::default();
+        constraints.retain(|constraint| preview::key_joins(constraint, table, field));
         for payload in &rows {
             references.collect(table, &constraints, payload, schema)?;
         }

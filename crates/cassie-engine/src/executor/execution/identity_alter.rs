@@ -170,9 +170,11 @@ fn create_identity_sequence(
     data_type: &crate::types::DataType,
     options: &SequenceOptions,
 ) -> Result<String, QueryError> {
-    let name = cassie
+    let wanted = cassie
         .midge
         .canonical_collection_name(&crate::catalog::serial_sequence_name(table, field));
+    let name =
+        crate::catalog::free_sequence_name(&cassie.catalog, &wanted, &cassie.default_database)?;
     let parameters = SequenceParameters::resolve(None, options, data_type)
         .map_err(|error| QueryError::Cassie(error.into()))?;
     let mut metadata = SequenceMeta::with_parameters(&name, parameters);

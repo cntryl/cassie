@@ -114,7 +114,7 @@ fn should_report_unique_violation_metadata_with_tokio_postgres() {
         assert_eq!(duplicate.column(), Some("email"));
         assert_eq!(
             duplicate.constraint(),
-            Some("compat_constraint_metadata_email_unique")
+            Some("compat_constraint_metadata_email_key")
         );
 
         drop(client);

@@ -399,17 +399,6 @@ pub(super) fn alter_table(
         return empty_command("ALTER TABLE", controls);
     }
     let output = empty_command("ALTER TABLE", controls)?;
-    if matches!(statement.operation, AlterTableOperation::Multiple { .. })
-        && session.is_some_and(|session| !session.is_transaction_active())
-    {
-        atomic_autocommit_alter(
-            cassie,
-            session.expect("idle session present"),
-            statement,
-            controls,
-        )?;
-        return Ok(output);
-    }
     let row_type_identity = cassie
         .catalog
         .get_collection(&statement.table)
@@ -446,51 +435,6 @@ pub(super) fn alter_table(
     }
 
     Ok(output)
-}
-
-fn atomic_autocommit_alter(
-    cassie: &Cassie,
-    session: &CassieSession,
-    statement: &AlterTableStatement,
-    controls: &QueryExecutionControls,
-) -> Result<(), QueryError> {
-    session
-        .begin_implicit_transaction_for_operation(session.operation_failure_authority())
-        .map_err(QueryError::from)?;
-    let result = (|| {
-        let database = session
-            .current_database()
-            .unwrap_or(&cassie.default_database)
-            .to_owned();
-        let overlay = session.begin_transaction_catalog_overlay(
-            &cassie.catalog,
-            &database,
-            true,
-            controls,
-        )?;
-        let mut working = cassie.clone();
-        working.catalog = overlay.clone();
-        working.metadata_write_catalog = overlay;
-        session.attach_schema_context(&working)?;
-        let storage = session.transaction_storage_overlay()?;
-        let _storage_scope = cassie
-            .midge
-            .enter_transactional_ddl_scope(&database, storage, true)?;
-        execute_alter_table_operation(&working, Some(session), statement, controls)?;
-        if let Some(storage_id) = working
-            .catalog
-            .get_collection(&statement.table)
-            .map(|collection| collection.storage_id)
-        {
-            super::type_alter::refresh_relation_row_type(&working, storage_id)?;
-        }
-        Ok::<_, QueryError>(())
-    })();
-    if let Err(error) = result {
-        let () = session.rollback_transaction();
-        return Err(error);
-    }
-    cassie.commit_transaction(session).map_err(QueryError::from)
 }
 
 fn execute_alter_table_operation(
@@ -667,8 +611,6 @@ fn alter_table_add_constraint(
         .midge
         .with_collection_write_gates(&gated_collections, || {
             let existing = cassie.catalog.get_constraints(table);
-            schema_constraint_helpers::name_composite_primary_key(table, &mut additions);
-            constraint_names::name_added_constraint(cassie, table, &mut additions)?;
             if additions.iter().any(|constraint| constraint.primary_key)
                 && existing.iter().any(|constraint| constraint.primary_key)
             {
@@ -676,6 +618,8 @@ fn alter_table_add_constraint(
                     "multiple primary keys defined on '{table}'"
                 )));
             }
+            constraint_names::name_added_constraint(cassie, table, &mut additions)?;
+            schema_constraint_helpers::name_composite_primary_key(table, &mut additions);
             if let Some(message) =
                 crate::catalog::conflicting_unique_membership(table, &existing, &additions)
             {
@@ -712,7 +656,11 @@ fn alter_table_add_constraint(
                 let constraint_name = additions
                     .iter()
                     .find(|constraint| constraint.unique)
-                    .map(|constraint| constraint.unique_constraint_name(table))
+                    .map(|constraint| {
+                        crate::catalog::canonical_identifier_component(
+                            &constraint.unique_constraint_name(table),
+                        )
+                    })
                     .ok_or_else(|| {
                         QueryError::General(
                             "UNIQUE USING INDEX has no unique constraint fields".to_string(),

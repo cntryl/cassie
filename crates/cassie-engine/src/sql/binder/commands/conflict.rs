@@ -313,7 +313,7 @@ fn named_arbiter(catalog: &Catalog, table: &str, name: &str) -> Result<Arbiter, 
         .chain(catalog.list_indexes(table))
         .filter(|index| index.unique && index.kind == crate::catalog::IndexKind::Scalar);
     for index in indexes {
-        if !index.name.eq_ignore_ascii_case(name) {
+        if !crate::catalog::local_name(&index.name).eq_ignore_ascii_case(name) {
             continue;
         }
         return Ok(

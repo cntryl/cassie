@@ -1,3 +1,5 @@
+use cassie_core::catalog::scope::canonical_identifier_component;
+
 use super::schema_identifiers::{
     parse_column_identifier, parse_column_identifier_list, parse_identifier,
 };
@@ -167,11 +169,11 @@ fn parse_unique_using_index(
     }
     Ok(AlterTableOperation::AddUniqueConstraintUsingIndex {
         constraint_name,
-        index_name,
+        index_name: canonical_identifier_component(&index_name),
     })
 }
 
-fn split_constraint_name(raw: &str) -> Result<(String, &str), SqlError> {
+pub(in crate::parser) fn split_constraint_name(raw: &str) -> Result<(String, &str), SqlError> {
     let raw = raw.trim();
     if raw.is_empty() {
         return Err(SqlError::new("CONSTRAINT requires a name".into()));

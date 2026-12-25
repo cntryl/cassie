@@ -247,7 +247,7 @@ fn should_preflight_the_complete_alter_statement_before_rewrite() {
 
 /// Refs #2615.
 #[test]
-fn should_convert_a_default_literal_and_not_rewrite_a_sequence_default() {
+fn should_convert_a_default_literal_without_rewriting_a_sequence_default() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE converted_default (id INT PRIMARY KEY, n DOUBLE PRECISION DEFAULT 2.5)",
@@ -337,6 +337,69 @@ fn should_convert_quoted_defaults_from_the_first_type() {
         sql("ALTER TABLE c1 ALTER COLUMN g TYPE NUMERIC(6,3)").completes("ALTER TABLE"),
         sql("INSERT INTO c1 (id) VALUES (1) RETURNING a, d, e, g")
             .returns(&["7|2024-01-02 03:04:05|2|2.550"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2372.
+#[test]
+fn should_keep_a_default_that_does_not_fit_the_new_type() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE d (id INT, c INT DEFAULT 100000)"]);
+    let script = [
+        sql("ALTER TABLE d ALTER COLUMN c TYPE SMALLINT").completes("ALTER TABLE"),
+        sql("INSERT INTO d (id) VALUES (1)").fails("22003"),
+        sql("INSERT INTO d (id, c) VALUES (2, 7)").completes("INSERT 0 1"),
+        sql("ALTER TABLE d ALTER COLUMN c TYPE BIGINT").completes("ALTER TABLE"),
+        sql("INSERT INTO d (id) VALUES (3)").completes("INSERT 0 1"),
+        sql("SELECT id, c FROM d ORDER BY id").returns(&["2|7", "3|100000"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2372.
+#[test]
+fn should_drop_a_foreign_key_before_the_type_of_its_column_changes() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE p (id INT PRIMARY KEY, up BIGINT REFERENCES p (id))",
+        "INSERT INTO p VALUES (1, NULL), (2, 1)",
+    ]);
+    let script = [
+        sql("ALTER TABLE p ALTER COLUMN up TYPE TEXT, DROP CONSTRAINT p_up_fkey")
+            .completes("ALTER TABLE"),
+        sql("SELECT id, up FROM p ORDER BY id").returns(&["1|NULL", "2|1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2372.
+#[test]
+fn should_not_look_up_the_keys_that_a_type_change_leaves_alone() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE p (id INT PRIMARY KEY)", "CREATE TABLE c (p_id INT REFERENCES p (id), note TEXT CHECK (note > '0'), n NUMERIC CHECK (n > '0'))", "INSERT INTO p VALUES (1)", "INSERT INTO c VALUES (1, 'a', 5)"]);
+    let script = [
+        sql("ALTER TABLE c ALTER COLUMN note TYPE VARCHAR(20), ALTER COLUMN n TYPE INT")
+            .completes("ALTER TABLE"),
+        sql("INSERT INTO c VALUES (1, 'b', 7)").completes("INSERT 0 1"),
+        sql("INSERT INTO c VALUES (1, 'b', 0)").fails("23514"),
+        sql("INSERT INTO c VALUES (2, 'b', 7)").fails("23503"),
+        sql("SELECT * FROM c ORDER BY n").returns(&["1|a|5", "1|b|7"]),
     ];
 
     // Act

@@ -48,10 +48,12 @@ fn primary_key_indexes(
         .map(|constraint| catalog::IndexMeta {
             definition_semantics_version: 0,
             collection: table.to_string(),
-            name: constraint
-                .primary_key_name
-                .clone()
-                .unwrap_or_else(|| format!("{}_pkey", catalog::local_name(table))),
+            name: catalog::canonical_identifier_component(
+                &constraint
+                    .primary_key_name
+                    .clone()
+                    .unwrap_or_else(|| format!("{}_pkey", catalog::local_name(table))),
+            ),
             field: constraint.field.clone(),
             fields: vec![constraint.field.clone()],
             expressions: Vec::new(),

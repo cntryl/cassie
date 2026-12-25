@@ -831,12 +831,12 @@ fn pg_constraint_name(
         ConstraintKind::PrimaryKey => constraint
             .primary_key_name
             .clone()
-            .or_else(|| constraint.constraint_index_name.clone())
+            .or_else(|| constraint.constraint_index_name.as_deref().map(local_name))
             .unwrap_or_else(|| format!("{}_pkey", local_name(collection))),
         ConstraintKind::Unique => constraint
             .unique_name
             .clone()
-            .or_else(|| constraint.constraint_index_name.clone())
+            .or_else(|| constraint.constraint_index_name.as_deref().map(local_name))
             .unwrap_or_else(|| {
                 crate::catalog::generated_constraint_name(collection, &constraint.field, "UNIQUE")
             }),

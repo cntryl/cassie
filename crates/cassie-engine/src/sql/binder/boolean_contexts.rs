@@ -865,6 +865,8 @@ pub(super) fn validate_numeric_literal_cast(
                 | DataType::Float
                 | DataType::Text
                 | DataType::Varchar { .. }
+                | DataType::Char { .. }
+                | DataType::Name
                 | DataType::Extended(_)
         )
     {

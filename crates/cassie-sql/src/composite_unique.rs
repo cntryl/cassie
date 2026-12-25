@@ -6,10 +6,14 @@
 //! scalar index with the constraint's name, exactly as PostgreSQL backs a
 //! UNIQUE constraint with an index. The per-column UNIQUE paths therefore skip
 //! composite members, so rows that share only one of the columns are legal.
+//!
+//! A constraint holds its name as it is, an index the identifier that reads as
+//! this name, quoted where it has to be.
 
 use std::collections::BTreeMap;
 
 use cassie_core::catalog::declarations::UniqueNullPolicy;
+use cassie_core::catalog::scope::canonical_identifier_component;
 
 use crate::catalog_declarations::{IndexKind, IndexMeta};
 use crate::column_identifier::ColumnIdentifierPath;
@@ -165,7 +169,7 @@ pub fn composite_primary_key_indexes<A>(
         .map(|composite| IndexMeta {
             definition_semantics_version: 0,
             collection: collection.to_string(),
-            name: composite.name,
+            name: canonical_identifier_component(&composite.name),
             field: composite.fields[0].clone(),
             fields: composite.fields,
             expressions: Vec::new(),
@@ -220,7 +224,7 @@ pub fn composite_unique_indexes<A>(
             Some(IndexMeta {
                 definition_semantics_version: 0,
                 collection: collection.to_string(),
-                name: composite.name,
+                name: canonical_identifier_component(&composite.name),
                 field: composite.fields[0].clone(),
                 fields: composite.fields,
                 expressions: Vec::new(),
@@ -252,7 +256,8 @@ pub fn unique_constraint_indexes<A>(
                 && !is_composite_unique_member(constraint, constraints)
         })
         .map(|constraint| {
-            let name = constraint.unique_constraint_name(collection);
+            let name =
+                canonical_identifier_component(&constraint.unique_constraint_name(collection));
             let mut options = BTreeMap::new();
             if constraint.unique_null_policy == UniqueNullPolicy::NotDistinct {
                 options.insert(

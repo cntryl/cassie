@@ -405,6 +405,9 @@ fn existing_catalog_object_descriptor(
         http_status: 409,
         sql_state: match kind {
             CatalogObjectKind::Database => "42P04",
+            CatalogObjectKind::Relation | CatalogObjectKind::View | CatalogObjectKind::Index => {
+                "42P07"
+            }
             _ => "42710",
         },
         message,

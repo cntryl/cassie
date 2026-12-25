@@ -470,7 +470,7 @@ fn should_release_serial_sequence_when_dropping_its_table() {
 }
 
 #[test]
-fn should_rename_serial_sequence_when_renaming_its_table() {
+fn should_keep_the_serial_sequence_when_renaming_its_table() {
     // Arrange
     use_local_storage();
     let path = data_dir("serial_sequence_table_rename");
@@ -490,20 +490,14 @@ fn should_rename_serial_sequence_when_renaming_its_table() {
         ] {
             execute_statement(&cassie, &session, sql);
         }
-        assert!(cassie.catalog.sequence_exists("t2_k_seq"));
-        assert!(
-            !cassie.catalog.sequence_exists("t_k_seq"),
-            "old sequence survived table rename: sequences={:?}, constraints={:?}",
-            cassie.catalog.list_sequences(),
-            cassie.catalog.get_constraints("t2")
-        );
+        assert!(!cassie.catalog.sequence_exists("t2_k_seq"));
         assert_eq!(cassie.catalog.list_sequences().len(), 1);
-        let renamed_sequence = cassie
+        let kept_sequence = cassie
             .catalog
-            .get_sequence("t2_k_seq")
-            .expect("renamed serial sequence");
+            .get_sequence("t_k_seq")
+            .expect("serial sequence of the renamed table");
         assert_eq!(
-            renamed_sequence
+            kept_sequence
                 .owned_by
                 .as_ref()
                 .map(|owner| owner.table.as_str()),
@@ -516,8 +510,7 @@ fn should_rename_serial_sequence_when_renaming_its_table() {
         let restarted = Cassie::new_with_data_dir(&path).expect("reopen Cassie");
         restarted.startup().expect("restart");
         let session = restarted.create_session("tester", None);
-        assert!(restarted.catalog.sequence_exists("t2_k_seq"));
-        assert!(!restarted.catalog.sequence_exists("t_k_seq"));
+        assert!(restarted.catalog.sequence_exists("t_k_seq"));
 
         for sql in [
             "INSERT INTO t2 (v) VALUES (2)",
@@ -536,6 +529,7 @@ fn should_rename_serial_sequence_when_renaming_its_table() {
             vec![vec![Value::Int64(1)], vec![Value::Int64(2)]]
         );
         assert_eq!(recreated_rows, vec![vec![Value::Int64(1)]]);
+        assert!(restarted.catalog.sequence_exists("t_k_seq1"));
         drop(session);
         drop(restarted);
         let _ = std::fs::remove_dir_all(path);

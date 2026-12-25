@@ -56,7 +56,7 @@ fn should_find_rows_by_an_added_unique_column_without_a_scan() {
         // Assert
         assert_eq!(found, vec![vec![Value::Int64(77)]]);
         assert!(read <= 10, "read {read} entries");
-        assert_eq!(indexes(&fixture), names(&["people_email_unique"]));
+        assert_eq!(indexes(&fixture), names(&["people_email_key"]));
     }
 }
 
@@ -135,7 +135,7 @@ fn should_drop_the_index_with_an_added_unique_column() {
     let reused = fixture.execute("INSERT INTO people VALUES (2, 'a')");
 
     // Assert
-    assert_eq!(with_column, names(&["people_email_unique", "people_pkey"]));
+    assert_eq!(with_column, names(&["people_email_key", "people_pkey"]));
     assert_eq!(without_column, names(&["people_pkey"]));
     assert!(reused.is_ok(), "{reused:?}");
 }
@@ -178,7 +178,7 @@ fn should_keep_an_index_of_the_same_name_when_a_unique_column_is_added() {
         );
         let steps = [
             around[0],
-            "CREATE INDEX people_email_unique ON people (city)",
+            "CREATE INDEX people_email_key ON people (city)",
             "INSERT INTO people VALUES (1, 'Oslo')",
             "ALTER TABLE people ADD COLUMN email TEXT UNIQUE",
             "INSERT INTO people VALUES (2, 'Rome', 'a')",

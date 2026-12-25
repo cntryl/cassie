@@ -62,7 +62,7 @@ fn cells(rows: &[&[Option<&str>]]) -> Rows {
 }
 
 #[test]
-fn should_print_the_actions_of_a_foreign_key() {
+fn should_print_the_actions_of_a_fkey() {
     // Arrange
     let query = "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint \
          WHERE conrelid = 'linked'::regclass AND contype = 'f' ORDER BY 1";
@@ -136,11 +136,11 @@ fn should_number_the_key_columns_whose_names_need_quotes() {
     assert_eq!(
         rows,
         cells(&[
-            &[Some("Cap T_User Name_unique"), Some("{2}"), None],
+            &[Some("Cap T_User Name_key"), Some("{2}"), None],
             &[Some("Cap T_pkey"), Some("{1}"), None],
-            &[Some("Kid_ID_unique"), Some("{4}"), None],
-            &[Some("Kid_Other Ref_foreign_key"), Some("{2}"), Some("{2}")],
-            &[Some("Kid_Ref_foreign_key"), Some("{1}"), Some("{1}")],
+            &[Some("Kid_ID_key"), Some("{4}"), None],
+            &[Some("Kid_Other Ref_fkey"), Some("{2}"), Some("{2}")],
+            &[Some("Kid_Ref_fkey"), Some("{1}"), Some("{1}")],
             &[Some("Kid_pkey"), Some("{3}"), None],
         ])
     );
@@ -159,11 +159,8 @@ fn should_name_the_referenced_constraint_of_a_quoted_column() {
     assert_eq!(
         rows,
         cells(&[
-            &[
-                Some("Kid_Other Ref_foreign_key"),
-                Some("Cap T_User Name_unique"),
-            ],
-            &[Some("Kid_Ref_foreign_key"), Some("Cap T_Id_primary_key"),],
+            &[Some("Kid_Other Ref_fkey"), Some("Cap T_User Name_key"),],
+            &[Some("Kid_Ref_fkey"), Some("Cap T_pkey"),],
         ])
     );
 }
@@ -184,7 +181,7 @@ fn should_list_a_unique_constraint_that_shares_key_columns() {
         ["cross_key_pkey", "p", "{1,2}", "PRIMARY KEY (z, y)"],
         ["doubled_pkey", "p", "{1}", "PRIMARY KEY (id)"],
         ["inside_a", "u", "{1}", "UNIQUE (a)"],
-        ["inside_b_unique", "u", "{2}", "UNIQUE (b)"],
+        ["inside_b_key", "u", "{2}", "UNIQUE (b)"],
         ["inside_pkey", "p", "{1,2}", "PRIMARY KEY (a, b)"],
         ["lone_id_n_key", "u", "{1,2}", "UNIQUE (id, n)"],
         ["lone_pkey", "p", "{1}", "PRIMARY KEY (id)"],
@@ -212,7 +209,7 @@ fn should_report_the_columns_of_a_unique_constraint_that_shares_key_columns() {
         ["cross_key_pkey", "z", "1"],
         ["cross_key_pkey", "y", "2"],
         ["inside_a", "a", "1"],
-        ["inside_b_unique", "b", "1"],
+        ["inside_b_key", "b", "1"],
         ["inside_pkey", "a", "1"],
         ["inside_pkey", "b", "2"],
     ];
@@ -235,7 +232,7 @@ fn should_type_a_unique_constraint_that_shares_key_columns() {
         ["cross_key_n_y_key", "UNIQUE"],
         ["cross_key_pkey", "PRIMARY KEY"],
         ["inside_a", "UNIQUE"],
-        ["inside_b_unique", "UNIQUE"],
+        ["inside_b_key", "UNIQUE"],
         ["inside_pkey", "PRIMARY KEY"],
     ];
     assert_eq!(rows, texts(&expected));

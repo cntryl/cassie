@@ -70,6 +70,38 @@ pub(super) struct Preview<'a> {
     deferred: BTreeSet<String>,
     /// The indexes that went together with their constraint.
     dropped_indexes: BTreeSet<String>,
+    /// The foreign keys that the table had and whose columns keep their type.
+    /// As in PostgreSQL, their values are not looked up again.
+    kept_keys: BTreeSet<String>,
+}
+
+/// Whether `constraint` is a foreign key of `table` from or to its column `field`.
+pub(super) fn key_joins(constraint: &FieldConstraint, table: &str, field: &str) -> bool {
+    let referenced = constraint.references_field.as_deref() == Some(field)
+        && constraint
+            .references_table
+            .as_deref()
+            .is_some_and(|parent| crate::catalog::name_matches(parent, table));
+    constraint.references_table.is_some() && (constraint.field == field || referenced)
+}
+
+/// Takes the CHECKs of `field` from `retyped`, which has the same records of it.
+pub(super) fn replace_checks(
+    constraints: &mut [FieldConstraint],
+    field: &str,
+    retyped: &[FieldConstraint],
+) {
+    let own = constraints
+        .iter_mut()
+        .filter(|constraint| constraint.field == field && constraint.check.is_some());
+    for constraint in own {
+        let next = retyped
+            .iter()
+            .find(|next| next.check_name == constraint.check_name);
+        if let Some(next) = next {
+            constraint.check.clone_from(&next.check);
+        }
+    }
 }
 
 impl<'a> Preview<'a> {
@@ -78,11 +110,18 @@ impl<'a> Preview<'a> {
             .catalog
             .get_schema(table)
             .ok_or_else(|| CassieError::CollectionNotFound(table.to_owned()))?;
+        let constraints = cassie.catalog.get_constraints(table);
+        let kept_keys = constraints
+            .iter()
+            .filter(|constraint| constraint.references_table.is_some())
+            .map(|constraint| constraint.foreign_key_constraint_name(table))
+            .collect();
         Ok(Self {
             cassie,
             table,
             schema,
-            constraints: cassie.catalog.get_constraints(table),
+            constraints,
+            kept_keys,
             preserved: Preserved::default(),
             defaults: BTreeMap::new(),
             deferred: BTreeSet::new(),
@@ -124,17 +163,43 @@ impl<'a> Preview<'a> {
         .map_err(QueryError::from)
     }
 
+    /// The foreign keys whose values have to be looked up.
+    pub(super) fn changed_keys(&self) -> Vec<FieldConstraint> {
+        let mut keys = self.constraints.clone();
+        keys.retain(|constraint| {
+            constraint.references_table.is_some()
+                && !self
+                    .kept_keys
+                    .contains(&constraint.foreign_key_constraint_name(self.table))
+        });
+        keys
+    }
+
     pub(super) fn collect(
         &self,
         payload: &serde_json::Value,
+        keys: &[FieldConstraint],
         references: &mut ForeignKeyReferences,
     ) -> Result<(), QueryError> {
         references
-            .collect(self.table, &self.constraints, payload, Some(&self.schema))
+            .collect(self.table, keys, payload, Some(&self.schema))
             .map_err(QueryError::from)
     }
 
-    pub(super) fn retype(&mut self, field: &str, data_type: &DataType) {
+    /// Gives `field` a new type, with `constraints` as its rules on that type.
+    pub(super) fn retype(
+        &mut self,
+        field: &str,
+        data_type: &DataType,
+        constraints: &[FieldConstraint],
+    ) {
+        replace_checks(&mut self.constraints, field, constraints);
+        for key in &self.constraints {
+            if key_joins(key, self.table, field) {
+                self.kept_keys
+                    .remove(&key.foreign_key_constraint_name(self.table));
+            }
+        }
         let mut fields = self.schema.fields.iter_mut();
         if let Some(column) =
             fields.find(|column| ColumnIdentifierPath::same_stored_field(&column.name, field))

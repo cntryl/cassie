@@ -78,7 +78,7 @@ fn should_refuse_to_add_a_key_between_incomparable_types() {
 }
 
 #[test]
-fn should_name_the_key_columns_in_the_refusal_of_a_foreign_key() {
+fn should_name_the_key_columns_in_the_refusal_of_a_fkey() {
     // Arrange
     let fixture = sql_fixture("incomparable-keys-detail", &[PARENT]);
 
@@ -88,7 +88,7 @@ fn should_name_the_key_columns_in_the_refusal_of_a_foreign_key() {
     // Assert
     assert_eq!(
         message,
-        "foreign key constraint \"c_p_id_foreign_key\" cannot be implemented"
+        "foreign key constraint \"c_p_id_fkey\" cannot be implemented"
     );
     assert_eq!(
         detail,
@@ -98,7 +98,7 @@ fn should_name_the_key_columns_in_the_refusal_of_a_foreign_key() {
 }
 
 #[test]
-fn should_accept_a_foreign_key_between_comparable_types() {
+fn should_accept_a_fkey_between_comparable_types() {
     // Arrange
     let fixture = sql_fixture("comparable-keys", &[PARENT]);
     let creations = [

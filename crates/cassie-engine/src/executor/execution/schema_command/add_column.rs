@@ -70,6 +70,15 @@ pub(super) fn alter_table_add_column(
         existing_field.as_ref(),
     )?;
 
+    let mut named = constraints.to_vec();
+    if !existing {
+        super::constraint_names::name_created_keys(cassie, table, &mut named)?;
+    }
+    let constraints = named.as_slice();
+    let column = &NewColumn {
+        constraints,
+        ..*column
+    };
     let atomic_storage = session.is_none_or(|session| session.transaction_status() == "idle")
         && !cassie_storage::adapter::Midge::legacy_field_add_failure_injected();
     let sequences = super::super::sequence_command::prepare_add_column_sequences(

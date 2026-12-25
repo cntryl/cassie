@@ -283,7 +283,6 @@ fn should_reject_an_unsupported_primary_key_timing_suffix() {
             " DEFERRABLE",
             " DEFERRABLE INITIALLY DEFERRED",
             " DEFERRABLE INITIALLY IMMEDIATE",
-            " NOT DEFERRABLE INITIALLY IMMEDIATE",
             " NOT DEFERRABLE stray",
             " NOT",
         ] {

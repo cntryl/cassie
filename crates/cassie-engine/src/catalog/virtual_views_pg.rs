@@ -1,7 +1,7 @@
 use crate::catalog::CatalogQueryIndexes;
 use crate::catalog::{
-    local_name, name_matches, relation_belongs_to_database, relation_schema_name,
-    schema_belongs_to_database, Catalog, FieldConstraint, IndexMeta,
+    local_name, relation_belongs_to_database, relation_schema_name, schema_belongs_to_database,
+    Catalog, FieldConstraint, IndexMeta,
 };
 use crate::types::{DataType, Value};
 use cassie_storage::adapter::Midge;
@@ -715,7 +715,7 @@ fn index_is_primary(catalog: &Catalog, index: &IndexMeta) -> bool {
         constraint
             .primary_key_name
             .as_deref()
-            .is_some_and(|name| name_matches(name, &index.name))
+            .is_some_and(|name| *name == *local_name(&index.name))
     }) {
         return true;
     }

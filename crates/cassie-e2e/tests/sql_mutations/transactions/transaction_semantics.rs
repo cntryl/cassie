@@ -115,7 +115,6 @@ fn should_reject_unselected_ddl_in_active_transaction() {
     with_source_table("transaction_semantics_ddl", |cassie, session| {
         for sql in [
             "CREATE VIEW transaction_semantics_new_view AS SELECT title FROM transaction_semantics_source",
-            "CREATE SEQUENCE transaction_semantics_new_sequence",
             "CREATE ROLLUP transaction_semantics_new_rollup ON transaction_semantics_source USING time_bucket('1 hour', event_at) GROUP BY tenant AGGREGATES COUNT(*) AS total",
             "CREATE MATERIALIZED PROJECTION transaction_semantics_new_projection AS SELECT title FROM transaction_semantics_source",
         ] {
@@ -128,9 +127,6 @@ fn should_reject_unselected_ddl_in_active_transaction() {
             .catalog
             .get_view("transaction_semantics_new_view")
             .is_none());
-        assert!(!cassie
-            .catalog
-            .sequence_exists("transaction_semantics_new_sequence"));
         assert!(cassie
             .catalog
             .get_rollup("transaction_semantics_new_rollup")

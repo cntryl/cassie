@@ -309,10 +309,15 @@ fn requalify_serial_sequences(
                 continue;
             };
             let sequence = if constraint.default_sequence_owned.is_owned() {
+                let wanted = crate::catalog::serial_sequence_name(bound_table, &field.name);
+                let free = crate::catalog::free_sequence_name(catalog, &wanted, &context.database)?;
                 if preserve_legacy_serial_name {
-                    continue;
+                    crate::catalog::canonical_identifier_component(&crate::catalog::local_name(
+                        &free,
+                    ))
+                } else {
+                    free
                 }
-                crate::catalog::serial_sequence_name(bound_table, &field.name)
             } else {
                 resolve_default_sequence(sequence, bound_table, catalog, context)?
             };

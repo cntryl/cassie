@@ -74,14 +74,18 @@ impl Context<'_> {
                 let folded = written
                     .as_deref()
                     .map(|written| self.folded(field, schema, data_type, written))
-                    .transpose()?
-                    .flatten();
+                    .transpose()
+                    .map(Option::flatten)
+                    .map_err(CassieError::from);
                 let literal = match folded {
-                    Some(literal) => literal,
-                    None if assignable(source, data_type) => {
+                    Ok(Some(literal)) => literal,
+                    Ok(None) if assignable(source, data_type) => {
                         self.converted(field, schema, data_type, value)?
                     }
-                    None => return Err(refused(field, data_type)),
+                    Ok(None) => return Err(refused(field, data_type)),
+                    // The rows that take the default are refused, not the change.
+                    Err(error) if error.sql_state().starts_with("22") => value.clone(),
+                    Err(error) => return Err(error.into()),
                 };
                 Ok(DefaultChange {
                     literal: Some(literal),
@@ -221,16 +225,18 @@ impl Context<'_> {
 
 /// The stored default `value` of a `source` column as SQL with its type.
 fn written(value: &serde_json::Value, source: &DataType) -> Option<String> {
-    match value {
-        serde_json::Value::String(text) => Some(format!(
+    let quoted = |text: &str| {
+        Some(format!(
             "'{}'::{}",
             text.replace('\'', "''"),
             source.type_name()
-        )),
+        ))
+    };
+    match value {
+        document if source.is_json() => quoted(&document.to_string()),
+        serde_json::Value::String(text) => quoted(text),
         // A bare number with a decimal point would be a numeric.
-        serde_json::Value::Number(number) if number.is_f64() => {
-            Some(format!("'{number}'::{}", source.type_name()))
-        }
+        serde_json::Value::Number(number) if number.is_f64() => quoted(&number.to_string()),
         serde_json::Value::Number(_) | serde_json::Value::Bool(_) => Some(value.to_string()),
         _ => None,
     }

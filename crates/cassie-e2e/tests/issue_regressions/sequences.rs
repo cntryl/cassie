@@ -148,7 +148,7 @@ fn should_rename_a_sequence() {
 
 /// Refs #2594.
 #[test]
-fn should_select_atomic_implicit_ddl_for_sequence_rename_and_ownership() {
+fn should_change_the_owner_of_a_sequence_with_its_rename_atomically() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE sequence_owner (id INT PRIMARY KEY)",
@@ -185,6 +185,67 @@ fn should_keep_the_sequence_name_of_a_renamed_table() {
             .returns(&["s2_id_seq"]),
         sql("INSERT INTO s2 DEFAULT VALUES RETURNING id").returns(&["1"]),
     ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2404.
+#[test]
+fn should_number_the_sequence_of_a_column_when_its_name_is_taken() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t_k_seq (a INT)",
+        "CREATE SEQUENCE i_id_seq",
+        "CREATE SEQUENCE i_x_seq",
+        "CREATE SEQUENCE i_z_seq",
+    ]);
+    let script = [
+        sql("CREATE TABLE t (k SERIAL, v INT)").completes("CREATE TABLE"),
+        sql("CREATE TABLE i (id INT GENERATED ALWAYS AS IDENTITY, z INT NOT NULL)")
+            .completes("CREATE TABLE"),
+        sql("ALTER TABLE i ADD COLUMN x BIGSERIAL").completes("ALTER TABLE"),
+        sql("ALTER TABLE i ALTER COLUMN z ADD GENERATED ALWAYS AS IDENTITY")
+            .completes("ALTER TABLE"),
+        sql("CREATE TABLE t_moved (LIKE i INCLUDING IDENTITY)").completes("CREATE TABLE"),
+        sql("ALTER TABLE t RENAME TO renamed").completes("ALTER TABLE"),
+        sql("CREATE TABLE t (k SERIAL, v INT)").completes("CREATE TABLE"),
+        sql(r#"SELECT relname FROM pg_class WHERE relkind = 'S' ORDER BY relname COLLATE "C""#)
+            .returns(&[
+                "i_id_seq",
+                "i_id_seq1",
+                "i_x_seq",
+                "i_x_seq1",
+                "i_z_seq",
+                "i_z_seq1",
+                "t_k_seq1",
+                "t_k_seq2",
+                "t_moved_id_seq",
+                "t_moved_z_seq",
+            ]),
+        sql("INSERT INTO i DEFAULT VALUES").completes("INSERT 0 1"),
+        sql("SELECT * FROM i").returns(&["1|1|1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2404.
+#[test]
+fn should_keep_the_letters_of_a_table_in_the_sequence_of_an_added_column() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE "Emp" (n INT)"#,
+        r#"CREATE TABLE "a.b" (n INT)"#,
+    ]);
+    let script = [sql(r#"ALTER TABLE "Emp" ADD COLUMN "Added" SERIAL"#).completes("ALTER TABLE"), sql(r#"ALTER TABLE "a.b" ADD COLUMN "C d" SERIAL"#).completes("ALTER TABLE"), sql(r#"SELECT relname FROM pg_class WHERE relkind = 'S' ORDER BY relname COLLATE "C""#).returns(&["Emp_Added_seq", "a.b_C d_seq"]), sql(r#"SELECT pg_get_serial_sequence('"Emp"', 'Added'), pg_get_serial_sequence('"a.b"', 'C d')"#).returns(&[r#"public."Emp_Added_seq"|public."a.b_C d_seq""#])];
 
     // Act
     let differences = database.differences(&script);

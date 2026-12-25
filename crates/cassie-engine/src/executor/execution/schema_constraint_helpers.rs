@@ -275,7 +275,7 @@ pub(in crate::executor::execution) fn reject_constraint_relation_name_collisions
                             .any(|dropped| crate::catalog::name_matches(&index.name, dropped)))
                     && !(attached
                         && crate::catalog::name_matches(&index.collection, table)
-                        && crate::catalog::name_matches(&index.name, &name))
+                        && crate::catalog::local_name(&index.name) == name)
             });
         if relation_collision {
             return Err(QueryError::Cassie(cassie_runtime::CassieError::from(

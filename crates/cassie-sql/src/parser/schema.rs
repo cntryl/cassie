@@ -71,6 +71,7 @@ pub(super) use schema_roles::{
     parse_object_privilege_statement,
 };
 use schema_sequences::parse_alter_column_operation;
+pub(super) use schema_table_constraints::split_constraint_name;
 use schema_table_constraints::{
     apply_table_constraints, parse_add_constraint, parse_table_constraint,
 };

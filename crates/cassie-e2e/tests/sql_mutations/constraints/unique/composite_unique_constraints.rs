@@ -462,8 +462,8 @@ fn should_keep_a_composite_unique_constraint_across_its_ddl_lifecycle() {
         "the constraint needs its index"
     );
     assert!(
-        other_column_in_second_constraint.is_err(),
-        "b already belongs to the multi-column constraint k_ab"
+        other_column_in_second_constraint.is_ok(),
+        "a column can belong to two constraints"
     );
     assert!(
         after_column_drop.is_ok(),

@@ -486,7 +486,7 @@ fn copy_table_like_fields(
         String::new()
     };
 
-    Ok(source_schema
+    let mut fields = source_schema
         .fields
         .into_iter()
         .map(|field| {
@@ -498,7 +498,17 @@ fn copy_table_like_fields(
                 &primary_key_name,
             )
         })
-        .collect())
+        .collect::<Vec<_>>();
+    let copied = fields.iter_mut().flat_map(|field| &mut field.constraints);
+    for constraint in copied.filter(|copied| copied.default_sequence_owned.is_owned()) {
+        let Some(sequence) = constraint.default_sequence.as_mut() else {
+            continue;
+        };
+        *sequence =
+            catalog::free_sequence_name(&cassie.catalog, sequence, &cassie.default_database)?;
+        constraint.default_expression = Some(catalog::canonical_nextval_expression(sequence));
+    }
+    Ok(fields)
 }
 
 /// Copies `STORAGE` and `COMPRESSION` metadata, never an invalid combination

@@ -852,7 +852,7 @@ fn assert_issue839_numeric_duplicate_rejected(
         matches!(
             &duplicate,
             Err(cassie_runtime::CassieError::UniqueViolation { constraint, .. })
-                if constraint == "compat_issue839_amount_unique"
+                if constraint == "compat_issue839_amount_key"
         ),
         "expected the rewritten unique constraint to reject the duplicate, got {duplicate:?}"
     );
@@ -865,7 +865,7 @@ fn create_issue839_numeric_rewrite_before_restart(path: &str) -> NumericRewriteS
     for statement in [
         "CREATE TABLE compat_issue839_type_restart \
          (id INT PRIMARY KEY, amount INT, \
-          CONSTRAINT compat_issue839_amount_unique UNIQUE (amount))",
+          CONSTRAINT compat_issue839_amount_key UNIQUE (amount))",
         "INSERT INTO compat_issue839_type_restart VALUES (1, 22), (2, NULL)",
         "ALTER TABLE compat_issue839_type_restart \
          ALTER COLUMN amount TYPE NUMERIC(20,2) USING amount::numeric",

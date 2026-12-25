@@ -59,13 +59,15 @@ fn parse_conflict_target(raw: &str) -> Result<ConflictTarget, SqlError> {
     }
     if let Some(end) = pattern_end(raw, 0, "on constraint") {
         let name = trim_separators(&raw[end..]);
-        if name.is_empty() || name.split_whitespace().count() != 1 {
-            return Err(SqlError::syntax(
+        return match super::schema::split_constraint_name(name) {
+            Ok((name, "")) => {
+                target.constraint = Some(name);
+                Ok(target)
+            }
+            _ => Err(SqlError::syntax(
                 "ON CONFLICT ON CONSTRAINT requires one constraint name".into(),
-            ));
-        }
-        target.constraint = Some(super::identifiers::normalize_identifier(name)?);
-        return Ok(target);
+            )),
+        };
     }
     if !raw.starts_with('(') {
         return Err(SqlError::new(

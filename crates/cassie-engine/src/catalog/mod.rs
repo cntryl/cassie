@@ -26,7 +26,7 @@ pub use cassie_catalog::catalog::indexes;
 pub use cassie_catalog::catalog::maintenance;
 pub use cassie_catalog::catalog::metadata;
 pub(crate) use controlled_name::trim_checked as trim_catalog_name_controlled;
-pub(crate) use generated_names::generated_object_name;
+pub(crate) use generated_names::{free_sequence_name, generated_object_name};
 pub(crate) use query_indexes::CatalogQueryIndexes;
 pub mod rest_catalog;
 pub use cassie_catalog::catalog::object_comment;

@@ -137,7 +137,7 @@ fn should_refuse_a_key_between_the_types_that_a_statement_leaves() {
 #[test]
 fn should_ignore_a_key_that_the_statement_drops_when_types_change() {
     // Arrange
-    const DROP: &str = "DROP CONSTRAINT p_up_foreign_key";
+    const DROP: &str = "DROP CONSTRAINT p_up_fkey";
     let statements = [
         format!("ALTER TABLE p {DROP}, {UP_TO_TEXT}"),
         format!("ALTER TABLE p {UP_TO_TEXT}, {DROP}"),

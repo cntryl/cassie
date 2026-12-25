@@ -300,7 +300,7 @@ fn should_keep_values_whose_excess_an_assignment_drops() {
 }
 
 #[test]
-fn should_refuse_a_default_that_does_not_fit_the_new_length() {
+fn should_refuse_a_row_whose_default_does_not_fit_the_new_length() {
     // Arrange
     let fixture = sql_fixture(
         "type-default-length",
@@ -311,14 +311,8 @@ fn should_refuse_a_default_that_does_not_fit_the_new_length() {
     let altered = state(&fixture, "ALTER TABLE bits ALTER COLUMN c TYPE BIT(3)");
 
     // Assert
-    assert_eq!(altered, "22026");
-    fixture
-        .execute("INSERT INTO bits (id) VALUES (1)")
-        .expect("insert the default");
-    assert_eq!(
-        fixture.rows("SELECT c::text FROM bits"),
-        vec![vec![text("1010")]]
-    );
+    assert_eq!(altered, "accepted");
+    assert_eq!(state(&fixture, "INSERT INTO bits (id) VALUES (1)"), "22026");
 }
 
 #[test]

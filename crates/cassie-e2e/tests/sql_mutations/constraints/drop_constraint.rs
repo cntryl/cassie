@@ -28,13 +28,23 @@ fn should_preserve_other_field_rules_when_named_primary_key_is_dropped() {
         .expect("drop primary key");
 
     // Assert
-    cassie
+    for _ in 0..2 {
+        cassie
+            .execute_sql(
+                &session,
+                "INSERT INTO drop_primary (code) VALUES ('same')",
+                vec![],
+            )
+            .expect("primary key rule removed");
+    }
+    let null_error = cassie
         .execute_sql(
             &session,
             "INSERT INTO drop_primary (code) VALUES (NULL)",
             vec![],
         )
-        .expect("primary key rule removed");
+        .expect_err("NOT NULL remains");
+    assert_eq!(null_error.sql_state(), "23502");
     let check_error = cassie
         .execute_sql(
             &session,

@@ -9,7 +9,8 @@ use cassie_runtime::CatalogObjectKind;
 use cassie_runtime::DiagnosticError;
 
 /// The actions of one statement in the order in which they are bound and run.
-/// A statement that changes a column type and adds a foreign key follows
+/// A statement that changes a column type and adds a foreign key, or drops a
+/// constraint, follows
 /// PostgreSQL's passes (drops, type changes, other actions, other constraints,
 /// foreign keys), so that the key is checked, and built, on the types and values
 /// that the statement leaves behind. Other statements keep their order, and so
@@ -28,7 +29,10 @@ pub(super) fn in_key_order(operations: &[AlterTableOperation]) -> Vec<AlterTable
     };
     if !ordered.iter().any(renames)
         && ordered.iter().any(changes_type)
-        && ordered.iter().any(adds_foreign_key)
+        && ordered.iter().any(|operation| {
+            adds_foreign_key(operation)
+                || matches!(operation, AlterTableOperation::DropConstraint { .. })
+        })
     {
         ordered.sort_by_key(|operation| match operation {
             AlterTableOperation::DropColumn { .. } | AlterTableOperation::DropConstraint { .. } => {
@@ -229,7 +233,7 @@ fn bind_unique_index_attachment(
         (constraint.unique || constraint.primary_key)
             && constraint
                 .unique_constraint_name(table)
-                .eq_ignore_ascii_case(&index.name)
+                .eq_ignore_ascii_case(&crate::catalog::local_name(&index.name))
     }) {
         return Err(CassieError::Planner(format!(
             "index '{}' already backs a table constraint",

@@ -93,8 +93,7 @@ fn origin(
             for side in [left.as_ref(), right.as_ref()] {
                 if let Ok(path) = ColumnIdentifierPath::parse(reference) {
                     if path.is_qualified() {
-                        let mut names = HashSet::new();
-                        super::super::super::subquery_runs::source_qualifiers(side, &mut names);
+                        let names = SearchFields::qualifiers(side);
                         if !super::super::super::subquery_runs::spells(
                             &names,
                             &super::super::super::subquery_runs::written_qualifier(&path),

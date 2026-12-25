@@ -20,6 +20,21 @@ pub(in crate::executor::execution) struct SearchFields {
 }
 
 impl SearchFields {
+    /// SQL aliases are lowered to private row names before a correlated
+    /// search is evaluated. Accept both spellings of the same relation.
+    pub(in crate::executor::execution) fn qualifiers(
+        source: &crate::sql::ast::QuerySource,
+    ) -> HashSet<String> {
+        let mut names = HashSet::new();
+        super::super::subquery_runs::source_qualifiers(source, &mut names);
+        let carriers = names
+            .iter()
+            .map(|name| cassie_binder::aliases::qualifier(name))
+            .collect::<Vec<_>>();
+        names.extend(carriers);
+        names
+    }
+
     pub(in crate::executor::execution) fn for_plan(plan: &LogicalPlan, params: &[Value]) -> Self {
         let mut fields = Self::default();
         for expr in plan
@@ -88,8 +103,7 @@ impl SearchFields {
                 for clause in select.filter.iter().chain(&select.having) {
                     child.expression(clause, params);
                 }
-                let mut owned = HashSet::new();
-                super::super::subquery_runs::source_qualifiers(&select.source, &mut owned);
+                let owned = Self::qualifiers(&select.source);
                 self.nested_statistics |= child.needs_statistics() || child.nested_statistics;
                 self.nested
                     .extend(

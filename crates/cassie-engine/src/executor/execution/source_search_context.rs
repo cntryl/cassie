@@ -28,8 +28,7 @@ pub(super) fn enclosing_search(
     if fields.nested.is_empty() {
         return Ok(None);
     }
-    let mut names = HashSet::new();
-    super::super::subquery_runs::source_qualifiers(&plan.source, &mut names);
+    let names = SearchFields::qualifiers(&plan.source);
     let references = fields
         .nested
         .iter()

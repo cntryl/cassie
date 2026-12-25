@@ -2,9 +2,7 @@ use super::{
     inference, Analyzer, CommonTableExpression, CteQuery, CteScope, DataType, Expr, OutputField,
     OutputFields, QuerySource, QueryStatement, SelectItem, SelectStatement, SetOperator,
 };
-use crate::types::row_identity::{
-    is_legacy_id_column, is_row_identity_column, LEGACY_ID_COLUMN, ROW_IDENTITY_COLUMN,
-};
+use crate::types::row_identity::ROW_IDENTITY_COLUMN;
 use cassie_runtime::CassieError;
 
 pub(super) struct SourceScope {
@@ -288,34 +286,28 @@ impl Analyzer<'_> {
                 field.value.proven_float8 = false;
             }
         }
-        if base_schema
-            .as_ref()
-            .is_some_and(|schema| !schema.declares_id())
-        {
-            if let Some(first) = fields.first_mut() {
-                first.name = ROW_IDENTITY_COLUMN.to_string();
-            }
-        }
         let qualifiers = crate::catalog::qualifier_variants(name);
         let mut scope = exported_scope(fields, &qualifiers);
         if let Some(schema) = base_schema {
-            // Physical _id always exists for a base table. Only a base
-            // without declared id contributes the legacy id lookup.
-            // These are lookup-only facts, never extra output fields.
-            let identity = OutputField {
-                name: if schema.declares_id() {
-                    ROW_IDENTITY_COLUMN
-                } else {
-                    LEGACY_ID_COLUMN
-                }
-                .to_string(),
-                value: super::OutputType::fixed(DataType::Text),
-                nullable: true,
-                wildcard_identity: false,
+            let identities = if schema.declares_id() {
+                vec![ROW_IDENTITY_COLUMN.to_owned()]
+            } else {
+                vec![
+                    ROW_IDENTITY_COLUMN.to_owned(),
+                    crate::types::row_identity::LEGACY_ID_COLUMN.to_owned(),
+                ]
             };
-            scope
-                .lookup
-                .extend(exported_scope(vec![identity], &qualifiers).lookup);
+            for identity in identities {
+                let identity = OutputField {
+                    name: identity,
+                    value: super::OutputType::fixed(DataType::Text),
+                    nullable: true,
+                    wildcard_identity: false,
+                };
+                scope
+                    .lookup
+                    .extend(exported_scope(vec![identity], &qualifiers).lookup);
+            }
         }
         Ok(scope)
     }
@@ -330,17 +322,7 @@ impl Analyzer<'_> {
         for item in projection {
             self.check_controls()?;
             if matches!(item, SelectItem::Wildcard) {
-                let has_id = source.iter().any(|field| is_legacy_id_column(&field.name));
-                output.extend(
-                    source
-                        .iter()
-                        .filter(|field| !has_id || !is_row_identity_column(&field.name))
-                        .cloned()
-                        .map(|mut field| {
-                            field.wildcard_identity = is_row_identity_column(&field.name);
-                            field
-                        }),
-                );
+                output.extend(source.iter().cloned());
                 continue;
             }
             let (name, value, nullable) = match item {

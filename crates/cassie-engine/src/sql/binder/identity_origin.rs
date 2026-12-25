@@ -1,15 +1,9 @@
-//! Which columns of a derived row are the hidden row identity of a table.
-//!
-//! `SELECT n.* FROM n` and `SELECT * FROM n AS a` pass the identity of a table
-//! without an `id` on as a column called `id`. Beside a declared `id` that
-//! column must not stand for it in the whole row. A view or materialized view
-//! over such a `*` passes it on too.
+//! Provenance of physical row identities in a source shape.
 
 use super::{BindingContext, Catalog, CommonTableExpression, CteQuery, CteScope, HashMap};
 use super::{QuerySource, QueryStatement, SelectItem, SelectStatement};
-use crate::sql::projection_slot::ProjectionSlot;
 use crate::sql::ColumnIdentifierPath;
-use crate::types::row_identity::{is_legacy_id_column, is_row_identity_column};
+use crate::types::row_identity::is_legacy_id_column;
 
 /// A column as a row holds it.
 #[derive(Clone)]
@@ -199,8 +193,7 @@ fn outer_scope(scope: &CteScope<'_>) -> Scope {
             let fields = binding.row_fields.iter().enumerate();
             let held = fields.map(|(index, field)| Held {
                 relation: None,
-                identity: is_row_identity_column(&field.name)
-                    || binding.identities.contains(&index),
+                identity: binding.identities.contains(&index),
                 name: field.name.clone(),
             });
             (name.clone(), held.collect())
@@ -249,7 +242,7 @@ fn output_columns(select: &SelectStatement, outer: &Scope, catalog: &Catalog) ->
             }
             SelectItem::Column { name, alias } => held.push(Held {
                 relation: None,
-                identity: is_identity(name, &source),
+                identity: false,
                 name: alias.clone().unwrap_or_else(|| final_name(name)),
             }),
             SelectItem::Expr { alias, .. }
@@ -284,14 +277,7 @@ fn relation_columns(wildcard: &str, source: &[Held]) -> Option<Vec<Held>> {
 
 /// What `*` returns of a row: with an `id`, no column held as `_id`.
 fn starred(source: &[Held]) -> Vec<Held> {
-    let has_id = source
-        .iter()
-        .any(|column| is_legacy_id_column(&column.name));
-    let shown = source.iter();
-    shown
-        .filter(|column| !(has_id && is_row_identity_column(&column.name)))
-        .cloned()
-        .collect()
+    source.to_vec()
 }
 
 fn source_columns(source: &QuerySource, scope: &Scope, catalog: &Catalog) -> Option<Vec<Held>> {
@@ -302,9 +288,8 @@ fn source_columns(source: &QuerySource, scope: &Scope, catalog: &Catalog) -> Opt
                 (held.clone(), name.to_string())
             } else {
                 let fields = super::wildcard::relation_fields(catalog, name).ok()?;
-                let passed_on = stored_positions(catalog, name);
-                let held = fields.into_iter().enumerate().map(|(index, field)| Held {
-                    identity: is_row_identity_column(&field.name) || passed_on.contains(&index),
+                let held = fields.into_iter().map(|field| Held {
+                    identity: false,
                     ..real(field.name)
                 });
                 (held.collect(), name.to_string())
@@ -345,36 +330,6 @@ fn source_columns(source: &QuerySource, scope: &Scope, catalog: &Catalog) -> Opt
         ..column
     };
     Some(held.into_iter().map(of_relation).collect())
-}
-
-/// Whether the bound column reference `name` reads a row identity of `source`.
-/// A name that could also read a declared `id` does not.
-fn is_identity(name: &str, source: &[Held]) -> bool {
-    let slot = ProjectionSlot::parse(name);
-    let column = slot.as_ref().map_or(name, |slot| slot.column);
-    let Ok(path) = ColumnIdentifierPath::parse(column) else {
-        return false;
-    };
-    if is_row_identity_column(path.final_name()) {
-        return true;
-    }
-    if !is_legacy_id_column(path.final_name()) {
-        return false;
-    }
-    let relation = relation_of(&path);
-    let own = source.iter().filter(|held| match &relation {
-        Some(written) => held.is_of(written),
-        None => true,
-    });
-    if let Some(slot) = slot {
-        let mut ids = own.filter(|held| is_legacy_id_column(&held.name));
-        return ids.nth(slot.occurrence).is_some_and(|held| held.identity);
-    }
-    // Without a declared `id` that name reads the identity.
-    let mut ids = own
-        .filter(|held| is_legacy_id_column(&held.name) || held.identity)
-        .peekable();
-    ids.peek().is_some() && ids.all(|held| held.identity)
 }
 
 fn real(name: String) -> Held {

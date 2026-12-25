@@ -11,8 +11,6 @@ mod projection;
 #[path = "inference_types.rs"]
 mod types;
 use projection::projection_schema;
-#[path = "inference_aliases.rs"]
-mod aliases;
 #[path = "inference_set.rs"]
 mod set;
 pub(super) use set::{common_set_numeric_type, resolve_set_types, resolved_set_type};
@@ -130,6 +128,7 @@ impl ProjectionMode {
 mod source;
 pub(super) use source::{
     append_source_qualifiers, infer_source_schema_with_outer, infer_source_schema_with_parameters,
+    infer_source_schemas,
 };
 
 pub(super) fn infer_source_output(
@@ -408,21 +407,15 @@ pub(super) fn relation_output_schema(catalog: &Catalog, name: &str) -> Result<Sc
             .ok_or_else(|| CassieError::CollectionNotFound(name.to_string()));
     };
 
-    let mut fields = Vec::with_capacity(schema.fields.len() + 1);
-    if !schema.declares_id() {
-        fields.push(FieldSchema {
-            name: crate::types::row_identity::LEGACY_ID_COLUMN.to_string(),
-            data_type: DataType::Text,
-            nullable: true,
-        });
-    }
-    fields.extend(schema.fields.into_iter().map(|field| FieldSchema {
+    let fields = schema.fields.into_iter().map(|field| FieldSchema {
         name: field.name,
         data_type: field.data_type,
         nullable: true,
-    }));
+    });
 
-    Ok(Schema { fields })
+    Ok(Schema {
+        fields: fields.collect(),
+    })
 }
 
 pub(super) fn infer_projection_schema_with_parameters(

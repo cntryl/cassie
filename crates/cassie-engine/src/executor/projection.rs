@@ -155,16 +155,18 @@ impl CompiledProjection {
                     // Relation binding expands carried wildcards. The wildcard
                     // that reaches this path reads a physical table row, where
                     // `_id` is working state rather than SQL output.
-                    projected.extend(row.entries().iter().filter_map(|(name, value)| {
-                        if name.starts_with('\0')
-                            || is_window_value_key(name)
-                            || is_row_identity_column(name)
-                        {
-                            None
-                        } else {
-                            Some((name.clone(), value.clone()))
-                        }
-                    }));
+                    projected.extend(row.entries().iter().enumerate().filter_map(
+                        |(index, (name, value))| {
+                            if name.starts_with('\0')
+                                || is_window_value_key(name)
+                                || hidden_wildcard_entry(index, name)
+                            {
+                                None
+                            } else {
+                                Some((name.clone(), value.clone()))
+                            }
+                        },
+                    ));
                 }
                 ProjectionOp::Column { source, key } => {
                     let value = row.get(source).cloned().unwrap_or(Value::Null);
@@ -423,13 +425,14 @@ fn project_owned_row(row: BatchRow, ops: &[ProjectionOp], output: &mut OutputRow
         match op {
             ProjectionOp::Wildcard => {
                 // Keep the two projection paths identical in width.
-                for (name, value) in &mut entries {
+                for (index, (name, value)) in entries.iter_mut().enumerate() {
                     if name.starts_with('\0')
                         || is_window_value_key(name)
-                        || is_row_identity_column(name)
+                        || hidden_wildcard_entry(index, name)
                     {
                         continue;
                     }
+
                     let value = value.take().unwrap_or(Value::Null);
                     OWNED_VALUE_MOVES.fetch_add(1, Ordering::Relaxed);
                     projected.push((name.clone(), value));
@@ -475,6 +478,12 @@ fn project_owned_row(row: BatchRow, ops: &[ProjectionOp], output: &mut OutputRow
         .row(projected, data_types)
         .with_query_memory(query_memory)
         .with_operator_memory(operator_memory)
+}
+
+pub(super) fn hidden_wildcard_entry(index: usize, name: &str) -> bool {
+    // Physical scans always place their identity in slot zero. A projected
+    // `_id` value in any later slot is SQL-visible, even under the same key.
+    index == 0 && is_row_identity_column(name)
 }
 
 pub(super) enum ProjectionOp {
@@ -560,6 +569,36 @@ mod tests {
         assert_eq!(
             projected[0].get("headline"),
             Some(&Value::String("alpha".to_string()))
+        );
+    }
+
+    #[test]
+    fn should_hide_only_the_provenance_identity_from_star() {
+        // Arrange
+        let rows = vec![vec![
+            ("_id".into(), Value::String("row-1".to_string())),
+            ("value".into(), Value::Int64(7)),
+            ("_id".into(), Value::String("visible".to_string())),
+        ]];
+
+        // Act
+        let projected = project_rows::<Vec<(ColumnName, Value)>>(
+            rows,
+            &[SelectItem::Wildcard],
+            &[],
+            None,
+            &HashMap::new(),
+            None,
+        )
+        .expect("project rows");
+
+        // Assert
+        assert_eq!(projected[0].entries().len(), 2);
+        assert_eq!(projected[0].entries()[0].0, "value");
+        assert_eq!(projected[0].entries()[1].0, "_id");
+        assert_eq!(
+            projected[0].entries()[1].1,
+            Value::String("visible".to_owned())
         );
     }
 

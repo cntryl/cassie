@@ -435,6 +435,26 @@ fn source_fields(
     .map(|schema| schema.fields)
 }
 
+/// Whether typing `source` must include columns from relations to its left or
+/// an enclosing query level.
+pub(super) fn source_consumes_outer_fields(source: &QuerySource) -> bool {
+    match source {
+        QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
+            source_consumes_outer_fields(source)
+        }
+        QuerySource::Subquery { lateral, .. } | QuerySource::TableFunction { lateral, .. } => {
+            *lateral
+        }
+        QuerySource::Join { left, right, .. } => {
+            source_consumes_outer_fields(left) || source_consumes_outer_fields(right)
+        }
+        QuerySource::Collection(_)
+        | QuerySource::Cte(_)
+        | QuerySource::Values { .. }
+        | QuerySource::SingleRow => false,
+    }
+}
+
 fn lookup_cte_schemas(scope: &WildcardScope) -> HashMap<String, Schema> {
     scope
         .iter()
@@ -465,12 +485,10 @@ pub(super) fn relation_fields(
     .map(|schema| schema.fields)
 }
 
-/// Mirrors the executor's wildcard rule: a row that already carries a real
-/// `id` column keeps every internal row identity out of `SELECT *`.
 #[cfg(test)]
 mod cycle_key_tests {
-    use super::append_search_cycle_fields;
-    use crate::sql::ast::{CteCycle, Expr};
+    use super::{append_search_cycle_fields, source_consumes_outer_fields};
+    use crate::sql::ast::{CteCycle, Expr, QuerySource, QueryStatement};
     use crate::types::{DataType, FieldSchema};
 
     #[test]
@@ -503,5 +521,43 @@ mod cycle_key_tests {
             .expect_err("array element type JSON has no PostgreSQL equality operator")
             .to_string()
             .contains("CYCLE key type 'json[]' does not support equality"));
+    }
+
+    #[test]
+    fn should_detect_lateral_mutation_binding_through_every_source_wrapper() {
+        // Arrange
+        let parsed = crate::sql::parse_statement(
+            "SELECT * FROM base AS b CROSS JOIN LATERAL \
+             (SELECT b.n FROM unnest(b.items) AS u(v)) AS s",
+        )
+        .expect("lateral source");
+        let QueryStatement::Select(select) = parsed.statement else {
+            panic!("expected SELECT");
+        };
+
+        // Act
+        let consumes = source_consumes_outer_fields(&select.source);
+        let plain = QuerySource::SingleRow;
+
+        // Assert
+        assert!(consumes);
+        assert!(!source_consumes_outer_fields(&plain));
+    }
+
+    #[test]
+    fn should_detect_a_lateral_table_function_below_an_alias() {
+        // Arrange
+        let parsed =
+            crate::sql::parse_statement("SELECT * FROM base CROSS JOIN unnest(items) AS u(v)")
+                .expect("implicit lateral function");
+        let QueryStatement::Select(select) = parsed.statement else {
+            panic!("expected SELECT");
+        };
+
+        // Act
+        let consumes = source_consumes_outer_fields(&select.source);
+
+        // Assert
+        assert!(consumes);
     }
 }

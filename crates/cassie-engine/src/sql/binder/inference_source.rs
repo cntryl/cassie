@@ -12,6 +12,7 @@ use cassie_runtime::CassieError;
 pub(super) struct SourceField {
     pub(super) visible: String,
     pub(super) physical: String,
+    pub(super) hidden: bool,
     pub(super) qualifiers: Vec<String>,
     pub(super) data_type: DataType,
     pub(super) nullable: bool,
@@ -23,18 +24,19 @@ impl SourceField {
         Self {
             visible: field.name,
             physical,
+            hidden: false,
             qualifiers,
             data_type: field.data_type,
             nullable: field.nullable,
         }
     }
 
-    fn output(&self) -> FieldSchema {
-        FieldSchema {
+    fn output(&self) -> Option<FieldSchema> {
+        (!self.hidden).then(|| FieldSchema {
             name: self.visible.clone(),
             data_type: self.data_type.clone(),
             nullable: self.nullable,
-        }
+        })
     }
 }
 
@@ -47,7 +49,7 @@ pub(super) struct SourceSchemas {
 impl SourceSchemas {
     fn new(fields: Vec<SourceField>, qualify: bool) -> Self {
         let output = Schema {
-            fields: fields.iter().map(SourceField::output).collect(),
+            fields: fields.iter().filter_map(SourceField::output).collect(),
         };
         let lookup = lookup_schema(&fields, qualify);
         Self {
@@ -106,11 +108,29 @@ fn infer_collection_schemas(
 ) -> Result<SourceSchemas, CassieError> {
     let output = collection_schema(catalog, cte_schemas, name)?;
     let qualifiers = crate::catalog::qualifier_variants(name);
-    let fields = output
-        .fields
-        .into_iter()
-        .map(|field| SourceField::from_field(field, qualifiers.clone()))
-        .collect();
+    let carries_hidden_identity = catalog.get_schema(name).is_some()
+        && catalog.get_view(name).is_none()
+        && catalog.get_materialized_projection(name).is_none()
+        && catalog
+            .get_schema(name)
+            .is_some_and(|schema| !schema.declares_id());
+    let mut fields = Vec::with_capacity(output.fields.len() + usize::from(carries_hidden_identity));
+    if carries_hidden_identity {
+        fields.push(SourceField {
+            visible: crate::types::row_identity::LEGACY_ID_COLUMN.to_owned(),
+            physical: crate::types::row_identity::ROW_IDENTITY_COLUMN.to_owned(),
+            hidden: true,
+            qualifiers: qualifiers.clone(),
+            data_type: DataType::Text,
+            nullable: true,
+        });
+    }
+    fields.extend(
+        output
+            .fields
+            .into_iter()
+            .map(|field| SourceField::from_field(field, qualifiers.clone())),
+    );
     Ok(SourceSchemas::new(fields, qualify))
 }
 
@@ -159,6 +179,7 @@ pub(super) fn infer_source_schemas(
             let fields = inner
                 .fields
                 .into_iter()
+                .filter(|field| !field.hidden)
                 .enumerate()
                 .map(|(index, mut field)| {
                     if let Some(name) = listed.get(index) {
@@ -208,6 +229,7 @@ pub(super) fn infer_source_schemas(
             .map(|(name, data_type)| SourceField {
                 visible: name.clone(),
                 physical: crate::sql::ColumnIdentifierPath::stored_field_key(&name),
+                hidden: false,
                 qualifiers: qualifiers.clone(),
                 data_type,
                 nullable: true,
@@ -294,29 +316,7 @@ fn collection_schema(
     {
         return Ok(cte.clone());
     }
-    let output = relation_output_schema(catalog, name)?;
-    Ok(visible_relation_schema(catalog, name.as_str(), output))
-}
-
-fn visible_relation_schema(catalog: &Catalog, name: &str, mut output: Schema) -> Schema {
-    let base_without_declared_id = crate::catalog::virtual_views::schema(name).is_none()
-        && catalog.get_view(name).is_none()
-        && catalog.get_materialized_projection(name).is_none()
-        && catalog
-            .get_schema(name)
-            .is_some_and(|schema| !schema.declares_id());
-    if base_without_declared_id {
-        output.fields.retain(|field| {
-            !crate::types::row_identity::is_legacy_id_column(&field.name)
-                || catalog.get_schema(name).is_some_and(|schema| {
-                    schema
-                        .fields
-                        .iter()
-                        .any(|declared| declared.name == field.name)
-                })
-        });
-    }
-    output
+    relation_output_schema(catalog, name)
 }
 
 pub(in crate::sql::binder) fn append_source_qualifiers(
@@ -327,8 +327,8 @@ pub(in crate::sql::binder) fn append_source_qualifiers(
 ) -> Result<(), CassieError> {
     match source {
         QuerySource::Collection(name) => {
-            let fields = collection_schema(catalog, cte_schemas, name)?;
-            append_collection_qualifiers(&fields, name, schema);
+            let qualified = infer_collection_schemas(catalog, cte_schemas, name, true)?.lookup;
+            schema.fields.extend(qualified.fields);
         }
         QuerySource::Join { left, right, .. } => {
             append_source_qualifiers(left, catalog, cte_schemas, schema)?;
@@ -340,29 +340,11 @@ pub(in crate::sql::binder) fn append_source_qualifiers(
     Ok(())
 }
 
-fn append_collection_qualifiers(
-    source: &Schema,
-    name: &crate::sql::IdentifierPath,
-    lookup: &mut Schema,
-) {
-    let qualifiers = crate::catalog::qualifier_variants(name);
-    for field in &source.fields {
-        let key = crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key();
-        for qualifier in &qualifiers {
-            lookup.fields.push(FieldSchema {
-                name: format!("{qualifier}.{key}"),
-                data_type: field.data_type.clone(),
-                nullable: field.nullable,
-            });
-        }
-    }
-}
-
 fn lookup_schema(fields: &[SourceField], qualify: bool) -> Schema {
     let mut lookup = Vec::new();
     for field in fields {
         push_lookup(&mut lookup, field, &field.physical);
-        if field.visible != field.physical {
+        if field.visible != field.physical || !field.hidden {
             push_lookup(&mut lookup, field, &field.visible);
         }
         if qualify {
@@ -394,4 +376,62 @@ fn push_lookup(fields: &mut Vec<FieldSchema>, source: &SourceField, name: &str) 
         data_type: source.data_type.clone(),
         nullable: source.nullable,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::infer_source_schemas;
+    use crate::catalog::Catalog;
+    use crate::sql::ast::QuerySource;
+    use crate::types::DataType;
+    use std::collections::HashMap;
+
+    #[test]
+    fn should_keep_base_internal_identity_in_lookup_but_not_output() {
+        // Arrange
+        let catalog = Catalog::new();
+        catalog.register_collection("items", vec![("name".into(), DataType::Text)]);
+        let source = QuerySource::Collection(
+            crate::sql::IdentifierPath::parse("items").expect("collection path"),
+        );
+
+        // Act
+        let schemas = infer_source_schemas(
+            &source,
+            &catalog,
+            &HashMap::new(),
+            &HashMap::new(),
+            true,
+            &[],
+            None,
+        )
+        .expect("source schema");
+
+        // Assert
+        assert_eq!(
+            schemas
+                .output
+                .fields
+                .iter()
+                .map(|field| field.name.as_str())
+                .collect::<Vec<_>>(),
+            ["name"]
+        );
+        assert_eq!(
+            schemas.fields[0].physical,
+            crate::types::row_identity::ROW_IDENTITY_COLUMN
+        );
+        assert!(schemas.fields[0].hidden);
+        assert!(schemas.lookup.fields.iter().any(|field| field.name == "id"));
+        assert!(schemas
+            .lookup
+            .fields
+            .iter()
+            .any(|field| field.name == "_id"));
+        assert!(schemas
+            .lookup
+            .fields
+            .iter()
+            .any(|field| field.name == "items.id"));
+    }
 }

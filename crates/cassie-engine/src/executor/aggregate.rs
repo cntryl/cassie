@@ -5,7 +5,7 @@ use crate::catalog::FunctionMeta;
 use crate::sql::ast::{
     CommonTableExpression, Expr, FunctionCall, QuerySource, SelectItem, WindowFunctionCall,
 };
-use crate::types::row_identity::{is_row_identity_column, LEGACY_ID_COLUMN};
+use crate::types::row_identity::is_row_identity_column;
 use crate::types::{DataType, FieldSchema, Schema};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::ColumnMeta;
@@ -61,20 +61,6 @@ pub(crate) fn wildcard_shape_for_plan(
     {
         return None;
     }
-    // A base table keeps the collection-schema expansion, which honours the
-    // schema snapshot a saved plan was compiled against.
-    if let crate::sql::ast::QuerySource::Collection(name) = &logical.source {
-        let names_cte = logical
-            .ctes
-            .iter()
-            .any(|cte| crate::sql::cte_identity::reference_name(name) == Some(cte.name.as_str()));
-        if !names_cte
-            && catalog.get_view(name).is_none()
-            && catalog.get_materialized_projection(name).is_none()
-        {
-            return None;
-        }
-    }
     crate::sql::binder::wildcard_output_fields_and_identity(
         &logical.source,
         &logical.ctes,
@@ -84,27 +70,14 @@ pub(crate) fn wildcard_shape_for_plan(
     .ok()
 }
 
-/// Applies the existing DML wildcard identity presentation to result columns.
-/// The first legacy `id` name is relabelled only for a wildcard projection
-/// against a target that declares no `id` field.
+/// Compatibility entry point. Identity provenance is resolved before DML
+/// result metadata is built, so an output named `id` is never renamed by
+/// spelling here.
 pub(crate) fn normalize_dml_returning_identity_columns(
-    columns: &mut [ColumnMeta],
-    returning: &[SelectItem],
-    schema_has_id: bool,
+    _columns: &mut [ColumnMeta],
+    _returning: &[SelectItem],
+    _schema_has_id: bool,
 ) {
-    if schema_has_id
-        || !returning
-            .iter()
-            .any(|item| matches!(item, SelectItem::Wildcard))
-    {
-        return;
-    }
-    if let Some(column) = columns
-        .iter_mut()
-        .find(|column| crate::types::row_identity::is_legacy_id_column(&column.name))
-    {
-        column.name = crate::types::row_identity::ROW_IDENTITY_COLUMN.to_string();
-    }
 }
 
 /// Builds result columns, expanding `*` to `wildcard_fields` when the caller
@@ -491,26 +464,17 @@ fn wildcard_columns(
                 .map(|field| ColumnMeta::from_data_type(field.name.clone(), &field.data_type))
                 .collect()
         } else {
-            let mut columns = Vec::with_capacity(collection_schema.fields.len() + 1);
             let mut seen = HashSet::new();
-            if !collection_schema.declares_id() {
-                seen.insert(LEGACY_ID_COLUMN.to_string());
-                columns.push(ColumnMeta::from_data_type(
-                    LEGACY_ID_COLUMN,
-                    &DataType::Text,
-                ));
-            }
-            for field in &collection_schema.fields {
-                if seen.insert(crate::sql::ColumnIdentifierPath::stored_field_key(
-                    &field.name,
-                )) {
-                    columns.push(ColumnMeta::from_data_type(
-                        field.name.clone(),
-                        &field.data_type,
-                    ));
-                }
-            }
-            columns.into_iter().collect()
+            collection_schema
+                .fields
+                .iter()
+                .filter(|field| {
+                    seen.insert(crate::sql::ColumnIdentifierPath::stored_field_key(
+                        &field.name,
+                    ))
+                })
+                .map(|field| ColumnMeta::from_data_type(field.name.clone(), &field.data_type))
+                .collect()
         }
     } else {
         vec![ColumnMeta::from_data_type("*", &DataType::Text)]
@@ -536,20 +500,17 @@ fn projection_source_schema(collection_schema: Option<&CollectionSchema>) -> Sch
         return Schema { fields: Vec::new() };
     };
 
-    let mut fields = Vec::with_capacity(collection_schema.fields.len() + 1);
-    if !collection_schema.declares_id() {
-        fields.push(FieldSchema {
-            name: LEGACY_ID_COLUMN.to_string(),
-            data_type: DataType::Text,
-            nullable: true,
-        });
+    Schema {
+        fields: collection_schema
+            .fields
+            .iter()
+            .map(|field| FieldSchema {
+                name: field.name.clone(),
+                data_type: field.data_type.clone(),
+                nullable: true,
+            })
+            .collect(),
     }
-    fields.extend(collection_schema.fields.iter().map(|field| FieldSchema {
-        name: field.name.clone(),
-        data_type: field.data_type.clone(),
-        nullable: true,
-    }));
-    Schema { fields }
 }
 
 fn column_data_type(name: &str, schema: Option<&CollectionSchema>) -> DataType {
@@ -603,9 +564,10 @@ fn column_data_type(name: &str, schema: Option<&CollectionSchema>) -> DataType {
 mod tests {
     use std::collections::HashMap;
 
-    use super::columns_from_projection;
+    use super::{columns_from_projection, normalize_dml_returning_identity_columns};
     use crate::sql::ast::{FunctionCall, SelectItem};
     use crate::types::DataType;
+    use cassie_catalog::{CollectionSchema, FieldMeta};
 
     #[test]
     fn should_report_count_results_as_bigint() {
@@ -624,5 +586,64 @@ mod tests {
 
         // Assert
         assert_eq!(columns[0].type_oid, DataType::BigInt.type_oid());
+    }
+
+    #[test]
+    fn should_describe_a_base_star_without_a_synthetic_identity_column() {
+        // Arrange
+        let schema = CollectionSchema {
+            collection: "items".to_owned(),
+            fields: vec![
+                FieldMeta {
+                    name: "name".to_owned(),
+                    data_type: DataType::Text,
+                    domain: None,
+                    is_indexed: false,
+                    boost: None,
+                },
+                FieldMeta {
+                    name: "score".to_owned(),
+                    data_type: DataType::Int,
+                    domain: None,
+                    is_indexed: false,
+                    boost: None,
+                },
+            ],
+        };
+
+        // Act
+        let columns =
+            columns_from_projection(&[SelectItem::Wildcard], Some(&schema), &HashMap::new());
+
+        // Assert
+        assert_eq!(
+            columns
+                .iter()
+                .map(|column| column.name.as_str())
+                .collect::<Vec<_>>(),
+            ["name", "score"]
+        );
+    }
+
+    #[test]
+    fn should_not_rename_an_explicit_returning_output_called_id() {
+        // Arrange
+        let mut columns = vec![
+            cassie_runtime::ColumnMeta::from_data_type("id", &DataType::Text),
+            cassie_runtime::ColumnMeta::from_data_type("value", &DataType::Int),
+        ];
+        let returning = [
+            SelectItem::Expr {
+                expr: crate::sql::ast::Expr::Column("value".to_owned()),
+                alias: Some("id".to_owned()),
+            },
+            SelectItem::Wildcard,
+        ];
+
+        // Act
+        normalize_dml_returning_identity_columns(&mut columns, &returning, false);
+
+        // Assert
+        assert_eq!(columns[0].name, "id");
     }
 }

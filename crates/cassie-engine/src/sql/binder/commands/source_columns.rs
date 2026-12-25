@@ -7,7 +7,6 @@ use super::mutations::{
 };
 use crate::sql::ast::{CommonTableExpression, MutationSourceField, QuerySource};
 use crate::sql::{projection_slot, ColumnIdentifierPath};
-use crate::types::row_identity::is_row_identity_column;
 use cassie_runtime::CassieError;
 
 /// Lists the columns of each relation of a write's `source`. Binding it into
@@ -88,8 +87,8 @@ pub(super) fn source_leaves(
 }
 
 /// Lists the columns of a derived table, given as written and as `bound`, under
-/// the `names` of its bound column list. A hidden row identity is listed as
-/// hidden: binding calls the one of a `relation.*` `id` and any other `_id`.
+/// the `names` of its bound column list. Only provenance-marked identities are
+/// hidden; an explicit visible `_id` remains a normal source column.
 fn push_derived(
     out: &mut Vec<MutationSourceField>,
     alias: &str,
@@ -113,8 +112,7 @@ fn push_derived(
     let start = out.len();
     push_leaf(out, alias, columns.collect());
     for (index, field) in out[start..].iter_mut().enumerate() {
-        field.hidden = is_row_identity_column(&field.column)
-            || (index >= names.len() && identities.contains(&index));
+        field.hidden = identities.contains(&index) && index >= names.len();
     }
     Ok(())
 }

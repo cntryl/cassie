@@ -271,36 +271,19 @@ pub(super) fn relation_key(name: &str) -> String {
     }
 }
 
-/// The `columns` of `source` under the names of its column list, without the
-/// hidden row identities, which take no name.
+/// The visible `columns` of `source` under the positional names of its column
+/// list. A name spelling `_id` is ordinary visible output here.
 pub(super) fn listed_columns(
-    source: &QuerySource,
+    _source: &QuerySource,
     columns: Vec<(String, DataType)>,
     names: &[String],
-    ctes: &[CommonTableExpression],
-    catalog: &Catalog,
+    _ctes: &[CommonTableExpression],
+    _catalog: &Catalog,
 ) -> Vec<(String, DataType)> {
-    let functions = HashMap::new();
-    let mut scope = HashMap::new();
-    for cte in ctes {
-        if let Ok(fields) = wildcard::cte_row_fields(cte, &scope, catalog, &functions) {
-            scope.insert(cte.name.clone(), fields);
-        }
-    }
-    let held = wildcard::source_row_fields(source, &scope, catalog, &functions)
-        .ok()
-        .filter(|held| held.len() == columns.len())
-        .unwrap_or_default();
-    let mut names = names.iter().filter(|name| *name != "_id");
+    let mut names = names.iter();
     columns
         .into_iter()
-        .enumerate()
-        .filter(|(index, _)| {
-            !held
-                .get(*index)
-                .is_some_and(|field| field.name.eq_ignore_ascii_case("_id"))
-        })
-        .map(|(_, (column, data_type))| (names.next().cloned().unwrap_or(column), data_type))
+        .map(|(column, data_type)| (names.next().cloned().unwrap_or(column), data_type))
         .collect()
 }
 
@@ -862,5 +845,53 @@ pub(in crate::sql::binder) fn infer_row_image_aliases(
     });
     if found {
         *aliases = Some(defaults);
+    }
+}
+
+#[cfg(test)]
+mod relation_shape_tests {
+    use super::listed_columns;
+    use crate::catalog::Catalog;
+    use crate::sql::ast::QuerySource;
+    use crate::types::DataType;
+
+    #[test]
+    fn should_keep_an_explicit_mutation_source_column_named_underscore_id() {
+        // Arrange
+        let columns = vec![("_id".to_owned(), DataType::Int)];
+
+        // Act
+        let listed = listed_columns(&QuerySource::SingleRow, columns, &[], &[], &Catalog::new());
+
+        // Assert
+        assert_eq!(listed, [("_id".to_owned(), DataType::Int)]);
+    }
+
+    #[test]
+    fn should_keep_a_mutation_column_list_position_named_underscore_id() {
+        // Arrange
+        let columns = vec![
+            ("first".to_owned(), DataType::Text),
+            ("second".to_owned(), DataType::Int),
+        ];
+        let names = ["leading".to_owned(), "_id".to_owned()];
+
+        // Act
+        let listed = listed_columns(
+            &QuerySource::SingleRow,
+            columns,
+            &names,
+            &[],
+            &Catalog::new(),
+        );
+
+        // Assert
+        assert_eq!(
+            listed,
+            [
+                ("leading".to_owned(), DataType::Text),
+                ("_id".to_owned(), DataType::Int),
+            ]
+        );
     }
 }

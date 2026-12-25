@@ -31,15 +31,22 @@ impl Cassie {
                     expr: crate::sql::ast::Expr::Column(name),
                     ..
                 } => {
-                    let physical = self.catalog.get_schema(collection).and_then(|schema| {
-                        schema.fields.iter().find_map(|field| {
-                            crate::sql::ColumnIdentifierPath::matches_stored_field(
-                                name,
-                                &field.name,
-                            )
-                            .then(|| field.name.clone())
-                        })
-                    });
+                    let schema = self.catalog.get_schema(collection);
+                    let schema_has_id = schema.as_ref().is_some_and(|schema| schema.declares_id());
+                    let physical =
+                        if crate::types::row_identity::is_identity_reference(name, schema_has_id) {
+                            Some(crate::types::row_identity::ROW_IDENTITY_COLUMN.to_owned())
+                        } else {
+                            schema.and_then(|schema| {
+                                schema.fields.iter().find_map(|field| {
+                                    crate::sql::ColumnIdentifierPath::matches_stored_field(
+                                        name,
+                                        &field.name,
+                                    )
+                                    .then(|| field.name.clone())
+                                })
+                            })
+                        };
                     source_fields.push(physical.unwrap_or_else(|| {
                         crate::sql::ColumnIdentifierPath::stored_row_field_key(name)
                     }));

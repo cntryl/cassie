@@ -113,7 +113,7 @@ fn aliased_field_type_map(
     let qualifier = cassie_binder::aliases::qualifier(alias);
     let visible_qualifier = super::ColumnIdentifierPath::parse(alias)
         .map_or_else(|_| alias.to_owned(), |path| path.namespace_key());
-    if let Ok((shape, identity)) = binder::wildcard_output_shape_with_parameters(
+    if let Ok((shape, _)) = binder::wildcard_output_shape_with_parameters(
         source,
         ctes,
         catalog,
@@ -125,14 +125,7 @@ fn aliased_field_type_map(
                 .get(index)
                 .cloned()
                 .unwrap_or_else(|| super::ColumnIdentifierPath::stored_field_key(&field.name));
-            // A list that stores `_id` at a position passes over the identity
-            // there, which must not type a bare `id` of an enclosing query.
-            let passed_on = column_aliases.get(index).is_some_and(|name| name == "_id");
-            let physical = if field.name == "id" && (identity || passed_on) {
-                "_id".into()
-            } else {
-                super::ColumnIdentifierPath::stored_field_key(&field.name)
-            };
+            let physical = super::ColumnIdentifierPath::stored_field_key(&field.name);
             fields.insert(visible.clone(), field.data_type.clone());
             fields.insert(physical.clone(), field.data_type.clone());
             fields.insert(

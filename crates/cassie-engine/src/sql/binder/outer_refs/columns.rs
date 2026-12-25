@@ -7,7 +7,7 @@ use crate::sql::ast::{
     CommonTableExpression, CteQuery, IdentifierPath, QuerySource, SelectItem, SelectStatement,
 };
 use crate::sql::ColumnIdentifierPath;
-use crate::types::row_identity::{is_row_identity_column, LEGACY_ID_COLUMN, ROW_IDENTITY_COLUMN};
+use crate::types::row_identity::{LEGACY_ID_COLUMN, ROW_IDENTITY_COLUMN};
 use crate::types::DataType;
 use cassie_binder::BindingContext;
 
@@ -301,12 +301,12 @@ impl Sources<'_> {
         let Ok(fields) = wildcard::relation_fields(self.catalog, &name) else {
             return (Vec::new(), false);
         };
-        let hidden = fields
-            .iter()
-            .any(|field| is_row_identity_column(&field.name));
+        let hidden = self
+            .catalog
+            .get_schema(&name)
+            .is_some_and(|schema| !schema.declares_id());
         let columns = fields
             .into_iter()
-            .filter(|field| !is_row_identity_column(&field.name))
             .map(|field| Column::new(field.name, Some(field.data_type)));
         (columns.collect(), hidden)
     }

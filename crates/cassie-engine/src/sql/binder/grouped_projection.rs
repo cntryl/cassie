@@ -126,15 +126,19 @@ fn resolve_group_by_output_reference(
             if crate::sql::ColumnIdentifierPath::parse(&name)
                 .is_ok_and(|path| !path.is_qualified()) =>
         {
-            match super::references::validate_column_reference(
-                &name,
-                known_fields,
-                &HashSet::new(),
-                false,
-            ) {
-                Ok(()) => return Ok(Expr::Column(name)),
-                Err(CassieError::UndefinedColumn(_)) => {}
-                Err(error) => return Err(error),
+            let identity_output = known_fields.contains(super::select::IDENTITY_ALIAS_MARKER)
+                && crate::types::row_identity::is_legacy_id_column(&name);
+            if !identity_output {
+                match super::references::validate_column_reference(
+                    &name,
+                    known_fields,
+                    &HashSet::new(),
+                    false,
+                ) {
+                    Ok(()) => return Ok(Expr::Column(name)),
+                    Err(CassieError::UndefinedColumn(_)) => {}
+                    Err(error) => return Err(error),
+                }
             }
 
             let alias_key = crate::sql::ColumnIdentifierPath::reference_field_key(&name);

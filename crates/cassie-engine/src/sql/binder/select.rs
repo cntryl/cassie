@@ -776,7 +776,7 @@ fn join_fields(mut fields: HashSet<String>, right_fields: HashSet<String>) -> Ha
 
 /// Marks a field set whose bare `id` is the internal-identity alias rather
 /// than a declared column. Never a valid user identifier.
-const IDENTITY_ALIAS_MARKER: &str = "__cassie_identity__.id";
+pub(super) const IDENTITY_ALIAS_MARKER: &str = "__cassie_identity__.id";
 
 /// The names a base table exposes: its declared fields, the reserved `_id`
 /// row identity, and, only when the table declares no `id` of its own, the

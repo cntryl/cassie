@@ -5,7 +5,7 @@ use crate::app::{Cassie, CassieSession, PortalReadSpec};
 use crate::executor::batch::BatchRow;
 use crate::runtime::PgwireQueryAdmission;
 use crate::sql::ast::{ParsedStatement, QueryStatement, SelectItem, SelectStatement};
-use crate::types::row_identity::ROW_IDENTITY_COLUMN;
+use crate::types::row_identity::{is_identity_reference, ROW_IDENTITY_COLUMN};
 use crate::types::Value;
 use cassie_runtime::controls::{QueryCancellationHandle, QueryExecutionControls};
 use cassie_runtime::CassieError;
@@ -279,14 +279,28 @@ fn portal_projection_values<'a>(
     row: &'a BatchRow,
     schema: Option<&'a cassie_catalog::CollectionSchema>,
 ) -> impl Iterator<Item = &'a Value> + Clone {
+    let schema_has_id = schema.is_some_and(cassie_catalog::CollectionSchema::declares_id);
     select.projection.iter().flat_map(move |item| {
-        let wildcard = matches!(item, SelectItem::Wildcard);
+        let wildcard = matches!(item, SelectItem::Wildcard)
+            || matches!(item, SelectItem::Column { name, .. }
+                if crate::sql::ColumnIdentifierPath::is_qualified_wildcard(name));
         let column = match item {
             SelectItem::Column { name, .. }
             | SelectItem::Expr {
                 expr: crate::sql::ast::Expr::Column(name),
                 ..
-            } => Some(name.as_str()),
+            } if !crate::sql::ColumnIdentifierPath::is_qualified_wildcard(name) => {
+                Some(if is_identity_reference(name, schema_has_id) {
+                    ROW_IDENTITY_COLUMN
+                } else {
+                    name.as_str()
+                })
+            }
+            SelectItem::Column { .. }
+            | SelectItem::Expr {
+                expr: crate::sql::ast::Expr::Column(_),
+                ..
+            } => None,
             _ => None,
         };
         schema
@@ -297,4 +311,62 @@ fn portal_projection_values<'a>(
             .chain(column)
             .map(move |name| row.get(name).unwrap_or(&Value::Null))
     })
+}
+
+#[cfg(test)]
+mod relation_shape_tests {
+    use super::portal_projection_values;
+    use crate::executor::batch::BatchRow;
+    use crate::sql::ast::QueryStatement;
+    use crate::types::{DataType, Value};
+    use cassie_catalog::{CollectionSchema, FieldMeta};
+
+    #[test]
+    fn should_map_base_explicit_internal_identity_without_exposing_it_in_star() {
+        // Arrange
+        let row = BatchRow::new(vec![
+            ("_id".into(), Value::String("row-1".to_owned())),
+            ("name".into(), Value::String("Ada".to_owned())),
+        ]);
+        let parsed = crate::sql::parse_statement("SELECT id FROM items").expect("select statement");
+        let QueryStatement::Select(select) = parsed.statement else {
+            panic!("expected SELECT");
+        };
+
+        // Act
+        let values = portal_projection_values(&select, &row, None).collect::<Vec<_>>();
+
+        // Assert
+        assert_eq!(values, [&Value::String("row-1".to_owned())]);
+    }
+
+    #[test]
+    fn should_project_a_direct_qualified_star_from_the_visible_schema() {
+        // Arrange
+        let schema = CollectionSchema {
+            collection: "items".to_owned(),
+            fields: vec![FieldMeta {
+                name: "name".to_owned(),
+                data_type: DataType::Text,
+                domain: None,
+                is_indexed: false,
+                boost: None,
+            }],
+        };
+        let row = BatchRow::new(vec![
+            ("_id".into(), Value::String("row-1".to_owned())),
+            ("name".into(), Value::String("Ada".to_owned())),
+        ]);
+        let parsed =
+            crate::sql::parse_statement("SELECT items.* FROM items").expect("qualified star");
+        let QueryStatement::Select(select) = parsed.statement else {
+            panic!("expected SELECT");
+        };
+
+        // Act
+        let values = portal_projection_values(&select, &row, Some(&schema)).collect::<Vec<_>>();
+
+        // Assert
+        assert_eq!(values, [&Value::String("Ada".to_owned())]);
+    }
 }

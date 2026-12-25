@@ -3,7 +3,7 @@
 //! Single-relation lowering preserves Collection access paths. Join wrappers
 //! retain the underlying source and supply distinct runtime row qualifiers.
 
-use super::{Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
+use super::{Catalog, CteScope, Expr, HashMap, QuerySource, SelectItem, SelectStatement};
 use crate::sql::ast::JoinKind;
 use crate::sql::ColumnIdentifierPath;
 use cassie_binder::aliases::{self as alias_semantics, AliasResolutionError, Namespace};
@@ -130,7 +130,7 @@ fn namespaces(
                 qualifier: alias_semantics::qualifier(alias),
                 identities: Vec::new(),
                 fields,
-                reserved_identity: base_identity(source, catalog),
+                reserved_identity: false,
             });
         }
         QuerySource::Join {
@@ -159,8 +159,8 @@ fn namespaces(
             name: name.to_string(),
             qualifier: name.to_string(),
             hidden: Vec::new(),
-            identities: Vec::new(),
-            fields: columns(source, &[], catalog, scope)?,
+            identities: source_identity_positions(source, catalog, scope)?,
+            fields: columns_with_id(source, catalog, scope)?,
             reserved_identity: base_identity(source, catalog),
         }),
         QuerySource::Cte(name) => {
@@ -176,6 +176,7 @@ fn namespaces(
                 reserved_identity: false,
             });
         }
+
         QuerySource::TableFunction { name, .. } => {
             result.push(Namespace {
                 nullable: false,
@@ -204,6 +205,65 @@ fn namespaces(
         QuerySource::Values { .. } | QuerySource::SingleRow => {}
     }
     Ok(())
+}
+
+fn columns_with_id(
+    source: &QuerySource,
+    catalog: &Catalog,
+    scope: &CteScope<'_>,
+) -> Result<Vec<(String, String)>, CassieError> {
+    let ctes = source_schemas(scope);
+    let schemas = super::inference::infer_source_schemas(
+        source,
+        catalog,
+        &ctes,
+        &HashMap::new(),
+        false,
+        scope.declared_oids,
+        None,
+    )?;
+    Ok(schemas
+        .fields
+        .iter()
+        .map(|field| (field.visible.clone(), field.physical.clone()))
+        .collect())
+}
+
+fn source_identity_positions(
+    source: &QuerySource,
+    catalog: &Catalog,
+    scope: &CteScope<'_>,
+) -> Result<Vec<usize>, CassieError> {
+    let ctes = source_schemas(scope);
+    let schemas = super::inference::infer_source_schemas(
+        source,
+        catalog,
+        &ctes,
+        &HashMap::new(),
+        false,
+        scope.declared_oids,
+        None,
+    )?;
+    Ok(schemas
+        .fields
+        .iter()
+        .enumerate()
+        .filter_map(|(index, field)| field.hidden.then_some(index))
+        .collect())
+}
+
+fn source_schemas(scope: &CteScope<'_>) -> HashMap<String, crate::types::Schema> {
+    scope
+        .iter()
+        .map(|(name, binding)| {
+            (
+                name.clone(),
+                crate::types::Schema {
+                    fields: binding.row_fields.clone(),
+                },
+            )
+        })
+        .collect()
 }
 
 fn reference(name: &str, namespaces: &[Namespace], single: bool) -> Result<String, CassieError> {
@@ -249,9 +309,6 @@ fn rewrite_with_outer(
     single: bool,
     lateral_fields: &std::collections::HashSet<String>,
 ) -> Result<(), CassieError> {
-    if let Expr::Column(name) = expr {
-        reject_physical_identity(name, spaces, lateral_fields)?;
-    }
     let is_projection_slot =
         |name: &str| crate::sql::projection_slot::ProjectionSlot::parse(name).is_some();
     alias_semantics::rewrite_expression(
@@ -312,12 +369,6 @@ pub(super) fn lower_select(
 ) -> Result<(), CassieError> {
     let needs_lowering = needs_namespace_lowering(select, catalog);
     if !needs_lowering && !relation_row::may_be_in(select) {
-        if mentions_physical_identity(select) {
-            let mut spaces = Vec::new();
-            namespaces(&select.source, catalog, scope, &mut spaces)?;
-            replace_hidden_group_outputs(select, &spaces, lateral_fields)?;
-            reject_select_physical_identity(select, &spaces, lateral_fields)?;
-        }
         return star::expand(select, catalog, scope);
     }
     let mut spaces = Vec::new();
@@ -386,7 +437,6 @@ pub(super) fn lower_select(
         // Global set ordering addresses exported result names, after projection.
         output_aliases.extend(super::collect_projection_aliases(select));
     }
-    replace_hidden_group_outputs(select, &spaces, lateral_fields)?;
     relation_row::rename_grouped_outputs(select, &spaces, lateral_fields, &output_aliases)?;
     rewrite_source_clauses(select, &spaces, single, lateral_fields, &output_aliases)?;
     for order in &mut select.order {
@@ -470,7 +520,7 @@ fn collides_with_outer_source(
     })
 }
 
-fn needs_namespace_lowering(select: &SelectStatement, catalog: &Catalog) -> bool {
+fn needs_namespace_lowering(select: &SelectStatement, _catalog: &Catalog) -> bool {
     let has_qualified_wildcard = select
         .projection
         .iter()
@@ -489,15 +539,7 @@ fn needs_namespace_lowering(select: &SelectStatement, catalog: &Catalog) -> bool
         .projection
         .iter()
         .any(|item| matches!(item, SelectItem::Wildcard))
-        && match &select.source {
-            QuerySource::Collection(name) => {
-                catalog.get_view(name).is_some()
-                    || catalog.get_materialized_projection(name).is_some()
-                    || crate::catalog::virtual_views::schema(name).is_some()
-            }
-            QuerySource::SingleRow => false,
-            _ => true,
-        };
+        && !matches!(&select.source, QuerySource::SingleRow);
     has_alias(&select.source) || has_qualified_wildcard || generated_wildcard || carried_wildcard
 }
 
@@ -607,197 +649,6 @@ fn base_identity(source: &QuerySource, catalog: &Catalog) -> bool {
         && catalog.get_view(name).is_none()
         && catalog.get_materialized_projection(name).is_none()
         && crate::catalog::virtual_views::schema(name).is_none()
-}
-
-fn reject_physical_identity(
-    name: &str,
-    spaces: &[Namespace],
-    outer_fields: &std::collections::HashSet<String>,
-) -> Result<(), CassieError> {
-    let Ok(path) = ColumnIdentifierPath::parse(name) else {
-        return Ok(());
-    };
-    let key = path.field_lookup_key();
-    if key != "id" && key != "_id" {
-        return Ok(());
-    }
-    if !path.is_qualified() && outer_fields.contains(&path.lookup_key()) {
-        return Ok(());
-    }
-    let qualifier = path.namespace_qualifier();
-    let owns_reserved = spaces.iter().any(|space| {
-        qualifier
-            .as_deref()
-            .is_none_or(|qualifier| space.name == qualifier || space.qualifier == qualifier)
-            && space.reserved_identity
-    });
-    let exposed = spaces
-        .iter()
-        .filter(|space| {
-            qualifier
-                .as_deref()
-                .is_none_or(|qualifier| space.name == qualifier || space.qualifier == qualifier)
-        })
-        .any(|space| space.fields.iter().any(|(visible, _)| visible == &key));
-    let carries_only_underscore = key == "id"
-        && spaces
-            .iter()
-            .filter(|space| {
-                qualifier
-                    .as_deref()
-                    .is_none_or(|qualifier| space.name == qualifier || space.qualifier == qualifier)
-            })
-            .any(|space| space.fields.iter().any(|(visible, _)| visible == "_id"));
-    if !exposed && (owns_reserved || carries_only_underscore) {
-        return Err(CassieError::UndefinedColumn(name.to_owned()));
-    }
-    Ok(())
-}
-
-fn mentions_physical_identity(select: &SelectStatement) -> bool {
-    let mentions = |expr: &Expr| {
-        expr.any_descendant_or_self(&mut |expr| {
-            matches!(expr, Expr::Column(name)
-            if ColumnIdentifierPath::parse(name).is_ok_and(|path| {
-                matches!(path.field_lookup_key().as_str(), "id" | "_id")
-            }))
-        })
-    };
-    select.projection.iter().any(|item| match item {
-        SelectItem::Column { name, .. } => ColumnIdentifierPath::parse(name)
-            .is_ok_and(|path| matches!(path.field_lookup_key().as_str(), "id" | "_id")),
-        SelectItem::Expr { expr, .. } => mentions(expr),
-        SelectItem::Function { function, .. } => function.expressions().any(mentions),
-        SelectItem::WindowFunction { function, .. } => {
-            function
-                .args
-                .iter()
-                .chain(function.filter.as_deref())
-                .chain(&function.partition_by)
-                .any(mentions)
-                || function.order_by.iter().any(|order| mentions(&order.expr))
-        }
-        SelectItem::Wildcard => false,
-    }) || select
-        .filter
-        .iter()
-        .chain(&select.having)
-        .chain(&select.group_by)
-        .chain(&select.distinct_on)
-        .chain(select.order.iter().map(|order| &order.expr))
-        .chain(&select.limit)
-        .chain(&select.offset)
-        .any(mentions)
-}
-
-fn reject_select_physical_identity(
-    select: &SelectStatement,
-    spaces: &[Namespace],
-    lateral_fields: &std::collections::HashSet<String>,
-) -> Result<(), CassieError> {
-    let output = super::collect_projection_aliases(select);
-    for item in &select.projection {
-        match item {
-            SelectItem::Column { name, .. } => {
-                reject_physical_identity(name, spaces, lateral_fields)?;
-            }
-            SelectItem::Expr { expr, .. } => {
-                reject_expr_physical_identity(expr, spaces, lateral_fields)?;
-            }
-            SelectItem::Function { function, .. } => {
-                for expr in function.expressions() {
-                    reject_expr_physical_identity(expr, spaces, lateral_fields)?;
-                }
-            }
-            SelectItem::WindowFunction { function, .. } => {
-                for expr in function
-                    .args
-                    .iter()
-                    .chain(function.filter.as_deref())
-                    .chain(&function.partition_by)
-                    .chain(function.order_by.iter().map(|order| &order.expr))
-                {
-                    reject_expr_physical_identity(expr, spaces, lateral_fields)?;
-                }
-            }
-            SelectItem::Wildcard => {}
-        }
-    }
-    for expr in select.filter.iter().chain(&select.having) {
-        reject_expr_physical_identity(expr, spaces, lateral_fields)?;
-    }
-    for expr in select.group_by.iter().chain(&select.distinct_on) {
-        let is_output = matches!(expr, Expr::Column(name)
-            if output.contains(&ColumnIdentifierPath::reference_field_key(name)));
-        if !is_output {
-            reject_expr_physical_identity(expr, spaces, lateral_fields)?;
-        }
-    }
-    for expr in select.order.iter().map(|order| &order.expr) {
-        let is_output = matches!(expr, Expr::Column(name)
-            if output.contains(&ColumnIdentifierPath::reference_field_key(name)));
-        if !is_output {
-            reject_expr_physical_identity(expr, spaces, lateral_fields)?;
-        }
-    }
-    for expr in select.limit.iter().chain(&select.offset) {
-        reject_expr_physical_identity(expr, spaces, lateral_fields)?;
-    }
-    Ok(())
-}
-
-fn reject_expr_physical_identity(
-    expr: &Expr,
-    spaces: &[Namespace],
-    lateral_fields: &std::collections::HashSet<String>,
-) -> Result<(), CassieError> {
-    if expr.subquery_statement().is_some() {
-        return Ok(());
-    }
-    if let Expr::Column(name) = expr {
-        reject_physical_identity(name, spaces, lateral_fields)?;
-    }
-    expr.try_visit_children(|child| reject_expr_physical_identity(child, spaces, lateral_fields))
-}
-
-fn replace_hidden_group_outputs(
-    select: &mut SelectStatement,
-    spaces: &[Namespace],
-    lateral_fields: &std::collections::HashSet<String>,
-) -> Result<(), CassieError> {
-    for group in &mut select.group_by {
-        let Expr::Column(name) = group else {
-            continue;
-        };
-        if ColumnIdentifierPath::parse(name).is_ok_and(|path| path.is_qualified())
-            || reject_physical_identity(name, spaces, lateral_fields).is_ok()
-        {
-            continue;
-        }
-        let key = ColumnIdentifierPath::reference_field_key(name);
-        let mut matching = select.projection.iter().filter(|item| {
-            super::order_positions::alias_of(item)
-                .is_some_and(|alias| ColumnIdentifierPath::stored_field_key(alias) == key)
-        });
-        let Some(item) = matching.next() else {
-            continue;
-        };
-        if matching.next().is_some() {
-            return Err(CassieError::AmbiguousColumn(name.clone()));
-        }
-        *group = match item {
-            SelectItem::Column { name, .. } => Expr::Column(name.clone()),
-            SelectItem::Expr { expr, .. } => expr.clone(),
-            SelectItem::Function { function, .. } => Expr::Function(Box::new(function.clone())),
-            SelectItem::WindowFunction { .. } => {
-                return Err(CassieError::Unsupported(
-                    "a window output cannot be used in GROUP BY".into(),
-                ));
-            }
-            SelectItem::Wildcard => unreachable!("a wildcard has no output alias"),
-        };
-    }
-    Ok(())
 }
 
 #[path = "alias_nested.rs"]
@@ -936,7 +787,10 @@ fn expand_wildcard(
             *widths.entry(physical.as_str()).or_insert(0usize) += 1;
         }
         let mut positions = HashMap::new();
-        for (visible, physical) in &space.fields {
+        for (index, (visible, physical)) in space.fields.iter().enumerate() {
+            if space.identities.contains(&index) {
+                continue;
+            }
             let name = if single {
                 physical.clone()
             } else {

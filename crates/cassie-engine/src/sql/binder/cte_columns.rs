@@ -213,11 +213,7 @@ pub(super) fn derived_fields(
     catalog: &Catalog,
     scope: &super::CteScope<'_>,
 ) -> super::HashSet<String> {
-    use crate::types::row_identity::{
-        is_legacy_id_column, is_row_identity_column, LEGACY_ID_COLUMN,
-    };
     let mut names = Vec::new();
-    let mut identity = false;
     for item in &select.projection {
         let columns = matches!(item, super::SelectItem::Wildcard)
             .then(|| super::super::wildcard::star_fields(select, scope, catalog))
@@ -227,25 +223,10 @@ pub(super) fn derived_fields(
             continue;
         };
         for column in columns {
-            // Joined relations each have an identity, which is not ambiguous.
-            if is_row_identity_column(&column.name) {
-                if identity {
-                    continue;
-                }
-                identity = true;
-            }
             names.push(column.name);
         }
     }
-    let identity_alias = identity && !names.iter().any(|name| is_legacy_id_column(name));
-    if identity_alias {
-        names.push(LEGACY_ID_COLUMN.to_owned());
-    }
-    let mut fields = super::qualified_fields(alias, names);
-    if identity_alias {
-        fields.insert(super::IDENTITY_ALIAS_MARKER.to_owned());
-    }
-    fields
+    super::qualified_fields(alias, names)
 }
 
 /// Validation exposes the existing legacy identity alias until logical rewriting.
@@ -253,17 +234,10 @@ pub(super) fn source_fields(
     name: &str,
     binding: &super::super::CteBinding,
 ) -> super::HashSet<String> {
-    use crate::types::row_identity::LEGACY_ID_COLUMN;
-    let identity_alias = binding.has_implicit_identity();
-    let mut names = binding.visible.clone();
-    if identity_alias {
-        names.push(LEGACY_ID_COLUMN.to_owned());
-    }
-    let mut fields = super::qualified_fields(&crate::sql::cte_identity::qualifier(name), names);
-    if identity_alias {
-        fields.insert(super::IDENTITY_ALIAS_MARKER.to_owned());
-    }
-    fields
+    super::qualified_fields(
+        &crate::sql::cte_identity::qualifier(name),
+        binding.visible.clone(),
+    )
 }
 
 /// Returns a CTE's visible column names and the alias list stored on the

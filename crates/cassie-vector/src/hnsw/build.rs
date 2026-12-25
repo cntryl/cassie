@@ -136,17 +136,14 @@ impl GraphBuilder {
             }
         }
         let index = u32::try_from(self.nodes.len()).expect("node count fits u32");
-        let selected = layers.clone();
         self.nodes.push(DenseNode {
             id: record.id,
             magnitude: record.magnitude,
             query,
-            layers,
+            layers: vec![Vec::new(); layers.len()],
         });
-        for (layer, neighbors) in selected.into_iter().enumerate() {
-            for neighbor in neighbors {
-                self.add_neighbor(neighbor, index, layer);
-            }
+        for (layer, neighbors) in layers.into_iter().enumerate() {
+            self.connect(index, layer, &neighbors);
         }
         if level > self.max_layer || self.entry_point.is_none() {
             self.max_layer = level;
@@ -154,15 +151,40 @@ impl GraphBuilder {
         }
     }
 
-    fn add_neighbor(&mut self, target: u32, neighbor: u32, layer: usize) {
-        let links = &mut self.nodes[target as usize].layers;
-        if links.len() <= layer {
-            return;
+    /// Add each reciprocal pair only when it is attempted. A transfer can
+    /// already have filled the new node's remaining slots.
+    fn connect(&mut self, index: u32, layer: usize, neighbors: &[u32]) {
+        for &neighbor in neighbors {
+            let links = &mut self.nodes[index as usize].layers[layer];
+            if links.len() >= self.m {
+                break;
+            }
+            if links.contains(&neighbor) {
+                continue;
+            }
+            links.push(neighbor);
+            self.nodes[neighbor as usize].layers[layer].push(index);
+            self.prune_neighbors(neighbor, index, layer);
         }
-        if !links[layer].contains(&neighbor) {
-            links[layer].push(neighbor);
+        // A saturated neighborhood can reject every incoming pair. Split
+        // one existing edge without disconnecting its two endpoints.
+        if self.m >= 2 && self.nodes[index as usize].layers[layer].is_empty() {
+            if let Some(&anchor) = neighbors.first() {
+                let other = self.nodes[anchor as usize].layers[layer][0];
+                self.replace_link(anchor, other, index, layer);
+                self.replace_link(other, anchor, index, layer);
+                self.nodes[index as usize].layers[layer].extend([anchor, other]);
+            }
         }
-        self.prune_neighbors(target, layer);
+    }
+
+    fn replace_link(&mut self, from: u32, old: u32, next: u32, layer: usize) {
+        let links = &mut self.nodes[from as usize].layers[layer];
+        let link = links
+            .iter_mut()
+            .find(|link| **link == old)
+            .expect("reciprocal link");
+        *link = next;
     }
 
     fn select_neighbors(&self, candidates: Vec<Candidate>) -> Vec<u32> {
@@ -189,7 +211,7 @@ impl GraphBuilder {
 
     /// Gives up links until `m` are left. The other end drops its link back, so links stay
     /// symmetric and deletion only has to repair the deleted node's own neighbors.
-    fn prune_neighbors(&mut self, target: u32, layer: usize) {
+    fn prune_neighbors(&mut self, target: u32, added: u32, layer: usize) {
         while self.nodes[target as usize].layers[layer].len() > self.m {
             let links = &self.nodes[target as usize].layers[layer];
             let mut ranked = links
@@ -218,21 +240,25 @@ impl GraphBuilder {
                 Ok((index, connected)) => (ranked[index].1, connected),
                 Err(never) => match never {},
             };
+            let dropped = if connected || self.hand_over(dropped, target, layer) {
+                dropped
+            } else {
+                added
+            };
             self.nodes[target as usize].layers[layer].retain(|&link| link != dropped);
-            if let Some(links) = self.nodes[dropped as usize].layers.get_mut(layer) {
-                links.retain(|&link| link != target);
-            }
-            if !connected {
-                self.hand_over(dropped, target, layer);
-            }
+            self.nodes[dropped as usize].layers[layer].retain(|&link| link != target);
         }
     }
 
     /// Links `dropped` to the neighbor of `target` that is nearest to it and has room.
-    fn hand_over(&mut self, dropped: u32, target: u32, layer: usize) {
+    fn hand_over(&mut self, dropped: u32, target: u32, layer: usize) -> bool {
         let nearest = self.nodes[target as usize].layers[layer]
             .iter()
-            .filter(|&&other| self.nodes[other as usize].layers[layer].len() < self.m)
+            .filter(|&&other| {
+                other != dropped
+                    && self.nodes[other as usize].layers[layer].len() < self.m
+                    && !self.nodes[dropped as usize].layers[layer].contains(&other)
+            })
             .map(|&index| Candidate {
                 distance: self.distance_between(dropped, index),
                 index,
@@ -241,7 +267,9 @@ impl GraphBuilder {
         if let Some(Candidate { index, .. }) = nearest {
             self.nodes[index as usize].layers[layer].push(dropped);
             self.nodes[dropped as usize].layers[layer].push(index);
+            return true;
         }
+        false
     }
 
     fn greedy_layer_search(&self, query: &GraphDistanceQuery, entry: u32, layer: usize) -> u32 {

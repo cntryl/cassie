@@ -233,7 +233,7 @@ where
 
     /// Gives up links of `target` until `m` are left. The other end drops its link back, so links
     /// stay symmetric.
-    fn prune(&mut self, target: &str, layer: usize) -> MaintainResult<(), E> {
+    fn prune(&mut self, target: &str, added: &str, layer: usize) -> MaintainResult<(), E> {
         loop {
             let links = self.links(target, layer)?;
             if links.len() <= self.m {
@@ -246,25 +246,32 @@ where
                 Ok(theirs.is_some_and(|theirs| theirs.iter().any(|link| links.contains(link))))
             })?;
             let (_, dropped) = &ranked[dropped];
+            let dropped = if connected || self.hand_over(dropped, target, layer)? {
+                dropped.as_str()
+            } else {
+                added
+            };
             self.remove_link(target, dropped, layer)?;
             self.remove_link(dropped, target, layer)?;
-            if !connected {
-                self.hand_over(dropped, target, layer)?;
-            }
         }
     }
 
     /// Links `dropped` to the neighbor of `target` that is nearest to it and has room.
-    fn hand_over(&mut self, dropped: &str, target: &str, layer: usize) -> MaintainResult<(), E> {
+    fn hand_over(&mut self, dropped: &str, target: &str, layer: usize) -> MaintainResult<bool, E> {
         let query = self.query_of(dropped)?;
         let others = self.links(target, layer)?;
+        let linked = self.links(dropped, layer)?;
         for (_, other) in self.ranked(&query, others)? {
-            if self.links(&other, layer)?.len() < self.m {
+            if other != dropped
+                && !linked.contains(&other)
+                && self.links(&other, layer)?.len() < self.m
+            {
                 self.push_link(dropped, &other, layer)?;
-                return self.push_link(&other, dropped, layer);
+                self.push_link(&other, dropped, layer)?;
+                return Ok(true);
             }
         }
-        Ok(())
+        Ok(false)
     }
 
     /// Loads `ids` and puts them in ascending order of distance.
@@ -422,22 +429,18 @@ where
                 layers[layer] = neighbors::select(ranked, self.m, self.distances())?;
             }
         }
-        let selected = layers.clone();
         self.cache.insert(
             record.id.clone(),
             Some(HnswGraphNode {
                 id: record.id.clone(),
                 vector: record.values.clone(),
                 magnitude: record.magnitude,
-                layers,
+                layers: vec![Vec::new(); layers.len()],
             }),
         );
         self.dirty.insert(record.id.clone());
-        for (layer, neighbors) in selected.into_iter().enumerate() {
-            for neighbor in neighbors {
-                self.push_link(&neighbor, &record.id, layer)?;
-                self.prune(&neighbor, layer)?;
-            }
+        for (layer, neighbors) in layers.into_iter().enumerate() {
+            self.connect(&record.id, layer, &neighbors)?;
         }
         if self.entry_point.is_none() || level > self.max_layer {
             self.max_layer = level;
@@ -448,6 +451,40 @@ where
             counts[level] = counts[level].saturating_add(1);
         }
         self.fold(&record.id, &record.values, record.magnitude);
+        Ok(())
+    }
+
+    /// Publish only reciprocal links. If the new node is isolated, replace
+    /// an edge of the nearest existing node with a path through the new one.
+    fn connect(&mut self, id: &str, layer: usize, neighbors: &[String]) -> MaintainResult<(), E> {
+        for neighbor in neighbors {
+            let links = self.links(id, layer)?;
+            if links.len() >= self.m {
+                break;
+            }
+            if links.contains(neighbor) {
+                continue;
+            }
+            self.push_link(id, neighbor, layer)?;
+            self.push_link(neighbor, id, layer)?;
+            self.prune(neighbor, id, layer)?;
+        }
+        if self.m >= 2 && self.links(id, layer)?.is_empty() {
+            if let Some(anchor) = neighbors.first() {
+                let Some(other) = self.links(anchor, layer)?.into_iter().next() else {
+                    return inconsistent("missing-anchor-link");
+                };
+                if !self.links(&other, layer)?.contains(anchor) {
+                    return inconsistent("asymmetric-anchor-link");
+                }
+                self.remove_link(anchor, &other, layer)?;
+                self.remove_link(&other, anchor, layer)?;
+                self.push_link(anchor, id, layer)?;
+                self.push_link(&other, id, layer)?;
+                self.push_link(id, anchor, layer)?;
+                self.push_link(id, &other, layer)?;
+            }
+        }
         Ok(())
     }
 
@@ -551,8 +588,8 @@ where
             if let Some((_, member, other)) = nearest {
                 self.push_link(member, other, layer)?;
                 self.push_link(other, member, layer)?;
-                self.prune(member, layer)?;
-                self.prune(other, layer)?;
+                self.prune(member, other, layer)?;
+                self.prune(other, member, layer)?;
             }
         }
         Ok(())

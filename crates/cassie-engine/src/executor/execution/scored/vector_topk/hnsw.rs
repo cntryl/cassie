@@ -44,7 +44,15 @@ pub(super) fn execute_hnsw_vector_top_k(
     };
     let top_needed = spec.top_needed();
     let adaptive = adaptive_candidate_decision(cassie, &spec.collection, top_needed)?;
-    let candidate_limit = options.ef_search.max(top_needed.saturating_mul(64)).min(
+    // With m = 2, a connected layer is a chain or ring. The same search
+    // width covers less of the neighborhood than in a branching graph.
+    let width = options.ef_search.max(top_needed.saturating_mul(64));
+    let width = if options.m == 2 {
+        width.saturating_mul(2)
+    } else {
+        width
+    };
+    let candidate_limit = width.min(
         cassie
             .runtime
             .limits()

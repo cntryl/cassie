@@ -37,8 +37,8 @@ pub use incremental::{
 pub use nearest::retain_possible_nearest;
 pub use validation::graph_validity_violation;
 
-/// Graphs of version 1 kept only the nearest links of a node and could fall apart.
-pub const HNSW_GRAPH_VERSION: u32 = 2;
+/// Earlier graphs can contain isolated nodes after pruning a saturated neighbor.
+pub const HNSW_GRAPH_VERSION: u32 = 3;
 const MAX_DETERMINISTIC_LAYER: usize = 16;
 
 #[derive(Debug, Clone, PartialEq)]

@@ -56,7 +56,7 @@ fn should_describe_selected_extension_catalog_fields() {
                 ("proname".to_owned(), 25),
                 ("prorettype".to_owned(), 26),
                 ("pronamespace".to_owned(), 26),
-                ("prokind".to_owned(), 25),
+                ("prokind".to_owned(), 18),
                 ("prolang".to_owned(), 26),
             ]
         );

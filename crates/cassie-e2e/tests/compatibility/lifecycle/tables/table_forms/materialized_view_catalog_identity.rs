@@ -49,7 +49,7 @@ async fn assert_initial_materialized_view_catalog_rows(client: &tokio_postgres::
         .await
         .expect("read the materialized-view relation identity");
     let relation_oid: i64 = relation.get(0);
-    assert_eq!(relation.get::<_, String>(1), "m");
+    assert_eq!(relation.get::<_, i8>(1), b'm'.cast_signed());
     assert_eq!(relation.get::<_, i32>(2), 2);
     assert_eq!(relation.get::<_, String>(3), "compat_mv_catalog");
     let namespace_oid: i64 = relation.get(4);
@@ -181,7 +181,7 @@ async fn assert_renamed_materialized_view_identity(
         .await
         .expect("read the renamed relation identity");
     assert_eq!(renamed.get::<_, i64>(0), relation_oid);
-    assert_eq!(renamed.get::<_, String>(1), "m");
+    assert_eq!(renamed.get::<_, i8>(1), b'm'.cast_signed());
     assert_eq!(refreshed_oid, relation_oid);
 
     let renamed_regclass: u32 = client

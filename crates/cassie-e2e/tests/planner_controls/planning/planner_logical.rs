@@ -222,7 +222,14 @@ fn should_keep_collection_clause_values_in_logical_plan() {
 
             // Assert
             assert_eq!(logical.collection, "planner_clauses");
-            assert!(matches!(&logical.projection[..], [SelectItem::Wildcard]));
+            assert_eq!(logical.projection.len(), 2);
+            for (item, expected) in logical.projection.iter().zip(["title", "body"]) {
+                assert!(matches!(
+                    item,
+                    SelectItem::Column { name, alias }
+                        if name == expected && alias.as_deref() == Some(expected)
+                ));
+            }
             assert_eq!(logical.limit_value(), Some(1));
             assert_eq!(logical.offset_value(), Some(2));
             assert_eq!(logical.order.len(), 1);

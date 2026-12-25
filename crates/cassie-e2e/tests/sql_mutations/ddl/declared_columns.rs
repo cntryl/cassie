@@ -249,6 +249,31 @@ fn age(fixture: &SqlFixture) {
 }
 
 #[test]
+fn should_keep_explicit_identity_columns_and_shadowing_ctes_in_insert_sources() {
+    // Arrange
+    let fixture = sql_fixture("declared_columns_older_source_identity", SETUP);
+    age(&fixture);
+    fixture
+        .execute("CREATE TABLE copied (id TEXT, a TEXT, b TEXT)")
+        .expect("target");
+
+    // Act
+    fixture
+        .execute("INSERT INTO copied SELECT id, a, b FROM m")
+        .expect("explicit columns");
+    fixture
+        .execute(
+            "WITH m AS (SELECT 'cte' AS id, '3' AS a, '4' AS b) INSERT INTO copied SELECT * FROM m",
+        )
+        .expect("CTE shadows view");
+
+    // Assert
+    let rows = fixture.rows("SELECT id, a, b FROM copied ORDER BY a");
+    assert_eq!(rows[0], fixture.rows("SELECT id, a, b FROM m")[0]);
+    assert_eq!(rows[1], [text("cte"), text("3"), text("4")]);
+}
+
+#[test]
 fn should_keep_the_columns_of_an_earlier_materialized_view() {
     // Arrange
     let fixture = sql_fixture("declared_columns_earlier", SETUP);

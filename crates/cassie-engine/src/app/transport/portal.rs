@@ -5,7 +5,7 @@ use crate::app::{Cassie, CassieSession, PortalReadSpec};
 use crate::executor::batch::BatchRow;
 use crate::runtime::PgwireQueryAdmission;
 use crate::sql::ast::{ParsedStatement, QueryStatement, SelectItem, SelectStatement};
-use crate::types::row_identity::{is_identity_reference, ROW_IDENTITY_COLUMN};
+use crate::types::row_identity::ROW_IDENTITY_COLUMN;
 use crate::types::Value;
 use cassie_runtime::controls::{QueryCancellationHandle, QueryExecutionControls};
 use cassie_runtime::CassieError;
@@ -279,7 +279,6 @@ fn portal_projection_values<'a>(
     row: &'a BatchRow,
     schema: Option<&'a cassie_catalog::CollectionSchema>,
 ) -> impl Iterator<Item = &'a Value> + Clone {
-    let schema_has_id = schema.is_some_and(cassie_catalog::CollectionSchema::declares_id);
     select.projection.iter().flat_map(move |item| {
         let wildcard = matches!(item, SelectItem::Wildcard);
         let column = match item {
@@ -287,23 +286,14 @@ fn portal_projection_values<'a>(
             | SelectItem::Expr {
                 expr: crate::sql::ast::Expr::Column(name),
                 ..
-            } => Some(if is_identity_reference(name, schema_has_id) {
-                ROW_IDENTITY_COLUMN
-            } else {
-                name.as_str()
-            }),
+            } => Some(name.as_str()),
             _ => None,
         };
-        (wildcard && !schema_has_id)
-            .then_some(ROW_IDENTITY_COLUMN)
+        schema
             .into_iter()
-            .chain(
-                schema
-                    .into_iter()
-                    .flat_map(|schema| &schema.fields)
-                    .filter(move |_| wildcard)
-                    .map(|field| field.name.as_str()),
-            )
+            .flat_map(|schema| &schema.fields)
+            .filter(move |_| wildcard)
+            .map(|field| field.name.as_str())
             .chain(column)
             .map(move |name| row.get(name).unwrap_or(&Value::Null))
     })

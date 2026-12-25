@@ -27,6 +27,9 @@ pub(in crate::sql::binder) fn resolved_set_type(
             right.clone()
         });
     }
+    if right == &DataType::Null {
+        return Some(left.clone());
+    }
     common_set_numeric_type(left, right)
 }
 

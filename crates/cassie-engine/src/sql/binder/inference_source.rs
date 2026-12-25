@@ -1,17 +1,60 @@
-//! Keep the fields exported by a source distinct from name lookup aliases.
+//! The authoritative SQL shape of every relation source.
+//!
+//! A source column has one visible SQL name, one physical row key and one set
+//! of relation qualifiers. Output schemas and expression-lookup schemas are
+//! projections of that shape; they must not independently invent identities or
+//! column spellings.
 use super::{infer_select_schema_with_outer, relation_output_schema};
 use super::{Catalog, DataType, FieldSchema, HashMap, QuerySource, Schema};
 use cassie_runtime::CassieError;
 
+#[derive(Clone, Debug)]
+pub(super) struct SourceField {
+    pub(super) visible: String,
+    pub(super) physical: String,
+    pub(super) qualifiers: Vec<String>,
+    pub(super) data_type: DataType,
+    pub(super) nullable: bool,
+}
+
+impl SourceField {
+    fn from_field(field: FieldSchema, qualifiers: Vec<String>) -> Self {
+        let physical = crate::sql::ColumnIdentifierPath::stored_field_key(&field.name);
+        Self {
+            visible: field.name,
+            physical,
+            qualifiers,
+            data_type: field.data_type,
+            nullable: field.nullable,
+        }
+    }
+
+    fn output(&self) -> FieldSchema {
+        FieldSchema {
+            name: self.visible.clone(),
+            data_type: self.data_type.clone(),
+            nullable: self.nullable,
+        }
+    }
+}
+
 pub(super) struct SourceSchemas {
+    pub(super) fields: Vec<SourceField>,
     pub(super) output: Schema,
     pub(super) lookup: Schema,
 }
 
 impl SourceSchemas {
-    fn new(output: Schema, qualifier: Option<&str>) -> Self {
-        let lookup = qualifier.map_or_else(|| output.clone(), |name| qualify_schema(&output, name));
-        Self { output, lookup }
+    fn new(fields: Vec<SourceField>, qualify: bool) -> Self {
+        let output = Schema {
+            fields: fields.iter().map(SourceField::output).collect(),
+        };
+        let lookup = lookup_schema(&fields, qualify);
+        Self {
+            fields,
+            output,
+            lookup,
+        }
     }
 }
 
@@ -62,11 +105,13 @@ fn infer_collection_schemas(
     qualify: bool,
 ) -> Result<SourceSchemas, CassieError> {
     let output = collection_schema(catalog, cte_schemas, name)?;
-    let mut schemas = SourceSchemas::new(output, None);
-    if qualify {
-        append_collection_qualifiers(&schemas.output, name, &mut schemas.lookup);
-    }
-    Ok(schemas)
+    let qualifiers = crate::catalog::qualifier_variants(name);
+    let fields = output
+        .fields
+        .into_iter()
+        .map(|field| SourceField::from_field(field, qualifiers.clone()))
+        .collect();
+    Ok(SourceSchemas::new(fields, qualify))
 }
 
 pub(super) fn infer_source_schemas(
@@ -79,19 +124,20 @@ pub(super) fn infer_source_schemas(
     outer_fields: Option<&Schema>,
 ) -> Result<SourceSchemas, CassieError> {
     let inferred = match source {
-        QuerySource::Values { rows } => SourceSchemas::new(
-            super::super::values::schema(rows, user_functions, parameter_types)?,
-            None,
-        ),
+        QuerySource::Values { rows } => {
+            let fields = super::super::values::schema(rows, user_functions, parameter_types)?
+                .fields
+                .into_iter()
+                .map(|field| SourceField::from_field(field, Vec::new()))
+                .collect();
+            SourceSchemas::new(fields, false)
+        }
         QuerySource::Aliased {
             source,
             alias,
             column_aliases,
         } => {
-            let SourceSchemas {
-                mut output,
-                mut lookup,
-            } = infer_source_schemas(
+            let inner = infer_source_schemas(
                 source,
                 catalog,
                 cte_schemas,
@@ -100,14 +146,29 @@ pub(super) fn infer_source_schemas(
                 parameter_types,
                 outer_fields,
             )?;
-            preserve_alias_identity(source, catalog, &mut lookup);
-            let lookup = qualify_schema(&lookup, &cassie_binder::aliases::qualifier(alias));
             let listed =
                 super::super::column_list::written_list(source, column_aliases, &[], catalog);
-            for (field, alias) in output.fields.iter_mut().zip(&listed) {
-                field.name.clone_from(alias);
+            if listed.len() > inner.fields.len() {
+                return Err(CassieError::Planner(
+                    "relation alias list has more names than source columns".into(),
+                ));
             }
-            SourceSchemas { output, lookup }
+            let qualifier = cassie_binder::aliases::qualifier(alias);
+            let visible_qualifier = crate::sql::ColumnIdentifierPath::parse(alias)
+                .map_or_else(|_| alias.to_owned(), |path| path.namespace_key());
+            let fields = inner
+                .fields
+                .into_iter()
+                .enumerate()
+                .map(|(index, mut field)| {
+                    if let Some(name) = listed.get(index) {
+                        field.visible.clone_from(name);
+                    }
+                    field.qualifiers = vec![qualifier.clone(), visible_qualifier.clone()];
+                    field
+                })
+                .collect();
+            SourceSchemas::new(fields, true)
         }
         QuerySource::TableSample { source, .. } => infer_source_schemas(
             source,
@@ -126,27 +187,33 @@ pub(super) fn infer_source_schemas(
                 .get(name)
                 .cloned()
                 .ok_or_else(|| CassieError::CollectionNotFound(name.clone()))?;
-            let qualifier = qualify.then(|| crate::sql::cte_identity::qualifier(name));
-            SourceSchemas::new(output, qualifier.as_deref())
-        }
-        QuerySource::SingleRow => SourceSchemas::new(Schema { fields: Vec::new() }, None),
-        QuerySource::TableFunction { name, .. } => {
-            let output = Schema {
-                fields: super::super::table_functions::typed_columns(
-                    source,
-                    outer_fields,
-                    user_functions,
-                    parameter_types,
-                )?
+            let qualifier = crate::sql::cte_identity::qualifier(name);
+            let fields = output
+                .fields
                 .into_iter()
-                .map(|(name, data_type)| FieldSchema {
-                    name,
-                    data_type,
-                    nullable: true,
-                })
-                .collect(),
-            };
-            SourceSchemas::new(output, qualify.then_some(name.as_str()))
+                .map(|field| SourceField::from_field(field, vec![qualifier.clone(), name.clone()]))
+                .collect();
+            SourceSchemas::new(fields, true)
+        }
+        QuerySource::SingleRow => SourceSchemas::new(Vec::new(), false),
+        QuerySource::TableFunction { name, .. } => {
+            let qualifiers = vec![name.clone()];
+            let fields = super::super::table_functions::typed_columns(
+                source,
+                outer_fields,
+                user_functions,
+                parameter_types,
+            )?
+            .into_iter()
+            .map(|(name, data_type)| SourceField {
+                visible: name.clone(),
+                physical: crate::sql::ColumnIdentifierPath::stored_field_key(&name),
+                qualifiers: qualifiers.clone(),
+                data_type,
+                nullable: true,
+            })
+            .collect();
+            SourceSchemas::new(fields, true)
         }
         QuerySource::Subquery {
             alias,
@@ -161,7 +228,12 @@ pub(super) fn infer_source_schemas(
                 parameter_types,
                 if *lateral { outer_fields } else { None },
             )?;
-            SourceSchemas::new(output, Some(alias))
+            let fields = output
+                .fields
+                .into_iter()
+                .map(|field| SourceField::from_field(field, vec![alias.clone()]))
+                .collect();
+            SourceSchemas::new(fields, true)
         }
         QuerySource::Join { left, right, .. } => infer_join_source_schemas(
             left,
@@ -208,9 +280,8 @@ fn infer_join_source_schemas(
         parameter_types,
         Some(&lateral_scope),
     )?;
-    left_schema.output.fields.extend(right_schema.output.fields);
-    left_schema.lookup.fields.extend(right_schema.lookup.fields);
-    Ok(left_schema)
+    left_schema.fields.extend(right_schema.fields);
+    Ok(SourceSchemas::new(left_schema.fields, true))
 }
 
 fn collection_schema(
@@ -223,7 +294,29 @@ fn collection_schema(
     {
         return Ok(cte.clone());
     }
-    relation_output_schema(catalog, name)
+    let output = relation_output_schema(catalog, name)?;
+    Ok(visible_relation_schema(catalog, name.as_str(), output))
+}
+
+fn visible_relation_schema(catalog: &Catalog, name: &str, mut output: Schema) -> Schema {
+    let base_without_declared_id = crate::catalog::virtual_views::schema(name).is_none()
+        && catalog.get_view(name).is_none()
+        && catalog.get_materialized_projection(name).is_none()
+        && catalog
+            .get_schema(name)
+            .is_some_and(|schema| !schema.declares_id());
+    if base_without_declared_id {
+        output.fields.retain(|field| {
+            !crate::types::row_identity::is_legacy_id_column(&field.name)
+                || catalog.get_schema(name).is_some_and(|schema| {
+                    schema
+                        .fields
+                        .iter()
+                        .any(|declared| declared.name == field.name)
+                })
+        });
+    }
+    output
 }
 
 pub(in crate::sql::binder) fn append_source_qualifiers(
@@ -241,7 +334,7 @@ pub(in crate::sql::binder) fn append_source_qualifiers(
             append_source_qualifiers(left, catalog, cte_schemas, schema)?;
             append_source_qualifiers(right, catalog, cte_schemas, schema)?;
         }
-        QuerySource::Aliased { .. } => super::aliases::append_visible_fields(source, schema),
+        QuerySource::Aliased { .. } => {}
         _ => {}
     }
     Ok(())
@@ -265,36 +358,40 @@ fn append_collection_qualifiers(
     }
 }
 
-fn qualify_schema(schema: &Schema, qualifier: &str) -> Schema {
-    let qualifier = qualifier.to_ascii_lowercase();
-    let mut fields = Vec::with_capacity(schema.fields.len() * 2);
-    for field in &schema.fields {
-        let key = crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key();
-        fields.push(field.clone());
-        fields.push(FieldSchema {
-            name: format!("{qualifier}.{key}"),
-            data_type: field.data_type.clone(),
-            nullable: field.nullable,
-        });
-    }
-    Schema { fields }
-}
-
-fn preserve_alias_identity(source: &QuerySource, catalog: &Catalog, schema: &mut Schema) {
-    if let QuerySource::Collection(name) = source {
-        if catalog
-            .get_schema(name)
-            .is_some_and(|schema| !schema.declares_id())
-        {
-            if let Some(first) = schema.fields.first_mut() {
-                first.name = "_id".into();
+fn lookup_schema(fields: &[SourceField], qualify: bool) -> Schema {
+    let mut lookup = Vec::new();
+    for field in fields {
+        push_lookup(&mut lookup, field, &field.physical);
+        if field.visible != field.physical {
+            push_lookup(&mut lookup, field, &field.visible);
+        }
+        if qualify {
+            for qualifier in &field.qualifiers {
+                push_lookup(
+                    &mut lookup,
+                    field,
+                    &format!("{qualifier}.{}", field.physical),
+                );
+                if field.visible != field.physical {
+                    push_lookup(
+                        &mut lookup,
+                        field,
+                        &format!("{qualifier}.{}", field.visible),
+                    );
+                }
             }
-        } else {
-            schema.fields.push(FieldSchema {
-                name: "_id".into(),
-                data_type: DataType::Text,
-                nullable: true,
-            });
         }
     }
+    Schema { fields: lookup }
+}
+
+fn push_lookup(fields: &mut Vec<FieldSchema>, source: &SourceField, name: &str) {
+    if fields.iter().any(|field| field.name == name) {
+        return;
+    }
+    fields.push(FieldSchema {
+        name: name.to_owned(),
+        data_type: source.data_type.clone(),
+        nullable: source.nullable,
+    });
 }

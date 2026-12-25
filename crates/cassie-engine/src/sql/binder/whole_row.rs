@@ -51,17 +51,36 @@ fn scope_for(
     // Reads never revalidate stored values, so the row type is unconstrained.
     let row_type =
         cassie_catalog::user_types::relation_row_type_unconstrained(catalog, &canonical)?;
-    let schema = catalog.get_schema(&canonical)?;
+    let schema_types = if let Some(view) = catalog.get_view(&canonical) {
+        view.schema
+            .fields
+            .into_iter()
+            .map(|field| (field.name, field.data_type))
+            .collect()
+    } else if let Some(materialized) = catalog
+        .get_materialized_projection(&canonical)
+        .and_then(|projection| projection.materialized)
+    {
+        materialized
+            .output_schema
+            .fields
+            .into_iter()
+            .map(|field| (field.name, field.data_type))
+            .collect()
+    } else {
+        catalog
+            .get_schema(&canonical)?
+            .fields
+            .into_iter()
+            .map(|field| (field.name, field.data_type))
+            .collect()
+    };
     let binding = alias.map_or_else(|| crate::catalog::local_name(&canonical), str::to_owned);
     Some(RowScope {
         binding: binding.to_ascii_lowercase(),
         row_type,
         listed: listed.to_vec(),
-        schema_types: schema
-            .fields
-            .into_iter()
-            .map(|field| (field.name, field.data_type))
-            .collect(),
+        schema_types,
     })
 }
 

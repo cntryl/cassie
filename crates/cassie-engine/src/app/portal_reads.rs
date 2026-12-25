@@ -30,7 +30,20 @@ impl Cassie {
                 | SelectItem::Expr {
                     expr: crate::sql::ast::Expr::Column(name),
                     ..
-                } => source_fields.push(name.clone()),
+                } => {
+                    let physical = self.catalog.get_schema(collection).and_then(|schema| {
+                        schema.fields.iter().find_map(|field| {
+                            crate::sql::ColumnIdentifierPath::matches_stored_field(
+                                name,
+                                &field.name,
+                            )
+                            .then(|| field.name.clone())
+                        })
+                    });
+                    source_fields.push(physical.unwrap_or_else(|| {
+                        crate::sql::ColumnIdentifierPath::stored_row_field_key(name)
+                    }));
+                }
                 _ => return Ok(None),
             }
         }

@@ -1,8 +1,8 @@
 //! The positions that the binder resolves: the keys of `DISTINCT ON` that are
 //! integers, and the `ORDER BY` positions that the parser leaves to it, those at
 //! or after a `*` and those whose column another item's alias hides. A position
-//! counts the columns that PostgreSQL shows, so it passes over the row identity
-//! that a table without an `id` column adds to `*`.
+//! counts the columns in the SQL output shape; a physical row identity is never
+//! an output column.
 //!
 //! A position stands for one output column, while a bare name in `ORDER BY`
 //! stands for the output of that name. So where another output takes the name of
@@ -16,7 +16,6 @@ use crate::executor::sort::alias_expr;
 use crate::sql::ast::OrderPosition;
 use crate::sql::projection_slot::ProjectionSlot;
 use crate::sql::ColumnIdentifierPath;
-use crate::types::row_identity::is_row_identity_column;
 use cassie_runtime::CassieError;
 
 /// One output column of the list as written.
@@ -25,14 +24,6 @@ struct Output {
     item: usize,
     /// The bound column that a `*` stands for here.
     starred: Option<String>,
-    /// Whether it is a row identity that PostgreSQL does not show.
-    hidden: bool,
-}
-
-/// Whether the bound column `name` holds the row identity of a table.
-fn is_row_identity(name: &str) -> bool {
-    let name = ProjectionSlot::parse(name).map_or(name, |slot| slot.column);
-    ColumnIdentifierPath::parse(name).is_ok_and(|path| is_row_identity_column(path.final_name()))
 }
 
 /// The output columns of a query that has a position to resolve.
@@ -94,12 +85,9 @@ pub(super) fn written(
             }
             _ => {
                 // `JOIN USING` has spelled out its own `*` by now.
-                let hidden = matches!(written, SelectItem::Column { name, alias: Some(alias) }
-                    if alias == "id" && is_row_identity(name));
                 outputs.push(Output {
                     item,
                     starred: None,
-                    hidden,
                 });
                 continue;
             }
@@ -107,7 +95,6 @@ pub(super) fn written(
         outputs.extend(starred.into_iter().filter_map(|column| match column {
             SelectItem::Column { name, .. } => Some(Output {
                 item,
-                hidden: is_row_identity(&name),
                 starred: Some(name),
             }),
             _ => None,
@@ -142,18 +129,11 @@ impl Outputs {
         set: bool,
         fields: &HashSet<String>,
     ) -> Result<(), CassieError> {
-        let shown = self
-            .columns
-            .iter()
-            .enumerate()
-            .filter(|(_, output)| !output.hidden)
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
         let column_at = |position: i64| {
             usize::try_from(position)
                 .ok()
                 .and_then(|position| position.checked_sub(1))
-                .and_then(|position| shown.get(position).copied())
+                .filter(|position| *position < self.columns.len())
         };
         for &(key, position) in &self.distinct {
             let index = column_at(position).ok_or_else(|| not_in_list("DISTINCT ON", position))?;

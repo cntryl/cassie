@@ -6,7 +6,7 @@ use crate::executor::filter;
 use crate::executor::filter::SearchContext;
 use crate::executor::QueryError;
 use crate::sql::ast::{Expr, SelectItem};
-use crate::types::row_identity::{is_legacy_id_column, is_row_identity_column};
+use crate::types::row_identity::is_row_identity_column;
 use crate::types::{ColumnName, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -152,20 +152,13 @@ impl CompiledProjection {
         for op in &self.ops {
             match op {
                 ProjectionOp::Wildcard => {
-                    // A row carries the internal identity only under `_id`
-                    // (see `scan::push_row_identity`). A row that also has an
-                    // `id` entry got it from a schema that declares its own
-                    // `id` field, so `_id` is internal working state there and
-                    // is excluded from `SELECT *`. Without such an entry `_id`
-                    // is itself what `SELECT *` reports as `id`, so it stays.
-                    let hide_internal_identity = row
-                        .entries()
-                        .iter()
-                        .any(|(name, _)| is_legacy_id_column(name));
+                    // Relation binding expands carried wildcards. The wildcard
+                    // that reaches this path reads a physical table row, where
+                    // `_id` is working state rather than SQL output.
                     projected.extend(row.entries().iter().filter_map(|(name, value)| {
                         if name.starts_with('\0')
                             || is_window_value_key(name)
-                            || (hide_internal_identity && is_row_identity_column(name))
+                            || is_row_identity_column(name)
                         {
                             None
                         } else {
@@ -429,15 +422,11 @@ fn project_owned_row(row: BatchRow, ops: &[ProjectionOp], output: &mut OutputRow
     for op in ops {
         match op {
             ProjectionOp::Wildcard => {
-                // Same rule as `project_rows`' wildcard branch above; the two
-                // paths are chosen by plan shape alone and must produce
-                // identically wide rows for the same query.
-                let hide_internal_identity =
-                    entries.iter().any(|(name, _)| is_legacy_id_column(name));
+                // Keep the two projection paths identical in width.
                 for (name, value) in &mut entries {
                     if name.starts_with('\0')
                         || is_window_value_key(name)
-                        || (hide_internal_identity && is_row_identity_column(name))
+                        || is_row_identity_column(name)
                     {
                         continue;
                     }

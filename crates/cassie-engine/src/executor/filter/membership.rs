@@ -20,7 +20,20 @@ pub(super) fn eval_in_list_expr<R: RowAccess + ?Sized>(
             Some(_) => None,
             None => {
                 let right = eval_scalar_with_context(row, value, context)?;
-                extended_ops::compare_records(&left, &right, controls)?
+                let ordering = if matches!(
+                    (&left, &right),
+                    (ScalarValue::Array(_), ScalarValue::Array(_))
+                ) {
+                    binary_expr::compare_array_operands(
+                        row,
+                        (expr, &left),
+                        (value, &right),
+                        context,
+                    )?
+                } else {
+                    extended_ops::compare_records(&left, &right, controls)?
+                };
+                ordering
                     .map(std::cmp::Ordering::is_eq)
                     .or_else(|| eq_value(&left, &right, controls))
             }

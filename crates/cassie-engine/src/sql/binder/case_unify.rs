@@ -301,11 +301,9 @@ pub(super) fn unify_case_results(expr: &Expr, type_of: &dyn Fn(&Expr) -> Option<
                 return result.clone();
             }
             Expr::Cast {
-                expr: Box::new(Expr::Case {
-                    operand: None,
-                    branches: Vec::new(),
-                    else_expr: Some(Box::new(result.clone())),
-                }),
+                // An unknown literal is input to the selected common type.
+                // Validate it at binding even when this branch is unreachable.
+                expr: Box::new(result.clone()),
                 data_type: common.clone(),
                 source_type: Some(DataType::Text),
                 identity: crate::sql::ast::CastIdentity::Scalar,

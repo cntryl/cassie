@@ -181,10 +181,6 @@ fn should_refuse_arguments_as_the_pattern_functions_do() {
             "SELECT regexp_substr('abc', 'b', 1, 1, '', -1)",
             "invalid value for parameter \"subexpr\": -1",
         ),
-        (
-            "SELECT regexp_match('xyzzy', '(y*?)(z+)')",
-            "regular expressions that mix greedy and non-greedy quantifiers are not supported",
-        ),
     ];
 
     // Act
@@ -194,4 +190,16 @@ fn should_refuse_arguments_as_the_pattern_functions_do() {
     for ((sql, expected), error) in cases.iter().zip(errors) {
         assert!(error.to_string().contains(expected), "{sql}: {error}");
     }
+}
+
+#[test]
+fn should_preserve_the_greedy_and_non_greedy_groups_of_one_match() {
+    // Arrange
+    let fixture = patterns("issue-2136-mixed-quantifiers");
+
+    // Act
+    let matched = row(&fixture, "SELECT regexp_match('xyzzy', '(y*?)(z+)')::text");
+
+    // Assert
+    assert_eq!(matched, [text("{y,z}")]);
 }

@@ -21,6 +21,13 @@ pub(in super::super) fn bind_declarations(
 
         let declared_aliases = cte.aliases.clone();
         let starred = has_star_body(&cte.query);
+        if starred
+            && !declared_aliases.is_empty()
+            && !context.older_definitions.is_empty()
+            && passes_identity(&cte.query, catalog, scope).unwrap_or(false)
+        {
+            super::super::stored_definitions::refuse_hidden_list(context)?;
+        }
         let mut query = match cte.query {
             CteQuery::Simple(next) => {
                 reject_recursive_self_reference(recursive_with, cte_name, next.as_ref())?;
@@ -281,11 +288,7 @@ pub(super) fn cte_column_aliases(
         return Ok((declared.to_vec(), declared.to_vec()));
     }
     let hidden = hidden_columns(query, starred, visible.len(), scope, catalog);
-    if !hidden.is_empty()
-        || (starred
-            && !context.older_definitions.is_empty()
-            && passes_identity(query, catalog, scope)?)
-    {
+    if !hidden.is_empty() {
         super::super::stored_definitions::refuse_hidden_list(context)?;
     }
     if super::super::column_list::is_spread(declared, visible.len(), &hidden) {

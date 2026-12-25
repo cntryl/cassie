@@ -5,6 +5,17 @@ use crate::sql::functions::{self, FunctionInputSignature};
 use crate::types::DataType;
 
 pub(super) fn coerce_input_literals(function: &mut FunctionCall) {
+    // A two-argument substring with an unknown pattern selects the text
+    // overload. The positional signature describes only the integer form.
+    if function
+        .name
+        .rsplit('.')
+        .next()
+        .is_some_and(|name| name.eq_ignore_ascii_case("substring"))
+        && matches!(function.args.as_slice(), [_, Expr::StringLiteral(_)])
+    {
+        return;
+    }
     let Some(metadata) = functions::function(&function.name) else {
         return;
     };

@@ -71,8 +71,19 @@ impl Matcher {
                 controls,
             );
         }
+        // Determine the leftmost start before requesting the shortest end.
+        // An unanchored earliest search could otherwise prefer a later start.
+        let Some(first) = self
+            .leftmost
+            .find(Input::new(input).range(from..input.len()), controls)?
+        else {
+            return Ok(None);
+        };
         self.leftmost.search_captures(
-            &Input::new(input).range(from..input.len()),
+            &Input::new(input)
+                .range(first.start()..input.len())
+                .anchored(regex_automata::Anchored::Yes)
+                .earliest(true),
             captures,
             controls,
         )?;
@@ -283,15 +294,13 @@ fn require_parameter(name: &str, value: i64, valid: bool) -> Result<(), CassieEr
 /// Whether `PostgreSQL` takes the shortest of the matches at one start, which it
 /// does when the pattern's quantifiers are non-greedy.
 ///
-/// A mixed pattern uses the native leftmost-first program, whose individual
-/// quantifiers retain their selected greedy or non-greedy preference.
+/// The first quantified part with a preference determines the match length.
 pub(super) fn prefers_shortest(pattern: &str, flags: &str) -> bool {
     // Basic, extended and literal patterns have no non-greedy quantifiers.
     if flags.contains(['b', 'e', 'q']) || pattern.starts_with("***=") {
         return false;
     }
     let pattern = pattern.strip_prefix("***:").unwrap_or(pattern);
-    let mut lazy = false;
     let mut characters = pattern.chars().peekable();
     while let Some(character) = characters.next() {
         match character {
@@ -303,9 +312,7 @@ pub(super) fn prefers_shortest(pattern: &str, flags: &str) -> bool {
                 characters.next_if_eq(&'?');
             }
             '*' | '+' | '?' => {
-                if characters.next_if_eq(&'?').is_some() {
-                    lazy = true;
-                }
+                return characters.next_if_eq(&'?').is_some();
             }
             '{' if characters.peek().is_some_and(char::is_ascii_digit) => {
                 let mut range = false;
@@ -317,12 +324,14 @@ pub(super) fn prefers_shortest(pattern: &str, flags: &str) -> bool {
                 }
                 // `{m}` repeats a fixed number of times and prefers nothing.
                 let non_greedy = characters.next_if_eq(&'?').is_some();
-                lazy |= range && non_greedy;
+                if range {
+                    return non_greedy;
+                }
             }
             _ => {}
         }
     }
-    lazy
+    false
 }
 
 /// Passes over a bracket expression, whose characters are not operators.

@@ -266,8 +266,12 @@ pub(crate) fn joined_char_references(source: &QuerySource) -> HashSet<String> {
                 column_aliases,
                 ..
             } if column_aliases.is_empty() => {
-                for name in internal_char_columns(source) {
-                    names.insert(format!("{alias}.{name}"));
+                let columns = internal_char_columns(source);
+                if !columns.is_empty() {
+                    let qualifier = cassie_binder::aliases::qualifier(alias);
+                    for name in columns {
+                        names.insert(format!("{qualifier}.{name}"));
+                    }
                 }
             }
             QuerySource::Collection(table) => {

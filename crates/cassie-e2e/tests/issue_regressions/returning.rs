@@ -45,6 +45,26 @@ fn should_read_the_alias_of_an_insert_in_a_returning_subquery() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2206.
+#[test]
+fn should_read_a_quoted_insert_alias_in_a_returning_subquery() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE events ("Key" INT PRIMARY KEY)"#,
+        "CREATE TABLE seen (k INT)",
+        "INSERT INTO seen VALUES (1), (1), (2)",
+    ]);
+    let statement = sql(r#"INSERT INTO events AS "NewRow" VALUES (1), (2)
+           RETURNING "Key", (SELECT count(*) FROM seen WHERE k = "NewRow"."Key")"#)
+    .returns(&["1|2", "2|1"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2272.
 #[test]
 fn should_return_the_whole_row_of_a_source() {

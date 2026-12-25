@@ -40,6 +40,8 @@ struct Shared {
     name: String,
     /// The alias that the source table takes.
     source: String,
+    /// A bare column of either table takes precedence over a whole row.
+    has_column: bool,
 }
 
 #[derive(Default)]
@@ -101,6 +103,15 @@ impl Rewrite for Names {
 
     fn rewrite(&mut self, name: &str) -> Result<Option<String>, CassieError> {
         let Some((qualifier, field)) = qualified(name) else {
+            if !self.in_source
+                && self.inner.is_empty()
+                && self.shared.as_ref().is_some_and(|shared| {
+                    !shared.has_column
+                        && shared.name == ColumnIdentifierPath::reference_field_key(name)
+                })
+            {
+                return Err(ambiguous_relation(name));
+            }
             return Ok(None);
         };
         if let Some(shared) = self
@@ -113,14 +124,7 @@ impl Rewrite for Names {
             } else if self.in_source {
                 Ok(Some(format!("{}.{field}", shared.source)))
             } else {
-                Err(cassie_runtime::DiagnosticError::new(
-                    "42P09",
-                    format!(
-                        "table reference \"{}\" is ambiguous",
-                        qualifier.trim_matches('"')
-                    ),
-                )
-                .into())
+                Err(ambiguous_relation(&qualifier))
             };
         }
         let top = self.inner.is_empty();
@@ -149,6 +153,17 @@ impl Rewrite for Names {
             _ => Ok(None),
         }
     }
+}
+
+fn ambiguous_relation(name: &str) -> CassieError {
+    cassie_runtime::DiagnosticError::new(
+        "42P09",
+        format!(
+            "table reference \"{}\" is ambiguous",
+            name.trim_matches('"')
+        ),
+    )
+    .into()
 }
 
 /// Whether a statement has a reference that could take another name.
@@ -310,6 +325,11 @@ fn names_of(
                     used[place].clone_from(&hidden);
                 }
                 names.shared = Some(Shared {
+                    has_column: [&target, &resolved].iter().any(|table| {
+                        catalog.get_schema(table).is_some_and(|schema| {
+                            schema.fields.iter().any(|field| field.name == local)
+                        })
+                    }),
                     name: canonical,
                     source: hidden.clone(),
                 });

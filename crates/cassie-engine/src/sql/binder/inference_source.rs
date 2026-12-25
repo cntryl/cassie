@@ -569,26 +569,30 @@ fn lookup_schema(fields: &[SourceField], qualify: bool) -> Schema {
         if field.hidden && !field.lookup_visible {
             continue;
         }
+        // Suppress duplicate spellings of one field, while retaining distinct
+        // occurrences of repeated output names for positional wildcard slots.
+        let start = lookup.len();
         let visible = crate::sql::ColumnIdentifierPath::stored_field_key(&field.visible);
-        push_lookup(&mut lookup, field, &field.physical);
-        push_lookup(&mut lookup, field, &visible);
-        push_lookup(&mut lookup, field, &field.visible);
+        push_lookup(&mut lookup, start, field, &field.physical);
+        push_lookup(&mut lookup, start, field, &visible);
+        push_lookup(&mut lookup, start, field, &field.visible);
         if qualify {
             for qualifier in &field.qualifiers {
                 push_lookup(
                     &mut lookup,
+                    start,
                     field,
                     &format!("{qualifier}.{}", field.physical),
                 );
-                push_lookup(&mut lookup, field, &format!("{qualifier}.{visible}"));
+                push_lookup(&mut lookup, start, field, &format!("{qualifier}.{visible}"));
             }
         }
     }
     Schema { fields: lookup }
 }
 
-fn push_lookup(fields: &mut Vec<FieldSchema>, source: &SourceField, name: &str) {
-    if fields.iter().any(|field| field.name == name) {
+fn push_lookup(fields: &mut Vec<FieldSchema>, start: usize, source: &SourceField, name: &str) {
+    if fields[start..].iter().any(|field| field.name == name) {
         return;
     }
     fields.push(FieldSchema {

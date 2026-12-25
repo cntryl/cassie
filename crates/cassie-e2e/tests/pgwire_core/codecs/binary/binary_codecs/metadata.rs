@@ -16,10 +16,10 @@ fn should_emit_outer_join_rows_matching_pgwire_metadata() {
                     assert!(!frames.iter().any(|frame| frame.0==b'E'),"{sql}: {frames:?}");
                     let description=frames.iter().find(|frame| frame.0==b'T').expect("metadata");
                     let width=support::parse_row_description(&description.1).len();
-                    assert_eq!(width,6);
+                    assert_eq!(width,4);
                     let rows=frames.iter().filter(|frame| frame.0==b'D').map(|frame| read_binary_row(&frame.1)).collect::<Vec<_>>();
                     assert_eq!(rows.len(),2);
-                    for row in rows { assert_eq!(row.len(),width,"{sql}"); assert_eq!(row.iter().filter(|value| value.is_none()).count(),3); }
+                    for row in rows { assert_eq!(row.len(),width,"{sql}"); assert_eq!(row.iter().filter(|value| value.is_none()).count(),2); }
                     server.stop().await;
                 }
             }

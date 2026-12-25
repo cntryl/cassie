@@ -291,6 +291,24 @@ fn should_give_each_repeated_cte_column_its_own_values() {
 }
 
 #[test]
+fn should_keep_the_type_of_each_repeated_cte_column_under_an_alias_list() {
+    // Arrange
+    let fixture = sql_fixture("cte-repeated-types", &[]);
+
+    // Act
+    let rows = fixture.rows(
+        "WITH q AS (SELECT 7 AS v, 'x'::text AS v, 9 AS v) \
+         SELECT a + c, b FROM q x(a, b, c) WHERE c = 9",
+    );
+
+    // Assert
+    assert_eq!(
+        rows,
+        vec![vec![Value::Int64(16), Value::String("x".into())]]
+    );
+}
+
+#[test]
 fn should_read_repeated_names_of_a_with_query_through_a_list() {
     // Arrange
     let fixture = sql_fixture("issue-2107-reread", REPEATED_SETUP);

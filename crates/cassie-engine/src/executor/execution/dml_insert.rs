@@ -792,6 +792,23 @@ fn insert_returning_row(
             ))
         })?;
     let row = inserted_row_to_batch_row(row_id, context.schema, &document.payload);
+    // A RETURNING subquery sees the inserted row under the target alias.
+    // Keep the unqualified entries for ordinary RETURNING and wildcard output.
+    let row = if let Some(alias) = &statement.alias {
+        let qualifier = crate::catalog::canonical_identifier_component(alias);
+        let values = row.into_entries();
+        let aliases = values
+            .iter()
+            .enumerate()
+            .map(|(index, (field, _))| {
+                let name = crate::sql::ColumnIdentifierPath::stored_field_key(field);
+                (format!("{qualifier}.{name}").into(), index)
+            })
+            .collect();
+        BatchRow::with_aliases(values, aliases)
+    } else {
+        row
+    };
     Ok(Some(match &statement.returning_aliases {
         Some(aliases) => {
             let before = context

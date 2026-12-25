@@ -110,6 +110,7 @@ fn aliased_field_type_map(
     let bound = with_query(source, ctes);
     let source = bound.as_ref().unwrap_or(source);
     let mut fields = FieldTypeMap::new();
+    let mut positions = HashMap::new();
     let qualifier = cassie_binder::aliases::qualifier(alias);
     let visible_qualifier = super::ColumnIdentifierPath::parse(alias)
         .map_or_else(|_| alias.to_owned(), |path| path.namespace_key());
@@ -126,13 +127,23 @@ fn aliased_field_type_map(
                 .cloned()
                 .unwrap_or_else(|| super::ColumnIdentifierPath::stored_field_key(&field.name));
             let physical = super::ColumnIdentifierPath::stored_field_key(&field.name);
+            super::add_field_type(
+                &mut fields,
+                &mut positions,
+                physical.clone(),
+                &field.data_type,
+            );
             fields.insert(visible.clone(), field.data_type.clone());
-            fields.insert(physical.clone(), field.data_type.clone());
             fields.insert(
                 format!("{visible_qualifier}.{visible}"),
                 field.data_type.clone(),
             );
-            fields.insert(format!("{qualifier}.{physical}"), field.data_type);
+            super::add_field_type(
+                &mut fields,
+                &mut positions,
+                format!("{qualifier}.{physical}"),
+                &field.data_type,
+            );
         }
     } else if column_aliases.is_empty() {
         if let ast::QuerySource::Collection(collection) = source {
@@ -167,7 +178,7 @@ pub(crate) fn mutation_source_field_type_map(
     catalog: &crate::catalog::Catalog,
 ) -> FieldTypeMap {
     let mut fields = source_field_type_map_with_ctes(source, ctes, catalog);
-    qualify_collection_fields(source, &mut fields);
+    qualify_source_fields(source, &mut fields);
     fields
 }
 
@@ -180,10 +191,10 @@ fn join_field_type_map(
     parameter_types: &[i32],
 ) -> FieldTypeMap {
     let mut fields = source_field_type_map_with_parameters(left, ctes, catalog, parameter_types);
-    qualify_collection_fields(left, &mut fields);
+    qualify_source_fields(left, &mut fields);
     let mut right_fields =
         source_field_type_map_with_parameters(right, ctes, catalog, parameter_types);
-    qualify_collection_fields(right, &mut right_fields);
+    qualify_source_fields(right, &mut right_fields);
     // The hidden identity of one side must not type a bare `id` that
     // names a declared column of the other.
     let left_alone = holds_identity_alone(left, ctes, catalog);
@@ -227,20 +238,31 @@ fn holds_identity_alone(
     }
 }
 
-/// Adds each column of a joined table under its qualified names too, so
+/// Adds each column of a joined source under its qualified names too, so
 /// `t.c` keeps `t`'s type when another join input has a column `c` (a
 /// generated source names its output `column1`).
-fn qualify_collection_fields(source: &ast::QuerySource, fields: &mut FieldTypeMap) {
-    let ast::QuerySource::Collection(collection) = source else {
-        return;
+fn qualify_source_fields(source: &ast::QuerySource, fields: &mut FieldTypeMap) {
+    let qualifiers = match source {
+        ast::QuerySource::Collection(collection) => crate::catalog::qualifier_variants(collection),
+        ast::QuerySource::Subquery { alias, .. } => vec![alias.clone()],
+        ast::QuerySource::Cte(name) => vec![super::cte_identity::qualifier(name)],
+        _ => return,
     };
     let qualified = fields
         .iter()
         .filter(|(key, _)| !key.contains('.'))
         .flat_map(|(key, data_type)| {
-            crate::catalog::qualifier_variants(collection)
-                .into_iter()
-                .map(move |qualifier| (format!("{qualifier}.{key}"), data_type.clone()))
+            qualifiers.iter().map(move |qualifier| {
+                let name = if let Some(slot) = super::projection_slot::ProjectionSlot::parse(key) {
+                    super::projection_slot::encode(
+                        &format!("{qualifier}.{}", slot.column),
+                        slot.occurrence,
+                    )
+                } else {
+                    format!("{qualifier}.{key}")
+                };
+                (name, data_type.clone())
+            })
         })
         .collect::<Vec<_>>();
     fields.extend(qualified);

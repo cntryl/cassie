@@ -90,15 +90,32 @@ fn infer_projected_field_types(
 }
 
 fn field_type_map<'a>(fields: impl IntoIterator<Item = &'a FieldMeta>) -> FieldTypeMap {
-    fields
-        .into_iter()
-        .map(|field| {
-            (
-                crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key(),
-                field.data_type.clone(),
-            )
-        })
-        .collect()
+    let mut types = FieldTypeMap::new();
+    let mut positions = HashMap::new();
+    for field in fields {
+        let key = ColumnIdentifierPath::stored_field_key(&field.name);
+        add_field_type(&mut types, &mut positions, key, &field.data_type);
+    }
+    types
+}
+
+/// Preserve the types of physically repeated columns under the same positional
+/// references used by the alias binder when it lowers a column list.
+fn add_field_type(
+    types: &mut FieldTypeMap,
+    positions: &mut HashMap<String, usize>,
+    key: String,
+    data_type: &DataType,
+) {
+    let position = positions.entry(key.clone()).or_default();
+    if *position == 1 {
+        types.insert(projection_slot::encode(&key, 0), types[&key].clone());
+    }
+    if *position > 0 {
+        types.insert(projection_slot::encode(&key, *position), data_type.clone());
+    }
+    *position += 1;
+    types.insert(key, data_type.clone());
 }
 
 fn column_expr_type<'a>(expr: &ast::Expr, field_types: &'a FieldTypeMap) -> Option<&'a DataType> {
@@ -115,6 +132,13 @@ pub(crate) fn field_type_for_column<'a>(
     field_types: &'a FieldTypeMap,
     column: &str,
 ) -> Option<&'a DataType> {
+    if let Some(slot) = projection_slot::ProjectionSlot::parse(column) {
+        return field_types.get(column).or_else(|| {
+            (slot.occurrence == 0)
+                .then(|| field_type_for_column(field_types, slot.column))
+                .flatten()
+        });
+    }
     let column = crate::sql::ColumnIdentifierPath::parse(column).ok()?;
     let found = field_types
         .get(&column.namespace_key())

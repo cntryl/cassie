@@ -136,6 +136,7 @@ pub(super) fn bind_insert(
         &mut statement.returning,
         &schema,
         &table,
+        statement.alias.as_deref(),
         ("INSERT", statement.returning_aliases.as_ref()),
         catalog,
         context,
@@ -285,6 +286,7 @@ pub(super) fn bind_update(
         &mut statement.returning,
         &schema,
         &table,
+        None,
         ("UPDATE", None),
         catalog,
         context,
@@ -363,6 +365,7 @@ pub(super) fn bind_delete(
         &mut statement.returning,
         &schema,
         &table,
+        None,
         ("DELETE", None),
         catalog,
         context,
@@ -715,6 +718,7 @@ pub(super) fn validate_returning_items(
     returning: &mut [SelectItem],
     schema: &CollectionSchema,
     table: &str,
+    alias: Option<&str>,
     (operation, images): (&str, Option<&crate::sql::ast::ReturningAliases>),
     catalog: &Catalog,
     context: &BindingContext,
@@ -724,7 +728,10 @@ pub(super) fn validate_returning_items(
         .iter()
         .map(|field| crate::sql::ColumnIdentifierPath::stored_field_key(&field.name))
         .collect::<HashSet<_>>();
-    known_fields.extend(super::select::base_table_fields(table, schema));
+    known_fields.extend(super::select::base_table_fields(
+        alias.unwrap_or(table),
+        schema,
+    ));
 
     let result_types = super::coalesce_results::ResultTypes::for_source(
         &crate::sql::ast::QuerySource::Collection(

@@ -59,7 +59,8 @@ impl CassieSession {
         let catalog_views = transaction.catalog_views.clone();
         let session_writes = transaction.session_writes.clone();
         transaction.savepoints.push(SessionSavepoint {
-            name: name.to_ascii_lowercase(),
+            // The parser has already folded unquoted names and preserved quoted ones.
+            name: name.to_owned(),
             object_mark: self.session_objects_mark(),
             modes,
             projection_write_mode,
@@ -245,12 +246,11 @@ fn savepoint_index(
     transaction: &super::SessionTransactionState,
     name: &str,
 ) -> Result<usize, CassieError> {
-    let normalized = name.to_ascii_lowercase();
     transaction
         .savepoints
         .iter()
-        .rposition(|savepoint| savepoint.name == normalized)
-        .ok_or_else(|| CassieError::missing_savepoint(&normalized))
+        .rposition(|savepoint| savepoint.name == name)
+        .ok_or_else(|| CassieError::missing_savepoint(name))
 }
 
 /// Restores the transaction modes and projection write declaration recorded by

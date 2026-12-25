@@ -2,6 +2,7 @@
 //! the transaction captured its repeatable-read heap snapshot.
 
 use super::super::Cassie;
+use crate::types::DataType;
 use cassie_runtime::accounted::json;
 use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_runtime::error::TransactionErrorKind;
@@ -34,7 +35,7 @@ impl AddedColumns {
         for field in current.fields.iter().filter(|field| !field.retired) {
             controls.check_interruption()?;
             if let Some(previous) = old.fields.iter().find(|old| old.field_id == field.field_id) {
-                if previous.data_type != field.data_type {
+                if !same_storage_type(&previous.data_type, &field.data_type) {
                     return Err(CassieError::Transaction {
                         kind: TransactionErrorKind::SerializationFailure,
                         message: format!(
@@ -86,6 +87,15 @@ impl AddedColumns {
             Ok(row)
         })
         .map_err(CassieError::from)
+    }
+}
+
+fn same_storage_type(previous: &DataType, current: &DataType) -> bool {
+    match (previous, current) {
+        // Enum labels can change while rows still store the same member IDs.
+        (DataType::Enum(old), DataType::Enum(new)) => old.oid == new.oid,
+        (DataType::Array(old), DataType::Array(new)) => same_storage_type(old, new),
+        _ => previous == current,
     }
 }
 

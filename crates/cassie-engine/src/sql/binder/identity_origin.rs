@@ -33,8 +33,10 @@ pub(crate) fn historical_star(
         return false;
     };
     catalog.get_schema(&table).is_some_and(|schema| {
+        // A later ADD COLUMN must not erase the identity and accidentally
+        // make the wider star fit the old width by shifting every field.
         !schema.declares_id()
-            && schema.fields.len() == rest.len()
+            && schema.fields.len() >= rest.len()
             && schema.fields.iter().zip(rest).all(|(field, output)| {
                 field.name == output.name && field.data_type == output.data_type
             })

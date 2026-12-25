@@ -95,6 +95,33 @@ fn should_group_a_materialized_view_by_the_type_of_each_column() {
 
 /// Refs #2502.
 #[test]
+fn should_keep_the_declared_column_types_across_projection_refresh() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE g (id INT PRIMARY KEY, t TEXT, j JSONB)",
+        "INSERT INTO g VALUES (1, '10', '1'), (2, '9', '2')",
+        "CREATE MATERIALIZED PROJECTION p AS SELECT id, t, j FROM g",
+    ]);
+    let query = || {
+        sql("SELECT id, t, row_number() OVER (ORDER BY t) FROM p ORDER BY id")
+            .returns(&["1|10|1", "2|9|2"])
+    };
+    let script = [
+        query(),
+        sql("REFRESH MATERIALIZED PROJECTION p").succeeds(),
+        query(),
+        sql("SELECT id, count(*) FROM p GROUP BY id ORDER BY id").returns(&["1|1", "2|1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2502.
+#[test]
 fn should_sort_a_materialized_view_by_the_type_of_each_column() {
     // Arrange
     let mut database = Database::with(&[
@@ -111,6 +138,33 @@ fn should_sort_a_materialized_view_by_the_type_of_each_column() {
         sql("SELECT id FROM rv ORDER BY id").returns(&["1"]),
         sql("SELECT max(id) FROM rv").returns(&["1"]),
         sql("SELECT DISTINCT id FROM rv").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2503.
+#[test]
+fn should_distinguish_json_documents_and_sql_null_after_refresh() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE n (id INT PRIMARY KEY, j JSON, b JSONB)",
+        "INSERT INTO n VALUES (1, NULL, NULL), (2, 'null', 'null'), (3, '\"null\"', '\"null\"')",
+        "CREATE MATERIALIZED VIEW v AS SELECT id, j, b FROM n",
+    ]);
+    let query = || {
+        sql("SELECT id, j IS NULL, b IS NULL, json_typeof(j), jsonb_typeof(b) FROM v ORDER BY id")
+            .returns(&["1|t|t|NULL|NULL", "2|f|f|null|null", "3|f|f|string|string"])
+    };
+    let script = [
+        query(),
+        sql("REFRESH MATERIALIZED VIEW v").succeeds(),
+        query(),
+        sql("SELECT count(j), count(b), count(*) FROM v").returns(&["2|2|3"]),
     ];
 
     // Act

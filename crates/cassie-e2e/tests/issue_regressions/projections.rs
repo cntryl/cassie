@@ -33,6 +33,31 @@ fn should_answer_from_the_table_after_a_truncate() {
 
 /// Refs #2600.
 #[test]
+fn should_verify_fractional_timestamps_and_nondefault_array_bounds() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, a TIMESTAMP, i INT[])",
+        "INSERT INTO t VALUES (1, '2026-01-01 05:00:00.125', '[0:1]={1,NULL}')",
+        "CREATE MATERIALIZED PROJECTION p AS SELECT id, a, i FROM t",
+    ]);
+    let script = [
+        sql("SELECT a::text, i::text FROM p")
+            .returns(&["2026-01-01 05:00:00.125|[0:1]={1,NULL}"]),
+        sql("VERIFY PROJECTION p MODE full")
+            .returns(&[
+                "verified|postgres.public.__cassie_projection_p_v1|full|0|0|0|f|metadata,hashes,indexes|index_entries|",
+            ]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2600.
+#[test]
 fn should_verify_a_projection_with_timestamp_columns() {
     // Arrange
     let mut database = Database::with(&[

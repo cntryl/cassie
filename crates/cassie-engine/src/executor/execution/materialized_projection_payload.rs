@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use crate::executor::batch::{BatchRow, OperatorMemory};
-use crate::types::{Schema, Value};
+use crate::types::{DataType, Schema, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 
@@ -69,7 +69,36 @@ fn encode_observing(
             entries.into_iter().zip(&schema.fields).enumerate()
         {
             let value = match (&field.data_type, value) {
-                (crate::types::DataType::Vector(dimensions), Value::String(text)) => {
+                (DataType::Json | DataType::Jsonb, Value::Null) => {
+                    // Row storage distinguishes a missing SQL NULL from a
+                    // present JSON null document.
+                    payload.remove(&field.name);
+                    observe_field(index, field_index);
+                    super::super::check_timeout(controls)?;
+                    continue;
+                }
+                (DataType::Json | DataType::Jsonb, value) => {
+                    super::super::dml::value_to_json_for_field(
+                        &field.name,
+                        &value,
+                        &field.data_type,
+                        None,
+                    )?
+                }
+                // Row hashes must describe the canonical payload the row
+                // codec will read back, including array dimensions and bounds.
+                (DataType::Array(_), Value::Array(array)) => array.to_storage_json(),
+                (DataType::Timestamp, Value::Typed(timestamp)) => {
+                    let text = crate::types::temporal::canonical_timestamp(&timestamp.text())
+                        .map_err(QueryError::General)?;
+                    serde_json::Value::String(text)
+                }
+                (DataType::Timestamp, Value::String(text)) => {
+                    let text = crate::types::temporal::canonical_timestamp(&text)
+                        .map_err(QueryError::General)?;
+                    serde_json::Value::String(text)
+                }
+                (DataType::Vector(dimensions), Value::String(text)) => {
                     crate::executor::execution::dml::vector_literal_to_json(
                         &field.name,
                         &text,

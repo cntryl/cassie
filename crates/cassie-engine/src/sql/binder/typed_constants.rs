@@ -272,7 +272,12 @@ fn type_elements(
     Ok(())
 }
 
-fn boolean_literal(text: &str) -> Result<Expr, CassieError> {
+/// The value of a quoted constant that is read as a `boolean`.
+///
+/// # Errors
+///
+/// Returns SQLSTATE `22P02` for text that is no `boolean`.
+pub(super) fn boolean_literal(text: &str) -> Result<Expr, CassieError> {
     crate::types::boolean::parse_text(text)
         .map(Expr::BoolLiteral)
         .ok_or_else(|| {

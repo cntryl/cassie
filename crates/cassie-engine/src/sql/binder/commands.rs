@@ -121,7 +121,12 @@ pub(super) fn bind_insert(
                 }
             }
         }
-        untyped_nulls::refuse(&untyped, &statement.columns, &schema)?;
+        untyped_nulls::refuse(
+            &untyped,
+            &statement.columns,
+            &statement.array_targets,
+            &schema,
+        )?;
         statement.source = InsertSource::Select(Box::new(source));
     }
 

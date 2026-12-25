@@ -1,12 +1,13 @@
 //! Destination Boolean context for INSERT VALUES and SELECT projections.
 
-use super::super::{boolean_contexts, coalesce_results::ResultTypes, temporal_arrays};
+use super::super::{
+    boolean_contexts, coalesce_results::ResultTypes, temporal_arrays, typed_constants,
+};
 use super::{
     BindingContext, Catalog, CollectionSchema, DataType, Expr, HashMap, InsertSource, SelectItem,
 };
 use crate::sql::ast::{
-    CastIdentity, CommonTableExpression, InsertStatement, OrderPosition, QuerySource,
-    SelectStatement,
+    CastIdentity, CommonTableExpression, InsertStatement, QuerySource, SelectStatement,
 };
 use crate::types::{FieldSchema, Schema};
 use cassie_runtime::CassieError;
@@ -70,38 +71,29 @@ fn validate_with_domains(
 }
 
 /// A quoted constant that a plain `SELECT` of `INSERT` selects for a number
-/// column is a number, as in `INSERT ... VALUES`. `PostgreSQL` reads it as
-/// text in a set operation, with `DISTINCT`, and where `ORDER BY` or `GROUP BY`
-/// names it.
+/// column is a number, as in `INSERT ... VALUES`. One that the query reads as
+/// text was refused before (`untyped_nulls`), and a set operation gives its own
+/// type to the others.
 fn assign_number_literals(
     select: &mut SelectStatement,
     columns: &[String],
     targets: &[crate::sql::ast::UpdateTarget],
     schema: &CollectionSchema,
 ) {
-    if select.set.is_some() || select.distinct || !select.distinct_on.is_empty() {
+    if select.set.is_some() {
         return;
     }
-    let (order, groups) = (&select.order, &select.group_by);
     let items = select
         .projection
         .iter_mut()
         .take_while(|item| !matches!(item, SelectItem::Wildcard));
     for (index, item) in items.enumerate() {
-        let SelectItem::Expr { expr, alias } = item else {
+        let SelectItem::Expr { expr, .. } = item else {
             continue;
         };
-        let Expr::StringLiteral(text) = &*expr else {
+        if !matches!(expr, Expr::StringLiteral(_)) {
             continue;
-        };
-        // A position in ORDER BY or GROUP BY has become the constant it counts to.
-        let is_constant = |key: &Expr| matches!(key, Expr::StringLiteral(key) if key == text);
-        let is_sorted = order.iter().any(|key| {
-            key.position.and_then(OrderPosition::index) == Some(index)
-                || is_constant(&key.expr)
-                || matches!(&key.expr, Expr::Column(name)
-                    if alias.as_deref().is_some_and(|alias| name.eq_ignore_ascii_case(alias)))
-        }) || groups.iter().any(is_constant);
+        }
         let number = expected_type(index, columns, targets, schema)
             .map(DataType::flattened)
             .filter(|data_type| {
@@ -110,7 +102,7 @@ fn assign_number_literals(
                     DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::Float
                 )
             });
-        let Some(number) = number.filter(|_| !is_sorted) else {
+        let Some(number) = number else {
             continue;
         };
         *expr = Expr::Cast {
@@ -417,6 +409,9 @@ fn validate_item(
         .flatten();
     match item {
         SelectItem::Expr { expr, .. } => {
+            if let (Expr::StringLiteral(text), Some(DataType::Boolean)) = (&*expr, expected) {
+                *expr = typed_constants::boolean_literal(text)?;
+            }
             boolean_contexts::validate_selected_value(expr, types, expected, catalog, context)
         }
         SelectItem::Column { name, .. } => boolean_contexts::validate_selected_value(

@@ -334,7 +334,11 @@ impl Sources<'_> {
     }
 
     /// What `read` finds with the `WITH` queries of `select` in view.
-    fn within<T>(&self, select: &SelectStatement, read: impl FnOnce(Sources<'_>) -> T) -> T {
+    pub(super) fn within<T>(
+        &self,
+        select: &SelectStatement,
+        read: impl FnOnce(Sources<'_>) -> T,
+    ) -> T {
         let ctes = [self.ctes, select.ctes.as_slice()].concat();
         read(Sources {
             ctes: &ctes,
@@ -343,7 +347,7 @@ impl Sources<'_> {
     }
 
     /// The relations that `select` reads.
-    fn selected(&self, select: &SelectStatement) -> Vec<Relation> {
+    pub(super) fn selected(&self, select: &SelectStatement) -> Vec<Relation> {
         let mut relations = Vec::new();
         self.within(select, |sources| {
             sources.relations(&select.source, &mut relations);

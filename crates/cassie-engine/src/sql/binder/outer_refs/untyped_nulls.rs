@@ -2,8 +2,10 @@
 //!
 //! `PostgreSQL` makes such a column of a subquery `text`, which cannot be
 //! assigned to a column of another type. A `NULL` that is written in the place
-//! of the value takes the type of the column.
+//! of the value takes the type of the column, unless the query of a write reads
+//! it, or a quoted constant, as `text` (`text_constants`).
 
+use super::super::array_assignment::destination;
 use super::super::assignment_casts::character_type;
 use super::super::coalesce_results::ResultTypes;
 use super::super::{cte_bodies, values, Expr, HashSet};
@@ -11,6 +13,7 @@ use super::columns::Sources;
 use crate::catalog::Catalog;
 use crate::sql::ast::{
     CommonTableExpression, QuerySource, RowSubqueryAssignment, SelectItem, SelectStatement,
+    UpdateTarget,
 };
 use crate::sql::ColumnIdentifierPath;
 use crate::types::DataType;
@@ -115,19 +118,22 @@ pub(in crate::sql::binder) fn validate_rows(
             continue;
         };
         let untyped = output(&query, true, scope);
-        refuse(&untyped, &assignment.columns, schema)?;
+        refuse(&untyped, &assignment.columns, &[], schema)?;
     }
     Ok(())
 }
 
 /// Which columns of the query of an `INSERT` are only an untyped `NULL` that a
-/// subquery gives. One that the query itself lists is not.
+/// subquery gives, or a constant that the query reads as `text`. Another
+/// constant that the query lists itself is not one.
 pub(in crate::sql::binder) fn inserted(select: &SelectStatement, scope: Scope<'_>) -> Vec<bool> {
     output(select, false, scope)
 }
 
 /// Refuses the `untyped` values for columns that do not hold characters:
-/// those called `columns`, or else the first ones of the table.
+/// those called `columns`, or else the first ones of the table. `targets` tells
+/// where a value is an element of an array. Another number of values than of
+/// columns is an error of its own.
 ///
 /// # Errors
 ///
@@ -135,8 +141,17 @@ pub(in crate::sql::binder) fn inserted(select: &SelectStatement, scope: Scope<'_
 pub(in crate::sql::binder) fn refuse(
     untyped: &[bool],
     columns: &[String],
+    targets: &[UpdateTarget],
     schema: &CollectionSchema,
 ) -> Result<(), CassieError> {
+    let fits = if columns.is_empty() {
+        untyped.len() <= schema.fields.len()
+    } else {
+        untyped.len() == columns.len()
+    };
+    if !fits {
+        return Ok(());
+    }
     for (index, _) in untyped.iter().enumerate().filter(|(_, untyped)| **untyped) {
         let field = if columns.is_empty() {
             schema.fields.get(index)
@@ -144,26 +159,35 @@ pub(in crate::sql::binder) fn refuse(
             let column = columns.get(index);
             column.and_then(|name| schema.fields.iter().find(|field| field.name == *name))
         };
-        if let Some(field) = field.filter(|field| !character_type(&field.data_type)) {
-            return Err(mismatch(Some(&field.name), &field.data_type));
+        let Some(field) = field else {
+            continue;
+        };
+        let expected = destination(&field.data_type, targets, index);
+        if !character_type(expected) {
+            return Err(mismatch(Some(&field.name), expected));
         }
     }
     Ok(())
 }
 
-/// Whether each output of `select` is only an untyped `NULL`, where one that it
-/// lists itself counts if `listed`.
+/// Whether each output of `select` is only an untyped `NULL`, or a constant that
+/// `select` reads as `text`. A constant that it lists itself counts if `listed`.
 fn output(select: &SelectStatement, listed: bool, (catalog, context): Scope<'_>) -> Vec<bool> {
-    if !may_be_untyped(select) {
-        return Vec::new();
-    }
     let sources = Sources {
         catalog,
         context,
         ctes: &[],
     };
+    let constants = sources.text_constants(select, listed);
+    if !may_be_untyped(select) {
+        return constants;
+    }
     let (columns, _) = sources.output(select, listed);
-    columns.into_iter().map(|column| column.untyped).collect()
+    let mut untyped: Vec<_> = columns.into_iter().map(|column| column.untyped).collect();
+    for (untyped, constant) in untyped.iter_mut().zip(constants) {
+        *untyped |= constant;
+    }
+    untyped
 }
 
 /// Whether an output of `select` could be an untyped `NULL`. Most queries need

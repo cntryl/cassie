@@ -21,6 +21,8 @@ mod columns;
 mod derived;
 #[path = "outer_refs/schemas.rs"]
 mod schemas;
+#[path = "outer_refs/text_constants.rs"]
+mod text_constants;
 #[path = "outer_refs/twins.rs"]
 mod twins;
 #[path = "outer_refs/untyped_nulls.rs"]

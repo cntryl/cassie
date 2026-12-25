@@ -212,7 +212,7 @@ pub(super) async fn try_handle_simple_copy_query(
             {
                 return SimpleCopyOutcome::ConnectionClosed;
             }
-            if handle_simple_copy_from_stdin(
+            if Box::pin(handle_simple_copy_from_stdin(
                 Arc::clone(&cassie),
                 *binding,
                 session,
@@ -220,7 +220,7 @@ pub(super) async fn try_handle_simple_copy_query(
                 cancellation.cloned(),
                 (reader, admission),
                 write_half,
-            )
+            ))
             .await
             {
                 SimpleCopyOutcome::Handled

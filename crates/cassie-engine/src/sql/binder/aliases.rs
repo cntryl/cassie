@@ -95,10 +95,10 @@ fn all_columns(
                 .map_err(alias_resolution_error);
         }
         QuerySource::TableFunction { .. } => {
-            (super::select::table_function_columns(source)
+            super::select::table_function_columns(source)
                 .into_iter()
                 .map(|(name, _)| name)
-                .collect())
+                .collect()
         }
         QuerySource::SingleRow => Vec::new(),
         QuerySource::Join { .. } => {

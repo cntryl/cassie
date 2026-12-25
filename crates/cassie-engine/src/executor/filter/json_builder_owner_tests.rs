@@ -94,7 +94,8 @@ fn should_retain_workspace_for_selected_json_builder_variants() {
         args: vec![array_expr],
         ..FunctionCall::default()
     };
-    let output = build_array_query(&function, &row, &[pairs], context).expect("query array");
+    let output =
+        build_array_query(&function, &row, &[pairs], context, false, false).expect("query array");
     assert!(matches!(output, Value::String(_)));
     drop(output);
     drop(owner);

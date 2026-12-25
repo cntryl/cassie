@@ -1,14 +1,7 @@
 //! Existing CTE bindings and borrowed controls shared by nested binding scopes.
-use super::CteBinding;
 use cassie_runtime::controls::QueryExecutionControls;
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
-
-impl CteBinding {
-    pub(super) fn has_implicit_identity(&self) -> bool {
-        !self.identities.is_empty()
-    }
-}
 
 #[derive(Clone, Default)]
 pub(super) struct CteScope<'a> {

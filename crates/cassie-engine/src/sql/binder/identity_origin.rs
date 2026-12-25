@@ -27,33 +27,6 @@ impl Held {
 /// The columns of each CTE in scope.
 type Scope = HashMap<String, Vec<Held>>;
 
-/// The positions of the row identities among the columns `fields` of `source`,
-/// given as visible and physical names.
-pub(super) fn positions(
-    source: &QuerySource,
-    fields: &[(String, String)],
-    scope: &CteScope<'_>,
-    catalog: &Catalog,
-) -> Vec<usize> {
-    let ids = fields.iter().filter(|(name, _)| is_legacy_id_column(name));
-    if ids.count() < 2 {
-        return Vec::new();
-    }
-    let held = source_columns(source, &outer_scope(scope), catalog);
-    identities(held.as_deref(), fields.len())
-}
-
-/// The positions of the row identities among the `width` columns of `cte`.
-pub(super) fn cte_positions(
-    cte: &CommonTableExpression,
-    width: usize,
-    scope: &CteScope<'_>,
-    catalog: &Catalog,
-) -> Vec<usize> {
-    let held = cte_columns(cte, &outer_scope(scope), catalog);
-    identities(held.as_deref(), width)
-}
-
 /// The positions of the row identities among the `width` columns of `select`.
 pub(super) fn select_positions(
     select: &SelectStatement,

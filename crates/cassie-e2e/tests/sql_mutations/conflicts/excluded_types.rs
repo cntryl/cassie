@@ -250,6 +250,35 @@ const PLACES: [&str; 4] = [
 ];
 
 #[test]
+fn should_keep_declared_array_types_in_a_conflict_row_subquery() {
+    // Arrange
+    let fixture = started(
+        "excluded-array-subquery",
+        &[
+            "CREATE TABLE a (id INT PRIMARY KEY, c NUMERIC[], x NUMERIC, y NUMERIC)",
+            "INSERT INTO a VALUES (1, '[0:1]={2.5,NULL}', NULL, NULL)",
+        ],
+    );
+
+    // Act
+    let query = "ON CONFLICT (id) DO UPDATE SET (x,y) = (SELECT a.c[0], excluded.c[1]) RETURNING x::text, y::text";
+    let inputs = ["'{3.75}'", "'{}'", "NULL"];
+    let rows = inputs
+        .map(|value| fixture.rows(&format!("INSERT INTO a (id,c) VALUES (1,{value}) {query}")));
+
+    // Assert
+    assert_eq!(
+        rows[0],
+        [[
+            Value::String("2.5".to_owned()),
+            Value::String("3.75".to_owned())
+        ]]
+    );
+    assert_eq!(rows[1], [[Value::String("2.5".to_owned()), Value::Null]]);
+    assert_eq!(rows[2], [[Value::String("2.5".to_owned()), Value::Null]]);
+}
+
+#[test]
 fn should_read_excluded_as_the_stored_column_for_every_type() {
     // Arrange
     let fixture = started(

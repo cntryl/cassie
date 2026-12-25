@@ -29,6 +29,7 @@ impl ColumnOrigin {
 
 pub(super) struct ResultTypes {
     pub(super) internal_char_columns: &'static [&'static str],
+    pub(super) joined_char_references: std::collections::HashSet<String>,
     controls: Option<cassie_runtime::controls::QueryExecutionControls>,
     pub(super) temporal: Option<std::sync::Arc<crate::types::extended::temporal::TemporalSession>>,
     schema: Schema,
@@ -424,6 +425,7 @@ impl ResultTypes {
         Ok(Self {
             controls: None,
             internal_char_columns: crate::executor::aggregate::internal_char_columns(source),
+            joined_char_references: crate::executor::aggregate::joined_char_references(source),
             temporal: context.temporal.clone(),
             schema,
             comparison_types,

@@ -90,7 +90,8 @@ fn lower_type_of(function: &FunctionCall, types: &ResultTypes) -> Option<Expr> {
         let data_type = types.expression_type(argument)?;
         let internal_char = matches!(argument, Expr::Column(name)
             if crate::sql::ColumnIdentifierPath::parse(name).is_ok_and(|column|
-                types.internal_char_columns.contains(&column.final_name())));
+                types.internal_char_columns.contains(&column.final_name())
+                    || types.joined_char_references.contains(&column.namespace_key())));
         let percentile_id = match argument {
             Expr::Function(percentile) => crate::sql::functions::function(&percentile.name)
                 .map(|metadata| metadata.id)

@@ -242,10 +242,52 @@ pub(crate) fn internal_char_columns(
             "attcompression",
         ]
     } else if query_source_is_relation(source, "pg_catalog.pg_type") {
-        &["typtype", "typcategory", "typdelim"]
+        &["typtype", "typcategory", "typdelim", "typalign"]
+    } else if query_source_is_relation(source, "pg_catalog.pg_constraint") {
+        &["contype"]
+    } else if query_source_is_relation(source, "pg_catalog.pg_proc") {
+        &["prokind"]
     } else {
         &[]
     }
+}
+
+/// The join's qualified references keep their original catalog identity.
+/// A user column of the same name in a different input stays an ordinary type.
+pub(crate) fn joined_char_references(source: &QuerySource) -> HashSet<String> {
+    fn collect(source: &QuerySource, names: &mut HashSet<String>) {
+        match source {
+            QuerySource::Join { left, right, .. } => {
+                collect(left, names);
+                collect(right, names);
+            }
+            QuerySource::Aliased {
+                alias,
+                column_aliases,
+                ..
+            } if column_aliases.is_empty() => {
+                for name in internal_char_columns(source) {
+                    names.insert(format!("{alias}.{name}"));
+                }
+            }
+            QuerySource::Collection(table) => {
+                let columns = internal_char_columns(source);
+                if !columns.is_empty() {
+                    for qualifier in crate::catalog::qualifier_variants(table) {
+                        for name in columns {
+                            names.insert(format!("{qualifier}.{name}"));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut names = HashSet::new();
+    if matches!(source, QuerySource::Join { .. }) {
+        collect(source, &mut names);
+    }
+    names
 }
 
 /// Apply internal char identity to direct catalog columns.
@@ -255,7 +297,18 @@ pub(crate) fn apply_pg_attribute_identity_oid(
     columns: &mut [ColumnMeta],
 ) {
     let names = internal_char_columns(source);
-    if names.is_empty() || query_source_is_relation(source, "pg_catalog.pg_type") {
+    if names.is_empty() {
+        let references = joined_char_references(source);
+        if !references.is_empty() {
+            for (item, column) in projection.iter().zip(columns) {
+                if matches!(item, SelectItem::Column { name, .. } if references.contains(name)) {
+                    apply_internal_char_identity(column);
+                }
+            }
+        }
+        return;
+    }
+    if query_source_is_relation(source, "pg_catalog.pg_type") {
         return;
     }
     if matches!(projection, [SelectItem::Wildcard]) {
@@ -312,7 +365,9 @@ fn is_pg_type_kind_column(item: &SelectItem, direct_pg_type: bool) -> bool {
 
 /// The `pg_type` columns besides `typtype` that are `"char"` when read directly.
 fn is_pg_type_char_column(name: &str) -> bool {
-    name.eq_ignore_ascii_case("typcategory") || name.eq_ignore_ascii_case("typdelim")
+    name.eq_ignore_ascii_case("typcategory")
+        || name.eq_ignore_ascii_case("typdelim")
+        || name.eq_ignore_ascii_case("typalign")
 }
 
 fn apply_internal_char_identity(column: &mut ColumnMeta) {

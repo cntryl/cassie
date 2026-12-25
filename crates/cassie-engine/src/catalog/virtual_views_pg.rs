@@ -154,6 +154,7 @@ pub(super) fn type_schema() -> Vec<(String, DataType)> {
         text("typtype"),
         text("typcategory"),
         text("typdelim"),
+        text("typalign"),
         oid("typelem"),
         oid("typarray"),
         oid("typbasetype"),

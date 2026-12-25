@@ -34,7 +34,7 @@ or PostgreSQL catalog behavior is implemented.
 | --- | --- | --- |
 | #818 object identifiers | `pg_namespace` | `oid`, `nspname`, `nspowner`, `nspacl` |
 | #818 object identifiers | `pg_class` | `oid`, `relname`, `relkind`, `relam`, `relnamespace`, `relnamespace_oid`, `relowner`, `relhasindex`, `relpersistence`, `reltuples`, `relacl`, `reloptions`; #1489 adds `reltoastrelid` for the psql describe join |
-| #818 object identifiers | `pg_type` | `oid`, `typname`, `typnamespace`, `typlen`, `typbyval`, `typtype`, `typcategory`, `typelem`, `typarray`, `typbasetype`, `typrelid` |
+| #818 object identifiers | `pg_type` | `oid`, `typname`, `typnamespace`, `typlen`, `typbyval`, `typtype`, `typcategory`, `typalign`, `typelem`, `typarray`, `typbasetype`, `typrelid` |
 | #818 object identifiers | `pg_attribute` | `attrelid`, `attrelid_oid`, `attname`, `attnum`, `atttypid`, `attnotnull`, `atttypmod`, `atthasdef`, `attisdropped`, `attidentity`, `attgenerated`, `attcollation` |
 | #828 composites and domains | `pg_class` addition | `reltype` |
 | #828 composites and domains | `pg_type` additions | `typnotnull`, `typtypmod` |

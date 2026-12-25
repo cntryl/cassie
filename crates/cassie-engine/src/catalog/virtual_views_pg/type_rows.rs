@@ -57,6 +57,7 @@ pub(super) fn type_row_with_oid(
         // Only `box` separates array elements by another character, and
         // there is no `box` here.
         string("typdelim", ","),
+        string("typalign", type_alignment(data_type)),
         int_value(
             "typelem",
             builtin_type.map_or_else(
@@ -78,6 +79,31 @@ pub(super) fn type_row_with_oid(
         int_value("typcollation", super::collation::type_oid(data_type)),
         ("typdefault".into(), crate::types::Value::Null),
     ]
+}
+
+// PostgreSQL arrays use at least integer alignment, and double alignment
+// when their elements require it. Domains have their base type's alignment.
+fn type_alignment(data_type: &DataType) -> &'static str {
+    use crate::types::extended::ExtendedType;
+    match data_type.flattened() {
+        DataType::Null | DataType::Boolean | DataType::Name | DataType::Uuid => "c",
+        DataType::SmallInt => "s",
+        DataType::BigInt
+        | DataType::Float
+        | DataType::Time
+        | DataType::Timestamp
+        | DataType::Composite(_)
+        | DataType::Extended(
+            ExtendedType::PgLsn
+            | ExtendedType::Time { .. }
+            | ExtendedType::TimeTz { .. }
+            | ExtendedType::Timestamp { .. }
+            | ExtendedType::TimestampTz { .. }
+            | ExtendedType::Interval { .. },
+        ) => "d",
+        DataType::Array(element) if type_alignment(element) == "d" => "d",
+        _ => "i",
+    }
 }
 
 fn is_type_passed_by_value(data_type: &DataType) -> bool {

@@ -198,6 +198,43 @@ mod tests {
     }
 
     #[test]
+    fn should_retain_the_stored_text_of_binary_temporal_array_elements() {
+        // Arrange
+        let cases = [
+            (1182, 1082, 4, "2000-01-01"),
+            (1183, 1083, 8, "00:00:00"),
+            (1115, 1114, 8, "2000-01-01T00:00:00.000000Z"),
+        ];
+        let controls =
+            QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+
+        // Act
+        let outcomes = cases.map(|(oid, element, width, _)| {
+            let mut payload = [1_i32, 1, element, 2, 1, width]
+                .into_iter()
+                .flat_map(i32::to_be_bytes)
+                .collect::<Vec<_>>();
+            payload.extend(std::iter::repeat_n(0, usize::try_from(width).unwrap()));
+            payload.extend_from_slice(&(-1_i32).to_be_bytes());
+            let input = [Some(payload)];
+            decode((&input, &[1], &[oid]), &controls, (None, None))
+        });
+
+        // Assert
+        for (outcome, (_, _, _, text)) in outcomes.into_iter().zip(cases) {
+            let decoded = outcome.expect("binary temporal array");
+            let Value::Array(array) = &decoded.values[0] else {
+                panic!("array parameter");
+            };
+            assert_eq!(
+                array.elements(),
+                [Value::String(text.to_owned()), Value::Null]
+            );
+        }
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
+
+    #[test]
     fn should_admit_text_bind_decode_with_the_raw_input_still_live() {
         for (format, shortfall) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
             // Arrange

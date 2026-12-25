@@ -145,6 +145,38 @@ fn should_take_a_quoted_upper_case_column_for_another_name() {
 }
 
 #[test]
+fn should_not_read_a_quoted_upper_case_column_as_an_unquoted_lower_case_name() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-2245-quoted-column-case",
+        &[
+            "CREATE TABLE nn (k INT)",
+            "INSERT INTO nn VALUES (1)",
+            r#"CREATE TABLE u (k INT, "ID" INT)"#,
+            r#"INSERT INTO u VALUES (1, 7)"#,
+        ],
+    );
+
+    // Act
+    let missing = fixture.error(r#"SELECT id FROM (SELECT *, 2 AS "ID" FROM nn) q"#);
+    let whole_row = fixture.execute(r#"SELECT row_to_json(a) FROM u a"#);
+    let view = fixture.execute(r#"CREATE MATERIALIZED VIEW m_2245 AS SELECT "ID", 1 AS id FROM u"#);
+    let view_rows = view
+        .as_ref()
+        .map(|_| fixture.rows(r#"SELECT "ID", id FROM m_2245"#));
+
+    // Assert
+    assert_eq!(missing.sql_state(), "42703");
+    let whole_row = whole_row.expect("row_to_json of a table with a quoted case twin");
+    assert_eq!(whole_row.rows().len(), 1);
+    view.expect("quoted case-twin and lower-case output names stay distinct");
+    assert_eq!(
+        view_rows.expect("materialized view result"),
+        vec![vec![Value::Int64(7), Value::Int64(1)]]
+    );
+}
+
+#[test]
 fn should_read_the_listed_id_beside_every_column_of_a_join_with_using() {
     // Arrange
     let cases = [

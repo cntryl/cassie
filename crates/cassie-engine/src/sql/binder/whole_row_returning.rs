@@ -111,10 +111,9 @@ impl Written<'_> {
         let name = self
             .alias
             .map_or_else(|| crate::catalog::local_name(&canonical), str::to_owned);
-        let is_column = row_type
-            .fields
-            .iter()
-            .any(|field| field.name.eq_ignore_ascii_case(&name));
+        let is_column = row_type.fields.iter().any(|field| {
+            crate::sql::ColumnIdentifierPath::matches_stored_field(&name, &field.name)
+        });
         if is_column || self.source_uses(&name, catalog, context) {
             return None;
         }
@@ -150,7 +149,7 @@ impl Written<'_> {
         relation_names(source, &mut relations);
         if relations
             .iter()
-            .any(|relation| relation.trim_matches('"').eq_ignore_ascii_case(name))
+            .any(|relation| crate::sql::ColumnIdentifierPath::matches_stored_field(name, relation))
         {
             return true;
         }
@@ -165,7 +164,7 @@ impl Written<'_> {
         };
         columns.iter().any(|field| {
             let column = field.name.rsplit('.').next().unwrap_or(&field.name);
-            column.trim_matches('"').eq_ignore_ascii_case(name)
+            crate::sql::ColumnIdentifierPath::matches_stored_field(name, column)
         })
     }
 }
@@ -191,7 +190,8 @@ fn relation_names(source: &QuerySource, names: &mut Vec<String>) {
 
 impl TargetRow {
     fn is_named(&self, written: &str) -> bool {
-        written.eq_ignore_ascii_case(&self.name) || written == self.qualifier
+        crate::sql::ColumnIdentifierPath::matches_stored_field(written, &self.name)
+            || written == self.qualifier
     }
 
     fn rewrite_expr(&self, expr: &mut Expr) {

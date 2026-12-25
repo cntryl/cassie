@@ -756,21 +756,35 @@ pub(crate) fn joined_returning_schema(
     aliases: Option<&ReturningAliases>,
     merge: bool,
 ) -> CollectionSchema {
-    let mut fields = schema.fields.clone();
+    let mut fields = Vec::new();
+    if merge {
+        for field in source_fields {
+            fields.push(FieldMeta {
+                name: field.qualified_name(),
+                data_type: field.data_type.clone(),
+                domain: None,
+                is_indexed: false,
+                boost: None,
+            });
+        }
+    }
+    fields.extend(schema.fields.clone());
     for field in &schema.fields {
         fields.push(FieldMeta {
             name: format!("{qualifier}.{}", field_key(field)),
             ..field.clone()
         });
     }
-    for field in source_fields {
-        fields.push(FieldMeta {
-            name: field.qualified_name(),
-            data_type: field.data_type.clone(),
-            domain: None,
-            is_indexed: false,
-            boost: None,
-        });
+    if !merge {
+        for field in source_fields {
+            fields.push(FieldMeta {
+                name: field.qualified_name(),
+                data_type: field.data_type.clone(),
+                domain: None,
+                is_indexed: false,
+                boost: None,
+            });
+        }
     }
     if merge {
         fields.push(FieldMeta {

@@ -118,3 +118,25 @@ fn should_return_a_correlated_subquery_from_a_joined_write() {
     // Assert
     assert_eq!(actual, expected(&cases));
 }
+
+#[test]
+fn should_read_the_alias_of_an_insert_in_a_returning_subquery() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-2206-insert-returning-alias",
+        &[
+            "CREATE TABLE tw (k INT PRIMARY KEY, v INT)",
+            "CREATE TABLE s (k INT, w INT)",
+        ],
+    );
+
+    // Act
+    let inserted = fixture.execute(
+        "INSERT INTO tw AS i VALUES (8, 1) \
+         RETURNING k, (SELECT count(*) FROM s WHERE s.k = i.k)",
+    );
+
+    // Assert
+    let inserted = inserted.expect("INSERT RETURNING subquery uses the insert alias");
+    assert_eq!(inserted.rows(), &[vec![Value::Int64(8), Value::Int64(0)]]);
+}

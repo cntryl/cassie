@@ -11,6 +11,7 @@ use cassie_runtime::CassieError;
 struct Names {
     aliases: HashSet<String>,
     folded: HashSet<String>,
+    exact: HashSet<String>,
 }
 
 pub(super) fn validate(
@@ -210,9 +211,18 @@ impl Walk<'_> {
         outer: &Names,
     ) -> Result<(), CassieError> {
         let mut names = outer.clone();
-        names
-            .folded
-            .extend(crate::catalog::qualifier_variants(&merge.table));
+        names.exact.extend(merge.table.exact_qualifier_variants());
+        if merge
+            .table
+            .components()
+            .iter()
+            .all(|component| !component.is_delimited())
+        {
+            names
+                .folded
+                .extend(crate::catalog::qualifier_variants(&merge.table));
+        }
+        names.exact.extend(merge.alias.as_deref().map(target_alias));
         names
             .folded
             .extend(merge.alias.as_deref().map(target_alias));
@@ -256,8 +266,8 @@ impl Walk<'_> {
         self.check()?;
         Ok(match source {
             QuerySource::Aliased { alias, .. } => {
-                if let Ok(path) = ColumnIdentifierPath::parse(alias) {
-                    names.aliases.insert(path.declared_name());
+                if ColumnIdentifierPath::parse(alias).is_ok() {
+                    names.aliases.insert(target_alias(alias));
                 }
                 true
             }
@@ -267,21 +277,43 @@ impl Walk<'_> {
                 self.child().source_names(right, names)? || left
             }
             QuerySource::Collection(name) => {
-                names
-                    .folded
-                    .extend(crate::catalog::qualifier_variants(name));
+                names.exact.extend(name.exact_qualifier_variants());
+                if name
+                    .components()
+                    .iter()
+                    .all(|component| !component.is_delimited())
+                {
+                    names
+                        .folded
+                        .extend(crate::catalog::qualifier_variants(name));
+                }
                 false
             }
             QuerySource::Cte(name) => {
+                names.exact.insert(target_alias(name));
+                names.exact.extend(crate::catalog::qualifier_variants(
+                    &crate::sql::cte_identity::qualifier(name),
+                ));
                 names
                     .folded
                     .insert(crate::sql::cte_identity::folded_qualifier(name));
                 false
             }
-            QuerySource::TableFunction { name, .. } | QuerySource::Subquery { alias: name, .. } => {
+            QuerySource::TableFunction { name, .. } => {
+                names.exact.insert(target_alias(name));
+                names.exact.extend(crate::catalog::qualifier_variants(name));
                 names
                     .folded
                     .extend(crate::catalog::qualifier_variants(name));
+                false
+            }
+            QuerySource::Subquery { alias, .. } => {
+                let exact = target_alias(alias);
+                names.aliases.insert(exact.clone());
+                names.exact.insert(exact);
+                names
+                    .folded
+                    .extend(crate::catalog::qualifier_variants(alias));
                 false
             }
             QuerySource::Values { .. } | QuerySource::SingleRow => false,
@@ -444,11 +476,19 @@ impl Walk<'_> {
             .strip_suffix(&format!(".{}", path.field_lookup_key()))
             .expect("qualified path");
         let qualifier = path.namespace_qualifier();
+        let exact_keys = path.exact_namespace_keys();
+        let exact_match = exact_keys
+            .first()
+            .is_some_and(|exact| visible.exact.contains(exact) || visible.aliases.contains(exact));
+        if exact_match {
+            return Ok(());
+        }
         if qualifier
             .as_ref()
             .is_some_and(|name| visible.aliases.contains(name))
-            || visible.folded.contains(folded)
         {
+            Ok(())
+        } else if !name.contains('"') && visible.folded.contains(folded) {
             Ok(())
         } else {
             let qualifier = qualifier.as_deref().unwrap_or(folded);
@@ -473,9 +513,17 @@ fn mutation_names(
     alias: Option<&str>,
     returning: Option<&crate::sql::ast::ReturningAliases>,
 ) {
-    names
-        .folded
-        .extend(crate::catalog::qualifier_variants(table));
+    names.exact.extend(table.exact_qualifier_variants());
+    if table
+        .components()
+        .iter()
+        .all(|component| !component.is_delimited())
+    {
+        names
+            .folded
+            .extend(crate::catalog::qualifier_variants(table));
+    }
+    names.exact.extend(alias.map(target_alias));
     names.folded.extend(alias.map(target_alias));
     row_image_names(names, returning);
 }
@@ -484,8 +532,12 @@ fn row_image_names(names: &mut Names, aliases: Option<&crate::sql::ast::Returnin
     let Some(aliases) = aliases else {
         return;
     };
-    names.folded.insert(target_alias(&aliases.old));
-    names.folded.insert(target_alias(&aliases.new));
+    let old = target_alias(&aliases.old);
+    let new = target_alias(&aliases.new);
+    names.exact.insert(old.clone());
+    names.exact.insert(new.clone());
+    names.folded.insert(old);
+    names.folded.insert(new);
 }
 
 /// A mutation target alias is visible to the statement's subqueries.

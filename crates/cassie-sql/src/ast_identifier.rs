@@ -174,6 +174,30 @@ impl IdentifierPath {
         self.components.iter().map(IdentifierComponent::value)
     }
 
+    /// Returns relation-qualifier variants while retaining delimiter-sensitive
+    /// casing. Unlike catalog compatibility variants, this key also distinguishes
+    /// a quoted upper-case component from an unquoted folded one.
+    #[must_use]
+    pub fn exact_qualifier_variants(&self) -> Vec<String> {
+        let mut variants = Vec::with_capacity(self.components.len());
+        for start in 0..self.components.len() {
+            let variant = self.components[start..]
+                .iter()
+                .map(|component| {
+                    let value = if component.is_delimited() {
+                        component.value().to_string()
+                    } else {
+                        component.value().to_ascii_lowercase()
+                    };
+                    cassie_core::catalog::scope::canonical_identifier_component(&value)
+                })
+                .collect::<Vec<_>>()
+                .join(".");
+            variants.push(variant);
+        }
+        variants
+    }
+
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.rendered

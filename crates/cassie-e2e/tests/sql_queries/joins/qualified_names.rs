@@ -62,6 +62,51 @@ fn should_keep_tables_apart_whose_names_differ_in_case() {
 }
 
 #[test]
+fn should_refuse_a_table_name_that_from_lists_twice() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-2367-repeated-from-table",
+        &[
+            "CREATE TABLE repeated_from_t (id INT)",
+            "INSERT INTO repeated_from_t VALUES (1), (2)",
+        ],
+    );
+
+    // Act
+    let comma = fixture.error("SELECT count(*) FROM repeated_from_t, repeated_from_t");
+    let joined = fixture.error("SELECT count(*) FROM repeated_from_t JOIN repeated_from_t ON true");
+    let repeated_alias = fixture
+        .error("SELECT count(*) FROM repeated_from_t AS x JOIN repeated_from_t AS x ON true");
+
+    // Assert
+    assert_eq!(comma.sql_state(), "42712");
+    assert_eq!(joined.sql_state(), "42712");
+    assert_eq!(repeated_alias.sql_state(), "42712");
+}
+
+#[test]
+fn should_keep_the_same_table_name_in_different_schemas_distinct() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-2367-same-name-different-schemas",
+        &[
+            "CREATE SCHEMA app",
+            "CREATE SCHEMA other",
+            "CREATE TABLE app.src (id INT)",
+            "CREATE TABLE other.src (id INT)",
+            "INSERT INTO app.src VALUES (1)",
+            "INSERT INTO other.src VALUES (2)",
+        ],
+    );
+
+    // Act
+    let rows = fixture.rows("SELECT app.src.id, other.src.id FROM app.src CROSS JOIN other.src");
+
+    // Assert
+    assert_eq!(rows, vec![vec![Value::Int64(1), Value::Int64(2)]]);
+}
+
+#[test]
 fn should_compare_the_declared_id_of_a_with_query_to_an_aliased_table() {
     // Arrange
     let fixture = sql_fixture("issue-2110-cte-id", SETUP);

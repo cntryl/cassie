@@ -13,6 +13,40 @@ fn fixture(label: &str) -> SqlFixture {
 }
 
 #[test]
+fn should_resolve_a_quoted_mixed_case_table_in_a_lateral_subquery() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-2201-lateral-quoted-table",
+        &[
+            r#"CREATE TABLE "TW" (k INT PRIMARY KEY, v INT)"#,
+            "CREATE TABLE s (k INT, w INT)",
+            r#"INSERT INTO "TW" VALUES (1, 100)"#,
+            "INSERT INTO s VALUES (7, 70)",
+        ],
+    );
+
+    // Act
+    let independent = fixture.rows(
+        r#"SELECT * FROM s CROSS JOIN LATERAL
+           (SELECT "TW".v FROM "TW" WHERE "TW".k = 1) l"#,
+    );
+    let correlated = fixture.rows(
+        r#"SELECT s.k, s.w, l.v FROM s CROSS JOIN LATERAL
+           (SELECT "TW".v, s.w AS outer_w FROM "TW" WHERE "TW".k = 1) l"#,
+    );
+
+    // Assert
+    assert_eq!(
+        independent,
+        vec![vec![Value::Int64(7), Value::Int64(70), Value::Int64(100)]]
+    );
+    assert_eq!(
+        correlated,
+        vec![vec![Value::Int64(7), Value::Int64(70), Value::Int64(100)]]
+    );
+}
+
+#[test]
 fn should_reject_right_join_lateral_function_that_reads_the_left_side() {
     // Arrange
     let fixture = fixture("lateral-right-function");

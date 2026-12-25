@@ -152,9 +152,11 @@ fn namespaces(
                 .map_err(CassieError::Planner)?
                 .declared_name();
             if result.iter().any(|namespace| namespace.name == name) {
-                return Err(CassieError::Planner(format!(
-                    "duplicate relation alias '{name}'"
-                )));
+                return Err(cassie_runtime::DiagnosticError::new(
+                    "42712",
+                    format!("table name \"{name}\" specified more than once"),
+                )
+                .into());
             }
             let fields = columns(source, column_aliases, catalog, scope)?;
             result.push(Namespace {
@@ -191,16 +193,32 @@ fn namespaces(
             }
         }
         QuerySource::TableSample { source, .. } => namespaces(source, catalog, scope, result)?,
-        QuerySource::Collection(name) => result.push(Namespace {
-            nullable: false,
-            qualifier_only: false,
-            name: name.to_string(),
-            qualifier: name.to_string(),
-            hidden: Vec::new(),
-            identities: Vec::new(),
-            fields: columns(source, &[], catalog, scope)?,
-            reserved_identity: base_identity(source, catalog, scope),
-        }),
+        QuerySource::Collection(name) => {
+            if result.iter().any(|namespace| {
+                !namespace.qualifier_only
+                    && namespace.name == name.as_str()
+                    && namespace.qualifier == name.as_str()
+            }) {
+                return Err(cassie_runtime::DiagnosticError::new(
+                    "42712",
+                    format!(
+                        "table name \"{}\" specified more than once",
+                        crate::catalog::local_name(name)
+                    ),
+                )
+                .into());
+            }
+            result.push(Namespace {
+                nullable: false,
+                qualifier_only: false,
+                name: name.to_string(),
+                qualifier: name.to_string(),
+                hidden: Vec::new(),
+                identities: Vec::new(),
+                fields: columns(source, &[], catalog, scope)?,
+                reserved_identity: base_identity(source, catalog, scope),
+            });
+        }
         QuerySource::Cte(name) => {
             let fields = columns(source, &[], catalog, scope)?;
             result.push(Namespace {

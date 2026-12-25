@@ -82,6 +82,25 @@ fn parse_when_clauses(raw: &str) -> Result<Vec<MergeClause>, SqlError> {
             .map_or(raw.len(), |(position, _)| *position);
         clauses.push(parse_when_clause(trim_separators(&raw[*start..end]))?);
     }
+    let mut unconditional_matched = false;
+    let mut unconditional_not_matched_by_target = false;
+    let mut unconditional_not_matched_by_source = false;
+    for clause in &clauses {
+        let unconditional = match clause.kind {
+            MergeMatch::Matched => &mut unconditional_matched,
+            MergeMatch::NotMatchedByTarget => &mut unconditional_not_matched_by_target,
+            MergeMatch::NotMatchedBySource => &mut unconditional_not_matched_by_source,
+        };
+        if *unconditional {
+            return Err(SqlError::diagnostic(
+                "42601",
+                "a WHEN clause of this kind cannot follow an unconditional WHEN clause".to_string(),
+            ));
+        }
+        if clause.condition.is_none() {
+            *unconditional = true;
+        }
+    }
     Ok(clauses)
 }
 
@@ -291,5 +310,50 @@ mod tests {
 
         // Assert
         assert!(rejected.is_err());
+    }
+
+    #[test]
+    fn should_reject_a_merge_clause_after_an_unconditional_clause_of_the_same_kind() {
+        // Arrange
+        let statements = [
+            "MERGE INTO t USING s ON t.id = s.id \
+             WHEN MATCHED THEN UPDATE SET v = 1 \
+             WHEN MATCHED AND s.v > 0 THEN DELETE",
+            "MERGE INTO t USING s ON t.id = s.id \
+             WHEN NOT MATCHED BY TARGET THEN INSERT (id, v) VALUES (s.id, s.v) \
+             WHEN NOT MATCHED BY TARGET AND s.v > 0 THEN INSERT (id, v) VALUES (s.id, s.v)",
+            "MERGE INTO t USING s ON t.id = s.id \
+             WHEN NOT MATCHED BY SOURCE THEN DELETE \
+             WHEN NOT MATCHED BY SOURCE AND t.v > 0 THEN UPDATE SET v = 1",
+        ];
+
+        // Act
+        let rejected = statements.map(|sql| parse_merge_statement(sql, Vec::new()));
+
+        // Assert
+        for error in rejected.into_iter().map(Result::unwrap_err) {
+            assert_eq!(
+                error.kind(),
+                crate::SqlErrorKind::Diagnostic("42601"),
+                "{}",
+                error.message()
+            );
+        }
+    }
+
+    #[test]
+    fn should_allow_merge_clauses_of_another_kind_and_conditional_clauses_before_unconditional() {
+        // Arrange
+        let sql = "MERGE INTO t USING s ON t.id = s.id \
+                   WHEN MATCHED AND s.v > 0 THEN UPDATE SET v = 1 \
+                   WHEN NOT MATCHED BY TARGET AND s.v > 0 THEN INSERT (id, v) VALUES (s.id, s.v) \
+                   WHEN MATCHED THEN DELETE \
+                   WHEN NOT MATCHED BY SOURCE AND t.v > 0 THEN UPDATE SET v = 2";
+
+        // Act
+        let statement = merge(sql);
+
+        // Assert
+        assert_eq!(statement.clauses.len(), 4);
     }
 }

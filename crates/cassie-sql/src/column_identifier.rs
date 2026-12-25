@@ -43,6 +43,31 @@ impl ColumnIdentifierPath {
             .join(".")
     }
 
+    /// Returns relation-qualifier variants in their delimiter-sensitive
+    /// spelling. A quoted upper-case component remains distinct from the
+    /// unquoted lower-case component.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn exact_namespace_keys(&self) -> Vec<String> {
+        let final_index = self.components.len().saturating_sub(1);
+        (0..final_index)
+            .map(|start| {
+                self.components[start..final_index]
+                    .iter()
+                    .map(|component| {
+                        let value = if component.is_delimited() {
+                            component.value().to_string()
+                        } else {
+                            component.value().to_ascii_lowercase()
+                        };
+                        canonical_identifier_component(&value)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(".")
+            })
+            .collect()
+    }
+
     #[doc(hidden)]
     #[must_use]
     pub fn namespace_qualifier(&self) -> Option<String> {

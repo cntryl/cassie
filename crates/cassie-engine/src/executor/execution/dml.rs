@@ -180,7 +180,7 @@ pub(crate) fn value_to_json_for_field(
         }
     }
 
-    if let Some(fitted) = fit_character_length(value, data_type) {
+    if let Some(fitted) = fit_character_length(value, data_type)? {
         return value_to_json(&fitted);
     }
 

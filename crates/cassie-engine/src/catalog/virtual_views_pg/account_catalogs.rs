@@ -33,8 +33,8 @@ pub(in crate::catalog) fn tablespace_rows() -> Vec<VirtualRow> {
                 int_value("oid", id),
                 string("spcname", name),
                 int_value("spcowner", super::postgres_role_oid()),
-                ("spcacl".to_owned(), Value::Null),
-                ("spcoptions".to_owned(), Value::Null),
+                ("spcacl".into(), Value::Null),
+                ("spcoptions".into(), Value::Null),
             ]
         })
         .collect()

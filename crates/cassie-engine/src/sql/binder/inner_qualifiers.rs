@@ -112,7 +112,7 @@ fn resolve(
     match source {
         QuerySource::Collection(path) => {
             if let Some(name) = crate::sql::cte_identity::reference_name(path)
-                .filter(|name| ctes.get(name).is_some())
+                .filter(|name| ctes.contains_key(*name))
             {
                 *source = QuerySource::Cte(name.to_owned());
             } else {

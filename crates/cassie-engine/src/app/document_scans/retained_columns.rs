@@ -7,7 +7,7 @@ use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_runtime::error::TransactionErrorKind;
 use cassie_runtime::memory::retained::{add, mul};
 use cassie_runtime::CassieError;
-use cassie_storage::adapter::{AccountedDocument, RowDecode};
+use cassie_storage::adapter::{AccountedDocument, QueryStorageRequest, RowDecode};
 use std::mem::size_of;
 
 pub(super) struct AddedColumns {
@@ -85,6 +85,7 @@ impl AddedColumns {
             }
             Ok(row)
         })
+        .map_err(CassieError::from)
     }
 }
 

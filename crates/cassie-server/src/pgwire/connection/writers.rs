@@ -196,13 +196,21 @@ pub(super) async fn write_simple_query_result(
     if returns_rows {
         ensure_row_widths(rows, columns)?;
     }
-    let mut frames = QueryResultFrames::try_new(&result, rows, &[]).map_err(io::Error::other)?;
+    let formats = columns.iter().any(|column| column.format_code == 1).then(|| {
+        columns
+            .iter()
+            .map(|column| column.format_code)
+            .collect::<Vec<_>>()
+    });
+    let formats = formats.as_deref().unwrap_or_default();
+    let mut frames =
+        QueryResultFrames::try_new(&result, rows, formats).map_err(io::Error::other)?;
 
     if returns_rows {
-        frames.description(columns, &[])?;
+        frames.description(columns, formats)?;
         write_half.write_all(frames.bytes()).await?;
         for (index, row) in rows.iter().enumerate() {
-            frames.row(index, row, columns, &[])?;
+            frames.row(index, row, columns, formats)?;
             write_half.write_all(frames.bytes()).await?;
         }
     }

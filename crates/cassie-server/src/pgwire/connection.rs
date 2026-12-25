@@ -693,6 +693,33 @@ async fn handle_ready(
     state: &mut SessionState,
     awaiting_sync: &mut bool,
 ) -> ConnectionStep {
+    if admission.shutdown_requested() {
+        let Some(message) = admission
+            .read_completed(read_accounted_frontend_message(
+                reader,
+                &state.portal_memory_controls,
+            ))
+            .await
+        else {
+            return ConnectionStep::Break;
+        };
+        let Some(session) = state.session.clone() else {
+            return ConnectionStep::Break;
+        };
+        let Ok((FrontendMessage::Sync, _)) = message else {
+            return ConnectionStep::Break;
+        };
+        *awaiting_sync = false;
+        let _ = extended::handle_sync(
+            cassie,
+            runtime,
+            write_half,
+            state,
+            &session,
+        )
+        .await;
+        return ConnectionStep::Break;
+    }
     let next = admission
         .read(idle_timeout::wait_for_next_message(
             reader,

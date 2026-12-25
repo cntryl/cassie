@@ -69,6 +69,7 @@ impl Cassie {
             .prepare_staged_database_restore(staged, source, entries)?;
         // The image may predate the key forms that this store already uses.
         self.midge.upgrade_staged_index_keys(staged, image_layout)?;
+        self.midge.reconcile_staged_column_batch_indexes(staged)?;
         let controls = PublicationControlScope::current_query_controls().unwrap_or_else(|| {
             QueryExecutionControls::from_limits(&self.runtime.limits(), Instant::now())
         });

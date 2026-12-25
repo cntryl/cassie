@@ -387,9 +387,19 @@ impl CassieSession {
         else {
             return;
         };
+        let admission_rejected = authority.owner.lock().admission_rejected;
+        if admission_rejected {
+            let transaction = self.transaction.lock();
+            if transaction.implicit
+                && transaction.status != super::SessionTransactionStatus::Idle
+            {
+                self.rollback_transaction_locked(transaction);
+            }
+            return;
+        }
         {
             let owner = authority.owner.lock();
-            if !owner.captured || owner.admission_rejected {
+            if !owner.captured {
                 return;
             }
         }
@@ -406,6 +416,13 @@ impl CassieSession {
             self.rollback_transaction_locked(transaction);
         } else {
             transaction.fail_or_defer();
+            if transaction.status == super::SessionTransactionStatus::Failed {
+                let owner = transaction.unique_owner_id;
+                drop(transaction);
+                if let Some(waits) = self.transaction_unique_waits() {
+                    waits.release_owner(owner);
+                }
+            }
         }
     }
 

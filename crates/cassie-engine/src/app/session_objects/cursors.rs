@@ -86,7 +86,7 @@ impl Cassie {
         fetch: &FetchStatement,
         controls: &QueryExecutionControls,
     ) -> Result<QueryResult, CassieError> {
-        let (result, rows) = session.with_owned_session_objects(|objects, _, _| {
+        let (result, rows, binary) = session.with_owned_session_objects(|objects, _, _| {
             let cursor = objects
                 .cursor_mut(&fetch.cursor)
                 .ok_or_else(|| SessionObjectError::missing_cursor(&fetch.cursor))?;
@@ -97,14 +97,18 @@ impl Cassie {
                 cursor.options.scroll,
             )?;
             cursor.position = plan.position;
-            Ok((cursor.result.clone(), plan.rows))
+            Ok((cursor.result.clone(), plan.rows, cursor.options.binary))
         })?;
         if fetch.move_only {
             return command_result(&format!("MOVE {}", rows.len()), controls);
         }
         let mut output = QueryResult::try_builder(controls)?;
         for column in result.columns() {
-            output.try_push_column(column)?;
+            let mut column = column.clone();
+            if binary {
+                column.format_code = 1;
+            }
+            output.try_push_column(&column)?;
         }
         for index in &rows {
             output.try_push_row(&result.rows()[*index])?;
@@ -121,7 +125,15 @@ impl Cassie {
         session.with_session_objects(|objects| {
             objects
                 .cursor(&fetch.cursor)
-                .map(|cursor| cursor.result.columns().to_vec())
+                .map(|cursor| {
+                    let mut columns = cursor.result.columns().to_vec();
+                    if cursor.options.binary {
+                        for column in &mut columns {
+                            column.format_code = 1;
+                        }
+                    }
+                    columns
+                })
                 .ok_or_else(|| SessionObjectError::missing_cursor(&fetch.cursor).into())
         })
     }
@@ -162,7 +174,15 @@ impl CassieSession {
         self.with_session_objects(|objects| {
             objects
                 .cursor(name)
-                .map(|cursor| cursor.result.columns().to_vec())
+                .map(|cursor| {
+                    let mut columns = cursor.result.columns().to_vec();
+                    if cursor.options.binary {
+                        for column in &mut columns {
+                            column.format_code = 1;
+                        }
+                    }
+                    columns
+                })
         })
     }
 }

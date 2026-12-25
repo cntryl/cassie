@@ -19,18 +19,76 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::runtime::{PgwireQueryAdmission, PgwireWorkerAdmission};
-use crate::sql::ast::{QueryStatement, TransactionAction};
+use crate::sql::ast::QueryStatement;
 
-use super::{Cassie, CassieSession, SessionTransactionStatus, Value};
+use super::{Cassie, CassieSession, Value};
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
+#[doc(hidden)]
+pub struct PgwireSqlPrepared {
+    pub query: Arc<str>,
+    pub parsed: crate::sql::ast::ParsedStatement,
+    pub parameter_types: Vec<i32>,
+}
+
 impl Cassie {
+    #[doc(hidden)]
+    /// Returns the protocol view of a SQL `PREPARE` statement.
+    ///
+    /// # Errors
+    /// Returns an error when the stored SQL or one of its declared types cannot
+    /// be resolved in the current session.
+    pub fn pgwire_sql_prepared(
+        &self,
+        session: &CassieSession,
+        name: &str,
+    ) -> Result<Option<PgwireSqlPrepared>, CassieError> {
+        let Some((query, parameter_types)) = session.with_session_objects(|objects| {
+            objects
+                .prepared(name)
+                .map(|prepared| (Arc::clone(&prepared.body_sql), prepared.parameter_types.clone()))
+        }) else {
+            return Ok(None);
+        };
+        let parsed = self.parse_statement_for_session(Some(session), &query)?;
+        let database = session.current_database().unwrap_or(&self.default_database);
+        let parameter_types = parameter_types
+            .iter()
+            .map(|name| {
+                if name.is_empty() {
+                    return Ok(0);
+                }
+                let data_type = self
+                    .parse_data_type_for_session(Some(session), name)
+                    .map_err(CassieError::Parse)?;
+                let oid = if matches!(&data_type, crate::types::DataType::Vector(_)) {
+                    crate::catalog::object_identity::type_oid_for_database(
+                        &self.catalog,
+                        database,
+                        &data_type,
+                    )
+                    .ok_or_else(|| CassieError::Planner(format!("type \"{name}\" does not exist")))?
+                } else {
+                    data_type.type_oid()
+                };
+                i32::try_from(oid)
+                    .map_err(|_| CassieError::Parse(format!("type \"{name}\" has no wire identity")))
+            })
+            .collect::<Result<Vec<_>, CassieError>>()?;
+        Ok(Some(PgwireSqlPrepared {
+            query,
+            parsed,
+            parameter_types,
+        }))
+    }
+
     /// Starts a wire statement's controls before asynchronous admission.
-    /// Every statement kind waits for a SQL worker until its own deadline,
-    /// cancellation or shutdown, so a burst queues instead of failing.
+    /// Ordinary statements wait for a SQL worker until their own deadline,
+    /// cancellation or shutdown; transaction controls bypass that cap so
+    /// blocked sessions can still release their resources.
     #[doc(hidden)]
     pub async fn prepare_pgwire_query_admission(
         &self,
@@ -457,11 +515,11 @@ impl Cassie {
         if recovery_required {
             return Ok(None);
         }
-        let completes_transaction = match admission {
+        match admission {
             Some(PgwireWorkerAdmission::Reserved(permit)) => {
                 return Ok(Some(self.runtime.begin_reserved_query(permit)));
             }
-            Some(PgwireWorkerAdmission::CompleteTransaction) => true,
+            Some(PgwireWorkerAdmission::CompleteTransaction) => return Ok(None),
             Some(PgwireWorkerAdmission::Refused(error)) => {
                 if self.check_storage_recovery_required().is_err() {
                     return Ok(None);
@@ -478,17 +536,10 @@ impl Cassie {
                 }
                 return Err(error);
             }
-            None => false,
-        };
+            None => {}
+        }
         if let Some(permit) = self.runtime.try_reserve_query_worker() {
             return Ok(Some(self.runtime.begin_reserved_query(permit)));
-        }
-        // A connection holding a transaction may release it while the work
-        // cap is full, including when another connection's worker needs it.
-        if completes_transaction
-            && session.transaction_status_snapshot() != SessionTransactionStatus::Idle
-        {
-            return Ok(Some(self.runtime.begin_running_query()));
         }
         self.runtime.record_query_admission_rejection();
         if self.check_storage_recovery_required().is_err() {
@@ -500,14 +551,7 @@ impl Cassie {
 }
 
 fn completes_transaction(statement: &QueryStatement) -> bool {
-    matches!(
-        statement,
-        QueryStatement::Transaction(transaction)
-            if matches!(
-                transaction.action,
-                TransactionAction::Commit | TransactionAction::Rollback | TransactionAction::RollbackTo { .. }
-            )
-    )
+    matches!(statement, QueryStatement::Transaction(_))
 }
 
 fn query_admission_exhausted() -> CassieError {

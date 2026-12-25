@@ -44,11 +44,26 @@ pub(super) async fn handle_bind(
     } = bind;
     validate_format_codes(&parameter_formats, "parameter")?;
     validate_format_codes(&result_formats, "result")?;
-    let prepared = state
-        .prepared_statements
-        .get(&statement)
-        .cloned()
-        .ok_or_else(|| missing_statement_error(&statement))?;
+    let prepared = if let Some(prepared) = state.prepared_statements.get(&statement).cloned() {
+        prepared
+    } else {
+        let sql = cassie
+            .pgwire_sql_prepared(session, &statement)?
+            .ok_or_else(|| missing_statement_error(&statement))?;
+        let parameter_count = sql.parameter_types.len();
+        let sql_fingerprint = crate::runtime::sql_fingerprint(&sql.parsed);
+        crate::pgwire::protocol::PreparedStatement {
+            id: state.next_prepared_id(),
+            name: statement.clone().into(),
+            query: sql.query,
+            parsed: Some(Arc::new(sql.parsed)),
+            sql_fingerprint,
+            parameter_count,
+            parameter_types: Arc::new(sql.parameter_types),
+            described: false,
+            memory: None,
+        }
+    };
     if parameters.len() != prepared.parameter_count {
         return Err(ExtendedQueryError::protocol(format!(
             "bind message supplies {} parameters, but prepared statement \"{}\" requires {}",

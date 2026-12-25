@@ -127,6 +127,17 @@ pub(crate) fn execute_converted<T>(
 ) -> Result<T, CassieError> {
     let request: QueryExecuteRequest =
         serde_json::from_slice(body).map_err(|error| CassieError::Parse(error.to_string()))?;
+    let parsed = cassie.parse_statement_for_session(Some(session), &request.sql)?;
+    if matches!(
+        parsed.statement,
+        QueryStatement::Transaction(_)
+            | QueryStatement::Set(_)
+            | QueryStatement::SessionObject(_)
+    ) {
+        return Err(CassieError::Unsupported(
+            "REST query requests cannot persist session state across requests".to_owned(),
+        ));
+    }
     cassie.execute_sql_with_cancellation_converted(
         session,
         request.sql.as_str(),

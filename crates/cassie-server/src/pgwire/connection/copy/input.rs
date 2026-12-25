@@ -197,6 +197,9 @@ fn parse_binary_rows(
     let mut rows = Vec::new();
     loop {
         controls.check_interruption()?;
+        if *cursor == payload.len() {
+            return Ok((rows, memory));
+        }
         let Some(()) = validate_binary_row_header(payload, cursor, column_types.len())? else {
             return Ok((rows, memory));
         };

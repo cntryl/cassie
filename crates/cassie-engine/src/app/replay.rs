@@ -246,11 +246,12 @@ impl Cassie {
     /// projection publication and the write gates.
     fn replay_projection_batch_with_options(
         &self,
-        batch: ProjectionReplayBatch,
+        mut batch: ProjectionReplayBatch,
         commit: cassie_storage::native::WriteOptions,
         interruptible: bool,
     ) -> Result<ProjectionReplayReport, CassieError> {
         Self::validate_replay_batch(&batch)?;
+        batch.projection = self.midge.canonical_collection_name(&batch.projection);
         let gated_projection = batch.projection.clone();
         let collections = std::slice::from_ref(&gated_projection);
         let check = || {
@@ -485,22 +486,6 @@ impl Cassie {
         (fields.into_iter().collect(), has_rollups)
     }
 
-    /// Best-effort rollup maintenance after a committed replay batch. A
-    /// failure leaves durable debt, so readers use the authoritative source.
-    fn refresh_rollups_after_replay(
-        &self,
-        projection: &str,
-        changes: &cassie_storage::adapter::documents::RollupSourceChangeReport,
-    ) {
-        if changes.rows.is_empty() && !changes.exceeded_limit {
-            return;
-        }
-        let controls = self.runtime.query_controls(std::time::Instant::now());
-        let _ = crate::executor::refresh_rollups_for_source_with_report_external(
-            self, projection, changes, &controls, false,
-        );
-    }
-
     fn finalize_projection_replay(
         &self,
         mut metadata: crate::catalog::ProjectionMeta,
@@ -533,7 +518,7 @@ impl Cassie {
                 record_rollup_maintenance_debt,
             )
             .map_err(CassieError::from);
-        let write_report = match result {
+        let mut write_report = match result {
             Ok(report) => report,
             // Interrupted before native submission: nothing was published and
             // this is not a projection failure, so no diagnostic is persisted
@@ -574,18 +559,8 @@ impl Cassie {
         };
         // The publication is confirmed; a later cancellation cannot undo it.
         let _terminal = PublicationControlScope::terminal_completion();
-        if let Some(epoch) = write_report.data_epoch {
-            self.runtime.set_data_epoch(epoch);
-        }
-        if record_rollup_maintenance_debt {
-            self.refresh_rollups_after_replay(&batch.projection, &write_report.rollup_changes);
-        }
-        let mut stats = write_report.stats;
-        stats.duplicate_checks = prepared.duplicate_checks;
-        if stats.duplicate_checks > 0 || prepared.applied > 0 {
-            self.runtime
-                .record_projection_write_batch(batch.projection.clone(), &stats);
-        }
+        write_report.stats.duplicate_checks = prepared.duplicate_checks;
+        self.finish_acknowledged_replay_report(&batch.projection, write_report);
         #[cfg(test)]
         if POSTCOMMIT_READ_FAILURE.with(|flag| flag.replace(false)) {
             return Err(CassieError::Storage(
@@ -616,9 +591,6 @@ impl Cassie {
         batch: &ProjectionReplayBatch,
         message: String,
     ) -> Result<T, CassieError> {
-        if metadata.source_identity.is_none() {
-            metadata.source_identity = Some(batch.source_identity.clone());
-        }
         metadata.replay_batch_id = Some(batch.batch_id.clone());
         metadata.freshness = crate::catalog::ProjectionFreshness::Failed;
         metadata.last_error = Some(message.clone());

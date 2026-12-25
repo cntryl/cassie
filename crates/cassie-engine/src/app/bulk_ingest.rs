@@ -372,6 +372,7 @@ impl Cassie {
         let mut skipped_rows = 0usize;
         let mut skipped = Vec::new();
 
+        validate_copy_default_markers(&statement.table, columns, &rows, options, self)?;
         for (row_index, row) in rows.into_iter().enumerate() {
             check_copy_cancellation(cancellation)?;
             let input = match convert_copy_row(columns, row, row_index + 1, options, controls)? {
@@ -462,6 +463,48 @@ impl Cassie {
         memory::phase("publication", started, context.controls, report.is_ok());
         report
     }
+}
+
+fn validate_copy_default_markers(
+    collection: &str,
+    columns: &[CopyColumn],
+    rows: &[Vec<Option<String>>],
+    options: CopyIngestOptions<'_>,
+    cassie: &Cassie,
+) -> Result<(), CassieError> {
+    let Some(marker) = options.default_marker else {
+        return Ok(());
+    };
+    let constraints = cassie.catalog.get_constraints(collection);
+    for row in rows {
+        for (column, value) in columns.iter().zip(row) {
+            if value.as_deref() != Some(marker) {
+                continue;
+            }
+            let CopyColumn::Field(field) = column else {
+                return Err(cassie_runtime::DiagnosticError::new(
+                    "22P04",
+                    "COPY default marker cannot fill the row id",
+                )
+                .into());
+            };
+            let has_default = constraints.iter().any(|constraint| {
+                constraint.field == field.name
+                    && (constraint.default_value.is_some()
+                        || constraint.default_expression.is_some()
+                        || constraint.default_sequence.is_some()
+                        || constraint.identity.is_some())
+            });
+            if !has_default {
+                return Err(cassie_runtime::DiagnosticError::new(
+                    "22P04",
+                    format!("column \"{}\" has no default value", field.name),
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn apply_autocommit_copy_rows(
@@ -559,9 +602,17 @@ pub fn copy_columns(
     let has_id_field =
         crate::types::row_identity::declares_id(fields.iter().map(|field| field.name.as_str()));
     let mut out = Vec::with_capacity(statement.columns.len());
+    let mut names = BTreeSet::new();
 
     for column in &statement.columns {
         if crate::types::row_identity::is_identity_reference(column, has_id_field) {
+            if !names.insert("_id".to_owned()) {
+                return Err(cassie_runtime::DiagnosticError::new(
+                    "42701",
+                    format!("column \"{column}\" specified more than once"),
+                )
+                .into());
+            }
             out.push(CopyColumn::RowId);
             continue;
         }
@@ -579,6 +630,14 @@ pub fn copy_columns(
                     statement.table
                 ))
             })?;
+        let identity = field.name.to_ascii_lowercase();
+        if !names.insert(identity) {
+            return Err(cassie_runtime::DiagnosticError::new(
+                "42701",
+                format!("column \"{}\" specified more than once", field.name),
+            )
+            .into());
+        }
         out.push(CopyColumn::Field(field.clone()));
     }
 

@@ -52,6 +52,7 @@ pub(in crate::executor::execution) fn execute_truncate(
     })?;
     for table in &tables {
         rollups::mark_source_rollups_stale(cassie, table)?;
+        materialized_projection::mark_source_projections_stale(cassie, table)?;
     }
     Ok(output)
 }

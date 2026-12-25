@@ -45,18 +45,15 @@ pub(super) async fn handle_simple_copy_to_stdout(
         return SimpleCopyOutcome::ConnectionClosed;
     }
 
-    if request.format == CopyWireFormat::Binary
-        && write_copy_data(write_half, &output::binary_header())
-            .await
-            .is_err()
+    if request.format != CopyWireFormat::Binary
+        && let Some(header) = header
     {
-        return SimpleCopyOutcome::ConnectionClosed;
-    }
-    if let Some(header) = header {
         if write_copy_data(write_half, &header).await.is_err() {
             return SimpleCopyOutcome::ConnectionClosed;
         }
     }
+    let mut binary_prefix = (request.format == CopyWireFormat::Binary)
+        .then(output::binary_header);
     for row in result.rows() {
         let encoded = match output::encode_row(&request, columns, row) {
             Ok(encoded) => encoded,
@@ -64,7 +61,18 @@ pub(super) async fn handle_simple_copy_to_stdout(
                 return write_copy_error(write_half, &session, &cassie_pg_error(&error)).await
             }
         };
-        if write_copy_data(write_half, &encoded).await.is_err() {
+        let data = if let Some(mut prefix) = binary_prefix.take() {
+            prefix.extend_from_slice(&encoded);
+            prefix
+        } else {
+            encoded
+        };
+        if write_copy_data(write_half, &data).await.is_err() {
+            return SimpleCopyOutcome::ConnectionClosed;
+        }
+    }
+    if let Some(prefix) = binary_prefix {
+        if write_copy_data(write_half, &prefix).await.is_err() {
             return SimpleCopyOutcome::ConnectionClosed;
         }
     }

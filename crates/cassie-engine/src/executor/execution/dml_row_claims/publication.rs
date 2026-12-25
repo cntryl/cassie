@@ -314,8 +314,7 @@ impl RowWaitContext<'_> {
                 Ok::<_, CassieError>((constraints, memory, references, revisions))
             })
             .transpose()?;
-        let enclosing_statement = self
-            .cassie
+        self.cassie
             .wait_without_statement_resources(controls, wait)?;
 
         if expected_target != self.published_target()?
@@ -360,7 +359,6 @@ impl RowWaitContext<'_> {
                 |domains| *domains != self.published_domains(),
             );
             if stale_bindings
-                || (binding_changed && enclosing_statement)
                 || !published.matches_row_constraints(table, &expected_constraints, controls)?
                 || !published_references.still_valid(
                     &self.capture_reference_proof(published, controls)?,

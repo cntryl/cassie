@@ -108,7 +108,7 @@ fn enforce_window(
     let attempted = metadata.clone();
     let outcome = window.and_then(|window| {
         window.map_or(Ok(0), |window| {
-            stage_and_publish_batch(cassie, metadata, &window, controls)
+            stage_and_publish_window(cassie, metadata, &window, controls)
         })
     });
     if let Err(error) = &outcome {
@@ -153,12 +153,40 @@ struct StagedRetentionRows {
     has_more: bool,
 }
 
-fn stage_and_publish_batch(
+fn stage_and_publish_window(
     cassie: &Cassie,
     mut metadata: RetentionPolicyMeta,
     window: &PendingWindow,
     controls: &QueryExecutionControls,
 ) -> Result<u64, QueryError> {
+    let policy_name = metadata.name.clone();
+    let mut deleted = 0;
+    loop {
+        let (batch_deleted, has_more) =
+            stage_and_publish_batch(cassie, metadata, window, controls)?;
+        deleted = deleted
+            .checked_add(batch_deleted)
+            .ok_or_else(|| QueryError::General("retention row count overflow".to_owned()))?;
+        if !has_more {
+            return Ok(deleted);
+        }
+        metadata = cassie
+            .catalog
+            .get_retention_policy(&policy_name)
+            .ok_or_else(|| {
+                QueryError::General(
+                    "scheduled retention policy disappeared mid-window".to_owned(),
+                )
+            })?;
+    }
+}
+
+fn stage_and_publish_batch(
+    cassie: &Cassie,
+    mut metadata: RetentionPolicyMeta,
+    window: &PendingWindow,
+    controls: &QueryExecutionControls,
+) -> Result<(u64, bool), QueryError> {
     if cassie
         .midge
         .collection_uses_column_store(&metadata.collection)
@@ -209,7 +237,7 @@ fn stage_and_publish_batch(
     cassie
         .runtime
         .record_retention_enforcement(policy_name, staged.deleted, staged.skipped);
-    Ok(staged.deleted)
+    Ok((staged.deleted, has_more))
 }
 
 fn complete_cutoff(
@@ -317,14 +345,12 @@ fn account_retention_row(
         staged.skipped = increment(staged.skipped)?;
         return Ok(());
     };
-    let Some(timestamp) = value
-        .as_str()
-        .and_then(|raw| super::parse_timestamp(raw).ok())
+    let Some(expired) = super::explicit_scan::retention_json_before(value, delete_before)
     else {
         staged.skipped = increment(staged.skipped)?;
         return Ok(());
     };
-    if timestamp >= delete_before
+    if !expired
         || staged
             .batch
             .session()

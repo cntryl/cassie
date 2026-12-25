@@ -216,7 +216,7 @@ impl Midge {
 const DOCUMENT_WRITE_BATCH_ATTEMPTS: u32 = 400;
 /// Memory storage flushes nothing, so only a reader that lets go of
 /// superseded rows can make room.
-const FULL_MEMORY_ATTEMPTS: u32 = 8;
+const FULL_MEMORY_ATTEMPTS: u32 = 4;
 const WRITE_CONFLICT_ATTEMPTS: u32 = 8;
 const WRITE_STALL_BACKOFF_STEP: Duration = Duration::from_millis(5);
 const WRITE_STALL_MAX_DELAY: Duration = Duration::from_millis(250);

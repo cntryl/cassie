@@ -702,6 +702,40 @@ pub(super) fn rename_collection_retention_policies(
     Ok(())
 }
 
+pub(super) fn rename_retention_policy_fields_in_tx(
+    tx: &mut crate::adapter::AdapterTransaction,
+    collection: &str,
+    current_name: &str,
+    next_name: &str,
+) -> Result<(), CassieError> {
+    let entries = collect_scan(
+        tx.scan(&Query::new().prefix(Midge::retention_prefix().into()))
+            .map_err(CassieError::from)?,
+    )?;
+    for (key, raw) in entries {
+        let Ok(mut policy) = serde_json::from_slice::<RetentionPolicyMeta>(&raw) else {
+            continue;
+        };
+        if policy.collection != collection
+            || !cassie_sql::column_identifier::ColumnIdentifierPath::same_stored_field(
+                &policy.timestamp_field,
+                current_name,
+            )
+        {
+            continue;
+        }
+        policy.timestamp_field = next_name.to_owned();
+        tx.put(
+            key,
+            serde_json::to_vec(&policy)
+                .map_err(|error| CassieError::Parse(error.to_string()))?,
+            None,
+        )
+        .map_err(CassieError::from)?;
+    }
+    Ok(())
+}
+
 pub(super) fn rename_collection_column_batch_metadata(
     tx: &mut crate::adapter::AdapterTransaction,
     current_name: &str,

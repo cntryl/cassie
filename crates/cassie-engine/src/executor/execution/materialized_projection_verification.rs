@@ -109,6 +109,24 @@ fn prepare_verification(
         })
         .unwrap_or_else(|| catalog::ProjectionMeta::new(&target.metadata_key, 1));
     projection.integrity = persisted;
+    if let Some(version_id) = target.version_id.as_deref() {
+        if let Some(version) = projection
+            .versions
+            .iter_mut()
+            .find(|version| version.version_id == version_id)
+        {
+            version.verification.state = report.state.clone();
+            version.verification.completed_ms = completed_ms;
+            version.verification.mismatch_count = report
+                .mismatch_count
+                .saturating_add(report.missing_count)
+                .saturating_add(report.stale_count);
+            version.verification.unverifiable_ranges = report
+                .missing_count
+                .saturating_add(report.stale_count);
+            version.verification.failure_reason = report.last_error.clone();
+        }
+    }
     Ok(Verification {
         target,
         report,

@@ -250,7 +250,7 @@ fn map_error(error: &cassie_runtime::CassieError) -> (StatusCode, String) {
     let descriptor = error.descriptor();
     (
         StatusCode::from_u16(descriptor.http_status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-        descriptor.message,
+        format!("{}: {}", descriptor.sql_state, descriptor.message),
     )
 }
 
@@ -724,7 +724,9 @@ fn query_database(query: Option<&str>) -> Result<String, (StatusCode, String)> {
         })
         .unwrap_or_default()
         .trim();
-    required_database(database)
+    let database = collection_routes::decode_collection_segment(database)
+        .map_err(|error| map_error(&error))?;
+    required_database(&database)
 }
 
 fn body_database(body: &[u8]) -> Result<String, (StatusCode, String)> {

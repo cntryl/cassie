@@ -320,6 +320,19 @@ impl Cassie {
         self.finish_staged_write_batches(committed, controls);
     }
 
+    pub(super) fn finish_acknowledged_replay_report(
+        &self,
+        collection: &str,
+        report: DocumentWriteBatchReport,
+    ) {
+        let replayable_local_buffered = report.native_buffered_commit;
+        let committed = self.account_acknowledged_write_reports(
+            BTreeMap::from([(collection.to_owned(), report)]),
+            replayable_local_buffered,
+        );
+        self.finish_staged_write_batches(committed, None);
+    }
+
     fn account_acknowledged_write_reports(
         &self,
         reports: BTreeMap<String, DocumentWriteBatchReport>,

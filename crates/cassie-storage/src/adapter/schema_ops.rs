@@ -505,6 +505,12 @@ impl Midge {
             current_name,
             next_name,
         )?;
+        schema_ops_helpers::rename_retention_policy_fields_in_tx(
+            &mut tx,
+            collection,
+            current_name,
+            next_name,
+        )?;
 
         let pending = PendingFieldRename {
             collection: collection.to_string(),

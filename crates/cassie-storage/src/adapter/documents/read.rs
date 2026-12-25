@@ -264,6 +264,7 @@ impl Midge {
         let mut current = Vec::with_capacity(batch_size);
         let mut seen_ids = HashSet::new();
         let mut emitted = 0usize;
+        let controls = super::super::NativePublicationControlScope::current_request_controls();
 
         for (prefix, include_seen) in [
             (Self::row_prefix(row_schema.relation_id), true),
@@ -273,6 +274,9 @@ impl Midge {
                 .scan(&Query::new().prefix(prefix.clone().into()))
                 .map_err(CassieError::from)?;
             for entry in iter {
+                if let Some(controls) = controls.as_ref() {
+                    controls.check_interruption()?;
+                }
                 let (raw_key, raw_value) = entry.map_err(CassieError::from)?;
                 self.record_query_scan_entry();
                 let Some(id) = key_encoding::utf8_suffix_after_prefix(&raw_key, &prefix) else {

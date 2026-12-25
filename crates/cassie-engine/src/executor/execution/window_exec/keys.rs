@@ -58,6 +58,17 @@ pub(super) struct WindowSortKey {
     pub(super) _memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
 }
 
+impl WindowSortKey {
+    pub(super) fn same_peer(&self, other: &Self) -> bool {
+        self.parts.len() == other.parts.len()
+            && self
+                .parts
+                .iter()
+                .zip(&other.parts)
+                .all(|(left, right)| left.value == right.value)
+    }
+}
+
 pub(super) fn window_sort_key(
     row: &BatchRow,
     order_by: &[crate::sql::ast::OrderExpr],

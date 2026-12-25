@@ -449,8 +449,21 @@ impl Midge {
         row_schema: &RowSchema,
         payload: &serde_json::Value,
     ) -> Result<(), CassieError> {
-        let record =
-            compute_row_hash_record(collection, collection, None, row_schema, row_id, payload);
+        let encoded = encode_row(row_schema, payload)?;
+        let canonical = crate::row_blob::decode_row(row_schema, &encoded, |raw| {
+            serde_json::from_slice::<serde_json::Value>(raw)
+        })
+        .map_err(|error| {
+            CassieError::Storage(format!("canonical row hash decode failed: {error:?}"))
+        })?;
+        let record = compute_row_hash_record(
+            collection,
+            collection,
+            None,
+            row_schema,
+            row_id,
+            &canonical,
+        );
         write_row_hash_record_to_tx(tx, &record)
     }
 

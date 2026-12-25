@@ -170,6 +170,20 @@ impl Midge {
         Ok(())
     }
 
+    /// Reconciles column indexes while a restored database is still staged.
+    ///
+    /// # Errors
+    /// Returns an error if restored column definitions or artifacts cannot be
+    /// read or reconciled.
+    pub fn reconcile_staged_column_batch_indexes(
+        &self,
+        staged: &crate::adapter::StagedDatabaseFamily,
+    ) -> Result<(), CassieError> {
+        crate::adapter::databases::staged_scope::with_staged_database(staged, || {
+            self.reconcile_column_batch_indexes()
+        })
+    }
+
     fn reconcile_column_batch_index(
         &self,
         collection: &str,

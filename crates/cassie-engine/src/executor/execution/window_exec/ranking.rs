@@ -18,7 +18,7 @@ pub(super) fn evaluate_partition(
     linear: Option<super::linear_fold::Plan>,
     context: &WindowExecutionContext<'_>,
 ) -> Result<(), QueryError> {
-    super::sort_partition(rows, function, indices, context)?;
+    let sort = super::sort_partition(rows, function, indices, context)?;
     if let Some(plan) = linear {
         return super::linear_fold::evaluate(plan, rows, function, indices, values, context);
     }
@@ -33,14 +33,11 @@ pub(super) fn evaluate_partition(
     while position < indices.len() {
         check_timeout(context.controls)?;
         dense_rank = dense_rank.saturating_add(1);
-        let peer_key =
-            super::window_peer_key(&rows[indices[position]], &function.order_by, context)?;
+        let peer_key = sort.peer_key(position);
         let mut peer_end = position + 1;
         while peer_end < indices.len() {
             check_timeout(context.controls)?;
-            let candidate =
-                super::window_peer_key(&rows[indices[peer_end]], &function.order_by, context)?;
-            if candidate != peer_key {
+            if !sort.peer_key(peer_end).same_peer(peer_key) {
                 break;
             }
             peer_end += 1;

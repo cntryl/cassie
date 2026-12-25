@@ -314,8 +314,8 @@ fn sort_partition(
     function: &WindowFunctionCall,
     indices: &mut [usize],
     context: &WindowExecutionContext<'_>,
-) -> Result<(), QueryError> {
-    sort_partition_observing(rows, function, indices, context, |_| {})
+) -> Result<WindowSortOrder, QueryError> {
+    sort_partition_observing_order(rows, function, indices, context, |_| {})
 }
 
 fn sort_partition_observing(
@@ -325,6 +325,34 @@ fn sort_partition_observing(
     context: &WindowExecutionContext<'_>,
     mut observe_key: impl FnMut(usize),
 ) -> Result<(), QueryError> {
+    let _ = sort_partition_observing_order(
+        rows,
+        function,
+        indices,
+        context,
+        &mut observe_key,
+    )?;
+    Ok(())
+}
+
+struct WindowSortOrder {
+    keyed: AdmittedWindowBuffer<(WindowSortKey, usize)>,
+    order: AdmittedWindowBuffer<usize>,
+}
+
+impl WindowSortOrder {
+    fn peer_key(&self, position: usize) -> &WindowSortKey {
+        &self.keyed.values[self.order.values[position]].0
+    }
+}
+
+fn sort_partition_observing_order(
+    rows: &[BatchRow],
+    function: &WindowFunctionCall,
+    indices: &mut [usize],
+    context: &WindowExecutionContext<'_>,
+    mut observe_key: impl FnMut(usize),
+) -> Result<WindowSortOrder, QueryError> {
     let mut keyed = AdmittedWindowBuffer::new(indices.len(), context.controls)?;
     for (position, index) in indices.iter().enumerate() {
         check_timeout(context.controls)?;
@@ -342,7 +370,7 @@ fn sort_partition_observing(
     for (target, position) in indices.iter_mut().zip(&order.values) {
         *target = keyed.values[*position].1;
     }
-    Ok(())
+    Ok(WindowSortOrder { keyed, order })
 }
 
 #[derive(Clone, Copy)]
@@ -416,22 +444,48 @@ fn window_value_at(
             context,
         ),
         _ if aggregate::selected(function) => {
-            let positions = frame_positions(
-                value_position.position,
-                indices,
-                rows,
-                function,
-                value_position.frame,
-                context,
-            )?;
+            let positions = if default_peer_frame(function) {
+                frame_prefix(value_position.peer_end, context.controls)?
+            } else {
+                frame_positions(
+                    value_position.position,
+                    indices,
+                    rows,
+                    function,
+                    value_position.frame,
+                    context,
+                )?
+            };
             aggregate::evaluate(
                 positions.iter().map(|position| &rows[indices[*position]]),
                 function,
                 context,
             )
         }
+
         _ => Ok(Value::Null),
     }
+}
+
+fn default_peer_frame(function: &WindowFunctionCall) -> bool {
+    function.frame.is_none() && !function.order_by.is_empty()
+}
+
+fn frame_prefix(
+    end: usize,
+    controls: &QueryExecutionControls,
+) -> Result<FramePositions, QueryError> {
+    let admission = controls.reserve_query_memory(0)?;
+    let (mut positions, memory) =
+        cassie_runtime::memory::owned::try_reserve_vec(end, &admission)?;
+    for position in 0..end {
+        controls.check_interruption()?;
+        positions.push(position);
+    }
+    Ok(FramePositions {
+        positions,
+        _memory: memory,
+    })
 }
 
 /// The explicit frame, or PostgreSQL's default `RANGE BETWEEN UNBOUNDED

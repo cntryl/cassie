@@ -97,9 +97,13 @@ impl RestQueryResult {
         for row in result.rows() {
             check(controls)?;
             let mut converted = fresh_vec(row.len())?;
-            for value in row {
+            for (index, value) in row.iter().enumerate() {
                 check(controls)?;
-                converted.push(convert_value(value, controls)?);
+                let type_oid = result
+                    .columns()
+                    .get(index)
+                    .map_or(0, |column| column.type_oid);
+                converted.push(convert_value(value, type_oid, controls)?);
             }
             rows.push(converted);
         }
@@ -247,8 +251,19 @@ fn conversion_bytes(
 
 fn convert_value(
     value: &Value,
+    type_oid: i64,
     controls: Option<&QueryExecutionControls>,
 ) -> Result<serde_json::Value, CassieError> {
+    if matches!(type_oid, 114 | 3802) {
+        return match value {
+            Value::Json(value) => Ok(value.clone()),
+            Value::String(text) => serde_json::from_str(text).map_err(|error| {
+                CassieError::Execution(format!("REST query result contains invalid JSON: {error}"))
+            }),
+            Value::Null => Ok(serde_json::Value::Null),
+            other => convert_value(other, 0, controls),
+        };
+    }
     match value {
         Value::Null => Ok(serde_json::Value::Null),
         Value::Bool(value) => Ok(serde_json::Value::Bool(*value)),
@@ -256,7 +271,7 @@ fn convert_value(
         Value::Float64(value) => json_number(*value),
         Value::String(value) => Ok(serde_json::Value::String(copy_text(value, controls)?)),
         Value::Json(value) => Ok(value.clone()),
-        Value::Array(value) => Ok(value.to_nested_json()),
+        Value::Array(value) => convert_array(value, controls),
         Value::Typed(crate::types::typed::TypedValue::Enum(value)) => Ok(
             serde_json::Value::String(copy_text(value.label(), controls)?),
         ),
@@ -270,6 +285,50 @@ fn convert_value(
             Ok(serde_json::Value::Array(values))
         }
     }
+}
+
+fn convert_array(
+    value: &crate::types::SqlArray,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<serde_json::Value, CassieError> {
+    if value.dimensions().is_empty() {
+        return Ok(serde_json::Value::Array(Vec::new()));
+    }
+    let mut cursor = 0;
+    convert_array_dimension(
+        value.dimensions(),
+        value.elements(),
+        &mut cursor,
+        controls,
+    )
+}
+
+fn convert_array_dimension(
+    dimensions: &[crate::types::ArrayDimension],
+    elements: &[Value],
+    cursor: &mut usize,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<serde_json::Value, CassieError> {
+    let Some(dimension) = dimensions.first() else {
+        let value = elements
+            .get(*cursor)
+            .ok_or_else(|| CassieError::Execution("REST array shape is invalid".to_owned()))?;
+        *cursor = cursor.saturating_add(1);
+        return convert_value(value, 0, controls);
+    };
+    let length = usize::try_from(dimension.length)
+        .map_err(|_| CassieError::Execution("REST array dimension is invalid".to_owned()))?;
+    let mut values = fresh_vec(length)?;
+    for _ in 0..length {
+        check(controls)?;
+        values.push(convert_array_dimension(
+            &dimensions[1..],
+            elements,
+            cursor,
+            controls,
+        )?);
+    }
+    Ok(serde_json::Value::Array(values))
 }
 
 fn json_number(value: f64) -> Result<serde_json::Value, CassieError> {

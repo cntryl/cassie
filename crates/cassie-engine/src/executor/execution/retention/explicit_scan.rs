@@ -59,9 +59,9 @@ pub(super) fn collect_eligible_rows(
         let id = row_id(row)?;
         match row
             .get(&metadata.timestamp_field)
-            .and_then(retention_timestamp)
+            .and_then(|value| retention_value_before(value, cutoff))
         {
-            Some(timestamp) if timestamp < cutoff => {
+            Some(true) => {
                 #[cfg(test)]
                 let _probe = super::explicit_admission_tests::before_eligible_id(
                     eligible.ids.len(),
@@ -70,7 +70,7 @@ pub(super) fn collect_eligible_rows(
                 eligible.admit(id)?;
             }
             None => eligible.skipped += 1,
-            Some(_) => {}
+            Some(false) => {}
         }
         Ok(())
     })?;
@@ -87,11 +87,25 @@ fn row_id(row: &BatchRow) -> Result<&str, QueryError> {
     }
 }
 
-fn retention_timestamp(value: &Value) -> Option<OffsetDateTime> {
-    match value {
-        Value::Typed(typed) => crate::types::extended::temporal_legacy_text(typed)
-            .as_deref()
-            .and_then(|raw| parse_timestamp(raw).ok()),
-        other => other.as_str().and_then(|raw| parse_timestamp(raw).ok()),
+pub(super) fn retention_value_before(value: &Value, cutoff: OffsetDateTime) -> Option<bool> {
+    let raw = match value {
+        Value::Typed(typed) => crate::types::extended::temporal_legacy_text(typed)?,
+        other => other.as_str()?.to_owned(),
+    };
+    retention_text_before(&raw, cutoff)
+}
+
+pub(super) fn retention_json_before(
+    value: &serde_json::Value,
+    cutoff: OffsetDateTime,
+) -> Option<bool> {
+    retention_text_before(value.as_str()?, cutoff)
+}
+
+fn retention_text_before(raw: &str, cutoff: OffsetDateTime) -> Option<bool> {
+    match raw {
+        "-infinity" => Some(true),
+        "infinity" => Some(false),
+        _ => parse_timestamp(raw).ok().map(|timestamp| timestamp < cutoff),
     }
 }

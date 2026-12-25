@@ -2,6 +2,7 @@
 
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::Poll;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
 use super::{transport_close::TransportClose, SocketReader};
@@ -31,6 +32,29 @@ impl<'a> DispatchAdmission<'a> {
     /// when the client left, or when the session had a fatal error of its own.
     pub(super) fn refused(&self) -> bool {
         self.refused.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn shutdown_requested(&self) -> bool {
+        self.shutdown.is_requested()
+    }
+
+    /// Polls one complete frame without waiting after shutdown has begun.
+    pub(super) async fn read_completed<T>(
+        &self,
+        read: impl Future<Output = T>,
+    ) -> Option<T> {
+        if self.disconnected.load(Ordering::Relaxed) {
+            return None;
+        }
+        let mut read = Box::pin(read);
+        let result = std::future::poll_fn(|context| {
+            Poll::Ready(match read.as_mut().poll(context) {
+                Poll::Ready(value) => Some(value),
+                Poll::Pending => None,
+            })
+        })
+        .await;
+        result.or_else(|| self.refuse())
     }
 
     /// Reads the next message, unless the server stops or the client is gone.

@@ -23,21 +23,25 @@ pub(super) fn binary_trailer() -> Vec<u8> {
 }
 
 pub(super) fn encode_header(request: &CopyRequest, columns: &[ColumnMeta]) -> Option<Vec<u8>> {
-    if request.format != CopyWireFormat::Csv || request.header == CopyHeader::None {
+    if request.format == CopyWireFormat::Binary || request.header == CopyHeader::None {
         return None;
     }
-    let mut fields = Vec::with_capacity(columns.len());
-    for column in columns {
-        fields.push(encode_csv_field(
-            &column.name,
-            &CsvStyle::of(request),
-            false,
-            false,
-        ));
-    }
-    let mut bytes = fields
-        .join(&request.csv_delimiter().to_string())
-        .into_bytes();
+    let delimiter = if request.format == CopyWireFormat::Csv {
+        request.csv_delimiter()
+    } else {
+        request.text_delimiter()
+    };
+    let fields = columns
+        .iter()
+        .map(|column| {
+            if request.format == CopyWireFormat::Csv {
+                encode_csv_field(&column.name, &CsvStyle::of(request), false, false)
+            } else {
+                column.name.clone()
+            }
+        })
+        .collect::<Vec<_>>();
+    let mut bytes = fields.join(&delimiter.to_string()).into_bytes();
     bytes.push(b'\n');
     Some(bytes)
 }

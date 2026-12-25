@@ -185,6 +185,8 @@ mod projection_publication;
 mod query_metrics;
 mod query_parameters;
 mod query_prepared;
+#[doc(hidden)]
+pub use query_prepared::PgwireSqlPrepared;
 mod query_transactions;
 mod referential;
 mod registry;

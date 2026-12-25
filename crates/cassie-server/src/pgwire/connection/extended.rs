@@ -204,7 +204,7 @@ async fn dispatch_message(
     Ok(DispatchOutcome::Continue)
 }
 
-async fn handle_sync(
+pub(super) async fn handle_sync(
     cassie: Arc<Cassie>,
     runtime: &RuntimeState,
     write_half: &mut (impl AsyncWrite + Unpin),

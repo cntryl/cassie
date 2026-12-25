@@ -2,7 +2,6 @@
 
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::task::Poll;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
 use super::{transport_close::TransportClose, SocketReader};
@@ -38,31 +37,6 @@ impl<'a> DispatchAdmission<'a> {
         self.shutdown.is_requested()
     }
 
-    /// Polls one complete frame without waiting after shutdown has begun.
-    pub(super) async fn read_completed<T>(
-        &self,
-        read: impl Future<Output = T>,
-    ) -> Option<T> {
-        if self.disconnected.load(Ordering::Relaxed) {
-            return None;
-        }
-        let mut read = Box::pin(read);
-        let result = std::future::poll_fn(|context| {
-            Poll::Ready(match read.as_mut().poll(context) {
-                Poll::Ready(value) => Some(value),
-                Poll::Pending => None,
-            })
-        })
-        .await;
-        match result {
-            Some(value) => {
-                self.mark_refused();
-                Some(value)
-            }
-            None => self.refuse(),
-        }
-    }
-
     /// Reads the next message, unless the server stops or the client is gone.
     pub(super) async fn read<T>(&self, read: impl Future<Output = T>) -> Option<T> {
         if self.disconnected.load(Ordering::Relaxed) {
@@ -70,7 +44,7 @@ impl<'a> DispatchAdmission<'a> {
         }
         let result = self.read_more(read).await?;
         if self.shutdown.is_requested() {
-            return self.refuse();
+            self.mark_refused();
         }
         (!self.disconnected.load(Ordering::Relaxed)).then_some(result)
     }
@@ -80,8 +54,13 @@ impl<'a> DispatchAdmission<'a> {
     pub(super) async fn read_more<T>(&self, read: impl Future<Output = T>) -> Option<T> {
         tokio::select! {
             biased;
+            result = read => {
+                if self.shutdown.is_requested() {
+                    self.mark_refused();
+                }
+                Some(result)
+            }
             () = self.shutdown.wait() => self.refuse(),
-            result = read => Some(result),
         }
     }
 
@@ -90,7 +69,7 @@ impl<'a> DispatchAdmission<'a> {
         None
     }
 
-    fn mark_refused(&self) {
+    pub(super) fn mark_refused(&self) {
         let connected = !self.disconnected.load(Ordering::Relaxed);
         self.refused.store(connected, Ordering::Relaxed);
     }
@@ -200,5 +179,25 @@ mod tests {
 
         // Assert
         assert_eq!(frame, None);
+    }
+
+    #[test]
+    fn should_keep_a_completed_read_and_refuse_when_shutdown_wins_the_same_poll() {
+        // Arrange
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let shutdown = Shutdown::new();
+        shutdown.request();
+        let disconnected = AtomicBool::new(false);
+        let admission = DispatchAdmission::new(&shutdown, &disconnected);
+
+        // Act
+        let read = runtime.block_on(admission.read(std::future::ready(b'S')));
+
+        // Assert
+        assert_eq!(read, Some(b'S'));
+        assert!(admission.refused());
     }
 }

@@ -169,6 +169,9 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
                 .await;
         }
     };
+    if admission.refused() && !matches!(message, FrontendMessage::Sync) {
+        return ConnectionStep::Break;
+    }
 
     if let FrontendMessage::Parse {
         name,

@@ -4,6 +4,7 @@ use super::{
     CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION,
 };
 use crate::adapter::{NativePublicationControlScope, NativeStatementReadScope};
+use crate::adapter::{OrderedRowScanRequest, RowDecode, StorageRequestContext};
 use crate::column_batch_format_v1::encode_manifest;
 use cntryl_lexkey::LexKey;
 
@@ -21,6 +22,194 @@ enum RebuildTarget {
 type ChunkRecord<'a> = (Vec<u8>, &'a [u8]);
 
 impl Midge {
+    /// Rebuilds one restored column index without retaining the source
+    /// relation. Each controlled segment is encoded, persisted, and released
+    /// before the next source row is read.
+    pub(in crate::adapter) fn rebuild_staged_column_batch_index(
+        &self,
+        index: &IndexMeta,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<ColumnBatchMetadata, CassieError> {
+        if index.kind != IndexKind::Column {
+            return Err(CassieError::Unsupported(
+                "column batch rebuild requires a column index".to_string(),
+            ));
+        }
+        controls.check_interruption()?;
+        let mut index = index.clone();
+        index.collection = self.canonical_collection_name(&index.collection);
+        let fields = index.normalized_fields();
+        let segment_size = column_index_segment_size(&index)?;
+        let row_schema = self.row_schema(&index.collection)?;
+        let schema_version = row_schema.schema_version;
+        let built_generation = self.collection_generation(&index.collection)?;
+        let (relation_id, index_id) = Self::column_batch_storage_ids(&index)?;
+        self.clear_unpublished_column_chunks(
+            &index.collection,
+            Self::column_batch_index_prefix(relation_id, index_id),
+        )?;
+
+        let segment_capacity = segment_size
+            .checked_add(1)
+            .ok_or_else(|| CassieError::ResourceLimit("column segment size overflow".into()))?;
+        let directory_bytes = segment_capacity
+            .checked_mul(
+                std::mem::size_of::<super::DocumentRef>()
+                    .saturating_add(std::mem::size_of::<crate::adapter::QueryMemoryReservation>()),
+            )
+            .ok_or_else(|| CassieError::ResourceLimit("column segment directory overflow".into()))?;
+        let _directory = controls.reserve_query_memory(directory_bytes)?;
+        let mut metadata_memory = controls.reserve_query_memory(0)?;
+        let mut cursor = self.open_controlled_ordered_row_cursor(
+            OrderedRowScanRequest {
+                collection: &index.collection,
+                decode: RowDecode::Full,
+                start_bound: None,
+                end_bound: None,
+                reverse: false,
+                limit: None,
+            },
+            controls,
+        )?;
+        let mut documents = Vec::new();
+        documents
+            .try_reserve_exact(segment_capacity)
+            .map_err(|error| {
+                CassieError::ResourceLimit(format!(
+                    "column segment directory allocation failed: {error}"
+                ))
+            })?;
+        let mut segment_memories = Vec::with_capacity(segment_capacity);
+        let mut segments = Vec::new();
+        let mut source_row_count = 0usize;
+        let mut segment_id = 0u64;
+
+        while let Some(accounted) = cursor
+            .next_accounted_document(self, controls)?
+        {
+            let (document, memory) = accounted.into_parts();
+            documents.push(document);
+            segment_memories.push(memory);
+            source_row_count = source_row_count
+                .checked_add(1)
+                .ok_or_else(|| CassieError::ResourceLimit("column row count overflow".into()))?;
+            if documents.len() == segment_capacity {
+                let row_id_end = Some(documents[segment_size].id.clone());
+                self.write_staged_column_segment(
+                    &index,
+                    &fields,
+                    &row_schema,
+                    segment_id,
+                    &documents[..segment_size],
+                    row_id_end,
+                    &mut segments,
+                    controls,
+                )?;
+                metadata_memory.try_grow(std::mem::size_of::<super::ColumnBatchSegmentMeta>())?;
+                documents.drain(..segment_size);
+                segment_memories.drain(..segment_size);
+                segment_id = segment_id.checked_add(1).ok_or_else(|| {
+                    CassieError::ResourceLimit("too many column segments".into())
+                })?;
+            }
+        }
+        if !documents.is_empty() {
+            self.write_staged_column_segment(
+                &index,
+                &fields,
+                &row_schema,
+                segment_id,
+                &documents,
+                None,
+                &mut segments,
+                controls,
+            )?;
+            metadata_memory.try_grow(std::mem::size_of::<super::ColumnBatchSegmentMeta>())?;
+            documents.clear();
+            segment_memories.clear();
+        }
+
+        let metadata = ColumnBatchMetadata {
+            metadata_format_version: CURRENT_COLUMN_BATCH_METADATA_FORMAT_VERSION,
+            summary_format_version: CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION,
+            manifest_revision: 1,
+            next_segment_id: u64::try_from(segments.len())
+                .map_err(|_| CassieError::ResourceLimit("too many column segments".into()))?,
+            collection: index.collection.clone(),
+            index_name: index.name.clone(),
+            schema_version,
+            built_generation,
+            source_row_count,
+            fields,
+            segment_size,
+            segments,
+        };
+        let manifest = encode_manifest(&metadata)?;
+        metadata_memory.try_grow(manifest.len())?;
+        let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
+        tx.put(
+            Self::column_batch_metadata_key(relation_id, index_id),
+            manifest,
+            None,
+        )
+        .map_err(CassieError::from)?;
+        controls.check_interruption()?;
+        tx.commit(self.write_options_buffered())
+            .map_err(CassieError::from)?;
+        self.record_column_batch_build(&[], true, 0, source_row_count);
+        Ok(metadata)
+    }
+
+    fn write_staged_column_segment(
+        &self,
+        index: &IndexMeta,
+        fields: &[String],
+        row_schema: &crate::row_blob::RowSchema,
+        segment_id: u64,
+        documents: &[super::DocumentRef],
+        row_id_end: Option<String>,
+        segments: &mut Vec<super::ColumnBatchSegmentMeta>,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<(), CassieError> {
+        controls.check_interruption()?;
+        let mut workspace = controls.reserve_query_memory(0)?;
+        let source_bytes = documents.iter().try_fold(0usize, |bytes, document| {
+            cassie_runtime::memory::retained::add(
+                bytes,
+                cassie_runtime::accounted::json::retained_bytes(&document.payload)?
+                    .saturating_add(document.id.len()),
+            )
+        })?;
+        workspace.try_grow(source_bytes.saturating_mul(4).saturating_add(4096))?;
+        let rows = storage_v1::rows_for_segment(documents, fields);
+        let encoded = storage_v1::encode_segment(
+            segment_id,
+            1,
+            rows.as_slice(),
+            fields,
+            row_schema,
+            row_id_end,
+        )?;
+        let bytes = encoded
+            .fields
+            .values()
+            .try_fold(encoded.row_ids.len(), |total, value| total.checked_add(value.len()))
+            .ok_or_else(|| CassieError::ResourceLimit("column segment size overflow".into()))?;
+        if bytes > source_bytes.saturating_mul(4).saturating_add(4096) {
+            workspace.try_grow(
+                bytes - source_bytes.saturating_mul(4).saturating_add(4096),
+            )?;
+        }
+        let (relation_id, index_id) = Self::column_batch_storage_ids(index)?;
+        let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
+        storage_v1::write_segment(&mut tx, relation_id, index_id, &encoded)?;
+        controls.check_interruption()?;
+        tx.commit(self.write_options_buffered())
+            .map_err(CassieError::from)?;
+        segments.push(encoded.metadata.clone());
+        Ok(())
+    }
+
     /// # Errors
     ///
     /// Returns an error when validation, storage, or execution fails.

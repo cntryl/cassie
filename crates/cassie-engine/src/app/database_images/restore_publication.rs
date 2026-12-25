@@ -64,15 +64,16 @@ impl Cassie {
     ) -> Result<(parking_lot::MutexGuard<'_, ()>, Vec<UnrepairedIndex>), CassieError> {
         #[cfg(test)]
         super::publication_tests::pause_at(super::publication_tests::HydrationPoint::BeforeLoading);
+        let controls = PublicationControlScope::current_query_controls().unwrap_or_else(|| {
+            QueryExecutionControls::from_limits(&self.runtime.limits(), Instant::now())
+        });
         let mut catalog = self
             .midge
             .prepare_staged_database_restore(staged, source, entries)?;
         // The image may predate the key forms that this store already uses.
         self.midge.upgrade_staged_index_keys(staged, image_layout)?;
-        self.midge.reconcile_staged_column_batch_indexes(staged)?;
-        let controls = PublicationControlScope::current_query_controls().unwrap_or_else(|| {
-            QueryExecutionControls::from_limits(&self.runtime.limits(), Instant::now())
-        });
+        self.midge
+            .reconcile_staged_column_batch_indexes(staged, &controls.storage_request())?;
         // It may also hold time-series indexes without an entry for every row.
         // Like the maintenance at startup, their check has no statement deadline.
         let mut maintenance = controls.clone();

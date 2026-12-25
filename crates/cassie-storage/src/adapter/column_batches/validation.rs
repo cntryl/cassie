@@ -178,9 +178,26 @@ impl Midge {
     pub fn reconcile_staged_column_batch_indexes(
         &self,
         staged: &crate::adapter::StagedDatabaseFamily,
+        controls: &StorageRequestContext<'_>,
     ) -> Result<(), CassieError> {
         crate::adapter::databases::staged_scope::with_staged_database(staged, || {
-            self.reconcile_column_batch_indexes()
+            controls.check_interruption()?;
+            let indexes = self
+                .list_indexes()?
+                .into_iter()
+                .filter(|index| index.kind == IndexKind::Column)
+                .collect::<Vec<_>>();
+            for index in indexes {
+                controls.check_interruption()?;
+                let collection = self.canonical_collection_name(&index.collection);
+                if let Err(error) =
+                    self.rebuild_staged_column_batch_index(&index, controls)
+                {
+                    let generation = self.collection_generation(&collection)?;
+                    self.record_column_batch_failure(&collection, generation, &error)?;
+                }
+            }
+            Ok(())
         })
     }
 

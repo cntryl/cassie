@@ -85,6 +85,9 @@ pub(super) async fn handle_simple_query(
             .await;
         }
     };
+    if admission.refused() {
+        return ConnectionStep::Break;
+    }
 
     if let Some(step) =
         reject_quarantined_simple_query(&cassie, runtime, write_half, state, &session, &sql).await

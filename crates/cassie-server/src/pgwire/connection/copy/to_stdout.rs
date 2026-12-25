@@ -45,11 +45,11 @@ pub(super) async fn handle_simple_copy_to_stdout(
         return SimpleCopyOutcome::ConnectionClosed;
     }
 
-    if request.format != CopyWireFormat::Binary
-        && let Some(header) = header
-    {
-        if write_copy_data(write_half, &header).await.is_err() {
-            return SimpleCopyOutcome::ConnectionClosed;
+    if request.format != CopyWireFormat::Binary {
+        if let Some(header) = header {
+            if write_copy_data(write_half, &header).await.is_err() {
+                return SimpleCopyOutcome::ConnectionClosed;
+            }
         }
     }
     let mut binary_prefix = (request.format == CopyWireFormat::Binary)

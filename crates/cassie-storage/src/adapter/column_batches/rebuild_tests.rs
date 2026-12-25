@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use cassie_core::types::{DataType, FieldSchema, Schema};
+use cassie_runtime::controls::{ExecutionSettings, QueryExecutionControls};
 
 use super::rebuild::prepared_record_batches;
 use super::{ColumnBatchScanDecision, IndexKind, IndexMeta, Midge};
@@ -166,4 +167,64 @@ fn stage_interrupted_column_index(midge: &Midge, index: &IndexMeta) -> (Vec<u8>,
     tx.commit(midge.write_options_buffered())
         .expect("commit incomplete staging");
     (obsolete, neighbor)
+}
+
+#[test]
+fn should_refuse_streaming_restore_rebuild_before_reading_without_memory() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").expect("open memory storage");
+    let collection = midge.canonical_collection_name("restore_memory_rows");
+    midge
+        .create_collection(
+            &collection,
+            Schema {
+                fields: vec![FieldSchema {
+                    name: "body".into(),
+                    data_type: DataType::Text,
+                    nullable: false,
+                }],
+            },
+        )
+        .expect("create source");
+    midge
+        .put_document(
+            &collection,
+            Some("row".into()),
+            serde_json::json!({"body": "value"}),
+        )
+        .expect("seed row");
+    let index = IndexMeta {
+        definition_semantics_version: 1,
+        collection: collection.clone(),
+        name: "restore_memory_idx".into(),
+        field: "body".into(),
+        fields: vec!["body".into()],
+        expressions: Vec::new(),
+        include_fields: Vec::new(),
+        predicate: None,
+        kind: IndexKind::Column,
+        unique: false,
+        options: BTreeMap::from([("segment_size".into(), "1".into())]),
+    };
+    let index = midge
+        .prepare_index_metadata(&index)
+        .expect("allocate index identity");
+    let controls = QueryExecutionControls::from_limits(
+        &ExecutionSettings {
+            query_memory_budget_bytes: 1,
+            ..ExecutionSettings::default()
+        },
+        std::time::Instant::now(),
+    );
+    let scans = midge.query_scan_entries_for_diagnostics();
+
+    // Act
+    let result = midge.rebuild_staged_column_batch_index(&index, &controls.storage_request());
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(crate::adapter::CassieError::ResourceLimit(_))
+    ));
+    assert_eq!(midge.query_scan_entries_for_diagnostics(), scans);
 }

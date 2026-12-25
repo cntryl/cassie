@@ -56,6 +56,12 @@ impl PortalFrameOwner {
     }
 }
 
+impl OwnedFrameStorage {
+    pub(super) fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
 /// Follows the existing private portal read-owner directory. A taken owner keeps its
 /// name/frame leases, and its slot stays admitted until publication or retirement.
 #[derive(Debug, Default)]

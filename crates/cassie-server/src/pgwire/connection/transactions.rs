@@ -7,6 +7,7 @@ pub(super) mod portal_snapshot_test_hooks;
 #[path = "transactions/sync_memory_tests.rs"]
 mod sync_memory_tests;
 
+use super::result_frames::OwnedFrameStorage;
 use super::state::SessionState;
 #[cfg(test)]
 use crate::app::SessionTransactionStatus;
@@ -96,6 +97,8 @@ pub(super) fn clear_idle_portals(
 pub(super) struct ActiveQuery {
     pub(super) registration: PgwireQueryCancellationGuard,
     pub(super) controls: QueryExecutionControls,
+    /// The command-only statement's encoded tag waits for successful publication.
+    pub(super) completion: Option<OwnedFrameStorage>,
 }
 
 /// Whether a query's implicit transaction commits on the statement's own
@@ -167,13 +170,16 @@ pub(super) async fn finish_query(
 ) -> Result<(), std::io::Error> {
     let trace = state.commit_trace.take_for_commit();
     let mut failed = None;
+    let mut completion = None;
     if !session.operation_was_rejected() && session.is_implicit_transaction() {
         let commit = async {
             if let Some(ActiveQuery {
                 registration,
                 controls,
+                completion: pending,
             }) = active
             {
+                completion = pending;
                 let result =
                     commit_implicit_query(cassie, session, "pgwire_implicit_commit", controls)
                         .await;
@@ -192,6 +198,8 @@ pub(super) async fn finish_query(
     if let Some(error) = failed {
         fail_owned_transaction(session).await;
         super::write_error_response(write_half, &super::cassie_pg_error(&error)).await?;
+    } else if let Some(completion) = completion {
+        super::response_write::write_terminal(write_half, completion.bytes()).await?;
     }
     clear_owned_idle_portals(runtime, state, session);
     super::writers::write_changed_parameter_statuses(

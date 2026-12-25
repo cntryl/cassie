@@ -10,6 +10,7 @@ mod result_error_tests;
 
 use super::failure_event::FailureEvent;
 use super::failure_fingerprint::statement_shape;
+use super::result_frames::QueryResultFrames;
 use super::state::SessionState;
 use super::statement_trace;
 use super::trace_parent;
@@ -223,13 +224,28 @@ async fn execute_simple_statement(
                     .await
                     .map_err(|_| ())?;
             }
-            match write_simple_query_result(write_half, result).await {
-                Ok(()) => {
+            let response = if registration.is_some() && !result.returns_rows() {
+                // Admit and encode the tag before committing. A failed commit
+                // must publish only the error, with no successful command tag.
+                QueryResultFrames::try_new(&result, result.rows(), &[])
+                    .map_err(std::io::Error::other)
+                    .and_then(|mut frames| {
+                        frames.completion(false)?;
+                        Ok(Some(frames.into_storage()))
+                    })
+            } else {
+                write_simple_query_result(write_half, result)
+                    .await
+                    .map(|()| None)
+            };
+            match response {
+                Ok(completion) => {
                     report_worker_commit(write_half, session, committed).await?;
                     Ok(StatementOutcome::Succeeded(registration.map(
                         |registration| transactions::ActiveQuery {
                             registration,
                             controls,
+                            completion,
                         },
                     )))
                 }

@@ -79,6 +79,16 @@ fn should_use_the_index_settings_for_a_search_on_an_outer_column() {
         )
         .returns(&["1"]),
         sql(
+            r#"SELECT "D".id FROM docs "D" WHERE EXISTS (SELECT 1 FROM picks p WHERE p.id = "D".id
+             AND search("D".body, p.word))"#,
+        )
+        .returns(&["1"]),
+        sql(
+            "SELECT d.id FROM docs d WHERE EXISTS (SELECT 1 FROM picks p WHERE p.id = d.id AND \
+             EXISTS (SELECT 1 WHERE search(d.body, p.word)))",
+        )
+        .returns(&["1"]),
+        sql(
             "SELECT id FROM docs WHERE EXISTS (SELECT 1 FROM picks p WHERE p.id = docs.id AND \
              EXISTS (SELECT 1 WHERE search(docs.body, p.word)))",
         )

@@ -12,6 +12,8 @@ struct Names {
     aliases: HashSet<String>,
     folded: HashSet<String>,
     tables: HashSet<String>,
+    /// The derived tables, `WITH` queries and functions, each as it is spelled.
+    derived: HashSet<String>,
 }
 
 impl Names {
@@ -24,7 +26,7 @@ impl Names {
     /// make the qualifier look valid. Keep exact siblings distinct.
     fn wrong_case(&self, column: &ColumnIdentifierPath, folded: &str) -> Option<String> {
         let qualifier = super::commands::qualifier(column)?;
-        if self.tables.contains(&qualifier) {
+        if self.tables.contains(&qualifier) || self.derived.contains(&qualifier) {
             return None;
         }
         self.tables
@@ -329,12 +331,22 @@ impl Walk<'_> {
                 names
                     .folded
                     .insert(crate::sql::cte_identity::folded_qualifier(name));
+                names
+                    .derived
+                    .insert(crate::sql::cte_identity::qualifier(name));
                 false
             }
             QuerySource::TableFunction { name, .. } | QuerySource::Subquery { alias: name, .. } => {
                 names
                     .folded
                     .extend(crate::catalog::qualifier_variants(name));
+                if let Ok(path) = ColumnIdentifierPath::parse(name) {
+                    names
+                        .derived
+                        .insert(crate::catalog::canonical_identifier_component(
+                            &path.declared_name(),
+                        ));
+                }
                 false
             }
             QuerySource::Values { .. } | QuerySource::SingleRow => false,

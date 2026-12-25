@@ -31,6 +31,11 @@ pub(super) fn scalar(
     if matches!(target, DataType::Array(_)) && source == Some(target) {
         return Ok(value.clone());
     }
+    if let (DataType::Array(element), ScalarValue::Array(_)) = (target, value) {
+        if source.is_some_and(|source| source != target && matches!(source, DataType::Array(_))) {
+            return super::text_arrays::cast(value, element, controls);
+        }
+    }
     if let Some(value) = timestamp_array_cast(value, target, source, controls)? {
         return Ok(value);
     }

@@ -91,6 +91,8 @@ fn should_compare_arrays_in_greatest_least_and_nullif() {
         sql("SELECT greatest(ARRAY[1,3], ARRAY[2])").returns(&["{2}"]),
         sql("SELECT least(ARRAY[1,3], ARRAY[2])").returns(&["{1,3}"]),
         sql("SELECT nullif(ARRAY[1,2], ARRAY[1,2])").returns(&["NULL"]),
+        sql("SELECT greatest(ARRAY[1::int], ARRAY[2::numeric])").returns(&["{2}"]),
+        sql("SELECT nullif(ARRAY[1::numeric], ARRAY[1::bigint])").returns(&["NULL"]),
     ];
 
     // Act

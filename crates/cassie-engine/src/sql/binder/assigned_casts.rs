@@ -173,7 +173,23 @@ impl Place<'_> {
         if outputs.fields.len() != targets.len() {
             return Ok(Vec::new());
         }
-        let origins = output_origins(select, outputs.fields.len()).ok_or_else(|| {
+        let mut projection_widths = Vec::with_capacity(resolved.projection.len());
+        for item in &resolved.projection {
+            let mut item_select = resolved.clone();
+            item_select.projection = vec![item.clone()];
+            let Ok(item_outputs) = infer_select_schema_with_outer(
+                &item_select,
+                self.catalog,
+                &ctes,
+                &functions,
+                self.parameters,
+                outer.map(ResultTypes::schema),
+            ) else {
+                return Ok(Vec::new());
+            };
+            projection_widths.push(item_outputs.fields.len());
+        }
+        let origins = output_origins(select, &projection_widths).ok_or_else(|| {
             CassieError::Planner("could not flatten INSERT/UPDATE SELECT outputs".to_string())
         })?;
         let are_declared = outer.is_none_or(ResultTypes::reads_relations)
@@ -186,7 +202,7 @@ impl Place<'_> {
             .zip(origins)
             .enumerate()
         {
-            let Some(target) = target else {
+            let Some(target) = target.as_ref().copied() else {
                 continue;
             };
             let source = field.data_type;
@@ -252,31 +268,34 @@ impl OutputOrigin<'_> {
     }
 }
 
-fn output_origins(select: &SelectStatement, output_count: usize) -> Option<Vec<OutputOrigin<'_>>> {
-    let regular = select
-        .projection
-        .iter()
-        .filter(|item| !matches!(item, SelectItem::Wildcard))
-        .count();
-    let wildcards = select.projection.len() - regular;
-    let wildcard_width = if wildcards == 0 {
-        0
-    } else {
-        output_count
-            .checked_sub(regular)?
-            .checked_div(wildcards)
-            .filter(|_| (output_count - regular).is_multiple_of(wildcards))?
-    };
+fn output_origins<'select>(
+    select: &'select SelectStatement,
+    projection_widths: &[usize],
+) -> Option<Vec<OutputOrigin<'select>>> {
+    if select.projection.len() != projection_widths.len() {
+        return None;
+    }
+    let output_count = projection_widths.iter().sum();
     let mut origins = Vec::with_capacity(output_count);
-    for item in &select.projection {
+    for (item, width) in select.projection.iter().zip(projection_widths) {
         match item {
             SelectItem::Wildcard => {
-                origins.extend(std::iter::repeat_n(OutputOrigin::Declared, wildcard_width))
+                origins.extend(std::iter::repeat_n(OutputOrigin::Declared, *width))
             }
-            SelectItem::Column { .. } => origins.push(OutputOrigin::Declared),
-            SelectItem::Expr { expr, .. } => origins.push(OutputOrigin::Expression(expr)),
-            SelectItem::Function { function, .. } => origins.push(OutputOrigin::Function(function)),
-            SelectItem::WindowFunction { .. } => origins.push(OutputOrigin::Window),
+            SelectItem::Column { name, .. }
+                if crate::sql::ColumnIdentifierPath::is_qualified_wildcard(name) =>
+            {
+                origins.extend(std::iter::repeat_n(OutputOrigin::Declared, *width));
+            }
+            SelectItem::Column { .. } if *width == 1 => origins.push(OutputOrigin::Declared),
+            SelectItem::Expr { expr, .. } if *width == 1 => {
+                origins.push(OutputOrigin::Expression(expr));
+            }
+            SelectItem::Function { function, .. } if *width == 1 => {
+                origins.push(OutputOrigin::Function(function));
+            }
+            SelectItem::WindowFunction { .. } if *width == 1 => origins.push(OutputOrigin::Window),
+            _ => return None,
         }
     }
     (origins.len() == output_count).then_some(origins)
@@ -297,13 +316,32 @@ mod tests {
         };
 
         // Act
-        let origins = output_origins(&select, 4).expect("two wildcard columns");
+        let origins = output_origins(&select, &[2, 1, 1]).expect("two wildcard columns");
 
         // Assert
         assert!(origins[0].is_declared());
         assert!(origins[1].is_declared());
         assert!(origins[2].is_untyped_literal());
         assert!(origins[3].is_declared());
+    }
+
+    #[test]
+    fn should_flatten_qualified_wildcard_outputs_before_mapping_literals() {
+        // Arrange
+        let parsed =
+            parse_statement("SELECT source.*, '7' FROM source").expect("valid SELECT statement");
+        let QueryStatement::Select(select) = parsed.statement else {
+            panic!("expected SELECT");
+        };
+
+        // Act
+        let origins =
+            output_origins(&select, &[2, 1]).expect("qualified wildcard has declared outputs");
+
+        // Assert
+        assert!(origins[0].is_declared());
+        assert!(origins[1].is_declared());
+        assert!(origins[2].is_untyped_literal());
     }
 }
 

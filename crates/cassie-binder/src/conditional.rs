@@ -161,7 +161,17 @@ pub fn coerce_function<A>(
         return;
     }
     for (argument, data_type) in function.args.iter_mut().zip(types) {
-        if is_temporal_type(&result) {
+        if matches!(result, DataType::Array(_))
+            && data_type != result
+            && data_type != DataType::Null
+        {
+            *argument = Expr::Cast {
+                expr: Box::new(std::mem::replace(argument, Expr::Null)),
+                data_type: result.clone(),
+                source_type: Some(data_type),
+                identity: CastIdentity::Scalar,
+            };
+        } else if is_temporal_type(&result) {
             *argument = scalar_carrier(std::mem::replace(argument, Expr::Null), result.clone());
         } else if matches!(argument, Expr::StringLiteral(_)) {
             *argument = scalar_carrier(std::mem::replace(argument, Expr::Null), result.clone());
@@ -184,26 +194,31 @@ pub fn coerce_coalesce<A>(
     {
         return;
     }
-    let result = function
-        .args
-        .iter()
-        .map(|argument| {
-            if matches!(argument, Expr::StringLiteral(_)) {
-                Some(DataType::Null)
-            } else {
-                expression_type(argument)
-            }
-        })
-        .collect::<Option<Vec<_>>>()
-        .and_then(|types| types.into_iter().try_fold(DataType::Null, common_case_type));
-    if result == Some(DataType::Float) {
+    let mut result = DataType::Null;
+    let mut types = Vec::with_capacity(function.args.len());
+    for argument in &function.args {
+        let data_type = if matches!(argument, Expr::StringLiteral(_)) {
+            DataType::Null
+        } else {
+            let Some(data_type) = expression_type(argument) else {
+                return;
+            };
+            data_type
+        };
+        let Some(common) = common_case_type(result, data_type.clone()) else {
+            return;
+        };
+        result = common;
+        types.push(data_type);
+    }
+    if result == DataType::Float {
         function.args.push(float_carrier(Expr::Null));
     }
-    if let Some(numeric @ DataType::Extended(ExtendedType::Numeric(_))) = result.as_ref() {
-        for argument in &mut function.args {
+    if let numeric @ DataType::Extended(ExtendedType::Numeric(_)) = &result {
+        for (argument, data_type) in function.args.iter_mut().zip(types) {
             if matches!(
-                expression_type(argument),
-                Some(DataType::SmallInt | DataType::Int | DataType::BigInt)
+                data_type,
+                DataType::SmallInt | DataType::Int | DataType::BigInt
             ) {
                 *argument = Expr::Cast {
                     expr: Box::new(std::mem::replace(argument, Expr::Null)),
@@ -214,7 +229,7 @@ pub fn coerce_coalesce<A>(
             }
         }
     }
-    if let Some(result) = result.filter(|data_type| *data_type != DataType::Null) {
+    if result != DataType::Null {
         for argument in &mut function.args {
             if is_temporal_type(&result) || matches!(argument, Expr::StringLiteral(_)) {
                 *argument = scalar_carrier(std::mem::replace(argument, Expr::Null), result.clone());
@@ -274,7 +289,7 @@ fn is_integer_or_float(data_type: &DataType) -> bool {
 }
 
 fn is_supported_conditional_type(data_type: &DataType) -> bool {
-    !matches!(data_type, DataType::Vector(_))
+    !matches!(data_type, DataType::Uuid | DataType::Vector(_))
 }
 
 fn is_temporal_type(data_type: &DataType) -> bool {

@@ -64,7 +64,7 @@ fn temporal_special_bucket(value: &Value, width_ns: i128) -> Option<Result<Value
             .map(|timestamp| {
                 Value::String(crate::types::typed::TypedValue::Timestamp(timestamp).text())
             })
-            .map_err(super::temporal::type_error),
+            .map_err(super::super::temporal::type_error),
     )
 }
 

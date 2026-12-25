@@ -127,11 +127,16 @@ pub(super) fn bind_insert(
 
     insert_boolean::validate(&mut statement, &schema, catalog, context)?;
 
+    mutations::expand_image_stars(
+        &mut statement.returning,
+        &schema,
+        statement.returning_aliases.as_ref(),
+    );
     validate_returning_items(
         &mut statement.returning,
         &schema,
         &table,
-        "INSERT",
+        ("INSERT", statement.returning_aliases.as_ref()),
         catalog,
         context,
     )?;
@@ -280,7 +285,7 @@ pub(super) fn bind_update(
         &mut statement.returning,
         &schema,
         &table,
-        "UPDATE",
+        ("UPDATE", None),
         catalog,
         context,
     )?;
@@ -358,7 +363,7 @@ pub(super) fn bind_delete(
         &mut statement.returning,
         &schema,
         &table,
-        "DELETE",
+        ("DELETE", None),
         catalog,
         context,
     )?;
@@ -710,7 +715,7 @@ pub(super) fn validate_returning_items(
     returning: &mut [SelectItem],
     schema: &CollectionSchema,
     table: &str,
-    operation: &str,
+    (operation, images): (&str, Option<&crate::sql::ast::ReturningAliases>),
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
@@ -729,6 +734,11 @@ pub(super) fn validate_returning_items(
         catalog,
         context,
     )?;
+    let image_fields = images.map_or_else(Vec::new, |aliases| {
+        super::boolean_bindings::row_image_fields(schema, Some(aliases), false)
+    });
+    known_fields.extend(image_fields.iter().map(|field| field.name.clone()));
+    let result_types = result_types.with_extra_fields(image_fields);
     let mut functions = Vec::new();
     for item in returning {
         if let SelectItem::Column { name, .. } = item {
@@ -740,7 +750,9 @@ pub(super) fn validate_returning_items(
         match item {
             SelectItem::Wildcard => {}
             SelectItem::Column { name, .. } => {
-                if crate::types::row_identity::is_row_identity_column(name) {
+                if crate::types::row_identity::is_row_identity_column(name)
+                    || (images.is_some() && known_fields.contains(name))
+                {
                     continue;
                 }
 

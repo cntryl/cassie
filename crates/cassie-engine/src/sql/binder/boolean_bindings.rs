@@ -138,6 +138,15 @@ fn bind_insert(
             }
         }
     }
+    let types = if insert.returning_aliases.is_some() {
+        returning_types(
+            types,
+            (&insert.table, insert.returning_aliases.as_ref(), false),
+            catalog,
+        )?
+    } else {
+        types
+    };
     validate_items(&mut insert.returning, &types, catalog, context)?;
     Ok(())
 }

@@ -80,7 +80,15 @@ fn parse_when_clauses(raw: &str) -> Result<Vec<MergeClause>, SqlError> {
         let end = positions
             .get(index + 1)
             .map_or(raw.len(), |(position, _)| *position);
-        clauses.push(parse_when_clause(trim_separators(&raw[*start..end]))?);
+        let clause = parse_when_clause(trim_separators(&raw[*start..end]))?;
+        if clauses.iter().any(|previous: &MergeClause| {
+            previous.kind == clause.kind && previous.condition.is_none()
+        }) {
+            return Err(SqlError::syntax(
+                "unreachable WHEN clause specified after unconditional WHEN clause".to_owned(),
+            ));
+        }
+        clauses.push(clause);
     }
     Ok(clauses)
 }

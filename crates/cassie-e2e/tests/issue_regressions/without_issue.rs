@@ -247,7 +247,7 @@ fn should_join_many_texts_in_one_expression() {
 
 /// One NULL stands for each wildcard, without an error.
 #[test]
-fn should_return_all_columns_of_the_old_and_the_new_row() {
+fn should_return_every_column_of_both_row_images() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE t (id INT PRIMARY KEY, n INT)",
@@ -260,6 +260,10 @@ fn should_return_all_columns_of_the_old_and_the_new_row() {
             .returns(&["3|4|3|5"]),
         sql("DELETE FROM t USING s WHERE s.id = t.id RETURNING WITH (OLD AS o, NEW AS n) o.*, n.*")
             .returns(&["1|2|NULL|NULL"]),
+        sql("INSERT INTO t VALUES (4, 8) RETURNING old.*, new.*")
+            .names(&["id", "n", "id", "n"])
+            .types(&[23, 23, 23, 23])
+            .returns(&["NULL|NULL|4|8"]),
     ];
 
     // Act

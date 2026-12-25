@@ -34,7 +34,7 @@ pub(super) fn rewrite(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    let (written, returning) = match statement {
+    let (written, returning, filter) = match statement {
         QueryStatement::Explain(explain) => {
             return rewrite(&mut explain.statement.statement, catalog, context);
         }
@@ -48,7 +48,7 @@ pub(super) fn rewrite(
                 alias: insert.alias.as_deref(),
                 source: None,
             };
-            (written, &mut insert.returning)
+            (written, &mut insert.returning, None)
         }
         QueryStatement::Update(update) => {
             rewrite_queries(&mut update.ctes, catalog, context)?;
@@ -62,7 +62,7 @@ pub(super) fn rewrite(
                 alias: update.alias.as_deref(),
                 source,
             };
-            (written, &mut update.returning)
+            (written, &mut update.returning, update.filter.as_mut())
         }
         QueryStatement::Delete(delete) => {
             rewrite_queries(&mut delete.ctes, catalog, context)?;
@@ -76,7 +76,7 @@ pub(super) fn rewrite(
                 alias: delete.alias.as_deref(),
                 source,
             };
-            (written, &mut delete.returning)
+            (written, &mut delete.returning, delete.filter.as_mut())
         }
         QueryStatement::Merge(merge) => {
             rewrite_queries(&mut merge.ctes, catalog, context)?;
@@ -93,14 +93,50 @@ pub(super) fn rewrite(
                 alias: merge.alias.as_deref(),
                 source: Some(source),
             };
-            (written, &mut merge.returning)
+            (written, &mut merge.returning, None)
         }
         _ => return Ok(()),
     };
-    if returning.is_empty() {
+    let filter = filter.filter(|expr| {
+        let name = written.alias.map_or_else(
+            || crate::catalog::local_name(&written.table.to_string()),
+            str::to_owned,
+        );
+        expr.any_descendant_or_self(
+            &mut |node| matches!(node, Expr::Column(column) if column == &name),
+        )
+    });
+    if returning.is_empty() && filter.is_none() {
         return Ok(());
     }
     let target = written.target_row(catalog, context);
+    if let (Some(filter), Some(target)) = (filter, &target) {
+        rewrite_expr(filter, &|name| {
+            Ok(target.is_named(name).then(|| target.row.clone()))
+        })?;
+    }
+    if let Some(target) = &target {
+        for item in &mut *returning {
+            let SelectItem::Expr {
+                expr: Expr::Function(call),
+                ..
+            } = item
+            else {
+                continue;
+            };
+            if call.name != crate::sql::ast::FIELD_ACCESS_FUNCTION {
+                continue;
+            }
+            if let [Expr::Column(name), Expr::StringLiteral(field)] = call.args.as_slice() {
+                if field == crate::sql::ast::FIELD_ACCESS_ALL && target.is_named(name) {
+                    *item = SelectItem::Column {
+                        name: format!("{}.*", target.qualifier),
+                        alias: None,
+                    };
+                }
+            }
+        }
+    }
     let row = |name: &str| match (&target, &written.source) {
         (Some(target), _) if target.is_named(name) => Ok(Some(target.row.clone())),
         (_, Some(source)) => source.row(name, written.table, (catalog, context)),

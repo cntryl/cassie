@@ -159,6 +159,8 @@ fn should_use_a_whole_row_in_writes() {
         sql("UPDATE held SET n = 4 RETURNING (held).*").returns(&["1|4"]),
         sql("UPDATE held SET n = 5 WHERE held = ROW(1, 4)").completes("UPDATE 1"),
         sql("SELECT n FROM held").returns(&["5"]),
+        sql("UPDATE held AS h SET n = 6 WHERE h = ROW(1, 5) RETURNING (h).*").returns(&["1|6"]),
+        sql("DELETE FROM held WHERE held = ROW(1, 6) RETURNING (held).*").returns(&["1|6"]),
     ];
 
     // Act

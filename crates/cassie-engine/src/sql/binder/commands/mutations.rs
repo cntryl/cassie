@@ -681,6 +681,7 @@ pub(in crate::sql::binder) fn bind_merge(
     )?;
     let target = write_names::target(&table, statement.alias.as_deref(), &schema);
     let images = statement.returning_aliases.clone();
+    expand_image_stars(&mut statement.returning, &schema, images.as_ref());
     write_names::resolve(
         Write::Merge(&mut statement),
         target,
@@ -824,6 +825,37 @@ fn bind_merge_insert(
     Ok(())
 }
 
+/// Expand only explicit row-image stars. A bare star still lists the target and
+/// the source in the order of the particular write.
+pub(super) fn expand_image_stars(
+    items: &mut Vec<SelectItem>,
+    schema: &CollectionSchema,
+    aliases: Option<&ReturningAliases>,
+) {
+    let Some(aliases) = aliases else { return };
+    let mut expanded = Vec::with_capacity(items.len());
+    for item in items.drain(..) {
+        if let SelectItem::Column { name, .. } = &item {
+            if let Some(qualifier) = name
+                .strip_suffix(".*")
+                .filter(|name| *name == aliases.old || *name == aliases.new)
+            {
+                expanded.extend(schema.fields.iter().map(|field| {
+                    let column =
+                        crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key();
+                    SelectItem::Column {
+                        name: format!("{qualifier}.{column}"),
+                        alias: Some(field.name.clone()),
+                    }
+                }));
+                continue;
+            }
+        }
+        expanded.push(item);
+    }
+    *items = expanded;
+}
+
 /// PostgreSQL 18 names the row images `old` and `new` without a `WITH` clause
 /// unless the target itself carries one of those names.
 pub(in crate::sql::binder) fn infer_row_image_aliases(
@@ -842,6 +874,9 @@ pub(in crate::sql::binder) fn infer_row_image_aliases(
     }
     let defaults = ReturningAliases::default();
     let references = |name: &str| {
+        if let Some(qualifier) = name.strip_suffix(".*") {
+            return qualifier == defaults.old || qualifier == defaults.new;
+        }
         crate::sql::ColumnIdentifierPath::parse(name).is_ok_and(|column| {
             let field = column.field_lookup_key();
             column

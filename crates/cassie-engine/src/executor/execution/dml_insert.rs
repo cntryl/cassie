@@ -909,11 +909,11 @@ fn insert_target_fields(
     }
 
     if statement.columns.len() != value_count {
-        return Err(QueryError::General(format!(
-            "INSERT column/value counts mismatch: {} columns, {} values",
-            statement.columns.len(),
-            value_count
-        )));
+        return Err(cassie_runtime::CassieError::Parse(format!(
+            "INSERT column/value counts mismatch: {} columns, {value_count} values",
+            statement.columns.len()
+        ))
+        .into());
     }
 
     statement

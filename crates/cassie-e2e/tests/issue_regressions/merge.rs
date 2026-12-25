@@ -84,6 +84,7 @@ fn should_use_the_usual_error_codes_in_writes() {
     ]);
     let script = [
         sql("INSERT INTO f (a, b) SELECT 1").fails("42601"),
+        sql("INSERT INTO f (a) SELECT 1, 2").fails("42601"),
         sql("INSERT INTO f VALUES (1, 2) ON CONFLICT (a) DO UPDATE SET (a, b) = ROW(1, b + 1)")
             .fails("42702"),
     ];
@@ -109,6 +110,8 @@ fn should_refuse_a_merge_clause_that_can_never_apply() {
              v = 2 WHEN MATCHED THEN DELETE",
         )
         .fails("42601"),
+        sql("MERGE INTO m USING (VALUES (1)) s(id) ON m.id = s.id WHEN NOT MATCHED THEN DO NOTHING WHEN NOT MATCHED AND s.id = 1 THEN INSERT (id, v) VALUES (s.id, 0)").fails("42601"),
+        sql("MERGE INTO m USING (VALUES (1)) s(id) ON m.id = s.id WHEN NOT MATCHED BY SOURCE THEN DO NOTHING WHEN NOT MATCHED BY SOURCE THEN DELETE").fails("42601"),
         sql("SELECT v FROM m").returns(&["1"]),
     ];
 

@@ -1,7 +1,7 @@
 //! FROM-only UNNEST calls, including implicit lateral scope and ordinality.
 
 use super::super::lexical;
-use super::{parse_function, relation_alias, QuerySource, SqlError};
+use super::{QuerySource, SqlError, parse_function, relation_alias};
 
 pub(super) fn parse(raw: &str) -> Result<Option<QuerySource>, SqlError> {
     let Some(open) = raw.find('(') else {
@@ -29,6 +29,15 @@ pub(super) fn parse(raw: &str) -> Result<Option<QuerySource>, SqlError> {
     let unnest = crate::registry::table_sources::is_unnest(&function.name);
     let default_name = if let Some(json) = json {
         json.function_name()
+    } else if crate::registry::table_sources::is_object_keys(&function.name) {
+        function
+            .name
+            .rsplit('.')
+            .next()
+            .unwrap_or(&function.name)
+            .to_owned()
+    } else if crate::registry::table_sources::is_json_path_query(&function.name) {
+        "value".to_owned()
     } else if crate::registry::table_sources::is_partition_ancestors(&function.name) {
         "pg_partition_ancestors".to_owned()
     } else if unnest {

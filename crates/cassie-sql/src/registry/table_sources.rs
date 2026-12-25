@@ -2,7 +2,7 @@
 
 use crate::ast::{
     Expr, FunctionCall, GraphTable, JsonQuotes, JsonTableValueColumn, JsonWrapper,
-    TableFunctionForm,
+    SELECT_SET_FUNCTIONS, TableFunctionForm,
 };
 use cassie_core::types::{CompositeRef, DataType};
 
@@ -34,6 +34,31 @@ pub fn is_generated(name: &str) -> bool {
         || record_source(name).is_some()
         || is_json_table(name)
         || is_graph_table(name)
+        || is_object_keys(name)
+        || is_json_path_query(name)
+        || name.eq_ignore_ascii_case(SELECT_SET_FUNCTIONS)
+}
+
+#[must_use]
+pub fn is_object_keys(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "json_object_keys"
+            | "pg_catalog.json_object_keys"
+            | "jsonb_object_keys"
+            | "pg_catalog.jsonb_object_keys"
+    )
+}
+
+#[must_use]
+pub fn is_json_path_query(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "jsonb_path_query"
+            | "pg_catalog.jsonb_path_query"
+            | "jsonb_path_query_tz"
+            | "pg_catalog.jsonb_path_query_tz"
+    )
 }
 
 #[must_use]
@@ -68,21 +93,13 @@ impl RecordSource {
     /// Position of the JSON document argument.
     #[must_use]
     pub const fn document_index(self) -> usize {
-        if self.populate {
-            1
-        } else {
-            0
-        }
+        if self.populate { 1 } else { 0 }
     }
 
     /// Number of function arguments.
     #[must_use]
     pub const fn argument_count(self) -> usize {
-        if self.populate {
-            2
-        } else {
-            1
-        }
+        if self.populate { 2 } else { 1 }
     }
 }
 
@@ -232,11 +249,7 @@ impl JsonElementSource {
     /// Number of expansion columns, excluding ordinality.
     #[must_use]
     pub const fn column_count(self) -> usize {
-        if self.each {
-            2
-        } else {
-            1
-        }
+        if self.each { 2 } else { 1 }
     }
 
     /// PostgreSQL's output column name before any column alias list.

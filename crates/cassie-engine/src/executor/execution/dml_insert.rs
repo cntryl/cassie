@@ -3,17 +3,17 @@ mod wait_inputs;
 use super::dml_assigned_casts::AssignedCasts;
 use super::dml_returning;
 use super::{
-    apply_update_value, check_timeout, dml_referential_actions, execute_plan, filter,
-    inserted_row_to_batch_row, integral_json_number, json_to_value, stored_field_value,
-    value_to_json_for_field, BatchRow, Cassie, CassieSession, CollectionSchema, CteContext,
-    DataType, DmlResultContext, Expr, FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan,
-    QueryError, QuerySource, ReturningRows, Value,
+    BatchRow, Cassie, CassieSession, CollectionSchema, CteContext, DataType, DmlResultContext,
+    Expr, FieldMeta, FunctionMeta, HashMap, InsertSource, LogicalPlan, QueryError, QuerySource,
+    ReturningRows, Value, apply_update_value, check_timeout, dml_referential_actions, execute_plan,
+    filter, inserted_row_to_batch_row, integral_json_number, json_to_value, stored_field_value,
+    value_to_json_for_field,
 };
 use cassie_mutations::InsertValue;
-use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
+use cassie_runtime::controls::QueryExecutionControls;
 pub(in crate::executor::execution) use wait_inputs::{
-    execute_prepared_insert, prepare_waiting_insert, WaitingInsert,
+    WaitingInsert, execute_prepared_insert, prepare_waiting_insert,
 };
 
 #[path = "insert_cells.rs"]
@@ -278,6 +278,14 @@ fn prepare_insert_source_rows(
         |cell| matches!(cell, InsertValue::Default),
     )?;
     source_rows.replace_rows(rows);
+    materialize_insert_array_targets(
+        statement,
+        source_rows.rows_mut(),
+        &target_fields,
+        params,
+        user_functions,
+        session,
+    )?;
     Ok((target_fields, source_rows))
 }
 
@@ -318,7 +326,15 @@ pub(super) fn insert_evaluated_row(
         claim_row: None,
         run_once: RunOnce::default(),
     };
-    let row = rows.into_iter().next().unwrap_or_default();
+    let mut row = rows.into_iter().next().unwrap_or_default();
+    materialize_insert_array_target_values(
+        statement,
+        &mut row,
+        &target_fields,
+        params,
+        user_functions,
+        session,
+    )?;
     execute_insert_source_row(
         &context,
         &target_fields,
@@ -326,6 +342,120 @@ pub(super) fn insert_evaluated_row(
         &std::collections::HashSet::new(),
     )?
     .ok_or_else(|| QueryError::General("INSERT stored no row".to_string()))
+}
+
+fn materialize_insert_array_targets(
+    statement: &crate::sql::ast::InsertStatement,
+    rows: &mut [Vec<InsertValue>],
+    fields: &[FieldMeta],
+    params: &[Value],
+    user_functions: &HashMap<String, FunctionMeta>,
+    session: Option<&CassieSession>,
+) -> Result<(), QueryError> {
+    for row in rows {
+        for target in &statement.array_targets {
+            let Some(cell) = row.get_mut(target.assignment_index) else {
+                return Err(QueryError::General(
+                    "INSERT array target has no source value".into(),
+                ));
+            };
+            let field = fields.get(target.assignment_index).ok_or_else(|| {
+                QueryError::General("INSERT array target has no destination field".into())
+            })?;
+            let DataType::Array(element_type) = &field.data_type else {
+                return Err(QueryError::General(format!(
+                    "array INSERT target '{}' is not an array",
+                    field.name
+                )));
+            };
+            let value = match std::mem::replace(cell, InsertValue::Default) {
+                InsertValue::Default => {
+                    return Err(QueryError::General(
+                        "DEFAULT cannot name an INSERT array element".into(),
+                    ));
+                }
+                InsertValue::Value(value) => value,
+                InsertValue::UnknownLiteral(value) => {
+                    super::unknown_literal_value(value, element_type, session)?
+                }
+            };
+            *cell = InsertValue::Value(insert_array_value(
+                &target.subscripts,
+                value,
+                params,
+                user_functions,
+                session,
+            )?);
+        }
+    }
+    Ok(())
+}
+
+fn materialize_insert_array_target_values(
+    statement: &crate::sql::ast::InsertStatement,
+    row: &mut [Value],
+    fields: &[FieldMeta],
+    params: &[Value],
+    user_functions: &HashMap<String, FunctionMeta>,
+    session: Option<&CassieSession>,
+) -> Result<(), QueryError> {
+    for target in &statement.array_targets {
+        let Some(value) = row.get_mut(target.assignment_index) else {
+            return Err(QueryError::General(
+                "INSERT array target has no source value".into(),
+            ));
+        };
+        let field = fields.get(target.assignment_index).ok_or_else(|| {
+            QueryError::General("INSERT array target has no destination field".into())
+        })?;
+        if !matches!(field.data_type, DataType::Array(_)) {
+            return Err(QueryError::General(format!(
+                "array INSERT target '{}' is not an array",
+                field.name
+            )));
+        }
+        *value = insert_array_value(
+            &target.subscripts,
+            std::mem::replace(value, Value::Null),
+            params,
+            user_functions,
+            session,
+        )?;
+    }
+    Ok(())
+}
+
+fn insert_array_value(
+    subscripts: &[crate::sql::ast::ArraySubscript],
+    value: Value,
+    params: &[Value],
+    user_functions: &HashMap<String, FunctionMeta>,
+    session: Option<&CassieSession>,
+) -> Result<Value, QueryError> {
+    let [crate::sql::ast::ArraySubscript::Index(index)] = subscripts else {
+        return Err(QueryError::General(
+            "array INSERT element and slice assignment currently requires one index".into(),
+        ));
+    };
+    let empty = BatchRow::new(Vec::new());
+    let index =
+        super::dml_update::evaluate_array_bound(index, &empty, params, user_functions, session)?;
+    if index < 1 {
+        return Err(QueryError::General(
+            "new array element indexes must start at one".into(),
+        ));
+    }
+    let length = usize::try_from(index)
+        .map_err(|_| QueryError::General("array subscript is out of range".into()))?;
+    let mut elements = Vec::new();
+    elements
+        .try_reserve_exact(length)
+        .map_err(|error| QueryError::General(format!("cannot allocate array target: {error}")))?;
+    elements.resize(length, Value::Null);
+    elements[length - 1] = value;
+    crate::types::SqlArray::from_elements(elements)
+        .map(Value::Array)
+        .map_err(|message| QueryError::General(message.to_string()))
 }
 
 fn insert_source_rows(

@@ -19,6 +19,9 @@ pub(super) fn validate_function_calls(
             .name
             .eq_ignore_ascii_case(crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION)
             || crate::sql::ast::is_record_syntax_function(&function.name)
+            || function
+                .name
+                .eq_ignore_ascii_case(crate::sql::ast::WINDOW_EXPRESSION_FUNCTION)
         {
             continue;
         }

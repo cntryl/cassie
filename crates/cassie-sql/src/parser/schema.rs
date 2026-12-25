@@ -1,13 +1,14 @@
 use super::expr::split_csv;
+use super::identifiers::parse_relation_path_prefix;
 use super::lexical::strip_keyword_suffix;
 use super::{
-    find_matching_paren, find_top_level_keyword, strip_parentheses, AlterIndexOperation,
-    AlterIndexStatement, AlterSchemaOperation, AlterSchemaStatement, AlterSequenceStatement,
-    AlterTableOperation, AlterTableStatement, ConstraintCheck, ConstraintOperator,
-    CreateDatabaseStatement, CreateIndexStatement, CreateSchemaStatement, CreateSequenceStatement,
-    CreateTableStatement, DataType, DropDatabaseStatement, DropIndexStatement, DropSchemaStatement,
-    DropSequenceStatement, DropTableStatement, Expr, FieldConstraint, FieldDefinition, HashSet,
-    IndexKind, ParsedStatement, QueryStatement, SqlError, Value,
+    AlterIndexOperation, AlterIndexStatement, AlterSchemaOperation, AlterSchemaStatement,
+    AlterSequenceStatement, AlterTableOperation, AlterTableStatement, ConstraintCheck,
+    ConstraintOperator, CreateDatabaseStatement, CreateIndexStatement, CreateSchemaStatement,
+    CreateSequenceStatement, CreateTableStatement, DataType, DropDatabaseStatement,
+    DropIndexStatement, DropSchemaStatement, DropSequenceStatement, DropTableStatement, Expr,
+    FieldConstraint, FieldDefinition, HashSet, IndexKind, ParsedStatement, QueryStatement,
+    SqlError, Value, find_matching_paren, find_top_level_keyword, strip_parentheses,
 };
 use crate::column_identifier::ColumnIdentifierPath;
 
@@ -211,12 +212,6 @@ fn parse_create_table_body(
                 fields.push(parse_field_definition_for_table(raw, Some(table))?);
             }
         }
-
-        if fields.is_empty() {
-            return Err(SqlError::new(
-                "CREATE TABLE requires at least one column".into(),
-            ));
-        }
     }
 
     Ok((fields, like))
@@ -342,9 +337,10 @@ pub(super) fn parse_alter_table_statement(sql: &str) -> Result<ParsedStatement, 
     let rest = trimmed[11..].trim();
 
     let (if_exists, rest) = parse_if_exists(rest);
-    let (table, op_clause) = split_first_token(rest)
-        .ok_or_else(|| SqlError::new("missing table name in ALTER TABLE".into()))?;
-    let table = parse_relation_path(&table)?;
+    let (table, op_clause) = parse_relation_path_prefix(rest)?;
+    if table.is_empty() {
+        return Err(SqlError::new("missing table name in ALTER TABLE".into()));
+    }
     if table.components().is_empty() {
         return Err(SqlError::new("missing table name in ALTER TABLE".into()));
     }

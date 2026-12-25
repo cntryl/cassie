@@ -6,9 +6,9 @@ use super::clauses::{split_top_level, strip_parentheses};
 use super::expr::{parse_alias, parse_expression, parse_function, split_csv, split_csv_spans};
 use super::identifiers::parse_relation_path_prefix;
 use super::{
-    parse_decoded_child, CommonTableExpression, Expr, HashMap, HashSet, JoinKind, OrderExpr,
-    ParsedStatement, QuerySource, QueryStatement, SelectItem, SqlError, SqlErrorKind,
-    WindowFunctionCall,
+    CommonTableExpression, Expr, HashMap, HashSet, JoinKind, OrderExpr, ParsedStatement,
+    QuerySource, QueryStatement, SelectItem, SqlError, SqlErrorKind, WindowFunctionCall,
+    parse_decoded_child,
 };
 use crate::ast::WindowFrame;
 
@@ -123,7 +123,15 @@ pub(super) fn parse_projection_item_with_named_windows(
         }
     }
 
-    let (expr_raw, mut alias) = parse_alias(token);
+    let (mut expr_raw, mut alias) = parse_alias(token);
+    if alias.is_none()
+        && super::clauses::find_top_level_keyword_span(expr_raw, 0, " over").is_some()
+    {
+        if let Some((left, label)) = split_bare_alias(expr_raw) {
+            expr_raw = left;
+            alias = Some(label);
+        }
+    }
     if expr_raw.trim().is_empty() {
         return Err(SqlError::new("invalid projection item".into()));
     }
@@ -366,6 +374,20 @@ fn parse_window_function_with_named_windows(
     }))
 }
 
+pub(super) fn parse_window_expression(raw: &str) -> Result<Option<Expr>, SqlError> {
+    let Some(function) = parse_window_function_with_named_windows(raw, &NamedWindows::new())?
+    else {
+        return Ok(None);
+    };
+    let encoded = serde_json::to_string(&function)
+        .map_err(|error| SqlError::new(format!("cannot retain window expression: {error}")))?;
+    Ok(Some(Expr::Function(Box::new(super::FunctionCall {
+        name: crate::ast::WINDOW_EXPRESSION_FUNCTION.to_owned(),
+        args: vec![Expr::StringLiteral(encoded), Expr::IntegerLiteral(-1)],
+        ..super::FunctionCall::default()
+    }))))
+}
+
 pub(super) type WindowSpec = (Vec<Expr>, Vec<OrderExpr>, Option<WindowFrame>);
 pub(super) type NamedWindows = HashMap<String, WindowSpec>;
 
@@ -493,7 +515,11 @@ fn parse_query_source_body(raw: &str) -> Result<QuerySource, SqlError> {
         }
         return Ok(source);
     }
-    if let Some(join) = rightmost_join(raw) {
+    if let Some(mut join) = rightmost_join(raw) {
+        let left = raw[..join.position].trim();
+        if trailing_join_without_condition(left).is_some() {
+            join = leftmost_join(raw).unwrap_or(join);
+        }
         let left = raw[..join.position].trim();
         let right = raw[join.end..].trim();
         return match join.kind {
@@ -517,7 +543,7 @@ fn parse_query_source_body(raw: &str) -> Result<QuerySource, SqlError> {
 
 #[cfg(test)]
 mod window_aggregate_tests {
-    use super::{parse_window_function_with_named_windows, NamedWindows};
+    use super::{NamedWindows, parse_window_function_with_named_windows};
 
     #[test]
     fn should_reject_unsupported_modifiers_on_window_aggregates() {
@@ -613,14 +639,59 @@ fn rightmost_join(raw: &str) -> Option<SourceJoinMatch> {
     rightmost
 }
 
+fn leftmost_join(raw: &str) -> Option<SourceJoinMatch> {
+    collect_join_matches(raw).min_by_key(|join_match| (join_match.position, join_match.end))
+}
+
+fn collect_join_matches(raw: &str) -> Vec<SourceJoinMatch> {
+    let candidates = [
+        ("outer apply", SourceJoinKind::OuterApply),
+        ("cross apply", SourceJoinKind::CrossApply),
+        ("full outer join", SourceJoinKind::Join(JoinKind::Full)),
+        ("full join", SourceJoinKind::Join(JoinKind::Full)),
+        ("right outer join", SourceJoinKind::Join(JoinKind::Right)),
+        ("right join", SourceJoinKind::Join(JoinKind::Right)),
+        ("left outer join", SourceJoinKind::Join(JoinKind::Left)),
+        ("left join", SourceJoinKind::Join(JoinKind::Left)),
+        ("cross join", SourceJoinKind::Join(JoinKind::Cross)),
+        ("inner join", SourceJoinKind::Join(JoinKind::Inner)),
+        ("join", SourceJoinKind::Join(JoinKind::Inner)),
+    ];
+    let mut matches = Vec::new();
+    for (token, kind) in candidates {
+        let mut start = 0;
+        while let Some((position, end)) =
+            super::clauses::find_top_level_keyword_span(raw, start, token)
+        {
+            matches.push(SourceJoinMatch {
+                position,
+                end,
+                kind,
+            });
+            start = end;
+        }
+    }
+    matches
+}
+
+fn trailing_join_without_condition(raw: &str) -> Option<SourceJoinMatch> {
+    let join = collect_join_matches(raw)
+        .into_iter()
+        .max_by_key(|join_match| join_match.end)?;
+    let tail = &raw[join.end..];
+    (split_last_top_level(tail, " on ").is_none()
+        && split_last_top_level(tail, " using ").is_none())
+    .then_some(join)
+}
+
 fn parse_join_source(
     parent: &str,
     left: &str,
     right: &str,
     kind: JoinKind,
 ) -> Result<QuerySource, SqlError> {
-    let on_clause = split_top_level(right, " on ");
-    let using_clause = split_top_level(right, " using ");
+    let on_clause = split_last_top_level(right, " on ");
+    let using_clause = split_last_top_level(right, " using ");
     let (right, on, using) = match (on_clause, using_clause) {
         (_, Some((source, fields)))
             if on_clause.is_none_or(|(on_source, _)| source.len() < on_source.len()) =>
@@ -639,6 +710,7 @@ fn parse_join_source(
                         .within(parent, right),
                 );
             }
+
             (source, Expr::BoolLiteral(true), using)
         }
         (Some((source, on)), _) => (source, parse_expression(on)?, Vec::new()),
@@ -651,6 +723,17 @@ fn parse_join_source(
         on,
         using,
     })
+}
+
+fn split_last_top_level<'a>(raw: &'a str, token: &str) -> Option<(&'a str, &'a str)> {
+    let mut start = 0;
+    let mut selected = None;
+    while let Some((position, end)) = super::clauses::find_top_level_keyword_span(raw, start, token)
+    {
+        selected = Some((&raw[..position], &raw[end..]));
+        start = end;
+    }
+    selected
 }
 
 pub(super) fn contains_join_using(source: &QuerySource) -> bool {
@@ -829,10 +912,15 @@ fn parse_parenthesized_query_source(raw: &str, lateral: bool) -> Result<QuerySou
             alias_raw,
         );
     }
-    if alias.is_empty() || alias.split_whitespace().count() != 1 {
-        return Err(SqlError::new(
-            "FROM subquery requires a deterministic alias".into(),
-        ));
+    if alias.is_empty() {
+        return Ok(QuerySource::Subquery {
+            alias: "__derived_query".to_owned(),
+            select,
+            lateral,
+        });
+    }
+    if alias.split_whitespace().count() != 1 {
+        return Err(SqlError::new("invalid FROM subquery alias".into()));
     }
 
     Ok(QuerySource::Subquery {
@@ -902,27 +990,34 @@ fn parse_non_subquery_source(raw: &str, lateral: bool) -> Result<QuerySource, Sq
         }
     }
 
-    if let Some(function) = parse_function(raw)? {
-        let lower_name = function.name.to_ascii_lowercase();
-        if matches!(
-            lower_name.as_str(),
-            "pg_show_all_settings"
-                | "pg_catalog.pg_show_all_settings"
-                | "pg_input_error_info"
-                | "pg_catalog.pg_input_error_info"
-                | "jsonb_path_query"
-                | "jsonb_path_query_tz"
-        ) || crate::registry::functions::is_catalog_table(&lower_name)
-            || crate::registry::functions::is_server_file_helper(&lower_name)
-        {
-            return Ok(QuerySource::TableFunction {
-                name: lower_name,
-                function,
-                lateral,
-                with_ordinality: false,
-                form: None,
-            });
+    if let Some(open) = raw.find('(') {
+        if crate::ast::IdentifierPath::parse(raw[..open].trim()).is_err() {
+            let (path, rest) = parse_relation_path_prefix(raw)?;
+            return relation_alias::parse(QuerySource::Collection(path), rest);
         }
+        let close = super::lexical::matching_paren(raw, open)
+            .ok_or_else(|| SqlError::new("invalid function call in FROM".into()))?;
+        let function = parse_function(&raw[..=close])?
+            .ok_or_else(|| SqlError::new("invalid function call in FROM".into()))?;
+        let name = function.name.clone();
+        let source = QuerySource::TableFunction {
+            name: name.clone(),
+            function,
+            lateral: true,
+            with_ordinality: false,
+            form: None,
+        };
+        let tail = &raw[close + 1..];
+        let aliased = relation_alias::parse(source, tail)?;
+        if matches!(aliased, QuerySource::Aliased { .. }) {
+            return Ok(aliased);
+        }
+        let alias = name.rsplit('.').next().unwrap_or(&name).to_owned();
+        return Ok(QuerySource::Aliased {
+            source: Box::new(aliased),
+            alias: alias.clone(),
+            column_aliases: vec![alias],
+        });
     }
 
     let (path, rest) = parse_relation_path_prefix(raw)?;

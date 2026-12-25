@@ -11,23 +11,23 @@
 use std::collections::HashSet;
 
 use super::dml_joined::{
-    combined_row, current_target_rows, joined_returning_schema, match_rows, pair_matches,
-    payload_row, row_image_entries, source_rows, target_rows, ExecutionScope, JoinedTarget,
-    PairCondition, SourceRows,
+    ExecutionScope, JoinedTarget, PairCondition, SourceRows, combined_row, current_target_rows,
+    joined_returning_schema, match_rows, pair_matches, payload_row, row_image_entries, source_rows,
+    target_rows,
 };
-use super::dml_joined_update::{delete_target_row, update_target_row, RowChange};
+use super::dml_joined_update::{RowChange, delete_target_row, update_target_row};
 use super::dml_row_claims::{AdmittedJoin, AdmittedRows, SelectedRows};
 use super::{
-    check_timeout, row_id_from_batch_row, BatchRow, Cassie, CassieSession, CollectionSchema,
-    DmlResultContext, Expr, FunctionMeta, HashMap, QueryError, ReturningRows, Value,
+    BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext, Expr, FunctionMeta,
+    HashMap, QueryError, ReturningRows, Value, check_timeout, row_id_from_batch_row,
 };
 use crate::executor::execution::subquery_runs::Subqueries;
 use crate::sql::ast::{
-    InsertSource, InsertStatement, MergeAction, MergeClause, MergeMatch, MergeStatement,
-    MERGE_ACTION_COLUMN,
+    InsertSource, InsertStatement, MERGE_ACTION_COLUMN, MergeAction, MergeClause, MergeMatch,
+    MergeStatement,
 };
-use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
+use cassie_runtime::controls::QueryExecutionControls;
 
 struct MergeRun<'a> {
     scope: ExecutionScope<'a>,
@@ -476,6 +476,7 @@ impl<'a> MergeRun<'a> {
         let insert = InsertStatement {
             table: self.statement.table.clone(),
             columns,
+            array_targets: Vec::new(),
             source: InsertSource::Values(Vec::new()),
             on_conflict: None,
             returning: Vec::new(),

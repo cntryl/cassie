@@ -8,11 +8,11 @@
 //! binding, so the rest of the engine only sees constructs it already handles.
 use super::{BindingContext, Catalog, Expr, QuerySource, SelectItem, SelectStatement};
 use crate::sql::ast::{
-    CastIdentity, FunctionCall, ParsedStatement, QueryStatement, FIELD_ACCESS_ALL,
-    FIELD_ACCESS_FUNCTION, ROW_CONSTRUCTOR_FUNCTION,
+    CastIdentity, FIELD_ACCESS_ALL, FIELD_ACCESS_FUNCTION, FunctionCall, ParsedStatement,
+    QueryStatement, ROW_CONSTRUCTOR_FUNCTION,
 };
-use crate::types::composite::CompositeRef;
 use crate::types::DataType;
+use crate::types::composite::CompositeRef;
 use cassie_runtime::CassieError;
 
 #[path = "whole_row_returning.rs"]
@@ -186,6 +186,9 @@ impl RowScope {
     fn rewrite_expr(&self, expr: &mut Expr) {
         match expr {
             Expr::Column(name) if self.is_whole_row_name(name) => {
+                *expr = self.whole_row();
+            }
+            Expr::Column(name) if self.is_star_of_row(name) => {
                 *expr = self.whole_row();
             }
             Expr::Function(function)
@@ -375,14 +378,29 @@ fn is_whole_row(bindings: &Bindings, name: &str) -> bool {
 }
 
 fn mentions_whole_row(expr: &Expr, bindings: &Bindings) -> bool {
-    expr.any_descendant_or_self(
-        &mut |node| matches!(node, Expr::Column(name) if is_whole_row(bindings, name)),
-    )
+    expr.any_descendant_or_self(&mut |node| {
+        matches!(
+            node,
+            Expr::Column(name)
+                if is_whole_row(bindings, name)
+                    || bindings
+                        .iter()
+                        .any(|(binding, _)| name
+                            .strip_suffix(".*")
+                            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(binding)))
+        )
+    })
 }
 
 fn item_mentions_whole_row(item: &SelectItem, bindings: &Bindings) -> bool {
     match item {
-        SelectItem::Column { name, .. } => is_whole_row(bindings, name),
+        SelectItem::Column { name, .. } => {
+            is_whole_row(bindings, name)
+                || bindings.iter().any(|(binding, _)| {
+                    name.strip_suffix(".*")
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(binding))
+                })
+        }
         SelectItem::Function { function, .. } => {
             mentions_whole_row(&Expr::Function(Box::new(function.clone())), bindings)
         }

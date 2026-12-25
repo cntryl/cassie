@@ -6,7 +6,7 @@ use super::super::clauses::{split_top_level, strip_parentheses};
 use super::super::lexical;
 use super::qualified_operators::Index;
 use super::{
-    parse_expression, parse_prefix_expression_indexed, split_csv, Expr, FunctionCall, SqlError,
+    Expr, FunctionCall, SqlError, parse_expression, parse_prefix_expression_indexed, split_csv,
 };
 
 fn call(name: &str, args: Vec<Expr>) -> Expr {
@@ -19,23 +19,31 @@ fn call(name: &str, args: Vec<Expr>) -> Expr {
     }))
 }
 
-const SQL_VALUE_KEYWORDS: [&str; 9] = [
+const SQL_VALUE_KEYWORDS: [&str; 12] = [
     "current_catalog",
     "current_date",
+    "current_database",
     "current_role",
+    "current_schema",
     "current_time",
     "current_timestamp",
     "current_user",
     "localtime",
     "localtimestamp",
     "session_user",
+    "user",
 ];
 
 /// Parses a temporal expression token; `None` when `raw` is not one.
 pub(super) fn token(raw: &str) -> Result<Option<Expr>, SqlError> {
     let lower = raw.to_ascii_lowercase();
     if SQL_VALUE_KEYWORDS.contains(&lower.as_str()) {
-        return Ok(Some(call(&lower, Vec::new())));
+        let name = if lower == "user" {
+            "current_user"
+        } else {
+            &lower
+        };
+        return Ok(Some(call(name, Vec::new())));
     }
     if let Some(expr) = extract(raw, &lower)? {
         return Ok(Some(expr));

@@ -2,19 +2,19 @@ use crate::app::StatementReadControls;
 use std::collections::BTreeSet;
 
 use super::dml_row_claims::{
-    claim_with_wait, AdmittedJoin, RowMutation, RowWaitContext, SelectedRows,
+    AdmittedJoin, RowMutation, RowWaitContext, SelectedRows, claim_with_wait,
 };
 use super::{
-    apply_update_value, check_timeout, dml_referential_actions, filter, inserted_row_to_batch_row,
-    row_id_from_batch_row, BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext,
-    Expr, FunctionMeta, HashMap, QueryError, ReturningRows, Value,
+    BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext, Expr, FunctionMeta,
+    HashMap, QueryError, ReturningRows, Value, apply_update_value, check_timeout,
+    dml_referential_actions, filter, inserted_row_to_batch_row, row_id_from_batch_row,
 };
 use crate::executor::execution::subquery_runs::Subqueries;
 use cassie_mutations::write::array_assignment::{self, ArrayAssignmentError};
 use cassie_mutations::write::referential_action::ForeignKeyAction;
+use cassie_runtime::QueryResult;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::add;
-use cassie_runtime::QueryResult;
 use std::mem::size_of;
 
 #[cfg(test)]
@@ -830,7 +830,7 @@ fn jsonb_array_index(length: usize, index: i64) -> Option<usize> {
     }
 }
 
-fn evaluate_array_bound(
+pub(super) fn evaluate_array_bound(
     expression: &Expr,
     row: &BatchRow,
     params: &[Value],

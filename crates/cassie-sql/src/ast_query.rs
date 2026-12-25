@@ -333,6 +333,43 @@ pub fn is_record_syntax_function(name: &str) -> bool {
 /// Internal marker for an explicit `VARIADIC` array argument to a scalar function.
 pub const VARIADIC_ARRAY_ARGUMENT_FUNCTION: &str = "__cassie_variadic_array_argument";
 
+/// Internal marker for a window call nested inside a scalar SQL expression.
+///
+/// The window specification is retained as JSON in the first argument and
+/// the projection-time window slot is stored in the second argument. The
+/// parser lifts a matching hidden `WindowFunction` item into the projection,
+/// so the normal window executor computes the value and scalar evaluation only
+/// reads that slot.
+pub const WINDOW_EXPRESSION_FUNCTION: &str = "__cassie_window_expression";
+
+/// Internal table function which advances several SELECT-list SRFs in lockstep.
+pub const SELECT_SET_FUNCTIONS: &str = "__cassie_select_set_functions";
+
+/// Internal alias for SQL-standard `JSON_ARRAY ... NULL ON NULL`.
+pub const JSON_ARRAY_NULL_ON_NULL: &str = "__cassie_json_array_null_on_null";
+
+/// Decode one parser-generated nested window expression.
+#[must_use]
+pub fn window_expression_call<A>(
+    function: &FunctionCall<A>,
+) -> Option<(WindowFunctionCall<A>, usize)>
+where
+    A: serde::de::DeserializeOwned,
+{
+    if !function
+        .name
+        .eq_ignore_ascii_case(WINDOW_EXPRESSION_FUNCTION)
+    {
+        return None;
+    }
+    let [Expr::StringLiteral(encoded), Expr::IntegerLiteral(slot)] = function.args.as_slice()
+    else {
+        return None;
+    };
+    let call = serde_json::from_str(encoded).ok()?;
+    Some((call, usize::try_from(*slot).ok()?))
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AggregateQuantifier {
     #[default]
@@ -717,8 +754,8 @@ impl BinaryOp {
     /// The family operator this operator names, if it has one.
     #[must_use]
     pub const fn typed_operator(&self) -> Option<cassie_core::types::extended::TypedOperator> {
-        use cassie_core::types::extended::TypedOperator;
         use cassie_core::types::IntegerOperation;
+        use cassie_core::types::extended::TypedOperator;
         let operation = match self {
             Self::Typed { operator } => return Some(*operator),
             Self::Add => return Some(TypedOperator::Add),

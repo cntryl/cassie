@@ -2,10 +2,10 @@
 use super::{EvalContext, FunctionCall, QueryError, Value};
 use crate::executor::batch::RowAccess;
 use crate::executor::json_construction::{self as values, check, finish, reserve};
-use crate::sql::functions::{self, json::JsonFunction, FunctionId};
+use crate::sql::functions::{self, FunctionId, json::JsonFunction};
 use crate::types::DataType;
-use cassie_runtime::memory::retained::{add, mul};
 use cassie_runtime::CassieError;
+use cassie_runtime::memory::retained::{add, mul};
 
 #[cfg(test)]
 fn cancel_after_finish_once(handle: cassie_runtime::controls::QueryCancellationHandle) {
@@ -46,7 +46,7 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
             if crate::sql::functions::json::is_standard_object(&function.name) {
                 Some(build_standard_object(function, row, args, context, binary))
             } else {
-                Some(build(function, row, args, context, binary, true))
+                Some(build(function, row, args, context, binary, true, true))
             }
         }
         JsonFunction::BuildArray(binary) => {
@@ -55,7 +55,18 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
             {
                 Some(build_array_query(function, row, args, context))
             } else {
-                Some(build(function, row, args, context, binary, false))
+                Some(build(
+                    function,
+                    row,
+                    args,
+                    context,
+                    binary,
+                    false,
+                    function
+                        .name
+                        .eq_ignore_ascii_case(crate::sql::ast::JSON_ARRAY_NULL_ON_NULL)
+                        || !function.name.eq_ignore_ascii_case("json_array"),
+                ))
             }
         }
         JsonFunction::ToJson(binary) => Some(convert(function, row, args, context, binary)),
@@ -274,6 +285,7 @@ fn build<R: RowAccess + ?Sized>(
     context: EvalContext<'_>,
     binary: bool,
     object: bool,
+    retain_null: bool,
 ) -> Result<Value, QueryError> {
     if object && !args.len().is_multiple_of(2) {
         return Err(CassieError::InvalidParameterValue(
@@ -305,6 +317,9 @@ fn build<R: RowAccess + ?Sized>(
     } else {
         for (value, kind) in args.iter().zip(&types) {
             check(controls)?;
+            if !retain_null && value.is_null() {
+                continue;
+            }
             elements.push(values::encode(value, kind.as_ref(), controls)?);
         }
     }

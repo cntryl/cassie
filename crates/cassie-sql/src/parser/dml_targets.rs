@@ -5,7 +5,7 @@ use super::expr::{parse_expression, split_csv};
 use super::identifiers::{normalize_column_identifier, normalize_identifier};
 use super::lexical::{matching_paren, pattern_end, trim_separators};
 use super::query::parse_projection_items;
-use super::{find_top_level_keyword, parse_statement, Expr, QueryStatement, SelectItem, SqlError};
+use super::{Expr, QueryStatement, SelectItem, SqlError, find_top_level_keyword, parse_statement};
 use crate::ast::{FunctionCall, ReturningAliases, RowSubqueryAssignment};
 
 /// Keywords that end a target relation and cannot be its bare alias.
@@ -222,7 +222,9 @@ pub(super) fn parse_returning_items(
 ) -> Result<(Vec<SelectItem>, Option<ReturningAliases>), SqlError> {
     let raw = trim_separators(raw);
     let Some(with_end) = pattern_end(raw, 0, "with") else {
-        return Ok((parse_projection_items(raw)?, None));
+        let items = parse_projection_items(raw)?;
+        reject_returning_windows(&items)?;
+        return Ok((items, None));
     };
     let options = trim_separators(&raw[with_end..]);
     let close = matching_paren(options, 0)
@@ -259,7 +261,50 @@ pub(super) fn parse_returning_items(
         }
     }
     let items = parse_projection_items(&options[close + 1..])?;
+    reject_returning_windows(&items)?;
     Ok((items, Some(aliases)))
+}
+
+fn reject_returning_windows(items: &[SelectItem]) -> Result<(), SqlError> {
+    for item in items {
+        let contains = match item {
+            SelectItem::WindowFunction { .. } => true,
+            SelectItem::Function { function, .. } => {
+                function
+                    .name
+                    .eq_ignore_ascii_case(crate::ast::WINDOW_EXPRESSION_FUNCTION)
+                    || crate::ast::window_expression_call(function).is_some()
+                    || function.expressions().any(|expression| {
+                        expression.any_descendant_or_self(&mut |node| {
+                        matches!(
+                            node,
+                            Expr::Function(function)
+                                if function
+                                    .name
+                                    .eq_ignore_ascii_case(crate::ast::WINDOW_EXPRESSION_FUNCTION)
+                        )
+                    })
+                    })
+            }
+            SelectItem::Expr { expr, .. } => expr.any_descendant_or_self(&mut |node| {
+                matches!(
+                    node,
+                    Expr::Function(function)
+                        if function
+                            .name
+                            .eq_ignore_ascii_case(crate::ast::WINDOW_EXPRESSION_FUNCTION)
+                )
+            }),
+            SelectItem::Column { .. } | SelectItem::Wildcard => false,
+        };
+        if contains {
+            return Err(SqlError::diagnostic(
+                "42P20",
+                "window functions are not allowed in RETURNING".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

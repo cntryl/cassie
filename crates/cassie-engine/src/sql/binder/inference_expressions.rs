@@ -1,7 +1,7 @@
 //! Scalar expression result types and parameter carrier identities.
 use super::{
-    arithmetic_type, infer_function_return_type, numeric, power_type, schema_field_type, types,
-    BinaryOp, DataType, Expr, HashMap, Schema,
+    BinaryOp, DataType, Expr, HashMap, Schema, arithmetic_type, infer_function_return_type,
+    numeric, power_type, schema_field_type, types,
 };
 use cassie_binder::conditional::common_case_type;
 
@@ -139,6 +139,20 @@ pub(crate) fn infer_expr_type(
             let operand_type =
                 infer_expr_type(operand, source_schema, user_functions, parameter_types)?;
             super::composite_field_type(&operand_type, field).ok()
+        }
+        Expr::Function(function)
+            if function
+                .name
+                .eq_ignore_ascii_case(crate::sql::ast::WINDOW_EXPRESSION_FUNCTION) =>
+        {
+            let (window, _) = crate::sql::ast::window_expression_call(function)?;
+            super::super::infer_window_return_type(
+                &window,
+                source_schema,
+                user_functions,
+                parameter_types,
+            )
+            .into()
         }
         Expr::Function(function) => {
             infer_function_return_type(function, source_schema, user_functions, parameter_types)

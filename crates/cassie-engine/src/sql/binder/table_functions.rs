@@ -1,7 +1,7 @@
 //! Binding and schemas for FROM table functions.
 use super::{
-    validate_expression, BindingContext, Catalog, DataType, Expr, FunctionCall, HashMap, HashSet,
-    QuerySource, Schema,
+    BindingContext, Catalog, DataType, Expr, FunctionCall, HashMap, HashSet, QuerySource, Schema,
+    validate_expression,
 };
 use crate::sql::ast::TableFunctionForm;
 use cassie_runtime::CassieError;
@@ -39,7 +39,28 @@ fn validate_table_function(
     function: &FunctionCall,
     form: Option<&TableFunctionForm>,
     lateral_fields: &HashSet<String>,
+    catalog: &Catalog,
+    context: &BindingContext,
 ) -> Result<(), CassieError> {
+    if function
+        .name
+        .eq_ignore_ascii_case(crate::sql::ast::SELECT_SET_FUNCTIONS)
+    {
+        if function.args.is_empty() || function.has_modifiers() {
+            return Err(CassieError::Execution(
+                "SELECT-list set function source requires calls".into(),
+            ));
+        }
+        for argument in &function.args {
+            let Expr::Function(call) = argument else {
+                return Err(CassieError::Execution(
+                    "SELECT-list set function source requires function calls".into(),
+                ));
+            };
+            validate_table_function(call, None, lateral_fields, catalog, context)?;
+        }
+        return Ok(());
+    }
     if crate::sql::table_sources::is_partition_ancestors(&function.name) {
         return validate_partition_ancestors(function, lateral_fields);
     }
@@ -96,6 +117,16 @@ fn validate_table_function(
         }
         return Ok(());
     }
+    if crate::sql::table_sources::is_object_keys(&function.name) {
+        if function.args.len() != 1 || function.has_modifiers() {
+            return Err(CassieError::Execution(format!(
+                "function {}(...) does not exist",
+                function.name
+            )));
+        }
+        validate_expression(&function.args[0], lateral_fields, &HashSet::new(), false)?;
+        return Ok(());
+    }
     let modules = crate::sql::functions::is_loaded_modules(&function.name);
     let options = crate::sql::functions::is_options_table(&function.name);
     if (modules && !function.args.is_empty()) || (options && function.args.len() != 1) {
@@ -117,10 +148,15 @@ fn validate_table_function(
             name if crate::sql::functions::graph_types::is_table_function(name) => {
                 crate::sql::functions::graph_types::table_arity(name)
             }
-            other => {
-                return Err(CassieError::Planner(format!(
-                    "unsupported table function '{other}'"
-                )));
+            _ => {
+                for argument in &function.args {
+                    validate_expression(argument, lateral_fields, &HashSet::new(), false)?;
+                }
+                return super::function_validation::validate_function_calls(
+                    vec![function.clone()],
+                    catalog,
+                    context,
+                );
             }
         }
     };
@@ -216,6 +252,26 @@ pub(super) fn columns(source: &QuerySource) -> Vec<(String, DataType)> {
         })
         .unwrap_or_default();
     }
+    if function
+        .name
+        .eq_ignore_ascii_case(crate::sql::ast::SELECT_SET_FUNCTIONS)
+    {
+        return function
+            .args
+            .iter()
+            .enumerate()
+            .map(|(index, argument)| {
+                let data_type = super::inference::infer_expr_type(
+                    argument,
+                    &Schema { fields: Vec::new() },
+                    &HashMap::new(),
+                    &[],
+                )
+                .unwrap_or(DataType::Null);
+                (crate::sql::table_sources::physical_name(index), data_type)
+            })
+            .collect();
+    }
     if let Some(json) = crate::sql::table_sources::json_element_source(&function.name) {
         return crate::sql::table_sources::json_element_columns(json, *with_ordinality);
     }
@@ -233,6 +289,9 @@ pub(super) fn columns(source: &QuerySource) -> Vec<(String, DataType)> {
         || name.eq_ignore_ascii_case("jsonb_path_query_tz")
     {
         return vec![("value".to_string(), DataType::Jsonb)];
+    }
+    if crate::sql::table_sources::is_object_keys(name) {
+        return vec![(crate::sql::table_sources::physical_name(0), DataType::Text)];
     }
     if let Some(TableFunctionForm::GraphElements(element)) = form.as_deref() {
         if let Some(columns) =
@@ -268,7 +327,16 @@ pub(super) fn columns(source: &QuerySource) -> Vec<(String, DataType)> {
             ("pending_restart".to_string(), DataType::Boolean),
         ];
     }
-    Vec::new()
+    vec![(
+        crate::sql::table_sources::physical_name(0),
+        super::inference::infer_expr_type(
+            &Expr::Function(Box::new(function.clone())),
+            &Schema { fields: Vec::new() },
+            &HashMap::new(),
+            &[],
+        )
+        .unwrap_or(DataType::Null),
+    )]
 }
 
 pub(super) fn typed_columns(
@@ -283,6 +351,30 @@ pub(super) fn typed_columns(
         ..
     } = source
     {
+        if function
+            .name
+            .eq_ignore_ascii_case(crate::sql::ast::SELECT_SET_FUNCTIONS)
+        {
+            let mut columns = Vec::new();
+            for (index, argument) in function.args.iter().enumerate() {
+                let Expr::Function(call) = argument else {
+                    continue;
+                };
+                let child = QuerySource::TableFunction {
+                    name: call.name.clone(),
+                    function: (**call).clone(),
+                    lateral: true,
+                    with_ordinality: false,
+                    form: None,
+                };
+                let data_type = typed_columns(&child, outer, functions, parameter_types)?
+                    .into_iter()
+                    .next()
+                    .map_or(DataType::Null, |(_, data_type)| data_type);
+                columns.push((crate::sql::table_sources::physical_name(index), data_type));
+            }
+            return Ok(columns);
+        }
         if crate::sql::table_sources::is_series(&function.name) {
             let empty = Schema { fields: Vec::new() };
             let signature = crate::sql::series_signature::resolve(function, |argument| {
@@ -320,6 +412,20 @@ pub(super) fn typed_columns(
                 },
             );
         }
+        if !crate::sql::table_sources::is_generated(&function.name) {
+            let empty = Schema { fields: Vec::new() };
+            let data_type = super::inference::infer_expr_type(
+                &Expr::Function(Box::new(function.clone())),
+                outer.unwrap_or(&empty),
+                functions,
+                parameter_types,
+            )
+            .unwrap_or(DataType::Null);
+            return Ok(vec![(
+                crate::sql::table_sources::physical_name(0),
+                data_type,
+            )]);
+        }
     }
     Ok(columns(source))
 }
@@ -344,7 +450,7 @@ pub(super) fn bind(
     else {
         unreachable!("table function binding requires a table function");
     };
-    validate_table_function(&function, form.as_deref(), lateral_fields)?;
+    validate_table_function(&function, form.as_deref(), lateral_fields, catalog, context)?;
     let form = graph_element_form(&function, form, catalog, context);
     if crate::sql::table_sources::is_generated(&function.name) {
         return Ok(QuerySource::TableFunction {

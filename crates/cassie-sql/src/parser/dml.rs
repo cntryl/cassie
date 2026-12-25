@@ -1,7 +1,7 @@
 use super::expr::{parse_expression, split_csv};
 use super::identifiers::{normalize_column_identifier, parse_relation_path_prefix};
 use super::{
-    find_top_level_keyword, Expr, InsertSource, ParsedStatement, QueryStatement, SqlError,
+    Expr, InsertSource, ParsedStatement, QueryStatement, SqlError, find_top_level_keyword,
 };
 
 /// The rows of `INSERT ... VALUES`, checked against `column_count` named
@@ -42,7 +42,7 @@ pub(super) fn parse_insert_statement(sql: &str) -> Result<ParsedStatement, SqlEr
             "INSERT requires VALUES or SELECT source".into(),
         ));
     }
-    let (table, columns, source, modifiers) = parse_insert_target(statement_source)?;
+    let (table, columns, array_targets, source, modifiers) = parse_insert_target(statement_source)?;
     let table = table.clone();
     let overriding = modifiers.overriding;
     let alias = modifiers.alias.clone();
@@ -65,6 +65,7 @@ pub(super) fn parse_insert_statement(sql: &str) -> Result<ParsedStatement, SqlEr
             statement: QueryStatement::Insert(crate::ast::InsertStatement {
                 table,
                 columns,
+                array_targets,
                 source: InsertSource::Values(values),
                 on_conflict,
                 returning,
@@ -84,6 +85,7 @@ pub(super) fn parse_insert_statement(sql: &str) -> Result<ParsedStatement, SqlEr
         statement: QueryStatement::Insert(crate::ast::InsertStatement {
             table,
             columns,
+            array_targets,
             source: InsertSource::Select(select),
             on_conflict,
             returning,
@@ -113,6 +115,7 @@ fn default_values_insert(
         statement: QueryStatement::Insert(crate::ast::InsertStatement {
             table,
             columns: Vec::new(),
+            array_targets: Vec::new(),
             source: InsertSource::Values(vec![Vec::new()]),
             on_conflict,
             returning,
@@ -245,6 +248,7 @@ pub(super) fn parse_insert_target(
     (
         crate::ast::IdentifierPath,
         Vec<String>,
+        Vec<crate::ast::UpdateTarget>,
         &str,
         InsertTargetModifiers,
     ),
@@ -281,7 +285,7 @@ pub(super) fn parse_insert_target(
             return Err(SqlError::new("INSERT INTO requires a table name".into()));
         }
         modifiers.alias = alias;
-        return Ok((table, Vec::new(), source, modifiers));
+        return Ok((table, Vec::new(), Vec::new(), source, modifiers));
     };
 
     let close = find_matching_paren(target, open_paren)
@@ -308,20 +312,37 @@ pub(super) fn parse_insert_target(
     }
 
     let inside = &target[open_paren + 1..close];
-    let columns = split_csv(inside)
-        .into_iter()
-        .map(|column| {
-            let column = column.trim();
-            if column.is_empty() {
-                return Err(SqlError::new(
-                    "INSERT column list cannot include empty columns".into(),
-                ));
+    let mut columns = Vec::new();
+    let mut array_targets = Vec::new();
+    for (assignment_index, column) in split_csv(inside).into_iter().enumerate() {
+        let column = column.trim();
+        if column.is_empty() {
+            return Err(SqlError::new(
+                "INSERT column list cannot include empty columns".into(),
+            ));
+        }
+        let (column, subscripts) = match parse_expression(column)? {
+            Expr::ArraySubscript { array, subscripts } => {
+                let Expr::Column(column) = *array else {
+                    return Err(SqlError::syntax(
+                        "INSERT array target must be a column".into(),
+                    ));
+                };
+                (column, Some(subscripts))
             }
-            normalize_column_identifier(column)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+            Expr::Column(column) => (column, None),
+            _ => (normalize_column_identifier(column)?, None),
+        };
+        columns.push(normalize_column_identifier(&column)?);
+        if let Some(subscripts) = subscripts {
+            array_targets.push(crate::ast::UpdateTarget {
+                assignment_index,
+                subscripts,
+            });
+        }
+    }
 
-    Ok((table_path, columns, source, modifiers))
+    Ok((table_path, columns, array_targets, source, modifiers))
 }
 
 pub(super) fn parse_update_statement(sql: &str) -> Result<ParsedStatement, SqlError> {

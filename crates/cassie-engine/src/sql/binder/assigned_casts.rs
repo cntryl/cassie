@@ -56,12 +56,19 @@ impl Place<'_> {
         self.bodies(&mut insert.ctes)?;
         if let InsertSource::Select(select) = &insert.source {
             let schema = self.schema(&insert.table)?;
-            let targets: Vec<Option<&DataType>> = if insert.columns.is_empty() {
+            let mut targets: Vec<Option<&DataType>> = if insert.columns.is_empty() {
                 let types = schema.fields.iter().map(|field| Some(&field.data_type));
                 types.collect()
             } else {
                 column_types(&schema, &insert.columns)
             };
+            for target in &insert.array_targets {
+                if let Some(Some(data_type)) = targets.get_mut(target.assignment_index) {
+                    if let DataType::Array(element) = *data_type {
+                        *data_type = element.as_ref();
+                    }
+                }
+            }
             insert.casts = self.casts(select, None, &targets)?;
         }
         let Some(conflict) = &mut insert.on_conflict else {

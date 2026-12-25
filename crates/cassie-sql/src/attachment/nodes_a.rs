@@ -538,6 +538,7 @@ impl MapAttachment for InsertStatement<()> {
         InsertStatement {
             table: self.table,
             columns: self.columns,
+            array_targets: self.array_targets.rebind_attachment::<B>(),
             source: self.source.rebind_attachment::<B>(),
             on_conflict: self.on_conflict.rebind_attachment::<B>(),
             returning: self.returning.rebind_attachment::<B>(),

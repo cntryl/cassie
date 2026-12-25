@@ -2,7 +2,7 @@
 
 use super::super::clauses::find_top_level_keyword_span;
 use super::super::expr::parse_expression;
-use super::super::{lexical, Expr, SqlError};
+use super::super::{Expr, SqlError, lexical};
 
 pub(super) fn arguments(name: &str, body: &str) -> Result<Option<(String, Vec<Expr>)>, SqlError> {
     if name.eq_ignore_ascii_case("position") {
@@ -19,6 +19,28 @@ pub(super) fn arguments(name: &str, body: &str) -> Result<Option<(String, Vec<Ex
     if name.eq_ignore_ascii_case("overlay") {
         return overlay(body)
             .map(|arguments| arguments.map(|arguments| (name.to_owned(), arguments)));
+    }
+    if name.eq_ignore_ascii_case("normalize") {
+        let mut arguments = body
+            .split(',')
+            .map(str::trim)
+            .filter(|argument| !argument.is_empty());
+        let Some(text) = arguments.next() else {
+            return Err(SqlError::syntax("NORMALIZE requires an input".into()));
+        };
+        let mut values = vec![parse_expression(text)?];
+        if let Some(form) = arguments.next() {
+            values.push(match form.to_ascii_lowercase().as_str() {
+                "nfc" | "nfd" | "nfkc" | "nfkd" => Expr::StringLiteral(form.to_ascii_uppercase()),
+                _ => parse_expression(form)?,
+            });
+        }
+        if arguments.next().is_some() {
+            return Err(SqlError::syntax(
+                "NORMALIZE accepts at most two arguments".into(),
+            ));
+        }
+        return Ok(Some((name.to_owned(), values)));
     }
     if name.eq_ignore_ascii_case("substring") {
         return substring(body)

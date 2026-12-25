@@ -13,7 +13,8 @@ pub(in crate::parser) fn parse_data_type(raw: &str) -> Result<DataType, SqlError
             "unsupported data type '{alias}'"
         )));
     }
-    let parsed = DataType::parse_sql(raw);
+    let builtin = quoted_builtin_type(raw).unwrap_or_else(|| raw.to_owned());
+    let parsed = DataType::parse_sql(&builtin);
     if parsed.is_err() {
         // `name[]` of a composite type. PostgreSQL does not enforce declared
         // dimensions, so `name[][]` is the same type.
@@ -21,6 +22,75 @@ pub(in crate::parser) fn parse_data_type(raw: &str) -> Result<DataType, SqlError
             let mut element = element.trim_end();
             while let Some(inner) = element.strip_suffix("[]") {
                 element = inner.trim_end();
+            }
+
+            fn quoted_builtin_type(raw: &str) -> Option<String> {
+                let array = raw.ends_with("[]");
+                let base = raw.strip_suffix("[]").unwrap_or(raw).trim();
+                let path = crate::ast::IdentifierPath::parse(base).ok()?;
+                if path
+                    .components()
+                    .iter()
+                    .all(|component| !component.is_delimited())
+                {
+                    return None;
+                }
+                let mut names = path
+                    .components()
+                    .iter()
+                    .map(|component| component.value().to_ascii_lowercase())
+                    .collect::<Vec<_>>();
+                let local = names.last()?.clone();
+                if !is_selected_quoted_builtin(&local) {
+                    return None;
+                }
+                if names.len() == 2 && names[0] != "pg_catalog" {
+                    return None;
+                }
+                if names.len() > 2 {
+                    return None;
+                }
+                let mut name = names.pop().expect("selected builtin has a local name");
+                if let Some(schema) = names.pop() {
+                    name = format!("{schema}.{name}");
+                }
+                if array {
+                    name.push_str("[]");
+                }
+                Some(name)
+            }
+
+            fn is_selected_quoted_builtin(name: &str) -> bool {
+                matches!(
+                    name,
+                    "bool"
+                        | "boolean"
+                        | "bytea"
+                        | "char"
+                        | "date"
+                        | "float4"
+                        | "float8"
+                        | "int2"
+                        | "int4"
+                        | "int8"
+                        | "integer"
+                        | "json"
+                        | "jsonb"
+                        | "name"
+                        | "numeric"
+                        | "oid"
+                        | "regclass"
+                        | "regproc"
+                        | "regprocedure"
+                        | "regtype"
+                        | "text"
+                        | "time"
+                        | "timestamp"
+                        | "timestamptz"
+                        | "timetz"
+                        | "uuid"
+                        | "varchar"
+                )
             }
             if let Some(composite) = super::super::type_scope::resolve_named_type(element) {
                 return Ok(DataType::Array(Box::new(DataType::Composite(composite))));
@@ -186,7 +256,7 @@ fn legacy_sql_type_alias(raw: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_data_type, DataType};
+    use super::{DataType, parse_data_type};
     use crate::parser::with_type_scope;
     use cassie_core::types::{CompositeField, CompositeRef, CompositeType};
     use std::cell::RefCell;
@@ -218,19 +288,26 @@ mod tests {
         };
 
         // Act
-        let [integer, bracket_array, standard_array, custom, custom_brackets, custom_standard, missing] =
-            with_type_scope(resolver, || {
-                [
-                    "BIGINT",
-                    "BIGINT[]",
-                    "TEXT ARRAY",
-                    "address",
-                    "address[][]",
-                    "address ARRAY",
-                    "unregistered_type",
-                ]
-                .map(parse_data_type)
-            });
+        let [
+            integer,
+            bracket_array,
+            standard_array,
+            custom,
+            custom_brackets,
+            custom_standard,
+            missing,
+        ] = with_type_scope(resolver, || {
+            [
+                "BIGINT",
+                "BIGINT[]",
+                "TEXT ARRAY",
+                "address",
+                "address[][]",
+                "address ARRAY",
+                "unregistered_type",
+            ]
+            .map(parse_data_type)
+        });
 
         // Assert
         assert_eq!(integer.unwrap(), DataType::BigInt);

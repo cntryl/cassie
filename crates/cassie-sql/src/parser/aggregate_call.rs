@@ -1,7 +1,7 @@
 //! Function-call structure, including aggregate-local query clauses.
 
 use super::expr::{parse_expression, parse_order_by, split_csv};
-use super::{lexical, FunctionCall, SqlError};
+use super::{FunctionCall, SqlError, lexical};
 use crate::ast::AggregateQuantifier;
 
 #[path = "text_call.rs"]
@@ -148,6 +148,20 @@ fn parse_arguments(name: &str, raw: &str) -> Result<(String, Vec<super::Expr>), 
                 if lexical::trim_separators(argument).is_empty() {
                     return Err(SqlError::syntax("missing function argument".into()));
                 }
+                let argument = lexical::trim_separators(argument);
+                if let Some(end) = lexical::pattern_end(argument, 0, "variadic") {
+                    let array = lexical::trim_separators(&argument[end..]);
+                    if array.is_empty() {
+                        return Err(SqlError::syntax(
+                            "VARIADIC requires an array argument".into(),
+                        ));
+                    }
+                    return Ok(super::Expr::Function(Box::new(super::FunctionCall {
+                        name: crate::ast::VARIADIC_ARRAY_ARGUMENT_FUNCTION.into(),
+                        args: vec![parse_expression(array)?],
+                        ..super::FunctionCall::default()
+                    })));
+                }
                 parse_expression(argument)
             })
             .collect::<Result<Vec<_>, _>>()?
@@ -225,6 +239,34 @@ fn parse_selected_sql_json(
     body: &str,
     tail: &str,
 ) -> Result<Option<FunctionCall>, SqlError> {
+    if name.eq_ignore_ascii_case("json_array") {
+        if !tail.is_empty() {
+            return Err(SqlError::syntax(
+                "unexpected JSON_ARRAY constructor clause".into(),
+            ));
+        }
+        if super::schema::starts_with_keyword(body, "select") {
+            return Ok(None);
+        }
+        let (body, returning_binary) = strip_json_array_returning(body)?;
+        let (body, null_on_null) = strip_json_array_null_policy(body)?;
+        let args = split_csv(body)
+            .into_iter()
+            .map(parse_expression)
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(Some(FunctionCall {
+            name: if null_on_null {
+                crate::ast::JSON_ARRAY_NULL_ON_NULL
+            } else if returning_binary {
+                "jsonb_build_array"
+            } else {
+                "json_array"
+            }
+            .into(),
+            args,
+            ..FunctionCall::default()
+        }));
+    }
     if name.eq_ignore_ascii_case("json") {
         if !tail.is_empty() {
             return Err(SqlError::syntax(
@@ -260,6 +302,33 @@ fn parse_selected_sql_json(
         }));
     }
     Ok(None)
+}
+
+fn strip_json_array_returning(body: &str) -> Result<(&str, bool), SqlError> {
+    let trimmed = lexical::trim_separators(body);
+    if let Some(input) = lexical::strip_keyword_suffix(trimmed, " returning jsonb") {
+        return Ok((lexical::trim_separators(input), true));
+    }
+    if let Some(input) = lexical::strip_keyword_suffix(trimmed, " returning json") {
+        return Ok((lexical::trim_separators(input), false));
+    }
+    if super::clauses::find_top_level_keyword(trimmed, 0, "returning").is_some() {
+        return Err(SqlError::syntax(
+            "JSON_ARRAY RETURNING accepts JSON or JSONB".into(),
+        ));
+    }
+    Ok((trimmed, false))
+}
+
+fn strip_json_array_null_policy(body: &str) -> Result<(&str, bool), SqlError> {
+    let trimmed = lexical::trim_separators(body);
+    if let Some(input) = lexical::strip_keyword_suffix(trimmed, " null on null") {
+        return Ok((lexical::trim_separators(input), true));
+    }
+    if let Some(input) = lexical::strip_keyword_suffix(trimmed, " absent on null") {
+        return Ok((lexical::trim_separators(input), false));
+    }
+    Ok((trimmed, false))
 }
 
 fn json_input_unique_policy(input: &str) -> (&str, bool) {
@@ -369,8 +438,8 @@ mod tests {
     use crate::ast::{Expr, FunctionCall, NullsOrder, SortDirection};
 
     #[test]
-    fn should_retain_aggregate_clause_structure_given_distinct_filter_and_order_when_a_call_is_parsed(
-    ) {
+    fn should_retain_aggregate_clause_structure_given_distinct_filter_and_order_when_a_call_is_parsed()
+     {
         // Arrange
         let sql = "SUM(DISTINCT amount ORDER BY amount DESC NULLS LAST) FILTER (WHERE included)";
 
@@ -472,8 +541,8 @@ mod tests {
     }
 
     #[test]
-    fn should_preserve_quoted_clause_words_given_nested_arguments_when_aggregate_options_are_parsed(
-    ) {
+    fn should_preserve_quoted_clause_words_given_nested_arguments_when_aggregate_options_are_parsed()
+     {
         // Arrange
         let sql = "COUNT(DISTINCT COALESCE($tag$FILTER (WHERE false), ORDER BY$tag$, 'x')) FILTER (WHERE TRUE)";
 

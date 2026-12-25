@@ -2,8 +2,8 @@ use super::clauses::{split_top_level, strip_parentheses};
 use super::identifiers::{normalize_identifier, parse_quoted_identifier_chain};
 use super::schema::{parse_data_type, starts_with_keyword};
 use super::{
-    parse_statement, BinaryOp, Expr, FunctionCall, NullsOrder, OrderExpr, QueryStatement,
-    SortDirection, SqlError,
+    BinaryOp, Expr, FunctionCall, NullsOrder, OrderExpr, QueryStatement, SortDirection, SqlError,
+    parse_statement,
 };
 #[path = "array_subscript.rs"]
 mod array_subscript;
@@ -231,8 +231,8 @@ fn json_extraction(path: bool, as_text: bool) -> BinaryOp {
 }
 
 fn prefix_operators() -> [(&'static str, Option<BinaryOp>); 22] {
-    use cassie_core::types::extended::TypedOperator;
     use cassie_core::types::IntegerOperation;
+    use cassie_core::types::extended::TypedOperator;
     [
         ("->", Some(json_extraction(false, false))),
         ("->>", Some(json_extraction(false, true))),
@@ -714,6 +714,9 @@ pub(super) fn parse_expr_token(raw: &str) -> Result<Expr, SqlError> {
     let raw = super::lexical::trim_separators(raw);
     if raw.is_empty() {
         return Err(SqlError::new("invalid expression token".into()));
+    }
+    if let Some(window) = super::query::parse_window_expression(raw)? {
+        return Ok(window);
     }
     if let Some(subquery) = subquery_syntax::scalar(raw)? {
         return Ok(subquery);

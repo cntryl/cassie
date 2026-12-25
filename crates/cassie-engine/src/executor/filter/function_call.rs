@@ -12,9 +12,9 @@ mod cardinality_memory_tests;
 mod json_object_keys_argument_tests;
 
 use super::{
-    array_functions, datum_size, evaluate_builtin_function, evaluate_coalesce,
-    evaluate_user_defined_function, json_builders, text_selection, EvalContext, FunctionCall,
-    QueryError, RowAccess, Value,
+    EvalContext, FunctionCall, QueryError, RowAccess, Value, array_functions, datum_size,
+    evaluate_builtin_function, evaluate_coalesce, evaluate_user_defined_function, json_builders,
+    text_selection,
 };
 use crate::executor::filter::EvaluationMemory;
 
@@ -131,6 +131,23 @@ fn evaluate_early_function<R: RowAccess + ?Sized>(
     row: &R,
     context: EvalContext<'_>,
 ) -> Option<Result<Value, QueryError>> {
+    if name == crate::sql::ast::WINDOW_EXPRESSION_FUNCTION {
+        let [_, super::Expr::IntegerLiteral(slot)] = function.args.as_slice() else {
+            return Some(Err(QueryError::General(
+                "invalid nested window expression marker".into(),
+            )));
+        };
+        let Ok(slot) = usize::try_from(*slot) else {
+            return Some(Err(QueryError::General(
+                "invalid nested window expression marker".into(),
+            )));
+        };
+        return Some(
+            row.get(&crate::executor::projection::window_value_key(slot))
+                .cloned()
+                .ok_or_else(|| QueryError::General("nested window result is not available".into())),
+        );
+    }
     if name == crate::sql::ast::VARIADIC_ARRAY_ARGUMENT_FUNCTION {
         let [array] = function.args.as_slice() else {
             return Some(Err(cassie_runtime::CassieError::Execution(
@@ -265,39 +282,48 @@ fn evaluate_argument_values<R: RowAccess + ?Sized>(
     if matches!(name, "cardinality" | "pg_catalog.cardinality") {
         cardinality_memory_tests::observe_argument_directory(context);
     }
-    function
-        .args
-        .iter()
-        .enumerate()
-        .map(|(index, argument)| {
-            if matches!(argument, super::Expr::StringLiteral(_)) {
-                super::super::evaluation::admit_leaf(row, argument, context)?;
-            }
-            let value = text_selection::literal_argument(
-                name,
-                index,
-                argument,
-                &function.args,
-                context.params,
-            )
-            .or_else(|| super::super::conditional::evaluate_argument(name, argument, row, context))
-            .unwrap_or_else(|| {
-                super::super::evaluate_expr_value_with_context(row, argument, context)
-            })?;
-            let value = if name == crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION {
-                super::super::document_elements::of_constructor(argument, value)
-            } else {
-                value
+    let mut evaluated = Vec::new();
+    for (index, argument) in function.args.iter().enumerate() {
+        if matches!(argument, super::Expr::StringLiteral(_)) {
+            super::super::evaluation::admit_leaf(row, argument, context)?;
+        }
+        let value =
+            text_selection::literal_argument(name, index, argument, &function.args, context.params)
+                .or_else(|| {
+                    super::super::conditional::evaluate_argument(name, argument, row, context)
+                })
+                .unwrap_or_else(|| {
+                    super::super::evaluate_expr_value_with_context(row, argument, context)
+                })?;
+        let value = if name == crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION {
+            super::super::document_elements::of_constructor(argument, value)
+        } else {
+            value
+        };
+        if let Some(memory) = context.memory {
+            memory.grow(cassie_runtime::memory::retained::mul(
+                super::super::cast_admission::value_workspace_bytes(&value)?,
+                4,
+            )?)?;
+        }
+        if matches!(
+            argument,
+            super::Expr::Function(call)
+                if call
+                    .name
+                    .eq_ignore_ascii_case(crate::sql::ast::VARIADIC_ARRAY_ARGUMENT_FUNCTION)
+        ) {
+            let Value::Array(array) = value else {
+                return Err(QueryError::General(
+                    "VARIADIC arguments require an array".into(),
+                ));
             };
-            if let Some(memory) = context.memory {
-                memory.grow(cassie_runtime::memory::retained::mul(
-                    super::super::cast_admission::value_workspace_bytes(&value)?,
-                    4,
-                )?)?;
-            }
-            Ok::<Value, QueryError>(value)
-        })
-        .collect()
+            evaluated.extend(array.elements().iter().cloned());
+        } else {
+            evaluated.push(value);
+        }
+    }
+    Ok(evaluated)
 }
 
 /// Built-ins that accept a record argument; every other function over a

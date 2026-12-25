@@ -4,8 +4,8 @@ use super::schema_identifiers::{
 use super::schema_indexes::{parse_index_include_fields, parse_index_options};
 use super::schema_references::{parse_references_target, take_foreign_key_actions};
 use super::{
-    parse_check_constraint, starts_with_keyword, AlterTableOperation, FieldConstraint,
-    FieldDefinition, SqlError,
+    AlterTableOperation, FieldConstraint, FieldDefinition, SqlError, parse_check_constraint,
+    starts_with_keyword,
 };
 
 pub(super) fn parse_table_constraint(
@@ -218,12 +218,10 @@ fn parse_table_constraint_body(
     if starts_with_keyword(raw, "primary key") {
         let (fields, rest) =
             parse_parenthesized_field_list_with_rest(raw["primary key".len()..].trim_start())?;
-        if !(rest.trim().is_empty()
-            || allow_explicit_immediate_timing && is_explicit_not_deferrable_timing(rest))
-        {
-            return Err(SqlError::new("unsupported tokens after field list".into()));
-        }
-        return Ok(fields
+        let rest = strip_explicit_immediate_timing(rest, allow_explicit_immediate_timing);
+        let (include_fields, options) = parse_constraint_index_parameters(&rest)?;
+        validate_constraint_include_fields(&fields, &include_fields)?;
+        let mut constraints = fields
             .into_iter()
             .enumerate()
             .map(|(idx, field)| {
@@ -235,7 +233,9 @@ fn parse_table_constraint_body(
                 constraint.primary_key_ordinal = Some(u32::try_from(idx + 1).unwrap_or(u32::MAX));
                 constraint
             })
-            .collect());
+            .collect::<Vec<_>>();
+        set_constraint_index_parameters(&mut constraints, include_fields, options);
+        return Ok(constraints);
     }
 
     if starts_with_keyword(raw, "unique") {

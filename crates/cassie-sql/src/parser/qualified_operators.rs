@@ -1,7 +1,7 @@
 //! Resolve admitted qualified builtin spellings at generic operator precedence.
 use super::depth;
-use crate::ast::{BinaryOp, Expr, UnaryNumericOp};
 use crate::SqlError;
+use crate::ast::{BinaryOp, Expr, UnaryNumericOp};
 use cassie_core::types::IntegerOperation;
 
 #[derive(Clone, Copy)]
@@ -260,8 +260,43 @@ pub(super) fn prefix(raw: &str) -> Result<Option<(&str, UnaryNumericOp)>, SqlErr
 }
 
 pub(super) fn binary_expression(span: Span<'_>, left: Expr, right: Expr) -> Result<Expr, SqlError> {
-    if span.symbol == "~" {
-        return Ok(super::like_predicates::regex_predicate(left, right, false));
+    let pattern = match span.symbol {
+        "~" => Some((false, false, false)),
+        "!~" => Some((false, true, false)),
+        "~*" => Some((true, false, false)),
+        "!~*" => Some((true, true, false)),
+        "~~" => Some((false, false, true)),
+        "!~~" => Some((false, true, true)),
+        "~~*" => Some((true, false, true)),
+        "!~~*" => Some((true, true, true)),
+        _ => None,
+    };
+    if let Some((case_insensitive, negated, like)) = pattern {
+        let expression = if like {
+            if case_insensitive {
+                Expr::Like {
+                    expr: Box::new(left),
+                    pattern: Box::new(right),
+                    escape: Box::new(Expr::StringLiteral("\\".into())),
+                    case_insensitive: true,
+                }
+            } else {
+                Expr::Binary {
+                    left: Box::new(left),
+                    op: BinaryOp::Like,
+                    right: Box::new(right),
+                }
+            }
+        } else {
+            super::like_predicates::regex_predicate(left, right, case_insensitive)
+        };
+        return Ok(if negated {
+            Expr::Not {
+                expr: Box::new(expression),
+            }
+        } else {
+            expression
+        });
     }
     Ok(Expr::Binary {
         left: Box::new(left),

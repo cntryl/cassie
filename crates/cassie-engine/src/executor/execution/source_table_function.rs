@@ -1,7 +1,7 @@
 //! Existing catalog/graph table-function dispatch and selected generated sources.
 use super::{
-    batch, filter, finalize_source_batches, jsonpath_table, source_graph_types, source_options,
-    BatchRow, QueryError, QuerySource, SourceExecution, SourceExecutionEnv, Value,
+    BatchRow, QueryError, QuerySource, SourceExecution, SourceExecutionEnv, Value, batch, filter,
+    finalize_source_batches, jsonpath_table, source_graph_types, source_options,
 };
 
 pub(super) fn execute(
@@ -23,6 +23,12 @@ pub(super) fn execute(
         unreachable!("table function dispatch requires a table function");
     };
     let outer = if *lateral { outer_row } else { None };
+    if function
+        .name
+        .eq_ignore_ascii_case(crate::sql::ast::SELECT_SET_FUNCTIONS)
+    {
+        return execute_select_set_functions(env, function, outer, qualify, row_budget, ctes);
+    }
     if crate::sql::table_sources::is_series(&function.name) {
         return super::source_series::execute(
             env,
@@ -58,6 +64,17 @@ pub(super) fn execute(
             function,
             *with_ordinality,
             outer_row,
+            row_budget,
+            ctes,
+        );
+    }
+    if crate::sql::table_sources::is_object_keys(&function.name) {
+        return execute_object_keys(
+            env,
+            function,
+            *with_ordinality,
+            outer,
+            qualify,
             row_budget,
             ctes,
         );
@@ -105,7 +122,154 @@ pub(super) fn execute(
     ) {
         return execute_settings(env, name, qualify);
     }
-    execute_jsonpath(env, name, function, outer, qualify)
+    if function.name.eq_ignore_ascii_case("jsonb_path_query")
+        || function.name.eq_ignore_ascii_case("jsonb_path_query_tz")
+    {
+        return execute_jsonpath(env, name, function, outer, qualify);
+    }
+    execute_scalar(env, name, function, outer, qualify, ctes)
+}
+
+fn execute_scalar(
+    env: &SourceExecutionEnv<'_>,
+    name: &str,
+    function: &crate::sql::ast::FunctionCall,
+    outer: Option<&BatchRow>,
+    qualify: bool,
+    ctes: &super::CteContext,
+) -> SourceExecution {
+    let empty = BatchRow::new(Vec::new());
+    let row = outer.unwrap_or(&empty);
+    let expression = crate::sql::ast::Expr::Function(Box::new(function.clone()));
+    let _scratch =
+        env.controls
+            .reserve_query_memory(super::source_set_function::argument_scratch(
+                &expression,
+                env.params,
+                row,
+            )?)?;
+    let memory = filter::EvaluationMemory::new(env.controls)?;
+    let value = super::source_set_function::argument_value(env, &expression, row, ctes, &memory)?;
+    let column = crate::sql::table_sources::physical_name(0);
+    let rows = vec![BatchRow::from_projected_values(vec![(
+        column.into(),
+        value,
+    )])];
+    finalize_source_batches(
+        env,
+        batch::chunk_rows(rows, batch::DEFAULT_BATCH_SIZE),
+        Vec::new(),
+        qualify,
+        name,
+    )
+}
+
+fn execute_select_set_functions(
+    env: &SourceExecutionEnv<'_>,
+    function: &crate::sql::ast::FunctionCall,
+    outer: Option<&BatchRow>,
+    qualify: bool,
+    row_budget: Option<usize>,
+    ctes: &super::CteContext,
+) -> SourceExecution {
+    let mut columns = Vec::new();
+    for argument in &function.args {
+        let crate::sql::ast::Expr::Function(call) = argument else {
+            return Err(QueryError::General(
+                "invalid SELECT-list set function source".into(),
+            ));
+        };
+        let child = QuerySource::TableFunction {
+            name: call.name.clone(),
+            function: (**call).clone(),
+            lateral: true,
+            with_ordinality: false,
+            form: None,
+        };
+        let (batches, _) = execute(env, &child, outer, false, None, ctes)?;
+        let mut values = Vec::new();
+        for row in batches.into_iter().flatten() {
+            values.push(
+                row.entries()
+                    .first()
+                    .map(|(_, value)| value.clone())
+                    .unwrap_or(Value::Null),
+            );
+        }
+        columns.push(values);
+    }
+    let length = columns
+        .iter()
+        .map(Vec::len)
+        .max()
+        .unwrap_or(0)
+        .min(row_budget.unwrap_or(usize::MAX));
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(length)
+        .map_err(|error| QueryError::General(format!("cannot retain SRF rows: {error}")))?;
+    for row_index in 0..length {
+        let mut values = Vec::new();
+        for (column_index, column) in columns.iter().enumerate() {
+            values.push((
+                crate::sql::table_sources::physical_name(column_index).into(),
+                column.get(row_index).cloned().unwrap_or(Value::Null),
+            ));
+        }
+        rows.push(BatchRow::from_projected_values(values));
+    }
+    finalize_source_batches(
+        env,
+        batch::chunk_rows(rows, batch::DEFAULT_BATCH_SIZE),
+        Vec::new(),
+        qualify,
+        &function.name,
+    )
+}
+
+fn execute_object_keys(
+    env: &SourceExecutionEnv<'_>,
+    function: &crate::sql::ast::FunctionCall,
+    ordinal: bool,
+    outer: Option<&BatchRow>,
+    qualify: bool,
+    row_budget: Option<usize>,
+    ctes: &super::CteContext,
+) -> SourceExecution {
+    let mut each = function.clone();
+    each.name = if function.name.to_ascii_lowercase().contains("jsonb_") {
+        "jsonb_each".to_owned()
+    } else {
+        "json_each".to_owned()
+    };
+    let (batches, _) =
+        super::source_json_elements::execute(env, &each, ordinal, outer, row_budget, ctes)?;
+    let mut rows = Vec::new();
+    for row in batches.into_iter().flatten() {
+        let mut values = vec![(
+            crate::sql::table_sources::physical_name(0).into(),
+            row.entries()
+                .first()
+                .map(|(_, value)| value.clone())
+                .unwrap_or(Value::Null),
+        )];
+        if ordinal {
+            values.push((
+                crate::sql::table_sources::physical_name(1).into(),
+                row.entries()
+                    .last()
+                    .map(|(_, value)| value.clone())
+                    .unwrap_or(Value::Null),
+            ));
+        }
+        rows.push(BatchRow::from_projected_values(values));
+    }
+    finalize_source_batches(
+        env,
+        batch::chunk_rows(rows, batch::DEFAULT_BATCH_SIZE),
+        Vec::new(),
+        qualify,
+        &function.name,
+    )
 }
 
 fn execute_jsonpath(

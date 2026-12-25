@@ -514,16 +514,16 @@ fn should_keep_new_repeatable_read_copy_targets_supported() {
 }
 
 #[test]
-fn should_reject_database_qualified_copy_target_without_retiring_the_transaction() {
+fn should_reject_cross_database_copy_target_without_retiring_the_transaction() {
     // Arrange
     let (cassie, session) = fixture();
     let controls = controls();
 
     // Act
     let rejected =
-        cassie.capture_copy_command_owner(&session, "postgres.public.copy_owner_fence", &controls);
+        cassie.capture_copy_command_owner(&session, "other.public.copy_owner_fence", &controls);
     let accepted =
-        cassie.capture_copy_command_owner(&session, "public.copy_owner_fence", &controls);
+        cassie.capture_copy_command_owner(&session, "postgres.public.copy_owner_fence", &controls);
 
     // Assert
     assert!(matches!(

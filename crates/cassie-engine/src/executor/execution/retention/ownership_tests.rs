@@ -364,9 +364,9 @@ fn should_keep_a_bound_retention_create_no_op_after_drop() {
     let cassie = fixture();
     let parsed = crate::sql::parse_statement(
         "CREATE RETENTION POLICY IF NOT EXISTS retention_policy
-         ON postgres.public.retention_events USING event_at RETAIN FOR '2 days'",
+         ON other.public.retention_events USING event_at RETAIN FOR '2 days'",
     )
-    .expect("parse same-database qualified target");
+    .expect("parse a cross-database target");
     let context = BindingContext::scoped("postgres".to_owned(), vec!["public".to_owned()]);
     let bound = bind_with_context(parsed.clone(), &cassie.catalog, &context)
         .expect("an extant policy skips target binding");

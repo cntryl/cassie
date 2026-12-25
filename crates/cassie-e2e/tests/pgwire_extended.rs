@@ -60,6 +60,8 @@ mod with_query_parameters;
 
 #[path = "pgwire_extended/parameters/write_parameters.rs"]
 mod write_parameters;
+#[path = "pgwire_extended/parameters/writing_query_parameters.rs"]
+mod writing_query_parameters;
 
 #[path = "pgwire_extended/parameters/array_zone_parameters.rs"]
 mod array_zone_parameters;

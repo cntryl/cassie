@@ -8,8 +8,9 @@
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
+use std::convert::Infallible;
 
-use super::{deterministic_level, GraphDistanceQuery, HNSW_GRAPH_VERSION};
+use super::{deterministic_level, neighbors, GraphDistanceQuery, HNSW_GRAPH_VERSION};
 use crate::types::{DistanceMetric, HnswGraphNode, HnswGraphState, NormalizedVectorRecord};
 
 struct DenseNode {
@@ -131,11 +132,7 @@ impl GraphBuilder {
                 if let Some(nearest) = candidates.first() {
                     current = nearest.index;
                 }
-                layers[layer] = candidates
-                    .into_iter()
-                    .take(self.m)
-                    .map(|candidate| candidate.index)
-                    .collect();
+                layers[layer] = self.select_neighbors(candidates);
             }
         }
         let index = u32::try_from(self.nodes.len()).expect("node count fits u32");
@@ -168,29 +165,82 @@ impl GraphBuilder {
         self.prune_neighbors(target, layer);
     }
 
-    /// Keeps the `m` links of `target` closest to it. A dropped neighbor drops
-    /// its link back, so links stay symmetric and deletion only has to repair
-    /// the deleted node's own neighbors.
-    fn prune_neighbors(&mut self, target: u32, layer: usize) {
-        let target_node = &self.nodes[target as usize];
-        let mut ranked = target_node.layers[layer]
-            .iter()
-            .map(|&index| Candidate {
-                distance: distance(self.metric, &target_node.query, &self.nodes[index as usize]),
-                index,
-            })
-            .collect::<Vec<_>>();
-        ranked.sort_unstable();
-        ranked.dedup_by_key(|candidate| candidate.index);
-        let dropped = ranked.split_off(self.m.min(ranked.len()));
-        self.nodes[target as usize].layers[layer] = ranked
+    fn select_neighbors(&self, candidates: Vec<Candidate>) -> Vec<u32> {
+        let ranked = candidates
             .into_iter()
-            .map(|candidate| candidate.index)
+            .map(|candidate| (candidate.distance, candidate.index))
             .collect();
-        for candidate in dropped {
-            if let Some(links) = self.nodes[candidate.index as usize].layers.get_mut(layer) {
+        let selected = neighbors::select(ranked, self.m, |&left, &right| {
+            Ok::<_, Infallible>(self.distance_between(left, right))
+        });
+        match selected {
+            Ok(selected) => selected,
+            Err(never) => match never {},
+        }
+    }
+
+    fn distance_between(&self, left: u32, right: u32) -> f64 {
+        distance(
+            self.metric,
+            &self.nodes[left as usize].query,
+            &self.nodes[right as usize],
+        )
+    }
+
+    /// Gives up links until `m` are left. The other end drops its link back, so links stay
+    /// symmetric and deletion only has to repair the deleted node's own neighbors.
+    fn prune_neighbors(&mut self, target: u32, layer: usize) {
+        while self.nodes[target as usize].layers[layer].len() > self.m {
+            let links = &self.nodes[target as usize].layers[layer];
+            let mut ranked = links
+                .iter()
+                .map(|&index| Candidate {
+                    distance: self.distance_between(target, index),
+                    index,
+                })
+                .collect::<Vec<_>>();
+            ranked.sort_unstable();
+            let ranked = ranked
+                .into_iter()
+                .map(|candidate| (candidate.distance, candidate.index))
+                .collect::<Vec<_>>();
+            let dropped = neighbors::redundant(
+                &ranked,
+                |&left, &right| Ok::<_, Infallible>(self.distance_between(left, right)),
+                |&other| {
+                    Ok(self.nodes[other as usize]
+                        .layers
+                        .get(layer)
+                        .is_some_and(|theirs| theirs.iter().any(|link| links.contains(link))))
+                },
+            );
+            let (dropped, connected) = match dropped {
+                Ok((index, connected)) => (ranked[index].1, connected),
+                Err(never) => match never {},
+            };
+            self.nodes[target as usize].layers[layer].retain(|&link| link != dropped);
+            if let Some(links) = self.nodes[dropped as usize].layers.get_mut(layer) {
                 links.retain(|&link| link != target);
             }
+            if !connected {
+                self.hand_over(dropped, target, layer);
+            }
+        }
+    }
+
+    /// Links `dropped` to the neighbor of `target` that is nearest to it and has room.
+    fn hand_over(&mut self, dropped: u32, target: u32, layer: usize) {
+        let nearest = self.nodes[target as usize].layers[layer]
+            .iter()
+            .filter(|&&other| self.nodes[other as usize].layers[layer].len() < self.m)
+            .map(|&index| Candidate {
+                distance: self.distance_between(dropped, index),
+                index,
+            })
+            .min();
+        if let Some(Candidate { index, .. }) = nearest {
+            self.nodes[index as usize].layers[layer].push(dropped);
+            self.nodes[dropped as usize].layers[layer].push(index);
         }
     }
 

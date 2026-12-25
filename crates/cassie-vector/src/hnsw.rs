@@ -12,6 +12,13 @@ mod controlled;
 
 #[path = "hnsw/incremental.rs"]
 mod incremental;
+#[path = "hnsw/nearest.rs"]
+mod nearest;
+#[path = "hnsw/neighbors.rs"]
+mod neighbors;
+#[cfg(test)]
+#[path = "hnsw/reach_tests.rs"]
+mod reach_tests;
 #[cfg(test)]
 #[path = "hnsw/scale_tests.rs"]
 mod scale_tests;
@@ -27,15 +34,20 @@ pub use incremental::{
     count_node_heights, GraphMaintainer, HnswLayerCounts, MaintainError, MaintainResult,
     MaintainedGraph, MaintainerSeed,
 };
+pub use nearest::retain_possible_nearest;
 pub use validation::graph_validity_violation;
 
-pub const HNSW_GRAPH_VERSION: u32 = 1;
+/// Graphs of version 1 kept only the nearest links of a node and could fall apart.
+pub const HNSW_GRAPH_VERSION: u32 = 2;
 const MAX_DETERMINISTIC_LAYER: usize = 16;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct HnswCandidate {
     pub id: String,
+    /// Distance to the vector as the graph stores it.
     pub distance: f64,
+    /// How far `distance` can be from the distance to the vector of the row.
+    pub distance_error: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -53,14 +65,18 @@ struct SearchCandidate {
 #[derive(Debug, Clone)]
 struct GraphDistanceQuery {
     normalized: Vec<f32>,
+    magnitude: f64,
     raw: Vec<f32>,
 }
 
 impl GraphDistanceQuery {
     fn from_query(query: &[f32]) -> Option<Self> {
-        let normalized = crate::normalize(query)?.values;
-        let raw = query.to_vec();
-        Some(Self { normalized, raw })
+        let normalized = crate::normalize(query)?;
+        Some(Self {
+            normalized: normalized.values,
+            magnitude: normalized.magnitude,
+            raw: query.to_vec(),
+        })
     }
 
     fn from_record(record: &NormalizedVectorRecord) -> Self {
@@ -71,6 +87,7 @@ impl GraphDistanceQuery {
         Self {
             raw: denormalize(&normalized, magnitude),
             normalized,
+            magnitude,
         }
     }
 }
@@ -244,7 +261,6 @@ pub fn search_graph(
     limit: usize,
 ) -> Option<HnswSearchResult> {
     let distance_query = GraphDistanceQuery::from_query(query)?;
-    let normalized_query = crate::normalize(query)?;
     let node_index = graph_node_index(graph);
     let entry_point = graph.entry_point.as_ref()?;
     let mut current = entry_point.clone();
@@ -267,10 +283,12 @@ pub fn search_graph(
         .into_iter()
         .filter_map(|candidate| {
             let node = graph_node(graph, &node_index, &candidate.id)?;
-            Some(HnswCandidate {
-                id: candidate.id,
-                distance: exact_distance(graph.metric, query, &normalized_query.values, node),
-            })
+            Some(nearest::stored_candidate(
+                candidate.id,
+                graph.metric,
+                &distance_query,
+                node,
+            ))
         })
         .collect::<Vec<_>>();
     exact.sort_by(compare_hnsw_candidates);
@@ -292,6 +310,7 @@ pub fn search(
         .filter(|(_, vector)| vector.len() == query.len())
         .map(|(id, vector)| HnswCandidate {
             distance: metric(query, &vector),
+            distance_error: 0.0,
             id,
         })
         .collect::<Vec<_>>();
@@ -415,23 +434,6 @@ fn graph_distance(metric: DistanceMetric, query: &GraphDistanceQuery, node: &Hns
             crate::dot_distance_from_normalized_target(&query.raw, &node.vector, node.magnitude)
         }
         DistanceMetric::L2 => l2_to_stored(&query.raw, &node.vector, node.magnitude),
-    }
-}
-
-fn exact_distance(
-    metric: DistanceMetric,
-    query: &[f32],
-    normalized_query: &[f32],
-    node: &HnswGraphNode,
-) -> f64 {
-    match metric {
-        DistanceMetric::Cosine => {
-            crate::cosine_distance_from_normalized_query(normalized_query, &node.vector)
-        }
-        DistanceMetric::Dot => {
-            crate::dot_distance_from_normalized_target(query, &node.vector, node.magnitude)
-        }
-        DistanceMetric::L2 => l2_to_stored(query, &node.vector, node.magnitude),
     }
 }
 
@@ -584,6 +586,7 @@ mod tests {
         // Arrange
         let query = GraphDistanceQuery {
             normalized: vec![1.0, 0.0],
+            magnitude: 2.0,
             raw: vec![2.0, 0.0],
         };
         let small_aligned = HnswGraphNode {

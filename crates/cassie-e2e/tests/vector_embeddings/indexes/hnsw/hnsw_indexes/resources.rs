@@ -32,10 +32,13 @@ fn should_use_hnsw_graph_for_sql_vector_top_k_with_bounded_candidates() {
             - before["vector"]["hnsw_executions"].as_u64().unwrap(),
         1
     );
-    assert!(
-        after["vector"]["candidate_count_total"].as_u64().unwrap()
-            - before["vector"]["candidate_count_total"].as_u64().unwrap()
-            < 4
+    assert_eq!(
+        after["vector"]["hnsw_exact_reranks_total"].as_u64().unwrap()
+            - before["vector"]["hnsw_exact_reranks_total"]
+                .as_u64()
+                .unwrap(),
+        1,
+        "a search reads the rows that it returns"
     );
 
     let _ = std::fs::remove_dir_all(path);

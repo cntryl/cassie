@@ -44,17 +44,13 @@ pub(super) fn execute_hnsw_vector_top_k(
     };
     let top_needed = spec.top_needed();
     let adaptive = adaptive_candidate_decision(cassie, &spec.collection, top_needed)?;
-    let candidate_limit = if top_needed < 10 {
-        top_needed
-    } else {
-        options.ef_search.max(top_needed.saturating_mul(64)).min(
-            cassie
-                .runtime
-                .limits()
-                .adaptive_candidate_max
-                .max(top_needed),
-        )
-    };
+    let candidate_limit = options.ef_search.max(top_needed.saturating_mul(64)).min(
+        cassie
+            .runtime
+            .limits()
+            .adaptive_candidate_max
+            .max(top_needed),
+    );
     let started_at = Instant::now();
     let batch = match cassie.midge.search_hnsw_graph_point_read_controlled(
         &spec.collection,
@@ -72,8 +68,9 @@ pub(super) fn execute_hnsw_vector_top_k(
         Err(error) => return handle_hnsw_storage_error(cassie, error.into()),
     };
     let source_row_count = batch.source_row_count();
-    let (built_generation, candidates, candidate_count, ann_reads, candidate_memory) =
+    let (built_generation, mut candidates, candidate_count, ann_reads, candidate_memory) =
         batch.into_parts();
+    crate::vector::hnsw::retain_possible_nearest(&mut candidates, top_needed);
 
     wait_at_ann_rerank_boundary(cassie);
     if !source_generation_matches(cassie, spec, built_generation)? {

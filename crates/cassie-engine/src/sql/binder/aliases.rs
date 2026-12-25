@@ -784,8 +784,9 @@ pub(super) fn allocate_scope(
     select: &mut SelectStatement,
     catalog: &Catalog,
     scope: &CteScope<'_>,
+    context: &super::BindingContext,
 ) -> Result<(), CassieError> {
-    scope::allocate(select, catalog, scope)
+    scope::allocate(select, catalog, scope, context)
 }
 
 /// Lower the existing lateral source's qualified references to its left scope.

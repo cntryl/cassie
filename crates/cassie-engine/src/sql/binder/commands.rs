@@ -32,7 +32,7 @@ use super::sequence_relations::written_relation;
 pub(super) use mutations::infer_row_image_aliases;
 pub(super) use mutations::{bind_merge, bind_truncate};
 pub(super) use source_rows::SourceRows;
-pub(super) use write_names::{check_table_expression, stored_spelling};
+pub(super) use write_names::{check_table_expression, qualifier, stored_spelling, table_names};
 use write_names::{check_target_only, Write};
 pub(super) use write_qualifiers::prepare as prepare_write_names;
 

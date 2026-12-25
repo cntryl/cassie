@@ -339,6 +339,8 @@ fn should_refuse_names_that_postgresql_refuses() {
         sql("SELECT id FROM u UNION SELECT 7 ORDER BY u.id").fails("42P01"),
         sql(r#"SELECT id AS "K" FROM u UNION SELECT 7 ORDER BY k"#).fails("42703"),
         sql(r#"SELECT tw.v FROM "TW""#).fails("42P01"),
+        sql(r#"SELECT "Tw".v FROM "TW""#).fails("42P01"),
+        sql(r#"SELECT "TW".v FROM "TW""#).returns(&[]),
     ];
 
     // Act
@@ -526,6 +528,8 @@ fn should_read_the_table_of_the_search_path_beside_tables_of_the_same_name() {
     ]);
     let script = [
         sql("SELECT v FROM t AS v ORDER BY k LIMIT 1").returns(&["10"]),
+        sql("SELECT v FROM s1.t AS v LIMIT 1").returns(&[]),
+        sql("SELECT v, v.v FROM t AS v ORDER BY k LIMIT 1").returns(&["10|10"]),
         sql("SELECT v, (SELECT max(x.v) FROM t AS x) FROM t ORDER BY id")
             .returns(&["10|20", "20|20"]),
         sql("SELECT v FROM u AS v ORDER BY k LIMIT 1").returns(&["10"]),

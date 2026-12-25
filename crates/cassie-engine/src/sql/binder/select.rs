@@ -52,7 +52,7 @@ pub(super) fn bind_select_with_lateral_fields(
     super::values::validate_aliases(&select.source)?;
     cte_columns::preserve_implicit_qualifiers(&mut select.source, &scope);
     super::quoted_relations::alias_quoted_tables(&mut select, catalog, &scope, context);
-    super::aliases::allocate_scope(&mut select, catalog, &scope)?;
+    super::aliases::allocate_scope(&mut select, catalog, &scope, context)?;
     let source = bind_query_source_with_lateral_fields(
         select.source.clone(),
         catalog,
@@ -438,30 +438,8 @@ fn bind_query_source_with_lateral_fields(
     context: &BindingContext,
 ) -> Result<QuerySource, CassieError> {
     match source {
-        QuerySource::Values { mut rows } => {
-            // A carried column still needs an outer row at execution. Without
-            // that row the standalone subquery plan must be retried per row.
-            for expression in rows.iter().flatten() {
-                if expression.any_descendant_or_self(&mut |node| {
-                    matches!(node, Expr::Cast { identity: crate::sql::ast::CastIdentity::Carried, expr, .. }
-                        if matches!(expr.as_ref(), Expr::Column(_)))
-                }) {
-                    super::references::validate_expression(
-                        expression,
-                        lateral_scope.enclosing,
-                        &HashSet::new(),
-                        false,
-                    )?;
-                }
-            }
-            let user_functions = crate::catalog::function_resolution::functions_for_scope(
-                &catalog.list_functions(),
-                &context.database,
-                &context.search_path,
-                context.scopes_database_objects(),
-            );
-            super::values::coerce_with_controls(&mut rows, &user_functions, &[], scope.controls())?;
-            Ok(QuerySource::Values { rows })
+        QuerySource::Values { rows } => {
+            bind_values_source(rows, catalog, scope, lateral_scope.enclosing, context)
         }
 
         QuerySource::Aliased {
@@ -548,6 +526,33 @@ fn bind_query_source_with_lateral_fields(
             bind_join_source_with_lateral_fields(join, catalog, scope, lateral_scope, context)
         }
     }
+}
+
+fn bind_values_source(
+    mut rows: Vec<Vec<Expr>>,
+    catalog: &Catalog,
+    scope: &CteScope<'_>,
+    enclosing: &HashSet<String>,
+    context: &BindingContext,
+) -> Result<QuerySource, CassieError> {
+    // A carried column still needs an outer row at execution. Without that row
+    // the standalone subquery plan must be retried per row.
+    for expression in rows.iter().flatten() {
+        if expression.any_descendant_or_self(&mut |node| {
+            matches!(node, Expr::Cast { identity: crate::sql::ast::CastIdentity::Carried, expr, .. }
+                if matches!(expr.as_ref(), Expr::Column(_)))
+        }) {
+            super::references::validate_expression(expression, enclosing, &HashSet::new(), false)?;
+        }
+    }
+    let user_functions = crate::catalog::function_resolution::functions_for_scope(
+        &catalog.list_functions(),
+        &context.database,
+        &context.search_path,
+        context.scopes_database_objects(),
+    );
+    super::values::coerce_with_controls(&mut rows, &user_functions, &[], scope.controls())?;
+    Ok(QuerySource::Values { rows })
 }
 
 fn bind_join_source_with_lateral_fields(

@@ -138,7 +138,7 @@ fn resolve(
             resolve(right, catalog, ctes, context, aliases)?;
         }
         QuerySource::TableSample { source, .. } => {
-            resolve(source, catalog, ctes, context, aliases)?
+            resolve(source, catalog, ctes, context, aliases)?;
         }
         _ => {}
     }
@@ -197,7 +197,7 @@ impl<'a> Scope<'a> {
                 return validate(statement, self.catalog, self.ctes, self.context)
             }
             Expr::Subquery(subquery) => {
-                validate(&subquery.query, self.catalog, self.ctes, self.context)?
+                validate(&subquery.query, self.catalog, self.ctes, self.context)?;
             }
             _ => {}
         }

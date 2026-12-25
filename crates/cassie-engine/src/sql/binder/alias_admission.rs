@@ -11,6 +11,31 @@ use cassie_runtime::CassieError;
 struct Names {
     aliases: HashSet<String>,
     folded: HashSet<String>,
+    tables: HashSet<String>,
+}
+
+impl Names {
+    fn table(&mut self, name: &str) {
+        self.folded.extend(crate::catalog::qualifier_variants(name));
+        self.tables.extend(super::commands::table_names(name));
+    }
+
+    /// A case-only mismatch must be diagnosed before a folded row key can
+    /// make the qualifier look valid. Keep exact siblings distinct.
+    fn wrong_case(&self, column: &ColumnIdentifierPath, folded: &str) -> Option<String> {
+        let qualifier = super::commands::qualifier(column)?;
+        if self.tables.contains(&qualifier) {
+            return None;
+        }
+        self.tables
+            .iter()
+            .any(|name| {
+                crate::catalog::qualifier_variants(name)
+                    .first()
+                    .is_some_and(|candidate| candidate == folded)
+            })
+            .then_some(qualifier)
+    }
 }
 
 pub(super) fn validate(
@@ -235,9 +260,7 @@ impl Walk<'_> {
         outer: &Names,
     ) -> Result<(), CassieError> {
         let mut names = outer.clone();
-        names
-            .folded
-            .extend(crate::catalog::qualifier_variants(&merge.table));
+        names.table(&merge.table);
         names.aliases.extend(merge.alias.iter().cloned());
         if merge.alias.is_none() {
             names.folded.extend(self.schema_spellings(&merge.table));
@@ -299,9 +322,7 @@ impl Walk<'_> {
                 self.child().source_names(right, names)? || left
             }
             QuerySource::Collection(name) => {
-                names
-                    .folded
-                    .extend(crate::catalog::qualifier_variants(name));
+                names.table(name);
                 false
             }
             QuerySource::Cte(name) => {
@@ -464,7 +485,7 @@ impl Walk<'_> {
 
     fn column(&self, name: &str, visible: &Names, active: bool) -> Result<(), CassieError> {
         self.check()?;
-        if !active {
+        if !active && visible.tables.is_empty() {
             return Ok(());
         }
         let path = ColumnIdentifierPath::parse(name).map_err(CassieError::Planner)?;
@@ -479,8 +500,17 @@ impl Walk<'_> {
         if qualifier
             .as_ref()
             .is_some_and(|name| visible.aliases.contains(name))
-            || visible.folded.contains(folded)
         {
+            return Ok(());
+        }
+        if let Some(written) = visible.wrong_case(&path, folded) {
+            return Err(cassie_runtime::DiagnosticError::new(
+                "42P01",
+                format!("missing FROM-clause entry for table \"{written}\""),
+            )
+            .into());
+        }
+        if !active || visible.folded.contains(folded) {
             Ok(())
         } else {
             let qualifier = qualifier.as_deref().unwrap_or(folded);
@@ -505,9 +535,7 @@ fn mutation_names(
     alias: Option<&str>,
     returning: Option<&crate::sql::ast::ReturningAliases>,
 ) {
-    names
-        .folded
-        .extend(crate::catalog::qualifier_variants(table));
+    names.table(table);
     // The parser has already decoded the target alias as a single identifier.
     names.aliases.extend(alias.map(str::to_owned));
     row_image_names(names, returning);

@@ -12,6 +12,7 @@ pub(super) fn allocate(
     select: &mut SelectStatement,
     catalog: &super::Catalog,
     scope: &super::CteScope<'_>,
+    context: &super::super::BindingContext,
 ) -> Result<(), CassieError> {
     let mut declared = Vec::new();
     let mut visible = HashSet::new();
@@ -67,7 +68,7 @@ pub(super) fn allocate(
     }
     let mut scalar_names = HashSet::new();
     generated_column_names(&select.source, &mut scalar_names);
-    column_names(&select.source, catalog, scope, &mut scalar_names);
+    column_names(&select.source, catalog, scope, context, &mut scalar_names);
     rename_source(&mut select.source, &allocated);
     rename_condition_rows(&mut select.source, &allocated, &scalar_names);
     rename_alias_references(select, &allocated, &scalar_names);
@@ -90,6 +91,7 @@ fn column_names(
     source: &QuerySource,
     catalog: &super::Catalog,
     scope: &super::CteScope<'_>,
+    context: &super::super::BindingContext,
     names: &mut HashSet<String>,
 ) {
     match source {
@@ -97,16 +99,40 @@ fn column_names(
             source,
             column_aliases,
             ..
-        } => names.extend(
-            super::columns(source, column_aliases, catalog, scope)
+        } => {
+            // The carrier is allocated before the source is bound. Use the
+            // same search path here so a table of the same name in another
+            // schema cannot turn a column into a whole-row reference.
+            let resolved = match source.as_ref() {
+                QuerySource::Collection(path)
+                    if !crate::sql::cte_identity::reference_name(path)
+                        .is_some_and(|name| scope.contains_key(name)) =>
+                {
+                    super::super::resolve_relation_path(path, catalog, context)
+                        .ok()
+                        .and_then(|name| crate::sql::ast::IdentifierPath::parse(&name).ok())
+                        .map(QuerySource::Collection)
+                }
+                _ => None,
+            };
+            names.extend(
+                super::columns(
+                    resolved.as_ref().unwrap_or(source),
+                    column_aliases,
+                    catalog,
+                    scope,
+                )
                 .into_iter()
                 .flatten()
                 .map(|(visible, _)| visible),
-        ),
-        QuerySource::TableSample { source, .. } => column_names(source, catalog, scope, names),
+            );
+        }
+        QuerySource::TableSample { source, .. } => {
+            column_names(source, catalog, scope, context, names);
+        }
         QuerySource::Join { left, right, .. } => {
-            column_names(left, catalog, scope, names);
-            column_names(right, catalog, scope, names);
+            column_names(left, catalog, scope, context, names);
+            column_names(right, catalog, scope, context, names);
         }
         _ => {}
     }

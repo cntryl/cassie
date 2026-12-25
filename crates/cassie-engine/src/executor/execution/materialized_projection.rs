@@ -205,15 +205,7 @@ fn create_materialized_relation(
             }
 
             if build_before_publish {
-                let result = build_active_version(cassie, &mut metadata, user_functions, controls)
-                    .and_then(|count| super::command_output::counted("SELECT", count, controls));
-                match result {
-                    Ok(result) => output = result,
-                    Err(error) => {
-                        discard_unpublished_output(cassie, &metadata);
-                        return Err(error);
-                    }
-                }
+                output = build_before_publication(cassie, &mut metadata, user_functions, controls)?;
             }
 
             if let (Some(output), Some(session)) = (metadata.active_output_collection(), session) {
@@ -247,6 +239,17 @@ fn create_materialized_relation(
         refresh_materialized_projection_data(cassie, name, user_functions, controls, &[])?;
     }
     Ok(output)
+}
+
+fn build_before_publication(
+    cassie: &Cassie,
+    metadata: &mut catalog::ProjectionMeta,
+    user_functions: &HashMap<String, FunctionMeta>,
+    controls: &QueryExecutionControls,
+) -> Result<QueryResult, QueryError> {
+    build_active_version(cassie, metadata, user_functions, controls)
+        .and_then(|count| super::command_output::counted("SELECT", count, controls))
+        .inspect_err(|_| discard_unpublished_output(cassie, metadata))
 }
 
 fn discard_unpublished_output(cassie: &Cassie, metadata: &catalog::ProjectionMeta) {
@@ -721,6 +724,20 @@ fn build_active_version(
     Ok(count)
 }
 
+fn version_output(
+    metadata: &catalog::ProjectionMeta,
+    version_id: &str,
+) -> Result<String, QueryError> {
+    metadata
+        .versions
+        .iter()
+        .find(|version| version.version_id == version_id)
+        .map(|version| version.output_collection.clone())
+        .ok_or_else(|| {
+            QueryError::General(format!("projection version '{version_id}' does not exist"))
+        })
+}
+
 pub(super) fn build_specific_version(
     cassie: &Cassie,
     session: Option<&crate::app::CassieSession>,
@@ -743,14 +760,7 @@ pub(super) fn build_specific_version(
         &context,
     )?;
     rename_rebuilt_output(&mut build.schema, &materialized.output_schema)?;
-    let output_collection = metadata
-        .versions
-        .iter()
-        .find(|version| version.version_id == version_id)
-        .map(|version| version.output_collection.clone())
-        .ok_or_else(|| {
-            QueryError::General(format!("projection version '{version_id}' does not exist"))
-        })?;
+    let output_collection = version_output(metadata, version_id)?;
     // The defining SELECT and evidence use the same data snapshot. Output
     // and index writes then resume under the caller's DDL scope.
     let (rows, source_generations) = {

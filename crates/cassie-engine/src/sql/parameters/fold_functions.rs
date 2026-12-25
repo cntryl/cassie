@@ -392,9 +392,7 @@ impl Fold<'_, '_> {
             }
             None => {
                 self.aggregated_string_inputs(metadata, function.args.len(), frame)?;
-                self.occurrences
-                    .unqualify_since(frame.occurrence_start, self.controls)?;
-                Ok(declared_output(metadata))
+                self.aggregate_output(metadata, frame)
             }
         }
     }
@@ -690,6 +688,97 @@ impl Fold<'_, '_> {
             functions::FunctionReturnType::Bytea => 17,
             _ => 25,
         }))
+    }
+
+    fn window_output_summary(
+        &mut self,
+        window: &ast::WindowFunctionCall,
+        frame: &Frame<'_>,
+    ) -> Result<Summary, ParameterAdmissionError> {
+        let name = window.name.to_ascii_lowercase();
+        let local = name.rsplit('.').next().unwrap_or(name.as_str());
+        let oid = match local {
+            "row_number" | "rank" | "dense_rank" | "count" | "ntile" => 20,
+            "percent_rank" | "cume_dist" => 701,
+            "lag" | "lead" | "first_value" | "last_value" | "nth_value" => self
+                .summaries
+                .values
+                .get(frame.start)
+                .copied()
+                .map_or_else(Summary::unqualified, |summary| Summary::known(summary.oid))
+                .oid,
+            _ => {
+                if let Some(metadata) =
+                    functions::aggregate_window_function(window.name.as_str())
+                {
+                    return self.aggregate_output(Some(metadata), frame);
+                }
+                self.summaries
+                    .values
+                    .get(frame.start)
+                    .copied()
+                    .unwrap_or_else(Summary::unqualified)
+                    .oid
+            }
+        };
+        Ok(Summary::known(oid))
+    }
+
+    fn aggregate_output(
+        &mut self,
+        metadata: Option<&functions::ScalarFunction>,
+        frame: &Frame<'_>,
+    ) -> Result<Summary, ParameterAdmissionError> {
+        let Some(metadata) = metadata.filter(|metadata| metadata.is_aggregate) else {
+            self.occurrences
+                .unqualify_since(frame.occurrence_start, self.controls)?;
+            return Ok(declared_output(metadata));
+        };
+        let first = self.summaries.values.get(frame.start).copied();
+        let output = match metadata.id {
+            functions::FunctionId::Count | functions::FunctionId::Grouping => Some(20),
+            functions::FunctionId::BoolAnd | functions::FunctionId::BoolOr => Some(16),
+            functions::FunctionId::Min | functions::FunctionId::Max => first.map(|summary| summary.oid),
+            functions::FunctionId::Sum => first.and_then(|summary| {
+                let data_type = u32::try_from(summary.oid)
+                    .ok()
+                    .and_then(crate::types::builtin::parameter_builtin_for_oid)
+                    .map(|builtin| builtin.kind.data_type());
+                data_type.map(|data_type| {
+                    match data_type {
+                        DataType::SmallInt | DataType::Int => 20,
+                        DataType::BigInt | DataType::Extended(crate::types::extended::ExtendedType::Numeric(_)) => 1700,
+                        DataType::Float => 701,
+                        DataType::Extended(crate::types::extended::ExtendedType::Real) => 700,
+                        _ => summary.oid,
+                    }
+                })
+            }),
+            functions::FunctionId::Avg => first.and_then(|summary| {
+                let data_type = u32::try_from(summary.oid)
+                    .ok()
+                    .and_then(crate::types::builtin::parameter_builtin_for_oid)
+                    .map(|builtin| builtin.kind.data_type());
+                data_type.map(|data_type| match data_type {
+                    DataType::SmallInt
+                    | DataType::Int
+                    | DataType::BigInt
+                    | DataType::Extended(crate::types::extended::ExtendedType::Numeric(_)) => 1700,
+                    _ => 701,
+                })
+            }),
+            _ => metadata
+                .return_type
+                .fixed_type()
+                .and_then(|kind| i32::try_from(kind.type_oid()).ok()),
+        };
+        if let Some(oid) = output {
+            Ok(Summary::known(oid))
+        } else {
+            self.occurrences
+                .unqualify_since(frame.occurrence_start, self.controls)?;
+            Ok(Summary::unqualified())
+        }
     }
 
     fn validate_aggregate_inputs(

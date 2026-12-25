@@ -583,6 +583,7 @@ pub(super) fn updated_payload_from_row(
                 &value,
                 matches!(expr, Expr::StringLiteral(_)),
                 (row, params, user_functions, session),
+                target.joined,
                 schema,
             )?;
         } else {
@@ -622,6 +623,10 @@ fn apply_array_update_value(
         &HashMap<String, FunctionMeta>,
         Option<&CassieSession>,
     ),
+    joined: Option<(
+        &super::dml_joined::ExecutionScope<'_>,
+        &Subqueries<'_>,
+    )>,
     schema: &CollectionSchema,
 ) -> Result<(), QueryError> {
     let (row, params, user_functions, session) = evaluation;
@@ -645,7 +650,7 @@ fn apply_array_update_value(
         .map_err(map_array_error)?;
     match &subscripts[0] {
         crate::sql::ast::ArraySubscript::Index(expression) => {
-            let index = evaluate_array_bound(expression, row, params, user_functions, session)?;
+            let index = evaluate_array_bound(expression, row, params, user_functions, session, joined)?;
             let assigned = if assigned_unknown_literal {
                 super::unknown_literal_value(assigned.clone(), element_type, session)?
             } else {
@@ -680,14 +685,14 @@ fn apply_array_update_value(
             let lower = lower
                 .as_ref()
                 .map(|expression| {
-                    evaluate_array_bound(expression, row, params, user_functions, session)
+                    evaluate_array_bound(expression, row, params, user_functions, session, joined)
                 })
                 .transpose()?
                 .unwrap_or(default_lower);
             let upper = upper
                 .as_ref()
                 .map(|expression| {
-                    evaluate_array_bound(expression, row, params, user_functions, session)
+                    evaluate_array_bound(expression, row, params, user_functions, session, joined)
                 })
                 .transpose()?
                 .unwrap_or(default_upper);
@@ -714,9 +719,27 @@ fn evaluate_array_bound(
     params: &[Value],
     user_functions: &HashMap<String, FunctionMeta>,
     session: Option<&CassieSession>,
+    joined: Option<(
+        &super::dml_joined::ExecutionScope<'_>,
+        &Subqueries<'_>,
+    )>,
 ) -> Result<i32, QueryError> {
-    let value =
-        filter::evaluate_expr_value(row, expression, params, None, user_functions, session, None)?;
+    let value = match joined {
+        Some((scope, subqueries))
+            if super::dml_table_routines::runs_subqueries(expression, user_functions) =>
+        {
+            super::dml_subqueries::evaluate_joined(scope, subqueries, row, expression)?
+        }
+        _ => filter::evaluate_expr_value(
+            row,
+            expression,
+            params,
+            None,
+            user_functions,
+            session,
+            None,
+        )?,
+    };
     let index = value
         .as_i64()
         .and_then(|index| i32::try_from(index).ok())

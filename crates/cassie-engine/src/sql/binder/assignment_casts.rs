@@ -4,6 +4,8 @@ use std::mem::discriminant;
 
 use crate::types::extended::ExtendedType;
 use crate::types::DataType;
+use crate::sql::ast::{CastIdentity, Expr};
+use super::coalesce_results::ResultTypes;
 use cassie_runtime::DiagnosticError;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -111,6 +113,61 @@ pub(crate) fn has_modifier(data_type: &DataType) -> bool {
         DataType::Extended(kind) => kind.typmod() >= 0,
         _ => false,
     }
+}
+
+/// Cast a value to the assignment target before execution. Assignment
+/// identity keeps character-length and array-element rules distinct from an
+/// explicit SQL cast.
+pub(crate) fn assignment(
+    expression: &mut Expr,
+    types: &ResultTypes,
+    target: &DataType,
+) {
+    let source = types.expression_type(expression);
+    if matches!(target, DataType::Array(_)) {
+        let needs_cast = source.as_ref().is_some_and(|source| {
+            matches!(source, DataType::Array(_)) && assignable(source, target)
+        });
+        if needs_cast {
+            cast_assignment(expression, target, source);
+        }
+        return;
+    }
+    if character_type(target) {
+        let needs_cast = source
+            .as_ref()
+            .is_some_and(|source| source != target)
+            || matches!(expression, Expr::StringLiteral(_));
+        if needs_cast {
+            cast_assignment(expression, target, source);
+        }
+        return;
+    }
+    if matches!(target, DataType::ObjectId(crate::types::ObjectIdKind::Oid)) {
+        let needs_cast = matches!(expression, Expr::StringLiteral(_))
+            || source.as_ref().is_some_and(|source| {
+                matches!(
+                    source,
+                    DataType::SmallInt | DataType::Int | DataType::BigInt
+                )
+            });
+        if needs_cast {
+            cast_assignment(expression, target, source);
+        }
+    }
+}
+
+fn cast_assignment(expression: &mut Expr, target: &DataType, source: Option<DataType>) {
+    if matches!(expression, Expr::Cast { data_type, .. } if data_type == target) {
+        return;
+    }
+    let original = std::mem::replace(expression, Expr::Null);
+    *expression = Expr::Cast {
+        expr: Box::new(original),
+        data_type: target.clone(),
+        source_type: source,
+        identity: CastIdentity::Assignment,
+    };
 }
 
 /// Whether `data_type` is an array of character elements.

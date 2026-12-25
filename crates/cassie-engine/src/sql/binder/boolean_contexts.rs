@@ -434,6 +434,7 @@ pub(super) fn validate_value(
     super::conditional_types::validate_expression(expr, types)?;
     if let Some(expected) = expected {
         super::temporal_arrays::assignment(expr, types, expected);
+        super::assignment_casts::assignment(expr, types, expected);
     }
     Ok(())
 }

@@ -26,6 +26,43 @@ pub(super) fn eval_cast_expr<R: RowAccess + ?Sized>(
     identity: crate::sql::ast::CastIdentity,
     context: EvalContext<'_>,
 ) -> Result<ScalarValue, QueryError> {
+    if let crate::sql::ast::CastIdentity::TypeOf(oid) = identity {
+        return Ok(ScalarValue::Int(*oid));
+    }
+    if identity == crate::sql::ast::CastIdentity::Assignment
+        && matches!(data_type, DataType::Char { .. } | DataType::Varchar { .. })
+    {
+        let value = eval_scalar_with_context(row, expr, context)?;
+        let text = casts::scalar(
+            &value,
+            &DataType::Text,
+            source_type,
+            context.controls.or_else(|| {
+                context
+                    .session
+                    .and_then(CassieSession::statement_execution_controls)
+            }),
+        )?;
+        if let ScalarValue::Str(text) = &text {
+            let (width, padded) = match data_type {
+                DataType::Char { length } => (*length, true),
+                DataType::Varchar { length } => (*length, false),
+                _ => (None, false),
+            };
+            crate::types::char_text::conversion_plan(text, width, padded, false)
+                .map_err(cassie_runtime::CassieError::TypeInput)?;
+        }
+        return casts::scalar(
+            &text,
+            data_type,
+            Some(&DataType::Text),
+            context.controls.or_else(|| {
+                context
+                    .session
+                    .and_then(CassieSession::statement_execution_controls)
+            }),
+        );
+    }
     super::cast_admission::target(data_type, source_type, context)?;
     if let Some(value) = collection_aggregate_text_cast(row, expr, data_type, source_type, context)?
     {
@@ -74,7 +111,7 @@ pub(super) fn eval_cast_expr<R: RowAccess + ?Sized>(
         source_type,
         super::temporal::context_controls(context),
         context.memory,
-        true,
+        identity != crate::sql::ast::CastIdentity::Assignment,
     ) {
         return result;
     }

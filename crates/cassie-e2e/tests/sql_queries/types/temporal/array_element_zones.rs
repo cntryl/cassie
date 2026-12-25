@@ -416,3 +416,29 @@ fn should_return_the_written_instants_of_an_array_in_the_session_zone() {
     );
     assert_eq!(clock, [r#"{"2026-01-01 05:00:00"}"#]);
 }
+
+#[test]
+fn should_resolve_mixed_timestamp_array_elements_in_the_session_zone() {
+    // Arrange
+    let fixture = sql_fixture("issue-2276-mixed-timestamp-array", &[]);
+    fixture.execute("SET TIME ZONE 'UTC'").expect("set UTC");
+
+    // Act
+    let result = fixture.rows(
+        "SELECT ARRAY[TIMESTAMP '2024-01-01', \
+                       TIMESTAMPTZ '2024-01-01 00:00+00']::text, \
+                pg_typeof(ARRAY[TIMESTAMP '2024-01-01', \
+                                TIMESTAMPTZ '2024-01-01 00:00+00'])::text",
+    );
+
+    // Assert
+    assert_eq!(
+        result,
+        vec![vec![
+            Value::String(
+                "{\"2024-01-01 00:00:00+00\",\"2024-01-01 00:00:00+00}\"".to_owned()
+            ),
+            Value::String("timestamp with time zone[]".to_owned()),
+        ]]
+    );
+}

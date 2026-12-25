@@ -442,7 +442,9 @@ fn typed_function_arguments(
                 continue;
             }
             if let Some(kind) = types.expression_type(argument) {
-                common = cassie_binder::conditional::common_case_type(common, kind).ok_or_else(
+                common = crate::executor::filter::temporal::arrays::common_type(&common, &kind)
+                    .or_else(|| cassie_binder::conditional::common_case_type(common, kind))
+                    .ok_or_else(
                     || {
                         cassie_runtime::DiagnosticError::new(
                             "42804",
@@ -474,6 +476,71 @@ fn typed_function_arguments(
         if constructor {
             cast_input(argument, &common, types);
         }
+    }
+    validate_array_search_function(function, types)?;
+    Ok(())
+}
+
+fn validate_array_search_function(
+    function: &mut FunctionCall,
+    types: &ResultTypes,
+) -> Result<(), CassieError> {
+    let name = function.name.rsplit('.').next().unwrap_or(&function.name);
+    if !name.eq_ignore_ascii_case("array_position")
+        && !name.eq_ignore_ascii_case("array_positions")
+    {
+        return Ok(());
+    }
+    let [array, search, ..] = function.args.as_mut_slice() else {
+        return Ok(());
+    };
+    let Some(DataType::Array(element)) = types.expression_type(array) else {
+        return Ok(());
+    };
+    if matches!(search, Expr::Null) {
+        return Ok(());
+    }
+    if matches!(search, Expr::StringLiteral(_)) {
+        if matches!(
+            element.as_ref(),
+            DataType::SmallInt
+                | DataType::Int
+                | DataType::BigInt
+                | DataType::Float
+                | DataType::Extended(_)
+                | DataType::Json
+                | DataType::Jsonb
+        ) {
+            cast_input(search, &element, types);
+        }
+        return Ok(());
+    }
+    if matches!(search, Expr::Param(_)) {
+        let search_type = types.expression_type(search);
+        if search_type.as_ref().is_some_and(|kind| matches!(kind, DataType::Null)) {
+            cast_input(search, &element, types);
+        }
+        return Ok(());
+    }
+    let search_type = types.expression_type(search);
+    let Some(search_type) = search_type else {
+        return Ok(());
+    };
+    if cassie_binder::conditional::common_case_type(
+        element.as_ref().clone(),
+        search_type.clone(),
+    )
+    .is_none()
+    {
+        return Err(cassie_runtime::DiagnosticError::new(
+            "42883",
+            format!(
+                "function array search({array_type}, {search_type}) does not exist",
+                array_type = DataType::Array(element.clone()).type_name(),
+                search_type = search_type.type_name(),
+            ),
+        )
+        .into());
     }
     Ok(())
 }

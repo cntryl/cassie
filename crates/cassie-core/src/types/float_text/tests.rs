@@ -41,7 +41,9 @@ fn prior_format(value: f64) -> String {
     let (mantissa, exponent) = decimal.split_once('e').expect("scientific");
     let exponent = exponent.parse::<i32>().expect("exponent");
     let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
-    if !(-4..15).contains(&exponent) {
+    let exact_power_of_ten =
+        mantissa.trim_start_matches('-') == "1" && exponent >= 15;
+    if !(-4..15).contains(&exponent) && !exact_power_of_ten {
         return format!("{mantissa}e{exponent:+03}");
     }
     let mut output = String::new();

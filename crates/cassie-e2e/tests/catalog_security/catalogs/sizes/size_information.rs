@@ -69,3 +69,37 @@ fn should_format_size_units_at_postgresql_boundaries() {
         ]]
     );
 }
+
+#[test]
+fn should_resolve_pg_size_pretty_over_aggregate_and_window_types() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-2351-pg-size-pretty-aggregate-types",
+        &["CREATE TABLE pc (n BIGINT)", "INSERT INTO pc VALUES (1024), (2048)"],
+    );
+
+    // Act
+    let result = fixture.execute(
+        "WITH c AS (SELECT sum(n) AS s FROM pc) \
+         SELECT pg_size_pretty(s)::text FROM c",
+    );
+    let count = fixture.rows("SELECT pg_size_pretty(count(*))::text FROM pc");
+    let sum_window = fixture.rows("SELECT pg_size_pretty(sum(n) OVER ())::text FROM pc");
+    let count_window = fixture.rows("SELECT pg_size_pretty(count(*) OVER ())::text FROM pc");
+    let avg = fixture.rows("SELECT pg_size_pretty(avg(n))::text FROM pc");
+    let max = fixture.rows("SELECT pg_size_pretty(max(n))::text FROM pc");
+
+    // Assert
+    assert_eq!(result.expect("CTE aggregate").rows(), vec![vec![Value::String("3072 bytes".to_owned())]]);
+    assert_eq!(count, vec![vec![Value::String("2 bytes".to_owned())]; 2]);
+    assert_eq!(sum_window, vec![vec![Value::String("3072 bytes".to_owned())]; 2]);
+    assert_eq!(
+        count_window,
+        vec![vec![Value::String("2 bytes".to_owned())]; 2]
+    );
+    assert_eq!(
+        avg,
+        vec![vec![Value::String("1536.0000000000000000 bytes".to_owned())]; 2]
+    );
+    assert_eq!(max, vec![vec![Value::String("2048 bytes".to_owned())]; 2]);
+}

@@ -470,3 +470,34 @@ fn should_leave_the_hidden_identity_of_a_cte_out_of_a_joined_row() {
     let whole = r#"{"k": 1, "u": 7, "id": 7, "note": "x", "email": "ann"}"#;
     assert_eq!(rows, [whole; 4]);
 }
+
+#[test]
+fn should_keep_view_names_but_keep_derived_column_alias_names_in_whole_row_json() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-2147-whole-row-view-json-names",
+        &[
+            "CREATE TABLE src (id INT PRIMARY KEY, v INT)",
+            "INSERT INTO src VALUES (1, 100)",
+            "CREATE VIEW vw AS SELECT id, v FROM src",
+        ],
+    );
+
+    // Act
+    let view = answer(
+        &fixture,
+        "SELECT to_jsonb(x)::text FROM vw x(a, b)",
+    );
+    let derived = answer(
+        &fixture,
+        "SELECT to_jsonb(x)::text FROM (SELECT id, v FROM src) x(a, b)",
+    );
+
+    // Assert
+    assert!(view.contains("\"id\""), "{view}");
+    assert!(view.contains("\"v\""), "{view}");
+    assert!(!view.contains("\"a\""), "{view}");
+    assert!(!view.contains("\"b\""), "{view}");
+    assert!(derived.contains("\"a\""), "{derived}");
+    assert!(derived.contains("\"b\""), "{derived}");
+}

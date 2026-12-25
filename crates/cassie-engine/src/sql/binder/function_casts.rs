@@ -111,10 +111,10 @@ fn lower_type_of(function: &FunctionCall, types: &ResultTypes) -> Option<Expr> {
         percentile_array_oid.unwrap_or_else(|| data_type.type_oid())
     };
     Some(Expr::Cast {
-        expr: Box::new(Expr::IntegerLiteral(oid)),
+        expr: Box::new(argument.clone()),
         data_type: DataType::ObjectId(crate::types::ObjectIdKind::RegType),
-        source_type: Some(DataType::BigInt),
-        identity: CastIdentity::Scalar,
+        source_type: Some(types.expression_type(argument).unwrap_or(DataType::BigInt)),
+        identity: CastIdentity::TypeOf(oid),
     })
 }
 

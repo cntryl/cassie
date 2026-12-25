@@ -122,3 +122,17 @@ fn should_prefer_a_derived_column_named_like_the_alias() {
     // Assert
     assert_eq!(rows, vec![vec![Value::Int64(30)]]);
 }
+
+#[test]
+fn should_name_whole_row_columns_after_the_relation_alias() {
+    // Arrange
+    let fixture = fixture("issue-2204-whole-row-alias-name");
+
+    // Act
+    let one = fixture.execute("SELECT x FROM (SELECT 1) x(a)");
+    let two = fixture.execute("SELECT x FROM (SELECT 1, 2) x(a, b)");
+
+    // Assert
+    assert_eq!(one.expect("one-column whole row").columns()[0].name, "x");
+    assert_eq!(two.expect("two-column whole row").columns()[0].name, "x");
+}

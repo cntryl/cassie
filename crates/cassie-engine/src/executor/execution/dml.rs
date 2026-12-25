@@ -251,6 +251,23 @@ fn assigned_text(
 /// spaces, as the SQL standard requires. Any other excess keeps its length
 /// and is rejected with `22001` by payload validation.
 fn fit_character_length(value: &Value, data_type: &DataType) -> Option<Value> {
+    if let (Value::Array(array), DataType::Array(element_type)) = (value, data_type) {
+        if !assignment_casts::character_array(data_type) {
+            return None;
+        }
+        let mut elements = Vec::with_capacity(array.elements().len());
+        for element in array.elements() {
+            if element.is_null() {
+                elements.push(Value::Null);
+                continue;
+            }
+            let fitted = fit_character_length(element, element_type)?;
+            elements.push(fitted);
+        }
+        return crate::types::SqlArray::new(array.dimensions().to_vec(), elements)
+            .ok()
+            .map(Value::Array);
+    }
     let limit = match data_type {
         DataType::Varchar {
             length: Some(length),
@@ -278,6 +295,10 @@ fn unknown_literal_target(data_type: &DataType) -> Option<&DataType> {
         | DataType::BigInt
         | DataType::Float
         | DataType::Boolean
+        | DataType::Name
+        | DataType::Char { .. }
+        | DataType::Varchar { .. }
+        | DataType::ObjectId(crate::types::ObjectIdKind::Oid)
         | DataType::Array(_) => Some(data_type),
         _ => None,
     }

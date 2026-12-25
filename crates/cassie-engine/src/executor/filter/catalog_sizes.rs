@@ -2,6 +2,7 @@
 //! The parser multiplies decimal digits exactly with constant-size scratch.
 use super::{require_arg_count, QueryError, Value};
 use crate::types::SizeInputError;
+use crate::types::typed::TypedValue;
 use cassie_runtime::CassieError;
 
 const UNITS: [&str; 6] = ["bytes", "kB", "MB", "GB", "TB", "PB"];
@@ -16,8 +17,11 @@ pub(super) fn evaluate(name: &str, args: &[Value]) -> Option<Result<Value, Query
             (Value::Null, _) => Ok(Value::Null),
             (Value::String(input), "pg_size_bytes") => parse(input).map(Value::Int64),
             (Value::Int64(value), "pg_size_pretty") => Ok(Value::String(pretty(*value))),
+            (Value::Typed(TypedValue::Numeric(numeric)), "pg_size_pretty") => {
+                Ok(Value::String(pretty_numeric(numeric)))
+            }
             _ => Err(CassieError::Unsupported(
-                "size helper requires its selected text/bigint signature; NUMERIC formatting remains pending under #793/#817".into(),
+                "size helper requires its selected text, bigint or numeric signature".into(),
             ).into()),
         }
     })())
@@ -27,6 +31,34 @@ fn pretty(value: i64) -> String {
     // Keep one guard bit until the selected unit, then round away from zero.
     // i128 also makes the negative bigint boundary safe.
     let mut value = i128::from(value);
+    for (index, unit) in UNITS.iter().enumerate() {
+        let limit = if index == 0 { 10_240 } else { 20_479 };
+        if value.abs() < limit || index == UNITS.len() - 1 {
+            if index != 0 {
+                value = value.midpoint(value.signum());
+            }
+            return format!("{value} {unit}");
+        }
+        value /= if index == 0 { 512 } else { 1024 };
+    }
+    unreachable!("final unit always formats")
+}
+
+fn pretty_numeric(value: &crate::types::extended::numeric::Numeric) -> String {
+    let text = value.to_string();
+    let Some(number) = text.parse::<f64>().ok().filter(|number| number.is_finite()) else {
+        return format!("{text} bytes");
+    };
+    if number.abs() < 10_240.0 {
+        return format!("{text} bytes");
+    }
+    if let Ok(value) = number.round().to_string().parse::<i128>() {
+        return pretty_numeric_units(value);
+    }
+    format!("{text} bytes")
+}
+
+fn pretty_numeric_units(mut value: i128) -> String {
     for (index, unit) in UNITS.iter().enumerate() {
         let limit = if index == 0 { 10_240 } else { 20_479 };
         if value.abs() < limit || index == UNITS.len() - 1 {

@@ -260,7 +260,9 @@ impl<'a, 'c> Fold<'a, 'c> {
                 Some(summary)
             }
             Node::Item(item) => match item {
-                ast::SelectItem::Expr { .. } | ast::SelectItem::Function { .. } => {
+                ast::SelectItem::Expr { .. }
+                | ast::SelectItem::Function { .. }
+                | ast::SelectItem::WindowFunction { .. } => {
                     self.summaries.values.get(frame.start).copied()
                 }
                 ast::SelectItem::Wildcard
@@ -291,11 +293,17 @@ impl<'a, 'c> Fold<'a, 'c> {
             | Node::Orders(_)
             | Node::Ctes(_)
             | Node::Cte(_)
-            | Node::FunctionModifiers(_)
-            | Node::Window(_) => None,
+            | Node::FunctionModifiers(_) => None,
+            Node::Window(window) => Some(self.window_output_summary(window, frame)?),
             Node::WindowArguments(window) => {
                 self.validate_window_argument_type(frame, window)?;
-                None
+                Some(
+                    self.summaries
+                        .values
+                        .get(frame.start)
+                        .copied()
+                        .unwrap_or_else(Summary::unqualified),
+                )
             }
         };
         self.summaries.values.truncate(frame.start);

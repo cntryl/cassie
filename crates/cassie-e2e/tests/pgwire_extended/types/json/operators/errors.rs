@@ -111,7 +111,7 @@ fn should_suppress_jsonpath_structural_errors_only_for_silent_forms() {
     );
     assert_eq!(
         wire::data_rows(frames),
-        vec![vec![Some("f".to_owned()), Some("f".to_owned())]]
+        vec![vec![None, None]]
     );
 
     fixture::assert_success(&batches[2]);

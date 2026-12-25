@@ -13,6 +13,11 @@ fn should_evaluate_lax_json_paths_as_postgresql_does() {
     ]);
     let script = [
         sql(r#"SELECT jsonb_path_query_array('[{"a":1},{}]', '$.a')"#).returns(&["[1]"]),
+        sql(r#"SELECT jsonb_path_query_array('[null,{"a":1},{},{"a":2},3]', '$.a')"#)
+            .returns(&["[1, 2]"]),
+        sql(r#"SELECT jsonb_path_query_array('[[{"a":3}]]', '$.a')"#).returns(&["[]"]),
+        sql(r#"SELECT jsonb_path_query_array('[{"a":1},3,{"a":2}]', '$.a.abs()')"#)
+            .returns(&["[1, 2]"]),
         sql(r#"SELECT jsonb_path_exists('{"items":[{"sku":"a"},{"qty":1}]}', '$.items.sku')"#)
             .returns(&["t"]),
         sql(r#"SELECT '{"items":[{"qty":1},{"sku":"a"}]}'::jsonb @? '$.items.sku ? (@ == "a")'"#)
@@ -20,7 +25,13 @@ fn should_evaluate_lax_json_paths_as_postgresql_does() {
         sql(r#"SELECT json_exists(jsonb '[{"a":1},{}]', '$.a')"#).returns(&["t"]),
         sql(r#"SELECT jsonb_path_query_array('{"a":[1,2]}', '$.**')"#)
             .returns(&[r#"[{"a": [1, 2]}, [1, 2], 1, 2]"#]),
+        sql(r#"SELECT jsonb_path_query_array('{"a":[1,2]}', '$.**{1 to 2}')"#)
+            .returns(&["[[1, 2], 1, 2]"]),
+        sql(r#"SELECT jsonb_path_query_array('[{"x":1},{"x":2}]', '$.**.x')"#)
+            .returns(&["[1, 2, 1, 2]"]),
         sql(r#"SELECT '{"a":[1,2]}'::jsonb @@ '$.a == 1'"#).returns(&["t"]),
+        sql(r#"SELECT '{"a":[1,2]}'::jsonb @@ '2 == $.a'"#).returns(&["t"]),
+        sql(r#"SELECT '[1,2]'::jsonb @@ '$ == 2'"#).returns(&["t"]),
         sql(r#"SELECT '{"a":1}'::jsonb @? 'strict $.zz'"#).returns(&["NULL"]),
         sql("DELETE FROM jp WHERE NOT (j @? '$.items.sku') RETURNING id").returns(&["1", "2"]),
     ];
@@ -42,6 +53,13 @@ fn should_accept_the_last_subscript_on_a_value_that_is_not_an_array() {
     ]);
     let script = [
         sql(r#"SELECT jsonb_path_query_array('{"a":1}', '$[last]')"#).returns(&[r#"[{"a": 1}]"#]),
+        sql(r#"SELECT jsonb_path_query_array('[{"a":[1,2]},{"a":0},{}]', '$[*].a[last]')"#)
+            .returns(&["[2, 0]"]),
+        sql(r#"SELECT jsonb_path_query_array('[1,{"a":1},null,[],[1,2]]', '$[*][last]')"#)
+            .returns(&[r#"[1, {"a": 1}, null, 2]"#]),
+        sql(r#"SELECT jsonb_path_query_array('{"a":1}', '$.a[0 to last]')"#).returns(&["[1]"]),
+        sql(r#"SELECT jsonb_path_query_array('{"a":1}', '$.a[last - 1]')"#).returns(&["[]"]),
+        sql(r#"SELECT jsonb_path_query_array('{"last":2}', '$."last"')"#).returns(&["[2]"]),
         sql("SELECT id FROM jp WHERE jsonb_path_exists(j, '$[last] ? (@ == 2)')").returns(&["1"]),
         sql("UPDATE jp SET x = 1 WHERE jsonb_path_exists(j, '$[last] ? (@ == 2)')")
             .completes("UPDATE 1"),
@@ -67,6 +85,9 @@ fn should_return_null_when_a_strict_path_fails() {
         sql("SELECT id FROM t WHERE NOT (j @? 'strict $.b')").returns_nothing(),
         sql("SELECT jsonb '[1]' @? 'strict $[5]'").returns(&["NULL"]),
         sql(r#"SELECT jsonb '["1",2]' @? '-$[*]'"#).returns(&["t"]),
+        sql(r#"SELECT jsonb '[2,"1"]' @? '-$[*]'"#).returns(&["t"]),
+        sql(r#"SELECT jsonb '["1"]' @? '-$[*]'"#).returns(&["f"]),
+        sql(r#"SELECT jsonb_path_query_array('["1",2]', '-$[*]')"#).fails("2203B"),
     ];
 
     // Act

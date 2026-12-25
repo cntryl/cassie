@@ -7,7 +7,7 @@ use super::mutations::{
 };
 use crate::sql::ast::{CommonTableExpression, MutationSourceField, QuerySource};
 use crate::sql::{projection_slot, ColumnIdentifierPath};
-use crate::types::DataType;
+use crate::types::{row_identity::is_row_identity_column, DataType};
 use cassie_runtime::CassieError;
 
 /// Lists the columns of each relation of a write's `source`. Binding it into
@@ -69,7 +69,7 @@ pub(super) fn source_leaves(
         QuerySource::Subquery { alias, .. } => {
             let columns = match bound {
                 Some(derived @ QuerySource::Subquery { .. }) => {
-                    derived_columns(derived, ctes, catalog)?
+                    named_columns(derived_columns(derived, ctes, catalog)?, &[])
                 }
                 _ => leaf_columns(&found(source)?, ctes, catalog)?,
             };
@@ -90,13 +90,13 @@ pub(super) fn source_leaves(
     }
 }
 
-/// The columns of a bound derived table.
+/// The columns of a bound derived table, with `_id` for a hidden row identity.
 fn derived_columns(
     derived: &QuerySource,
     ctes: &[CommonTableExpression],
     catalog: &Catalog,
 ) -> Result<Vec<(String, DataType)>, CassieError> {
-    let fields = wildcard::wildcard_output_fields(derived, ctes, catalog, &HashMap::new())?;
+    let fields = wildcard::held_star_fields(derived, ctes, catalog, &HashMap::new(), &[])?;
     Ok(fields
         .into_iter()
         .map(|field| {
@@ -108,17 +108,14 @@ fn derived_columns(
         .collect())
 }
 
-/// The `columns` of a derived table under the `names` of its bound column list,
-/// in which `_id` stands for each hidden row identity.
+/// The `columns` of a derived table under the `names` of its bound column list.
+/// A hidden row identity, `_id` in both, is no column that a write can name.
 fn named_columns(columns: Vec<(String, DataType)>, names: &[String]) -> Vec<(String, DataType)> {
     let mut names = names.iter();
     columns
         .into_iter()
-        .filter_map(|(column, data_type)| match names.next() {
-            Some(name) if name == "_id" => None,
-            Some(name) => Some((name.clone(), data_type)),
-            None => Some((column, data_type)),
-        })
+        .map(|(column, data_type)| (names.next().cloned().unwrap_or(column), data_type))
+        .filter(|(column, _)| !is_row_identity_column(column))
         .collect()
 }
 

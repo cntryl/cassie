@@ -174,23 +174,7 @@ pub(crate) fn wildcard_output_shape_with_parameters(
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
     parameter_types: &[i32],
 ) -> Result<(Vec<FieldSchema>, bool), CassieError> {
-    let functions = visible_or_declared_functions(user_functions, catalog);
-    let user_functions = &*functions;
-    let scope = cte_scope(
-        ctes,
-        &WildcardScope::new(),
-        catalog,
-        user_functions,
-        parameter_types,
-    )?;
-    let fields = hide_shadowed_identity(source_fields(
-        source,
-        &scope,
-        catalog,
-        user_functions,
-        parameter_types,
-        None,
-    )?);
+    let fields = held_star_fields(source, ctes, catalog, user_functions, parameter_types)?;
     let carries_identity = fields
         .iter()
         .any(|field| is_row_identity_column(&field.name));
@@ -204,6 +188,27 @@ pub(crate) fn wildcard_output_shape_with_parameters(
         })
         .collect();
     Ok((displayed, carries_identity))
+}
+
+/// The fields that `*` over `source` yields under the names that its rows hold:
+/// a hidden row identity is called `_id`.
+pub(super) fn held_star_fields(
+    source: &QuerySource,
+    ctes: &[CommonTableExpression],
+    catalog: &Catalog,
+    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
+    parameter_types: &[i32],
+) -> Result<Vec<FieldSchema>, CassieError> {
+    let functions = visible_or_declared_functions(user_functions, catalog);
+    let scope = cte_scope(
+        ctes,
+        &WildcardScope::new(),
+        catalog,
+        &functions,
+        parameter_types,
+    )?;
+    source_fields(source, &scope, catalog, &functions, parameter_types, None)
+        .map(hide_shadowed_identity)
 }
 
 /// The columns that a `*` in the list of `select` stands for, or `None` when

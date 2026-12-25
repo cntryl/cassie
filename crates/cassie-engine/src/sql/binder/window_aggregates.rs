@@ -22,7 +22,9 @@ pub(super) fn validate(
     // row. Preserve the numeric domain of SUM(bigint) before that rewrite.
     if metadata.id == crate::sql::functions::FunctionId::Sum {
         if let [arg @ Expr::Function(_)] = aggregate.args.as_mut_slice() {
-            if types.expression_type(arg) == Some(DataType::BigInt) {
+            if crate::sql::functions::contains_aggregate(arg)
+                && types.expression_type(arg) == Some(DataType::BigInt)
+            {
                 *arg = Expr::Cast {
                     expr: Box::new(std::mem::replace(arg, Expr::Null)),
                     data_type: DataType::Extended(ExtendedType::Numeric(None)),

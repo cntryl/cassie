@@ -154,3 +154,31 @@ fn should_keep_the_length_of_char_or_bit_beside_a_value_that_fits() {
         ]
     );
 }
+
+#[test]
+fn should_measure_the_elements_of_an_array_literal() {
+    // Arrange
+    let nested = array_of(character(Some(5)));
+    let literals = [
+        ("{abcde,fghij}", true),
+        ("{abcde,NULL}", true),
+        ("{x,y}", false),
+        ("{abcde,x}", false),
+        ("abcde", false),
+    ];
+
+    // Act
+    let found = literals.map(|(literal, _)| {
+        let elements = [
+            Expr::Column("c".into()),
+            Expr::StringLiteral(literal.into()),
+        ];
+        let common = of(&elements, Use::Elements, |_| {
+            Ok::<_, String>(nested.clone())
+        });
+        (literal, common == Ok(Some(nested.clone())))
+    });
+
+    // Assert
+    assert_eq!(found, literals);
+}

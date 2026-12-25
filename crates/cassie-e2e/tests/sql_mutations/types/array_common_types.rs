@@ -339,3 +339,112 @@ fn should_search_an_array_of_char_for_a_text_without_its_blanks() {
     assert_eq!(hits, "yes,yes,no");
     assert_eq!(kept, "2,3");
 }
+
+#[test]
+fn should_not_pad_the_elements_of_an_array_literal() {
+    // Arrange
+    let fixture = sql_fixture(
+        "array-literal-length",
+        &[
+            "CREATE TABLE z (n INT, ca CHAR(5)[], b6 BIT(6)[])",
+            "INSERT INTO z VALUES (1, '{ab,cd}', '{110011}')",
+            "CREATE TABLE zt (n INT PRIMARY KEY, tx TEXT)",
+        ],
+    );
+
+    // Act
+    fixture
+        .execute("INSERT INTO zt SELECT 1, ARRAY[ca, '{x,y}'] FROM z")
+        .expect("store the text of an array");
+    let stored = text(&fixture, "SELECT tx FROM zt");
+    let bits = text(&fixture, "SELECT ARRAY[b6, '{1010}']::text FROM z");
+
+    // Assert
+    assert_eq!(stored, "{{\"ab   \",\"cd   \"},{x,y}}");
+    assert_eq!(bits, "{{110011},{1010}}");
+}
+
+#[test]
+fn should_create_a_table_of_char_or_bit_values_without_a_length() {
+    // Arrange
+    let fixture = lengths("array-created-table");
+    let columns = [
+        ("(ARRAY[ch, 'a'])[1]", "v", "ab"),
+        ("ARRAY[ch, 'a']", "v[1]", "ab"),
+        ("ARRAY[ch, 'a']", "v[2]", "a"),
+        ("ARRAY[ch, 'abcdef']", "v[2]", "abcdef"),
+        ("ARRAY[bits, '11']", "v", "{101,11}"),
+    ];
+
+    // Act
+    let found = columns.map(|(value, read, _)| {
+        let create = format!("CREATE TABLE made AS SELECT {value} AS v FROM s");
+        let created = fixture
+            .execute(&create)
+            .err()
+            .map(|error| error.to_string());
+        let read_back = match &created {
+            None => text(&fixture, &format!("SELECT ({read})::text FROM made")),
+            Some(error) => error.clone(),
+        };
+        if created.is_none() {
+            fixture.execute("DROP TABLE made").expect("drop the table");
+        }
+        (value, read, read_back)
+    });
+
+    // Assert
+    let expected = columns.map(|(value, read, stored)| (value, read, stored.to_owned()));
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn should_keep_the_length_of_a_char_column_in_a_created_table() {
+    // Arrange
+    let fixture = sql_fixture(
+        "char-created-table",
+        &[
+            "CREATE TABLE one (c CHAR, cs CHAR[], b BIT, c3 CHAR(3))",
+            "INSERT INTO one VALUES ('a', '{a,b}', B'1', 'ab')",
+            "CREATE TABLE copied AS SELECT * FROM one",
+        ],
+    );
+    let writes = [
+        "INSERT INTO copied (c) VALUES ('xy')",
+        "INSERT INTO copied (cs) VALUES ('{xy}')",
+        "INSERT INTO copied (b) VALUES (B'10')",
+        "INSERT INTO copied (c3) VALUES ('abcd')",
+    ];
+
+    // Act
+    let refused = writes.map(|write| (write, fixture.error(write).sql_state().to_owned()));
+
+    // Assert
+    let states = ["22001", "22001", "22026", "22001"];
+    let expected: [_; 4] = std::array::from_fn(|index| (writes[index], states[index].to_owned()));
+    assert_eq!(refused, expected);
+}
+
+#[test]
+fn should_refresh_a_materialized_view_of_char_arrays_with_a_short_literal() {
+    // Arrange
+    let fixture = lengths("array-literal-view");
+    let read = "SELECT v[1]::text || ',' || v[2]::text FROM kept";
+
+    // Act
+    let created = fixture
+        .execute("CREATE MATERIALIZED VIEW kept AS SELECT id, ARRAY[ch, 'a'] AS v FROM s")
+        .map(|_| text(&fixture, read))
+        .map_err(|error| error.to_string());
+    fixture
+        .execute("UPDATE s SET ch = 'xyz'")
+        .expect("change the source");
+    let refreshed = fixture
+        .execute("REFRESH MATERIALIZED VIEW kept")
+        .map(|_| text(&fixture, read))
+        .map_err(|error| error.to_string());
+
+    // Assert
+    assert_eq!(created, Ok("ab,a".to_owned()));
+    assert_eq!(refreshed, Ok("xyz,a".to_owned()));
+}

@@ -1,4 +1,5 @@
-//! Undeclared parameters beside the columns of a `WITH` query.
+//! Undeclared parameters beside the columns of a `WITH` query, and declared ones
+//! in a query that a write reads.
 
 use crate::support_wire_sessions::{with_wire_fixture, Rows};
 
@@ -259,4 +260,105 @@ fn should_describe_the_qualified_columns_a_joined_with_write_returns() {
 
     // Assert
     assert_eq!(actual, statements.map(|(sql, value)| (sql, row(value))));
+}
+
+/// A declared parameter type, a value and the column that stores an array of it.
+const DECLARED: [(i32, &str, &str); 4] = [
+    (23, "5", "ints"),
+    (20, "5000000000", "bigs"),
+    (701, "1.5", "floats"),
+    (16, "t", "bools"),
+];
+
+/// Runs `write` once for each of `DECLARED` and returns the rows of the table.
+fn held(write: &'static str) -> Vec<Rows> {
+    with_wire_fixture(move |fixture| async move {
+        let mut session = fixture.connect().await;
+        session
+            .rows(
+                "CREATE TABLE w (n INT PRIMARY KEY, ints INT[], bigs BIGINT[], floats FLOAT[], \
+                 bools BOOLEAN[])",
+            )
+            .await;
+        let mut held = Vec::new();
+        for (declared, value, column) in DECLARED {
+            session.rows("DELETE FROM w").await;
+            session.rows("INSERT INTO w (n) VALUES (1)").await;
+            let write = write.replace("{c}", column);
+            session.described_rows(&write, &[declared], &[value]).await;
+            let read = format!("SELECT {column}::text FROM w ORDER BY n DESC LIMIT 1");
+            held.push(session.rows(&read).await);
+        }
+        held
+    })
+}
+
+#[test]
+fn should_store_an_array_of_a_declared_parameter_from_a_with_query() {
+    // Arrange
+    let writes = [
+        "WITH q AS (SELECT 1 AS k, ARRAY[$1] AS v) \
+         UPDATE w SET {c} = q.v FROM q WHERE q.k = w.n",
+        "WITH q AS (SELECT 1 AS k, ARRAY[$1] AS v), p AS (SELECT * FROM q) \
+         UPDATE w SET {c} = p.v FROM p WHERE p.k = w.n",
+        "WITH q AS (SELECT 1 AS k, ARRAY[$1] AS v) \
+         UPDATE w SET {c} = coalesce(q.v, NULL) FROM q WHERE q.k = w.n",
+        "WITH q AS (SELECT 1 AS k, ARRAY[$1, $1] AS v) \
+         UPDATE w SET {c} = q.v[2:2] FROM q WHERE q.k = w.n",
+        "WITH q AS (SELECT 1 AS k, ARRAY[$1] AS v) MERGE INTO w USING q ON q.k = w.n \
+         WHEN MATCHED THEN UPDATE SET {c} = q.v",
+        "WITH q AS (SELECT 2 AS k, ARRAY[$1] AS v) MERGE INTO w USING q ON q.k = w.n \
+         WHEN NOT MATCHED THEN INSERT (n, {c}) VALUES (q.k, q.v)",
+    ];
+
+    // Act
+    let actual = writes.map(|write| (write, held(write)));
+
+    // Assert
+    let stored = || DECLARED.map(|(_, value, _)| row(&format!("{{{value}}}")));
+    assert_eq!(actual, writes.map(|write| (write, stored().to_vec())));
+}
+
+#[test]
+fn should_store_an_array_that_a_write_builds_of_a_selected_parameter() {
+    // Arrange
+    let writes = [
+        "WITH q AS (SELECT 1 AS k, $1 AS v) MERGE INTO w USING q ON q.k = w.n \
+         WHEN MATCHED THEN UPDATE SET {c} = ARRAY[q.v]",
+        "MERGE INTO w USING (SELECT 1 AS k, $1 AS v) q ON q.k = w.n \
+         WHEN MATCHED THEN UPDATE SET {c} = ARRAY[q.v]",
+        "WITH q AS (SELECT 1 AS k, $1 AS v) \
+         UPDATE w SET {c} = ARRAY[q.v] FROM q WHERE q.k = w.n",
+        "UPDATE w SET {c} = ARRAY[q.v] FROM (SELECT 1 AS k, $1 AS v) q WHERE q.k = w.n",
+    ];
+
+    // Act
+    let actual = writes.map(|write| (write, held(write)));
+
+    // Assert
+    let stored = || DECLARED.map(|(_, value, _)| row(&format!("{{{value}}}")));
+    assert_eq!(actual, writes.map(|write| (write, stored().to_vec())));
+}
+
+#[test]
+fn should_delete_by_an_array_of_a_declared_parameter_from_a_with_query() {
+    // Arrange
+    let conditions = ["q.v = ARRAY[1]", "q.v[1] = w.n"];
+
+    // Act
+    let left = conditions.map(|condition| {
+        with_wire_fixture(move |fixture| async move {
+            let mut session = fixture.connect().await;
+            session.rows("CREATE TABLE w (n INT PRIMARY KEY)").await;
+            session.rows("INSERT INTO w VALUES (1)").await;
+            let delete = format!(
+                "WITH q AS (SELECT ARRAY[$1] AS v) DELETE FROM w USING q WHERE {condition}"
+            );
+            session.described_rows(&delete, &[23], &["1"]).await;
+            (condition, session.rows("SELECT n FROM w").await)
+        })
+    });
+
+    // Assert
+    assert_eq!(left, conditions.map(|condition| (condition, Rows::new())));
 }

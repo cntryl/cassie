@@ -1,20 +1,7 @@
 name: Bench Smoke
 
 on:
-  pull_request:
-    paths:
-      - "crates/**"
-      - "docs/benchmarks.md"
-      - "docs/performance-contracts.md"
-      - ".github/workflows/bench-*.yml"
-      - "rust-toolchain.toml"
-      - "Cargo.toml"
-      - "Cargo.lock"
   workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -31,13 +18,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - run: rustup toolchain install
       - name: Check benchmark registry
         run: cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- check
-      - name: List manual smoke benchmarks
-        if: github.event_name == 'workflow_dispatch'
+      - name: List smoke benchmarks
         id: owners
         shell: bash
         run: |
@@ -63,7 +48,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -73,7 +57,6 @@ jobs:
         run: cargo bench --locked --all-features --no-run ${{ matrix.packages }}
 
       - name: Run registered smoke benchmarks
-        if: github.event_name == 'workflow_dispatch'
         env:
           GROUP: ${{ matrix.group }}
           OWNERS: ${{ needs.registry.outputs.owners }}

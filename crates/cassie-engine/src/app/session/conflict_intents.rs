@@ -327,7 +327,9 @@ impl ConflictIntents {
         // so its dependency exists even when the statement matched no rows.
         let affected = |entry: &Entry| {
             let source = &entry.intent.source;
-            source.returned || row_target == Some(source.statement.table.as_str())
+            source.returned
+                || row_target == Some(source.statement.table.as_str())
+                || row_target == Some(source.schema.collection.as_str())
         };
         if !self
             .entries()

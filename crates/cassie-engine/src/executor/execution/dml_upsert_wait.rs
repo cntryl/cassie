@@ -299,6 +299,10 @@ impl PendingUpsert<'_> {
         let prepared = self.prepared.as_ref().expect("prepared candidates");
         let mut batch = cassie.new_statement_batch(Some(self.session))?;
         batch.defer_foreign_keys();
+        // DO NOTHING may still write a child using a prior provisional result.
+        if !may_update(statement) {
+            batch.session().note_later_write(None, controls)?;
+        }
         let statement_controls = super::entrypoints::working_statement_read_controls(
             cassie,
             Some(self.session),

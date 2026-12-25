@@ -177,14 +177,13 @@ fn execute_atomic_dml_attempt(
                 );
             }
 
-            let batch = prepare_batch(
-                cassie,
-                session,
-                controls,
-                table,
-                wait_for_unique_owner,
-                include_preimages,
-            )?;
+            let mut batch = cassie.new_statement_batch(session)?;
+            batch.defer_foreign_keys();
+            // A plain INSERT or DO NOTHING can consume a provisional result.
+            // A row mutation also depends on seeing the target's rows.
+            batch
+                .session()
+                .note_later_write(include_preimages.then_some(table), controls)?;
             // Leave generic ON CONFLICT and Repeatable Read mutations on
             // their existing native commit paths.
             let arbitrate = wait_for_unique_owner
@@ -237,27 +236,6 @@ fn execute_atomic_dml_attempt(
             }
         }
     }
-}
-
-fn prepare_batch(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    controls: &QueryExecutionControls,
-    table: &str,
-    ordinary_insert: bool,
-    row_write: bool,
-) -> Result<crate::app::StatementMutationBatch, QueryError> {
-    let mut batch = cassie.new_statement_batch(session)?;
-    batch.defer_foreign_keys();
-    // An ordinary INSERT can use a prior upsert's RETURNING value.
-    // An UPDATE or DELETE also depends on seeing the target's rows.
-    // Repeated upserts have their own ordered replay path.
-    if ordinary_insert || row_write {
-        batch
-            .session()
-            .note_later_write(row_write.then_some(table), controls)?;
-    }
-    Ok(batch)
 }
 
 struct NewUniqueDml<'a, 'statement> {

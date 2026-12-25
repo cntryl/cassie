@@ -161,3 +161,18 @@ fn should_refuse_a_lost_upsert_when_a_later_write_missed_the_winner() {
         );
     }
 }
+
+/// Refs #2102.
+#[test]
+fn should_refuse_a_child_using_a_provisional_id_with_do_nothing() {
+    for clause in ["ON CONFLICT DO NOTHING", "ON CONFLICT (id) DO NOTHING"] {
+        // Arrange
+        let child = format!("INSERT INTO logins VALUES (10, 1) {clause}");
+
+        // Act
+        let result = commit_after_the_winner(&child, "SELECT user_id FROM logins");
+
+        // Assert
+        assert_eq!(result, Err("40001".to_owned()), "{clause}");
+    }
+}

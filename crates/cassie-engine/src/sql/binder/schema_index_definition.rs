@@ -15,6 +15,7 @@ use crate::sql::binder::boolean_contexts;
 use crate::sql::binder::coalesce_results::ResultTypes;
 use crate::sql::binder::session_constants::fix_session_constants;
 use crate::sql::binder::session_dependence::depends_on_session;
+use crate::sql::binder::{conditional_bindings, source_bindings, typed_constants};
 use crate::types::extended::temporal::default_session;
 use crate::types::{FieldSchema, IntegerOperation};
 
@@ -358,7 +359,7 @@ impl<'a> BoundTable<'a> {
         let mut expression =
             expression.map_children(|child| self.preserve_temporal_operands(child));
         if let Expr::Binary { left, op, right } = &mut expression {
-            if super::super::typed_constants::is_comparison(op) {
+            if typed_constants::is_comparison(op) {
                 let preserve = |value: &mut Expr, other: &Expr| {
                     if matches!(value, Expr::StringLiteral(_)) {
                         if let Some(kind) = self
@@ -366,7 +367,7 @@ impl<'a> BoundTable<'a> {
                             .expression_type(other)
                             .filter(crate::types::stored_text::follows_session)
                         {
-                            super::super::source_bindings::cast_input(value, &kind, &self.types);
+                            source_bindings::cast_input(value, &kind, &self.types);
                         }
                     }
                 };
@@ -389,7 +390,7 @@ impl<'a> BoundTable<'a> {
         } else {
             boolean_contexts::validate_value(&mut bound, types, None, catalog, context)?;
         }
-        super::super::conditional_bindings::type_coalesce_literals(&mut bound, types);
+        conditional_bindings::type_coalesce_literals(&mut bound, types);
         let type_of = |expression: &Expr| types.expression_type(expression);
         if let Some(data_type) = type_of(&bound) {
             give_type(&mut bound, &data_type, &type_of);

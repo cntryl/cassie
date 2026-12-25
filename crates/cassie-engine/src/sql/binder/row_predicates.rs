@@ -1,6 +1,7 @@
 //! Qualify each row field independently before runtime short-circuiting.
 use super::super::coalesce_results::ResultTypes;
 use crate::sql::ast::{Expr, RowComparison};
+use crate::types::extended::ExtendedType;
 use crate::types::DataType;
 use cassie_runtime::CassieError;
 
@@ -51,7 +52,10 @@ pub(super) fn qualify(
                     cast(left, &DataType::Float);
                     cast(right, &DataType::Float);
                 }
-            } else if left_type != right_type && !(text(left_type) && text(right_type)) {
+            } else if left_type != right_type
+                && !(text(left_type) && text(right_type))
+                && !(timestamp(left_type) && timestamp(right_type))
+            {
                 return Err(CassieError::Execution(format!(
                     "operator does not exist: {} {:?} {}",
                     left_type.type_name(),
@@ -73,7 +77,15 @@ fn known_type(expr: &Expr, types: &ResultTypes) -> Option<DataType> {
         .filter(|kind| *kind != DataType::Null)
 }
 fn primitive(kind: &DataType) -> bool {
-    numeric(kind) || text(kind) || *kind == DataType::Boolean
+    numeric(kind) || text(kind) || *kind == DataType::Boolean || timestamp(kind)
+}
+
+fn timestamp(kind: &DataType) -> bool {
+    matches!(
+        kind,
+        DataType::Timestamp
+            | DataType::Extended(ExtendedType::Timestamp { .. } | ExtendedType::TimestampTz { .. })
+    )
 }
 fn numeric(kind: &DataType) -> bool {
     matches!(

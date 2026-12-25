@@ -6,6 +6,8 @@ pub enum VolatileDefault {
     CurrentTimestamp,
     LocalTimestamp,
     CurrentDate,
+    LocalTime,
+    CurrentTime,
     RandomUuid,
 }
 
@@ -32,6 +34,8 @@ impl VolatileDefault {
             "current_timestamp" => Some(Self::CurrentTimestamp),
             "localtimestamp" => Some(Self::LocalTimestamp),
             "current_date" => Some(Self::CurrentDate),
+            "localtime" => Some(Self::LocalTime),
+            "current_time" => Some(Self::CurrentTime),
             "gen_random_uuid()" => Some(Self::RandomUuid),
             _ => None,
         }
@@ -44,13 +48,14 @@ impl VolatileDefault {
             Self::CurrentTimestamp => "CURRENT_TIMESTAMP",
             Self::LocalTimestamp => "LOCALTIMESTAMP",
             Self::CurrentDate => "CURRENT_DATE",
+            Self::LocalTime => "LOCALTIME",
+            Self::CurrentTime => "CURRENT_TIME",
             Self::RandomUuid => "gen_random_uuid()",
         }
     }
 }
 
-/// Drops a `(precision)` suffix from `current_timestamp(3)` or
-/// `localtimestamp(3)`; any other text is returned unchanged.
+/// Drops the precision suffix from a clock expression.
 fn strip_precision(normalized: &str) -> &str {
     let Some(open) = normalized.find('(') else {
         return normalized;
@@ -60,8 +65,10 @@ fn strip_precision(normalized: &str) -> &str {
         .strip_prefix('(')
         .and_then(|rest| rest.strip_suffix(')'))
         .unwrap_or_default();
-    if matches!(name, "current_timestamp" | "localtimestamp")
-        && !digits.is_empty()
+    if matches!(
+        name,
+        "current_timestamp" | "localtimestamp" | "current_time" | "localtime"
+    ) && !digits.is_empty()
         && digits.chars().all(|character| character.is_ascii_digit())
     {
         name

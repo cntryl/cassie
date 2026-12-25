@@ -12,6 +12,9 @@ enum Category {
     Number,
     Text,
     Time,
+    TimeTz,
+    Timestamp,
+    Interval,
     Uuid,
 }
 
@@ -27,7 +30,14 @@ fn category(data_type: &DataType) -> Option<Category> {
             Some(Category::Number)
         }
         DataType::Text | DataType::Varchar { .. } | DataType::Char { .. } => Some(Category::Text),
-        DataType::Date | DataType::Time | DataType::Timestamp => Some(Category::Time),
+        DataType::Date
+        | DataType::Timestamp
+        | DataType::Extended(
+            ExtendedType::Date | ExtendedType::Timestamp { .. } | ExtendedType::TimestampTz { .. },
+        ) => Some(Category::Timestamp),
+        DataType::Time | DataType::Extended(ExtendedType::Time { .. }) => Some(Category::Time),
+        DataType::Extended(ExtendedType::TimeTz { .. }) => Some(Category::TimeTz),
+        DataType::Extended(ExtendedType::Interval { .. }) => Some(Category::Interval),
         DataType::Uuid => Some(Category::Uuid),
         _ => None,
     }
@@ -55,7 +65,13 @@ fn require_operator(
     let (Some(own), Some(other)) = (category(left), category(right)) else {
         return Ok(());
     };
-    if own == other {
+    if own == other
+        || matches!(
+            (own, other),
+            (Category::Time, Category::TimeTz | Category::Interval)
+                | (Category::TimeTz | Category::Interval, Category::Time)
+        )
+    {
         return Ok(());
     }
     let name = super::super::values::pg_name;

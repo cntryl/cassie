@@ -644,7 +644,14 @@ fn validate_retention_target(
         )));
     }
     match catalog.field_type(collection, field) {
-        Some(DataType::Text | DataType::Timestamp) => Ok(()),
+        Some(
+            DataType::Text
+            | DataType::Timestamp
+            | DataType::Extended(
+                crate::types::extended::ExtendedType::Timestamp { .. }
+                | crate::types::extended::ExtendedType::TimestampTz { .. },
+            ),
+        ) => Ok(()),
         Some(_) => Err(CassieError::Planner(format!(
             "retention timestamp field '{field}' must be text or timestamp"
         ))),

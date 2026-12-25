@@ -36,6 +36,12 @@ fn should_accept_the_remaining_clock_defaults() {
         sql("CREATE TABLE d3 (x INT, y TIMETZ DEFAULT CURRENT_TIME)").completes("CREATE TABLE"),
         sql("INSERT INTO d1 (x) VALUES (1)").completes("INSERT 0 1"),
         sql("SELECT count(y) FROM d1").returns(&["1"]),
+        sql("SET TIME ZONE 'Europe/Berlin'").completes("SET"),
+        sql("BEGIN").completes("BEGIN"),
+        sql("INSERT INTO d2 (x) VALUES (1)").completes("INSERT 0 1"),
+        sql("INSERT INTO d3 (x) VALUES (1)").completes("INSERT 0 1"),
+        sql("SELECT d2.y = LOCALTIME, d3.y = CURRENT_TIME FROM d2, d3").returns(&["t|t"]),
+        sql("COMMIT").completes("COMMIT"),
     ];
 
     // Act
@@ -53,10 +59,16 @@ fn should_compare_rows_that_hold_a_timestamp() {
         "CREATE TABLE a (t TIMESTAMP)",
         "INSERT INTO a VALUES ('2026-01-02 03:04:05')",
     ]);
-    let statement = sql("SELECT (t, 1) = (t, 1) FROM a").returns(&["t"]);
+    let script = [
+        sql("SELECT (t, 1) = (t, 1) FROM a").returns(&["t"]),
+        sql("SET TIME ZONE 'Europe/Berlin'").completes("SET"),
+        sql("SELECT (t, 1) = (TIMESTAMPTZ '2026-01-02 02:04:05+00', 1) FROM a").returns(&["t"]),
+        sql("SELECT (t, 1) < (TIMESTAMP '2026-01-02 03:04:05.000001', 0) FROM a").returns(&["t"]),
+        sql("SELECT (t, 1) = (NULL::timestamp, 1) FROM a").returns(&["NULL"]),
+    ];
 
     // Act
-    let differences = database.differences(&[statement]);
+    let differences = database.differences(&script);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");

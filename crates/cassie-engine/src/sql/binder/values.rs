@@ -180,7 +180,15 @@ fn validate(
                     | DataType::Composite(_)
                     | DataType::Domain(_)
                     | DataType::Enum(_)
-                    | DataType::Extended(crate::types::extended::ExtendedType::Numeric(_))
+                    | DataType::Extended(
+                        crate::types::extended::ExtendedType::Numeric(_)
+                            | crate::types::extended::ExtendedType::Date
+                            | crate::types::extended::ExtendedType::Time { .. }
+                            | crate::types::extended::ExtendedType::TimeTz { .. }
+                            | crate::types::extended::ExtendedType::Timestamp { .. }
+                            | crate::types::extended::ExtendedType::TimestampTz { .. }
+                            | crate::types::extended::ExtendedType::Interval { .. }
+                    )
             ) && !crate::types::extended::operations::handles(data_type) =>
         {
             return Err(CassieError::Unsupported(

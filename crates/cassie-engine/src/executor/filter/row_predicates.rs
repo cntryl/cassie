@@ -32,7 +32,12 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
     for (left, right) in comparison.left.iter().zip(&comparison.right) {
         let left = eval_scalar_with_context(row, left, context)?;
         let right = eval_scalar_with_context(row, right, context)?;
-        match compare(&left, &right, comparison.op.null_safe())? {
+        match compare(
+            &left,
+            &right,
+            comparison.op.null_safe(),
+            super::temporal::context_controls(context),
+        )? {
             Some(std::cmp::Ordering::Equal) => {}
             Some(_) if equality => {
                 return Ok(ScalarValue::Bool(matches!(
@@ -69,12 +74,20 @@ fn compare(
     left: &ScalarValue,
     right: &ScalarValue,
     null_safe: bool,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Option<std::cmp::Ordering>, QueryError> {
     match (left, right) {
         (ScalarValue::Null, ScalarValue::Null) if null_safe => Ok(Some(std::cmp::Ordering::Equal)),
         (ScalarValue::Null, _) if null_safe => Ok(Some(std::cmp::Ordering::Less)),
         (_, ScalarValue::Null) if null_safe => Ok(Some(std::cmp::Ordering::Greater)),
         (ScalarValue::Null, _) | (_, ScalarValue::Null) => Ok(None),
+        (ScalarValue::Typed(_), ScalarValue::Typed(_)) => {
+            super::temporal::compare_scalars(left, right, controls)
+                .map(Some)
+                .ok_or_else(|| {
+                    QueryError::General("operator does not exist: incompatible row fields".into())
+                })
+        }
         (ScalarValue::Str(left), ScalarValue::Str(right)) => Ok(Some(left.cmp(right))),
         (ScalarValue::Bool(left), ScalarValue::Bool(right)) => Ok(Some(left.cmp(right))),
         (
@@ -98,9 +111,10 @@ pub(crate) fn field_result(
     left: &ScalarValue,
     op: RowComparisonOp,
     right: &ScalarValue,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     Ok(
-        compare(left, right, op.null_safe())?.map_or(ScalarValue::Null, |ordering| {
+        compare(left, right, op.null_safe(), controls)?.map_or(ScalarValue::Null, |ordering| {
             ScalarValue::Bool(match op {
                 RowComparisonOp::Eq | RowComparisonOp::IsNotDistinctFrom => ordering.is_eq(),
                 RowComparisonOp::NotEq | RowComparisonOp::IsDistinctFrom => !ordering.is_eq(),
@@ -132,7 +146,12 @@ pub(super) fn constant_decision<R: RowAccess + ?Sized>(
             super::constants::value(left, row, context)?,
             super::constants::value(right, row, context)?,
         ) {
-            if let ScalarValue::Bool(value) = field_result(&left, comparison.op, &right)? {
+            if let ScalarValue::Bool(value) = field_result(
+                &left,
+                comparison.op,
+                &right,
+                super::temporal::context_controls(context),
+            )? {
                 if value == is_or {
                     return Ok(Some(value));
                 }

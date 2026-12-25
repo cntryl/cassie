@@ -499,7 +499,12 @@ impl Folder<'_> {
                     self.folded_value(left_fold, left)?,
                     self.folded_value(right_fold, right)?,
                 ) {
-                    match filter::row_field_result(&left, comparison.op, &right)? {
+                    match filter::row_field_result(
+                        &left,
+                        comparison.op,
+                        &right,
+                        Some(self.controls),
+                    )? {
                         ScalarValue::Bool(value) if value == is_or => {
                             return Ok(Fold::Decided(Some(value)))
                         }

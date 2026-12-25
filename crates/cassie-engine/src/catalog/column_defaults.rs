@@ -8,7 +8,8 @@
 //! expression is rejected when the DDL is parsed.
 
 use cassie_core::types::extended::temporal::calendar::USECS_PER_DAY;
-use cassie_core::types::extended::temporal::TemporalSession;
+use cassie_core::types::extended::temporal::{TemporalSession, TimeTz};
+use cassie_core::types::extended::ExtendedType;
 use cassie_core::types::stored_text::stored_text;
 use cassie_core::types::typed::TypedValue;
 use cassie_core::types::DataType;
@@ -32,14 +33,24 @@ pub fn volatile_default_accepts(expression: &str, data_type: &DataType) -> bool 
             textual
                 || matches!(
                     data_type,
-                    DataType::Timestamp
+                    DataType::Date
+                        | DataType::Timestamp
                         | DataType::Extended(
-                            cassie_core::types::extended::ExtendedType::Timestamp { .. }
-                                | cassie_core::types::extended::ExtendedType::TimestampTz { .. }
+                            ExtendedType::Timestamp { .. } | ExtendedType::TimestampTz { .. }
                         )
                 )
         }
         VolatileDefault::CurrentDate => textual || matches!(data_type, DataType::Date),
+        VolatileDefault::CurrentTime | VolatileDefault::LocalTime => {
+            textual
+                || matches!(
+                    data_type,
+                    DataType::Time
+                        | DataType::Extended(
+                            ExtendedType::Time { .. } | ExtendedType::TimeTz { .. }
+                        )
+                )
+        }
         VolatileDefault::RandomUuid => textual || matches!(data_type, DataType::Uuid),
     }
 }
@@ -77,6 +88,11 @@ pub fn evaluate_volatile_default(
     let clock = match VolatileDefault::parse(expression)? {
         VolatileDefault::Now | VolatileDefault::CurrentTimestamp => TypedValue::TimestampTz(now),
         VolatileDefault::LocalTimestamp => TypedValue::Timestamp(local),
+        VolatileDefault::LocalTime => TypedValue::Time(local.rem_euclid(USECS_PER_DAY)),
+        VolatileDefault::CurrentTime => TypedValue::TimeTz(TimeTz {
+            time: local.rem_euclid(USECS_PER_DAY),
+            zone: -session.zone.offset_at(now),
+        }),
         VolatileDefault::CurrentDate => {
             TypedValue::Date(i32::try_from(local.div_euclid(USECS_PER_DAY)).ok()?)
         }

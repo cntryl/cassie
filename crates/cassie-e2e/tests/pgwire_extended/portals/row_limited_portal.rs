@@ -144,13 +144,10 @@ fn should_send_repeated_column_value_given_text_row_limited_portal() {
 
     // Assert
     let frames = &answers[0];
-    assert_eq!(support::row_description_names(frames).len(), 3);
+    assert_eq!(support::row_description_names(frames), ["title", "title"]);
     let rows = support::data_rows(frames);
     assert_eq!(rows.len(), 1);
-    assert_eq!(
-        rows[0][1..].to_vec(),
-        vec![Some("x".to_string()), Some("x".to_string())]
-    );
+    assert_eq!(rows[0], vec![Some("x".to_string()), Some("x".to_string())]);
 }
 
 fn command_tags(frames: &Frames) -> Vec<String> {

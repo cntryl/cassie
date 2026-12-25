@@ -672,12 +672,7 @@ fn should_keep_the_name_of_an_alias_id_beside_a_returned_star() {
         fixture::assert_success(&frames);
         assert_columns(
             &frames,
-            &[
-                ("id", 25, -1, -1),
-                ("_id", 25, -1, -1),
-                ("label", 25, -1, -1),
-                ("n", 23, 4, -1),
-            ],
+            &[("id", 25, -1, -1), ("label", 25, -1, -1), ("n", 23, 4, -1)],
             format,
             2 * usize::from(describe),
         );
@@ -686,21 +681,14 @@ fn should_keep_the_name_of_an_alias_id_beside_a_returned_star() {
         }
         let rows = wire::data_rows(&frames);
         assert_eq!(rows.len(), 1, "{sql}");
-        assert_eq!(rows[0].len(), 4, "{sql}");
+        assert_eq!(rows[0].len(), 3, "{sql}");
         assert_eq!(rows[0][0].as_deref(), Some("alpha"), "{sql}");
-        let identity = rows[0][1].as_ref().expect("wildcard identity");
-        assert!(!identity.is_empty(), "{sql}");
         let number = if format == 1 {
             &b"\0\0\0\x07"[..]
         } else {
             &b"7"[..]
         };
-        let expected = literal_output_payload(&[
-            Some(b"alpha"),
-            Some(identity.as_bytes()),
-            Some(b"alpha"),
-            Some(number),
-        ]);
+        let expected = literal_output_payload(&[Some(b"alpha"), Some(b"alpha"), Some(number)]);
         assert_eq!(fixture::data_row_payloads(&frames), vec![expected], "{sql}");
     }
 }

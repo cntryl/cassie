@@ -455,6 +455,15 @@ fn bind_query_source_with_lateral_fields(
             column_aliases,
         } => {
             let starred = super::column_list::starred(&source);
+            if starred && !column_aliases.is_empty() && !context.older_definitions.is_empty() {
+                // Lowering the subquery expands its star before the outer
+                // column list can see the original hidden field.
+                if super::aliases::source_identity_positions(&source, catalog, scope)
+                    .is_ok_and(|positions| !positions.is_empty())
+                {
+                    super::stored_definitions::refuse_hidden_list(context)?;
+                }
+            }
             let source = bind_query_source_with_lateral_fields(
                 *source,
                 catalog,

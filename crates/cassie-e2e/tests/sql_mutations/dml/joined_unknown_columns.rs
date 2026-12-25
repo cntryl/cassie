@@ -244,7 +244,7 @@ fn should_read_the_row_identity_of_the_source_a_write_joins() {
 
     // Act
     let by_alias =
-        fixture.rows("UPDATE held SET v = y.w FROM plain y WHERE held.id = y.k RETURNING y.id");
+        fixture.rows("UPDATE held SET v = y.w FROM plain y WHERE held.id = y.k RETURNING y._id");
     let by_name =
         fixture.rows("DELETE FROM held USING plain WHERE held.id = plain.k RETURNING plain._id");
 

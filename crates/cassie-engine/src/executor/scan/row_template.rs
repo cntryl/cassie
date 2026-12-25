@@ -7,9 +7,7 @@ use std::sync::Arc;
 use super::conversion::accounting::{add, has_semantic_metadata, mul, value_heap};
 use super::{field_data_type, json_to_typed_value, json_to_value};
 use crate::executor::batch::{BatchRow, SharedShape};
-use crate::types::row_identity::{
-    is_identity_reference, is_row_identity_column, ROW_IDENTITY_COLUMN,
-};
+use crate::types::row_identity::{is_identity_reference, ROW_IDENTITY_COLUMN};
 use crate::types::{ColumnName, DataType, Value};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::memory::retained::data_type_clone_bytes;
@@ -45,7 +43,9 @@ impl RowTemplate {
         let fields = schema
             .into_iter()
             .flat_map(|schema| &schema.fields)
-            .filter(|field| !is_row_identity_column(&field.name))
+            // Schema names are already stored spellings. A quoted "_ID" is a
+            // declared field, distinct from the exact physical key "_id".
+            .filter(|field| field.name != ROW_IDENTITY_COLUMN)
             .map(|field| TemplateField {
                 name: ColumnName::from(field.name.as_str()),
                 data_type: Some(field.data_type.clone()),

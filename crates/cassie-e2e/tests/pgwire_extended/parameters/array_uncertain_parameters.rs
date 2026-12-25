@@ -135,10 +135,9 @@ fn should_store_a_nested_array_of_a_selected_parameter_with_its_dimensions() {
     assert_eq!(found, expected);
 }
 
-/// The binder gives the array the type of the whole number, to which it would round
-/// the parameter. `PostgreSQL` stores `{1.5,1}`; #2604 asks for that.
+/// A fractional parameter beside an integer determines the array's common type.
 #[test]
-fn should_not_store_a_rounded_parameter_as_text() {
+fn should_keep_fractional_parameters_beside_an_integer_in_array_text() {
     // Arrange
     let writes = [
         "INSERT INTO w (n, {c}) VALUES (2, ARRAY[(SELECT $1), 1])",
@@ -147,22 +146,28 @@ fn should_not_store_a_rounded_parameter_as_text() {
          ON CONFLICT (n) DO UPDATE SET {c} = ARRAY[(SELECT $1), 1]",
         "UPDATE w SET {c} = ARRAY[1, (SELECT $1)] WHERE n = 1",
     ];
-    let cases = ["ta", "va", "tx"]
-        .into_iter()
-        .flat_map(|column| writes.map(|write| write.replace("{c}", column)))
-        .flat_map(|write| [(701, "1.5"), (1700, "2.50")].map(|given| (write.clone(), given, "n")))
-        .collect::<Vec<_>>();
+    let mut cases = Vec::new();
+    let mut expected = Vec::new();
+    for (column, read) in [("ta", "ta::text"), ("va", "va::text"), ("tx", "tx")] {
+        for write in writes {
+            for (oid, value) in [(701, "1.5"), (1700, "2.50")] {
+                let sql = write.replace("{c}", column);
+                let stored = if write.contains("(SELECT $1), 1") {
+                    format!("{{{value},1}}")
+                } else {
+                    format!("{{1,{value}}}")
+                };
+                expected.push((sql.clone(), oid, stored));
+                cases.push((sql, (oid, value), read));
+            }
+        }
+    }
 
     // Act
     let found = outcomes(cases);
 
     // Assert
-    let stored = found
-        .iter()
-        .filter(|(.., outcome)| outcome != "error 22P02")
-        .collect::<Vec<_>>();
-    assert_eq!(found.len(), 24);
-    assert!(stored.is_empty(), "{stored:?}");
+    assert_eq!(found, expected);
 }
 
 #[test]

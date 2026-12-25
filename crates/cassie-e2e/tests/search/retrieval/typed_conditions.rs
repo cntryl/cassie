@@ -3,9 +3,7 @@
 //! by itself held the stored text, so `n > 1` on a NUMERIC column found nothing.
 
 use super::support_read_equivalence::{sql, with_fixture};
-use super::support_typed_search::{
-    create_marks, create_types, wrong_answers, TypedTable, CONDITIONS, SUBQUERIES,
-};
+use super::support_typed_search::{create_types, wrong_answers, TypedTable};
 
 const HYBRID: &str = "hybrid_score(search_score(body, 'alpha'), vector_score(v, '[1,0,0]'))";
 const RANKED: &str = "WHERE search(body, 'alpha') ORDER BY s DESC LIMIT 5";
@@ -37,7 +35,6 @@ fn should_keep_the_same_rows_for_a_typed_condition_on_every_text_plan() {
         let wrong = wrong_answers(
             cassie,
             session,
-            &CONDITIONS,
             &[
                 (&plain, table.to_owned()),
                 (&plain, read("plain", "")),
@@ -48,49 +45,6 @@ fn should_keep_the_same_rows_for_a_typed_condition_on_every_text_plan() {
                 (&indexed, read("indexed", "ORDER BY s DESC LIMIT 9")),
                 (&indexed, read("indexed", by_score)),
                 (&indexed, read("indexed", same_group)),
-            ],
-        );
-
-        // Assert
-        assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong.join("\n"));
-    });
-}
-
-#[test]
-fn should_run_the_subquery_of_a_condition_on_every_text_plan() {
-    with_fixture("subquery_text_conditions", |cassie, session| {
-        // Arrange
-        create_types(cassie, session);
-        create_marks(cassie, session);
-        let plain = TypedTable::create(cassie, session, "plain");
-        let indexed = TypedTable::create(cassie, session, "indexed");
-        for index in [
-            "CREATE INDEX indexed_body ON indexed USING fulltext (body)",
-            "CREATE INDEX indexed_group ON indexed (g)",
-        ] {
-            sql(cassie, session, index);
-        }
-        let read = |table: &str, tail: &str| {
-            format!(
-                "SELECT _id, search_score(body, 'alpha') AS s FROM {table} \
-                 WHERE search(body, 'alpha') AND ({{condition}}) {tail}"
-            )
-        };
-
-        // Act
-        let wrong = wrong_answers(
-            cassie,
-            session,
-            &SUBQUERIES,
-            &[
-                (&plain, read("plain", "")),
-                (&plain, read("plain", "ORDER BY s DESC LIMIT 9")),
-                (&indexed, read("indexed", "")),
-                (&indexed, read("indexed", "ORDER BY s DESC LIMIT 9")),
-                (
-                    &indexed,
-                    read("indexed", "AND g = 7 ORDER BY s DESC LIMIT 9"),
-                ),
             ],
         );
 
@@ -124,7 +78,6 @@ fn should_keep_the_same_rows_for_a_typed_condition_on_every_hybrid_plan() {
         let wrong = wrong_answers(
             cassie,
             session,
-            &CONDITIONS,
             &[
                 (&plain, read("plain", "ORDER BY s DESC LIMIT 9")),
                 (&indexed, read("indexed", "ORDER BY s DESC")),

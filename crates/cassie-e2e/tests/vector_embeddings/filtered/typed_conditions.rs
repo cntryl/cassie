@@ -4,9 +4,7 @@
 //! nothing.
 
 use super::support_read_equivalence::{sql, with_fixture};
-use super::support_typed_search::{
-    create_marks, create_types, wrong_answers, TypedTable, CONDITIONS, SUBQUERIES,
-};
+use super::support_typed_search::{create_types, wrong_answers, TypedTable};
 use super::support_vector_filtered::Counters;
 use cassie::types::Value;
 
@@ -41,7 +39,6 @@ fn should_keep_the_same_rows_for_a_typed_condition_on_every_vector_plan() {
         let wrong = wrong_answers(
             cassie,
             session,
-            &CONDITIONS,
             &[
                 (&plain, read("plain", "ORDER BY s")),
                 (&plain, read("plain", "ORDER BY s LIMIT 9")),
@@ -53,42 +50,6 @@ fn should_keep_the_same_rows_for_a_typed_condition_on_every_vector_plan() {
                 (&ivf, read("ivf", "ORDER BY s LIMIT 9")),
                 (&ivf, read("ivf", same_group)),
                 (&ivf, read("ivf", &same_group_by_distance)),
-            ],
-        );
-
-        // Assert
-        assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong.join("\n"));
-    });
-}
-
-#[test]
-fn should_run_the_subquery_of_a_condition_on_every_vector_plan() {
-    with_fixture("subquery_vector_conditions", |cassie, session| {
-        // Arrange
-        create_types(cassie, session);
-        create_marks(cassie, session);
-        let plain = TypedTable::create(cassie, session, "plain");
-        let hnsw = TypedTable::create(cassie, session, "hnsw");
-        for index in [
-            "CREATE INDEX hnsw_v ON hnsw USING hnsw (v vector_l2_ops)",
-            "CREATE INDEX hnsw_g ON hnsw (g)",
-        ] {
-            sql(cassie, session, index);
-        }
-        let read = |table: &str, tail: &str| {
-            format!("SELECT _id, {DISTANCE} AS s FROM {table} WHERE ({{condition}}) {tail}")
-        };
-
-        // Act
-        let wrong = wrong_answers(
-            cassie,
-            session,
-            &SUBQUERIES,
-            &[
-                (&plain, read("plain", "ORDER BY s")),
-                (&plain, read("plain", "ORDER BY s LIMIT 9")),
-                (&hnsw, read("hnsw", "ORDER BY s LIMIT 9")),
-                (&hnsw, read("hnsw", "AND g = 7 ORDER BY s LIMIT 9")),
             ],
         );
 

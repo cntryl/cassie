@@ -85,9 +85,6 @@ pub(super) fn execute_scored_search_top_k(
         }
         return execute_hybrid_top_k(cassie, session, user_functions, params, &spec, controls);
     }
-    if filter_runs_subquery(plan, user_functions) {
-        return Ok(None);
-    }
     if let Some(spec) = fulltext_filtered_topk::ranked_filtered_top_k_spec(plan, params) {
         return fulltext_filtered_topk::execute_ranked_filtered_top_k(
             cassie,
@@ -115,17 +112,6 @@ pub(super) fn execute_scored_search_top_k(
         .map(Some);
     }
     Ok(None)
-}
-
-/// Whether the condition runs a subquery. The rows that a search tests by
-/// itself cannot do that, so the ordinary read answers such a query.
-fn filter_runs_subquery(
-    plan: &LogicalPlan,
-    user_functions: &HashMap<String, FunctionMeta>,
-) -> bool {
-    plan.filter.as_ref().is_some_and(|filter| {
-        super::exists_correlated::contains_exists_or_routine_subquery(filter, user_functions)
-    })
 }
 
 #[derive(Clone)]

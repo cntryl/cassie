@@ -67,9 +67,6 @@ pub(crate) fn execute_vector_distance_top_k(
     if spec.limit == 0 {
         return Ok(Some(Vec::new()));
     }
-    if super::filter_runs_subquery(plan, user_functions) {
-        return Ok(None);
-    }
 
     if session.is_some_and(|session| session.has_collection_changes(&spec.collection)) {
         diagnostics::record_transaction_overlay_exact_fallback(

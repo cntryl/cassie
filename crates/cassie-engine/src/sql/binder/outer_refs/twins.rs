@@ -5,6 +5,7 @@
 
 use super::super::stored_definitions::refuse_other_reading;
 use super::columns::{alias_name, table_qualifier};
+use super::schemas::Meaning;
 use super::{column, Level, Walk};
 use crate::catalog::canonical_identifier_component;
 use crate::sql::ast::{Expr, IdentifierPath, QuerySource};
@@ -24,6 +25,17 @@ struct Rename {
     depth: usize,
     name: String,
     private: String,
+    origin: Origin,
+}
+
+/// What got a private name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Alias,
+    /// A table or `WITH` query without an alias.
+    Table,
+    /// A table beside another one of its name.
+    Apart,
 }
 
 impl Renames {
@@ -35,15 +47,39 @@ impl Renames {
         self.entries.truncate(mark);
     }
 
-    fn add(&mut self, depth: usize, name: String) -> String {
+    fn add(&mut self, depth: usize, name: String, origin: Origin) -> String {
         let private = format!("__cassie_twin_{}", self.allocated);
         self.allocated += 1;
         self.entries.push(Rename {
             depth,
             name,
             private: private.clone(),
+            origin,
         });
         private
+    }
+
+    /// A private name for a table beside another one of its name.
+    pub(super) fn add_apart(&mut self, depth: usize, name: String) -> String {
+        self.add(depth, name, Origin::Apart)
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub(super) fn is_apart(&self, private: &str) -> bool {
+        self.entries
+            .iter()
+            .any(|rename| rename.private == private && rename.origin == Origin::Apart)
+    }
+
+    /// The name that `private` stands for, and whether no alias gave it.
+    pub(super) fn replaced(&self, private: &str) -> Option<(&str, bool)> {
+        self.entries
+            .iter()
+            .find(|rename| rename.private == private)
+            .map(|rename| (rename.name.as_str(), rename.origin != Origin::Alias))
     }
 
     /// The name a relation had before it got `private`, else `private`.
@@ -55,11 +91,13 @@ impl Renames {
     }
 
     /// The newest entry wins: a derived table is walked at the depth of the
-    /// level that reads it.
+    /// level that reads it. A name that two tables share finds neither.
     fn find(&self, depth: usize, name: &str) -> Option<&str> {
         self.entries
             .iter()
-            .rfind(|rename| rename.depth == depth && rename.name == name)
+            .rfind(|rename| {
+                rename.depth == depth && rename.name == name && rename.origin != Origin::Apart
+            })
             .map(|rename| rename.private.as_str())
     }
 }
@@ -137,7 +175,7 @@ fn rename_alias(
     let name = alias_name(alias);
     let found = contested(&name, nested);
     if found {
-        *alias = renames.add(depth, name);
+        *alias = renames.add(depth, name, Origin::Alias);
     }
     found
 }
@@ -154,7 +192,7 @@ fn wrap(
         let table = std::mem::replace(source, QuerySource::SingleRow);
         *source = QuerySource::Aliased {
             source: Box::new(table),
-            alias: renames.add(depth, name),
+            alias: renames.add(depth, name, Origin::Table),
             column_aliases: Vec::new(),
         };
     }
@@ -175,7 +213,12 @@ pub(super) fn rename_target(
         .map_or_else(|| table_qualifier(table), canonical_identifier_component);
     let found = contested(&name, nested) || (name.starts_with('"') && !nested.is_empty());
     if found {
-        *alias = Some(renames.add(depth, name));
+        let origin = if alias.is_some() {
+            Origin::Alias
+        } else {
+            Origin::Table
+        };
+        *alias = Some(renames.add(depth, name, origin));
     }
     found
 }
@@ -184,7 +227,7 @@ impl Walk<'_> {
     /// Writes a reference to a renamed relation with its private name, cast to
     /// the column's type where parameter typing needs it.
     pub(super) fn rename_reference(
-        &self,
+        &mut self,
         expr: &mut Expr,
         local: &Level,
     ) -> Result<(), CassieError> {
@@ -208,12 +251,22 @@ impl Walk<'_> {
     /// that relation. A qualifier means the relation of exactly its name in the
     /// innermost level that has one.
     pub(super) fn renamed(
-        &self,
+        &mut self,
         name: &str,
         local: &Level,
     ) -> Result<Option<(usize, String)>, CassieError> {
-        if self.renames.entries.is_empty() {
+        let mut levels = self.enclosing.iter().chain(std::iter::once(local));
+        let has_schema = name.bytes().filter(|byte| *byte == b'.').count() > 1;
+        if self.renames.is_empty() && !has_schema && !levels.any(|level| level.repeated) {
             return Ok(None);
+        }
+        match self.meaning(name, local)? {
+            Meaning::Private(depth, name) => return Ok(Some((depth, name))),
+            Meaning::Written(table) => {
+                self.schemas_read.extend(table);
+                return Ok(None);
+            }
+            Meaning::Open => {}
         }
         let Ok(path) = ColumnIdentifierPath::parse(name) else {
             return Ok(None);
@@ -228,16 +281,30 @@ impl Walk<'_> {
             (path.field_lookup_key(), None)
         };
         for depth in (0..=self.enclosing.len()).rev() {
-            let relations = self.relations(self.enclosing.get(depth).unwrap_or(local));
-            let shadowed = relations.iter().any(|relation| {
-                relation.qualifier == qualifier
-                    || field.is_none()
-                        && relation
-                            .columns
-                            .iter()
-                            .any(|column| column.is_named(&qualifier))
-            });
-            if shadowed {
+            let level = self.enclosing.get(depth).unwrap_or(local);
+            let relations = self.relations(level);
+            if field.is_none() {
+                let columns = || relations.iter().flat_map(|relation| &relation.columns);
+                if columns().any(|column| column.is_named(&qualifier)) {
+                    return Ok(None);
+                }
+                // A relation whose columns are not known could have that one.
+                let known = relations
+                    .iter()
+                    .all(|relation| !relation.columns.is_empty());
+                let private = if known {
+                    self.row_apart(&qualifier, level)?
+                } else {
+                    None
+                };
+                if private.is_some() {
+                    return Ok(private.map(|private| (depth, private)));
+                }
+            }
+            if relations
+                .iter()
+                .any(|relation| relation.qualifier == qualifier)
+            {
                 return Ok(None);
             }
             if let Some(private) = self.renames.find(depth, &qualifier) {
@@ -255,7 +322,13 @@ impl Walk<'_> {
     /// Whether an older version could have read `name` from a level below
     /// `depth`: it took a name in any case for any relation, or for a column
     /// where the reference is a `whole_row`.
-    fn taken_below(&self, depth: usize, name: &str, whole_row: bool, local: &Level) -> bool {
+    pub(super) fn taken_below(
+        &self,
+        depth: usize,
+        name: &str,
+        whole_row: bool,
+        local: &Level,
+    ) -> bool {
         let folded = name.trim_matches('"');
         (depth + 1..=self.enclosing.len()).any(|inner| {
             self.relations(self.enclosing.get(inner).unwrap_or(local))

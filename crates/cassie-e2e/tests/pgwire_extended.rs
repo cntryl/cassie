@@ -85,12 +85,22 @@ mod utility_values;
 #[path = "pgwire_extended/mutations/quoted_source_aliases.rs"]
 mod quoted_source_aliases;
 
+#[path = "pgwire_extended/mutations/ambiguous_table_names.rs"]
+mod ambiguous_table_names;
 #[path = "pgwire_extended/mutations/capital_sources.rs"]
 mod capital_sources;
 #[path = "pgwire_extended/mutations/qualified_quoted_tables.rs"]
 mod qualified_quoted_tables;
+#[path = "pgwire_extended/mutations/schema_references.rs"]
+mod schema_references;
+#[path = "pgwire_extended/mutations/schema_twin_sources.rs"]
+mod schema_twin_sources;
+#[path = "pgwire_extended/mutations/source_whole_rows.rs"]
+mod source_whole_rows;
 #[path = "pgwire_extended/mutations/unaliased_sources.rs"]
 mod unaliased_sources;
+#[path = "pgwire_extended/mutations/untyped_null_sources.rs"]
+mod untyped_null_sources;
 
 #[path = "pgwire_extended/mutations/joined_unknown_columns.rs"]
 mod prepared_joined_unknown_columns;

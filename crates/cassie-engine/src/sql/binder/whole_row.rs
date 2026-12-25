@@ -84,7 +84,7 @@ fn scope_for(
     })
 }
 
-fn row_constructor(args: Vec<Expr>) -> Expr {
+pub(super) fn row_constructor(args: Vec<Expr>) -> Expr {
     Expr::Function(Box::new(FunctionCall {
         name: ROW_CONSTRUCTOR_FUNCTION.into(),
         args,
@@ -598,7 +598,7 @@ pub(super) fn rewrite(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    returning::rewrite(&mut statement.statement, catalog, context);
+    returning::rewrite(&mut statement.statement, catalog, context)?;
     let QueryStatement::Select(select) = &mut statement.statement else {
         return Ok(());
     };

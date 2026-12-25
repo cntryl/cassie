@@ -19,6 +19,8 @@ mod joined;
 mod mutations;
 #[path = "commands/source_columns.rs"]
 mod source_columns;
+#[path = "commands/source_rows.rs"]
+mod source_rows;
 #[path = "commands/star_columns.rs"]
 mod star_columns;
 #[path = "commands/write_names.rs"]
@@ -26,9 +28,11 @@ mod write_names;
 #[path = "commands/write_qualifiers.rs"]
 mod write_qualifiers;
 use super::sequence_relations::written_relation;
+use super::outer_refs::untyped_nulls;
 use mutations::infer_row_image_aliases;
 pub(super) use mutations::{bind_merge, bind_truncate};
 pub(super) use write_names::{check_table_expression, stored_spelling};
+pub(super) use source_rows::SourceRows;
 use write_names::{check_target_only, Write};
 pub(super) use write_qualifiers::prepare as prepare_write_names;
 
@@ -106,7 +110,9 @@ pub(super) fn bind_insert(
     )?;
 
     if let InsertSource::Select(select) = statement.source {
+        let untyped = untyped_nulls::inserted(&select, (catalog, context));
         let source = bind_select(*select, catalog, &super::CteScope::default(), context)?;
+        untyped_nulls::refuse(&untyped, &statement.columns, &schema)?;
         statement.source = InsertSource::Select(Box::new(source));
     }
 

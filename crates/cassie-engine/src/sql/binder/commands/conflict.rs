@@ -1,5 +1,6 @@
 //! `INSERT ... ON CONFLICT` target inference and `DO UPDATE` validation.
 
+use super::super::outer_refs::untyped_nulls;
 use super::super::{
     unique_index_without_keys, validate_expression, validate_function_calls, BindingContext,
     Catalog, CollectionSchema, Expr, HashSet, IndexDefinition,
@@ -102,6 +103,11 @@ pub(super) fn bind_on_conflict(
                     column.clone_from(&declared.name);
                 }
             }
+            untyped_nulls::validate_rows(
+                &on_conflict.update_row_subqueries,
+                schema,
+                (catalog, context),
+            )?;
         }
     }
     Ok(())

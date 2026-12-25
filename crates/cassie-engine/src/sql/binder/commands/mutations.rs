@@ -8,6 +8,7 @@
 use super::super::boolean_bindings::{row_image_fields, source_types};
 use super::super::boolean_contexts::{resolve_nested_source, retain_resolved_relations};
 use super::super::sequence_relations::{truncated_relation, written_relation};
+use super::super::outer_refs::untyped_nulls;
 use super::super::{
     bind_select, coalesce_results::ResultTypes, virtual_views, wildcard, BindingContext, Catalog,
     CollectionSchema, CteScope, Expr, HashMap, HashSet, SelectItem,
@@ -175,6 +176,7 @@ pub(super) fn bind_mutation_source(
         });
     let scope = (catalog, context);
     let sources = write_names::sources(&source.source, &ctes, &mut fields, wanted, scope);
+    let untyped = untyped_nulls::source_columns(&source.source, &ctes, scope);
     let mut select = select_over(source.source.clone(), ctes);
     select.projection = fields
         .iter()
@@ -212,7 +214,9 @@ pub(super) fn bind_mutation_source(
         data_type: field.data_type.clone(),
         nullable: true,
     });
-    let types = types.with_extra_fields(named.collect());
+    let types = types
+        .with_extra_fields(named.collect())
+        .with_untyped_nulls(untyped);
     // Later typing reads the written source; have it read the same tables.
     let found = found_relations(&source.source, &bound.ctes, (catalog, context))?;
     retain_resolved_relations(&mut source.source, &found);
@@ -727,6 +731,7 @@ pub(in crate::sql::binder) fn bind_merge(
                 for (assignment, columns) in row_subqueries.iter_mut().zip(columns) {
                     assignment.columns = columns;
                 }
+                untyped_nulls::validate_rows(row_subqueries, &schema, (catalog, context))?;
             }
             MergeAction::Insert {
                 columns, values, ..

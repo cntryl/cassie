@@ -4,7 +4,8 @@
 use super::super::{cte_bodies, resolve_relation_path, select, values, wildcard};
 use crate::catalog::Catalog;
 use crate::sql::ast::{
-    CommonTableExpression, CteQuery, IdentifierPath, QuerySource, SelectItem, SelectStatement,
+    CommonTableExpression, CteQuery, Expr, IdentifierPath, QuerySource, SelectItem,
+    SelectStatement, SubqueryKind,
 };
 use crate::sql::ColumnIdentifierPath;
 use crate::types::row_identity::{LEGACY_ID_COLUMN, ROW_IDENTITY_COLUMN};
@@ -16,11 +17,17 @@ pub(super) struct Column {
     name: String,
     /// `None` where only binding knows the type.
     pub(super) data_type: Option<DataType>,
+    /// Whether it is only a `NULL` that nothing gives a type.
+    pub(super) untyped: bool,
 }
 
 impl Column {
     pub(super) fn new(name: String, data_type: Option<DataType>) -> Self {
-        Self { name, data_type }
+        Self {
+            name,
+            data_type,
+            untyped: false,
+        }
     }
 
     /// A name is a stored spelling, or a quoted key from a column list.
@@ -39,7 +46,7 @@ impl Column {
     }
 
     /// The name as a reference writes it.
-    fn key(&self) -> String {
+    pub(super) fn key(&self) -> String {
         if self.name.starts_with('"') {
             self.name.clone()
         } else {
@@ -151,7 +158,7 @@ impl Sources<'_> {
     }
 
     /// Adds the relations of a `FROM` item with all their columns.
-    fn sides(&self, source: &QuerySource, found: &mut Vec<Relation>) {
+    pub(super) fn sides(&self, source: &QuerySource, found: &mut Vec<Relation>) {
         match source {
             QuerySource::Join { left, right, .. } => {
                 self.sides(left, found);
@@ -230,7 +237,9 @@ impl Sources<'_> {
                 rename(&mut columns, column_aliases);
                 (alias_name(alias), (columns, hidden))
             }
-            QuerySource::Subquery { alias, select, .. } => (alias_name(alias), self.output(select)),
+            QuerySource::Subquery { alias, select, .. } => {
+                (alias_name(alias), self.output(select, true))
+            }
             QuerySource::TableFunction { name, .. } => {
                 let columns =
                     select::table_function_columns(source)
@@ -244,7 +253,12 @@ impl Sources<'_> {
                 (name.clone(), (columns.collect(), false))
             }
             QuerySource::Values { rows } => {
-                let columns = values::names(rows).map(|name| Column::new(name, None));
+                let columns = values::names(rows).enumerate().map(|(index, name)| Column {
+                    untyped: rows
+                        .iter()
+                        .all(|row| matches!(row.get(index), Some(Expr::Null))),
+                    ..Column::new(name, None)
+                });
                 (String::new(), (columns.collect(), false))
             }
             QuerySource::TableSample { .. } | QuerySource::Join { .. } | QuerySource::SingleRow => {
@@ -271,7 +285,7 @@ impl Sources<'_> {
             CteQuery::Recursive { base, .. } => base,
         };
         let (mut columns, hidden) = cte_bodies::select_view(body)
-            .map_or_else(|| (Vec::new(), false), |view| earlier.output(&view));
+            .map_or_else(|| (Vec::new(), false), |view| earlier.output(&view, true));
         if !cte.aliases.iter().any(|alias| alias == "*") {
             rename(&mut columns, &cte.aliases);
         }
@@ -397,8 +411,9 @@ impl Sources<'_> {
     }
 
     /// The columns that `select` returns, and whether a `*` of it passes a row
-    /// identity on.
-    fn output(&self, select: &SelectStatement) -> (Vec<Column>, bool) {
+    /// identity on. A `NULL` that it lists itself is untyped only if `listed`:
+    /// that of an assigned query can take the type of its column.
+    pub(super) fn output(&self, select: &SelectStatement, listed: bool) -> (Vec<Column>, bool) {
         let relations = self.selected(select);
         let mut columns = Vec::new();
         let mut hidden = false;
@@ -421,16 +436,53 @@ impl Sources<'_> {
                     );
                 }
                 SelectItem::Column { name, .. } => {
-                    columns.push(Column::new(label(item), type_of(name, &relations)));
+                    let read = column_named(name, &relations);
+                    columns.push(Column {
+                        name: label(item),
+                        data_type: read.and_then(|column| column.data_type.clone()),
+                        untyped: read.is_some_and(|column| column.untyped),
+                    });
                 }
-                SelectItem::Function { .. }
-                | SelectItem::Expr { .. }
-                | SelectItem::WindowFunction { .. } => {
+                SelectItem::Expr { expr, .. } => columns.push(Column {
+                    untyped: match expr {
+                        Expr::Null => listed,
+                        expr => self.within(select, |sources| sources.is_untyped(expr, &relations)),
+                    },
+                    ..Column::new(label(item), None)
+                }),
+                SelectItem::Function { .. } | SelectItem::WindowFunction { .. } => {
                     columns.push(Column::new(label(item), None));
                 }
             }
         }
+        if let Some(set) = select
+            .set
+            .as_ref()
+            .filter(|_| columns.iter().any(|column| column.untyped))
+        {
+            let (right, _) = self.within(select, |sources| sources.output(&set.right, listed));
+            for (column, right) in columns.iter_mut().zip(right) {
+                column.untyped &= right.untyped;
+            }
+        }
         (columns, hidden)
+    }
+
+    /// Whether `expr` is only a `NULL` that nothing gives a type.
+    pub(super) fn is_untyped(&self, expr: &Expr, relations: &[Relation]) -> bool {
+        match expr {
+            Expr::Null => true,
+            Expr::Column(name) => {
+                column_named(name, relations).is_some_and(|column| column.untyped)
+            }
+            Expr::Subquery(subquery) if matches!(subquery.kind, SubqueryKind::Scalar) => {
+                cte_bodies::select_view(&subquery.query).is_some_and(|query| {
+                    let (columns, _) = self.output(&query, true);
+                    columns.first().is_some_and(|column| column.untyped)
+                })
+            }
+            _ => false,
+        }
     }
 }
 
@@ -560,11 +612,10 @@ pub(super) fn table_qualifier(path: &IdentifierPath) -> String {
         })
 }
 
-/// The type of the column that `name` reads from `relations`.
-fn type_of(name: &str, relations: &[Relation]) -> Option<DataType> {
+/// The column that `name` reads from `relations`.
+fn column_named<'r>(name: &str, relations: &'r [Relation]) -> Option<&'r Column> {
     named(relations, name)
         .into_iter()
         .flat_map(|relation| &relation.columns)
         .find(|column| column.is_named(name))
-        .and_then(|column| column.data_type.clone())
 }

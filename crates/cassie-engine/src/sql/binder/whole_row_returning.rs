@@ -1,22 +1,24 @@
-//! In the `RETURNING` of a write, the name of the target stands for its row,
-//! as the name of a table does in a `SELECT` (#2225). The row is built from the
-//! columns qualified by that name, so that a source with columns of the same
-//! names does not make them ambiguous.
+//! In the `RETURNING` of a write, the name of the target or of a source stands
+//! for its row, as the name of a table does in a `SELECT` (#2225, #2272). The
+//! row is built from the columns qualified by that name, so that a relation with
+//! columns of the same names does not make them ambiguous.
 
 use super::super::boolean_contexts::resolve_nested_source;
+use super::super::commands::SourceRows;
 use super::super::{wildcard, BindingContext, Catalog, Expr, HashMap, QuerySource, SelectItem};
 use super::row_constructor;
 use crate::sql::ast::{
-    CastIdentity, CommonTableExpression, CteQuery, IdentifierPath, QueryStatement,
+    CastIdentity, CommonTableExpression, CteQuery, IdentifierPath, MergeMatch, QueryStatement,
 };
 use crate::types::DataType;
+use cassie_runtime::CassieError;
 
 /// What a write can be read by in its `RETURNING` list.
 struct Written<'a> {
     table: &'a IdentifierPath,
     alias: Option<&'a str>,
-    /// The `FROM` or `USING` source, with the `WITH` queries it can read.
-    source: Option<(&'a QuerySource, &'a [CommonTableExpression])>,
+    /// The `FROM` or `USING` source.
+    source: Option<SourceRows<'a>>,
 }
 
 /// The row of the target and the name that stands for it.
@@ -27,7 +29,11 @@ struct TargetRow {
 }
 
 /// Rewrites the writes of `statement`, those in its `WITH` queries included.
-pub(super) fn rewrite(statement: &mut QueryStatement, catalog: &Catalog, context: &BindingContext) {
+pub(super) fn rewrite(
+    statement: &mut QueryStatement,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
     let (written, returning) = match statement {
         QueryStatement::Explain(explain) => {
             return rewrite(&mut explain.statement.statement, catalog, context);
@@ -36,7 +42,7 @@ pub(super) fn rewrite(statement: &mut QueryStatement, catalog: &Catalog, context
             return rewrite_queries(&mut select.ctes, catalog, context);
         }
         QueryStatement::Insert(insert) => {
-            rewrite_queries(&mut insert.ctes, catalog, context);
+            rewrite_queries(&mut insert.ctes, catalog, context)?;
             let written = Written {
                 table: &insert.table,
                 alias: insert.alias.as_deref(),
@@ -45,59 +51,77 @@ pub(super) fn rewrite(statement: &mut QueryStatement, catalog: &Catalog, context
             (written, &mut insert.returning)
         }
         QueryStatement::Update(update) => {
-            rewrite_queries(&mut update.ctes, catalog, context);
-            let queries = update.ctes.as_slice();
-            let source = update.from.as_ref();
+            rewrite_queries(&mut update.ctes, catalog, context)?;
+            let source = update.from.as_ref().map(|from| SourceRows {
+                source: &from.source,
+                queries: &update.ctes,
+                may_lack: false,
+            });
             let written = Written {
                 table: &update.table,
                 alias: update.alias.as_deref(),
-                source: source.map(|from| (&from.source, queries)),
+                source,
             };
             (written, &mut update.returning)
         }
         QueryStatement::Delete(delete) => {
-            rewrite_queries(&mut delete.ctes, catalog, context);
-            let queries = delete.ctes.as_slice();
-            let source = delete.using.as_ref();
+            rewrite_queries(&mut delete.ctes, catalog, context)?;
+            let source = delete.using.as_ref().map(|using| SourceRows {
+                source: &using.source,
+                queries: &delete.ctes,
+                may_lack: false,
+            });
             let written = Written {
                 table: &delete.table,
                 alias: delete.alias.as_deref(),
-                source: source.map(|using| (&using.source, queries)),
+                source,
             };
             (written, &mut delete.returning)
         }
         QueryStatement::Merge(merge) => {
-            rewrite_queries(&mut merge.ctes, catalog, context);
+            rewrite_queries(&mut merge.ctes, catalog, context)?;
+            let source = SourceRows {
+                source: &merge.source.source,
+                queries: &merge.ctes,
+                may_lack: merge
+                    .clauses
+                    .iter()
+                    .any(|clause| clause.kind == MergeMatch::NotMatchedBySource),
+            };
             let written = Written {
                 table: &merge.table,
                 alias: merge.alias.as_deref(),
-                source: Some((&merge.source.source, merge.ctes.as_slice())),
+                source: Some(source),
             };
             (written, &mut merge.returning)
         }
-        _ => return,
+        _ => return Ok(()),
     };
     if returning.is_empty() {
-        return;
+        return Ok(());
     }
-    let Some(target) = written.target_row(catalog, context) else {
-        return;
+    let target = written.target_row(catalog, context);
+    let row = |name: &str| match (&target, &written.source) {
+        (Some(target), _) if target.is_named(name) => Ok(Some(target.row.clone())),
+        (_, Some(source)) => source.row(name, written.table, (catalog, context)),
+        _ => Ok(None),
     };
-    for item in returning.iter_mut() {
-        target.rewrite_item(item);
-    }
+    returning
+        .iter_mut()
+        .try_for_each(|item| rewrite_item(item, &row))
 }
 
 fn rewrite_queries(
     queries: &mut [CommonTableExpression],
     catalog: &Catalog,
     context: &BindingContext,
-) {
+) -> Result<(), CassieError> {
     for query in queries {
         if let CteQuery::Simple(statement) = &mut query.query {
-            rewrite(&mut statement.statement, catalog, context);
+            rewrite(&mut statement.statement, catalog, context)?;
         }
     }
+    Ok(())
 }
 
 impl Written<'_> {
@@ -143,7 +167,10 @@ impl Written<'_> {
     /// Whether the source has a relation or a column called `name`, or columns
     /// that cannot be told.
     fn source_uses(&self, name: &str, catalog: &Catalog, context: &BindingContext) -> bool {
-        let Some((source, queries)) = self.source else {
+        let Some(SourceRows {
+            source, queries, ..
+        }) = self.source
+        else {
             return false;
         };
         let mut relations = Vec::new();
@@ -193,36 +220,36 @@ impl TargetRow {
     fn is_named(&self, written: &str) -> bool {
         written.eq_ignore_ascii_case(&self.name) || written == self.qualifier
     }
+}
 
-    fn rewrite_expr(&self, expr: &mut Expr) {
-        match expr {
-            Expr::Column(written) if self.is_named(written) => *expr = self.row.clone(),
-            other => {
-                let _ = other.try_visit_children_mut::<()>(|child| {
-                    self.rewrite_expr(child);
-                    Ok(())
-                });
-            }
+/// The row that a name stands for, if it does.
+type RowOf<'a> = dyn Fn(&str) -> Result<Option<Expr>, CassieError> + 'a;
+
+fn rewrite_expr(expr: &mut Expr, row: &RowOf<'_>) -> Result<(), CassieError> {
+    if let Expr::Column(name) = &*expr {
+        if let Some(found) = row(name)? {
+            *expr = found;
         }
+        return Ok(());
     }
+    expr.try_visit_children_mut(|child| rewrite_expr(child, row))
+}
 
-    fn rewrite_item(&self, item: &mut SelectItem) {
-        match item {
-            SelectItem::Column { name, alias } if self.is_named(name) => {
+fn rewrite_item(item: &mut SelectItem, row: &RowOf<'_>) -> Result<(), CassieError> {
+    match item {
+        SelectItem::Column { name, alias } => {
+            if let Some(expr) = row(name)? {
                 *item = SelectItem::Expr {
-                    expr: self.row.clone(),
+                    expr,
                     alias: Some(alias.take().unwrap_or_else(|| name.clone())),
                 };
             }
-            SelectItem::Expr { expr, .. } => self.rewrite_expr(expr),
-            SelectItem::Function { function, .. } => {
-                for argument in function.expressions_mut() {
-                    self.rewrite_expr(argument);
-                }
-            }
-            SelectItem::Column { .. }
-            | SelectItem::WindowFunction { .. }
-            | SelectItem::Wildcard => {}
+            Ok(())
         }
+        SelectItem::Expr { expr, .. } => rewrite_expr(expr, row),
+        SelectItem::Function { function, .. } => function
+            .expressions_mut()
+            .try_for_each(|argument| rewrite_expr(argument, row)),
+        SelectItem::WindowFunction { .. } | SelectItem::Wildcard => Ok(()),
     }
 }

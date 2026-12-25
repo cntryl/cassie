@@ -2,6 +2,7 @@
 //! `RETURNING` row images bind against the target joined to its source.
 
 use super::super::boolean_bindings::row_image_fields;
+use super::super::outer_refs::untyped_nulls;
 use super::super::{coalesce_results::ResultTypes, BindingContext, Catalog, HashSet};
 use super::mutations::{
     bind_assignments, bind_mutation_source, bind_predicate, bind_returning, resolve_target,
@@ -82,6 +83,7 @@ pub(super) fn bind_joined_update(
     for (assignment, columns) in statement.row_subqueries.iter_mut().zip(columns) {
         assignment.columns = columns;
     }
+    untyped_nulls::validate_rows(&statement.row_subqueries, &schema, (catalog, context))?;
     bind_predicate(
         statement.filter.as_mut(),
         &scope,

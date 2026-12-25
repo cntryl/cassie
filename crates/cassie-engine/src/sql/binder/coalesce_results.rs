@@ -37,6 +37,8 @@ pub(super) struct ResultTypes {
     origin: ColumnOrigin,
     is_write: bool,
     pub(super) untyped: super::source_bindings::Untyped,
+    /// The source columns of a write that are only an untyped `NULL`.
+    untyped_nulls: std::collections::HashSet<String>,
 }
 
 impl ResultTypes {
@@ -225,6 +227,19 @@ impl ResultTypes {
             self.schema.fields.push(bare);
         }
         self
+    }
+
+    pub(super) fn with_untyped_nulls(mut self, columns: std::collections::HashSet<String>) -> Self {
+        self.untyped_nulls = columns;
+        self
+    }
+
+    /// Whether `name` reads a source column that is only an untyped `NULL`.
+    pub(super) fn is_untyped_null(&self, name: &str) -> bool {
+        !self.untyped_nulls.is_empty()
+            && self
+                .untyped_nulls
+                .contains(&super::outer_refs::untyped_nulls::reference_key(name))
     }
 
     pub(super) fn with_excluded_fields(mut self, schema: &super::CollectionSchema) -> Self {
@@ -422,6 +437,7 @@ impl ResultTypes {
             contextual_parameters: false,
             resolved_coalesce_domains: false,
             graph: catalog.graph_descriptors(&context.database),
+            untyped_nulls: std::collections::HashSet::new(),
         })
     }
 

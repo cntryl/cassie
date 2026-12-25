@@ -657,11 +657,7 @@ impl Relations<'_> {
     /// Refuses a name that its clause cannot read.
     fn admit(&self, reference: &Reference<'_>) -> Result<(), CassieError> {
         let name = reference.name.as_str();
-        if name == "*"
-            || name.ends_with(".*")
-            || name.starts_with("__cassie")
-            || crate::sql::projection_slot::ProjectionSlot::parse(name).is_some()
-        {
+        if name == "*" || crate::sql::projection_slot::ProjectionSlot::parse(name).is_some() {
             return Ok(());
         }
         let Ok(column) = ColumnIdentifierPath::parse(name) else {
@@ -681,9 +677,11 @@ impl Relations<'_> {
             if reference.nested {
                 return Ok(());
             }
-            let found = self
-                .visible(reference.reach)
-                .any(|relation| relation.declares(&column))
+            // A name that Cassie wrote is known.
+            let found = name.starts_with("__cassie")
+                || self
+                    .visible(reference.reach)
+                    .any(|relation| relation.declares(&column))
                 || (reference.reach.sees_target() && self.target.identifies(&column));
             return found.then_some(()).ok_or_else(unknown);
         };
@@ -695,6 +693,9 @@ impl Relations<'_> {
             .filter(|relation| relation.names.contains(&qualifier))
             .peekable();
         if named.peek().is_some() {
+            if ColumnIdentifierPath::is_qualified_wildcard(name) {
+                return Ok(());
+            }
             let relation = named
                 .find(|relation| relation.declares(&column) || relation.identifies(&column))
                 .ok_or_else(unknown)?;

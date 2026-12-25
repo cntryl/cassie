@@ -464,6 +464,12 @@ pub(super) fn validate_selected_value(
             ));
         }
     }
+    super::outer_refs::untyped_nulls::validate_assignment(
+        expr,
+        types,
+        expected,
+        (catalog, context),
+    )?;
     if expected == Some(&DataType::Boolean) {
         require_boolean(expr, types, "Boolean assignment")?;
     }

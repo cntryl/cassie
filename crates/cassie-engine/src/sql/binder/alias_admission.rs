@@ -83,10 +83,13 @@ impl Walk<'_> {
         }
         Ok(())
     }
-    /// Re-parses a stored body with the catalog's type and domain names in scope.
+    /// Re-parses a stored body with the catalog's type and domain names in scope
+    /// and its references as binding will find them.
     fn reparse(&self, query: &str) -> Result<ParsedStatement, CassieError> {
-        crate::sql::parse_statement_in_catalog(self.catalog, self.context, query)
-            .map_err(|error| crate::app::sql_error(&error))
+        let mut parsed = crate::sql::parse_statement_in_catalog(self.catalog, self.context, query)
+            .map_err(|error| crate::app::sql_error(&error))?;
+        super::outer_refs::qualify(&mut parsed.statement, self.catalog, self.context)?;
+        Ok(parsed)
     }
 
     fn child(&self) -> Self {

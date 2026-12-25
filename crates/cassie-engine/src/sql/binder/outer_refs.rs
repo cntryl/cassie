@@ -5,9 +5,11 @@
 //! from the innermost query outwards, before it is any table's hidden row
 //! identity; it is written with its relation. A qualifier means the relation of
 //! exactly that name, so a relation that an inner one could be taken for gets a
-//! private name. The subqueries of a function body are read the same way, and
-//! there an argument `id` comes after every column. A procedure body is walked
-//! for the names that mean its arguments, and nothing else of it is rewritten.
+//! private name, and so do the tables of a write that have one name in several
+//! schemas. The subqueries of a function body are read the same way, and there
+//! an argument `id` comes after every column. A procedure
+//! body is walked for the names that mean its arguments, and nothing else of it
+//! is rewritten.
 
 #[path = "outer_refs/aggregates.rs"]
 mod aggregates;
@@ -17,8 +19,12 @@ mod arguments;
 mod columns;
 #[path = "outer_refs/derived.rs"]
 mod derived;
+#[path = "outer_refs/schemas.rs"]
+mod schemas;
 #[path = "outer_refs/twins.rs"]
 mod twins;
+#[path = "outer_refs/untyped_nulls.rs"]
+pub(super) mod untyped_nulls;
 
 pub(crate) use arguments::bind_arguments;
 
@@ -98,6 +104,8 @@ struct Level {
     clause: Clause,
     /// A `SELECT` that reads one row without conditions.
     single: bool,
+    /// Two of its items have one name.
+    repeated: bool,
 }
 
 impl Level {
@@ -161,6 +169,8 @@ struct Walk<'a> {
     /// The names that the relations walked so far answer to.
     seen: Vec<String>,
     renames: Renames,
+    /// The full names of the tables that a reference names with their schema.
+    schemas_read: Vec<String>,
     /// The aggregates whose arguments are being walked.
     readings: Vec<Reading>,
     changed: bool,
@@ -178,6 +188,7 @@ impl<'a> Walk<'a> {
             ctes: Vec::new(),
             seen: Vec::new(),
             renames: Renames::default(),
+            schemas_read: Vec::new(),
             readings: Vec::new(),
             changed: false,
         }
@@ -234,6 +245,7 @@ impl<'a> Walk<'a> {
 
     fn level(&self, sources: Vec<QuerySource>) -> Level {
         Level {
+            repeated: schemas::share_a_name(&sources, &self.renames),
             sources,
             ctes: self.ctes.len(),
             shared: false,
@@ -289,10 +301,15 @@ impl<'a> Walk<'a> {
         // A bare `id` sort or group key names the output column of that label,
         // unless that column is the bare `id` itself.
         let relabelled = select.projection.iter().any(relabels_id);
+        // A name that two tables have can still be that of an output column.
+        let shared = select.projection.iter().filter(|_| local.repeated);
+        let shared: Vec<_> = shared.map(label).collect();
         let labels = self.argument_labels(&select.projection);
         let names_output = |expr: &Expr| {
             matches!(expr, Expr::Column(name)
-                if (relabelled && is_bare_id(name)) || arguments::names_label(&labels, name))
+                if (relabelled && is_bare_id(name))
+                    || names_label(name, &shared)
+                    || arguments::names_label(&labels, name))
         };
         for item in &mut select.projection {
             self.item(item, &listed)?;
@@ -324,6 +341,7 @@ impl<'a> Walk<'a> {
         if let Some(set) = &mut select.set {
             self.select(&mut set.right)?;
         }
+        self.write_schemas(&mut select.source);
         Ok(())
     }
 
@@ -663,6 +681,11 @@ impl<'a> Walk<'a> {
     }
 
     fn update_clauses(&mut self, update: &mut UpdateStatement) -> Result<(), CassieError> {
+        if let Some(from) = &mut update.from {
+            let written = target(&update.table, update.alias.as_deref());
+            let private = self.separate(Some(written), &mut from.source)?;
+            update.alias = private.or(update.alias.take());
+        }
         let mut sources = vec![target(&update.table, update.alias.as_deref())];
         if let Some(from) = &mut update.from {
             self.source(&mut from.source, &mut Vec::new())?;
@@ -693,9 +716,12 @@ impl<'a> Walk<'a> {
         if let Some(filter) = &mut update.filter {
             self.expr(filter, &level.without("WHERE"))?;
         }
-        let returned = level.without("RETURNING");
-        for item in &mut update.returning {
-            self.item(item, &returned)?;
+        self.returning(&mut update.returning, &level)?;
+        if let Some(from) = &mut update.from {
+            self.write_schemas(&mut from.source);
+        }
+        if update.alias.is_none() {
+            self.write_schema(&mut update.table);
         }
         Ok(())
     }
@@ -726,6 +752,11 @@ impl<'a> Walk<'a> {
     }
 
     fn delete_clauses(&mut self, delete: &mut DeleteStatement) -> Result<(), CassieError> {
+        if let Some(using) = &mut delete.using {
+            let written = target(&delete.table, delete.alias.as_deref());
+            let private = self.separate(Some(written), &mut using.source)?;
+            delete.alias = private.or(delete.alias.take());
+        }
         let mut sources = vec![target(&delete.table, delete.alias.as_deref())];
         if let Some(using) = &mut delete.using {
             self.source(&mut using.source, &mut Vec::new())?;
@@ -735,9 +766,12 @@ impl<'a> Walk<'a> {
         if let Some(filter) = &mut delete.filter {
             self.expr(filter, &level.without("WHERE"))?;
         }
-        let returned = level.without("RETURNING");
-        for item in &mut delete.returning {
-            self.item(item, &returned)?;
+        self.returning(&mut delete.returning, &level)?;
+        if let Some(using) = &mut delete.using {
+            self.write_schemas(&mut using.source);
+        }
+        if delete.alias.is_none() {
+            self.write_schema(&mut delete.table);
         }
         Ok(())
     }
@@ -804,8 +838,10 @@ impl<'a> Walk<'a> {
     }
 
     fn merge_clauses(&mut self, merge: &mut MergeStatement) -> Result<(), CassieError> {
-        self.source(&mut merge.source.source, &mut Vec::new())?;
         let target = target(&merge.table, merge.alias.as_deref());
+        self.refuse_target_name(&target, &merge.source.source)?;
+        self.separate(None, &mut merge.source.source)?;
+        self.source(&mut merge.source.source, &mut Vec::new())?;
         let source = merge.source.source.clone();
         let both = self.level(vec![target.clone(), source.clone()]);
         let source_only = self.level(vec![source]);
@@ -842,9 +878,10 @@ impl<'a> Walk<'a> {
                 MergeAction::Delete | MergeAction::DoNothing => {}
             }
         }
-        let returned = both.without("RETURNING");
-        for item in &mut merge.returning {
-            self.item(item, &returned)?;
+        self.returning(&mut merge.returning, &both)?;
+        self.write_schemas(&mut merge.source.source);
+        if merge.alias.is_none() {
+            self.write_schema(&mut merge.table);
         }
         Ok(())
     }
@@ -868,6 +905,17 @@ fn is_bare_id(name: &str) -> bool {
         .eq_ignore_ascii_case(LEGACY_ID_COLUMN)
         && ColumnIdentifierPath::parse(name)
             .is_ok_and(|path| !path.is_qualified() && path.field_lookup_key() == LEGACY_ID_COLUMN)
+}
+
+/// Whether `name` is one of the output names `labels`.
+fn names_label(name: &str, labels: &[String]) -> bool {
+    !labels.is_empty()
+        && ColumnIdentifierPath::parse(name).is_ok_and(|path| {
+            !path.is_qualified()
+                && labels
+                    .iter()
+                    .any(|label| path.matches_field_name(label.trim_matches('"')))
+        })
 }
 
 /// Whether `item` is an output column `id` that is not the bare `id` itself.

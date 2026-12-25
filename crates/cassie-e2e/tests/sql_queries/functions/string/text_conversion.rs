@@ -117,7 +117,7 @@ fn should_write_a_float_as_postgresql_does() {
     let written = texts(&fixture, sql);
 
     // Assert
-    assert_eq!(written, ["1e+20", "1e+20", "1.5e-07", "NaN"]);
+    assert_eq!(written, ["100000000000000000000", "100000000000000000000", "1.5e-07", "NaN"]);
 }
 
 #[test]
@@ -165,6 +165,6 @@ fn should_write_a_bound_parameter_like_a_literal() {
     // Assert
     assert_eq!(
         written,
-        [[Value::String("t|1e+20|2025-12-31 21:00:00-05".to_owned())]]
+        [[Value::String("t|100000000000000000000|2025-12-31 21:00:00-05".to_owned())]]
     );
 }

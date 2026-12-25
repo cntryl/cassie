@@ -12,9 +12,19 @@ use super::{Expr, FunctionMeta, HashMap, QueryError};
 use crate::catalog::{Catalog, ViewMeta, Volatility};
 use crate::executor::filter::expression_contains_unresolved_routine_subquery;
 use crate::sql::ast::{
-    DeleteStatement, InsertConflictAction, InsertSource, InsertStatement, MergeAction,
+    ArraySubscript, DeleteStatement, InsertConflictAction, InsertSource, InsertStatement, MergeAction,
     MergeStatement, SelectItem, UpdateStatement,
 };
+
+fn subscript_exprs(subscript: &ArraySubscript) -> Vec<&Expr> {
+    match subscript {
+        ArraySubscript::Index(index) => vec![index],
+        ArraySubscript::Slice { lower, upper } => lower
+            .iter()
+            .chain(upper.iter())
+            .collect(),
+    }
+}
 
 /// Whether evaluating `expr` runs a subquery, its own or one in a function
 /// that it calls.
@@ -34,7 +44,8 @@ pub(super) fn update_needs_join(
             .assignments
             .iter()
             .map(|(_, value)| value)
-            .chain(&update.filter)
+            .chain(update.filter.iter())
+            .chain(update.array_targets.iter().flat_map(|target| &target.subscripts).flat_map(subscript_exprs))
             .any(|expr| runs_subqueries(expr, functions))
 }
 
@@ -55,11 +66,19 @@ pub(super) fn check_update(
     functions: &HashMap<String, FunctionMeta>,
     update: &UpdateStatement,
 ) -> Result<(), QueryError> {
-    let expressions = update
+    let mut expressions: Vec<&Expr> = update
         .assignments
         .iter()
         .map(|(_, value)| value)
-        .chain(&update.filter);
+        .chain(update.filter.iter())
+        .collect();
+    expressions.extend(
+        update
+            .array_targets
+            .iter()
+            .flat_map(|target| &target.subscripts)
+            .flat_map(subscript_exprs),
+    );
     refuse_reading_the_target(
         catalog,
         functions,

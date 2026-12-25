@@ -15,6 +15,9 @@ pub(super) fn evaluate_time_bucket(args: &[Value]) -> Result<Value, QueryError> 
     }
 
     let width_ns = duration_width_ns(&args[0])?;
+    if let Some(infinity) = infinity_text(&args[1]) {
+        return Ok(Value::String(infinity));
+    }
     let timestamp_ns = timestamp_arg_ns("time_bucket", &args[1])?;
     let origin_ns = if args.len() == 3 {
         timestamp_arg_ns("time_bucket", &args[2])?
@@ -73,6 +76,23 @@ fn duration_width_ns(value: &Value) -> Result<i128, QueryError> {
         .ok_or_else(|| QueryError::General("time_bucket width overflow".to_string()))
 }
 
+fn infinity_text(value: &Value) -> Option<String> {
+    let raw = match value {
+        Value::String(text) => text.as_str(),
+        Value::Typed(typed) => {
+            return crate::types::extended::temporal_legacy_text(typed)
+                .filter(|text| {
+                    let text = text.trim().to_ascii_lowercase();
+                    text == "infinity" || text == "-infinity"
+                })
+                .map(|text| text.trim().to_ascii_lowercase());
+        }
+        _ => return None,
+    };
+    let text = raw.trim().to_ascii_lowercase();
+    (text == "infinity" || text == "-infinity").then_some(text)
+}
+
 fn parse_duration_parts(raw: &str) -> Result<(i128, String), QueryError> {
     let value = raw.trim();
     if value.is_empty() {
@@ -114,7 +134,10 @@ fn timestamp_arg_ns(name: &str, value: &Value) -> Result<i128, QueryError> {
 fn parse_timestamp_utc(raw: &str) -> Result<i128, QueryError> {
     crate::types::temporal::parse_timestamp_utc(raw.trim())
         .map(OffsetDateTime::unix_timestamp_nanos)
-        .map_err(|_| QueryError::General("invalid time_bucket timestamp".to_string()))
+        .map_err(|_| QueryError::General(format!(
+            "time_bucket timestamp out of range: \"{}\"",
+            raw.trim()
+        )))
 }
 
 fn floor_div(value: i128, divisor: i128) -> i128 {

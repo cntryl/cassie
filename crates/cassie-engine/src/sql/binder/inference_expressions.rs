@@ -193,7 +193,11 @@ pub(super) fn infer_array_constructor_type(
         }
         let argument_type =
             infer_expr_type(argument, source_schema, user_functions, parameter_types)?;
-        element_type = common_case_type(element_type, argument_type)?;
+        element_type = crate::executor::filter::temporal::arrays::common_type(
+            &element_type,
+            &argument_type,
+        )
+        .or_else(|| common_case_type(element_type, argument_type))?;
     }
     if element_type == DataType::Null {
         element_type = DataType::Text;

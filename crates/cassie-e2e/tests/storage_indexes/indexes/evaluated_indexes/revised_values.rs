@@ -64,7 +64,7 @@ fn should_rebuild_an_old_index_of_a_value_that_is_computed_otherwise() {
     let rebuilt = server.entries("p");
     let found = [
         "SELECT id FROM p WHERE concat(b) = 't'",
-        "SELECT id FROM p WHERE 'v' || f = 'v1e+20'",
+        "SELECT id FROM p WHERE 'v' || f = 'v100000000000000000000'",
         "SELECT id FROM p WHERE na @> '{1.0}'::numeric[] ORDER BY id",
     ]
     .map(|sql| server.ids(sql));

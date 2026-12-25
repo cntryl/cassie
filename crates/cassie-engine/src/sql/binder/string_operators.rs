@@ -39,6 +39,22 @@ pub(super) fn resolve(
         return Ok(());
     }
     if left.is_some_and(DataType::is_json) || right.is_some_and(DataType::is_json) {
+        let text_side = |kind: Option<&DataType>| {
+            kind.is_none_or(|kind| {
+                matches!(kind, DataType::Null)
+                    || matches!(kind.flattened(), DataType::Text | DataType::Char { .. } | DataType::Varchar { .. })
+            })
+        };
+        if left == Some(&DataType::Json)
+            && (text_side(right) || right == Some(&DataType::Json))
+        {
+            return Ok(());
+        }
+        if right == Some(&DataType::Json)
+            && (text_side(left) || left == Some(&DataType::Json))
+        {
+            return Ok(());
+        }
         if [left, right]
             .into_iter()
             .flatten()
@@ -105,6 +121,36 @@ pub(super) fn qualify(
             }
         }
         return;
+    }
+    if *op == BinaryOp::Concat {
+        if matches!(left_type, Some(DataType::Char { .. })) {
+            cast(left, DataType::Text, left_type.cloned());
+        }
+        if matches!(right_type, Some(DataType::Char { .. })) {
+            cast(right, DataType::Text, right_type.cloned());
+        }
+    }
+    if *op == BinaryOp::Concat && left_type == Some(&DataType::Json) {
+        if matches!(right, Expr::StringLiteral(_))
+            || matches!(right_type, Some(DataType::Text | DataType::Char { .. } | DataType::Varchar { .. } | DataType::Null))
+            || right_type == Some(&DataType::Json)
+        {
+            cast(left, DataType::Text, Some(DataType::Json));
+            if matches!(right, Expr::Param(_)) {
+                cast(right, DataType::Text, right_type.cloned());
+            }
+        }
+    }
+    if *op == BinaryOp::Concat && right_type == Some(&DataType::Json) {
+        if matches!(left, Expr::StringLiteral(_))
+            || matches!(left_type, Some(DataType::Text | DataType::Char { .. } | DataType::Varchar { .. } | DataType::Null))
+            || left_type == Some(&DataType::Json)
+        {
+            cast(right, DataType::Text, Some(DataType::Json));
+            if matches!(left, Expr::Param(_)) {
+                cast(left, DataType::Text, left_type.cloned());
+            }
+        }
     }
     let json_left = left_type.is_some_and(DataType::is_json);
     let json_right = right_type.is_some_and(DataType::is_json);

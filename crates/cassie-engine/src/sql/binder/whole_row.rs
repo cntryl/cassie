@@ -53,6 +53,13 @@ fn scope_for(
         cassie_catalog::user_types::relation_row_type_unconstrained(catalog, &canonical)?;
     let schema = catalog.get_schema(&canonical)?;
     let binding = alias.map_or_else(|| crate::catalog::local_name(&canonical), str::to_owned);
+    let listed = if catalog.get_view(&canonical).is_some()
+        || catalog.get_materialized_projection(&canonical).is_some()
+    {
+        &[][..]
+    } else {
+        listed
+    };
     Some(RowScope {
         binding: binding.to_ascii_lowercase(),
         row_type,

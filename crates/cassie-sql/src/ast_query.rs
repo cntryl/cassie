@@ -472,6 +472,12 @@ pub enum CastIdentity {
     Scalar,
     /// NUMERIC/DECIMAL has no qualified exact carrier in the current runtime.
     Numeric,
+    /// Assignment coercion applies width, padding and overflow rules rather
+    /// than the SQL explicit-cast form.
+    Assignment,
+    /// `pg_typeof` substitutes the argument's resolved type OID without
+    /// converting the aggregate or scalar value it wraps.
+    TypeOf(i64),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

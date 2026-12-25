@@ -1,7 +1,7 @@
 //! Source-aware scalar casts, shared by runtime and semantic constants.
 use super::{cast_scalar, DataType, QueryError, ScalarValue};
 use crate::sql::binder::assignment_casts;
-use crate::types::{extended::ExtendedType, Value};
+use crate::types::{extended::ExtendedType, typed::TypedValue, Value};
 
 pub(super) fn scalar(
     value: &ScalarValue,
@@ -221,6 +221,36 @@ fn formatted_text_cast(
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Option<ScalarValue>, QueryError> {
     if matches!(target, DataType::Text | DataType::Varchar { .. }) {
+        if let ScalarValue::Typed(typed) = value {
+            if source.is_some_and(|kind| {
+                matches!(
+                    kind.flattened(),
+                    DataType::Date
+                        | DataType::Time
+                        | DataType::Timestamp
+                        | DataType::Extended(
+                            ExtendedType::Date
+                                | ExtendedType::Time { .. }
+                                | ExtendedType::TimeTz { .. }
+                                | ExtendedType::Timestamp { .. }
+                                | ExtendedType::TimestampTz { .. }
+                                | ExtendedType::Interval { .. }
+                        )
+                )
+            }) {
+                let session = super::temporal::session_of(controls);
+                return Ok(Some(ScalarValue::Str(typed.text_in(&session))));
+            }
+        }
+        if matches!(source, Some(DataType::Extended(ExtendedType::Inet))) {
+            if let ScalarValue::Typed(TypedValue::Inet(address)) = value {
+                return Ok(Some(ScalarValue::Str(format!(
+                    "{}/{}",
+                    crate::types::extended::network::format_address(*address),
+                    address.bits
+                ))));
+            }
+        }
         if source == Some(&DataType::Float) {
             if let ScalarValue::Float(value) = value {
                 return cast_scalar(
@@ -280,6 +310,11 @@ fn jsonb_text(
     value: &ScalarValue,
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
+    if let ScalarValue::Str(text) = value {
+        return crate::types::jsonb::canonical_with_controls(text, controls)
+            .map(ScalarValue::Str)
+            .map_err(Into::into);
+    }
     let document = super::json_concat::as_json_document(value)?;
     let ScalarValue::Json(text) = document else {
         return Ok(ScalarValue::Null);

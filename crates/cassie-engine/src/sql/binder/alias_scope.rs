@@ -184,10 +184,13 @@ fn rename_alias_references(
     let rewrite = |expr: &mut Expr| *expr = with_carriers(expr, aliases, scalar_names);
     for item in &mut select.projection {
         match item {
-            SelectItem::Column { name, .. } => {
+            SelectItem::Column { name, alias } => {
                 if let Some(carrier) = aliases.get(name).filter(|_| {
                     !scalar_names.contains(&ColumnIdentifierPath::reference_field_key(name))
                 }) {
+                    if alias.is_none() {
+                        *alias = Some(name.clone());
+                    }
                     name.clone_from(carrier);
                 } else if let Some(carried) = carried_reference(name, aliases) {
                     *name = carried;

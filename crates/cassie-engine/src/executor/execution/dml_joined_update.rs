@@ -17,7 +17,7 @@ use super::{
     HashMap, QueryError, ReturningRows, Value,
 };
 use crate::executor::execution::subquery_runs::Subqueries;
-use crate::sql::ast::{DeleteStatement, SelectItem, UpdateStatement};
+use crate::sql::ast::{ArraySubscript, DeleteStatement, SelectItem, UpdateStatement};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
@@ -370,8 +370,21 @@ fn apply_joined_update(
     let (assignments, row_subqueries) =
         prepare_joined_assignments(scope, statement, source, target.qualifier)?;
     let assignments = stored_assignments(target.schema, &assignments);
-    let subqueries = Subqueries::of_write(assignments.iter().map(|(_, value)| value))
-        .and_statements(super::dml_row_subquery::statements(&row_subqueries));
+    let subscript_exprs = statement
+        .array_targets
+        .iter()
+        .flat_map(|target| &target.subscripts)
+        .flat_map(|subscript| match subscript {
+            ArraySubscript::Index(index) => vec![index],
+            ArraySubscript::Slice { lower, upper } => lower.iter().chain(upper.iter()).collect(),
+        });
+    let subqueries = Subqueries::of_write(
+        assignments
+            .iter()
+            .map(|(_, value)| value)
+            .chain(subscript_exprs),
+    )
+    .and_statements(super::dml_row_subquery::statements(&row_subqueries));
     let change = RowChange {
         assignments: &assignments,
         array_targets: &statement.array_targets,

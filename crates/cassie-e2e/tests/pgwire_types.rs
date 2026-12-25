@@ -194,6 +194,8 @@ mod support_sql_script;
 #[path = "issue_regressions/mod.rs"]
 mod issue_regressions;
 
+#[path = "issue_behavior/after_truncate.rs"]
+mod issue_behavior_after_truncate;
 #[path = "issue_behavior/busy_workers.rs"]
 mod issue_behavior_busy_workers;
 

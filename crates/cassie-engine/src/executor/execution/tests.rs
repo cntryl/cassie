@@ -68,13 +68,16 @@ fn should_detect_unordered_fulltext_fast_path_for_matching_search_query() {
     assert_eq!(spec.query.text, "alpha");
     assert_eq!(spec.query.syntax, cassie_search::query::SearchSyntax::Terms);
     assert_eq!(spec.score_column, "score");
-    assert_eq!(spec.columns.len(), 1);
+    let [scored::SearchProjection::Column { name, output_name }] = spec.projection.as_slice()
+    else {
+        panic!("expected one projected column");
+    };
     // `bench_documents` has no declared `id` field, so the bare `id`
     // reference was rewritten to the reserved internal identity `_id`
     // (see `planner::logical::rewrite_reserved_id_references`); the
     // display name is preserved as `id` via the rewrite's alias.
-    assert_eq!(spec.columns[0].name, "_id");
-    assert_eq!(spec.columns[0].output_name, "id");
+    assert_eq!(name, "_id");
+    assert_eq!(output_name, "id");
 }
 
 #[test]

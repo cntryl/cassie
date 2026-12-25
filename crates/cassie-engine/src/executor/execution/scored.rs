@@ -17,6 +17,8 @@ mod found_rows;
 mod fulltext_filtered_topk;
 #[path = "scored/fulltext_read.rs"]
 mod fulltext_read;
+#[cfg(test)]
+pub(super) use fulltext_read::SearchProjection;
 #[path = "scored/fulltext_topk.rs"]
 mod fulltext_topk;
 #[path = "scored/hybrid.rs"]

@@ -117,7 +117,7 @@ pub(super) fn rewrite(
     }
     if let Some(target) = &target {
         for item in &mut *returning {
-            let call = match item {
+            let call = match &*item {
                 SelectItem::Function { function, .. } => function,
                 SelectItem::Expr {
                     expr: Expr::Function(call),

@@ -80,7 +80,7 @@ fn strip_precision(normalized: &str) -> &str {
 /// Row-independent defaults that can be folded at DDL binding time. The
 /// parser represents an array constructor as a function with constant inputs.
 #[must_use]
-pub fn is_constant(expression: &crate::ast::Expr) -> bool {
+pub fn is_constant<A>(expression: &crate::ast::Expr<A>) -> bool {
     use crate::ast::Expr;
     !expression.any_descendant_or_self(&mut |node| match node {
         Expr::Column(_) | Expr::Exists(_) | Expr::Subquery(_) | Expr::Param(_) => true,

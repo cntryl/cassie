@@ -65,7 +65,6 @@ pub(super) async fn run_batch(
     let standalone = statement_count == 1;
     let mut active = None;
     for (index, (statement, parsed)) in statements.into_iter().zip(parsed).enumerate() {
-        operation = session.with_new_wire_operation();
         let session = &operation;
         let notice = statement_notice(&cassie, session, &parsed, standalone);
         if !session.is_transaction_active()

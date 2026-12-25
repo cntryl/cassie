@@ -280,6 +280,7 @@ fn apply_field_constraint(
         }
         "key" => return Err(SqlError::new("KEY without PRIMARY".to_string())),
         "default" => {
+            require_unassigned_column(constraint)?;
             *saw_constraint = true;
             let mut value = parts
                 .next()
@@ -305,6 +306,7 @@ fn apply_field_constraint(
             apply_references_constraint(parts, constraint, pending_constraint_name)?;
         }
         "generated" => {
+            require_unassigned_column(constraint)?;
             *saw_constraint = true;
             let (generation, _) = super::schema_identity::parse_identity_clause(parts)?;
             constraint.identity = Some(generation);
@@ -314,6 +316,20 @@ fn apply_field_constraint(
                 Some(super::schema_identity::parse_identity_options(token)?);
         }
         other => return Err(SqlError::new(format!("unsupported constraint '{other}'"))),
+    }
+    Ok(())
+}
+
+fn require_unassigned_column(constraint: &FieldConstraint) -> Result<(), SqlError> {
+    if constraint.identity.is_some()
+        || constraint.default_value.is_some()
+        || constraint.default_expression.is_some()
+        || constraint.default_sequence.is_some()
+    {
+        return Err(SqlError::syntax(format!(
+            "multiple value definitions for column \"{}\"",
+            constraint.field
+        )));
     }
     Ok(())
 }

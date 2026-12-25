@@ -76,6 +76,9 @@ fn should_refuse_two_definitions_of_the_value_of_a_column() {
              IDENTITY)",
         )
         .fails("42601"),
+        sql("CREATE TABLE a4 (id INT GENERATED ALWAYS AS IDENTITY DEFAULT 1)").fails("42601"),
+        sql("CREATE TABLE a5 (id INT DEFAULT NULL DEFAULT 1)").fails("42601"),
+        sql("CREATE TABLE a6 (id SERIAL GENERATED ALWAYS AS IDENTITY)").fails("42601"),
     ];
 
     // Act

@@ -209,7 +209,36 @@ impl UniqueRule {
         self.constraint.as_ref()
     }
 
-    pub(crate) fn violation(&self) -> CassieError {
+    pub(crate) fn violation(&self, key: &UniqueKey) -> CassieError {
+        if let KeySource::Index(index) = &self.definition.source {
+            let expressions = index.normalized_expressions();
+            if !expressions.is_empty() {
+                let labels = expressions
+                    .iter()
+                    .map(|expression| {
+                        crate::catalog::virtual_views::format_stored_expression(expression)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let values = key
+                    .values
+                    .iter()
+                    .map(|value| {
+                        value
+                            .as_str()
+                            .map_or_else(|| value.to_string(), str::to_owned)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let name = &self.violation.constraint;
+                return cassie_runtime::DiagnosticError::new(
+                    "23505",
+                    format!("duplicate key value violates unique constraint \"{name}\""),
+                )
+                .with_detail(format!("Key ({labels})=({values}) already exists."))
+                .into();
+            }
+        }
         let UniqueViolationDetails {
             table,
             column,
@@ -488,7 +517,7 @@ impl Cassie {
                 .is_some()
                 && !self.is_unique_key_contended(session, collection, rule, &key)
             {
-                return Err(rule.violation());
+                return Err(rule.violation(&key));
             }
         }
         Ok(())

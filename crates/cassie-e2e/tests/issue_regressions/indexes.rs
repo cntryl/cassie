@@ -35,14 +35,19 @@ fn should_name_the_expression_in_a_duplicate_key_error() {
         "CREATE UNIQUE INDEX t_u ON t (lower(email))",
         "INSERT INTO t VALUES (1, 'A@x')",
     ]);
-    let statement = sql("INSERT INTO t VALUES (2, 'a@x')")
-        .fails("23505")
-        .with_error_field('D', "Key (lower(email))=(a@x) already exists.")
-        .with_error_field('n', "t_u")
-        .with_error_field('c', "none");
+    let script = [
+        sql("INSERT INTO t VALUES (2, 'a@x')")
+            .fails("23505")
+            .with_error_field('D', "Key (lower(email))=(a@x) already exists.")
+            .with_error_field('n', "t_u")
+            .with_error_field('c', "none"),
+        sql("INSERT INTO t VALUES (2, 'A@X')")
+            .fails("23505")
+            .with_error_field('D', "Key (lower(email))=(a@x) already exists."),
+    ];
 
     // Act
-    let differences = database.differences(&[statement]);
+    let differences = database.differences(&script);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");

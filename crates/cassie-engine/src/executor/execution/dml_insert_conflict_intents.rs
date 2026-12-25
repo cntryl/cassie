@@ -272,7 +272,7 @@ impl ConflictResolution<'_> {
                 .unique_key_owner(session, table, rule, &key, Some(id))?;
             if let Some(owner) = owner {
                 if counts(rule, &owner)? {
-                    return Ok(Some(rule.violation()));
+                    return Ok(Some(rule.violation(&key)));
                 }
             }
         }

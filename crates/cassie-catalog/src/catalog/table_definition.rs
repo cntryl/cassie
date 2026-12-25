@@ -58,17 +58,31 @@ impl Catalog {
                 metadata.row_type_revision,
             )
         };
-        let composites =
-            stored(&self.state.schemas().read(), &name).map_or_else(Default::default, |schema| {
-                schema
-                    .fields
-                    .iter()
-                    .filter(|field| holds_composite(&field.data_type))
-                    .map(|field| field.data_type.clone())
-                    .collect()
-            });
-        let row_rules = stored(&self.state.objects().constraints.read(), &name)
+        let mut row_rules = stored(&self.state.objects().constraints.read(), &name)
             .map_or_else(Default::default, |constraints| row_rules(constraints));
+        let mut composites = Vec::new();
+        let mut domains = Vec::new();
+        if let Some(schema) = stored(&self.state.schemas().read(), &name) {
+            for field in &schema.fields {
+                if holds_composite(&field.data_type) {
+                    composites.push(field.data_type.clone());
+                }
+                if let Some(domain) = &field.domain {
+                    domains.push((field.name.clone(), domain.oid));
+                }
+            }
+        }
+        // ALTER DOMAIN updates the catalog independently of the column's
+        // descriptor. Compare only rules that apply to newly written values.
+        for (field, oid) in domains {
+            let domain = self.get_domain_type_by_oid(oid)?;
+            if domain.not_null {
+                row_rules.push(fingerprint(&("domain not null", &field, oid)));
+            }
+            for check in &domain.checks {
+                row_rules.push(fingerprint(&("domain check", &field, oid, &check.sql)));
+            }
+        }
         Some((
             name,
             TableDefinition {

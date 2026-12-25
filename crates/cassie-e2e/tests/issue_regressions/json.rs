@@ -7,10 +7,19 @@ use crate::support_sql_script::{sql, Database};
 fn should_join_a_json_value_as_text_with_the_concatenation_operator() {
     // Arrange
     let mut database = Database::with(&[]);
-    let statement = sql(r#"SELECT '{"a":1}'::json || '{"b":2}'"#).returns(&[r#"{"a":1}{"b":2}"#]);
+    let script = [
+        sql(r#"SELECT '{"a":1}'::json || '{"b":2}'"#).returns(&[r#"{"a":1}{"b":2}"#]),
+        sql(r#"SELECT '{"a": 1}'::json || $1"#)
+            .bind(&["!"])
+            .parameter_types(&[25])
+            .returns(&[r#"{"a": 1}!"#]),
+        sql("SELECT 'value=' || json_build_array(1)").returns(&["value=[1]"]),
+        sql("SELECT '1'::json || '2'::json").fails("42883"),
+        sql(r#"SELECT '{"a":1}'::jsonb || '{"b":2}'"#).returns(&[r#"{"a": 1, "b": 2}"#]),
+    ];
 
     // Act
-    let differences = database.differences(&[statement]);
+    let differences = database.differences(&script);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");
@@ -84,12 +93,18 @@ fn should_name_the_keys_of_a_whole_row_by_the_columns_of_the_table() {
     let mut database = Database::with(&[
         "CREATE TABLE g (x INT, y INT)",
         "INSERT INTO g VALUES (1, 2)",
+        "CREATE VIEW gv AS SELECT x, y FROM g",
         "CREATE TABLE j (d JSONB)",
         "INSERT INTO j SELECT to_jsonb(a) FROM g a(m, n)",
     ]);
     let script = [
         sql("SELECT d FROM j").returns(&[r#"{"x": 1, "y": 2}"#]),
         sql("SELECT to_jsonb(a) FROM g a(m, n)").returns(&[r#"{"x": 1, "y": 2}"#]),
+        sql("SELECT row_to_json(a) FROM gv a(m, n)").returns(&[r#"{"x":1,"y":2}"#]),
+        sql("SELECT row_to_json(a) FROM (SELECT x, y FROM g) a(m, n)")
+            .returns(&[r#"{"m":1,"n":2}"#]),
+        sql("WITH w AS (SELECT x, y FROM g) SELECT to_jsonb(a) FROM w a(m, n)")
+            .returns(&[r#"{"m": 1, "n": 2}"#]),
     ];
 
     // Act
@@ -115,6 +130,8 @@ fn should_keep_the_json_type_of_a_computed_column_of_a_derived_table() {
         sql("SELECT y.d->>'a' FROM (SELECT json_build_object('a', 1) AS d) y").returns(&["1"]),
         sql(r#"SELECT row_to_json(y) FROM (SELECT '{"a":1}'::json AS d) y"#)
             .returns(&[r#"{"d":{"a":1}}"#]),
+        sql(r#"SELECT row_to_json(y) FROM (SELECT '{"a":1}'::text AS d) y"#)
+            .returns(&[r#"{"d":"{\"a\":1}"}"#]),
         sql(
             "SELECT json_build_object('k', y.d) FROM dp CROSS JOIN LATERAL (SELECT \
              json_build_array(dp.id) AS d) y ORDER BY dp.id",
@@ -203,6 +220,8 @@ fn should_keep_json_agg_a_json_value_inside_other_functions() {
         sql("SELECT json_object_agg(id, n)->>'1' FROM t").returns(&["10"]),
         sql("SELECT json_agg(n)::jsonb FROM t").returns(&["[10, 20]"]),
         sql("SELECT to_json(json_agg(n)) FROM t").returns(&["[10, 20]"]),
+        sql("SELECT to_json(json_object_agg(id, n ORDER BY id)) FROM t")
+            .returns(&[r#"{ "1" : 10, "2" : 20 }"#]),
         sql("SELECT json_build_array(json_object_agg(id, n)) FROM t")
             .returns(&[r#"[{ "1" : 10, "2" : 20 }]"#]),
         sql("SELECT jsonb_build_object('a', json_agg(n)) FROM t").returns(&[r#"{"a": [10, 20]}"#]),
@@ -355,6 +374,8 @@ fn should_accept_the_null_clause_of_json_array() {
         .returns(&["[]|[]|jsonb"]),
         sql("SELECT JSON_ARRAY(SELECT n FROM t ORDER BY n NULL ON NULL RETURNING jsonb)")
             .returns(&["[10, null]"]),
+        sql("SELECT JSON_ARRAY(RETURNING json), json_build_array(NULL), jsonb_build_array(NULL)")
+            .returns(&["[]|[null]|[null]"]),
     ];
 
     // Act
@@ -380,6 +401,12 @@ fn should_take_a_key_from_the_result_of_a_json_function() {
         sql("SELECT coalesce(data, '{}') - 'a' FROM ev").returns(&["{}"]),
         sql("SELECT jsonb_object_agg(id, v) - '1' FROM ev").returns(&["{}"]),
         sql("SELECT to_jsonb(e.*) - 'data' FROM ev e").returns(&[r#"{"v": 4, "id": 1}"#]),
+        sql("SELECT jsonb_build_object('a', 1, 'b', 2) - $1")
+            .bind(&["a"])
+            .parameter_types(&[25])
+            .returns(&[r#"{"b": 2}"#]),
+        sql("SELECT nullif(data, '{}') - 'a', greatest(data, '{}') - 'a' FROM ev")
+            .returns(&["{}|{}"]),
     ];
 
     // Act

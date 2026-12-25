@@ -5,6 +5,7 @@ use crate::sql::{ast, functions};
 use crate::types::DataType;
 use cassie_runtime::CassieError;
 
+use super::super::function_inputs::{hashing_inputs, parameter_signature};
 use super::check_controls;
 use super::expressions::{common, oid};
 use super::{Fold, Frame, ParameterAdmissionError, Summary};
@@ -13,6 +14,8 @@ use super::{Fold, Frame, ParameterAdmissionError, Summary};
 mod bytea_overloads;
 #[path = "fold_functions/digest.rs"]
 mod digest;
+#[path = "fold_functions/math.rs"]
+mod math;
 #[path = "fold_functions/width_bucket.rs"]
 mod width_bucket;
 #[cfg(test)]
@@ -47,6 +50,10 @@ impl Fold<'_, '_> {
             return Ok(summary);
         }
         if let Some(oid) = fixed_result_oid(&function.name) {
+            let inputs = hashing_inputs(&function.name);
+            for (summary, &target) in self.summaries.values[frame.start..].iter_mut().zip(inputs) {
+                self.occurrences.coerce(summary, target, true)?;
+            }
             return Ok(Summary::known(oid));
         }
         if functions::function(&function.name).is_some_and(|metadata| {
@@ -323,6 +330,11 @@ impl Fold<'_, '_> {
     ) -> Result<Summary, ParameterAdmissionError> {
         if let Some(summary) = self.width_bucket_input_signature(function, metadata, frame)? {
             return Ok(summary);
+        }
+        if let Some(metadata) = metadata {
+            if let Some(summary) = self.numeric_inputs(metadata, frame)? {
+                return Ok(summary);
+            }
         }
         let signature = self.qualified_input_signature(function, metadata, frame);
         match signature {
@@ -605,12 +617,8 @@ impl Fold<'_, '_> {
                 })
         {
             Some(FunctionInputSignature::Positional(&[25, 25, 25]))
-        } else if let Some(functions::FunctionId::Math(math)) = metadata.map(|metadata| metadata.id)
-        {
-            functions::math::input_oids(math, function.args.len())
-                .map(FunctionInputSignature::Positional)
         } else {
-            metadata.and_then(|metadata| functions::input_signature(metadata.id))
+            metadata.and_then(|metadata| parameter_signature(metadata, function.args.len()))
         }
     }
 
@@ -629,6 +637,13 @@ impl Fold<'_, '_> {
         }
         for (summary, oid) in self.summaries.values[frame.start..].iter_mut().zip(oids) {
             check_controls(self.controls)?;
+            if oid == 0 {
+                continue;
+            }
+            if metadata.id == functions::FunctionId::Temporal {
+                self.occurrences.coerce(summary, oid, true)?;
+                continue;
+            }
             let accepted = match oid {
                 17 => matches!(summary.oid, 0 | 17 | 705),
                 // `name` has an implicit cast to `text`, as in PostgreSQL.
@@ -665,20 +680,19 @@ impl Fold<'_, '_> {
             self.occurrences.coerce(summary, oid, true)?;
         }
         if let functions::FunctionId::Math(math) = metadata.id {
-            let arguments = self.summaries.values[frame.start..]
-                .iter()
-                .take(function.args.len())
-                .map(|summary| {
-                    u32::try_from(summary.oid)
-                        .ok()
-                        .and_then(crate::types::builtin::parameter_builtin_for_oid)
-                        .map_or(DataType::Null, |metadata| metadata.kind.data_type())
-                })
-                .collect::<Vec<_>>();
-            let result = functions::math::result_type(math, &arguments);
-            return Ok(Summary::known(
-                i32::try_from(result.type_oid()).unwrap_or_default(),
-            ));
+            return Ok(self.math_output(math, frame));
+        }
+        if metadata.id == functions::FunctionId::Temporal {
+            let result =
+                functions::temporal::return_type(metadata.name, &function.args, &|index| {
+                    self.summaries
+                        .values
+                        .get(frame.start + index)
+                        .and_then(|summary| {
+                            crate::sql::binder::parameter_data_type_for_oid(summary.oid)
+                        })
+                });
+            return Ok(result.map_or_else(Summary::unqualified, |kind| Summary::known(oid(&kind))));
         }
         if metadata.id == functions::FunctionId::Json(functions::json::JsonFunction::VariadicArray)
         {
@@ -691,6 +705,7 @@ impl Fold<'_, '_> {
             functions::FunctionReturnType::Float => 701,
             functions::FunctionReturnType::Int => 23,
             functions::FunctionReturnType::IntArray => 1007,
+            functions::FunctionReturnType::TextArray => 1009,
             functions::FunctionReturnType::BigInt => 20,
             functions::FunctionReturnType::Boolean => 16,
             functions::FunctionReturnType::Json => 114,

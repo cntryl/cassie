@@ -94,6 +94,10 @@ fn should_treat_undeclared_parameters_as_postgresql_does() {
         sql("SELECT concat_ws(',', $1, 'x')")
             .bind(&["5"])
             .fails("42P18"),
+        sql("SELECT concat_ws($1, 'a', 'b')")
+            .bind(&["/"])
+            .parameter_types(&[25])
+            .returns(&["a/b"]),
         sql("SET work_mem = $1").bind(&["5"]).fails("42601"),
     ];
 
@@ -212,7 +216,15 @@ fn should_refuse_a_list_of_text_parameters_for_a_number_column() {
             .declare(&[25, 25])
             .bind(&["1", "2"])
             .fails("42883"),
+        sql("DELETE FROM k WHERE k = ANY($1)")
+            .declare(&[1009])
+            .bind(&["{1,2}"])
+            .fails("42883"),
         sql("SELECT count(*) FROM k").returns(&["3"]),
+        sql("DELETE FROM k WHERE k = ANY($1)")
+            .bind(&["{1,2}"])
+            .parameter_types(&[1007])
+            .completes("DELETE 2"),
     ];
 
     // Act
@@ -320,6 +332,14 @@ fn should_type_a_parameter_from_the_function_that_takes_it() {
             .bind(&["a,b"])
             .parameter_types(&[25])
             .returns(&["{a,b}"]),
+        sql("SELECT make_date($1, $2, $3) FROM u")
+            .bind(&["2024", "1", "2"])
+            .parameter_types(&[23, 23, 23])
+            .returns(&["2024-01-02"]),
+        sql("SELECT make_interval(secs => $1) FROM u")
+            .bind(&["1.5"])
+            .parameter_types(&[701])
+            .returns(&["00:00:01.5"]),
     ];
 
     // Act
@@ -393,6 +413,18 @@ fn should_accept_an_undeclared_parameter_in_the_source_of_a_write() {
             .parameter_types(&[25])
             .completes("UPDATE 1"),
         sql("SELECT n FROM k").returns(&["pp"]),
+        sql("WITH src AS (SELECT id, $1 AS f FROM gi) UPDATE k SET n = src.f FROM src WHERE k.id = src.id")
+            .bind(&["q"])
+            .parameter_types(&[25])
+            .completes("UPDATE 1"),
+        sql("MERGE INTO k USING (VALUES ($1, $2)) AS v(a, b) ON k.id = v.a::int WHEN MATCHED THEN UPDATE SET n = v.b")
+            .bind(&["1", "zz"])
+            .parameter_types(&[25, 25])
+            .completes("MERGE 1"),
+        sql("DELETE FROM k USING (SELECT $1 AS f) s WHERE k.n = s.f")
+            .bind(&["zz"])
+            .parameter_types(&[25])
+            .completes("DELETE 1"),
     ];
 
     // Act
@@ -427,6 +459,14 @@ fn should_accept_typed_parameters_in_a_from_function_of_a_write() {
             .bind(&[r#"[{"i":4}]"#])
             .completes("INSERT 0 1"),
         sql("SELECT id, t FROM q ORDER BY id").returns(&["1|a", "2|c", "3|d", "4|x"]),
+        sql("WITH src AS (SELECT * FROM unnest($1::int[]) AS u(i)) DELETE FROM q USING src WHERE q.id = src.i")
+            .bind(&["{2}"])
+            .parameter_types(&[1007])
+            .completes("DELETE 1"),
+        sql("MERGE INTO q USING unnest($1::int[]) AS u(i) ON q.id = u.i WHEN MATCHED THEN DELETE")
+            .bind(&["{1}"])
+            .parameter_types(&[1007])
+            .completes("MERGE 1"),
     ];
 
     // Act
@@ -446,10 +486,15 @@ fn should_type_a_parameter_beside_an_information_schema_column() {
          ordinal_position",
     )
     .bind(&["t"])
+    .parameter_types(&[25])
     .returns(&["id", "v"]);
+    let alias = sql("SELECT c.column_name FROM information_schema.columns c WHERE c.table_name = $1 AND c.ordinal_position = $2")
+        .bind(&["t", "2"])
+        .parameter_types(&[25, 23])
+        .returns(&["v"]);
 
     // Act
-    let differences = database.differences(&[statement]);
+    let differences = database.differences(&[statement, alias]);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");

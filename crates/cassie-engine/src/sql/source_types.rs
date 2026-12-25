@@ -136,7 +136,7 @@ fn aliased_field_type_map(
         }
     } else if column_aliases.is_empty() {
         if let ast::QuerySource::Collection(collection) = source {
-            for (field, data_type) in pg_catalog_view_field_type_map(collection) {
+            for (field, data_type) in virtual_view_field_type_map(collection) {
                 fields.insert(format!("{visible_qualifier}.{field}"), data_type.clone());
                 fields.insert(format!("{qualifier}.{field}"), data_type);
             }
@@ -252,21 +252,21 @@ fn collection_field_type_map(collection: &str, catalog: &crate::catalog::Catalog
     } else if let Some(schema) = catalog.get_schema(collection) {
         field_type_map(schema.fields.iter())
     } else {
-        pg_catalog_view_field_type_map(collection)
+        virtual_view_field_type_map(collection)
     }
 }
 
-/// Column types of a `pg_catalog` virtual view, so a parameter compared with
+/// Column types of a virtual view, so a parameter compared with
 /// one of its columns (`WHERE oid = $1`) takes that column's type as it does
 /// for a table column. Client type introspection depends on this.
-fn pg_catalog_view_field_type_map(collection: &str) -> FieldTypeMap {
+fn virtual_view_field_type_map(collection: &str) -> FieldTypeMap {
     let name = collection.trim().to_ascii_lowercase();
     let qualified = if name.contains('.') {
         name
     } else {
         format!("pg_catalog.{name}")
     };
-    if !qualified.starts_with("pg_catalog.") {
+    if !qualified.starts_with("pg_catalog.") && !qualified.starts_with("information_schema.") {
         return FieldTypeMap::new();
     }
     crate::catalog::virtual_views::schema(&qualified).map_or_default(|fields| {

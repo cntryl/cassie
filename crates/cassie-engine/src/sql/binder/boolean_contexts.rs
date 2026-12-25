@@ -659,6 +659,7 @@ fn validate_binary(
 ) -> Result<(), CassieError> {
     super::unknown_coercion::numeric_operands(left, op, right, types);
     enum_operands::qualify_quantified(op, left, right, types)?;
+    comparison_operands::validate_quantified(left, op, right, types)?;
     super::network_literals::qualify(op, left, right, types);
     if matches!(
         op,

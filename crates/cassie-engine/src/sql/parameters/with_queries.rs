@@ -49,7 +49,11 @@ pub(super) fn enter_write(
 fn enter_query(cte: &CommonTableExpression, catalog: &Catalog, oids: &mut ParameterInference) {
     match &cte.query {
         CteQuery::Simple(body) => {
-            infer_parameter_type_oids_query(&body.statement, catalog, oids);
+            if let QueryStatement::Select(select) = &body.statement {
+                super::inference::infer_source_select(select, catalog, oids);
+            } else {
+                infer_parameter_type_oids_query(&body.statement, catalog, oids);
+            }
             oids.with_queries.push(cte.clone());
         }
         CteQuery::Recursive {

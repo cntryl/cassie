@@ -93,6 +93,25 @@ pub(super) fn infer_select_parameter_type_oids(
     oids.with_queries.truncate(outer_with_queries);
 }
 
+/// A bare output of a derived table or a WITH query defaults to text after
+/// the rest of that query has had a chance to constrain the same parameter.
+pub(super) fn infer_source_select(
+    select: &ast::SelectStatement,
+    catalog: &crate::catalog::Catalog,
+    oids: &mut ParameterInference,
+) {
+    infer_select_parameter_type_oids(select, catalog, oids);
+    for item in &select.projection {
+        if let ast::SelectItem::Expr {
+            expr: ast::Expr::Param(index),
+            ..
+        } = item
+        {
+            set_parameter_type_oid(oids, *index, &DataType::Text);
+        }
+    }
+}
+
 pub(super) fn infer_source_parameter_type_oids(
     source: &ast::QuerySource,
     field_types: &FieldTypeMap,
@@ -107,8 +126,19 @@ pub(super) fn infer_source_parameter_type_oids(
             for expr in rows.iter().flatten() {
                 infer_parameter_type_oids_expr(expr, field_types, catalog, oids);
             }
+            if let Ok(schema) = binder::values::schema(rows, &Default::default(), &oids.oids) {
+                for row in rows {
+                    for (expr, field) in row.iter().zip(&schema.fields) {
+                        if let ast::Expr::Param(index) = expr {
+                            set_parameter_type_oid(oids, *index, &field.data_type);
+                        }
+                    }
+                }
+            }
         }
-
+        ast::QuerySource::TableFunction { function, .. } => {
+            infer_function_parameter_type_oids(function, field_types, catalog, oids);
+        }
         ast::QuerySource::Aliased { source, .. } => {
             infer_source_parameter_type_oids(source, field_types, catalog, oids);
         }
@@ -139,11 +169,10 @@ pub(super) fn infer_source_parameter_type_oids(
             infer_parameter_type_oids_expr(on, field_types, catalog, oids);
         }
         ast::QuerySource::Subquery { select, .. } => {
-            infer_select_parameter_type_oids(select, catalog, oids);
+            infer_source_select(select, catalog, oids);
         }
         ast::QuerySource::Collection(_)
         | ast::QuerySource::Cte(_)
-        | ast::QuerySource::TableFunction { .. }
         | ast::QuerySource::SingleRow => {}
     }
 }
@@ -397,12 +426,16 @@ fn infer_case_expression_parameter_types(
     if let Some(operand) = operand {
         infer_parameter_type_oids_expr(operand, field_types, catalog, oids);
     }
+    let operand_type = operand.and_then(|operand| {
+        column_expr_type(operand, field_types)
+            .cloned()
+            .or_else(|| calculation_types::calculated_type([operand], field_types, catalog, oids))
+    });
     for (when, then) in branches {
         if operand.is_none() {
             infer_parameter_type_from_expected_expr(when, &DataType::Boolean, oids);
         }
-        if let Some(data_type) = operand.and_then(|operand| column_expr_type(operand, field_types))
-        {
+        if let Some(data_type) = operand_type.as_ref() {
             let data_type = compared_types::compared_type(data_type);
             oids.without_context_demands(|oids| {
                 infer_parameter_type_from_expected_expr(when, &data_type, oids);

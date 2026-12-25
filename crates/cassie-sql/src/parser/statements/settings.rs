@@ -124,6 +124,11 @@ pub(in crate::parser) fn parse_set_statement(sql: &str) -> Result<ParsedStatemen
     {
         return Ok(parsed(sql, variable, None, SettingAction::SetDefault));
     }
+    if value.starts_with('$') && matches!(parse_expr_token(value), Ok(Expr::Param(_))) {
+        return Err(SqlError::syntax(format!(
+            "syntax error at or near \"{value}\""
+        )));
+    }
     let value = if value.starts_with('\'') || lexical::dollar_quoted_content(value).is_some() {
         let Expr::StringLiteral(value) = parse_expr_token(value)? else {
             return Err(SqlError::syntax("invalid SET value".into()));

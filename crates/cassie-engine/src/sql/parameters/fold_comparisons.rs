@@ -58,11 +58,14 @@ impl Fold<'_, '_> {
 
     /// The type that the operand of `CASE` is compared in, when it is known.
     pub(super) fn case_operand_oid(&self, operand: &ast::Expr, frame: &Frame<'_>) -> Option<i32> {
-        self.summaries
-            .values
-            .get(frame.start)
-            .filter(|summary| summary.oid != 705)
-            .map(|summary| summary.oid)
+        self.calculated_oid(operand, frame.context)
+            .or_else(|| {
+                self.summaries
+                    .values
+                    .get(frame.start)
+                    .filter(|summary| summary.oid != 705)
+                    .map(|summary| summary.oid)
+            })
             .or_else(|| self.known_operand_oid(operand, frame.context))
             .map(compared_oid)
     }

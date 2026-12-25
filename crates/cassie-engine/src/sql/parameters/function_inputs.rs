@@ -17,6 +17,55 @@ use crate::sql::{binder, FieldTypeMap};
 use crate::types::DataType;
 use cassie_runtime::CassieError;
 
+/// Input positions whose types the built-in itself determines. Zero leaves
+/// an overloaded or polymorphic position to its own input.
+pub(super) fn parameter_signature(
+    metadata: &functions::ScalarFunction,
+    arity: usize,
+) -> Option<FunctionInputSignature> {
+    use functions::FunctionId;
+    match metadata.id {
+        FunctionId::Upper => Some(FunctionInputSignature::Text),
+        FunctionId::Greatest | FunctionId::Least => Some(FunctionInputSignature::CommonArguments),
+        FunctionId::ConcatWs => Some(FunctionInputSignature::Positional(&[25])),
+        FunctionId::ArrayToString => Some(FunctionInputSignature::Positional(&[0, 25, 25])),
+        FunctionId::StringToArray => Some(FunctionInputSignature::Positional(&[25, 25, 25])),
+        FunctionId::Temporal => Some(FunctionInputSignature::Positional(
+            match (metadata.name, arity) {
+                ("date_trunc", _) => &[25, 0, 25],
+                ("date_part" | "extract", _) | ("timezone", 2) => &[25],
+                ("to_char", _) => &[0, 25],
+                ("to_date" | "to_number", _) | ("to_timestamp", 2) => &[25, 25],
+                ("to_timestamp", 1) => &[701],
+                ("make_date", _) => &[23, 23, 23],
+                ("make_time", _) => &[23, 23, 701],
+                ("make_timestamp", _) => &[23, 23, 23, 23, 23, 701],
+                ("make_timestamptz", _) => &[23, 23, 23, 23, 23, 701, 25],
+                ("make_interval", _) => &[23, 23, 23, 23, 23, 23, 701],
+                ("justify_days" | "justify_hours" | "justify_interval", _) => &[1186],
+                ("date_add" | "date_subtract", _) => &[1184, 1186, 25],
+                ("date_bin", _) => &[1186],
+                _ => return None,
+            },
+        )),
+        FunctionId::Math(math) => {
+            functions::math::input_oids(math, arity).map(FunctionInputSignature::Positional)
+        }
+        id => functions::input_signature(id),
+    }
+}
+
+pub(super) fn hashing_inputs(name: &str) -> &'static [i32] {
+    match name.strip_prefix("pg_catalog.").unwrap_or(name) {
+        "md5" | "hashtext" => &[25],
+        "hashtextextended" => &[25, 20],
+        "crc32" | "crc32c" => &[17],
+        "uuid_extract_version" | "uuid_extract_timestamp" => &[2950],
+        "uuidv7" => &[1186],
+        _ => &[],
+    }
+}
+
 pub(super) fn infer_function_parameter_type_oids(
     function: &FunctionCall,
     field_types: &FieldTypeMap,
@@ -104,6 +153,14 @@ fn infer_inputs(
     if declared || !inference.check() {
         return Ok(());
     }
+    if functions::hashing::is_hash_function(&function.name) {
+        for (argument, &oid) in function.args.iter().zip(hashing_inputs(&function.name)) {
+            if let Some(data_type) = binder::parameter_data_type_for_oid(oid) {
+                infer_parameter_type_from_expected_expr(argument, &data_type, inference);
+            }
+        }
+        return Ok(());
+    }
     let Some(metadata) = functions::function(&function.name)
         .filter(|metadata| metadata.arity.matches(function.args.len()))
     else {
@@ -118,7 +175,7 @@ fn infer_inputs(
     ) {
         return Ok(());
     }
-    let data_type = infer_signature_inputs(function, metadata.id, field_types, catalog, inference)?;
+    let data_type = infer_signature_inputs(function, metadata, field_types, catalog, inference)?;
     if let Some(data_type) = data_type {
         for argument in &function.args {
             infer_parameter_type_from_expected_expr(argument, &data_type, inference);
@@ -129,12 +186,13 @@ fn infer_inputs(
 
 fn infer_signature_inputs(
     function: &FunctionCall,
-    function_id: functions::FunctionId,
+    metadata: &functions::ScalarFunction,
     field_types: &FieldTypeMap,
     catalog: &Catalog,
     inference: &mut ParameterInference,
 ) -> Result<Option<DataType>, ParameterAdmissionError> {
-    let data_type = match functions::input_signature(function_id) {
+    let function_id = metadata.id;
+    let data_type = match parameter_signature(metadata, function.args.len()) {
         Some(
             signature @ (FunctionInputSignature::Positional(_)
             | FunctionInputSignature::VariadicTail { .. }),
@@ -199,6 +257,18 @@ fn infer_signature_inputs(
             None
         }
         Some(FunctionInputSignature::CommonArguments) => {
+            common_argument_type(function, field_types, catalog, inference)?
+        }
+        None if function_id == functions::FunctionId::Abs => Some(DataType::Float),
+        None if matches!(
+            function_id,
+            functions::FunctionId::Math(
+                functions::math::MathFunction::Mod
+                    | functions::math::MathFunction::Gcd
+                    | functions::math::MathFunction::Lcm
+            )
+        ) =>
+        {
             common_argument_type(function, field_types, catalog, inference)?
         }
         Some(FunctionInputSignature::HypotheticalSetArguments) => {
@@ -287,11 +357,7 @@ fn infer_positional_inputs(
         let Some(oid) = oid else {
             break;
         };
-        let Some(data_type) = u32::try_from(oid)
-            .ok()
-            .and_then(crate::types::builtin::parameter_builtin_for_oid)
-            .map(|metadata| metadata.kind.data_type())
-        else {
+        let Some(data_type) = binder::parameter_data_type_for_oid(oid) else {
             continue;
         };
         infer_parameter_type_from_expected_expr(argument, &data_type, inference);

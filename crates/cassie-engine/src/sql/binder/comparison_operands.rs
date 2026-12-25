@@ -90,6 +90,45 @@ pub(super) fn validate_columns(
     )
 }
 
+/// A typed text array cannot supply numbers to an ANY or ALL comparison.
+/// During initial binding an unresolved parameter can also look like text in
+/// an array constructor, so wait for the concrete parameter types in that case.
+pub(super) fn validate_quantified(
+    left: &Expr,
+    op: &BinaryOp,
+    right: &Expr,
+    types: &ResultTypes,
+) -> Result<(), CassieError> {
+    let BinaryOp::Quantified { comparison, .. } = op else {
+        return Ok(());
+    };
+    let Some(number) = types.expression_type(left) else {
+        return Ok(());
+    };
+    if category(number.flattened()) != Some(Category::Number) {
+        return Ok(());
+    }
+    let Some(DataType::Array(element)) = types.expression_type(right) else {
+        return Ok(());
+    };
+    if category(element.flattened()) != Some(Category::Text) {
+        return Ok(());
+    }
+    if let Expr::Function(function) = right {
+        if function.args.iter().any(|argument| {
+            matches!(argument, Expr::Param(_))
+                && matches!(types.expression_type(argument), None | Some(DataType::Null))
+        }) {
+            return Ok(());
+        }
+    }
+    require_operator(
+        symbol(comparison),
+        Some(number.flattened()),
+        Some(element.flattened()),
+    )
+}
+
 /// The types of the columns that `item` of a bound select list returns, `None`
 /// for a `*`.
 fn output_type(item: &SelectItem, types: &ResultTypes) -> Option<DataType> {

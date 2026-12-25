@@ -2,9 +2,11 @@
 
 Scheduled retention is driven by an external UTC scheduler over Cassie's
 administrative PostgreSQL wire connection. Cassie stores schedule progress and
-executes one bounded batch per due call. A due call processes at most 256 row
-IDs in stable order, checks for a following row, and commits row deletes,
-referential effects, and progress together.
+executes one bounded batch per due call. A due call reads the rows in the stable
+order of their row IDs and stops after 256 expired rows, whether it deletes them
+or a foreign key keeps them. Rows that are not expired do not count, so an
+expired row is found wherever it is stored. The call checks for a following row
+and commits row deletes, referential effects, and progress together.
 
 ## Configure a daily policy
 
@@ -64,6 +66,12 @@ or the captured table is dropped and recreated, the queued command returns
 an error. Retry that operation after looking up the current policy.
 If binding finds the policy for `CREATE RETENTION POLICY IF NOT EXISTS`, that
 invocation leaves the policy unchanged.
+
+A call waits for every open transaction that wrote one of the rows it would
+delete, without holding the gates, and then reads the policy and the rows
+again. A transaction that stays open therefore delays the call until the
+statement timeout. The call then returns `57014` and changes nothing; the next
+tick repeats it. See the [row-update contract](pgwire-transaction-contract.md).
 
 Inspect schedule and window state with:
 

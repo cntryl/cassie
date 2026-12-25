@@ -1,5 +1,7 @@
 use super::super::{Cassie, QueryError};
 use super::ownership::RetentionOwner;
+use super::Attempt;
+use crate::app::UnsessionedRowClaim;
 use crate::catalog::{RetentionPolicyMeta, RetentionPolicyState, RetentionScheduleState};
 use cassie_maintenance::retention::{
     self as maintenance, CutoffCompletionInput, DueWindowPreparation, FailureProgressInput,
@@ -10,18 +12,21 @@ use cassie_runtime::QueryResult;
 use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::{OrderedRowBound, OrderedRowScanRequest, RowDecode};
 
+/// The most expired rows that one call deletes or skips. Rows that are kept do
+/// not count, so that an expired row is found wherever it is stored.
 const BATCH_ROWS: usize = 256;
 
 pub(super) fn enforce_due(
     cassie: &Cassie,
     owner: &RetentionOwner,
     mut metadata: RetentionPolicyMeta,
+    claim: &UnsessionedRowClaim<'_>,
     due_at: &str,
     controls: &QueryExecutionControls,
-) -> Result<QueryResult, QueryError> {
+) -> Result<Attempt<QueryResult>, QueryError> {
     let tick = super::parse_timestamp(due_at)?;
     let due = prepare_due_window(&mut metadata, tick);
-    enforce_window(cassie, owner, metadata, due, controls)
+    enforce_window(cassie, owner, metadata, claim, due, controls)
 }
 
 fn prepare_due_window(
@@ -84,22 +89,24 @@ pub(super) fn replay_pending(
     cassie: &Cassie,
     owner: &RetentionOwner,
     metadata: RetentionPolicyMeta,
+    claim: &UnsessionedRowClaim<'_>,
     at: &str,
     controls: &QueryExecutionControls,
-) -> Result<QueryResult, QueryError> {
+) -> Result<Attempt<QueryResult>, QueryError> {
     // Parse the requested AT value for SQL validation, but keep the durable
     // original DUE AT instant while a scheduled window is unfinished.
     let _requested_at = super::parse_timestamp(at)?;
-    enforce_window(cassie, owner, metadata, Ok(true), controls)
+    enforce_window(cassie, owner, metadata, claim, Ok(true), controls)
 }
 
 fn enforce_window(
     cassie: &Cassie,
     owner: &RetentionOwner,
     mut metadata: RetentionPolicyMeta,
+    claim: &UnsessionedRowClaim<'_>,
     due: Result<bool, QueryError>,
     controls: &QueryExecutionControls,
-) -> Result<QueryResult, QueryError> {
+) -> Result<Attempt<QueryResult>, QueryError> {
     let window = due.and_then(|is_due| {
         is_due
             .then(|| prepare_pending_window(&mut metadata))
@@ -107,14 +114,17 @@ fn enforce_window(
     });
     let attempted = metadata.clone();
     let outcome = window.and_then(|window| {
-        window.map_or(Ok(0), |window| {
-            stage_and_publish_window(cassie, metadata, &window, controls)
+        window.map_or(Ok(Attempt::Finished(0)), |window| {
+            stage_and_publish_batch(cassie, metadata, claim, &window, controls)
         })
     });
     if let Err(error) = &outcome {
         persist_failure(cassie, owner, &attempted, error, controls);
     }
-    outcome.and_then(|deleted| command_count(deleted, controls))
+    match outcome? {
+        Attempt::Finished(deleted) => command_count(deleted, controls).map(Attempt::Finished),
+        Attempt::Blocked(rows) => Ok(Attempt::Blocked(rows)),
+    }
 }
 
 struct PendingWindow {
@@ -149,42 +159,20 @@ struct StagedRetentionRows {
     scanned: u64,
     deleted: u64,
     skipped: u64,
+    deleted_ids: Vec<String>,
+    /// The expired rows of the batch.
+    expired: usize,
     last_row_id: Option<String>,
     has_more: bool,
-}
-
-fn stage_and_publish_window(
-    cassie: &Cassie,
-    mut metadata: RetentionPolicyMeta,
-    window: &PendingWindow,
-    controls: &QueryExecutionControls,
-) -> Result<u64, QueryError> {
-    let policy_name = metadata.name.clone();
-    let mut deleted = 0u64;
-    loop {
-        let (batch_deleted, has_more) =
-            stage_and_publish_batch(cassie, metadata, window, controls)?;
-        deleted = deleted
-            .checked_add(batch_deleted)
-            .ok_or_else(|| QueryError::General("retention row count overflow".to_owned()))?;
-        if !has_more {
-            return Ok(deleted);
-        }
-        metadata = cassie
-            .catalog
-            .get_retention_policy(&policy_name)
-            .ok_or_else(|| {
-                QueryError::General("scheduled retention policy disappeared mid-window".to_owned())
-            })?;
-    }
 }
 
 fn stage_and_publish_batch(
     cassie: &Cassie,
     mut metadata: RetentionPolicyMeta,
+    claim: &UnsessionedRowClaim<'_>,
     window: &PendingWindow,
     controls: &QueryExecutionControls,
-) -> Result<(u64, bool), QueryError> {
+) -> Result<Attempt<u64>, QueryError> {
     if cassie
         .midge
         .collection_uses_column_store(&metadata.collection)
@@ -195,6 +183,10 @@ fn stage_and_publish_batch(
         ));
     }
     let staged = stage_retention_rows(cassie, &metadata, window.delete_before, controls)?;
+    let ids = staged.deleted_ids.iter().map(String::as_str);
+    if let Some(rows) = cassie.blocked_rows(claim, &metadata.collection, ids, controls)? {
+        return Ok(Attempt::Blocked(rows));
+    }
     let has_more = staged.has_more;
 
     metadata.pending_scanned_rows = metadata
@@ -235,7 +227,7 @@ fn stage_and_publish_batch(
     cassie
         .runtime
         .record_retention_enforcement(policy_name, staged.deleted, staged.skipped);
-    Ok((staged.deleted, has_more))
+    Ok(Attempt::Finished(staged.deleted))
 }
 
 fn complete_cutoff(
@@ -288,7 +280,7 @@ fn stage_retention_rows(
                 start_bound: start.as_ref(),
                 end_bound: None,
                 reverse: false,
-                limit: Some(BATCH_ROWS.saturating_add(1)),
+                limit: None,
             },
             &controls.storage_request(),
         )
@@ -299,13 +291,12 @@ fn stage_retention_rows(
         scanned: 0,
         deleted: 0,
         skipped: 0,
+        deleted_ids: Vec::new(),
+        expired: 0,
         last_row_id: metadata.pending_last_row_id.clone(),
         has_more: false,
     };
-    let batch_rows = u64::try_from(BATCH_ROWS).map_err(|_| {
-        QueryError::General("scheduled retention batch size exceeds u64".to_owned())
-    })?;
-    while staged.scanned < batch_rows {
+    while staged.expired < BATCH_ROWS {
         let Some(accounted) = cursor
             .next_accounted_document(&cassie.midge, &controls.storage_request())
             .map_err(QueryError::from)?
@@ -356,6 +347,7 @@ fn account_retention_row(
     {
         return Ok(());
     }
+    staged.expired += 1;
     let outcome = super::super::dml_referential_actions::delete_existing_row(
         &super::super::dml_referential_actions::ReferentialScope {
             cassie,
@@ -370,6 +362,7 @@ fn account_retention_row(
     match outcome {
         super::super::dml_referential_actions::DeleteOutcome::Deleted(true) => {
             staged.deleted = increment(staged.deleted)?;
+            staged.deleted_ids.push(document.id.clone());
         }
         super::super::dml_referential_actions::DeleteOutcome::Restricted(_) => {
             staged.skipped = increment(staged.skipped)?;

@@ -276,11 +276,7 @@ impl Cassie {
         }
         let _statement = self.publication_intent.enter_statement(controls)?;
         let row_ctes = match &parsed.statement {
-            // The arbiter of an upsert was bound before the wait, and the wait
-            // does not verify it again.
-            QueryStatement::Insert(statement) if statement.on_conflict.is_none() => {
-                Some(&statement.ctes)
-            }
+            QueryStatement::Insert(statement) => Some(&statement.ctes),
             QueryStatement::Update(statement) => Some(&statement.ctes),
             QueryStatement::Delete(statement) => Some(&statement.ctes),
             QueryStatement::Merge(statement) => Some(&statement.ctes),

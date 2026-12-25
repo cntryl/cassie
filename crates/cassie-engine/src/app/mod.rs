@@ -196,6 +196,7 @@ mod row_owner_waits;
 pub use external_role::ExternalRoleAuthority;
 #[doc(hidden)]
 pub use iam_roles::AwsIamLoginAttempt;
+pub(crate) use row_owner_waits::{RowIds, UnsessionedRowClaim};
 mod schema_cleanup;
 mod sequence_name_repair;
 mod snapshots;

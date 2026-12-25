@@ -7,6 +7,8 @@
 use super::*;
 use cassie_runtime::controls::QueryCancellationHandle;
 
+#[path = "bulk_row_wait_tests.rs"]
+mod bulk_row_wait_tests;
 #[path = "unsessioned_row_write_tests.rs"]
 mod unsessioned_row_write_tests;
 

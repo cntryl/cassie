@@ -3,7 +3,7 @@
 use crate::app::StatementReadScope;
 use crate::app::{Cassie, CassieSession, FailureAuthorityIdentity};
 use crate::catalog::collections::CollectionStorageMode;
-use crate::catalog::{Catalog, FieldConstraint, FunctionMeta};
+use crate::catalog::{Catalog, FieldConstraint, FunctionMeta, IndexMeta};
 use crate::executor::filter::catalog_dependencies::{
     call_uses_live_catalog, expression_uses_live_catalog,
 };
@@ -263,9 +263,28 @@ impl RowWaitContext<'_> {
         })
     }
 
-    /// The published revision of each domain that a target column has. Every
+    /// The published unique indexes of the target of an upsert. Its arbiter was
+    /// chosen among them when the statement was bound.
+    fn published_arbiters(&self) -> Vec<IndexMeta> {
+        let RowMutation::Insert(InsertStatement {
+            table,
+            on_conflict: Some(_),
+            ..
+        }) = self.mutation
+        else {
+            return Vec::new();
+        };
+        let mut indexes = self.cassie.publication_catalog.list_indexes(table);
+        indexes.retain(|index| index.unique);
+        indexes
+    }
+
+    /// The published revision of each domain that a written column has. Every
     /// change of a domain raises its revision.
     fn published_domains(&self) -> Vec<Option<u64>> {
+        if matches!(self.mutation, RowMutation::Delete(_)) {
+            return Vec::new();
+        }
         let published = &self.cassie.publication_catalog;
         self.cassie
             .catalog
@@ -300,12 +319,10 @@ impl RowWaitContext<'_> {
         let (expected_constraints, _retained_memory) =
             published.retain_row_constraints(table, controls)?;
         let published_references = self.capture_reference_proof(published, controls)?;
-        // Evaluated rows depend on no other binding than their domains, whose
-        // constraints they must still satisfy.
-        let checked_domains = self
-            .mutation
-            .is_evaluated_before_waiting()
-            .then(|| self.published_domains());
+        // Rows must satisfy the constraints of their domains, whether they were
+        // evaluated before the wait or are evaluated after it.
+        let expected_domains = self.published_domains();
+        let expected_arbiters = self.published_arbiters();
         let scoped_constraints = (!effective.shares_row_constraint_store(published))
             .then(|| {
                 let revisions = (effective.version(), effective.binding_revision());
@@ -350,15 +367,13 @@ impl RowWaitContext<'_> {
                 .map_or(expected_constraints.as_slice(), |(scoped, ..)| {
                     scoped.as_slice()
                 });
-            let stale_bindings = checked_domains.as_ref().map_or_else(
-                || {
-                    binding_changed
-                        && (self.mutation.has_deferred_bindings(self.functions)
-                            || self.constraints_use_live_catalog(effective, active_constraints))
-                },
-                |domains| *domains != self.published_domains(),
-            );
+            let stale_bindings = binding_changed
+                && !self.mutation.is_evaluated_before_waiting()
+                && (self.mutation.has_deferred_bindings(self.functions)
+                    || self.constraints_use_live_catalog(active_constraints));
             if stale_bindings
+                || expected_domains != self.published_domains()
+                || expected_arbiters != self.published_arbiters()
                 || !published.matches_row_constraints(table, &expected_constraints, controls)?
                 || !published_references.still_valid(
                     &self.capture_reference_proof(published, controls)?,
@@ -371,11 +386,7 @@ impl RowWaitContext<'_> {
         controls.check_interruption()
     }
 
-    fn constraints_use_live_catalog(
-        &self,
-        catalog: &Catalog,
-        constraints: &[FieldConstraint],
-    ) -> bool {
+    fn constraints_use_live_catalog(&self, constraints: &[FieldConstraint]) -> bool {
         let uses_sequences = self.mutation.may_evaluate_target_defaults()
             && constraints
                 .iter()
@@ -386,11 +397,7 @@ impl RowWaitContext<'_> {
                 .and_then(|check| check.bound_expression.as_deref())
                 .is_some_and(|expression| expression_uses_live_catalog(expression, self.functions))
         });
-        let uses_domain = !matches!(self.mutation, RowMutation::Delete(_))
-            && catalog
-                .get_schema(self.mutation.table())
-                .is_some_and(|schema| schema.fields.iter().any(|field| field.domain.is_some()));
-        uses_sequences || uses_live_check || uses_domain
+        uses_sequences || uses_live_check
     }
 }
 

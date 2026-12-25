@@ -19,6 +19,7 @@ mod explicit_admission_tests;
 mod ownership_tests;
 
 use super::{check_timeout, Cassie, CassieSession, FunctionMeta, HashMap, QueryError};
+use crate::app::{RowIds, UnsessionedRowClaim};
 use crate::catalog::RetentionPolicyMeta;
 use crate::sql::ast::{
     AlterRetentionPolicyAction, CreateRetentionPolicyStatement, RetentionEnforcementMode,
@@ -205,6 +206,16 @@ pub(super) fn drop_retention_policy(
     })
 }
 
+/// What one attempt to enforce a policy came to.
+enum Attempt<T> {
+    Finished(T),
+    /// Another transaction owns one of these rows, which the policy deletes.
+    /// The attempt deleted and recorded nothing.
+    Blocked(RowIds),
+}
+
+/// Deletes the expired rows. An open transaction that wrote one of them would
+/// store it again with its COMMIT, so the enforcement first waits for it.
 pub(super) fn enforce_retention_policy(
     cassie: &Cassie,
     session: Option<&CassieSession>,
@@ -216,33 +227,51 @@ pub(super) fn enforce_retention_policy(
         require_scheduled_policy_admin(session)?;
     }
     let owner = RetentionOwner::capture_required(cassie, &statement.name, controls)?;
-    owner.with_policy(cassie, controls, |policy| {
-        let policy = policy.ok_or_else(|| missing_policy(&statement.name))?;
-        if statement.mode == RetentionEnforcementMode::DueAt {
-            return scheduled::enforce_due(cassie, &owner, policy, &statement.at, controls);
+    let claim = cassie.unsessioned_row_claim();
+    let mut current_functions = None;
+    loop {
+        let functions = current_functions.as_ref().unwrap_or(user_functions);
+        let attempt = owner.with_policy(cassie, controls, |policy| {
+            let policy = policy.ok_or_else(|| missing_policy(&statement.name))?;
+            let at = statement.at.as_str();
+            if statement.mode == RetentionEnforcementMode::DueAt {
+                return scheduled::enforce_due(cassie, &owner, policy, &claim, at, controls);
+            }
+            if policy.schedule_state != crate::catalog::RetentionScheduleState::Unscheduled
+                && policy.pending_cutoff_us.is_some()
+            {
+                require_scheduled_policy_admin(session)?;
+                return scheduled::replay_pending(cassie, &owner, policy, &claim, at, controls);
+            }
+            enforce_explicit(cassie, policy, &claim, at, functions, controls)
+        })?;
+        match attempt {
+            Attempt::Finished(result) => return Ok(result),
+            Attempt::Blocked(rows) => {
+                // The owner of a row needs the write gates to commit, so the
+                // wait comes after them. The next attempt reads the policy and
+                // the rows again.
+                cassie.claim_rows_after_owners(&claim, &owner.collection, &rows, controls)?;
+                current_functions = Some(cassie.user_functions_for_session(session));
+            }
         }
-        if policy.schedule_state != crate::catalog::RetentionScheduleState::Unscheduled
-            && policy.pending_cutoff_us.is_some()
-        {
-            require_scheduled_policy_admin(session)?;
-            return scheduled::replay_pending(cassie, &owner, policy, &statement.at, controls);
-        }
-        enforce_explicit(cassie, policy, &statement.at, user_functions, controls)
-    })
+    }
 }
 
 fn enforce_explicit(
     cassie: &Cassie,
     mut metadata: RetentionPolicyMeta,
+    claim: &UnsessionedRowClaim<'_>,
     at: &str,
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
-) -> Result<QueryResult, QueryError> {
+) -> Result<Attempt<QueryResult>, QueryError> {
     let mut output = QueryResult::try_builder(controls)?;
     super::command_output::set_counted(&mut output, "ENFORCE RETENTION", u64::MAX)?;
-    let result = enforce(cassie, &metadata, at, user_functions, controls);
+    let result = enforce(cassie, &metadata, claim, at, user_functions, controls);
     match result {
-        Ok((deleted, skipped, enforced_ms)) => {
+        Ok(Attempt::Blocked(rows)) => Ok(Attempt::Blocked(rows)),
+        Ok(Attempt::Finished((deleted, skipped, enforced_ms))) => {
             metadata.state = crate::catalog::RetentionPolicyState::Ready;
             metadata.last_enforced_ms = Some(enforced_ms);
             metadata.last_deleted_rows = deleted;
@@ -253,7 +282,7 @@ fn enforce_explicit(
                 .record_retention_enforcement(metadata.name.clone(), deleted, skipped);
             publish_policy(cassie, metadata)?;
             super::command_output::set_counted(&mut output, "ENFORCE RETENTION", deleted)?;
-            Ok(output.finish()?)
+            Ok(Attempt::Finished(output.finish()?))
         }
         Err(error) => {
             let message = error.to_string();
@@ -280,17 +309,18 @@ fn publish_policy(cassie: &Cassie, policy: RetentionPolicyMeta) -> Result<(), Qu
 fn enforce(
     cassie: &Cassie,
     metadata: &crate::catalog::RetentionPolicyMeta,
+    claim: &UnsessionedRowClaim<'_>,
     at: &str,
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
-) -> Result<(u64, u64, u64), QueryError> {
+) -> Result<Attempt<(u64, u64, u64)>, QueryError> {
     let enforce_at = parse_timestamp(at)?;
     let cutoff = retention_delete_before(enforce_at, &metadata.retention_duration)?;
     enforce_with_held_referential_gates(
         cassie,
         metadata,
-        cutoff,
-        enforce_at,
+        claim,
+        (cutoff, enforce_at),
         user_functions,
         controls,
     )
@@ -299,12 +329,16 @@ fn enforce(
 fn enforce_with_held_referential_gates(
     cassie: &Cassie,
     metadata: &crate::catalog::RetentionPolicyMeta,
-    cutoff: OffsetDateTime,
-    enforce_at: OffsetDateTime,
+    claim: &UnsessionedRowClaim<'_>,
+    (cutoff, enforce_at): (OffsetDateTime, OffsetDateTime),
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
-) -> Result<(u64, u64, u64), QueryError> {
+) -> Result<Attempt<(u64, u64, u64)>, QueryError> {
     let eligible = explicit_scan::collect_eligible_rows(cassie, metadata, cutoff, controls)?;
+    let ids = eligible.ids.iter().map(String::as_str);
+    if let Some(rows) = cassie.blocked_rows(claim, &metadata.collection, ids, controls)? {
+        return Ok(Attempt::Blocked(rows));
+    }
     let mut deleted = 0u64;
     let mut skipped = eligible.skipped;
 
@@ -342,7 +376,8 @@ fn enforce_with_held_referential_gates(
         controls,
         false,
     )?;
-    Ok((deleted, skipped, timestamp_millis(enforce_at)))
+    let enforced_ms = timestamp_millis(enforce_at);
+    Ok(Attempt::Finished((deleted, skipped, enforced_ms)))
 }
 
 fn retention_delete_before(

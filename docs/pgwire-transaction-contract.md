@@ -179,9 +179,13 @@ and release the row. The waiter reacquires the guard before checking its
 existing admission. It checks current authorization and verifies the physical
 target, encoding descriptor, and target constraints and defaults. It also
 verifies incoming foreign keys that can affect the requested delete or changed
-fields and any child actions they can invoke. If catalog bindings changed and
-the statement still needs a binding it cannot verify, the waiter returns
-SQLSTATE `40001`. Ordinary cardinality and data-maintenance metadata can change
+fields and any child actions they can invoke, the domains of the target's columns
+and, for an upsert, the unique indexes among which its arbiter was chosen. A change
+of any of them returns SQLSTATE `40001`; a change of other objects does not
+([#2119](https://github.com/cntryl/cassie/issues/2119)). If any schema change was
+published and the statement still needs a binding it cannot verify, the waiter returns
+`40001` too: a subquery, a user function or a catalog function that is evaluated after
+the wait, and every write inside a `WITH` clause or a `CALL`. Ordinary cardinality and data-maintenance metadata can change
 while another transaction commits, so the waiter tracks binding changes
 independently from the general catalog version. The rollup and materialized
 projection debt records track data maintenance. Schema recovery journals still
@@ -315,8 +319,25 @@ checkpoint, after the wait. The wait ends at `CASSIE_QUERY_TIMEOUT_MS`, at the R
 deadline or by cancellation; the write then changes nothing and leaves no claim. REST
 ingest only inserts new rows, so it waits for no row.
 
-Focused regressions are in `mixed_isolation_tests.rs` and `unsessioned_row_write_tests.rs`
-in `crates/cassie-engine/src/app/query_transactions/`.
+`COPY ... FROM STDIN` with the `_id` column replaces stored rows, so it claims every `_id`
+that it was sent, once it has all input and before it takes write gates. An autocommit
+`COPY` claims them together, owns nothing while it waits and releases them when it is done.
+In a transaction the claims end like other row claims: a later write of a copied row waits
+for the transaction, and a REPEATABLE READ `COPY` fails with `40001` when the owner that it
+waited for committed a change. A transaction `COPY` also fails with `40001` when any schema
+change was published after it started, because it keeps the catalog that it was bound with.
+`COPY` without `_id` only adds rows and claims none, and neither does a transaction for a
+table that it created itself.
+
+`ENFORCE RETENTION POLICY` waits for the owners of the rows that it would delete, both with
+`AT` and with `DUE AT`. It holds no claim, write gate, catalog lock or query worker while it
+waits. Afterwards it reads the policy and the rows again, so it keeps a row that the owner
+gave a newer timestamp. A wait that is canceled or times out returns `57014`; nothing is
+deleted then, and the policy and its pending window stay as they were.
+
+Focused regressions are in `mixed_isolation_tests.rs`, `unsessioned_row_write_tests.rs` and
+`bulk_row_wait_tests.rs` in `crates/cassie-engine/src/app/query_transactions/`, and in
+[`row_wait_copy_retention.rs`](../crates/cassie-e2e/tests/pgwire_extended/transactions/row_wait_copy_retention.rs).
 
 ## Projector concurrency boundary for v0.1.0
 

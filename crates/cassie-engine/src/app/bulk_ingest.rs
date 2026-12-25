@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use super::{Cassie, CassieSession, StatementMutationBatch, Uuid};
-use crate::sql::ast::{CopyFormat, CopyStatement};
+use crate::sql::ast::CopyStatement;
 use crate::types::DataType;
 use cassie_catalog::FieldMeta;
 use cassie_runtime::controls::QueryCancellationHandle;
@@ -19,6 +19,10 @@ mod pressure_tests;
 #[path = "bulk_ingest/row.rs"]
 mod row;
 use row::{convert_copy_row, CopyInputRow, CopyRowOutcome};
+#[path = "bulk_ingest/row_claims.rs"]
+mod row_claims;
+#[path = "bulk_ingest/target.rs"]
+mod target;
 
 const COPY_NULL: &str = "\\N";
 
@@ -264,40 +268,29 @@ impl Cassie {
         let controls = crate::midge::adapter::PublicationControlScope::current_query_controls()
             .ok_or_else(|| CassieError::Execution("COPY requires request controls".into()))?;
         session.install_temporal_session(&controls)?;
-        let publication = owner
-            .map(|owner| owner.lock_catalog(&controls))
-            .transpose()?;
-        let database = session.current_database().unwrap_or(&self.default_database);
-        let context = self.binding_context_for_session(Some(session));
-        let mut statement = statement.clone();
-        if let Some(relation_database) = crate::catalog::relation_database_name(&statement.table) {
-            if !relation_database.eq_ignore_ascii_case(database) {
-                return Err(CassieError::Unsupported(
-                    "cross-database relation references are not supported".to_string(),
-                ));
-            }
-        } else {
-            statement.table =
-                crate::sql::binder::normalize_relation_name(&statement.table, &context)?;
-        }
-        validate_copy_request(self, session, &statement)?;
-
-        let schema = self
-            .catalog
-            .get_schema(&statement.table)
-            .ok_or_else(|| CassieError::CollectionNotFound(statement.table.clone()))?;
-        let columns = copy_columns(&statement, schema.fields.as_slice())?;
-
-        let collections = self.referential_write_collections(&statement.table);
-        let mut phase = memory::CopyStagingPhase::new(&controls);
-        let result = self.midge.with_transaction_write_gates(
-            &collections,
-            true,
-            &controls.storage_request(),
-            || {
-                self.stage_and_apply_copy_rows(
-                    rows,
-                    &CopyRowsContext {
+        let statement = self.copy_target(session, statement)?;
+        let mut pending = Some(rows);
+        let mut claim = None;
+        loop {
+            // A row owner needs the write gates and the catalog lock to commit,
+            // so the wait for it comes before both.
+            let rows = pending.as_deref().unwrap_or_default();
+            self.claim_copy_rows(session, &statement, rows, &mut claim, &controls)?;
+            let publication = owner
+                .map(|owner| owner.lock_catalog(&controls))
+                .transpose()?;
+            let columns = self.copy_target_columns(&statement)?;
+            let collections = self.referential_write_collections(&statement.table);
+            let mut phase = memory::CopyStagingPhase::new(&controls);
+            let result = self.midge.with_transaction_write_gates(
+                &collections,
+                true,
+                &controls.storage_request(),
+                || {
+                    if self.needs_copy_claim(session, &columns, claim.as_ref()) {
+                        return Ok(None);
+                    }
+                    let context = CopyRowsContext {
                         session,
                         statement: &statement,
                         columns: &columns,
@@ -306,18 +299,22 @@ impl Cassie {
                         owner,
                         publication: publication.as_ref(),
                         controls: &controls,
-                    },
-                    &mut phase,
-                )
-            },
-        );
-        let (result, report) = result?;
-        if let Some(report) = report {
-            let started = Instant::now();
-            self.finish_acknowledged_copy_report(&statement.table, report, Some(&controls));
-            memory::phase("maintenance", started, &controls, true);
+                    };
+                    let rows = pending.take().expect("COPY stages its rows once");
+                    self.stage_and_apply_copy_rows(rows, &context, &mut phase)
+                        .map(Some)
+                },
+            );
+            let Some((result, report)) = result? else {
+                continue;
+            };
+            if let Some(report) = report {
+                let started = Instant::now();
+                self.finish_acknowledged_copy_report(&statement.table, report, Some(&controls));
+                memory::phase("maintenance", started, &controls, true);
+            }
+            return Ok(result);
         }
-        Ok(result)
     }
 
     /// Prepares, validates and applies COPY rows while the caller holds the
@@ -554,33 +551,6 @@ fn check_copy_cancellation(
     } else {
         Ok(())
     }
-}
-
-fn validate_copy_request(
-    cassie: &Cassie,
-    session: &CassieSession,
-    statement: &CopyStatement,
-) -> Result<(), CassieError> {
-    if session.is_transaction_failed() {
-        return Err(CassieError::failed_transaction());
-    }
-    if statement.format != CopyFormat::Csv {
-        return Err(CassieError::Unsupported(
-            "COPY only supports FORMAT csv".to_string(),
-        ));
-    }
-    if cassie.catalog.is_materialized_projection(&statement.table)
-        || cassie
-            .catalog
-            .materialized_projection_for_output(&statement.table)
-            .is_some()
-    {
-        return Err(CassieError::Unsupported(format!(
-            "materialized projection '{}' is read-only",
-            statement.table
-        )));
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone)]

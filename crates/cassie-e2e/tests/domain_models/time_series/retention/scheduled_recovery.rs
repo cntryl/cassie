@@ -457,7 +457,7 @@ fn assert_resumed_windows(replay: &ResumeReplay) {
 }
 
 #[test]
-fn should_advance_scheduled_cursor_when_a_bounded_batch_deletes_no_rows() {
+fn should_finish_a_window_in_one_call_when_no_row_is_expired() {
     // Arrange
     let cassie = crate::support_sql::new_in_memory_cassie().unwrap();
     cassie.startup().unwrap();
@@ -480,8 +480,6 @@ fn should_advance_scheduled_cursor_when_a_bounded_batch_deletes_no_rows() {
 
 struct CursorCorrectionEvidence {
     first_command: String,
-    first_progress: Vec<Vec<Value>>,
-    finish_command: String,
     completed_first_progress: Vec<Vec<Value>>,
     count_before_next_window: Vec<Vec<Value>>,
     next_command: String,
@@ -503,7 +501,8 @@ fn advance_cursor_with_late_correction(
         .unwrap()
         .command()
         .to_owned();
-    let first_progress = scheduled_policy_progress(cassie, session, "scheduled_cursor_policy");
+    let completed_first_progress =
+        scheduled_policy_progress(cassie, session, "scheduled_cursor_policy");
     cassie
         .execute_sql(
             session,
@@ -511,17 +510,6 @@ fn advance_cursor_with_late_correction(
             vec![],
         )
         .unwrap();
-    let finish_command = cassie
-        .execute_sql(
-            session,
-            "ENFORCE RETENTION POLICY scheduled_cursor_policy DUE AT '2026-01-03T00:00:00Z'",
-            vec![],
-        )
-        .unwrap()
-        .command()
-        .to_owned();
-    let completed_first_progress =
-        scheduled_policy_progress(cassie, session, "scheduled_cursor_policy");
     let count_before_next_window = sql_rows(
         cassie,
         session,
@@ -536,16 +524,6 @@ fn advance_cursor_with_late_correction(
         .unwrap()
         .command()
         .to_owned();
-    // The first batch of the second window scanned a full page of 256 rows,
-    // so the window completes on the following metadata-only tick.
-    let completion = cassie
-        .execute_sql(
-            session,
-            "ENFORCE RETENTION POLICY scheduled_cursor_policy DUE AT '2026-01-04T00:00:00Z'",
-            vec![],
-        )
-        .unwrap();
-    assert_eq!(completion.command(), "ENFORCE RETENTION 0");
     let completed_second_progress =
         scheduled_policy_progress(cassie, session, "scheduled_cursor_policy");
     let final_count = sql_rows(
@@ -560,8 +538,6 @@ fn advance_cursor_with_late_correction(
     );
     CursorCorrectionEvidence {
         first_command,
-        first_progress,
-        finish_command,
         completed_first_progress,
         count_before_next_window,
         next_command,
@@ -573,15 +549,6 @@ fn advance_cursor_with_late_correction(
 
 fn assert_late_correction_waits_for_next_window(evidence: &CursorCorrectionEvidence) {
     assert_eq!(evidence.first_command, "ENFORCE RETENTION 0");
-    assert_explicit_ready_policy(&evidence.first_progress[0]);
-    assert_timestamptz_value(&evidence.first_progress[0], 2, 10, "2026-01-03T00:00:00Z");
-    assert_timestamptz_value(&evidence.first_progress[0], 1, 9, "2026-01-03T00:00:00Z");
-    assert_eq!(evidence.first_progress[0][3], Value::Int64(256));
-    assert_eq!(evidence.first_progress[0][4], Value::Int64(0));
-    assert_eq!(evidence.first_progress[0][5], Value::Int64(0));
-    assert_eq!(evidence.first_progress[0][6], Value::Null);
-    assert_eq!(evidence.first_progress[0][11], Value::Null);
-    assert_eq!(evidence.finish_command, "ENFORCE RETENTION 0");
     assert_explicit_ready_policy(&evidence.completed_first_progress[0]);
     assert_timestamptz_value(
         &evidence.completed_first_progress[0],

@@ -8,7 +8,7 @@ use cassie_storage::adapter::QueryStorageRequest;
 pub(super) struct RetentionOwner {
     name: String,
     /// Live catalog spelling for SQL reads, writes, and publication.
-    collection: String,
+    pub(super) collection: String,
     storage_collection: String,
     relation_id: u64,
 }

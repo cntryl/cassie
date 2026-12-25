@@ -210,6 +210,12 @@ mod row_wait_subqueries;
 #[path = "pgwire_extended/transactions/open_writer_schema_change.rs"]
 mod open_writer_schema_change;
 
+#[path = "pgwire_extended/transactions/row_wait_copy_retention.rs"]
+mod row_wait_copy_retention;
+
+#[path = "pgwire_extended/transactions/row_wait_schema_changes.rs"]
+mod row_wait_schema_changes;
+
 #[path = "pgwire_extended/transactions/row_wait_workers.rs"]
 mod row_wait_workers;
 

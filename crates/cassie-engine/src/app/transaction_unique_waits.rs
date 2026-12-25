@@ -338,13 +338,7 @@ impl TransactionUniqueWaits {
     ) -> Result<RowKeyClaim, CassieError> {
         let mut state = self.state.lock();
         state.waits_for.remove(&owner);
-        if let Some((key, blocker)) = keys.iter().find_map(|key| {
-            state
-                .row_owners
-                .get(key)
-                .filter(|blocker| **blocker != owner)
-                .map(|blocker| (key.clone(), *blocker))
-        }) {
+        if let Some((key, blocker)) = blocked_row(&state, owner, &keys) {
             if closes_wait_cycle(&state, owner, blocker) {
                 return Err(deadlock_error());
             }
@@ -363,11 +357,26 @@ impl TransactionUniqueWaits {
                 wait_id,
             });
         }
-        for key in &keys {
-            state.row_owners.insert(key.clone(), owner);
-        }
-        state.rows_by_owner.entry(owner).or_default().extend(keys);
+        take_rows(&mut state, owner, keys);
         Ok(RowKeyClaim::Claimed)
+    }
+
+    /// Claims the rows, or none of them while another transaction owns one.
+    /// Returns whether it claimed them. It never waits and records no wait, so
+    /// it may run under the write gates.
+    pub(crate) fn try_claim_row_keys(
+        &self,
+        owner: Uuid,
+        collection: &str,
+        ids: &BTreeSet<String>,
+    ) -> bool {
+        let keys = row_keys(collection, ids).collect();
+        let mut state = self.state.lock();
+        let free = blocked_row(&state, owner, &keys).is_none();
+        if free {
+            take_rows(&mut state, owner, keys);
+        }
+        free
     }
 
     /// Claims row `id` of `collection`, or fails if another transaction owns it.
@@ -554,6 +563,28 @@ fn row_keys<'a>(
         collection: collection.clone(),
         id: id.clone(),
     })
+}
+
+/// The first of `keys` that another transaction owns, and that transaction.
+fn blocked_row(
+    state: &RegistryState,
+    owner: Uuid,
+    keys: &BTreeSet<RowTransactionKey>,
+) -> Option<(RowTransactionKey, Uuid)> {
+    keys.iter().find_map(|key| {
+        state
+            .row_owners
+            .get(key)
+            .filter(|blocker| **blocker != owner)
+            .map(|blocker| (key.clone(), *blocker))
+    })
+}
+
+fn take_rows(state: &mut RegistryState, owner: Uuid, keys: BTreeSet<RowTransactionKey>) {
+    for key in &keys {
+        state.row_owners.insert(key.clone(), owner);
+    }
+    state.rows_by_owner.entry(owner).or_default().extend(keys);
 }
 
 fn release_owner_state(state: &mut RegistryState, owner: Uuid) {

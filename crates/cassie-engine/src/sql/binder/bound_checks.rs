@@ -71,7 +71,7 @@ pub(super) fn prepare(
         };
         let mut expression = Expr::Binary {
             left: Box::new(left),
-            op: operator(check.operator),
+            op: operator(&check.operator),
             right: Box::new(right),
         };
         boolean_contexts::validate_predicate(&mut expression, &types, "CHECK", &catalog, &context)?;
@@ -101,7 +101,7 @@ pub(super) fn prepare(
     Ok(())
 }
 
-fn operator(operator: ConstraintOperator) -> BinaryOp {
+fn operator(operator: &ConstraintOperator) -> BinaryOp {
     match operator {
         ConstraintOperator::Eq => BinaryOp::Eq,
         ConstraintOperator::NotEq => BinaryOp::NotEq,

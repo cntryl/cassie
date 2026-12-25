@@ -101,7 +101,7 @@ pub(super) fn execute(
 fn generated_source(
     env: &SourceExecutionEnv<'_>,
     function: &crate::sql::ast::FunctionCall,
-    (form, with_ordinality): (Option<&str>, bool),
+    (form, with_ordinality): (Option<&crate::sql::ast::TableFunctionForm>, bool),
     (outer_row, row_budget): (Option<&BatchRow>, Option<usize>),
     ctes: &super::CteContext,
 ) -> Option<SourceExecution> {

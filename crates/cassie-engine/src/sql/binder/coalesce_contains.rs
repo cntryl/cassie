@@ -10,7 +10,7 @@ fn expression_contains_coalesce(expr: &Expr) -> bool {
             return true;
         }
     }
-    matches!(expr, Expr::Function(function) if function.name.eq_ignore_ascii_case("coalesce") || cassie_binder::conditional::is_conditional(&function.name))
+    matches!(expr, Expr::Function(function) if function.name.eq_ignore_ascii_case("coalesce") || cassie_binder::conditional::is_conditional(&function.name) || super::super::conditional_types::is_lcm(function))
         || expr.any_child(expression_contains_coalesce)
 }
 
@@ -19,6 +19,7 @@ fn item_contains_coalesce(item: &SelectItem) -> bool {
         SelectItem::Function { function, .. } => {
             function.name.eq_ignore_ascii_case("coalesce")
                 || cassie_binder::conditional::is_conditional(&function.name)
+                || super::super::conditional_types::is_lcm(function)
                 || function.expressions().any(expression_contains_coalesce)
         }
         SelectItem::Expr { expr, .. } => expression_contains_coalesce(expr),

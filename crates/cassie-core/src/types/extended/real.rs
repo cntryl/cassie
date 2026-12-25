@@ -71,56 +71,17 @@ pub fn from_f64(value: f64, _source: &str) -> Result<f32, TypeInputError> {
 /// `1e-4` or from `1e6` (`FLT_DIG`) upward.
 #[must_use]
 pub fn format_text(value: f32) -> String {
-    if value.is_nan() {
-        return "NaN".to_string();
-    }
-    if value.is_infinite() {
-        return if value.is_sign_negative() {
-            "-Infinity"
-        } else {
-            "Infinity"
-        }
-        .to_string();
-    }
-    if value == 0.0 {
-        return if value.is_sign_negative() { "-0" } else { "0" }.to_string();
-    }
-    let scientific = format!("{value:e}");
-    let Some((mantissa, exponent)) = scientific.split_once('e') else {
-        return scientific;
-    };
-    let Ok(exponent) = exponent.parse::<i32>() else {
-        return scientific;
-    };
-    if !(-4..6).contains(&exponent) {
-        return format!("{mantissa}e{exponent:+03}");
-    }
-    let (sign, digits) = mantissa
-        .strip_prefix('-')
-        .map_or(("", mantissa), |magnitude| ("-", magnitude));
-    let digits = digits.replace('.', "");
-    let point = exponent + 1;
-    let mut output = String::from(sign);
-    if point <= 0 {
-        output.push_str("0.");
-        for _ in point..0 {
-            output.push('0');
-        }
-        output.push_str(&digits);
-    } else {
-        let point = usize::try_from(point).unwrap_or_default();
-        if point < digits.len() {
-            output.push_str(&digits[..point]);
-            output.push('.');
-            output.push_str(&digits[point..]);
-        } else {
-            output.push_str(&digits);
-            for _ in digits.len()..point {
-                output.push('0');
-            }
-        }
-    }
+    let mut output = String::new();
+    format_to(value, &mut output).expect("String real formatting");
     output
+}
+
+/// Write the PostgreSQL float4 spelling into a caller-owned buffer.
+///
+/// # Errors
+/// Propagates formatting errors from the destination.
+pub fn format_to(value: f32, output: &mut impl std::fmt::Write) -> std::fmt::Result {
+    crate::types::float_text::real_to(value, output)
 }
 
 /// A key whose unsigned order is PostgreSQL's `float4` order: negative
@@ -173,6 +134,21 @@ mod tests {
                 "0.1",
                 "-0"
             ]
+        );
+    }
+
+    #[test]
+    fn should_avoid_halfway_decimal_spellings_for_real() {
+        // Arrange
+        let values = [1.5e10_f32, -3e10, 8.5e9, 2e10];
+
+        // Act
+        let formatted = values.map(format_text);
+
+        // Assert
+        assert_eq!(
+            formatted,
+            ["1.5000001e+10", "-3.0000001e+10", "8.4999997e+09", "2e+10"]
         );
     }
 

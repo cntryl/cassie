@@ -27,6 +27,8 @@ fn should_match_postgresql_for_edge_values_of_numbers() {
     let mut database = Database::with(&[]);
     let script = [
         sql("SELECT lcm(2147483647::int4, 2147483646::int4)").fails("22003"),
+        sql("SELECT pg_catalog.lcm(2147483647::int4, 2147483646::int4) + 1").fails("22003"),
+        sql("SELECT lcm(2147483647::int8, 2147483646::int4)").returns(&["4611686011984936962"]),
         sql("SELECT log('Infinity'::numeric)").returns(&["Infinity"]),
         sql("SELECT 'NaN'::float8 / 0").returns(&["NaN"]),
     ];

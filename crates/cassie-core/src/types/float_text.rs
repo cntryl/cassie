@@ -91,13 +91,26 @@ pub fn format_to(value: f64, output: &mut impl fmt::Write) -> fmt::Result {
         return output.write_str(if value.is_sign_negative() { "-0" } else { "0" });
     }
     let decimal = shortest_decimal(value)?;
+    render(&decimal, 15, output)
+}
+
+/// Render a real using the narrower float4 rounding interval.
+pub(super) fn real_to(value: f32, output: &mut impl fmt::Write) -> fmt::Result {
+    if !value.is_finite() || value == 0.0 {
+        return format_to(f64::from(value), output);
+    }
+    let decimal = shortest_real(value)?;
+    render(&decimal, 6, output)
+}
+
+fn render(decimal: &StackText, cutoff: i32, output: &mut impl fmt::Write) -> fmt::Result {
     let (mantissa, exponent) = decimal
         .as_str()?
         .split_once('e')
         .expect("Rust scientific notation");
     let exponent = exponent.parse::<i32>().expect("Rust decimal exponent");
     let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
-    if !(-4..15).contains(&exponent) {
+    if !(-4..cutoff).contains(&exponent) {
         return write!(output, "{mantissa}e{exponent:+03}");
     }
     let digits = if let Some(magnitude) = mantissa.strip_prefix('-') {
@@ -126,6 +139,32 @@ pub fn format_to(value: f64, output: &mut impl fmt::Write) -> fmt::Result {
         output.write_char('0')?;
     }
     Ok(())
+}
+
+fn shortest_real(value: f32) -> Result<StackText, fmt::Error> {
+    let mut shortest = StackText::new();
+    write!(&mut shortest, "{value:e}")?;
+    let (mantissa, _) = shortest
+        .as_str()?
+        .split_once('e')
+        .expect("Rust scientific notation");
+    let precision = mantissa.bytes().filter(u8::is_ascii_digit).count() - 1;
+    for precision in precision..=8 {
+        let mut candidate = StackText::new();
+        write!(&mut candidate, "{value:.precision$e}")?;
+        let text = candidate.as_str()?;
+        if text
+            .parse::<f32>()
+            .is_ok_and(|parsed| parsed.to_bits() == value.to_bits())
+            && !dyadic::is_real_midpoint(value, text)
+        {
+            return Ok(candidate);
+        }
+        if !dyadic::is_real_midpoint(value, shortest.as_str()?) {
+            return Ok(shortest);
+        }
+    }
+    unreachable!("nine significant digits strictly roundtrip a finite real")
 }
 
 fn shortest_decimal(value: f64) -> Result<StackText, fmt::Error> {

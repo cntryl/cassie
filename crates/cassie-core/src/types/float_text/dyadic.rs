@@ -1,5 +1,23 @@
 //! Exact decimal/binary midpoint equality without a big-integer allocation.
 
+pub(super) fn is_real_midpoint(value: f32, decimal: &str) -> bool {
+    let Some(decimal) = decimal_dyadic(decimal) else {
+        return false;
+    };
+    let value = value.abs();
+    [value.next_down(), value.next_up()]
+        .into_iter()
+        .any(|neighbor| {
+            if !neighbor.is_finite() {
+                return false;
+            }
+            // The average of two adjacent float4 values is exact in float8.
+            let midpoint = f64::midpoint(f64::from(value), f64::from(neighbor));
+            let (numerator, exponent) = binary_dyadic(midpoint.to_bits());
+            normalize(numerator, exponent) == decimal
+        })
+}
+
 pub(super) fn is_midpoint(value: f64, decimal: &str) -> bool {
     let Some(decimal) = decimal_dyadic(decimal) else {
         return false;

@@ -151,7 +151,7 @@ fn range_checked(function: &FunctionCall, types: &ResultTypes) -> Option<Expr> {
     })
 }
 
-fn is_lcm(function: &FunctionCall) -> bool {
+pub(super) fn is_lcm(function: &FunctionCall) -> bool {
     crate::sql::functions::function(&function.name).is_some_and(|metadata| {
         metadata.id
             == crate::sql::functions::FunctionId::Math(

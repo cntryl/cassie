@@ -1,6 +1,6 @@
 //! Fixed-stack REAL output for admitted binary COPY fields.
 
-use std::fmt::{self, Write as _};
+use std::fmt;
 
 use crate::types::{typed::TypedValue, Value};
 use cassie_runtime::controls::QueryExecutionControls;
@@ -37,58 +37,6 @@ impl fmt::Write for Output {
     }
 }
 
-fn format_real(value: f32, output: &mut Output) -> fmt::Result {
-    if value.is_nan() {
-        return output.write_str("NaN");
-    }
-    if value.is_infinite() {
-        return output.write_str(if value.is_sign_negative() {
-            "-Infinity"
-        } else {
-            "Infinity"
-        });
-    }
-    if value == 0.0 {
-        return output.write_str(if value.is_sign_negative() { "-0" } else { "0" });
-    }
-    let mut scientific = Output::new();
-    write!(&mut scientific, "{value:e}")?;
-    let text = scientific.text()?;
-    let Some((mantissa, exponent)) = text.split_once('e') else {
-        return output.write_str(text);
-    };
-    let Ok(exponent) = exponent.parse::<i32>() else {
-        return output.write_str(text);
-    };
-    if !(-4..6).contains(&exponent) {
-        return write!(output, "{mantissa}e{exponent:+03}");
-    }
-    let (sign, mantissa) = mantissa
-        .strip_prefix('-')
-        .map_or(("", mantissa), |magnitude| ("-", magnitude));
-    output.write_str(sign)?;
-    let point = exponent + 1;
-    if point <= 0 {
-        output.write_str("0.")?;
-        for _ in point..0 {
-            output.write_char('0')?;
-        }
-    }
-    let point = usize::try_from(point).unwrap_or_default();
-    let mut digits = 0;
-    for byte in mantissa.bytes().filter(|byte| *byte != b'.') {
-        if point > 0 && digits == point {
-            output.write_char('.')?;
-        }
-        output.write_char(char::from(byte))?;
-        digits += 1;
-    }
-    for _ in digits..point {
-        output.write_char('0')?;
-    }
-    Ok(())
-}
-
 pub(super) fn decode(
     oid: i64,
     bytes: &[u8],
@@ -112,7 +60,7 @@ pub(super) fn decode(
         ));
     };
     let mut output = Output::new();
-    format_real(value, &mut output)
+    crate::types::extended::real::format_to(value, &mut output)
         .map_err(|_| CassieError::Execution("binary COPY real output exceeded stack".into()))?;
     let memory = controls.reserve_query_memory(output.len)?;
     let mut text = String::new();

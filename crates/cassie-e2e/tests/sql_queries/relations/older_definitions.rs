@@ -148,6 +148,31 @@ fn should_refuse_an_older_view_whose_list_passes_over_a_row_identity() {
 }
 
 #[test]
+fn should_refuse_an_older_star_view_with_a_different_stored_width_before_reading_rows() {
+    // Arrange
+    let fixture = sql_fixture("older-star-width", &["CREATE TABLE empty_table (a TEXT)"]);
+    create_views(&fixture, &[("old_star", "SELECT * FROM empty_table")]);
+    let mut view = fixture.cassie.catalog.get_view("old_star").expect("view");
+    view.definition_semantics_version = EARLIER_VERSION;
+    view.schema.fields.insert(
+        0,
+        cassie::types::FieldSchema {
+            name: "id".to_owned(),
+            data_type: cassie::types::DataType::Text,
+            nullable: true,
+        },
+    );
+    fixture.cassie.catalog.register_view(view);
+
+    // Act
+    let error = fixture.error("SELECT * FROM old_star");
+
+    // Assert
+    assert_eq!(error.descriptor().sql_state, "0A000");
+    assert!(error.to_string().contains("older version"));
+}
+
+#[test]
 fn should_read_an_older_view_whose_list_passes_over_no_row_identity() {
     // Arrange
     let fixture = sql_fixture("older-definition-unchanged", SETUP);

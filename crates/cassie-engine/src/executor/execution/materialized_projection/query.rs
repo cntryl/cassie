@@ -37,16 +37,27 @@ pub(super) fn capture_source_generations(
 pub(super) fn plan_projection_query(
     cassie: &Cassie,
     query: &str,
-    _user_functions: &HashMap<String, FunctionMeta>,
+    stored: Option<&crate::types::Schema>,
     context: &cassie_binder::BindingContext,
 ) -> Result<ProjectionBuildPlan, QueryError> {
-    let parsed = crate::sql::parse_statement_in_catalog(&cassie.catalog, context, query)
+    let mut parsed = crate::sql::parse_statement_in_catalog(&cassie.catalog, context, query)
         .map_err(|error| QueryError::General(error.to_string()))?;
     crate::sql::definition_guard::statement(&parsed).map_err(QueryError::Cassie)?;
     if crate::sql::parameter_count(&parsed) != 0 {
         return Err(QueryError::General(
             "materialized projection definitions cannot contain bind parameters".into(),
         ));
+    }
+    if let (Some(stored), QueryStatement::Select(select)) = (stored, &mut parsed.statement) {
+        if crate::sql::binder::historical_star(select, stored, &cassie.catalog, context) {
+            select.projection.insert(
+                0,
+                crate::sql::ast::SelectItem::Column {
+                    name: "_id".to_owned(),
+                    alias: Some("id".to_owned()),
+                },
+            );
+        }
     }
     let bound = crate::sql::binder::bind_with_context(parsed, &cassie.catalog, context)
         .map_err(|error| QueryError::General(error.to_string()))?;

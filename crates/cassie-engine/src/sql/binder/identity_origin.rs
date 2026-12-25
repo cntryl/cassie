@@ -4,6 +4,71 @@ use super::{BindingContext, Catalog, CommonTableExpression, CteQuery, CteScope, 
 use super::{QuerySource, QueryStatement, SelectItem, SelectStatement};
 use crate::sql::ColumnIdentifierPath;
 use crate::types::row_identity::is_legacy_id_column;
+use crate::types::{DataType, Schema};
+
+/// Older materialized stars persisted a leading text identity. Require the
+/// original star and a matching base schema so an ordinary column named `id`
+/// can never be mistaken for that identity.
+pub(crate) fn historical_star(
+    select: &SelectStatement,
+    stored: &Schema,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> bool {
+    let [first, rest @ ..] = stored.fields.as_slice() else {
+        return false;
+    };
+    if first.name != "id"
+        || first.data_type != DataType::Text
+        || !matches!(select.projection.as_slice(), [SelectItem::Wildcard])
+        || !select.ctes.is_empty()
+        || select.set.is_some()
+    {
+        return false;
+    }
+    let QuerySource::Collection(name) = &select.source else {
+        return false;
+    };
+    let Ok(table) = super::resolve_relation_path(name, catalog, context) else {
+        return false;
+    };
+    catalog.get_schema(&table).is_some_and(|schema| {
+        !schema.declares_id()
+            && schema.fields.len() == rest.len()
+            && schema.fields.iter().zip(rest).all(|(field, output)| {
+                field.name == output.name && field.data_type == output.data_type
+            })
+    })
+}
+
+pub(super) fn historical_projection_columns(
+    name: &str,
+    catalog: &Catalog,
+) -> Option<Vec<SelectItem>> {
+    let projection = catalog.get_materialized_projection(name)?;
+    let definition = projection.materialized?;
+    let context = super::stored_definitions::projection_context(&projection.collection);
+    let parsed =
+        crate::sql::parse_statement_in_catalog(catalog, &context, &definition.query).ok()?;
+    let QueryStatement::Select(select) = parsed.statement else {
+        return None;
+    };
+    if !historical_star(&select, &definition.output_schema, catalog, &context) {
+        return None;
+    }
+    Some(
+        definition
+            .output_schema
+            .fields
+            .iter()
+            .skip(1)
+            .map(|field| SelectItem::Column {
+                name: ColumnIdentifierPath::stored_field_key(&field.name),
+                alias: None,
+            })
+            .collect(),
+    )
+}
 
 /// A column as a row holds it.
 #[derive(Clone)]

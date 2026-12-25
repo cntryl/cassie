@@ -248,7 +248,7 @@ pub(crate) use context::resolve_existing_name;
 pub use context::resolve_relation_name;
 pub(crate) use context::resolve_relation_path;
 use context::resolve_schema_name;
-pub(crate) use identity_origin::passes_no_identity;
+pub(crate) use identity_origin::{historical_star, passes_no_identity};
 pub(crate) use inference::cte_collection_schema_with_functions;
 pub(crate) use inference::infer_projection_expr_type;
 #[doc(hidden)]

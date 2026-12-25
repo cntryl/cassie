@@ -111,7 +111,16 @@ pub(super) fn bind_insert(
 
     if let InsertSource::Select(select) = statement.source {
         let untyped = untyped_nulls::inserted(&select, (catalog, context));
-        let source = bind_select(*select, catalog, &super::CteScope::default(), context)?;
+        let mut source = bind_select(*select, catalog, &super::CteScope::default(), context)?;
+        if matches!(source.projection.as_slice(), [SelectItem::Wildcard]) {
+            if let crate::sql::ast::QuerySource::Collection(name) = &source.source {
+                if let Some(columns) =
+                    super::identity_origin::historical_projection_columns(name, catalog)
+                {
+                    source.projection = columns;
+                }
+            }
+        }
         untyped_nulls::refuse(&untyped, &statement.columns, &schema)?;
         statement.source = InsertSource::Select(Box::new(source));
     }

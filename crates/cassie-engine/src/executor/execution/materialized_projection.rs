@@ -156,7 +156,7 @@ fn create_materialized_relation(
     }
 
     let context = projection_binding_context(cassie, session, Some(name));
-    let mut build = plan_projection_query(cassie, query, user_functions, &context)?;
+    let mut build = plan_projection_query(cassie, query, None, &context)?;
     reject_unsupported_sources(cassie, &build.source_collections, require_source_collection)?;
     reject_nondeterministic_select(&build.select, user_functions)?;
     let names = leading_column_names(cassie, &context, query, output_columns, &build.schema)?;
@@ -764,7 +764,12 @@ pub(super) fn build_specific_version(
         ))
     })?;
     let context = projection_binding_context(cassie, None, Some(&metadata.collection));
-    let mut build = plan_projection_query(cassie, &materialized.query, user_functions, &context)?;
+    let mut build = plan_projection_query(
+        cassie,
+        &materialized.query,
+        Some(&materialized.output_schema),
+        &context,
+    )?;
     let output_columns = materialized
         .output_schema
         .fields

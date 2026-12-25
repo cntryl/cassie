@@ -61,7 +61,20 @@ pub(super) fn check_view(
     let Some(checking) = checking(context, format!("view \"{}\"", view.name)) else {
         return Ok(());
     };
-    check_query(&view.query, catalog, &view_context(view, checking))
+    let context = view_context(view, checking);
+    let bound = match bind_stored(&view.query, catalog, &context) {
+        Ok(bound) => bound,
+        Err(error) if is_older_definition_refusal(&error) => return Err(error),
+        Err(_) => return Ok(()),
+    };
+    if let QueryStatement::Select(select) = &bound.statement.statement {
+        if super::relation_schema(select, catalog, &context)
+            .is_ok_and(|schema| schema.fields.len() != view.schema.fields.len())
+        {
+            return refuse(&context, "return a different number of columns");
+        }
+    }
+    Ok(())
 }
 
 /// Refuses to compute the rows of a materialized projection or view again, as

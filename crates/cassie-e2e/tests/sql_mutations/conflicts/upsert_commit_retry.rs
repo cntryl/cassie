@@ -87,6 +87,29 @@ fn refused(sql_state: &str) -> Result<(), String> {
 }
 
 #[test]
+fn should_resolve_an_expression_index_collision_at_commit() {
+    // Arrange
+    let race = Race::new(&[
+        "CREATE TABLE items (code TEXT, n INT)",
+        "CREATE UNIQUE INDEX items_code ON items (lower(code))",
+    ]);
+
+    // Act
+    let committed = race.commit(
+        &["INSERT INTO items VALUES ('lower', 1) \
+           ON CONFLICT (lower(code)) DO UPDATE SET n = items.n + excluded.n"],
+        &["INSERT INTO items VALUES ('LOWER', 10)"],
+    );
+
+    // Assert
+    assert_eq!(committed, Ok(()));
+    assert_eq!(
+        race.rows("SELECT code, n FROM items"),
+        [[Value::String("LOWER".to_owned()), Value::Int64(11)]]
+    );
+}
+
+#[test]
 fn should_keep_a_later_update_when_another_table_conflicts_at_commit() {
     // Arrange
     let race = Race::new(&[ORDERS, DAILY]);

@@ -22,6 +22,8 @@ const TABLE: &str =
 const PLAIN: &str = "CREATE TABLE items (id INT PRIMARY KEY, code TEXT)";
 const ROWS: &str = "INSERT INTO items VALUES (1, 'stored'), (2, 'other')";
 
+const EXPRESSION_INDEX: &str = "CREATE UNIQUE INDEX items_code ON items (lower(code))";
+
 const CASES: [Case; 9] = [
     Case {
         change: "rename the table",
@@ -69,7 +71,7 @@ const CASES: [Case; 9] = [
     Case {
         change: "create a unique expression index",
         setup: &[PLAIN, ROWS],
-        schema: &["CREATE UNIQUE INDEX items_code ON items (lower(code))"],
+        schema: &[EXPRESSION_INDEX],
         table: "items",
         column: "code",
         keeps_rows: true,
@@ -100,7 +102,15 @@ const CASES: [Case; 9] = [
     },
 ];
 
-fn is_duplicate<T>(result: &Result<T, CassieError>) -> bool {
+fn is_duplicate<T>(case: &Case, result: &Result<T, CassieError>, value: &str) -> bool {
+    if case.schema == [EXPRESSION_INDEX] {
+        let expected = cassie_runtime::DiagnosticError::new(
+            "23505",
+            r#"duplicate key value violates unique constraint "items_code""#,
+        )
+        .with_detail(format!("Key (lower(code))=({value}) already exists."));
+        return matches!(result, Err(CassieError::Diagnostic(error)) if **error == expected);
+    }
     matches!(result, Err(CassieError::UniqueViolation { .. }))
 }
 
@@ -145,13 +155,16 @@ fn should_find_every_duplicate_after_a_schema_change_in_the_same_transaction() {
         // Assert
         let change = case.change;
         assert_eq!(
-            is_duplicate(&stored),
+            is_duplicate(case, &stored, "stored"),
             case.keeps_rows,
             "{change}: {stored:?}"
         );
         assert!(fresh.is_ok(), "{change}: {fresh:?}");
-        assert!(is_duplicate(&staged), "{change}: {staged:?}");
-        assert!(is_duplicate(&committed), "{change}: {committed:?}");
+        assert!(is_duplicate(case, &staged, "fresh"), "{change}: {staged:?}");
+        assert!(
+            is_duplicate(case, &committed, "fresh"),
+            "{change}: {committed:?}"
+        );
         let expected = if case.keeps_rows { 3 } else { 1 };
         assert_eq!(rows, [[Value::Int64(expected)]], "{change}");
     }

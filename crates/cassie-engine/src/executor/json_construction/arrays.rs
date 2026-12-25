@@ -1,8 +1,8 @@
 //! SQL-to-JSON array construction without the general storage JSON carrier.
 use super::{check, DataType, QueryError};
-use crate::types::SqlArray;
+use crate::types::{SqlArray, Value};
 use cassie_runtime::controls::QueryExecutionControls;
-use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::memory::retained::{add, mul, serialized_json_bytes};
 use cassie_runtime::CassieError;
 
 fn element_type(mut kind: Option<&DataType>) -> Option<&DataType> {
@@ -39,10 +39,12 @@ pub(super) fn bound_controlled(
             let canonical = super::bound_controlled(value, kind, binary, controls)?;
             // Canonical JSONB can be much shorter than an exact Number's original
             // exponent spelling. Its raw fragment is allocated before canonicalization.
-            let raw = if binary {
-                super::bound_controlled(value, kind, false, controls)?
-            } else {
-                canonical
+            let raw = match value {
+                // A JSONB element still uses its canonical bound with the
+                // binary flag off. Count the original number spelling here.
+                Value::Json(document) if binary => serialized_json_bytes(document)?,
+                _ if binary => super::bound_controlled(value, kind, false, controls)?,
+                _ => canonical,
             };
             add(bytes, canonical.max(raw))
         })

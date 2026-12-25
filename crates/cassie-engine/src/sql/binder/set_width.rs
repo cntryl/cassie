@@ -99,9 +99,6 @@ fn static_output_width(
     let mut width = 0usize;
     let mut wildcard_width = None;
     for item in &select.projection {
-        if super::is_hidden_window_helper(item) {
-            continue;
-        }
         match item {
             SelectItem::Wildcard => {
                 if wildcard_width.is_none() {

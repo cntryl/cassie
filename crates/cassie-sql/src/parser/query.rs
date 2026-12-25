@@ -11,7 +11,6 @@ use super::{
     WindowFunctionCall,
 };
 use crate::ast::WindowFrame;
-use std::cell::RefCell;
 
 #[path = "query_select.rs"]
 mod query_select;
@@ -81,13 +80,6 @@ pub(super) fn parse_with_statement(sql: &str) -> Result<ParsedStatement, SqlErro
 }
 
 pub(super) fn parse_projection_items(raw: &str) -> Result<Vec<crate::ast::SelectItem>, SqlError> {
-    parse_projection_items_with_named_windows(raw, &HashMap::new())
-}
-
-pub(super) fn parse_projection_items_with_named_windows(
-    raw: &str,
-    named_windows: &NamedWindows,
-) -> Result<Vec<crate::ast::SelectItem>, SqlError> {
     let raw = super::lexical::trim_separators(raw);
     if raw.is_empty() {
         return Err(SqlError::new("missing projection".into()));
@@ -95,19 +87,16 @@ pub(super) fn parse_projection_items_with_named_windows(
 
     let mut projection = Vec::new();
     for (offset, token) in split_csv_spans(raw) {
-        projection.push(
-            parse_projection_item_with_named_windows(token, named_windows)
-                .map_err(|error| error.offset_position(offset))?,
-        );
+        projection
+            .push(parse_projection_item(token).map_err(|error| error.offset_position(offset))?);
     }
 
     Ok(projection)
 }
 
-pub(super) fn parse_projection_item_with_named_windows(
-    raw: &str,
-    named_windows: &NamedWindows,
-) -> Result<SelectItem, SqlError> {
+/// An item of a `SELECT` or `RETURNING` list. A window function in it is read as
+/// the scope tells (`window_scope`).
+pub(super) fn parse_projection_item(raw: &str) -> Result<SelectItem, SqlError> {
     let token = raw.trim();
     if token == "*" {
         return Ok(SelectItem::Wildcard);
@@ -131,34 +120,7 @@ pub(super) fn parse_projection_item_with_named_windows(
     if let Some(error) = unexpected_alias_token(token) {
         return Err(error);
     }
-    let direct_window = parse_window_function_with_named_windows(expr_raw, named_windows);
-    if let Some(function) = direct_window
-        .as_ref()
-        .ok()
-        .and_then(Option::as_ref)
-        .cloned()
-    {
-        let alias = alias.or_else(|| {
-            crate::registry::functions::aggregate_window_function(&function.name).and_then(|_| {
-                function
-                    .name
-                    .get(..11)
-                    .filter(|prefix| prefix.eq_ignore_ascii_case("pg_catalog."))
-                    .map(|_| function.name[11..].to_ascii_lowercase())
-            })
-        });
-        return Ok(SelectItem::WindowFunction { function, alias });
-    }
-    if alias.is_none()
-        && super::clauses::find_top_level_keyword_span(expr_raw, 0, " over").is_some()
-    {
-        if let Some((left, label)) = split_bare_alias(expr_raw) {
-            if let Some(function) = parse_window_function_with_named_windows(left, named_windows)? {
-                alias = Some(label);
-                return Ok(SelectItem::WindowFunction { function, alias });
-            }
-        }
-    }
+
     let expr = match parse_expression(expr_raw) {
         Ok(expr) => expr,
         // `expr label` names the output column without `AS`. It is tried only when the item
@@ -185,40 +147,22 @@ pub(super) fn parse_projection_item_with_named_windows(
             expr
         }
     };
-    let alias = alias.or_else(|| cast_output_name(&expr));
-    Ok(match expr {
+    let alias = alias.or_else(|| match &expr {
+        Expr::Subquery(subquery) => super::expr::subquery_output_name(subquery),
+        _ => cast_output_name(&expr),
+    });
+    Ok(select_item(expr, alias))
+}
+
+pub(super) fn select_item(expr: Expr, alias: Option<String>) -> SelectItem {
+    match expr {
         Expr::Function(function) => SelectItem::Function {
             function: *function,
             alias,
         },
-        Expr::RowCompare(_)
-        | Expr::UnaryNumeric { .. }
-        | Expr::IntegerNegate { .. }
-        | Expr::Cast { .. }
-        | Expr::Collate { .. }
-        | Expr::Case { .. }
-        | Expr::Binary { .. }
-        | Expr::BoolLiteral(_)
-        | Expr::Null
-        | Expr::NumberLiteral(_)
-        | Expr::IntegerLiteral(_)
-        | Expr::NumericLiteral(_)
-        | Expr::Param(_)
-        | Expr::StringLiteral(_)
-        | Expr::IsNull { .. }
-        | Expr::TruthTest { .. }
-        | Expr::InList { .. }
-        | Expr::Between { .. }
-        | Expr::Like { .. }
-        | Expr::Not { .. }
-        | Expr::ArraySubscript { .. }
-        | Expr::Exists(_) => SelectItem::Expr { expr, alias },
-        Expr::Subquery(ref subquery) => SelectItem::Expr {
-            alias: alias.or_else(|| super::expr::subquery_output_name(subquery)),
-            expr,
-        },
         Expr::Column(name) => SelectItem::Column { name, alias },
-    })
+        expr => SelectItem::Expr { expr, alias },
+    }
 }
 
 fn unexpected_projection_token(raw: &str) -> Option<SqlError> {
@@ -240,7 +184,7 @@ fn unexpected_projection_token(raw: &str) -> Option<SqlError> {
             let token_offset = remainder_start + after_alias + token_start;
             if bare_sql_identifier(alias)
                 && ![
-                    "and", "between", "distinct", "from", "in", "is", "like", "not", "or",
+                    "and", "between", "distinct", "from", "in", "is", "like", "not", "or", "over",
                 ]
                 .iter()
                 .any(|keyword| alias.eq_ignore_ascii_case(keyword))
@@ -364,7 +308,7 @@ fn syntax_output_name(expr: &Expr) -> Option<String> {
     }
 }
 
-fn parse_window_function_with_named_windows(
+pub(super) fn parse_window_function_with_named_windows(
     raw: &str,
     named_windows: &NamedWindows,
 ) -> Result<Option<WindowFunctionCall>, SqlError> {
@@ -395,43 +339,8 @@ fn parse_window_function_with_named_windows(
     }))
 }
 
-pub(super) fn parse_window_expression(raw: &str) -> Result<Option<Expr>, SqlError> {
-    let named = ACTIVE_NAMED_WINDOWS.with(|active| active.borrow().clone());
-    let empty = NamedWindows::new();
-    let Some(function) =
-        parse_window_function_with_named_windows(raw, named.as_ref().unwrap_or(&empty))?
-    else {
-        return Ok(None);
-    };
-    let encoded = serde_json::to_string(&function)
-        .map_err(|error| SqlError::new(format!("cannot retain window expression: {error}")))?;
-    Ok(Some(Expr::Function(Box::new(super::FunctionCall {
-        name: crate::ast::WINDOW_EXPRESSION_FUNCTION.to_owned(),
-        args: vec![Expr::StringLiteral(encoded), Expr::IntegerLiteral(-1)],
-        ..super::FunctionCall::default()
-    }))))
-}
-
 pub(super) type WindowSpec = (Vec<Expr>, Vec<OrderExpr>, Option<WindowFrame>);
 pub(super) type NamedWindows = HashMap<String, WindowSpec>;
-
-thread_local! {
-    static ACTIVE_NAMED_WINDOWS: RefCell<Option<NamedWindows>> = const { RefCell::new(None) };
-}
-
-struct RestoreNamedWindows(Option<NamedWindows>);
-
-impl Drop for RestoreNamedWindows {
-    fn drop(&mut self) {
-        ACTIVE_NAMED_WINDOWS.with(|active| *active.borrow_mut() = self.0.take());
-    }
-}
-
-pub(super) fn with_named_windows<R>(windows: &NamedWindows, parse: impl FnOnce() -> R) -> R {
-    let previous = ACTIVE_NAMED_WINDOWS.with(|active| active.borrow_mut().replace(windows.clone()));
-    let _restore = RestoreNamedWindows(previous);
-    parse()
-}
 
 pub(super) fn parse_named_windows(raw: &str) -> Result<NamedWindows, SqlError> {
     let mut windows = NamedWindows::new();
@@ -762,7 +671,10 @@ fn parse_join_source(
 
             (source, Expr::BoolLiteral(true), using)
         }
-        (Some((source, on)), _) => (source, parse_expression(on)?, Vec::new()),
+        (Some((source, on)), _) => {
+            let on = super::window_scope::refused("in JOIN conditions", || parse_expression(on))?;
+            (source, on, Vec::new())
+        }
         (None, _) => return Err(SqlError::new("JOIN requires ON predicate".into())),
     };
     Ok(QuerySource::Join {

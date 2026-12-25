@@ -13,6 +13,7 @@ mod index_definition_version;
 pub mod index_options;
 pub mod index_sql_spelling;
 pub mod maintenance_declarations;
+pub mod output_label;
 mod parameter_count;
 pub mod parser;
 pub mod projection_slot;
@@ -20,6 +21,7 @@ pub mod rollup_declarations;
 pub mod routine_declarations;
 pub mod sequence_default;
 pub mod type_publication;
+pub mod window_rows;
 pub mod with_reads;
 
 #[cfg(test)]

@@ -919,6 +919,10 @@ fn expand_wildcard_item(
     let Some(name) = qualified_wildcard_name(item) else {
         return Ok(false);
     };
+    if let Some(mut columns) = window_star(name, spaces, single) {
+        projection.append(&mut columns);
+        return Ok(true);
+    }
     let namespace = qualified_wildcard_namespace(name, spaces)?;
     expand_wildcard(
         projection,
@@ -927,6 +931,22 @@ fn expand_wildcard_item(
         has_declared_id,
     );
     Ok(true)
+}
+
+/// The columns that a `*` reads out of the derived table for window functions
+/// (`cassie_sql::window_rows`), if `name` is such a `*`.
+fn window_star(name: &str, spaces: &[Namespace], single: bool) -> Option<Vec<SelectItem>> {
+    let [space] = spaces else {
+        return None;
+    };
+    let names = space.fields.iter().map(|(visible, _)| visible.as_str());
+    let range = cassie_sql::window_rows::star_range(name, names)?;
+    // The table is spelled out as a whole, so that columns of one name in
+    // different `*` keep their places among all of that name.
+    let mut columns = Vec::with_capacity(space.fields.len());
+    expand_wildcard(&mut columns, spaces, single, false);
+    columns.truncate(range.end);
+    Some(columns.split_off(range.start))
 }
 
 /// Spells out each `*` in the list of the bound `select` as the columns it
@@ -970,6 +990,9 @@ pub(super) fn qualified_wildcard_projection_items(
 ) -> Result<Vec<SelectItem>, CassieError> {
     let mut spaces = Vec::new();
     namespaces(source, catalog, scope, &mut spaces)?;
+    if let Some(columns) = window_star(name, &spaces, false) {
+        return Ok(columns);
+    }
     let namespace = qualified_wildcard_namespace(name, &spaces)?;
     let has_declared_id = declares_id(&spaces);
     let mut projection = Vec::new();

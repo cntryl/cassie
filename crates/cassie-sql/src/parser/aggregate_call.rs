@@ -432,7 +432,7 @@ fn parse_filter(raw: &str) -> Result<super::Expr, SqlError> {
     if predicate.is_empty() {
         return Err(SqlError::syntax("FILTER requires a predicate".into()));
     }
-    parse_expression(predicate)
+    super::window_scope::refused("in FILTER", || parse_expression(predicate))
 }
 
 #[cfg(test)]

@@ -355,6 +355,9 @@ mod parameter_concatenation;
 #[path = "pgwire_extended/aggregates/windows/statistical_filter.rs"]
 mod statistical_filter_windows;
 
+#[path = "pgwire_extended/aggregates/windows/window_expressions.rs"]
+mod window_expressions;
+
 use cassie_test_support::support_bind_planning;
 
 #[path = "support/boolean_aggregate_cancellation.rs"]

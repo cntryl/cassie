@@ -15,6 +15,7 @@ use crate::sql::ast::{OrderExpr, OrderPosition, SortDirection};
 use crate::sql::ColumnIdentifierPath;
 use cassie_binder::aliases::{resolve_reference_with_outer, AliasResolutionError};
 use cassie_runtime::CassieError;
+use cassie_sql::window_rows::is_order_name;
 use std::collections::HashSet;
 
 /// The relations that the names of a key are read against.
@@ -89,7 +90,11 @@ pub(in crate::sql::binder) fn read_output_names(
     let sorts_join = !set
         && matches!(select.source, QuerySource::Join { .. })
         && select.order.iter().any(|order| bare(&order.expr).is_some());
-    if !sorts_join && !select.distinct_on.iter().any(|key| bare(key).is_some()) {
+    let holds_names = select
+        .projection
+        .iter()
+        .any(|item| alias_of(item).is_some_and(is_order_name));
+    if !sorts_join && !holds_names && !select.distinct_on.iter().any(|key| bare(key).is_some()) {
         return Ok(());
     }
     let mut source = Source {
@@ -103,7 +108,37 @@ pub(in crate::sql::binder) fn read_output_names(
     if sorts_join {
         read_shared_order_names(select, &source)?;
     }
+    if holds_names {
+        read_held_order_names(&mut select.projection, &source)?;
+    }
     read_distinct_names(select, &source)
+}
+
+/// The same for a query with window functions in expressions, whose derived
+/// table holds the names of its `ORDER BY` as columns.
+fn read_held_order_names(
+    projection: &mut [SelectItem],
+    source: &Source<'_>,
+) -> Result<(), CassieError> {
+    for index in 0..projection.len() {
+        let SelectItem::Column {
+            name,
+            alias: Some(alias),
+        } = &projection[index]
+        else {
+            continue;
+        };
+        if !is_order_name(alias) || !source.shares(name) {
+            continue;
+        }
+        let read = output_reading(projection, source, name)?;
+        if let (Some(Reading::Expression(Expr::Column(read))), SelectItem::Column { name, .. }) =
+            (read, &mut projection[index])
+        {
+            *name = read;
+        }
+    }
+    Ok(())
 }
 
 fn read_shared_order_names(

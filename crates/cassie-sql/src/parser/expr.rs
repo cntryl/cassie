@@ -716,9 +716,6 @@ pub(super) fn parse_expr_token(raw: &str) -> Result<Expr, SqlError> {
     if raw.is_empty() {
         return Err(SqlError::new("invalid expression token".into()));
     }
-    if let Some(window) = super::query::parse_window_expression(raw)? {
-        return Ok(window);
-    }
     if let Some(subquery) = subquery_syntax::scalar(raw)? {
         return Ok(subquery);
     }
@@ -806,8 +803,10 @@ pub(super) fn parse_expr_token(raw: &str) -> Result<Expr, SqlError> {
     if raw != "*" && super::operators::contains_operator(raw) {
         return Err(SqlError::new(format!("invalid expression token '{raw}'")));
     }
-    if let Some(func) = parse_function(raw)? {
-        return Ok(Expr::Function(Box::new(func)));
+    match parse_function(raw) {
+        Ok(Some(func)) => return Ok(Expr::Function(Box::new(func))),
+        Ok(None) => {}
+        Err(error) => return super::window_scope::read_call(raw, error),
     }
 
     if raw.chars().any(char::is_whitespace) {

@@ -214,9 +214,6 @@ fn output_columns(select: &SelectStatement, outer: &Scope, catalog: &Catalog) ->
     let source = source_columns(&select.source, &scope, catalog)?;
     let mut held = Vec::new();
     for item in &select.projection {
-        if super::is_hidden_window_helper(item) {
-            continue;
-        }
         match item {
             SelectItem::Wildcard => held.extend(starred(&source)),
             SelectItem::Column { name, .. }
@@ -248,6 +245,10 @@ fn output_columns(select: &SelectStatement, outer: &Scope, catalog: &Catalog) ->
 /// What `relation.*` returns of a row, or `None` when no column of `source`
 /// is known to be of that relation.
 fn relation_columns(wildcard: &str, source: &[Held]) -> Option<Vec<Held>> {
+    let names = source.iter().map(|held| held.name.as_str());
+    if let Some(range) = cassie_sql::window_rows::star_range(wildcard, names) {
+        return Some(source[range].to_vec());
+    }
     let relation = wildcard.strip_suffix(".*")?;
     let column = ColumnIdentifierPath::parse(&format!("{relation}.id")).ok()?;
     let relation = relation_of(&column)?;

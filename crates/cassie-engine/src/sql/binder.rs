@@ -259,21 +259,11 @@ use routines::{
     bind_drop_procedure,
 };
 
+pub(crate) use routines::{missing_procedure, missing_routine, CTAS_IN_PROCEDURE};
 pub(crate) use schema::{
     assigned_column, existing_index_skip, retype_check_bounds, unique_index_without_keys,
     unique_keys_of_another_form, IndexDefinition,
 };
-
-pub(crate) fn is_hidden_window_helper(item: &crate::sql::ast::SelectItem) -> bool {
-    matches!(
-        item,
-        crate::sql::ast::SelectItem::WindowFunction {
-            alias: Some(alias),
-            ..
-        } if alias.starts_with('\0') && alias.contains("cassie_window_value_")
-    )
-}
-pub(crate) use routines::{missing_procedure, missing_routine, CTAS_IN_PROCEDURE};
 use schema::{
     bind_alter_schema, bind_alter_table, bind_create_index, bind_create_table, bind_create_view,
     bind_drop_index, bind_drop_schema, bind_drop_table, bind_drop_view,

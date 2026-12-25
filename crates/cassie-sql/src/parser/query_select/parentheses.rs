@@ -2,12 +2,12 @@
 //! its own: `(SELECT v FROM t LIMIT 2) ORDER BY v` sorts before it limits.
 
 use super::{
-    find_set_operation, graph_table_wildcard_columns, parse_global_result_clauses,
-    parse_select_statement, CommonTableExpression, ParsedStatement, QueryStatement,
-    SelectStatement, SqlError,
+    find_set_operation, parse_global_result_clauses, parse_select_statement, with_resolved_order,
+    CommonTableExpression, NamedWindows, ParsedStatement, QueryStatement, SelectStatement,
+    SqlError,
 };
-use crate::parser::lexical;
-use crate::parser::order_ordinals::{resolve_order_ordinals, resolve_set_order_ordinals};
+use crate::parser::order_ordinals::resolve_set_order_ordinals;
+use crate::parser::{lexical, window_rows, window_scope};
 
 /// Each pair of parentheses adds one of only three clauses, so deeper nesting
 /// than this is never needed.
@@ -39,21 +39,26 @@ pub(super) fn parse(
             "query nesting exceeds {MAX_NESTING} levels"
         )));
     }
-    let mut parsed = parse_select_statement(query, withs, recursive)?;
-    let QueryStatement::Select(select) = &mut parsed.statement else {
+    let parsed = parse_select_statement(query, withs, recursive)?;
+    let QueryStatement::Select(select) = parsed.statement else {
         return Err(SqlError::syntax(
             "only a query can stand in parentheses".into(),
         ));
     };
-    apply(select, clauses)?;
-    parsed.raw_sql = sql.to_string();
-    Ok(parsed)
+    Ok(ParsedStatement {
+        raw_sql: sql.to_string(),
+        statement: QueryStatement::Select(Box::new(apply(*select, clauses)?)),
+    })
 }
 
 /// Gives `select` the clauses written after its parentheses. It may have none
 /// of the same kind already.
-fn apply(select: &mut SelectStatement, clauses: &str) -> Result<(), SqlError> {
-    let (order, limit, offset) = parse_global_result_clauses(clauses)?;
+fn apply(mut select: SelectStatement, clauses: &str) -> Result<SelectStatement, SqlError> {
+    let ((order, limit, offset), calls) = if select.set.is_some() {
+        (parse_global_result_clauses(clauses)?, Vec::new())
+    } else {
+        window_scope::accepted(NamedWindows::new(), || parse_global_result_clauses(clauses))?
+    };
     for (clause, repeated) in [
         ("ORDER BY", !order.is_empty() && !select.order.is_empty()),
         ("OFFSET", offset.is_some() && select.offset.is_some()),
@@ -67,16 +72,15 @@ fn apply(select: &mut SelectStatement, clauses: &str) -> Result<(), SqlError> {
         }
     }
     if !order.is_empty() {
-        select.order = if select.set.is_some() {
-            resolve_set_order_ordinals(order, &select.projection)?
+        if select.set.is_some() {
+            select.order = resolve_set_order_ordinals(order, &select.projection)?;
         } else {
-            let wildcard_columns = graph_table_wildcard_columns(&select.source);
-            resolve_order_ordinals(order, &select.projection, &wildcard_columns)?
-        };
+            select = with_resolved_order(window_rows::sort(select, order, &calls)?)?;
+        }
     }
     select.limit = limit.or(select.limit.take());
     select.offset = offset.or(select.offset.take());
-    Ok(())
+    Ok(select)
 }
 
 /// The number of parentheses that open `sql`, one right after another.

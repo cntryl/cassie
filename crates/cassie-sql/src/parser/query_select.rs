@@ -1,15 +1,15 @@
 use super::{
-    parse_named_windows, parse_parenthesized_prefix, parse_projection_item_with_named_windows,
-    parse_query_source, CommonTableExpression, Expr, HashSet, NamedWindows, OrderExpr,
-    ParsedStatement, QuerySource, QueryStatement, SqlError,
+    parse_named_windows, parse_parenthesized_prefix, parse_projection_item, parse_query_source,
+    CommonTableExpression, Expr, HashSet, NamedWindows, OrderExpr, ParsedStatement, QuerySource,
+    QueryStatement, SqlError,
 };
-use crate::ast::WindowFunctionCall;
 use crate::ast::{SelectSet, SelectStatement, SetOperator};
 use crate::parser::clauses::{
     find_top_level_keyword, find_top_level_union, parse_clauses, Clause, ClauseMatch, ClauseToken,
 };
 use crate::parser::expr::{parse_expression, parse_order_by, split_csv};
 use crate::parser::order_ordinals::{resolve_order_ordinals, resolve_set_order_ordinals};
+use crate::parser::{window_rows, window_scope};
 
 #[path = "query_select/grouping_sets.rs"]
 mod grouping_sets;
@@ -21,6 +21,15 @@ mod parentheses;
 mod values;
 
 pub(super) fn parse_select_statement(
+    sql: &str,
+    withs: Vec<CommonTableExpression>,
+    recursive: bool,
+) -> Result<ParsedStatement, SqlError> {
+    // The clauses that take window functions say so themselves.
+    window_scope::refused("here", || parse_select(sql, withs, recursive))
+}
+
+fn parse_select(
     sql: &str,
     withs: Vec<CommonTableExpression>,
     recursive: bool,
@@ -81,7 +90,7 @@ fn parse_query_body(
         split_select_projection_and_rest(after_select)?;
     let (distinct, distinct_on, distinct_offset) = parse_distinct_clause(&mut select_part)?;
     // An empty target list is legal only without DISTINCT, and `INTO` needs a target.
-    if select_part.is_empty() && (distinct || !distinct_on.is_empty()) {
+    if select_part.is_empty() && (distinct || distinct_on.is_some()) {
         return Err(SqlError::syntax(
             "missing projection in SELECT statement".into(),
         ));
@@ -90,97 +99,63 @@ fn parse_query_body(
         return Err(SqlError::syntax("SELECT INTO requires a target".into()));
     }
     let clauses = parse_clauses(rest)?;
-    let source =
-        resolve_select_source(rest, &clauses, source).map_err(|error| error.within(sql, rest))?;
-    let window_sql = clauses
-        .iter()
-        .enumerate()
-        .find(|(_, clause)| matches!(clause.token, ClauseToken::Recognized(Clause::Window)))
-        .map(|(index, clause)| {
-            let next = clauses
-                .get(index + 1)
-                .map_or_else(|| rest.len(), |clause| clause.position);
-            clause_value(rest, clause, next).map(|(_, value)| value.to_owned())
-        })
-        .transpose()?;
-    let named_windows = window_sql
-        .as_deref()
-        .map(parse_named_windows)
-        .transpose()?
-        .unwrap_or_default();
-    let parsed_clauses =
-        super::with_named_windows(&named_windows, || parse_select_clauses(rest, &clauses))?;
-    let mut projection = if select_part.is_empty() {
-        Vec::new()
-    } else {
-        super::with_named_windows(&named_windows, || {
-            parse_projection_items(&select_part, &named_windows)
-        })
-        .map_err(|error| {
-            error
-                .offset_position(after_select_offset + select_offset + distinct_offset)
-                .within(sql, trimmed)
-        })?
-    };
-    let mut source = if rest.is_empty() && matches!(source, QuerySource::SingleRow) {
+    let source = window_scope::refused("in functions in FROM", || {
+        resolve_select_source(rest, &clauses, source)
+    })
+    .map_err(|error| error.within(sql, rest))?;
+    let parsed_clauses = parse_select_clauses(rest, &clauses)?;
+    let ((distinct_on, mut projection, order), calls) =
+        window_scope::accepted(parsed_clauses.windows()?, || {
+            let distinct_on = distinct_on.as_deref().map(parse_list).transpose()?;
+            let projection = parse_projection_items(&select_part).map_err(|error| {
+                error
+                    .offset_position(after_select_offset + select_offset + distinct_offset)
+                    .within(sql, trimmed)
+            })?;
+            let order = parsed_clauses
+                .order_sql
+                .as_deref()
+                .map(parse_order_by)
+                .transpose()?;
+            Ok((
+                distinct_on.unwrap_or_default(),
+                projection,
+                order.unwrap_or_default(),
+            ))
+        })?;
+    let source = if rest.is_empty() && matches!(source, QuerySource::SingleRow) {
         projection_partition_ancestors(&mut projection).unwrap_or(source)
     } else {
         source
     };
-    let (filter, group_by, having, order) = super::with_named_windows(&named_windows, || {
-        let filter = parsed_clauses
-            .where_sql
-            .as_deref()
-            .map(parse_expression)
-            .transpose()?;
-        let group_by = parse_group_by_clause(parsed_clauses.group_sql.as_deref())?;
-        let having = parsed_clauses
-            .having_sql
-            .as_deref()
-            .map(parse_expression)
-            .transpose()?;
-        let order = parsed_clauses
-            .order_sql
-            .as_deref()
-            .map(parse_order_by)
-            .transpose()?
-            .unwrap_or_default();
-        Ok::<_, SqlError>((filter, group_by, having, order))
-    })?;
-    reject_window_expression(filter.as_ref(), "WHERE")?;
-    reject_window_expression(having.as_ref(), "HAVING")?;
-    reject_window_expression(parsed_clauses.limit.as_ref(), "LIMIT")?;
-    reject_window_expression(parsed_clauses.offset.as_ref(), "OFFSET")?;
-    for expression in &group_by {
-        reject_window_expression(Some(expression), "GROUP BY")?;
-    }
-    for expression in &distinct_on {
-        reject_window_expression(Some(expression), "DISTINCT ON")?;
-    }
-    reject_join_windows(&source)?;
-    let wildcard_columns = graph_table_wildcard_columns(&source);
-    let mut order = resolve_order_ordinals(order, &projection, &wildcard_columns)?;
-    lift_window_expressions(&mut projection, &mut order)?;
-    lift_select_set_functions(&mut projection, &mut order, &mut source)?;
+    let select = SelectStatement {
+        source,
+        ctes: withs,
+        recursive,
+        distinct,
+        distinct_on,
+        projection,
+        filter: parse_condition(parsed_clauses.where_sql.as_deref(), "in WHERE")?,
+        group_by: window_scope::refused("in GROUP BY", || {
+            parse_group_by_clause(parsed_clauses.group_sql.as_deref())
+        })?,
+        grouping_subtotal: parsed_clauses.grouping_subtotal,
+        having: parse_condition(parsed_clauses.having_sql.as_deref(), "in HAVING")?,
+        order,
+        limit: parsed_clauses.limit,
+        offset: parsed_clauses.offset,
+        set: None,
+    };
+    let mut select = with_resolved_order(window_rows::place(select, &calls)?)?;
+    lift_select_set_functions(
+        &mut select.projection,
+        &mut select.order,
+        &mut select.source,
+    )?;
 
     Ok(ParsedStatement {
         raw_sql: trimmed.to_string(),
-        statement: QueryStatement::Select(Box::new(SelectStatement {
-            source,
-            ctes: withs,
-            recursive,
-            distinct,
-            distinct_on,
-            projection,
-            filter,
-            group_by,
-            grouping_subtotal: parsed_clauses.grouping_subtotal,
-            having,
-            order,
-            limit: parsed_clauses.limit,
-            offset: parsed_clauses.offset,
-            set: None,
-        })),
+        statement: QueryStatement::Select(Box::new(select)),
     })
 }
 
@@ -349,12 +324,6 @@ fn lift_set_functions_in_expr(
                     ),
                 ));
             }
-            if function.expressions().any(contains_window_expression) {
-                return Err(SqlError::diagnostic(
-                    "0A000",
-                    "a window function cannot provide a SELECT-list set function argument".into(),
-                ));
-            }
             let column = format!("srf_{}", calls.len() + 1);
             calls.push(Expr::Function(Box::new((**function).clone())));
             labels.push(column.clone());
@@ -387,127 +356,20 @@ fn set_function_output_columns(function: &crate::ast::FunctionCall) -> usize {
     1
 }
 
-fn reject_window_expression(expression: Option<&Expr>, clause: &str) -> Result<(), SqlError> {
-    if expression.is_some_and(contains_window_expression) {
-        return Err(SqlError::diagnostic(
-            "42P20",
-            format!("window functions are not allowed in {clause}"),
-        ));
-    }
-    Ok(())
+/// Puts the output columns in the place of the positions in the `ORDER BY`.
+fn with_resolved_order(mut select: SelectStatement) -> Result<SelectStatement, SqlError> {
+    let wildcard_columns = graph_table_wildcard_columns(&select.source);
+    select.order = resolve_order_ordinals(select.order, &select.projection, &wildcard_columns)?;
+    Ok(select)
 }
 
-fn reject_join_windows(source: &QuerySource) -> Result<(), SqlError> {
-    match source {
-        QuerySource::Join {
-            left, right, on, ..
-        } => {
-            reject_join_windows(left)?;
-            reject_join_windows(right)?;
-            reject_window_expression(Some(on), "JOIN ON")
-        }
-        QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
-            reject_join_windows(source)
-        }
-        _ => Ok(()),
-    }
+/// The predicate of `WHERE` or `HAVING`, which `place` names.
+fn parse_condition(raw: Option<&str>, place: &'static str) -> Result<Option<Expr>, SqlError> {
+    window_scope::refused(place, || raw.map(parse_expression).transpose())
 }
 
-fn contains_window_expression(expression: &Expr) -> bool {
-    if matches!(
-        expression,
-        Expr::Function(function)
-            if function
-                .name
-                .eq_ignore_ascii_case(crate::ast::WINDOW_EXPRESSION_FUNCTION)
-    ) {
-        return true;
-    }
-    expression.any_descendant_or_self(&mut |node| {
-        matches!(
-            node,
-            Expr::Function(function)
-                if function
-                    .name
-                    .eq_ignore_ascii_case(crate::ast::WINDOW_EXPRESSION_FUNCTION)
-        )
-    })
-}
-
-fn lift_window_expressions(
-    projection: &mut Vec<super::SelectItem>,
-    order: &mut [OrderExpr],
-) -> Result<(), SqlError> {
-    let mut next = projection
-        .iter()
-        .filter(|item| matches!(item, super::SelectItem::WindowFunction { .. }))
-        .count();
-    let mut windows = Vec::new();
-    for item in projection.iter_mut() {
-        let expression = match item {
-            super::SelectItem::Function { function, .. } => {
-                Some(Expr::Function(Box::new(function.clone())))
-            }
-            super::SelectItem::Expr { expr, .. } => Some(expr.clone()),
-            _ => None,
-        };
-        if let Some(mut expression) = expression {
-            lift_in_expression(&mut expression, &mut next, &mut windows)?;
-            match item {
-                super::SelectItem::Function { function, alias } => {
-                    let Expr::Function(changed) = expression else {
-                        *item = super::SelectItem::Expr {
-                            expr: expression,
-                            alias: alias.take(),
-                        };
-                        continue;
-                    };
-                    *function = *changed;
-                }
-                super::SelectItem::Expr { expr, .. } => *expr = expression,
-                _ => unreachable!("selected expression item"),
-            }
-        }
-    }
-    for order in order {
-        lift_in_expression(&mut order.expr, &mut next, &mut windows)?;
-    }
-    projection.extend(windows);
-    Ok(())
-}
-
-fn lift_in_expression(
-    expression: &mut Expr,
-    next: &mut usize,
-    windows: &mut Vec<super::SelectItem>,
-) -> Result<(), SqlError> {
-    if let Expr::Function(function) = expression {
-        if function
-            .name
-            .eq_ignore_ascii_case(crate::ast::WINDOW_EXPRESSION_FUNCTION)
-        {
-            let [Expr::StringLiteral(encoded), Expr::IntegerLiteral(slot)] =
-                function.args.as_mut_slice()
-            else {
-                return Err(SqlError::syntax("invalid window expression marker".into()));
-            };
-            let call: WindowFunctionCall = serde_json::from_str(encoded)
-                .map_err(|_| SqlError::syntax("invalid window expression marker".into()))?;
-            let index = *next;
-            *next += 1;
-            *slot = i64::try_from(index).unwrap_or(i64::MAX);
-            windows.push(super::SelectItem::WindowFunction {
-                function: call,
-                alias: Some(format!("\0cassie_window_value_{index}")),
-            });
-            return Ok(());
-        }
-    }
-    expression
-        .try_visit_children_mut::<()>(|child| {
-            lift_in_expression(child, next, windows).map_err(|_| ())
-        })
-        .map_err(|_| SqlError::syntax("invalid window expression marker".into()))
+fn parse_list(raw: &str) -> Result<Vec<Expr>, SqlError> {
+    split_csv(raw).into_iter().map(parse_expression).collect()
 }
 
 fn graph_table_wildcard_columns(source: &QuerySource) -> Vec<String> {
@@ -950,14 +812,17 @@ fn split_select_projection_and_rest(
     ))
 }
 
-fn parse_distinct_clause(select_part: &mut String) -> Result<(bool, Vec<Expr>, usize), SqlError> {
+/// Takes `DISTINCT` and `ALL` off the list `select_part`. Returns whether all
+/// columns are distinct, the expressions of `DISTINCT ON`, and the length taken.
+fn parse_distinct_clause(
+    select_part: &mut String,
+) -> Result<(bool, Option<String>, usize), SqlError> {
     if let Some(end) = crate::parser::lexical::pattern_end(select_part, 0, "all") {
         let remainder = &select_part[end..];
         let leading = crate::parser::lexical::separator_end(remainder, 0);
         *select_part = remainder[leading..].to_string();
-        return Ok((false, Vec::new(), end + leading));
+        return Ok((false, None, end + leading));
     }
-    let mut distinct_on = Vec::new();
     let select_part_lower = select_part.to_ascii_lowercase();
     if let Some(end) = crate::parser::lexical::pattern_end(select_part, 0, "distinct on") {
         let raw_after_distinct_on = &select_part[end..];
@@ -973,10 +838,6 @@ fn parse_distinct_clause(select_part: &mut String) -> Result<(bool, Vec<Expr>, u
                 "DISTINCT ON requires at least one expression".into(),
             ));
         }
-        distinct_on = split_csv(&raw_distinct_on)
-            .into_iter()
-            .map(parse_expression)
-            .collect::<Result<Vec<_>, _>>()?;
         let leading = crate::parser::lexical::separator_end(remainder, 0);
         let projection_offset =
             end + leading_after_distinct_on + after_distinct_on.len() - remainder.len() + leading;
@@ -989,17 +850,17 @@ fn parse_distinct_clause(select_part: &mut String) -> Result<(bool, Vec<Expr>, u
         if select_part.to_ascii_lowercase().starts_with("distinct") {
             return Err(SqlError::new("duplicate DISTINCT clause".into()));
         }
-        return Ok((false, distinct_on, projection_offset));
+        return Ok((false, Some(raw_distinct_on), projection_offset));
     }
 
     if crate::parser::lexical::pattern_end(&select_part_lower, 0, "distinct").is_some() {
         let remainder = &select_part["distinct".len()..];
         let leading = crate::parser::lexical::separator_end(remainder, 0);
         *select_part = remainder[leading..].to_string();
-        return Ok((true, distinct_on, "distinct".len() + leading));
+        return Ok((true, None, "distinct".len() + leading));
     }
 
-    Ok((false, distinct_on, 0))
+    Ok((false, None, 0))
 }
 
 fn resolve_select_source(
@@ -1021,19 +882,17 @@ fn resolve_select_source(
     parse_query_source(from_source).map_err(|error| error.within(rest, from_source))
 }
 
-fn parse_projection_items(
-    select_part: &str,
-    named_windows: &NamedWindows,
-) -> Result<Vec<super::SelectItem>, SqlError> {
+/// The list of a query, which can be empty.
+fn parse_projection_items(select_part: &str) -> Result<Vec<super::SelectItem>, SqlError> {
+    if select_part.is_empty() {
+        return Ok(Vec::new());
+    }
     let projection_tokens = super::super::expr::split_csv_spans(select_part);
     let mut projection = Vec::with_capacity(projection_tokens.len());
     for (offset, token) in projection_tokens {
         projection.push(
-            parse_projection_item_with_named_windows(
-                crate::parser::lexical::trim_separators(token),
-                named_windows,
-            )
-            .map_err(|error| error.offset_position(offset))?,
+            parse_projection_item(crate::parser::lexical::trim_separators(token))
+                .map_err(|error| error.offset_position(offset))?,
         );
     }
     Ok(projection)
@@ -1083,6 +942,16 @@ struct ParsedSelectClauses {
     order_sql: Option<String>,
     limit: Option<Expr>,
     offset: Option<Expr>,
+}
+
+impl ParsedSelectClauses {
+    /// The windows that the `WINDOW` clause names.
+    fn windows(&self) -> Result<NamedWindows, SqlError> {
+        let Some(raw) = self.window_sql.as_deref() else {
+            return Ok(NamedWindows::new());
+        };
+        window_scope::refused("in window definitions", || parse_named_windows(raw))
+    }
 }
 
 fn parse_select_clauses(

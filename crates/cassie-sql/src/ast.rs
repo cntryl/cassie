@@ -85,15 +85,15 @@ pub use ast_dml::{
     DEFAULT_ASSIGNMENT_MARKER, MERGE_ACTION_COLUMN,
 };
 pub use ast_query::{
-    is_record_syntax_function, window_expression_call, AggregateQuantifier, ArraySubscript,
-    BinaryOp, Bm25Params, CastIdentity, CommonTableExpression, CteCycle, CteMaterialization,
-    CteQuery, CteSearch, CteSearchOrder, Expr, FunctionCall, JoinKind, NullsOrder, OrderExpr,
-    OrderPosition, QuerySource, SelectItem, SelectSet, SelectStatement, SetOperator, SortDirection,
+    is_record_syntax_function, AggregateQuantifier, ArraySubscript, BinaryOp, Bm25Params,
+    CastIdentity, CommonTableExpression, CteCycle, CteMaterialization, CteQuery, CteSearch,
+    CteSearchOrder, Expr, FunctionCall, JoinKind, NullsOrder, OrderExpr, OrderPosition,
+    QuerySource, SelectItem, SelectSet, SelectStatement, SetOperator, SortDirection,
     TableSampleMethod, UnaryNumericOp, WindowFrame, WindowFrameBound, WindowFrameExclusion,
     WindowFrameUnit, WindowFunctionCall, ARRAY_CONSTRUCTOR_FUNCTION, FIELD_ACCESS_ALL,
     FIELD_ACCESS_FUNCTION, JSONB_ARRAY_ABSENT_ON_NULL, JSONB_ARRAY_NULL_ON_NULL,
     JSON_ARRAY_NULL_ON_NULL, NAMED_ROW_FUNCTION, ROW_CONSTRUCTOR_FUNCTION, SELECT_SET_FUNCTIONS,
-    VARIADIC_ARRAY_ARGUMENT_FUNCTION, WINDOW_EXPRESSION_FUNCTION,
+    VARIADIC_ARRAY_ARGUMENT_FUNCTION,
 };
 
 /// Array subscripts attached to one UPDATE assignment target.

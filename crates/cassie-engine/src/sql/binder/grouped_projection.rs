@@ -169,11 +169,7 @@ fn group_by_output_at(position: i64, projection: &[SelectItem]) -> Result<Expr, 
         .ok()
         .and_then(|position| position.checked_sub(1))
         .ok_or_else(invalid_position)?;
-    let visible = projection
-        .iter()
-        .filter(|item| !super::is_hidden_window_helper(item))
-        .collect::<Vec<_>>();
-    if visible
+    if projection
         .iter()
         .take(index)
         .any(|item| matches!(item, SelectItem::Wildcard))
@@ -182,7 +178,7 @@ fn group_by_output_at(position: i64, projection: &[SelectItem]) -> Result<Expr, 
             "GROUP BY position is not supported with SELECT *".to_string(),
         ));
     }
-    let item = visible.get(index).copied().ok_or_else(invalid_position)?;
+    let item = projection.get(index).ok_or_else(invalid_position)?;
     group_by_projection_expression(item)
 }
 

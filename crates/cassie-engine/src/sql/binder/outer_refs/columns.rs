@@ -427,6 +427,11 @@ impl Sources<'_> {
                     if ColumnIdentifierPath::is_qualified_wildcard(name) =>
                 {
                     let sides = self.starred_sides(select);
+                    if let Some(read) = window_star(name, &sides) {
+                        hidden |= sides.iter().any(|relation| relation.hidden);
+                        columns.extend(read);
+                        continue;
+                    }
                     let starred = named(&sides, name);
                     hidden |= starred.iter().any(|relation| relation.hidden);
                     columns.extend(
@@ -484,6 +489,17 @@ impl Sources<'_> {
             _ => false,
         }
     }
+}
+
+/// The columns that the `*` in `name` reads out of the derived table for window
+/// functions (`cassie_sql::window_rows`), if it is such a `*`.
+fn window_star(name: &str, relations: &[Relation]) -> Option<Vec<Column>> {
+    let [relation] = relations else {
+        return None;
+    };
+    let names = relation.columns.iter().map(|column| column.name.as_str());
+    let range = cassie_sql::window_rows::star_range(name, names)?;
+    Some(relation.columns[range].to_vec())
 }
 
 /// The output name of a `SELECT` list item. An alias keeps its case, so that

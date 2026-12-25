@@ -727,7 +727,7 @@ fn should_forward_pgwire_authority_to_idle_procedure() {
 
     // Assert: a present authority with no owner differs from no authority.
     assert!(
-        matches!(&result, Err(CassieError::Execution(message)) if message == "execution error: division by zero"),
+        matches!(&result, Err(CassieError::Execution(message)) if message == "division by zero"),
         "nested result: {result:?}"
     );
     assert_eq!(observed, (true, None));

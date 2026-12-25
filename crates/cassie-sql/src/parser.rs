@@ -310,6 +310,10 @@ pub use domain_scope::{with_domain_scope, DomainResolver};
 pub use enum_scope::{with_enum_scope, EnumResolver};
 pub use type_scope::parse_data_type_in_scope;
 pub use type_scope::{with_type_scope, TypeResolver};
+#[path = "parser/window_rows.rs"]
+mod window_rows;
+#[path = "parser/window_scope.rs"]
+mod window_scope;
 #[path = "parser/with_statement.rs"]
 mod with_statement;
 #[doc(hidden)]

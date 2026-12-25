@@ -442,18 +442,34 @@ impl<A: std::fmt::Debug> super::ast_query::FunctionCall<A> {
             && all_structurally_eq(&self.args, &right.args)
             && self.is_distinct() == right.is_distinct()
             && optional_structurally_eq(self.filter.as_deref(), right.filter.as_deref())
-            && self.order_by.len() == right.order_by.len()
-            && self
-                .order_by
-                .iter()
-                .zip(&right.order_by)
-                .all(|(left, right)| {
-                    left.expr.structurally_eq(&right.expr)
-                        && std::mem::discriminant(&left.direction)
-                            == std::mem::discriminant(&right.direction)
-                        && left.nulls == right.nulls
-                })
+            && keys_structurally_eq(&self.order_by, &right.order_by)
     }
+}
+
+impl<A: std::fmt::Debug> super::ast_query::WindowFunctionCall<A> {
+    #[must_use]
+    #[doc(hidden)]
+    pub fn structurally_eq(&self, right: &Self) -> bool {
+        self.name.eq_ignore_ascii_case(&right.name)
+            && all_structurally_eq(&self.args, &right.args)
+            && optional_structurally_eq(self.filter.as_deref(), right.filter.as_deref())
+            && all_structurally_eq(&self.partition_by, &right.partition_by)
+            && keys_structurally_eq(&self.order_by, &right.order_by)
+            && self.frame == right.frame
+    }
+}
+
+fn keys_structurally_eq<A: std::fmt::Debug>(
+    left: &[super::ast_query::OrderExpr<A>],
+    right: &[super::ast_query::OrderExpr<A>],
+) -> bool {
+    left.len() == right.len()
+        && left.iter().zip(right).all(|(left, right)| {
+            left.expr.structurally_eq(&right.expr)
+                && std::mem::discriminant(&left.direction)
+                    == std::mem::discriminant(&right.direction)
+                && left.nulls == right.nulls
+        })
 }
 
 /// Compares the expression forms that carry sub-expressions: their shape,

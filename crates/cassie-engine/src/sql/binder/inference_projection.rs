@@ -14,9 +14,6 @@ pub(super) fn projection_schema(
 ) -> Schema {
     let mut fields = Vec::new();
     for item in projection {
-        if super::super::is_hidden_window_helper(item) {
-            continue;
-        }
         match item {
             SelectItem::Wildcard => fields.extend(source_schema.fields.iter().cloned()),
             SelectItem::Column { name, alias } => {

@@ -131,23 +131,6 @@ fn evaluate_early_function<R: RowAccess + ?Sized>(
     row: &R,
     context: EvalContext<'_>,
 ) -> Option<Result<Value, QueryError>> {
-    if name == crate::sql::ast::WINDOW_EXPRESSION_FUNCTION {
-        let [_, super::Expr::IntegerLiteral(slot)] = function.args.as_slice() else {
-            return Some(Err(QueryError::General(
-                "invalid nested window expression marker".into(),
-            )));
-        };
-        let Ok(slot) = usize::try_from(*slot) else {
-            return Some(Err(QueryError::General(
-                "invalid nested window expression marker".into(),
-            )));
-        };
-        return Some(
-            row.get(&crate::executor::projection::window_value_key(slot))
-                .cloned()
-                .ok_or_else(|| QueryError::General("nested window result is not available".into())),
-        );
-    }
     if name == crate::sql::ast::VARIADIC_ARRAY_ARGUMENT_FUNCTION {
         let [array] = function.args.as_slice() else {
             return Some(Err(cassie_runtime::CassieError::Execution(

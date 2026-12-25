@@ -333,15 +333,6 @@ pub fn is_record_syntax_function(name: &str) -> bool {
 /// Internal marker for an explicit `VARIADIC` array argument to a scalar function.
 pub const VARIADIC_ARRAY_ARGUMENT_FUNCTION: &str = "__cassie_variadic_array_argument";
 
-/// Internal marker for a window call nested inside a scalar SQL expression.
-///
-/// The window specification is retained as JSON in the first argument and
-/// the projection-time window slot is stored in the second argument. The
-/// parser lifts a matching hidden `WindowFunction` item into the projection,
-/// so the normal window executor computes the value and scalar evaluation only
-/// reads that slot.
-pub const WINDOW_EXPRESSION_FUNCTION: &str = "__cassie_window_expression";
-
 /// Internal table function which advances several SELECT-list SRFs in lockstep.
 pub const SELECT_SET_FUNCTIONS: &str = "__cassie_select_set_functions";
 
@@ -354,26 +345,6 @@ pub const JSONB_ARRAY_NULL_ON_NULL: &str = "__cassie_jsonb_array_null_on_null";
 /// Internal alias for SQL-standard `JSON_ARRAY ... RETURNING JSONB` with
 /// default `ABSENT ON NULL`.
 pub const JSONB_ARRAY_ABSENT_ON_NULL: &str = "__cassie_jsonb_array_absent_on_null";
-
-/// Decode one parser-generated nested window expression.
-#[must_use]
-pub fn window_expression_call<A>(
-    function: &FunctionCall<A>,
-) -> Option<(WindowFunctionCall<A>, usize)> {
-    if !function
-        .name
-        .eq_ignore_ascii_case(WINDOW_EXPRESSION_FUNCTION)
-    {
-        return None;
-    }
-    let [Expr::StringLiteral(encoded), Expr::IntegerLiteral(slot)] = function.args.as_slice()
-    else {
-        return None;
-    };
-    let call: WindowFunctionCall<()> = serde_json::from_str(encoded).ok()?;
-    let call = crate::attachment::MapAttachment::rebind_attachment::<A>(call);
-    Some((call, usize::try_from(*slot).ok()?))
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AggregateQuantifier {

@@ -101,12 +101,7 @@ pub(crate) fn columns_from_projection_with_wildcard<S: BuildHasher>(
         .map(|(name, metadata)| (name.clone(), metadata.clone()))
         .collect::<HashMap<_, _>>();
 
-    let visible_projection = projection
-        .iter()
-        .filter(|item| !crate::sql::binder::is_hidden_window_helper(item))
-        .cloned()
-        .collect::<Vec<_>>();
-    let mut columns = visible_projection
+    let mut columns = projection
         .iter()
         .flat_map(|item| match item {
             SelectItem::Wildcard => wildcard_columns(collection_schema, wildcard_fields),
@@ -159,8 +154,8 @@ pub(crate) fn columns_from_projection_with_wildcard<S: BuildHasher>(
             }
         })
         .collect::<Vec<_>>();
-    apply_percentile_array_oids(&visible_projection, &mut columns);
-    apply_void_function_oids(&visible_projection, &mut columns);
+    apply_percentile_array_oids(projection, &mut columns);
+    apply_void_function_oids(projection, &mut columns);
     columns
 }
 

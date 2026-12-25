@@ -136,7 +136,7 @@ fn assignment_value(raw: &str) -> Result<Expr, SqlError> {
     if raw.eq_ignore_ascii_case("default") {
         return Ok(default_marker());
     }
-    parse_expression(raw)
+    super::window_scope::refused("in UPDATE", || parse_expression(raw))
 }
 
 #[must_use]
@@ -222,9 +222,7 @@ pub(super) fn parse_returning_items(
 ) -> Result<(Vec<SelectItem>, Option<ReturningAliases>), SqlError> {
     let raw = trim_separators(raw);
     let Some(with_end) = pattern_end(raw, 0, "with") else {
-        let items = parse_projection_items(raw)?;
-        reject_returning_windows(&items)?;
-        return Ok((items, None));
+        return Ok((returning_list(raw)?, None));
     };
     let options = trim_separators(&raw[with_end..]);
     let close = matching_paren(options, 0)
@@ -260,51 +258,12 @@ pub(super) fn parse_returning_items(
             }
         }
     }
-    let items = parse_projection_items(&options[close + 1..])?;
-    reject_returning_windows(&items)?;
+    let items = returning_list(&options[close + 1..])?;
     Ok((items, Some(aliases)))
 }
 
-fn reject_returning_windows(items: &[SelectItem]) -> Result<(), SqlError> {
-    for item in items {
-        let contains = match item {
-            SelectItem::WindowFunction { .. } => true,
-            SelectItem::Function { function, .. } => {
-                function
-                    .name
-                    .eq_ignore_ascii_case(crate::ast::WINDOW_EXPRESSION_FUNCTION)
-                    || crate::ast::window_expression_call(function).is_some()
-                    || function.expressions().any(|expression| {
-                        expression.any_descendant_or_self(&mut |node| {
-                        matches!(
-                            node,
-                            Expr::Function(function)
-                                if function
-                                    .name
-                                    .eq_ignore_ascii_case(crate::ast::WINDOW_EXPRESSION_FUNCTION)
-                        )
-                    })
-                    })
-            }
-            SelectItem::Expr { expr, .. } => expr.any_descendant_or_self(&mut |node| {
-                matches!(
-                    node,
-                    Expr::Function(function)
-                        if function
-                            .name
-                            .eq_ignore_ascii_case(crate::ast::WINDOW_EXPRESSION_FUNCTION)
-                )
-            }),
-            SelectItem::Column { .. } | SelectItem::Wildcard => false,
-        };
-        if contains {
-            return Err(SqlError::diagnostic(
-                "42P20",
-                "window functions are not allowed in RETURNING".into(),
-            ));
-        }
-    }
-    Ok(())
+fn returning_list(raw: &str) -> Result<Vec<SelectItem>, SqlError> {
+    super::window_scope::refused("in RETURNING", || parse_projection_items(raw))
 }
 
 #[cfg(test)]

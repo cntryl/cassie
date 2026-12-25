@@ -9,7 +9,7 @@ use crate::parser::{
     clauses::parse_clauses,
     dml::parse_values_rows,
     expr::{parse_expression, parse_order_by},
-    lexical, SqlError,
+    lexical, window_scope, SqlError,
 };
 
 pub(super) fn parse(
@@ -21,7 +21,9 @@ pub(super) fn parse(
     let body = lexical::trim_separators(&sql[end..]);
     let clauses = parse_clauses(body)?;
     let rows_end = clauses.first().map_or(body.len(), |clause| clause.position);
-    let rows = parse_values_rows(body[..rows_end].trim(), parse_expression)?;
+    let rows = window_scope::refused("in VALUES", || {
+        parse_values_rows(body[..rows_end].trim(), parse_expression)
+    })?;
     let width = rows[0].len();
     if rows.iter().any(|row| row.len() != width) {
         return Err(SqlError::syntax(

@@ -17,7 +17,9 @@ pub(super) fn parse_bound(sql: &str, offset: bool) -> Result<Option<Expr>, SqlEr
             "pagination expression exceeds the 128 operator budget".into(),
         ));
     }
-    let expr = crate::parser::expr::parse_expression(sql)?;
+    let place = if offset { "in OFFSET" } else { "in LIMIT" };
+    let expr =
+        crate::parser::window_scope::refused(place, || crate::parser::expr::parse_expression(sql))?;
     // Operator selection belongs to semantic admission, before the selected
     // integer pagination gate. Rejecting operand types here hides native
     // ambiguous/undefined operator errors behind an unsupported syntax error.

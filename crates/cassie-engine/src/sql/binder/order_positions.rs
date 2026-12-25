@@ -68,9 +68,6 @@ pub(super) fn written(
     }
     let mut outputs = Vec::new();
     for (item, written) in select.projection.iter().enumerate() {
-        if super::is_hidden_window_helper(written) {
-            continue;
-        }
         let starred = match written {
             SelectItem::Wildcard => star_columns(select, catalog, scope)?,
             SelectItem::Column { name, .. }

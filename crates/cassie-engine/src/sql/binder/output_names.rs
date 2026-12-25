@@ -4,14 +4,12 @@
 //! call of an internal function.
 
 use crate::catalog::Catalog;
-use crate::sql::ast::{
-    CteQuery, Expr, QuerySource, QueryStatement, SelectItem, SelectStatement,
-    ARRAY_CONSTRUCTOR_FUNCTION, NAMED_ROW_FUNCTION, ROW_CONSTRUCTOR_FUNCTION,
-};
+use crate::sql::ast::{CteQuery, Expr, QuerySource, QueryStatement, SelectItem, SelectStatement};
 use crate::types::extended::ExtendedType;
 use crate::types::{DataType, Schema};
 use cassie_binder::BindingContext;
 use cassie_runtime::CassieError;
+use cassie_sql::output_label::function_label;
 
 /// The columns of a view, materialized view or projection that holds `select`,
 /// each function column under its `PostgreSQL` name. Rows are matched to them
@@ -103,7 +101,7 @@ pub(super) fn name_function_columns(items: &mut [SelectItem]) {
             SelectItem::Column { .. } | SelectItem::Wildcard => continue,
         };
         if alias.is_none() {
-            *alias = column_name(name).filter(|label| label != name);
+            *alias = function_label(name).filter(|label| label != name);
         }
     }
 }
@@ -134,24 +132,4 @@ fn naming_function(expr: &Expr) -> Option<&str> {
         | Expr::ArraySubscript { array: expr, .. } => naming_function(expr),
         _ => None,
     }
-}
-
-/// The name PostgreSQL gives a column that holds a call of `function`, or `None`
-/// for internal syntax whose column is not named after a function.
-fn column_name(function: &str) -> Option<String> {
-    if function == ARRAY_CONSTRUCTOR_FUNCTION {
-        return Some("array".to_owned());
-    }
-    if function == ROW_CONSTRUCTOR_FUNCTION || function == NAMED_ROW_FUNCTION {
-        return Some("row".to_owned());
-    }
-    if function.starts_with("__cassie_") || function.contains('"') {
-        return None;
-    }
-    let local = function.rsplit('.').next().unwrap_or(function);
-    Some(if local.eq_ignore_ascii_case("trim") {
-        "btrim".to_owned()
-    } else {
-        local.to_ascii_lowercase()
-    })
 }

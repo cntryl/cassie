@@ -127,7 +127,7 @@ fn same_output_expression(left: &SelectItem, right: &SelectItem) -> bool {
     }
 }
 
-fn alias_of(item: &SelectItem) -> Option<&str> {
+pub(super) fn alias_of(item: &SelectItem) -> Option<&str> {
     match item {
         SelectItem::Wildcard => None,
         SelectItem::Column { alias, .. }
@@ -223,7 +223,7 @@ fn wildcard_error() -> SqlError {
     SqlError::unsupported("ORDER BY position is not supported with SELECT *".into())
 }
 
-fn is_wildcard(item: &SelectItem) -> bool {
+pub(super) fn is_wildcard(item: &SelectItem) -> bool {
     matches!(item, SelectItem::Wildcard)
         || matches!(item, SelectItem::Column { name, .. } if crate::column_identifier::ColumnIdentifierPath::is_qualified_wildcard(name))
 }

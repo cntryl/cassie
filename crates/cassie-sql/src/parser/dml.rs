@@ -133,7 +133,9 @@ fn default_values_insert(
 }
 
 pub(super) fn parse_insert_values_rows(values_part: &str) -> Result<Vec<Vec<Expr>>, SqlError> {
-    parse_values_rows(values_part, parse_insert_cell)
+    super::window_scope::refused("in VALUES", || {
+        parse_values_rows(values_part, parse_insert_cell)
+    })
 }
 
 fn parse_insert_cell(raw: &str) -> Result<Expr, SqlError> {
@@ -466,7 +468,7 @@ fn parse_where(raw: &str) -> Result<Option<Expr>, SqlError> {
     if raw.is_empty() {
         return Ok(None);
     }
-    parse_expression(raw).map(Some)
+    super::window_scope::refused("in WHERE", || parse_expression(raw)).map(Some)
 }
 
 /// Parses a `FROM`/`USING` list; top-level commas are cross joins.

@@ -401,6 +401,60 @@ const AMBIGUOUS_INSIDE: [&str; 12] = [
     "DELETE FROM held USING (SELECT p.*, q.* FROM qc p(c0) JOIN qc q(c1) ON p.c0 = q.c1) s WHERE held.id = s.\"Num\"",
 ];
 
+/// Writes over a `*` of `g`, whose hidden row id is no column of the source: a
+/// plain `id` is that of the target.
+const PLAIN_IDS: [(&str, &str); 10] = [
+    (
+        "DELETE FROM held USING (SELECT g.* FROM g) a WHERE id = 1",
+        "2|b,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT * FROM g) a WHERE id = 1",
+        "2|b,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT g.*, 1 AS f FROM g) a WHERE id = a.y",
+        "2|b",
+    ),
+    (
+        "UPDATE held SET n = 'v' || id FROM (SELECT 'f' AS f, g.* FROM g) a WHERE id = a.y",
+        "1|v1,2|b,3|v3",
+    ),
+    (
+        "UPDATE held SET n = 'v' FROM (SELECT q.* FROM (SELECT g.* FROM g) q) a WHERE id = a.y",
+        "1|v,2|b,3|v",
+    ),
+    (
+        "DELETE FROM held USING (SELECT g.* FROM g UNION ALL SELECT g.* FROM g) a WHERE id = a.y",
+        "2|b",
+    ),
+    (
+        "DELETE FROM held USING (SELECT g.*, gi.n FROM g LEFT JOIN gi ON gi.x = g.x) a \
+         WHERE id = a.y AND a.n = 20",
+        "1|a,2|b",
+    ),
+    (
+        "DELETE FROM held USING (SELECT g.* FROM g) a, (SELECT g.* FROM g) b \
+         WHERE id = a.y AND a.y < b.y",
+        "2|b,3|c",
+    ),
+    (
+        "MERGE INTO held USING (SELECT g.* FROM g) a ON id = a.y WHEN MATCHED THEN DELETE",
+        "2|b",
+    ),
+    (
+        "DELETE FROM held USING (SELECT g.*, 2 AS id FROM g) a WHERE held.id = a.id",
+        "1|a,3|c",
+    ),
+];
+
+/// Writes that read the hidden row id of `g` through such a source.
+const HIDDEN_IDS: [&str; 3] = [
+    "DELETE FROM held USING (SELECT g.* FROM g) a WHERE held.id::text <> a.id",
+    "UPDATE held SET n = a.id FROM (SELECT g.* FROM g) a WHERE held.id = a.y",
+    "DELETE FROM held USING (SELECT g.*, 1 AS f FROM g) a WHERE held.id = 1 RETURNING a.id",
+];
+
 fn text(rows: &[Vec<Value>]) -> String {
     let cell = |value: &Value| match value {
         Value::Null => "NULL".to_owned(),
@@ -607,4 +661,53 @@ fn should_refuse_a_name_in_a_subquery_that_the_source_has_twice() {
 
     // Assert
     assert_eq!(found, expected);
+}
+
+#[test]
+fn should_read_a_plain_id_as_that_of_the_target_beside_a_starred_source() {
+    // Arrange
+    let expected = expected(&PLAIN_IDS);
+
+    // Act
+    let found = outcomes("starred-source-plain-id", HELD, &PLAIN_IDS);
+
+    // Assert
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn should_return_no_hidden_row_id_of_a_starred_source() {
+    // Arrange
+    let writes = [(
+        "WITH d AS (DELETE FROM held USING (SELECT g.* FROM g) a WHERE held.id = 1 AND a.y = 1 \
+         RETURNING *) INSERT INTO copied (c1, c2, c5, c6) SELECT * FROM d",
+        "1|a|a|1",
+    )];
+    let expected = expected(&writes);
+
+    // Act
+    let found = outcomes(
+        "starred-source-returned-id",
+        "SELECT c1, c2, c5, c6 FROM copied",
+        &writes,
+    );
+
+    // Assert
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn should_refuse_the_hidden_row_id_of_a_starred_source() {
+    // Arrange
+    let fixture = sql_fixture("starred-source-hidden-id", &SETUP);
+    for statement in RESET {
+        fixture.execute(statement).expect(statement);
+    }
+
+    // Act
+    let refused = HIDDEN_IDS.map(|write| (write, fixture.execute(write).is_err()));
+
+    // Assert
+    assert_eq!(refused, HIDDEN_IDS.map(|write| (write, true)));
+    assert_eq!(text(&fixture.rows(HELD)), "1|a,2|b,3|c");
 }

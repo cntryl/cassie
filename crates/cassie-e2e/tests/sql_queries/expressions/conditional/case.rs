@@ -92,13 +92,13 @@ fn should_reject_invalid_case_forms() {
 
     // Act
     let missing_then = cassie.execute_sql(&session, "SELECT CASE WHEN true 1 END", vec![]);
-    let incompatible = cassie.execute_sql(
+    let invalid_literal = cassie.execute_sql(
         &session,
         "SELECT CASE WHEN true THEN 1 ELSE 'text' END",
         vec![],
     );
     let non_boolean = cassie.execute_sql(&session, "SELECT CASE WHEN 1 THEN 'x' END", vec![]);
-    let incompatible_temporal = cassie.execute_sql(
+    let temporal = cassie.execute_sql(
             &session,
             "SELECT CASE WHEN true THEN CAST('2024-01-01' AS DATE) ELSE CAST('2024-01-01T00:00:00Z' AS TIMESTAMP) END",
             vec![],
@@ -106,18 +106,14 @@ fn should_reject_invalid_case_forms() {
 
     // Assert
     assert!(missing_then.is_err());
-    assert!(incompatible
-        .unwrap_err()
-        .to_string()
-        .contains("CASE result"));
+    assert_eq!(invalid_literal.unwrap_err().descriptor().sql_state, "22P02");
     assert!(non_boolean
         .unwrap_err()
         .to_string()
         .contains("argument of CASE/WHEN must be type boolean, not type integer"));
-    assert!(incompatible_temporal
-        .unwrap_err()
-        .to_string()
-        .contains("CASE result"));
+    let temporal = temporal.expect("DATE and TIMESTAMP share a timestamp type");
+    assert_eq!(temporal.columns()[0].type_oid, 1114);
+    assert_eq!(temporal.rows().len(), 1);
     let _ = std::fs::remove_dir_all(path);
 }
 

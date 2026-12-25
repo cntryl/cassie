@@ -293,10 +293,15 @@ fn should_reject_typed_boolean_insert_select_assignments_before_empty_execution(
                 .rows(),
             Vec::<Vec<Value>>::new()
         );
-        for (sql, result) in statements.into_iter().zip(results) {
-            assert!(
-                matches!(result, Err(CassieError::Planner(_))),
-                "declared Boolean target validates before source execution: {sql}: {result:?}"
+        for ((sql, result), state) in statements
+            .into_iter()
+            .zip(results)
+            .zip(["42804", "42804", "22P02"])
+        {
+            assert_eq!(
+                result.expect_err(sql).descriptor().sql_state,
+                state,
+                "{sql}"
             );
         }
         assert_eq!(stored, Vec::<Vec<Value>>::new());
@@ -382,7 +387,7 @@ fn should_validate_window_parameter_types_at_boolean_insert_destinations() {
     assert_eq!(boolean.columns()[0].type_oid, 16);
     assert_eq!(null.columns()[0].type_oid, 16);
     assert!(
-        matches!(text, Err(CassieError::Planner(_))),
+        text.is_err_and(|error| error.descriptor().sql_state == "42804"),
         "typed TEXT window output must reject before the empty source"
     );
     assert_eq!(stored, Vec::<Vec<Value>>::new());
@@ -427,7 +432,7 @@ fn should_validate_exported_wildcard_parameter_types_at_boolean_insert_destinati
             "{sql}"
         );
         assert!(
-            matches!(text, Err(CassieError::Planner(_))),
+            text.is_err_and(|error| error.descriptor().sql_state == "42804"),
             "typed TEXT wildcard output: {sql}"
         );
     }
@@ -479,7 +484,7 @@ fn should_preserve_lateral_wildcard_boolean_insert_types() {
     assert_eq!(boolean.rows(), vec![vec![Value::Bool(false)]]);
     assert_eq!(boolean.columns()[0].type_oid, 16);
     assert!(
-        matches!(integer, Err(CassieError::Planner(_))),
+        integer.is_err_and(|error| error.descriptor().sql_state == "42804"),
         "typed INT wildcard output must reject: {integer_sql}"
     );
     assert_eq!(
@@ -521,7 +526,7 @@ fn should_preserve_lateral_wildcard_boolean_scope_precedence() {
     assert_eq!(outer.rows(), vec![vec![Value::Bool(false)]]);
     assert_eq!(outer.columns()[0].type_oid, 16);
     assert!(
-        matches!(inner, Err(CassieError::Planner(_))),
+        inner.is_err_and(|error| error.descriptor().sql_state == "42804"),
         "inner INT must precede bare outer Boolean spelling: {inner_sql}"
     );
     assert!(

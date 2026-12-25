@@ -129,7 +129,8 @@ fn should_not_accept_an_id_column_in_sql_insert() {
         ));
 
         // Assert
-        assert_eq!(state, "42601");
+        assert_eq!(state, "42703");
+        assert!(zero_rows(pair, &table));
     });
 }
 

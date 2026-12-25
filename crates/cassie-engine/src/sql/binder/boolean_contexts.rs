@@ -852,8 +852,16 @@ fn validate_cast(
         validate_expression(expr, types, catalog, context)?;
     }
     *source_type = cast_source_type(expr, data_type, types, catalog);
+    // The embedded API supplies Int64 and Float64 parameters. Preserve the
+    // explicit numeric-to-Boolean cast without admitting implicit predicates.
     if *identity == crate::sql::ast::CastIdentity::Scalar {
-        known_casts::require(types.expression_type(expr).as_ref(), data_type)?;
+        let source = types.expression_type(expr);
+        let numeric_parameter = matches!(expr.as_ref(), Expr::Param(_))
+            && *data_type == DataType::Boolean
+            && matches!(source, Some(DataType::BigInt | DataType::Float));
+        if !numeric_parameter {
+            known_casts::require(source.as_ref(), data_type)?;
+        }
     }
     Ok(())
 }

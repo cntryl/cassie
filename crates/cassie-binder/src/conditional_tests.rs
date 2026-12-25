@@ -69,7 +69,7 @@ fn should_keep_the_common_domain_for_temporal_nullif() {
 fn should_reject_invalid_conditional_type_inputs() {
     // Arrange
     let wrong_arity = [DataType::Int];
-    let unsupported = [DataType::Uuid, DataType::Uuid];
+    let unsupported = [DataType::Vector(Some(3)), DataType::Vector(Some(3))];
     let incompatible = [DataType::Int, DataType::Boolean];
 
     // Act

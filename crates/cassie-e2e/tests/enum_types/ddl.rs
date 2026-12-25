@@ -342,22 +342,29 @@ fn should_reject_an_enum_as_a_domain_base_type_with_sqlstate_0a000() {
 }
 
 #[test]
-fn should_reject_altering_a_column_to_an_enum_type_with_sqlstate_0a000() {
+fn should_convert_a_column_to_an_enum_and_an_enum_array_with_using() {
     // Arrange
     let fixture = fixture_with_state("enum_alter_column_type");
     fixture
         .execute("CREATE TABLE tickets (id int PRIMARY KEY, s text)")
         .unwrap();
+    fixture
+        .execute("INSERT INTO tickets VALUES (1, 'open')")
+        .unwrap();
 
     // Act
-    let scalar_target =
-        fixture.error("ALTER TABLE tickets ALTER COLUMN s TYPE state_code USING s::state_code");
-    let array_target =
-        fixture.error("ALTER TABLE tickets ALTER COLUMN s TYPE state_code[] USING NULL");
+    fixture
+        .execute("ALTER TABLE tickets ALTER COLUMN s TYPE state_code USING s::state_code")
+        .unwrap();
+    let label = scalar(&fixture, "SELECT s::text FROM tickets");
+    fixture
+        .execute("ALTER TABLE tickets ALTER COLUMN s TYPE state_code[] USING ARRAY[s]")
+        .unwrap();
+    let labels = scalar(&fixture, "SELECT s::text FROM tickets");
 
     // Assert
-    assert_eq!(scalar_target.sql_state(), "0A000");
-    assert_eq!(array_target.sql_state(), "0A000");
+    assert_eq!(label.as_deref(), Some("open"));
+    assert_eq!(labels.as_deref(), Some("{open}"));
 }
 
 #[test]

@@ -410,7 +410,8 @@ fn should_promote_conditional_operands_in_dependent_cte_bodies() {
 fn should_reject_excluded_conditional_argument_families_during_binding() {
     // Arrange
     let fixture = sql_fixture("conditional_excluded_types", &[]);
-    let sql = "SELECT GREATEST(CAST(NULL AS DATE))";
+    crate::support_sql::install_vector_extension(&fixture.cassie);
+    let sql = "SELECT GREATEST(CAST(NULL AS VECTOR(3)))";
 
     // Act
     let result = fixture.execute(sql);

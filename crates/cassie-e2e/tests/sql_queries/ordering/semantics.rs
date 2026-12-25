@@ -718,7 +718,7 @@ fn should_order_timestamps_with_mixed_utc_offsets_by_instant() {
             cassie
                 .execute_sql(
                     &session,
-                    "CREATE TABLE timestamp_mixed_offset_order (seq INT, ts TIMESTAMP)",
+                    "CREATE TABLE timestamp_mixed_offset_order (seq INT, ts TIMESTAMPTZ)",
                     vec![],
                 )
                 .unwrap();

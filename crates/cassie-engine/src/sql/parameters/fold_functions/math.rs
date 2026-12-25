@@ -10,6 +10,22 @@ impl Fold<'_, '_> {
         metadata: &functions::ScalarFunction,
         frame: &Frame<'_>,
     ) -> Result<Option<Summary>, ParameterAdmissionError> {
+        let numeric = matches!(
+            metadata.id,
+            FunctionId::Abs
+                | FunctionId::Math(MathFunction::Mod | MathFunction::Gcd | MathFunction::Lcm)
+        );
+        if numeric {
+            for input in &self.summaries.values[frame.start..] {
+                if input.qualified && matches!(input.oid, 25 | 1042 | 1043) {
+                    self.occurrences.undefined_function(
+                        metadata.name,
+                        self.summaries.values.len() - frame.start,
+                        Some(input.oid),
+                    )?;
+                }
+            }
+        }
         if metadata.id == FunctionId::Abs {
             let input = &mut self.summaries.values[frame.start];
             self.occurrences.coerce(input, 701, true)?;

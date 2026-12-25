@@ -340,6 +340,18 @@ fn should_type_a_parameter_from_the_function_that_takes_it() {
             .bind(&["1.5"])
             .parameter_types(&[701])
             .returns(&["00:00:01.5"]),
+        sql("SELECT abs($1) FROM u")
+            .declare(&[25])
+            .bind(&["4"])
+            .fails("42883"),
+        sql("SELECT mod(i, $1) FROM u")
+            .declare(&[25])
+            .bind(&["4"])
+            .fails("42883"),
+        sql("SELECT make_date($1, 1, 2) FROM u")
+            .declare(&[25])
+            .bind(&["2024"])
+            .fails("42883"),
     ];
 
     // Act

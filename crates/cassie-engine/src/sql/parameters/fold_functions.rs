@@ -640,7 +640,7 @@ impl Fold<'_, '_> {
             if oid == 0 {
                 continue;
             }
-            if metadata.id == functions::FunctionId::Temporal {
+            if metadata.id == functions::FunctionId::Temporal && !matches!(oid, 23 | 701) {
                 self.occurrences.coerce(summary, oid, true)?;
                 continue;
             }

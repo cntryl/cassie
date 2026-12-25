@@ -10,6 +10,7 @@ use cassie_storage::adapter::StorageFamily;
 use cntryl_midge::{TransactionMode, WriteOptions};
 
 use super::support_sql as support;
+use crate::support_sql_fixture::sql_fixture;
 use support::*;
 
 #[test]
@@ -61,6 +62,30 @@ fn should_not_apply_column_defaults_during_update_or_upsert() {
 
             let _ = std::fs::remove_dir_all(path);
         });
+}
+
+#[test]
+fn should_resolve_a_table_reading_function_in_an_update_array_subscript() {
+        // Arrange
+        let fixture = sql_fixture(
+            "issue-2284-update-array-subscript-function",
+            &[
+                "CREATE TABLE nov (id INT)",
+                "INSERT INTO nov VALUES (1), (2)",
+                "CREATE TABLE arr (id INT, a INT[])",
+                "INSERT INTO arr VALUES (1, '{1,2,3}')",
+                "CREATE FUNCTION two() RETURNS INT STABLE AS '(SELECT count(*)::int FROM nov)'",
+            ],
+        );
+
+        // Act
+        fixture
+            .execute("UPDATE arr SET a[two()] = 9")
+            .expect("update array subscript");
+        let stored = fixture.rows("SELECT a::text FROM arr");
+
+        // Assert
+        assert_eq!(stored, vec![vec![Value::String("{1,9,3}".to_owned())]]);
 }
 
 #[test]

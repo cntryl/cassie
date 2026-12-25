@@ -133,3 +133,22 @@ fn should_skip_null_elements_when_the_null_text_is_null() {
     // Assert
     assert_eq!(joined, ["1,3", "1,*,3"].map(text));
 }
+
+#[test]
+fn should_refuse_array_position_with_a_typed_mismatched_search_value() {
+    // Arrange
+    let fixture = scaled("issue-2285-array-position-type");
+
+    // Act
+    let position = fixture.error("SELECT array_position(ARRAY[2.0, 3.0], '2.000'::text)");
+    let positions = fixture.error("SELECT array_positions(ARRAY[2.0, 3.0], '2.000'::text)");
+    let untyped = row(
+        &fixture,
+        "SELECT array_position(ARRAY[2.0, 3.0], '2.000')",
+    );
+
+    // Assert
+    assert_eq!(position.sql_state(), "42883");
+    assert_eq!(positions.sql_state(), "42883");
+    assert_eq!(untyped, vec![Value::Int64(1)]);
+}

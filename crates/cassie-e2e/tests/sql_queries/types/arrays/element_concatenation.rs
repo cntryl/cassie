@@ -124,3 +124,30 @@ fn should_refuse_a_json_document_beside_a_jsonb_array() {
     // Assert
     assert!(refused.contains("does not exist"), "{refused}");
 }
+
+#[test]
+fn should_widen_integer_arrays_when_appending_integer_elements() {
+    // Arrange
+    let fixture = sql_fixture("issue-2261-integer-array-concat", &[]);
+
+    // Act
+    let result = fixture.rows(
+        "SELECT (ARRAY[1,2] || 3::bigint)::text, \
+                pg_typeof(ARRAY[1,2] || 3::bigint)::text, \
+                (ARRAY[1,2] || 3::smallint)::text, \
+                (3::bigint || ARRAY[1,2])::text, \
+                (ARRAY[1,2] || ARRAY[3::bigint])::text",
+    );
+
+    // Assert
+    assert_eq!(
+        result,
+        vec![vec![
+            Value::String("{1,2,3}".to_owned()),
+            Value::String("bigint[]".to_owned()),
+            Value::String("{1,2,3}".to_owned()),
+            Value::String("{3,1,2}".to_owned()),
+            Value::String("{1,2,3}".to_owned()),
+        ]]
+    );
+}

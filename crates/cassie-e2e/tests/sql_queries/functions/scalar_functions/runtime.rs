@@ -408,6 +408,31 @@ fn should_execute_scalar_functions_through_pgwire() {
 }
 
 #[test]
+fn should_preserve_infinity_and_name_distant_time_bucket_values() {
+    // Arrange
+    let fixture = sql_fixture("issue-2208-time-bucket-edge-values", &[]);
+
+    // Act
+    let infinity = fixture.execute("SELECT time_bucket('1 day', TIMESTAMP 'infinity')");
+    let distant = fixture.execute(
+        "SELECT time_bucket('1 day', TIMESTAMP '10000-01-02 12:00:00')",
+    );
+
+    // Assert
+    assert_eq!(
+        infinity.expect("infinity time_bucket").rows(),
+        vec![vec![Value::String("infinity".to_owned())]]
+    );
+    match distant {
+        Ok(result) => assert_eq!(result.rows().len(), 1),
+        Err(error) => assert!(
+            error.to_string().contains("10000"),
+            "distant-year error must name the value: {error}"
+        ),
+    }
+}
+
+#[test]
 fn should_execute_user_defined_functions_after_builtin_expansion() {
     // Arrange
     let runtime = tokio::runtime::Builder::new_current_thread()

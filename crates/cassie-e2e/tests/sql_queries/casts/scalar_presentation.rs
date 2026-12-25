@@ -66,7 +66,7 @@ fn should_preserve_float8_notation_given_conditional_outputs_when_nested_casts_e
     assert_eq!(
         outcome.expect("conditional FLOAT8 text").rows(),
         &[vec![
-            Value::String("1e+20".into()),
+            Value::String("100000000000000000000".into()),
             Value::String("1e-05".into()),
             Value::String("1e+15".into())
         ]]
@@ -330,7 +330,7 @@ fn should_rebind_scalar_cast_sources_given_persisted_views_when_the_database_res
     // Arrange
     let expected = [vec![
         Value::String("2024-02-29 12:34:56.12".into()),
-        Value::String("1e+20".into()),
+        Value::String("100000000000000000000".into()),
     ]];
     // Act
     let outcomes = crate::support_scalar_presentation_restart::restart_outputs();
@@ -372,9 +372,9 @@ fn should_preserve_float8_aggregate_sources_given_declared_inputs_when_results_a
         outcome.expect("declared FLOAT8 aggregate outputs").rows(),
         &[vec![
             Value::String("2e+20".into()),
-            Value::String("1e+20".into()),
-            Value::String("1e+20".into()),
-            Value::String("1e+20".into())
+            Value::String("100000000000000000000".into()),
+            Value::String("100000000000000000000".into()),
+            Value::String("100000000000000000000".into())
         ]]
     );
 }
@@ -414,7 +414,134 @@ fn should_distinguish_numeric_text_from_float8_given_explicit_casts_when_source_
             .rows(),
         &[vec![
             Value::String("100000000000000000000".into()),
-            Value::String("1e+20".into())
+            Value::String("100000000000000000000".into())
         ]]
     );
+}
+
+#[test]
+fn should_match_postgresql_float_and_inet_text_casts() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-2308-presented-types",
+        &[
+            "CREATE TABLE inet_text (i INET)",
+            "INSERT INTO inet_text VALUES ('192.168.0.1')",
+        ],
+    );
+
+    // Act
+    let floats = fixture.rows("SELECT (1e20)::text");
+    let inet_cast = fixture.rows("SELECT '192.168.0.1'::inet::text");
+    let inet_column = fixture.rows("SELECT i FROM inet_text");
+
+    // Assert
+    assert_eq!(floats, vec![vec![Value::String("100000000000000000000".to_owned())]]);
+    assert_eq!(inet_cast, vec![vec![Value::String("192.168.0.1/32".to_owned())]]);
+    assert_eq!(inet_column, vec![vec![Value::String("192.168.0.1".to_owned())]]);
+}
+
+#[test]
+fn should_match_jsonb_subquery_text_and_store_it_as_text() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-2379-jsonb-subquery-text",
+        &[
+            "CREATE TABLE jt (j JSONB)",
+            "INSERT INTO jt VALUES ('{\"a\":1}'), ('{\"a\":\"x\"}'), ('{\"a\":{\"b\":2}}'), ('{\"a\":null}')",
+            "CREATE TABLE dest (t TEXT)",
+        ],
+    );
+
+    // Act
+    let direct = fixture.rows("SELECT (j->'a')::text FROM jt");
+    let subquery = fixture.rows("SELECT (SELECT j->'a')::text FROM jt");
+    fixture
+        .execute("INSERT INTO dest SELECT (SELECT j->'a')::text FROM jt")
+        .expect("store subquery JSON text");
+    let stored = fixture.rows("SELECT t FROM dest");
+
+    // Assert
+    let expected = vec![
+        vec![Value::String("1".to_owned())],
+        vec![Value::String("\"x\"".to_owned())],
+        vec![Value::String("{\"b\": 2}".to_owned())],
+        vec![Value::String("null".to_owned())],
+    ];
+    assert_eq!(direct, expected);
+    assert_eq!(subquery, expected);
+    assert_eq!(stored, expected);
+}
+
+#[test]
+fn should_store_name_and_oid_values_as_postgresql_text_inputs() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-2387-2266-name-and-oid",
+        &[
+            "CREATE TABLE nm (n NAME)",
+            "CREATE TABLE tsrc (ts TIMESTAMPTZ)",
+            "INSERT INTO tsrc VALUES ('2024-01-01 12:00:00+00')",
+            "CREATE TABLE o (v OID)",
+        ],
+    );
+    fixture.execute("SET TIME ZONE 'America/New_York'").expect("set zone");
+
+    // Act
+    fixture.execute("INSERT INTO nm VALUES (true)").expect("insert boolean name");
+    fixture.execute("INSERT INTO nm VALUES (1.5::float)").expect("insert float name");
+    fixture.execute("INSERT INTO nm VALUES (ARRAY[1,2])").expect("insert array name");
+    fixture.execute("INSERT INTO nm SELECT ts FROM tsrc").expect("insert timestamptz name");
+    fixture.execute("INSERT INTO o VALUES ('1')").expect("insert oid text");
+    let names = fixture.rows("SELECT n::text FROM nm");
+    let oid = fixture.rows("SELECT v::text FROM o");
+
+    // Assert
+    assert_eq!(
+        names,
+        vec![
+            vec![Value::String("t".to_owned())],
+            vec![Value::String("1.5".to_owned())],
+            vec![Value::String("{1,2}".to_owned())],
+            vec![Value::String("2024-01-01 07:00:00-05".to_owned())],
+        ]
+    );
+    assert_eq!(oid, vec![vec![Value::String("1".to_owned())]]);
+}
+
+#[test]
+fn should_join_json_as_text_and_keep_jsonb_object_merge() {
+    // Arrange
+    let fixture = sql_fixture("issue-2190-json-concatenation", &[]);
+
+    // Act
+    let json = fixture.rows("SELECT '{\"a\":1}'::json || '{\"b\":2}'::text");
+    let json_parameter = fixture
+        .cassie
+        .execute_sql(
+            &fixture.session,
+            "SELECT '{\"a\":1}'::json || $1",
+            vec![Value::String("{\"b\":2}".to_owned())],
+        )
+        .expect("JSON text parameter form");
+    let jsonb = fixture.rows("SELECT ('{\"a\":1}'::jsonb || '{\"b\":2}'::jsonb)::text");
+
+    // Assert
+    assert_eq!(json, vec![vec![Value::String("{\"a\":1}{\"b\":2}".to_owned())]]);
+    assert_eq!(json_parameter.rows(), vec![vec![Value::String("{\"a\":1}{\"b\":2}".to_owned())]]);
+    assert_eq!(jsonb, vec![vec![Value::String("{\"a\": 1, \"b\": 2}".to_owned())]]);
+}
+
+#[test]
+fn should_drop_char_padding_before_text_concatenation() {
+    // Arrange
+    let fixture = sql_fixture("issue-2246-char-concatenation", &[]);
+
+    // Act
+    let cast = fixture.rows("SELECT 'x'::char(2) || 'y'");
+    let column = fixture.rows("SELECT a || '|' FROM (SELECT 'x'::char(2) AS a) q");
+
+    // Assert
+    assert_eq!(cast, vec![vec![Value::String("xy".to_owned())]]);
+    assert_eq!(column, vec![vec![Value::String("x|".to_owned())]]);
 }

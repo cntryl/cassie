@@ -81,3 +81,21 @@ include!("strings/aggregate_query/semantics.rs");
 include!("collections/aggregate_query/nulls.rs");
 
 include!("json/aggregate_query/semantics.rs");
+
+#[test]
+fn should_return_one_row_for_pg_typeof_over_an_aggregate() {
+    // Arrange
+    let fixture = sql_fixture("issue-2390-pg-typeof-aggregate", &[
+        "CREATE TABLE z (x INT)",
+        "INSERT INTO z VALUES (1), (2), (3)",
+    ]);
+
+    // Act
+    let populated = fixture.rows("SELECT pg_typeof(min(x))::text FROM z");
+    fixture.execute("DELETE FROM z").expect("empty the table");
+    let empty = fixture.rows("SELECT pg_typeof(min(x))::text FROM z");
+
+    // Assert
+    assert_eq!(populated, vec![vec![Value::String("integer".to_owned())]]);
+    assert_eq!(empty, vec![vec![Value::String("integer".to_owned())]]);
+}

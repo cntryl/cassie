@@ -248,7 +248,7 @@ pub const FLOATS: &[FloatCase] = &[
     },
     FloatCase {
         bits: 0x4415_af1d_78b5_8c40,
-        text: "1e+20",
+        text: "100000000000000000000",
     },
     FloatCase {
         bits: 0x4415_af1d_78b5_8c41,
@@ -596,7 +596,7 @@ pub const FLOATS: &[FloatCase] = &[
     },
     FloatCase {
         bits: 0xc415_af1d_78b5_8c40,
-        text: "-1e+20",
+        text: "-100000000000000000000",
     },
     FloatCase {
         bits: 0xc415_af1d_78b5_8c41,

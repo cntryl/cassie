@@ -86,6 +86,19 @@ impl CassieSession {
         session
     }
 
+    /// A referential action can still update a row of its own writer, but must
+    /// leave a row changed by an earlier writer for the final foreign key check.
+    pub(crate) fn changed_by_earlier_query(&self, table: &str, id: &str) -> bool {
+        self.statement_rows.as_ref().is_some_and(|rows| {
+            let changed = rows.changed.lock();
+            changed
+                .queries
+                .get(table)
+                .and_then(|ids| ids.get(id))
+                .is_some_and(|query| *query < rows.query)
+        })
+    }
+
     /// Whether the running query may change row `id` of `table`, which then
     /// is its own: `false` when an earlier query of the statement changed it.
     pub(crate) fn claim_statement_row(&self, table: &str, id: &str) -> Result<bool, CassieError> {

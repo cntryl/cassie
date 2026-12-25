@@ -6,8 +6,9 @@
 //! - all of them and the outer statement read one snapshot, taken before the
 //!   first runs, so the outer statement sees their `RETURNING` rows but not
 //!   their effects on the tables;
-//! - a row is changed once: a later query leaves alone what an earlier one
-//!   changed;
+//! - the first writer with `RETURNING` holds its rows against later writers,
+//!   including their referential actions. Each writer can still cascade its
+//!   own changes. Final foreign key checks see the whole statement;
 //! - the statement is atomic: a failure anywhere discards every change.
 //!
 //! Each of these is replaced, wherever it is read, by an inline relation of its
@@ -127,8 +128,8 @@ fn command_ctes(command: &LogicalCommand) -> &[CommonTableExpression] {
     }
 }
 
-/// Whether a query can read what a definition returns. PostgreSQL runs the
-/// others after the statement, so their changes do not come first.
+/// A definition with no `RETURNING` produces no rows for a later reader.
+/// Its writes do not take precedence over those of a returning definition.
 fn returns_rows(command: &LogicalCommand) -> bool {
     let returning = match command {
         LogicalCommand::Insert(statement) => &statement.returning,

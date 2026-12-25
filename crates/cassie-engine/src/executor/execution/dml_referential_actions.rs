@@ -29,6 +29,11 @@ impl ReferentialScope<'_> {
             .is_some_and(|session| session.defer_foreign_keys)
     }
 
+    fn changed_by_earlier_query(&self, table: &str, id: &str) -> bool {
+        self.session
+            .is_some_and(|session| session.changed_by_earlier_query(table, id))
+    }
+
     /// Marks a row that an action changes. The statement claims it before it
     /// publishes, as it claims the rows that it matched itself.
     fn claim_with_statement(&self, table: &str, id: &str) {
@@ -367,6 +372,9 @@ fn apply_delete_actions(
             ForeignKeyAction::Cascade => {
                 for child in child_rows {
                     check_timeout(scope.controls)?;
+                    if scope.changed_by_earlier_query(&child_table, &child.id) {
+                        continue;
+                    }
                     apply_delete_actions(scope, &child_table, &child.id, &child.payload, visited)?;
                     check_timeout(scope.controls)?;
                     scope.claim_with_statement(&child_table, &child.id);
@@ -691,6 +699,9 @@ fn set_child_reference_values(
     };
     for child in child_rows {
         check_timeout(scope.controls)?;
+        if scope.changed_by_earlier_query(child_table, &child.id) {
+            continue;
+        }
         let mut payload =
             child.payload.as_object().cloned().ok_or_else(|| {
                 QueryError::General("stored row payload must be object".to_string())

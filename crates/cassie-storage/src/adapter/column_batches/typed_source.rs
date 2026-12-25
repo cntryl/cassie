@@ -167,7 +167,7 @@ impl Midge {
             for wanted in wanted {
                 check_column_batch_controls(self, controls)?;
                 let Some((field, chunk)) = segment.field_chunks.iter().find(|(field, _)| {
-                    cassie_sql::column_identifier::ColumnIdentifierPath::matches_stored_field(
+                    cassie_sql::column_identifier::ColumnIdentifierPath::reference_matches_stored(
                         wanted, field,
                     )
                 }) else {
@@ -240,7 +240,7 @@ fn source_retained_bytes(
         )?;
         for name in wanted {
             let Some((field, chunk)) = segment.field_chunks.iter().find(|(field, _)| {
-                cassie_sql::column_identifier::ColumnIdentifierPath::matches_stored_field(
+                cassie_sql::column_identifier::ColumnIdentifierPath::reference_matches_stored(
                     name, field,
                 )
             }) else {

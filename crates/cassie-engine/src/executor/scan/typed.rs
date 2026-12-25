@@ -251,7 +251,7 @@ impl<'a> TypedScanStream<'a> {
                     .fields
                     .iter()
                     .find(|field| {
-                        crate::sql::ColumnIdentifierPath::matches_stored_field(
+                        crate::sql::ColumnIdentifierPath::reference_matches_stored(
                             name,
                             field.get().name(),
                         )
@@ -295,8 +295,10 @@ impl<'a> TypedScanStream<'a> {
         self.next_document_batch(max_rows)
     }
 
-    /// Each output column names exactly one selected stored field. Pages of
-    /// one cursor share their names, so the match is made once per cursor.
+    /// Each output column refers to exactly one selected stored field. The
+    /// reference `"Num"` is not the stored name `"Num"`, which has the quotes in
+    /// it. Pages of one cursor share their names, so the match is made once per
+    /// cursor.
     fn lane_slots(&mut self, fields: &std::sync::Arc<[String]>) -> Result<Vec<usize>, QueryError> {
         if let Some((names, slots)) = &self.lane_slots {
             if std::sync::Arc::ptr_eq(names, fields) {
@@ -309,7 +311,7 @@ impl<'a> TypedScanStream<'a> {
         let mut slots = Vec::with_capacity(self.schema.len());
         for (name, _) in &self.schema {
             let mut matches = fields.iter().enumerate().filter(|(_, field)| {
-                crate::sql::ColumnIdentifierPath::matches_stored_field(name, field)
+                crate::sql::ColumnIdentifierPath::reference_matches_stored(name, field)
             });
             let (Some((index, _)), None) = (matches.next(), matches.next()) else {
                 return Err(QueryError::General(

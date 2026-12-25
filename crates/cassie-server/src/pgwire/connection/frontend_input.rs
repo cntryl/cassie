@@ -54,7 +54,13 @@ impl<'a> DispatchAdmission<'a> {
             })
         })
         .await;
-        result.or_else(|| self.refuse())
+        match result {
+            Some(value) => {
+                self.mark_refused();
+                Some(value)
+            }
+            None => self.refuse(),
+        }
     }
 
     /// Reads the next message, unless the server stops or the client is gone.
@@ -80,9 +86,13 @@ impl<'a> DispatchAdmission<'a> {
     }
 
     fn refuse<T>(&self) -> Option<T> {
+        self.mark_refused();
+        None
+    }
+
+    fn mark_refused(&self) {
         let connected = !self.disconnected.load(Ordering::Relaxed);
         self.refused.store(connected, Ordering::Relaxed);
-        None
     }
 }
 

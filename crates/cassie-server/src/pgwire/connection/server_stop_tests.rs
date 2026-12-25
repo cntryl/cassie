@@ -48,6 +48,10 @@ impl AsyncWrite for Writer {
 
 /// What a client that sends `frame` receives when the server stops during the answer.
 fn answer(frame: &[u8], accepted: usize) -> Vec<u8> {
+    answer_with_shutdown(frame, accepted, false)
+}
+
+fn answer_with_shutdown(frame: &[u8], accepted: usize, stopping: bool) -> Vec<u8> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -60,6 +64,9 @@ fn answer(frame: &[u8], accepted: usize) -> Vec<u8> {
         state.backend_registration = Some(cassie.runtime().register_pgwire_backend());
         state.session = Some(cassie.create_session("root", None));
         let shutdown = Arc::new(Shutdown::new());
+        if stopping {
+            shutdown.request();
+        }
         let disconnected = AtomicBool::new(false);
         let admission = DispatchAdmission::new(&shutdown, &disconnected);
         let (mut reader, _peer) = test_reader(frame).await;
@@ -75,6 +82,18 @@ fn answer(frame: &[u8], accepted: usize) -> Vec<u8> {
             .expect("the session ends");
         writer.output
     })
+}
+
+fn tags(mut output: &[u8]) -> Vec<u8> {
+    let mut tags = Vec::new();
+    while let Some((&tag, rest)) = output.split_first() {
+        let (length, rest) = rest.split_first_chunk::<4>().expect("frame length");
+        let length = usize::try_from(i32::from_be_bytes(*length)).expect("positive length") - 4;
+        let (_, rest) = rest.split_at(length);
+        tags.push(tag);
+        output = rest;
+    }
+    tags
 }
 
 fn errors(output: &[u8]) -> Vec<&[u8]> {
@@ -122,4 +141,17 @@ fn should_not_send_the_notice_after_another_fatal_error() {
 
     // Assert
     assert_eq!(errors(&output), [b"C08P01"]);
+}
+
+#[test]
+fn should_refuse_a_completed_sync_and_its_pipelined_query_once_during_shutdown() {
+    // Arrange
+    let frames = b"S\0\0\0\x04Q\0\0\0\x0dSELECT 1\0";
+
+    // Act
+    let output = answer_with_shutdown(frames, usize::MAX, true);
+
+    // Assert
+    assert_eq!(tags(&output), [b'Z', b'E']);
+    assert_eq!(errors(&output), [b"C57P01"]);
 }

@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use crate::config::CassieRuntimeLimits;
-use crate::types::Value;
+use crate::types::{DataType, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 use cassie_runtime::ColumnMeta;
@@ -121,4 +121,57 @@ fn should_reject_rest_conversion_before_exceeding_the_shared_budget() {
     assert!(source_preserved);
     assert_eq!(requester_released, 0);
     assert_eq!(producer_released, 0);
+}
+
+#[test]
+fn should_reserve_json_heap_before_rest_conversion_parses_the_text() {
+    // Arrange
+    let producer = controls();
+    let mut builder = QueryResult::try_builder(&producer).expect("result builder");
+    builder
+        .try_push_column(&ColumnMeta::from_data_type("document", &DataType::Jsonb))
+        .expect("column");
+    let document = format!(
+        "[{}]",
+        std::iter::repeat_n(r#"{"key":"value"}"#, 1_024)
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    builder
+        .try_push_row(&[Value::String(document.clone())])
+        .expect("row");
+    builder.try_set_command("SELECT 1").expect("command");
+    let source = builder.finish().expect("managed result");
+    let requester = controls();
+    let view = source
+        .try_clone_for_query(&requester)
+        .expect("request admission");
+    let old_estimate = document
+        .len()
+        .saturating_add(8 * 1024);
+    let available = requester
+        .current_query_memory_bytes()
+        .checked_add(old_estimate);
+    let available = available.expect("request estimate");
+    let blocker = requester
+        .reserve_query_memory(BUDGET - available)
+        .expect("leave the former string-sized allowance");
+    let decoded = cassie_runtime::accounted::json::decoded_text_bytes(document.as_bytes())
+        .expect("decoded JSON bound");
+
+    // Act
+    let converted = RestQueryResult::convert(&view, Some(&requester));
+
+    // Assert
+    assert!(
+        decoded > old_estimate,
+        "the decoded tree must exceed the former text allowance"
+    );
+    assert!(matches!(converted, Err(CassieError::ResourceLimit(_))));
+    drop(converted);
+    drop(blocker);
+    drop(view);
+    drop(source);
+    assert_eq!(requester.current_query_memory_bytes(), 0);
+    assert_eq!(producer.current_query_memory_bytes(), 0);
 }

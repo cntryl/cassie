@@ -71,7 +71,7 @@ impl RestQueryResult {
         &self.payload.reservation
     }
 
-    fn convert(
+    pub(super) fn convert(
         result: &QueryResult,
         controls: Option<&QueryExecutionControls>,
     ) -> Result<Self, CassieError> {
@@ -233,9 +233,16 @@ fn conversion_bytes(
     for row in result.rows() {
         check(controls)?;
         bytes = add(bytes, mul(row.len(), size_of::<serde_json::Value>())?)?;
-        for value in row {
+        for (index, value) in row.iter().enumerate() {
             check(controls)?;
+            let type_oid = result
+                .columns()
+                .get(index)
+                .map_or(0, |column| column.type_oid);
             let heap = match value {
+                Value::String(text) if is_json_type(type_oid) => {
+                    json::decoded_text_bytes(text.as_bytes())?
+                }
                 Value::String(text) => text.len(),
                 Value::Vector(vector) => mul(vector.values.len(), size_of::<serde_json::Value>())?,
                 Value::Array(_) => cassie_runtime::memory::retained::value_clone_bytes(value)?,
@@ -257,9 +264,7 @@ fn convert_value(
     if matches!(type_oid, 114 | 3802) {
         return match value {
             Value::Json(value) => Ok(value.clone()),
-            Value::String(text) => serde_json::from_str(text).map_err(|error| {
-                CassieError::Execution(format!("REST query result contains invalid JSON: {error}"))
-            }),
+            Value::String(text) => convert_json_text(text, controls),
             Value::Null => Ok(serde_json::Value::Null),
             other => convert_value(other, 0, controls),
         };
@@ -285,6 +290,33 @@ fn convert_value(
             Ok(serde_json::Value::Array(values))
         }
     }
+}
+
+fn convert_json_text(
+    text: &str,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<serde_json::Value, CassieError> {
+    if let Some(controls) = controls {
+        return match cassie_runtime::accounted::json_arena::parse_value_in_reserved_memory(
+            text.as_bytes(),
+            controls,
+        ) {
+            Ok(value) => Ok(value),
+            Err(cassie_runtime::accounted::json_arena::ValueParseError::Invalid) => Err(
+                CassieError::Execution("REST query result contains invalid JSON".to_owned()),
+            ),
+            Err(cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error)) => {
+                Err(error)
+            }
+        };
+    }
+    serde_json::from_str(text).map_err(|error| {
+        CassieError::Execution(format!("REST query result contains invalid JSON: {error}"))
+    })
+}
+
+fn is_json_type(type_oid: i64) -> bool {
+    matches!(type_oid, 114 | 3802)
 }
 
 fn convert_array(

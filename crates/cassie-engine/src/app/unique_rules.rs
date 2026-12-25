@@ -319,13 +319,18 @@ impl Cassie {
     ) -> Result<(), CassieError> {
         let rows = self.scan_documents_batched_for_session(session, collection, 1024)?;
         for index in indexes.iter().filter(|index| index.unique) {
-            let definition = self.index_key_definition(collection, index)?;
-            let mut keys = Vec::<UniqueKey>::new();
+            let mut index = index.clone();
+            if self.catalog.index_has_jsonb_keys(&index) {
+                // Storage gives every new index exact JSONB keys when it builds it.
+                index.use_exact_jsonb_keys();
+            }
+            let definition = self.index_key_definition(collection, &index)?;
+            let mut keys = std::collections::HashSet::<Vec<u8>>::new();
             for document in rows.iter().flatten() {
                 let Some(key) = definition.key_of(&document.payload)? else {
                     continue;
                 };
-                if keys.contains(&key) {
+                if !keys.insert(key.encoded) {
                     let details = index.unique_violation_details(collection);
                     return Err(CassieError::UniqueViolation {
                         table: details.table,
@@ -333,7 +338,6 @@ impl Cassie {
                         constraint: details.constraint,
                     });
                 }
-                keys.push(key);
             }
         }
         Ok(())

@@ -169,6 +169,87 @@ const REPEATED: [(&str, &str); 5] = [
     ),
 ];
 
+/// Writes that read the declared `id` of a join through a column list, or by its
+/// name, beside the hidden row identity of `g` (#2483).
+const DECLARED_IDS: [(&str, &str); 12] = [
+    (
+        "UPDATE held SET n = a.p FROM (SELECT * FROM g JOIN gi USING (x)) a(p, q, r, s) WHERE held.id = 3 AND a.r = 2",
+        "1|a,2|b,3|b",
+    ),
+    (
+        "UPDATE held SET n = 'new' FROM (SELECT * FROM g JOIN gi USING (x)) a(p, q, r, s) WHERE held.id = a.r",
+        "1|new,2|new,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT * FROM g JOIN gi USING (x)) a(p, q, r, s) WHERE held.id = a.r AND a.r > 1",
+        "1|a,3|c",
+    ),
+    (
+        "MERGE INTO held USING (SELECT * FROM g JOIN gi USING (x)) a(p, q, r, s) ON held.id = a.r WHEN MATCHED THEN UPDATE SET n = 'new'",
+        "1|new,2|new,3|c",
+    ),
+    (
+        "WITH c AS (SELECT * FROM g JOIN gi USING (x)) UPDATE held SET n = 'new' FROM c a(p, q, r, s) WHERE held.id = a.r",
+        "1|new,2|new,3|c",
+    ),
+    (
+        "INSERT INTO held SELECT a.r + 7, a.p FROM (SELECT * FROM g JOIN gi USING (x)) a(p, q, r, s)",
+        "1|a,2|b,3|c,8|a,9|b",
+    ),
+    (
+        "UPDATE held SET n = 'new' FROM (SELECT * FROM gi JOIN g USING (x)) a(p, q, r, s) WHERE held.id = a.q",
+        "1|new,2|new,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT * FROM gi JOIN g USING (x)) a(p, q, r, s) WHERE held.id = a.q",
+        "3|c",
+    ),
+    (
+        "UPDATE held SET n = 'new' FROM (SELECT * FROM g JOIN gi ON gi.x = g.x) a(p, q, r, s, t) WHERE held.id = a.r",
+        "1|new,2|new,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT * FROM gi JOIN g ON gi.x = g.x) a(p, q, r, s, t) WHERE held.id = a.p",
+        "3|c",
+    ),
+    (
+        "UPDATE held SET n = 'new' FROM (SELECT * FROM g JOIN gi ON gi.x = g.x) a WHERE held.id = a.id",
+        "1|new,2|new,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT * FROM gi JOIN g ON gi.x = g.x) a WHERE held.id = a.id",
+        "3|c",
+    ),
+];
+
+/// Writes from a derived table with `t.*` and from a listed `USING` join (#2414).
+const REPORTED: [(&str, &str); 6] = [
+    (
+        "UPDATE held SET n = 'new' FROM (SELECT t.* FROM g t) s WHERE held.n = s.x",
+        "1|new,2|new,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT t.* FROM g t) s WHERE held.id = s.y",
+        "2|b",
+    ),
+    (
+        "MERGE INTO held USING (SELECT t.* FROM g t) s ON held.id = s.y WHEN MATCHED THEN UPDATE SET n = s.x || '!'",
+        "1|a!,2|b,3|b!",
+    ),
+    (
+        "UPDATE held SET n = 'new' FROM (SELECT * FROM g JOIN g k USING (x)) s(x, c1, c2) WHERE held.n = s.x AND s.c1 = 3",
+        "1|a,2|new,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT * FROM g JOIN g k USING (x)) s(x, c1, c2) WHERE held.id = s.c2",
+        "2|b",
+    ),
+    (
+        "MERGE INTO held USING (SELECT * FROM g JOIN g k USING (x)) s(x, c1, c2) ON held.n = s.x WHEN MATCHED AND s.c1 = 3 THEN DELETE",
+        "1|a,3|c",
+    ),
+];
+
 /// Writes that name a column which their source has twice.
 const AMBIGUOUS: [&str; 5] = [
     "UPDATE held SET n = s.x FROM (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s",
@@ -269,6 +350,30 @@ fn should_write_from_a_starred_lateral_table() {
 
     // Act
     let found = outcomes("starred-source-lateral", HELD, &LATERALS);
+
+    // Assert
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn should_write_by_the_declared_id_of_a_join() {
+    // Arrange
+    let expected = expected(&DECLARED_IDS);
+
+    // Act
+    let found = outcomes("starred-source-declared-id", HELD, &DECLARED_IDS);
+
+    // Assert
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn should_write_from_a_starred_source_with_every_statement() {
+    // Arrange
+    let expected = expected(&REPORTED);
+
+    // Act
+    let found = outcomes("starred-source-reported", HELD, &REPORTED);
 
     // Assert
     assert_eq!(found, expected);

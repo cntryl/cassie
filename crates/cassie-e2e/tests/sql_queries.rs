@@ -155,6 +155,9 @@ mod outer_aggregate_references;
 #[path = "sql_queries/relations/declared_id_sources.rs"]
 mod declared_id_sources;
 
+#[path = "sql_queries/relations/listed_join_columns.rs"]
+mod listed_join_columns;
+
 #[path = "sql_queries/relations/case_twin_outer_references.rs"]
 mod case_twin_outer_references;
 

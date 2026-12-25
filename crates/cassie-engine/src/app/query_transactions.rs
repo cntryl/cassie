@@ -121,6 +121,13 @@ impl Cassie {
             TransactionAction::Commit if failed_commit => {
                 session.rollback_for_operation(authority)?;
             }
+            TransactionAction::Commit if !session.is_transaction_active() => {
+                // A standalone COMMIT on an idle session completes with a
+                // wire warning. Nothing needs to be published or retired.
+                if let Some(authority) = authority {
+                    CassieSession::ensure_admitted_operation_owner(authority)?;
+                }
+            }
             TransactionAction::Commit => {
                 self.commit_transaction_with_controls(session, controls)?;
             }

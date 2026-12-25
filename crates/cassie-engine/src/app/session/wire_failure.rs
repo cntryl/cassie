@@ -387,17 +387,11 @@ impl CassieSession {
         else {
             return;
         };
-        let admission_rejected = authority.owner.lock().admission_rejected;
-        if admission_rejected {
-            let transaction = self.transaction.lock();
-            if transaction.implicit && transaction.status != super::SessionTransactionStatus::Idle {
-                self.rollback_transaction_locked(transaction);
-            }
-            return;
-        }
+        // A rejected operation has never captured an owner. It cannot retire
+        // an implicit transaction or wait for the root's transaction mutex.
         {
             let owner = authority.owner.lock();
-            if !owner.captured {
+            if !owner.captured || owner.admission_rejected {
                 return;
             }
         }

@@ -62,7 +62,7 @@ fn should_discard_pgwire_admission_for_a_different_cancellation_request() {
 }
 
 #[test]
-fn should_admit_idle_pgwire_commit_through_the_ordinary_worker_cap() {
+fn should_complete_idle_pgwire_commit_without_a_query_worker() {
     // Arrange
     let mut config = CassieRuntimeConfig::default();
     config.limits.max_query_workers = 1;
@@ -100,15 +100,18 @@ fn should_admit_idle_pgwire_commit_through_the_ordinary_worker_cap() {
     let available = execute();
 
     // Assert
-    assert!(
-        matches!(saturated, Err(CassieError::Execution(message)) if message == "query admission exhausted")
-    );
-    assert!(
-        matches!(available, Err(CassieError::Execution(message)) if message == "COMMIT requires an active transaction")
+    assert_eq!(
+        saturated.expect("idle COMMIT while busy").0.command(),
+        "COMMIT"
     );
     assert_eq!(
+        available.expect("idle COMMIT while free").0.command(),
+        "COMMIT"
+    );
+    assert!(!session.is_transaction_active());
+    assert_eq!(
         cassie.runtime.snapshot().runtime.query_admission_permits,
-        before + 1
+        before
     );
 }
 

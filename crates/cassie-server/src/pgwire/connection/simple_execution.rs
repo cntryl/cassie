@@ -417,7 +417,11 @@ fn transaction_block_warning(
             WireNotice::warning("25P01", "SET LOCAL can only be used in transaction blocks"),
         ),
         QueryStatement::Transaction(statement)
-            if !statement.chain && matches!(statement.action, TransactionAction::Rollback) =>
+            if !statement.chain
+                && matches!(
+                    statement.action,
+                    TransactionAction::Commit | TransactionAction::Rollback
+                ) =>
         {
             Some(WireNotice::warning(
                 "25P01",

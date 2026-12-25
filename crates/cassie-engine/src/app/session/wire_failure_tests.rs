@@ -665,6 +665,22 @@ fn should_leave_a_block_healthy_when_wire_admission_rejects_before_capture() {
 }
 
 #[test]
+fn should_leave_an_unowned_implicit_transaction_healthy_after_admission_rejection() {
+    // Arrange
+    let session = CassieSession::new("wire_owner".into(), None);
+    session.begin_implicit_transaction().unwrap();
+    let operation = session.with_new_wire_operation();
+    operation.reject_operation_admission();
+
+    // Act
+    operation.fail_operation_transaction();
+
+    // Assert
+    assert!(session.is_transaction_active());
+    assert!(!session.is_transaction_failed());
+}
+
+#[test]
 fn should_not_capture_a_protocol_owner_after_an_unowned_query_attempt() {
     // Arrange
     let session = CassieSession::new("unowned_wire".into(), None);

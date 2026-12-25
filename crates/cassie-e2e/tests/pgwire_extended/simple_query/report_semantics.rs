@@ -200,6 +200,26 @@ fn should_not_report_parameter_status_when_an_extended_cycle_fails_after_set() {
 }
 
 #[test]
+fn should_warn_when_commit_runs_without_a_transaction() {
+    // Arrange
+    let sql = "COMMIT";
+
+    // Act
+    let batch = simple_batch("report-idle-commit", &[], sql);
+
+    // Assert
+    assert_eq!(
+        notices(&batch),
+        vec![notice_triple(
+            "WARNING",
+            "25P01",
+            "there is no transaction in progress"
+        )]
+    );
+    assert_eq!(command_tags(&batch), vec!["COMMIT".to_owned()]);
+}
+
+#[test]
 fn should_warn_when_rollback_runs_without_a_transaction() {
     // Arrange
     let sql = "ROLLBACK";

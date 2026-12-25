@@ -443,8 +443,8 @@ fn constructed_element(
     })
 }
 
-/// Whether an element can have another type than the text that it seems to be, so
-/// that it is left as it is for the column that stores the array.
+/// Whether an element can have another type than the text that the array seems to
+/// hold, so that it is left as it is for the column that stores the array.
 fn stays_unknown(element: &Expr, common: &DataType, types: &ResultTypes) -> bool {
     let mut innermost = common;
     while let DataType::Array(element) = innermost {
@@ -452,7 +452,9 @@ fn stays_unknown(element: &Expr, common: &DataType, types: &ResultTypes) -> bool
     }
     *innermost == DataType::Text
         && types.guesses_text()
-        && types.expression_type(element).as_ref() == Some(common)
+        && types
+            .expression_type(element)
+            .is_none_or(|kind| kind == DataType::Null || kind == *common)
 }
 
 pub(super) fn cast_input(expr: &mut Expr, target: &DataType, types: &ResultTypes) {

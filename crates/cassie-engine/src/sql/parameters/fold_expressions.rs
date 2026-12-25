@@ -608,6 +608,11 @@ impl Fold<'_, '_> {
         comparison: &ast::RowComparison,
         frame: &Frame<'_>,
     ) -> Result<(), ParameterAdmissionError> {
+        // A qualified star can stand for multiple fields. Before binding
+        // expands it, the two lists need not yet have matching positions.
+        if comparison.left.len() != comparison.right.len() {
+            return Ok(());
+        }
         for index in 0..comparison.left.len() {
             check_controls(self.controls)?;
             let indices = [

@@ -453,7 +453,7 @@ pub(in crate::sql::binder) fn prepare(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    prepare_within(statement, &mut Vec::new(), (catalog, context))
+    prepare_within(statement, &mut Vec::new(), (catalog, context), &[])
 }
 
 /// `with` holds the names of the `WITH` queries around `statement`.
@@ -461,26 +461,28 @@ fn prepare_within(
     statement: &mut QueryStatement,
     with: &mut Vec<String>,
     scope: Scope<'_>,
+    outer: &[&[CommonTableExpression]],
 ) -> Result<(), CassieError> {
     match statement {
-        QueryStatement::Select(select) => queries(&mut select.ctes, with, scope),
+        QueryStatement::Select(select) => queries(&mut select.ctes, with, scope, outer),
         QueryStatement::Explain(explain) => {
-            prepare_within(&mut explain.statement.statement, with, scope)
+            prepare_within(&mut explain.statement.statement, with, scope, outer)
         }
         QueryStatement::Insert(statement) => {
-            queries(&mut statement.ctes, with, scope)?;
+            queries(&mut statement.ctes, with, scope, outer)?;
+            check_conflict_ambiguity(statement, scope, outer)?;
             insert(statement, scope)
         }
         QueryStatement::Update(statement) => {
-            queries(&mut statement.ctes, with, scope)?;
+            queries(&mut statement.ctes, with, scope, outer)?;
             update(statement, with, scope)
         }
         QueryStatement::Delete(statement) => {
-            queries(&mut statement.ctes, with, scope)?;
+            queries(&mut statement.ctes, with, scope, outer)?;
             delete(statement, with, scope)
         }
         QueryStatement::Merge(statement) => {
-            queries(&mut statement.ctes, with, scope)?;
+            queries(&mut statement.ctes, with, scope, outer)?;
             merge(statement, with, scope)
         }
         _ => Ok(()),
@@ -492,15 +494,20 @@ fn queries(
     ctes: &mut [CommonTableExpression],
     with: &mut Vec<String>,
     scope: Scope<'_>,
+    outer: &[&[CommonTableExpression]],
 ) -> Result<(), CassieError> {
-    for cte in ctes {
+    for index in 0..ctes.len() {
+        let (earlier, remaining) = ctes.split_at_mut(index);
+        let cte = &mut remaining[0];
+        let mut visible = outer.to_vec();
+        visible.push(earlier);
         match &mut cte.query {
-            CteQuery::Simple(query) => prepare_within(&mut query.statement, with, scope)?,
+            CteQuery::Simple(query) => prepare_within(&mut query.statement, with, scope, &visible)?,
             CteQuery::Recursive {
                 base, recursive, ..
             } => {
-                prepare_within(&mut base.statement, with, scope)?;
-                prepare_within(&mut recursive.statement, with, scope)?;
+                prepare_within(&mut base.statement, with, scope, &visible)?;
+                prepare_within(&mut recursive.statement, with, scope, &visible)?;
             }
         }
         with.push(cte.name.clone());
@@ -604,6 +611,7 @@ fn merge(
 fn check_conflict_ambiguity(
     statement: &InsertStatement,
     scope: Scope<'_>,
+    outer: &[&[CommonTableExpression]],
 ) -> Result<(), CassieError> {
     let Some(conflict) = &statement.on_conflict else {
         return Ok(());
@@ -626,7 +634,11 @@ fn check_conflict_ambiguity(
         .iter()
         .map(|field| ColumnIdentifierPath::stored_field_key(&field.name))
         .collect();
-    let relations = super::ambiguity::Relations::new(scope.0, scope.1);
+    let mut relations = super::ambiguity::Relations::new(scope.0, scope.1);
+    for ctes in outer {
+        relations = relations.within(ctes);
+    }
+    let relations = relations.within(&statement.ctes);
     for expr in assignments.iter().map(|(_, expr)| expr).chain(filter) {
         super::ambiguity::check_expr(expr, &ambiguous, &relations)?;
     }
@@ -636,7 +648,6 @@ fn check_conflict_ambiguity(
 /// `ON CONFLICT` and `RETURNING` of an `INSERT` read only the target, so its
 /// columns are read bare there.
 fn insert(statement: &mut InsertStatement, scope: Scope<'_>) -> Result<(), CassieError> {
-    check_conflict_ambiguity(statement, scope)?;
     // An alias hides the table's name, and `excluded` is the other row.
     if statement.alias.is_some()
         || crate::catalog::local_name(&statement.table).eq_ignore_ascii_case("excluded")

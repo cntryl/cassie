@@ -1,4 +1,5 @@
 //! Evaluation for the selected JSON/JSONB SQL/JSON path operators.
+use super::json_path_eval::{Error, Path, Selection};
 use super::{BinaryOp, QueryError, ScalarValue};
 use cassie_runtime::CassieError;
 
@@ -41,25 +42,24 @@ fn evaluate_path(
         ),
         cassie_runtime::accounted::json_arena::ValueParseError::Controlled(error) => error,
     })?;
-    let path = sql_json_path::JsonPath::new(path_text)
-        .map_err(|error| CassieError::Parse(error.to_string()))?;
-    if exists {
-        return match path.exists(document.get()) {
-            Ok(value) => Ok(ScalarValue::Bool(value)),
-            Err(error) if error.can_silent() => Ok(ScalarValue::Null),
-            Err(error) => Err(jsonpath_runtime_error(&error)),
-        };
-    }
-    let values = match path.query(document.get()) {
-        Ok(values) => values,
-        Err(error) if error.can_silent() => return Ok(ScalarValue::Null),
-        Err(error) => return Err(jsonpath_runtime_error(&error)),
+    let path = Path::new(path_text).map_err(|error| CassieError::Parse(error.to_string()))?;
+    let vars = serde_json::Value::Object(serde_json::Map::new());
+    let selection = if exists {
+        Selection::SilentExists
+    } else {
+        Selection::All
     };
+    let values = match path.query(document.get(), &vars, None, selection, controls) {
+        Ok(values) => values,
+        Err(Error::Evaluation(error)) if error.can_silent() => return Ok(ScalarValue::Null),
+        Err(Error::Evaluation(error)) => return Err(jsonpath_runtime_error(&error)),
+        Err(Error::Query(error)) => return Err(error),
+    };
+    if exists {
+        return Ok(ScalarValue::Bool(!values.is_empty()));
+    }
     match values.as_slice() {
-        [value] => Ok(value
-            .as_ref()
-            .as_bool()
-            .map_or(ScalarValue::Null, ScalarValue::Bool)),
+        [value] => Ok(value.as_bool().map_or(ScalarValue::Null, ScalarValue::Bool)),
         _ => Ok(ScalarValue::Null),
     }
 }

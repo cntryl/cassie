@@ -56,6 +56,8 @@ mod json_extract_shared_owner_tests;
 mod json_key_exists;
 #[path = "filter/json_order.rs"]
 mod json_order;
+#[path = "filter/json_path_eval.rs"]
+pub(super) mod json_path_eval;
 #[path = "filter/json_path_operator.rs"]
 mod json_path_operator;
 #[path = "filter/json_scalar_leaf.rs"]

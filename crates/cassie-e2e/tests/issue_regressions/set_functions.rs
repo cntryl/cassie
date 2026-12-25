@@ -154,8 +154,7 @@ fn should_return_every_match_of_jsonb_path_query() {
         sql("SELECT jsonb_path_query('[1,2,3]', '$[*]')").returns(&["1", "2", "3"]),
         sql("SELECT id, jsonb_path_query(jb, '$.a[*]') FROM t").returns(&["1|1", "1|2", "1|3"]),
         sql("SELECT jsonb_path_query(NULL::jsonb, '$[*]')").returns_nothing(),
-        sql("SELECT id, jsonb_path_query_tz(jb, '$.a[*]') FROM t")
-            .returns(&["1|1", "1|2", "1|3"]),
+        sql("SELECT id, jsonb_path_query_tz(jb, '$.a[*]') FROM t").returns(&["1|1", "1|2", "1|3"]),
         sql("CREATE TABLE ct AS SELECT jsonb_path_query('[1,2,3]', '$[*]') AS v")
             .completes("SELECT 3"),
         sql("SELECT count(*) FROM ct").returns(&["3"]),

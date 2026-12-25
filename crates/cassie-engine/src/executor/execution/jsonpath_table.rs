@@ -37,12 +37,15 @@ pub(super) fn execute(
         env.session,
         None,
     )?;
+    let mut rows = AccountedVec::try_new(env.controls)?;
+    if value.is_null() {
+        return Ok(rows.into_parts());
+    }
     let Value::Json(serde_json::Value::Array(values)) = value else {
         return Err(QueryError::General(
             "jsonb_path_query must produce a JSONB array".into(),
         ));
     };
-    let mut rows = AccountedVec::try_new(env.controls)?;
     for (index, value) in values.into_iter().enumerate() {
         env.controls.check_interruption()?;
         let mut bytes = cassie_runtime::memory::retained::serialized_json_bytes(&value)?

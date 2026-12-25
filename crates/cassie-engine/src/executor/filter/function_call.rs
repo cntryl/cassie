@@ -289,13 +289,20 @@ fn evaluate_argument_values<R: RowAccess + ?Sized>(
                 4,
             )?)?;
         }
-        if matches!(
-            argument,
-            super::Expr::Function(call)
-                if call
-                    .name
-                    .eq_ignore_ascii_case(crate::sql::ast::VARIADIC_ARRAY_ARGUMENT_FUNCTION)
-        ) {
+        if crate::sql::functions::json::is_variadic_array_argument(argument) {
+            // A path is one array, including an empty or SQL-null array.
+            // Expanding it here would lose that distinction before extraction.
+            if crate::sql::functions::function(name).is_some_and(|function| {
+                matches!(
+                    function.id,
+                    crate::sql::functions::FunctionId::Json(
+                        crate::sql::functions::json::JsonFunction::ExtractPath { .. }
+                    )
+                )
+            }) {
+                evaluated.push(value);
+                continue;
+            }
             let Value::Array(array) = value else {
                 return Err(QueryError::General(
                     "VARIADIC arguments require an array".into(),

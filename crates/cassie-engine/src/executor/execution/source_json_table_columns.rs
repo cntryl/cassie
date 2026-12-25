@@ -7,6 +7,7 @@ use serde_json::Value as Json;
 use super::source_json_fragment::{evaluate_argument, Fragment, Kind};
 use super::source_json_record_fields::{convert, fit_length, not_an_object};
 use super::{CteContext, QueryError, SourceExecutionEnv, Value};
+use crate::executor::filter::json_path_eval::{Error, Path, Selection};
 use crate::sql::ast::{
     ExistsBehavior, JsonBehavior, JsonQuotes, JsonTableExistsColumn, JsonTableValueColumn,
     JsonWrapper,
@@ -18,10 +19,6 @@ use cassie_runtime::DiagnosticError;
 
 pub(super) fn diagnostic(state: &'static str, message: impl Into<String>) -> QueryError {
     QueryError::from(CassieError::from(DiagnosticError::new(state, message)))
-}
-
-fn owned(item: sql_json_path::json::Cow<'_, Json>) -> Json {
-    item.into_owned()
 }
 
 /// A recoverable path evaluation error: SQLSTATE and message.
@@ -58,7 +55,7 @@ pub(super) struct Evaluator<'a, 'e> {
     env: &'a SourceExecutionEnv<'e>,
     ctes: &'a CteContext,
     vars: Json,
-    paths: HashMap<String, sql_json_path::JsonPath>,
+    paths: HashMap<String, Path>,
 }
 
 impl<'a, 'e> Evaluator<'a, 'e> {
@@ -80,17 +77,26 @@ impl<'a, 'e> Evaluator<'a, 'e> {
     ) -> Result<Result<Vec<Json>, PathFailure>, QueryError> {
         self.env.controls.check_interruption()?;
         if !self.paths.contains_key(path) {
-            let compiled = sql_json_path::JsonPath::new(path)
-                .map_err(|error| CassieError::Parse(error.to_string()))?;
+            let compiled =
+                Path::new(path).map_err(|error| CassieError::Parse(error.to_string()))?;
             self.paths.insert(path.to_owned(), compiled);
         }
         let Some(compiled) = self.paths.get(path) else {
             return Err(QueryError::General("JSON path cache miss".into()));
         };
-        match compiled.query_with_vars(item, &self.vars) {
-            Ok(items) => Ok(Ok(items.into_iter().map(owned).collect())),
-            Err(error) if error.can_silent() => Ok(Err((eval_state(&error), error.to_string()))),
-            Err(error) => Err(diagnostic(eval_state(&error), error.to_string())),
+        match compiled.query(
+            item,
+            &self.vars,
+            None,
+            Selection::All,
+            Some(self.env.controls),
+        ) {
+            Ok(items) => Ok(Ok(items)),
+            Err(Error::Evaluation(error)) if error.can_silent() => {
+                Ok(Err((eval_state(&error), error.to_string())))
+            }
+            Err(Error::Evaluation(error)) => Err(diagnostic(eval_state(&error), error.to_string())),
+            Err(Error::Query(error)) => Err(error),
         }
     }
 

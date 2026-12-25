@@ -109,10 +109,7 @@ fn should_suppress_jsonpath_structural_errors_only_for_silent_forms() {
             .collect::<Vec<_>>(),
         vec![16, 16]
     );
-    assert_eq!(
-        wire::data_rows(frames),
-        vec![vec![None, None]]
-    );
+    assert_eq!(wire::data_rows(frames), vec![vec![None, None]]);
 
     fixture::assert_success(&batches[2]);
     assert_eq!(
@@ -134,9 +131,7 @@ fn should_reject_json_equality_with_invalid_jsonb_comparands_reported() {
         .iter()
         .find(|case| case["id"] == "json_equality_error")
         .expect("json_equality_error corpus entry");
-    let corpus_sql = corpus_case["sql"]
-        .as_str()
-        .expect("corpus SQL text");
+    let corpus_sql = corpus_case["sql"].as_str().expect("corpus SQL text");
     let corpus_sqlstate = corpus_case["paths"]["simple_text"][0]["sqlstate"]
         .as_str()
         .expect("corpus SQLSTATE");
@@ -173,7 +168,11 @@ fn should_reject_json_equality_with_invalid_jsonb_comparands_reported() {
 
     // Act
     let failures = fixture::run_cycles("issues-1469-1471-json-comparison-errors", &setup, cycles);
-    let corpus_result = fixture::run_cycles("issue-1469-json-equality-type-oracle", &[], vec![corpus_cycle]);
+    let corpus_result = fixture::run_cycles(
+        "issue-1469-json-equality-type-oracle",
+        &[],
+        vec![corpus_cycle],
+    );
     let successes =
         fixture::run_cycles("issue-1471-jsonb-comparison-control", &[], controls.into());
 

@@ -1,4 +1,5 @@
 //! Finite variadic TEXT paths over native JSON document identities.
+use super::super::json_path_eval::{Error as PathFunctionError, Path, Selection};
 use super::super::{QueryError, ScalarValue, Value};
 use crate::sql::functions::{self, json::JsonFunction, FunctionId};
 use cassie_runtime::controls::QueryExecutionControls;
@@ -151,14 +152,17 @@ fn path_function_borrowed(
         .into());
     }
     let path_text = substitute_variables(original_path, &variables)?;
-    let path = sql_json_path::JsonPath::new(&path_text)
-        .map_err(|error| CassieError::Parse(error.to_string()))?;
+    let path = Path::new(&path_text).map_err(|error| CassieError::Parse(error.to_string()))?;
     let timezone = timezone_offset(controls)?;
-    let evaluated = evaluate_jsonpath_function(kind, &path, &document, &variables, timezone);
+    let evaluated = evaluate_jsonpath_function(
+        kind, &path, &document, &variables, timezone, silent, controls,
+    );
     let result = match evaluated {
         Ok(value) => value,
-        Err(error) if silent && error.can_silent() => silent_result(kind),
-        Err(error) => return Err(PathFunctionError::Evaluation(error)),
+        Err(PathFunctionError::Evaluation(error)) if silent && error.can_silent() => {
+            silent_result(kind)
+        }
+        Err(error) => return Err(error),
     };
     let output_bytes = match &result {
         PathResult::Exists(_) | PathResult::Match(_) => 1,
@@ -234,11 +238,6 @@ fn sql_json_exists(
     }
 }
 
-enum PathFunctionError {
-    Evaluation(sql_json_path::EvalError),
-    Query(QueryError),
-}
-
 impl PathFunctionError {
     fn into_query_error(self) -> QueryError {
         match self {
@@ -248,67 +247,50 @@ impl PathFunctionError {
     }
 }
 
-impl From<QueryError> for PathFunctionError {
-    fn from(error: QueryError) -> Self {
-        Self::Query(error)
-    }
-}
-
-impl From<CassieError> for PathFunctionError {
-    fn from(error: CassieError) -> Self {
-        Self::Query(error.into())
-    }
-}
-
 fn evaluate_jsonpath_function(
     kind: JsonFunction,
-    path: &sql_json_path::JsonPath,
+    path: &Path,
     document: &serde_json::Value,
     variables: &serde_json::Value,
     timezone: chrono::FixedOffset,
-) -> Result<PathResult, sql_json_path::EvalError> {
-    match kind {
-        JsonFunction::PathExists => path
-            .exists_with_vars(document, variables)
-            .map(PathResult::Exists),
-        JsonFunction::PathExistsTz => path
-            .query_with_vars_tz(document, variables, timezone)
-            .map(|items| PathResult::Exists(!items.is_empty())),
-        JsonFunction::PathQueryArray => path
-            .query_with_vars(document, variables)
-            .map(|items| PathResult::Array(items.into_iter().map(json_item).collect())),
-        JsonFunction::PathQueryArrayTz => path
-            .query_with_vars_tz(document, variables, timezone)
-            .map(|items| PathResult::Array(items.into_iter().map(json_item).collect())),
-        JsonFunction::PathQueryFirst => path
-            .query_first_with_vars(document, variables)
-            .map(|item| PathResult::First(item.map(json_item))),
-        JsonFunction::PathQueryFirstTz => path
-            .query_with_vars_tz(document, variables, timezone)
-            .map(|items| PathResult::First(items.into_iter().next().map(json_item))),
-        JsonFunction::PathMatchTz => path
-            .query_with_vars_tz(document, variables, timezone)
-            .map(|items| {
-                let [value] = items.as_slice() else {
-                    return Err(sql_json_path::EvalError::ExpectSingleBoolean);
-                };
-                let value = value.as_ref();
-                if value.is_null() {
-                    return Ok(PathResult::Match(None));
-                }
-                value
-                    .as_bool()
-                    .map(|value| PathResult::Match(Some(value)))
-                    .ok_or(sql_json_path::EvalError::ExpectSingleBoolean)
-            })
-            .and_then(|result| result),
+    silent: bool,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<PathResult, PathFunctionError> {
+    let timezone = matches!(
+        kind,
+        JsonFunction::PathExistsTz
+            | JsonFunction::PathQueryArrayTz
+            | JsonFunction::PathQueryFirstTz
+            | JsonFunction::PathMatchTz
+    )
+    .then_some(timezone);
+    let selection = match kind {
+        JsonFunction::PathExists | JsonFunction::PathExistsTz if silent => Selection::SilentExists,
+        JsonFunction::PathExists | JsonFunction::PathExistsTz => Selection::Exists,
+        JsonFunction::PathQueryFirst | JsonFunction::PathQueryFirstTz => Selection::First,
+        _ => Selection::All,
+    };
+    let items = path.query(document, variables, timezone, selection, controls)?;
+    Ok(match kind {
+        JsonFunction::PathExists | JsonFunction::PathExistsTz => {
+            PathResult::Exists(!items.is_empty())
+        }
+        JsonFunction::PathQueryArray | JsonFunction::PathQueryArrayTz => PathResult::Array(items),
+        JsonFunction::PathQueryFirst | JsonFunction::PathQueryFirstTz => {
+            PathResult::First(items.into_iter().next())
+        }
+        JsonFunction::PathMatchTz => match items.as_slice() {
+            [serde_json::Value::Null] => PathResult::Match(None),
+            [serde_json::Value::Bool(value)] => PathResult::Match(Some(*value)),
+            _ => return Err(sql_json_path::EvalError::ExpectSingleBoolean.into()),
+        },
         _ => unreachable!("path function dispatch selects a path function"),
-    }
+    })
 }
 
 fn silent_result(kind: JsonFunction) -> PathResult {
     match kind {
-        JsonFunction::PathExists | JsonFunction::PathExistsTz => PathResult::Exists(false),
+        JsonFunction::PathExists | JsonFunction::PathExistsTz => PathResult::Match(None),
         JsonFunction::PathQueryArray | JsonFunction::PathQueryArrayTz => {
             PathResult::Array(Vec::new())
         }
@@ -323,10 +305,6 @@ enum PathResult {
     Match(Option<bool>),
     Array(Vec<serde_json::Value>),
     First(Option<serde_json::Value>),
-}
-
-fn json_item(value: sql_json_path::json::Cow<'_, serde_json::Value>) -> serde_json::Value {
-    value.into_owned()
 }
 
 fn document_text_bytes(value: &Value, other: usize) -> Result<usize, CassieError> {
@@ -390,6 +368,13 @@ fn string_arg<'a>(value: &'a Value, type_name: &str) -> Result<&'a str, QueryErr
 }
 
 fn path_error(error: &sql_json_path::EvalError) -> QueryError {
+    if matches!(error, sql_json_path::EvalError::UnaryOperandNotNumeric(_)) {
+        return CassieError::from(cassie_runtime::DiagnosticError::new(
+            "2203B",
+            error.to_string(),
+        ))
+        .into();
+    }
     if matches!(error, sql_json_path::EvalError::ExpectSingleBoolean) {
         return CassieError::TypeInput(crate::types::extended::TypeInputError::new(
             "22038",
@@ -502,24 +487,26 @@ fn evaluate_path(
         controls,
     )
     .map_err(|error| value_parse_error(error, document_text.as_bytes()))?;
-    let path = sql_json_path::JsonPath::new(path_text)
-        .map_err(|error| CassieError::Parse(error.to_string()))?;
-    if exists {
-        return match path.exists(document.get()) {
-            Ok(value) => Ok(ScalarValue::Bool(value)),
-            Err(error) if error.can_silent() => Ok(ScalarValue::Null),
-            Err(error) => Err(CassieError::Execution(error.to_string()).into()),
-        };
-    }
-    let result = match path.query(document.get()) {
-        Ok(result) => result,
-        Err(error) if error.can_silent() => return Ok(ScalarValue::Null),
-        Err(error) => return Err(CassieError::Execution(error.to_string()).into()),
+    let path = Path::new(path_text).map_err(|error| CassieError::Parse(error.to_string()))?;
+    let vars = serde_json::Value::Object(serde_json::Map::new());
+    let selection = if exists {
+        Selection::SilentExists
+    } else {
+        Selection::All
     };
+    let result = match path.query(document.get(), &vars, None, selection, controls) {
+        Ok(result) => result,
+        Err(PathFunctionError::Evaluation(error)) if error.can_silent() => {
+            return Ok(ScalarValue::Null)
+        }
+        Err(error) => return Err(error.into_query_error()),
+    };
+    if exists {
+        return Ok(ScalarValue::Bool(!result.is_empty()));
+    }
     match result.as_slice() {
-        [value] if value.as_ref().is_null() => Ok(ScalarValue::Null),
+        [value] if value.is_null() => Ok(ScalarValue::Null),
         [value] => value
-            .as_ref()
             .as_bool()
             .map(ScalarValue::Bool)
             .ok_or_else(|| path_error(&sql_json_path::EvalError::ExpectSingleBoolean)),

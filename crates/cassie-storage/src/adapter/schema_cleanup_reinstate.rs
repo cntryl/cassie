@@ -22,7 +22,7 @@ impl Midge {
         {
             return Ok(None);
         }
-        let table = &requested.collection;
+        let table = &self.canonical_collection_name(&requested.collection);
         let name = &requested.name;
         let gate = self.collection_write_gate(table);
         let _guard = gate.lock();

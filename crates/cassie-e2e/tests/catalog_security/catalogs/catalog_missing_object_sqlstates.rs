@@ -122,12 +122,9 @@ fn should_report_undefined_object_sqlstate_for_projection_maintenance_on_missing
 }
 
 #[test]
-fn should_report_undefined_table_sqlstate_when_serial_default_sequence_is_missing() {
+fn should_remove_the_serial_default_when_dropping_its_sequence_by_cascade() {
     // Arrange
-    let setup = [
-        "CREATE TABLE public.missing_sequence_orders (order_no SERIAL, label TEXT)",
-        "DROP SEQUENCE public.missing_sequence_orders_order_no_seq",
-    ];
+    let setup = ["CREATE TABLE public.missing_sequence_orders (order_no SERIAL, label TEXT)"];
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -137,11 +134,26 @@ fn should_report_undefined_table_sqlstate_when_serial_default_sequence_is_missin
     let sqlstates = runtime.block_on(sqlstates_for(
         "missing_default_sequence",
         &setup,
-        &["INSERT INTO missing_sequence_orders (label) VALUES ('one')"],
+        &[
+            "DROP SEQUENCE public.missing_sequence_orders_order_no_seq",
+            "INSERT INTO missing_sequence_orders (label) VALUES ('one')",
+            "DROP SEQUENCE public.missing_sequence_orders_order_no_seq CASCADE",
+            "INSERT INTO missing_sequence_orders (label) VALUES ('two')",
+            "SELECT nextval('public.missing_sequence_orders_order_no_seq')",
+        ],
     ));
 
     // Assert
-    assert_eq!(sqlstates, vec![Some("42P01".to_string())]);
+    assert_eq!(
+        sqlstates,
+        vec![
+            Some("2BP01".to_owned()),
+            None,
+            None,
+            Some("23502".to_owned()),
+            Some("42P01".to_owned())
+        ]
+    );
 }
 
 #[test]

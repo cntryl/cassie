@@ -108,12 +108,12 @@ fn assert_attribute(
     attribute: &tokio_postgres::Row,
     relation_oid: i64,
     name: &str,
-    number: i32,
+    number: i16,
     type_oid: i32,
 ) {
     assert_eq!(attribute.get::<_, i64>(0), relation_oid);
     assert_eq!(attribute.get::<_, String>(1), name);
-    assert_eq!(attribute.get::<_, i32>(2), number);
+    assert_eq!(attribute.get::<_, i16>(2), number);
     assert_eq!(attribute.get::<_, i32>(3), type_oid);
 }
 

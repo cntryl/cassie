@@ -187,7 +187,7 @@ fn should_join_colliding_legacy_index_oids_after_catalog_restart() {
 }
 
 #[test]
-fn should_reuse_the_index_oid_when_alter_repeats_a_unique_constraint() {
+fn should_preserve_the_index_oid_after_rejecting_a_repeated_constraint_name() {
     // Arrange
     let add = "ALTER TABLE repeat_constraints ADD CONSTRAINT repeated_key UNIQUE (code)";
     let fixture = sql_fixture(
@@ -199,12 +199,13 @@ fn should_reuse_the_index_oid_when_alter_repeats_a_unique_constraint() {
     let catalog_oid = stored_catalog_oid(&fixture.cassie, "repeat_constraints", "repeated_key");
 
     // Act
-    fixture
+    let error = fixture
         .execute(add)
-        .expect("repeat the same accepted ALTER");
+        .expect_err("reject the duplicate constraint name");
     let repeated = fixture.execute(select).expect("read preserved index OID");
 
     // Assert
+    assert_eq!(error.sql_state(), "42P07");
     assert_eq!(previous.rows().len(), 1);
     assert!(catalog_oid.is_some());
     assert_eq!(repeated.rows(), previous.rows());

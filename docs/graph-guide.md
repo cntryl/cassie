@@ -1934,7 +1934,7 @@ CREATE GRAPH legacy
 SELECT * FROM graph_neighbors('legacy', 'doc', 'a', 'out', '*', 10)
 ```
 ```text sqlstate
-42601
+42883
 ```
 
 What to use instead:

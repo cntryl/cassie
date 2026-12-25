@@ -596,7 +596,7 @@ fn should_answer_one_cancellation_for_a_later_simple_statement() {
         );
 
         let mut frames = Vec::new();
-        let canceled = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let frame = read_wire_frame(&mut reader).await;
                 let ready = frame.0 == b'Z';
@@ -608,7 +608,6 @@ fn should_answer_one_cancellation_for_a_later_simple_statement() {
         })
         .await
         .expect("canceled batch should finish");
-        let _ = canceled;
         drop(held);
 
         // Assert

@@ -188,6 +188,22 @@ fn should_read_a_repeated_output_name_in_a_listed_derived_table() {
 }
 
 #[test]
+fn should_read_a_window_result_as_a_distinct_key() {
+    // Arrange
+    let fixture = distinct_fixture("distinct_window_key");
+
+    // Act
+    let rows = fixture
+        .rows("SELECT DISTINCT ON (w) row_number() OVER (ORDER BY k) AS w, k FROM l ORDER BY w");
+    let grouped = fixture
+        .rows("SELECT DISTINCT ON (n) k, count(*) OVER (PARTITION BY w) AS n FROM l ORDER BY n, k");
+
+    // Assert
+    assert_eq!(rows, numbers(&[&[1, 1], &[2, 2], &[3, 3], &[4, 4]]));
+    assert_eq!(grouped, numbers(&[&[1, 1], &[2, 2]]));
+}
+
+#[test]
 fn should_refuse_distinct_on_keys_that_postgres_refuses() {
     // Arrange
     let fixture = distinct_fixture("distinct_refused");
@@ -195,11 +211,6 @@ fn should_refuse_distinct_on_keys_that_postgres_refuses() {
         ("SELECT DISTINCT ON (x) w AS x, k AS x FROM l", "42702"),
         ("SELECT DISTINCT ON (k) w AS k, * FROM l", "42702"),
         ("SELECT DISTINCT ON (3) k, w FROM l", "42P10"),
-        // PostgreSQL returns rows here; no expression reads a window result.
-        (
-            "SELECT DISTINCT ON (w) row_number() OVER (ORDER BY k) AS w, k FROM l",
-            "0A000",
-        ),
     ];
     let unmatched = [
         "SELECT DISTINCT ON (w) w, k FROM l ORDER BY k",

@@ -168,6 +168,8 @@ fn should_accept_the_star_of_a_table_as_an_argument() {
     ]);
     let script = [
         sql("SELECT count(t.*) FROM t").returns(&["2"]),
+        sql("SELECT count(q.*) FROM t AS q").returns(&["2"]),
+        sql("SELECT ROW(t.*)::text FROM t ORDER BY id").returns(&["(1,1)", "(2,2)"]),
         sql("SELECT to_jsonb(t.*) FROM t WHERE id = 1").returns(&[r#"{"n": 1, "id": 1}"#]),
     ];
 

@@ -800,6 +800,9 @@ pub(super) fn parse_expr_token(raw: &str) -> Result<Expr, SqlError> {
     if let Some(cast) = parse_cast_expression(raw)? {
         return Ok(cast);
     }
+    if crate::column_identifier::ColumnIdentifierPath::is_qualified_wildcard(raw) {
+        return Ok(Expr::Column(raw.to_owned()));
+    }
     if raw != "*" && super::operators::contains_operator(raw) {
         return Err(SqlError::new(format!("invalid expression token '{raw}'")));
     }

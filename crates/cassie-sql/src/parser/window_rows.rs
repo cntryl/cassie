@@ -38,7 +38,12 @@ pub(super) fn place(
         return Ok(select);
     }
     let keys = select.order.iter().map(|order| &order.expr);
-    if keys.chain(&select.distinct_on).any(holds_call)
+    let distinct_window = select.projection.iter().any(|item| {
+        is_named(item, &select.distinct_on)
+            && matches!(item, SelectItem::Column { name, .. } if call_index(name).is_some())
+    });
+    if distinct_window
+        || keys.chain(&select.distinct_on).any(holds_call)
         || select.projection.iter().any(computes_with_call)
     {
         return derive(select, calls);

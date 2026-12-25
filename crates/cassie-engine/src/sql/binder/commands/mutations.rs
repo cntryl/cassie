@@ -309,6 +309,8 @@ pub(super) fn names_cte(ctes: &[CommonTableExpression], name: &IdentifierPath) -
         .is_some_and(|local| ctes.iter().any(|cte| cte.name == local))
 }
 
+/// The columns of one relation of a write's source, each named as a reference to
+/// it is keyed: `"Num"` with its quotes.
 pub(super) fn leaf_columns(
     source: &QuerySource,
     ctes: &[CommonTableExpression],
@@ -340,9 +342,11 @@ pub(super) fn leaf_columns(
             let column = field
                 .name
                 .rsplit_once('.')
-                .map_or(field.name.as_str(), |(_, column)| column)
-                .to_string();
-            (column, field.data_type)
+                .map_or(field.name.as_str(), |(_, column)| column);
+            (
+                crate::sql::ColumnIdentifierPath::stored_field_key(column),
+                field.data_type,
+            )
         })
         .collect())
 }

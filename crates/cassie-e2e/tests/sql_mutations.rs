@@ -53,6 +53,9 @@ mod type_text_assignment;
 #[path = "sql_mutations/types/array_text_sources.rs"]
 mod type_array_text_sources;
 
+#[path = "sql_mutations/types/array_uncertain_types.rs"]
+mod type_array_uncertain_types;
+
 #[path = "sql_mutations/types/array_column_casts.rs"]
 mod type_array_column_casts;
 
@@ -174,6 +177,10 @@ mod merge_returning_star;
 
 #[path = "sql_mutations/dml/outer_id_in_writes.rs"]
 mod outer_id_in_writes;
+
+#[path = "sql_mutations/dml/quoted_with_sources.rs"]
+mod quoted_with_sources;
+
 #[path = "sql_mutations/dml/row_image_types.rs"]
 mod row_image_types;
 

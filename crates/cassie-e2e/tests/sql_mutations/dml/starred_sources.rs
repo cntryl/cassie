@@ -515,7 +515,7 @@ const HIDDEN_IDS: [&str; 3] = [
     "DELETE FROM held USING (SELECT g.*, 1 AS f FROM g) a WHERE held.id = 1 RETURNING a.id",
 ];
 
-fn text(rows: &[Vec<Value>]) -> String {
+pub(super) fn text(rows: &[Vec<Value>]) -> String {
     let cell = |value: &Value| match value {
         Value::Null => "NULL".to_owned(),
         Value::Int64(value) => value.to_string(),

@@ -13,6 +13,9 @@ use cassie_runtime::QueryResult;
 
 use super::{rest_json_conversion_error, RestColumnMeta};
 
+/// The type `real` in `RestColumnMeta::type_oid`.
+const REAL_OID: i64 = 700;
+
 #[derive(Debug, Clone)]
 pub struct RestQueryResult {
     payload: Arc<RestQueryPayload>,
@@ -269,6 +272,11 @@ fn convert_value(
             other => convert_value(other, 0, controls),
         };
     }
+    if type_oid == REAL_OID && is_non_finite_text(value) {
+        return Err(rest_json_conversion_error(
+            crate::types::json::NON_FINITE_JSON_NUMBER,
+        ));
+    }
     match value {
         Value::Null => Ok(serde_json::Value::Null),
         Value::Bool(value) => Ok(serde_json::Value::Bool(*value)),
@@ -293,6 +301,12 @@ fn convert_value(
             Ok(serde_json::Value::Array(values))
         }
     }
+}
+
+/// Whether `value` is a `real` that no JSON number can be. A result holds a
+/// `real` outside of an array as its text.
+fn is_non_finite_text(value: &Value) -> bool {
+    matches!(value, Value::String(text) if matches!(text.as_str(), "NaN" | "Infinity" | "-Infinity"))
 }
 
 fn convert_json_text(

@@ -121,7 +121,7 @@ mod identity_origin;
 mod initial;
 #[path = "binder/outer_refs.rs"]
 mod outer_refs;
-pub(crate) use outer_refs::{qualify_function_body, typed_outer_refs, ARGUMENT_ID};
+pub(crate) use outer_refs::{bind_arguments, qualify_function_body, typed_outer_refs, ARGUMENT_ID};
 #[path = "binder/quoted_relations.rs"]
 mod quoted_relations;
 #[path = "binder/stored_definitions.rs"]
@@ -192,6 +192,9 @@ mod routines;
 mod schema;
 #[path = "binder/schema_sequences.rs"]
 mod schema_sequences;
+#[path = "binder/sequence_relations.rs"]
+mod sequence_relations;
+pub(crate) use sequence_relations::sequence_named;
 #[path = "binder/vector_dependencies.rs"]
 mod vector_dependencies;
 #[path = "binder/whole_row.rs"]
@@ -254,7 +257,7 @@ use routines::{
     bind_call_procedure, bind_create_function, bind_create_procedure, bind_drop_function,
     bind_drop_procedure,
 };
-pub(crate) use routines::{missing_routine, CTAS_IN_PROCEDURE};
+
 pub(crate) use schema::{
     assigned_column, existing_index_skip, retype_check_bounds, unique_index_without_keys,
     unique_keys_of_another_form, IndexDefinition,
@@ -269,6 +272,7 @@ pub(crate) fn is_hidden_window_helper(item: &crate::sql::ast::SelectItem) -> boo
         } if alias.starts_with('\0') && alias.contains("cassie_window_value_")
     )
 }
+pub(crate) use routines::{missing_procedure, missing_routine, CTAS_IN_PROCEDURE};
 use schema::{
     bind_alter_schema, bind_alter_table, bind_create_index, bind_create_table, bind_create_view,
     bind_drop_index, bind_drop_schema, bind_drop_table, bind_drop_view,

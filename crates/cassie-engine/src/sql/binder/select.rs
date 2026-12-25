@@ -820,7 +820,12 @@ fn bind_collection_source(
             return Ok(QuerySource::Cte(local.to_owned()));
         }
     }
-    let resolved = resolve_relation_path(name, catalog, context)?;
+    let resolved = match resolve_relation_path(name, catalog, context) {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            return super::sequence_relations::source_or(error, name, catalog, scope, context)
+        }
+    };
     if let Some(view) = catalog.get_view(&resolved) {
         super::stored_definitions::check_view(&view, catalog, context)?;
     }

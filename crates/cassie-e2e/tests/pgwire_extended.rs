@@ -429,3 +429,14 @@ mod operand_parameter_types;
 
 #[path = "pgwire_extended/parameters/aggregate_parameter_types.rs"]
 mod aggregate_parameter_types;
+#[path = "pgwire_extended/simple_query/procedure_error_codes.rs"]
+mod procedure_error_codes;
+
+#[path = "pgwire_extended/simple_query/create_table_as_forms.rs"]
+mod create_table_as_forms;
+
+#[path = "pgwire_extended/simple_query/sequence_relations.rs"]
+mod sequence_relations;
+
+#[path = "pgwire_extended/transactions/repeatable_catalog_drops.rs"]
+mod repeatable_catalog_drops;

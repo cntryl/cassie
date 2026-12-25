@@ -395,11 +395,15 @@ fn written_name(table: &IdentifierPath) -> String {
         .join(".")
 }
 
-/// Whether `sql` is a bare `VALUES` list, which `INSERT` reads as its rows.
+/// Whether `sql` is a bare `VALUES` list, which `INSERT` reads as its rows. One
+/// with an order or a limit is a query like any other.
 fn is_values_list(select: &SelectStatement, sql: &str) -> bool {
     matches!(select.source, QuerySource::Values { .. })
         && select.ctes.is_empty()
         && select.set.is_none()
+        && select.order.is_empty()
+        && select.limit.is_none()
+        && select.offset.is_none()
         && !sql.starts_with('(')
 }
 

@@ -6,6 +6,61 @@ use cassie_storage::adapter::Midge;
 use cassie_storage::row_blob::RowSchema;
 
 use crate::catalog::{relation_belongs_to_database, Catalog};
+use crate::types::DataType;
+
+/// A column of a table as the catalog views list it.
+pub(crate) struct ListedColumn {
+    pub(crate) name: String,
+    pub(crate) data_type: DataType,
+    pub(crate) number: u32,
+    pub(crate) retired: bool,
+}
+
+/// The columns of `table` with their numbers. Midge allocates field IDs in
+/// ascending order and keeps them when a column is dropped, so they serve as
+/// the stable attribute numbers. A table that another session dropped or
+/// renamed, but that the statement's catalog still lists, has no stored row
+/// schema left: its columns are numbered by their position in that catalog.
+///
+/// # Errors
+/// Fails when the table's row schema cannot be read.
+pub(crate) fn listed_columns(
+    catalog: &Catalog,
+    midge: &Midge,
+    table: &str,
+) -> Result<Vec<ListedColumn>, cassie_runtime::CassieError> {
+    match midge
+        .row_schema(table)
+        .map_err(cassie_runtime::CassieError::from)
+    {
+        Ok(row_schema) => Ok(row_schema
+            .fields
+            .into_iter()
+            .map(|field| ListedColumn {
+                name: field.name,
+                data_type: field.data_type,
+                number: field.field_id,
+                retired: field.retired,
+            })
+            .collect()),
+        Err(cassie_runtime::CassieError::CollectionNotFound(_)) => {
+            Ok(catalog.get_schema(table).map_or_else(Vec::new, |schema| {
+                schema
+                    .fields
+                    .into_iter()
+                    .zip(1..)
+                    .map(|(field, number)| ListedColumn {
+                        name: field.name,
+                        data_type: field.data_type,
+                        number,
+                        retired: false,
+                    })
+                    .collect()
+            }))
+        }
+        Err(error) => Err(error),
+    }
+}
 
 /// The numbers `pg_attribute.attnum` gives the columns of relations.
 ///
@@ -33,31 +88,20 @@ impl<'a> ColumnNumbers<'a> {
             {
                 continue;
             }
-            let current = match midge
-                .row_schema(&collection.name)
-                .map_err(cassie_runtime::CassieError::from)
-            {
-                Ok(row_schema) => Some(numbered(row_schema)),
-                // The statement's catalog still lists a table that another
-                // session dropped.
-                Err(cassie_runtime::CassieError::CollectionNotFound(_)) => None,
-                Err(error) => return Err(error),
-            };
+            let current = listed_columns(catalog, midge, &collection.name)?
+                .into_iter()
+                .filter(|column| !column.retired)
+                .map(|column| (column.name, i64::from(column.number)))
+                .collect::<Vec<_>>();
             // A REPEATABLE READ view lists the columns from before a change
             // that another session has made since.
             let columns = match midge.retained_row_schema(&collection.name)? {
-                Some(retained)
-                    if !current
-                        .as_ref()
-                        .is_some_and(|columns| lists(catalog, &collection.name, columns)) =>
-                {
-                    Some(numbered(retained))
+                Some(retained) if !lists(catalog, &collection.name, &current) => {
+                    numbered(retained)
                 }
                 _ => current,
             };
-            if let Some(columns) = columns {
-                tables.insert(collection.name, columns);
-            }
+            tables.insert(collection.name, columns);
         }
         Ok(Self { catalog, tables })
     }

@@ -447,6 +447,20 @@ impl Cassie {
         mode: ExecutionMode,
         scope: (&QueryExecutionControls, Option<&super::FailureAuthority>),
     ) -> Result<QueryResult, CassieError> {
+        self.execute_text_for_operation(session, sql, params, mode, scope, None)
+    }
+
+    /// Runs `sql`. With `procedure`, `sql` is its body, in which a name can
+    /// mean one of its arguments.
+    pub(super) fn execute_text_for_operation(
+        &self,
+        session: &CassieSession,
+        sql: &str,
+        params: Vec<crate::types::Value>,
+        mode: ExecutionMode,
+        scope: (&QueryExecutionControls, Option<&super::FailureAuthority>),
+        procedure: Option<&crate::catalog::ProcedureMeta>,
+    ) -> Result<QueryResult, CassieError> {
         let (controls, authority) = scope;
         let operation_session = session.with_operation_failure_authority(authority);
         let session = &operation_session;
@@ -475,8 +489,19 @@ impl Cassie {
         let execution_session = session.with_statement_text(sql, controls)?;
         let session = &execution_session;
         self.runtime.record_sql_parse();
-        let (parsed, sql_fingerprint) =
+        let (mut parsed, mut sql_fingerprint) =
             self.parse_statement_with_fingerprint_for_session(Some(session), sql)?;
+        if let Some(procedure) = procedure.filter(|procedure| !procedure.args.is_empty()) {
+            if crate::sql::binder::bind_arguments(
+                &mut parsed.statement,
+                &self.catalog,
+                &self.binding_context_for_session(Some(session)),
+                &procedure.name,
+                &procedure.args,
+            )? {
+                sql_fingerprint = crate::runtime::sql_fingerprint(&parsed);
+            }
+        }
         self.execute_parsed_statement_with_ddl_transaction(
             session,
             parsed,

@@ -6,16 +6,21 @@
 //! identity; it is written with its relation. A qualifier means the relation of
 //! exactly that name, so a relation that an inner one could be taken for gets a
 //! private name. The subqueries of a function body are read the same way, and
-//! there an argument `id` comes after every column.
+//! there an argument `id` comes after every column. A procedure body is walked
+//! for the names that mean its arguments, and nothing else of it is rewritten.
 
 #[path = "outer_refs/aggregates.rs"]
 mod aggregates;
+#[path = "outer_refs/arguments.rs"]
+mod arguments;
 #[path = "outer_refs/columns.rs"]
 mod columns;
 #[path = "outer_refs/derived.rs"]
 mod derived;
 #[path = "outer_refs/twins.rs"]
 mod twins;
+
+pub(crate) use arguments::bind_arguments;
 
 use super::stored_definitions::refuse_other_reading;
 use crate::catalog::Catalog;
@@ -147,6 +152,8 @@ struct Walk<'a> {
     typed: bool,
     /// Whether this is the body of a function with an argument `id`.
     argument: bool,
+    /// The arguments of the procedure whose body is walked.
+    arguments: Option<arguments::Arguments>,
     /// The enclosing query levels, outermost first.
     enclosing: Vec<Level>,
     /// The `WITH` queries in view, outer ones first.
@@ -166,6 +173,7 @@ impl<'a> Walk<'a> {
             context,
             typed,
             argument: false,
+            arguments: None,
             enclosing: Vec::new(),
             ctes: Vec::new(),
             seen: Vec::new(),
@@ -187,6 +195,12 @@ impl<'a> Walk<'a> {
                 Some(clause) => self.statement(&mut clause.query.statement),
                 None => Ok(()),
             },
+            QueryStatement::CallProcedure(call) if self.arguments.is_some() => {
+                let level = self.level(Vec::new()).without("CALL");
+                call.args
+                    .iter_mut()
+                    .try_for_each(|expr| self.expr(expr, &level))
+            }
             _ => Ok(()),
         }
     }
@@ -243,7 +257,9 @@ impl<'a> Walk<'a> {
         let (nested, mark) = (self.seen.len(), self.renames.mark());
         walk(self, statement)?;
         let depth = self.enclosing.len();
-        if rename(statement, depth, &self.seen[nested..], &mut self.renames) {
+        if self.arguments.is_none()
+            && rename(statement, depth, &self.seen[nested..], &mut self.renames)
+        {
             self.changed = true;
             walk(self, statement)?;
         }
@@ -273,8 +289,11 @@ impl<'a> Walk<'a> {
         // A bare `id` sort or group key names the output column of that label,
         // unless that column is the bare `id` itself.
         let relabelled = select.projection.iter().any(relabels_id);
-        let names_output =
-            |expr: &Expr| relabelled && matches!(expr, Expr::Column(name) if is_bare_id(name));
+        let labels = self.argument_labels(&select.projection);
+        let names_output = |expr: &Expr| {
+            matches!(expr, Expr::Column(name)
+                if (relabelled && is_bare_id(name)) || arguments::names_label(&labels, name))
+        };
         for item in &mut select.projection {
             self.item(item, &listed)?;
         }
@@ -294,6 +313,12 @@ impl<'a> Walk<'a> {
         for expr in select.distinct_on.iter_mut().chain(sorted) {
             if !names_output(expr) {
                 self.expr(expr, &listed)?;
+            }
+        }
+        if self.arguments.is_some() {
+            let bare = self.level(Vec::new()).without("LIMIT");
+            for expr in select.limit.iter_mut().chain(&mut select.offset) {
+                self.expr(expr, &bare)?;
             }
         }
         if let Some(set) = &mut select.set {
@@ -367,6 +392,10 @@ impl<'a> Walk<'a> {
     }
 
     fn item(&mut self, item: &mut SelectItem, local: &Level) -> Result<(), CassieError> {
+        if self.arguments.is_some() && matches!(item, SelectItem::Column { .. }) {
+            self.argument_item(item, local);
+            return Ok(());
+        }
         match item {
             SelectItem::Wildcard => Ok(()),
             SelectItem::Column { name, alias } => {
@@ -419,6 +448,13 @@ impl<'a> Walk<'a> {
 
     fn expr(&mut self, expr: &mut Expr, local: &Level) -> Result<(), CassieError> {
         if let Expr::Column(name) = expr {
+            if self.arguments.is_some() {
+                if let Some(parameter) = self.named_argument(name, local) {
+                    *expr = parameter;
+                    self.changed = true;
+                }
+                return Ok(());
+            }
             if let Some(found) = self.resolve(name, local)? {
                 *expr = column(found.name(), found.data_type.filter(|_| self.typed));
             }
@@ -559,7 +595,7 @@ impl<'a> Walk<'a> {
 
     /// Spells out the `*` of a derived table or `WITH` query that lists `id`.
     fn list_starred_columns(&mut self, select: &mut SelectStatement) -> Result<bool, CassieError> {
-        if !self.sources(self.ctes.len()).list_starred_columns(select) {
+        if self.arguments.is_some() || !self.sources(self.ctes.len()).list_starred_columns(select) {
             return Ok(false);
         }
         refuse_other_reading(self.context)?;

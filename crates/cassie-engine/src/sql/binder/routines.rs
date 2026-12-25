@@ -261,18 +261,19 @@ pub(super) fn bind_call_procedure(
     }
 
     let Some(metadata) = catalog.get_procedure(&name) else {
-        return Err(CassieError::Planner(format!(
-            "procedure '{name}' does not exist"
-        )));
+        return Err(missing_procedure(&name));
     };
 
+    // PostgreSQL has no procedure of this name with that many arguments.
     if statement.args.len() != metadata.args.len() {
-        return Err(CassieError::Planner(format!(
-            "procedure '{}' expects {} args, got {}",
-            name,
-            metadata.args.len(),
-            statement.args.len()
-        )));
+        return Err(refused(
+            "42883",
+            &format!(
+                "procedure '{name}' expects {} args, got {}",
+                metadata.args.len(),
+                statement.args.len()
+            ),
+        ));
     }
 
     crate::sql::definition_guard::legacy_query_sql(&metadata.body)?;
@@ -283,6 +284,11 @@ pub(super) fn bind_call_procedure(
         bind_call_argument(argument)?;
     }
     Ok(bound)
+}
+
+/// PostgreSQL's error for a `CALL` of a name that no procedure has.
+pub(crate) fn missing_procedure(name: &str) -> CassieError {
+    refused("42883", &format!("procedure '{name}' does not exist"))
 }
 
 /// PostgreSQL computes each `CALL` argument on its own: it reads no column,

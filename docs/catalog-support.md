@@ -308,6 +308,10 @@ run against these additions:
 `pg_constraint.conkey` and `confkey`, `pg_depend.refobjsubid` and
 `information_schema.columns.ordinal_position` use one number for a column. A
 table column keeps it when an earlier column is dropped, as in PostgreSQL.
+In a `REPEATABLE READ` transaction the views keep listing a table that another
+session has dropped or renamed since. Its stored row layout is gone then, so
+its columns are numbered by position, which differs from the numbers above when
+the table had lost a column before (#2281).
 
 ### Constraint rows (#2084)
 
@@ -442,8 +446,11 @@ and #843 workflows. The selected fields, in descriptor order, are:
 - `pg_extension`: `oid`, `extname`, `extowner`, `extnamespace`,
   `extrelocatable`, `extversion`; `pg_available_extensions`: `name`,
   `default_version`, `installed_version`.
-- `pg_proc`: `oid`, `proname`, `prorettype`, `pronamespace`, `prokind`.
-  `proargtypes` is not selected.
+- `pg_proc`: `oid`, `proname`, `prorettype`, `pronamespace`, `prokind`,
+  `prolang`. `proargtypes` is not selected.
+- `pg_language`: `oid`, `lanname` for `internal` (12), `c` (13) and `sql` (14).
+  Built-in routines are `internal`, the pgcrypto `digest` rows `c` and
+  user-defined routines `sql` (#2227).
 
 The PostgreSQL-facing `pg_class`, `pg_index`, and `pg_indexes` surfaces omit
 Cassie's `Column` and `TimeSeries` derived-index kinds and its legacy `USING

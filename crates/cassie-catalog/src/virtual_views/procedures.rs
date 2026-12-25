@@ -1,4 +1,5 @@
-//! Finite built-in procedure metadata from the pinned PostgreSQL identity table.
+//! Finite built-in procedure metadata from the pinned PostgreSQL identity table,
+//! and the languages that `pg_proc.prolang` refers to.
 
 use crate::builtin_identity::builtin_identities;
 use crate::catalog::Catalog;
@@ -6,6 +7,11 @@ use crate::object_identity::{normal_oid, ObjectScope};
 use crate::virtual_views::VirtualRow;
 use crate::LookupScope;
 use cassie_core::types::{DataType, ObjectIdKind, Value};
+
+/// The languages of `pg_language`, with PostgreSQL's object identifiers.
+const INTERNAL: i64 = 12;
+const C: i64 = 13;
+const SQL: i64 = 14;
 
 #[must_use]
 pub fn schema() -> Vec<(String, DataType)> {
@@ -21,7 +27,29 @@ pub fn schema() -> Vec<(String, DataType)> {
             DataType::ObjectId(ObjectIdKind::Oid),
         ),
         ("prokind".to_owned(), DataType::Text),
+        ("prolang".to_owned(), DataType::ObjectId(ObjectIdKind::Oid)),
     ]
+}
+
+#[must_use]
+pub fn language_schema() -> Vec<(String, DataType)> {
+    vec![
+        ("oid".to_owned(), DataType::ObjectId(ObjectIdKind::Oid)),
+        ("lanname".to_owned(), DataType::Text),
+    ]
+}
+
+#[must_use]
+pub fn language_rows() -> Vec<VirtualRow> {
+    [(INTERNAL, "internal"), (C, "c"), (SQL, "sql")]
+        .into_iter()
+        .map(|(oid, name)| {
+            vec![
+                ("oid".into(), Value::Int64(oid)),
+                ("lanname".into(), Value::String(name.to_owned())),
+            ]
+        })
+        .collect()
 }
 
 #[must_use]
@@ -39,6 +67,7 @@ pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow
                 ),
                 ("pronamespace".into(), Value::Int64(11)),
                 ("prokind".into(), Value::String(procedure.kind.to_string())),
+                ("prolang".into(), Value::Int64(INTERNAL)),
             ]
         })
         .collect::<Vec<_>>();
@@ -71,6 +100,7 @@ pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow
                 ("prorettype".into(), Value::Int64(17)),
                 ("pronamespace".into(), Value::Int64(i64::from(namespace))),
                 ("prokind".into(), Value::String("f".to_owned())),
+                ("prolang".into(), Value::Int64(C)),
             ]);
         }
     }
@@ -92,6 +122,7 @@ pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow
                 Value::Int64(i64::from(routine.namespace_oid)),
             ),
             ("prokind".into(), Value::String(routine.kind.to_string())),
+            ("prolang".into(), Value::Int64(SQL)),
         ]);
     }
     rows

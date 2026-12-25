@@ -19,7 +19,7 @@ pub(super) struct Column {
 }
 
 impl Column {
-    fn new(name: String, data_type: Option<DataType>) -> Self {
+    pub(super) fn new(name: String, data_type: Option<DataType>) -> Self {
         Self { name, data_type }
     }
 

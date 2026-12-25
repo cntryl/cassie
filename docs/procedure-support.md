@@ -5,8 +5,16 @@ It is not a stored-procedure business-logic platform.
 
 ## Supported Contract
 
-- `CREATE PROCEDURE name(arguments) AS "body"`, `CALL name(arguments)`, and
+- `CREATE PROCEDURE name(arguments) [LANGUAGE sql] AS body`, `CALL name(arguments)`, and
   `DROP PROCEDURE` are supported.
+- The body is a string (`'...'` or `$$...$$`), text in double quotes, or unquoted text. The same
+  forms and clauses apply to `CREATE FUNCTION name(arguments) RETURNS type`, which also takes
+  `IMMUTABLE`, `STABLE` or `VOLATILE`. As in PostgreSQL the clauses come in any order; a clause
+  after the body needs a quoted body.
+- `LANGUAGE sql` may be written in any case or quoted (`'sql'`, `"sql"`). `plpgsql`, `c` and
+  `internal` are `0A000`, another name is `42704`, a clause written twice is `42601` and a
+  volatility on a procedure is `42P13`. Every routine is SQL: `pg_proc.prolang` joins
+  `pg_language.oid`.
 - `DROP PROCEDURE` and `DROP FUNCTION` take one name or a comma-separated list, each with or
   without the argument types (`DROP FUNCTION f(int, text)`). A name whose argument types no
   routine has is `42883`, or a NOTICE under `IF EXISTS`; a list drops nothing when one name is
@@ -19,8 +27,15 @@ It is not a stored-procedure business-logic platform.
   as a direct statement when called.
 - A `CALL` that ends with a statement timeout or a cancel has stored nothing, as for a direct
   statement. Once the body has stored its change, neither can fail the `CALL`.
+- An error in the body is the error of the `CALL`: the SQLSTATE, message and fields are those of
+  the statement that failed (a duplicate key is `23505`). A `CALL` of a name that no procedure has
+  with that many arguments is `42883`.
 - Arguments have names and Cassie SQL types. Calls require the declared arity and use positional argument binding:
   `$1` refers to the first declared argument, `$2` to the second, and so on.
+- A body may also name its arguments, as in PostgreSQL: a name is the column where a query level
+  of the body has one (also a row identity, a relation's own name or an output column that a sort
+  or group key names), and the argument otherwise. `procedure.argument` reaches an argument that a
+  column hides. A name beside a relation whose columns are not known stays a column.
 - Each argument of `CALL` is an expression, computed before the body runs. As in PostgreSQL it
   takes no column (`42703`), subquery (`0A000`) or aggregate (`42803`).
 - Procedure metadata and bodies persist through restart hydration. A procedure created before a

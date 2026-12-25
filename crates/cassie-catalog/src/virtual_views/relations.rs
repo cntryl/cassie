@@ -66,6 +66,14 @@ pub fn schema_factory(name: &str) -> Option<crate::virtual_views::SchemaFactory>
                 boolean("seqcycle"),
             ]
         }),
+        "pg_catalog.cassie_sequence_state" => Some(|| {
+            vec![
+                text("relation_name"),
+                bigint("last_value"),
+                bigint("log_cnt"),
+                boolean("is_called"),
+            ]
+        }),
         _ => None,
     }
 }
@@ -137,6 +145,8 @@ pub fn rows(catalog: &Catalog, name: &str, database: Option<&str>) -> Option<Vec
                 ]
             })
             .collect(),
+        // What `SELECT ... FROM a_sequence` reads.
+        "pg_catalog.cassie_sequence_state" => sequence_states(catalog, database),
         _ => return None,
     };
     rows.sort_by(|left, right| {
@@ -147,6 +157,24 @@ pub fn rows(catalog: &Catalog, name: &str, database: Option<&str>) -> Option<Vec
             .then_with(|| left[1].1.as_str().cmp(&right[1].1.as_str()))
     });
     Some(rows)
+}
+
+/// Cassie stores every value that a sequence hands out, so it reserves none
+/// ahead (`log_cnt`).
+fn sequence_states(catalog: &Catalog, database: Option<&str>) -> Vec<VirtualRow> {
+    catalog
+        .list_sequences()
+        .into_iter()
+        .filter(|sequence| visible(&sequence.name, database))
+        .map(|sequence| {
+            vec![
+                string("relation_name", sequence.name),
+                number("last_value", sequence.current_value),
+                number("log_cnt", 0),
+                flag("is_called", sequence.is_called),
+            ]
+        })
+        .collect()
 }
 
 fn materialized_view_rows(catalog: &Catalog, database: Option<&str>) -> Vec<VirtualRow> {

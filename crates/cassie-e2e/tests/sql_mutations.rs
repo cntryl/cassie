@@ -437,6 +437,14 @@ mod call_argument_expressions;
 #[path = "sql_mutations/ddl/procedure_schema_bodies.rs"]
 mod procedure_schema_bodies;
 
+// LANGUAGE SQL in routine declarations (#2227).
+#[path = "sql_mutations/ddl/routine_language_clause.rs"]
+mod routine_language_clause;
+
+// A procedure body names its arguments (#2338).
+#[path = "sql_mutations/ddl/procedure_argument_names.rs"]
+mod procedure_argument_names;
+
 // The catalogs do not list the tables of a materialized view (#2161).
 #[path = "sql_mutations/ddl/materialized_view_storage_catalogs.rs"]
 mod materialized_view_storage_catalogs;

@@ -167,9 +167,13 @@ fn rows_for_database(
         .or_else(|| pg_catalog_rows_for(catalog, midge, name.as_str(), current_database));
     let restricted =
         session.is_some_and(|session| crate::app::session_is_unprivileged(catalog, session));
-    if restricted && virtual_views_projections::is_operator_view(&name) {
+    if restricted
+        && (virtual_views_projections::is_operator_view(&name)
+            || name == "pg_catalog.cassie_sequence_state")
+    {
         // Row counts, content digests and mismatch samples describe table
-        // contents; they are for administrators, not for roles without access.
+        // contents, and a sequence takes an administrator to use; a role
+        // without that right gets no rows.
         return rows.map(|rows| rows.map(|_| Vec::new()));
     }
     if restricted && name == "pg_catalog.pg_sequences" {
@@ -515,6 +519,7 @@ fn pg_catalog_core_rows(
             current_database,
         )),
         "pg_catalog.pg_proc" => Some(virtual_views_procedures::rows(catalog, current_database)),
+        "pg_catalog.pg_language" => Some(virtual_views_procedures::language_rows()),
         _ => virtual_views_empty::rows(name)
             .or_else(|| virtual_views_relations::rows(catalog, name, current_database)),
     }

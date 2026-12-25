@@ -251,7 +251,7 @@ fn should_refuse_argument_types_that_no_procedure_has() {
         "routine-drop-procedure-unfit",
         &[
             "CREATE TABLE lg (v INT)",
-            "CREATE PROCEDURE p(a INT) AS 'INSERT INTO lg (v) VALUES ($1)'",
+            "CREATE PROCEDURE p(a INT) AS 'INSERT INTO lg (v) VALUES (a)'",
         ],
     );
 

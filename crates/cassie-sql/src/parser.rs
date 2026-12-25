@@ -694,6 +694,11 @@ fn parse_table_or_schema_statement(
 ) -> Result<Option<ParsedStatement>, SqlError> {
     if starts_statement(lower, "create table") {
         Ok(Some(parse_create_table_statement(trimmed)?))
+    } else if creates_temporary_table(lower) {
+        Err(SqlError::unsupported(
+            "CREATE TEMPORARY TABLE is not supported: Cassie has no temporary table (TEMP)"
+                .to_string(),
+        ))
     } else if starts_statement(lower, "create sequence")
         || starts_statement(lower, "create temporary sequence")
         || starts_statement(lower, "create temp sequence")
@@ -753,6 +758,16 @@ fn starts_create_routine(lower: &str, noun: &str) -> bool {
         && words.next() == Some("or")
         && words.next() == Some("replace")
         && words.next() == Some(noun)
+}
+
+/// `CREATE [LOCAL|GLOBAL] TEMP|TEMPORARY TABLE`.
+fn creates_temporary_table(lower: &str) -> bool {
+    let mut words = lower.split_whitespace().peekable();
+    if words.next() != Some("create") {
+        return false;
+    }
+    words.next_if(|word| matches!(*word, "local" | "global"));
+    matches!(words.next(), Some("temp" | "temporary")) && words.next() == Some("table")
 }
 
 fn starts_statement(lower: &str, keyword: &str) -> bool {

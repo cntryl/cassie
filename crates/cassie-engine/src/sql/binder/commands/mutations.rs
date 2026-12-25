@@ -7,9 +7,10 @@
 
 use super::super::boolean_bindings::{row_image_fields, source_types};
 use super::super::boolean_contexts::{resolve_nested_source, retain_resolved_relations};
+use super::super::sequence_relations::{truncated_relation, written_relation};
 use super::super::{
-    bind_select, coalesce_results::ResultTypes, resolve_relation_path, virtual_views, wildcard,
-    BindingContext, Catalog, CollectionSchema, CteScope, Expr, HashMap, HashSet, SelectItem,
+    bind_select, coalesce_results::ResultTypes, virtual_views, wildcard, BindingContext, Catalog,
+    CollectionSchema, CteScope, Expr, HashMap, HashSet, SelectItem,
 };
 use super::source_columns::{column_reference, readable_columns, source_leaves};
 use super::write_names::{self, Write};
@@ -27,7 +28,7 @@ pub(in crate::sql::binder) fn bind_truncate(
     context: &BindingContext,
 ) -> Result<TruncateStatement, CassieError> {
     for table in &mut statement.tables {
-        let resolved = resolve_relation_path(table, catalog, context)?;
+        let resolved = truncated_relation(table, catalog, context)?;
         if virtual_views::schema(&resolved).is_some() || catalog.get_view(&resolved).is_some() {
             return Err(cassie_runtime::DiagnosticError::new(
                 "42809",
@@ -53,7 +54,7 @@ pub(super) fn resolve_target(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(String, CollectionSchema), CassieError> {
-    let resolved = resolve_relation_path(table, catalog, context)?;
+    let resolved = written_relation(table, catalog, context)?;
     if resolved.is_empty() {
         return Err(CassieError::Planner(format!(
             "{operation} requires a target table"

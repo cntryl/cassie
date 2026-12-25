@@ -9,7 +9,7 @@ enum Mode {
     Unicode,
 }
 
-pub(super) fn parse(raw: &str) -> Result<Option<String>, SqlError> {
+pub(in crate::parser) fn parse(raw: &str) -> Result<Option<String>, SqlError> {
     let (mode, quote) = if raw.starts_with('\'') {
         (Mode::Standard, 0)
     } else if raw.starts_with("E'") || raw.starts_with("e'") {

@@ -15,7 +15,15 @@ pub(crate) fn table_privilege(
     relation: &str,
     privilege: RoleObjectPrivilege,
 ) -> Result<(), CassieError> {
-    let resolved = crate::sql::binder::resolve_relation_name(relation, catalog, context)?;
+    let resolved =
+        crate::sql::binder::resolve_relation_name(relation, catalog, context).map_err(|error| {
+            // A sequence has no grants: it takes an administrator to use one.
+            if crate::sql::binder::sequence_named(relation, catalog, context).is_some() {
+                CassieError::InsufficientPrivilege
+            } else {
+                error
+            }
+        })?;
     resolved_table_privilege(catalog, default_database, session, &resolved, privilege)
 }
 

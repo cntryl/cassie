@@ -1,8 +1,7 @@
 use super::{
-    bind_select, collect_item, normalize_relation_name, resolve_relation_name,
-    resolve_relation_path, validate_expression, validate_function_calls, virtual_views,
-    BindingContext, Catalog, CollectionSchema, DataType, Expr, HashMap, HashSet, InsertSource,
-    SelectItem,
+    bind_select, collect_item, normalize_relation_name, resolve_relation_name, validate_expression,
+    validate_function_calls, virtual_views, BindingContext, Catalog, CollectionSchema, DataType,
+    Expr, HashMap, HashSet, InsertSource, SelectItem,
 };
 use crate::sql::ast::IdentifierPath;
 use cassie_runtime::CassieError;
@@ -26,6 +25,7 @@ mod star_columns;
 mod write_names;
 #[path = "commands/write_qualifiers.rs"]
 mod write_qualifiers;
+use super::sequence_relations::written_relation;
 use mutations::infer_row_image_aliases;
 pub(super) use mutations::{bind_merge, bind_truncate};
 pub(super) use write_names::{check_table_expression, stored_spelling};
@@ -37,7 +37,7 @@ pub(super) fn bind_insert(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<crate::sql::ast::InsertStatement, CassieError> {
-    let table = resolve_relation_path(&statement.table, catalog, context)?;
+    let table = written_relation(&statement.table, catalog, context)?;
     if table.is_empty() {
         return Err(CassieError::Planner(
             "INSERT requires a target table".into(),
@@ -178,7 +178,7 @@ pub(super) fn bind_update(
     }
     check_target_only(Write::Update(&mut statement), (catalog, context))?;
     normalize_update_alias(&mut statement);
-    let table = resolve_relation_path(&statement.table, catalog, context)?;
+    let table = written_relation(&statement.table, catalog, context)?;
     if table.is_empty() {
         return Err(CassieError::Planner(
             "UPDATE requires a target table".into(),
@@ -316,7 +316,7 @@ pub(super) fn bind_delete(
         super::nested_qualifiers::rename_delete_alias(&mut statement, &alias);
         super::own_qualifier::strip_delete_qualifiers(&mut statement, &[alias]);
     }
-    let table = resolve_relation_path(&statement.table, catalog, context)?;
+    let table = written_relation(&statement.table, catalog, context)?;
     if table.is_empty() {
         return Err(CassieError::Planner(
             "DELETE requires a target table".into(),

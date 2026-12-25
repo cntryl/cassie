@@ -596,9 +596,8 @@ fn execute_call_procedure_command(
     let (controls, authority) = scope;
     CommandExecution::new((|| {
         let Some(metadata) = cassie.catalog.get_procedure(&statement.name) else {
-            return Err(QueryError::General(format!(
-                "procedure '{}' does not exist",
-                statement.name
+            return Err(QueryError::Cassie(crate::sql::binder::missing_procedure(
+                &statement.name,
             )));
         };
 
@@ -623,26 +622,16 @@ fn execute_call_procedure_command(
             .collect::<Result<Vec<_>, _>>()?;
 
         let output = super::command_output::empty("CALL", controls)?;
-        call_session
-            .enter_procedure_call(&statement.name)
-            .map_err(|error| QueryError::General(error.to_string()))?;
-        let body_result = cassie.execute_sql_with_controls_for_operation(
+        call_session.enter_procedure_call(&statement.name)?;
+        let body_result = cassie.execute_procedure_body_for_operation(
             &call_session,
-            &metadata.body,
+            &metadata,
             evaluated_args,
-            cassie_runtime::cache::ExecutionMode::SimpleQuery,
             (controls, authority),
         );
         call_session.leave_procedure_call();
-        body_result.map_err(|error| match error {
-            cassie_runtime::CassieError::Transaction {
-                kind: cassie_runtime::error::TransactionErrorKind::SerializationFailure,
-                ..
-            }
-            | cassie_runtime::CassieError::QueryCanceled
-            | cassie_runtime::CassieError::DeadlineExceeded => QueryError::from(error),
-            error => QueryError::General(error.to_string()),
-        })?;
+        // The error of the body is that of the CALL, with its SQLSTATE.
+        body_result?;
 
         Ok(output)
     })())

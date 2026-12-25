@@ -83,9 +83,21 @@ pub(in crate::sql::binder) fn resolve_nested_source(
                     .eq_ignore_ascii_case(&context.database)
                 && catalog.relation_exists(name))
             {
-                let resolved = super::super::resolve_relation_path(name, catalog, context)?;
-                *name = crate::sql::ast::IdentifierPath::parse(&resolved)
-                    .map_err(CassieError::Planner)?;
+                match super::super::resolve_relation_path(name, catalog, context) {
+                    Ok(resolved) => {
+                        *name = crate::sql::ast::IdentifierPath::parse(&resolved)
+                            .map_err(CassieError::Planner)?;
+                    }
+                    Err(error) => {
+                        *source = super::super::sequence_relations::source_or(
+                            error,
+                            name,
+                            catalog,
+                            &super::super::CteScope::default(),
+                            context,
+                        )?;
+                    }
+                }
             }
         }
         QuerySource::Subquery { select, .. } => {

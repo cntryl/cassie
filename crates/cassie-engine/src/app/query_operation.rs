@@ -8,17 +8,24 @@ use cassie_runtime::QueryResult;
 use std::sync::Arc;
 
 impl Cassie {
-    pub(crate) fn execute_sql_with_controls_for_operation(
+    /// Runs the body of `procedure` with the values of a `CALL`.
+    pub(crate) fn execute_procedure_body_for_operation(
         &self,
         session: &CassieSession,
-        sql: &str,
+        procedure: &crate::catalog::ProcedureMeta,
         params: Vec<crate::types::Value>,
-        mode: ExecutionMode,
         scope: (&QueryExecutionControls, Option<&super::FailureAuthority>),
     ) -> Result<QueryResult, CassieError> {
         #[cfg(test)]
         super::query_prepared::authority_test_hooks::on_nested(self, session, scope.1);
-        self.execute_sql_core_for_operation(session, sql, params, mode, scope)
+        self.execute_text_for_operation(
+            session,
+            &procedure.body,
+            params,
+            ExecutionMode::SimpleQuery,
+            scope,
+            Some(procedure),
+        )
     }
 
     pub(super) fn execute_physical_statement_with_parameter_oids_for_operation(

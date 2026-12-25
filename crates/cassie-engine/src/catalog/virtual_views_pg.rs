@@ -277,18 +277,16 @@ pub(super) fn pg_attribute(
         {
             continue;
         }
-        let row_schema = midge.row_schema(&collection.name)?;
+        let columns = column_numbers::listed_columns(catalog, midge, &collection.name)?;
         let constraints = catalog.get_constraints(&collection.name);
-        // Midge field IDs are allocated monotonically and retained on drop, so
-        // they provide the stable positive attribute number for table columns.
-        for field in &row_schema.fields {
+        for field in &columns {
             let constraint = if field.retired {
                 None
             } else {
                 constraint_for_field(&constraints, &field.name)
             };
             let field_name = if field.retired {
-                dropped_attribute_name(field.field_id)
+                dropped_attribute_name(field.number)
             } else {
                 field.name.clone()
             };
@@ -298,7 +296,7 @@ pub(super) fn pg_attribute(
                 &AttributeSpec {
                     field_name: &field_name,
                     data_type: &field.data_type,
-                    attnum: i64::from(field.field_id),
+                    attnum: i64::from(field.number),
                     constraint,
                     is_dropped: field.retired,
                 },

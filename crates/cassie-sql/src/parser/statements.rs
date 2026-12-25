@@ -3,6 +3,9 @@ mod drop_routine;
 pub(super) use drop_routine::{parse_drop_function_statement, parse_drop_procedure_statement};
 #[path = "statements/explain_options.rs"]
 mod explain_options;
+#[path = "statements/routine_clauses.rs"]
+mod routine_clauses;
+use routine_clauses::Routine;
 #[path = "statements/session_objects.rs"]
 mod session_objects;
 pub(super) use session_objects::{parse_session_object_statement, SESSION_OBJECT_KEYWORDS};
@@ -22,7 +25,7 @@ use super::schema::{
 use super::{
     find_top_level_keyword, parse_statement, CallProcedureStatement, CreateFunctionStatement,
     CreateProcedureStatement, CreateViewStatement, DataType, DropViewStatement, ExplainStatement,
-    FunctionArg, ParsedStatement, QueryStatement, SqlError, Value, Volatility,
+    FunctionArg, ParsedStatement, QueryStatement, SqlError, Value,
 };
 
 pub(super) fn parse_explain_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
@@ -181,11 +184,11 @@ pub(super) fn parse_create_function_statement(sql: &str) -> Result<ParsedStateme
     }
 
     remaining = remaining[7..].trim();
-    let (return_type_raw, remaining) = split_keyword(remaining, "as")
+    let clauses_at = routine_clauses::first_clause(remaining)
         .ok_or_else(|| SqlError::new("CREATE FUNCTION requires AS clause".into()))?;
-    let (return_type, volatility) = parse_return_clause(return_type_raw)?;
-
-    let body = parse_function_body(remaining)?;
+    let return_type = parse_return_type(remaining[..clauses_at].trim())?;
+    let routine_clauses::RoutineClauses { body, volatility } =
+        routine_clauses::parse(&remaining[clauses_at..], Routine::Function)?;
 
     Ok(ParsedStatement {
         raw_sql: trimmed.to_string(),
@@ -227,14 +230,8 @@ pub(super) fn parse_create_procedure_statement(sql: &str) -> Result<ParsedStatem
     let args_raw = rest[..close].trim();
 
     let args = parse_function_args(args_raw)?;
-    let mut remaining = rest[(close + 1)..].trim_start();
-
-    if !starts_with_keyword(remaining, "as") {
-        return Err(SqlError::new("CREATE PROCEDURE requires AS clause".into()));
-    }
-    remaining = remaining[2..].trim();
-
-    let body = parse_quoted_or_raw_body(remaining)?;
+    let remaining = rest[(close + 1)..].trim_start();
+    let body = routine_clauses::parse(remaining, Routine::Procedure)?.body;
 
     Ok(ParsedStatement {
         raw_sql: trimmed.to_string(),
@@ -440,162 +437,22 @@ fn parse_function_args_for_function(raw: &str) -> Result<Vec<FunctionArg>, SqlEr
     Ok(args)
 }
 
-pub(super) fn parse_return_clause(raw: &str) -> Result<(DataType, Volatility), SqlError> {
+fn parse_return_type(raw: &str) -> Result<DataType, SqlError> {
     let tokens = raw.split_whitespace().collect::<Vec<_>>();
     if tokens.is_empty() {
         return Err(SqlError::new(
             "CREATE FUNCTION RETURNS clause is missing a type".into(),
         ));
     }
-
-    let (type_tokens, volatility) = match tokens.last().map(|token| token.to_ascii_lowercase()) {
-        Some(last) if matches!(last.as_str(), "immutable" | "stable" | "volatile") => {
-            let type_tokens = &tokens[..tokens.len() - 1];
-            if type_tokens.is_empty() {
-                return Err(SqlError::new(
-                    "CREATE FUNCTION RETURNS clause is missing a type".into(),
-                ));
-            }
-            let volatility = match last.as_str() {
-                "immutable" => Volatility::Immutable,
-                "stable" => Volatility::Stable,
-                "volatile" => Volatility::Volatile,
-                _ => unreachable!("recognized function volatility"),
-            };
-            (type_tokens, volatility)
-        }
-        _ => {
-            // PostgreSQL routines are VOLATILE unless explicitly narrowed.
-            if tokens.len() > 1
-                && parse_data_type(&tokens.join(" ")).is_err()
-                && parse_data_type(tokens[0]).is_ok()
-            {
-                return Err(SqlError::new(format!(
-                    "unsupported function volatility '{}'; use IMMUTABLE/STABLE/VOLATILE",
-                    tokens[1]
-                )));
-            }
-            (tokens.as_slice(), Volatility::Volatile)
-        }
-    };
-    let data_type = parse_data_type(&type_tokens.join(" "))?;
-
-    Ok((data_type, volatility))
-}
-
-fn parse_function_body(raw: &str) -> Result<String, SqlError> {
-    let raw = raw.trim();
-    let (body, remainder, normalize_without_language) = if raw.starts_with('$') {
-        let token_end = super::lexical::dollar_quoted_end(raw, 0)
-            .ok_or_else(|| SqlError::new("unterminated dollar-quoted function body".into()))?;
-        let token = &raw[..token_end];
-        let body = super::lexical::dollar_quoted_content(token)
-            .ok_or_else(|| SqlError::new("unterminated dollar-quoted function body".into()))?;
-        (body.to_string(), raw[token_end..].trim(), true)
-    } else if raw.starts_with('\'') {
-        let (body, remainder) = parse_single_quoted_body(raw)?;
-        (body, remainder.trim(), false)
-    } else {
-        return parse_quoted_or_raw_body(raw);
-    };
-
-    let has_language_clause = !remainder.is_empty();
-    if has_language_clause {
-        if !starts_with_keyword(remainder, "language") {
-            return Err(SqlError::new(
-                "unexpected clause after function body".into(),
-            ));
-        }
-        let language = remainder[8..].trim();
-        if !language.eq_ignore_ascii_case("sql") {
-            return Err(SqlError::new(
-                "only LANGUAGE sql is supported for functions".into(),
-            ));
-        }
-    }
-    if body.trim().is_empty() {
-        return Err(SqlError::new("empty function/procedure body".into()));
-    }
-    if normalize_without_language || has_language_clause {
-        Ok(normalize_scalar_select_body(&body))
-    } else {
-        Ok(body)
-    }
-}
-
-fn normalize_scalar_select_body(body: &str) -> String {
-    let body = body.trim();
-    if body
-        .get(..6)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("select"))
-        && body.as_bytes().get(6).is_some_and(u8::is_ascii_whitespace)
+    // A word after the type that starts no clause.
+    if tokens.len() > 1
+        && parse_data_type(&tokens.join(" ")).is_err()
+        && parse_data_type(tokens[0]).is_ok()
     {
-        body[7..].trim_start().to_string()
-    } else {
-        body.to_string()
+        return Err(SqlError::new(format!(
+            "unsupported function volatility '{}'; use IMMUTABLE/STABLE/VOLATILE",
+            tokens[1]
+        )));
     }
-}
-
-fn parse_single_quoted_body(raw: &str) -> Result<(String, &str), SqlError> {
-    let bytes = raw.as_bytes();
-    let mut body = String::new();
-    let mut index = 1;
-    while index < bytes.len() {
-        if bytes[index] == b'\'' {
-            if bytes.get(index + 1) == Some(&b'\'') {
-                body.push('\'');
-                index += 2;
-                continue;
-            }
-            return Ok((body, &raw[index + 1..]));
-        }
-        let character = raw[index..].chars().next().expect("valid UTF-8 boundary");
-        body.push(character);
-        index += character.len_utf8();
-    }
-    Err(SqlError::new(
-        "unterminated single-quoted function body".into(),
-    ))
-}
-
-pub(super) fn parse_quoted_or_raw_body(raw: &str) -> Result<String, SqlError> {
-    let raw = raw.trim();
-    if raw.is_empty() {
-        return Err(SqlError::new("empty function/procedure body".into()));
-    }
-
-    if let Ok((value, remainder)) = parse_sql_quoted_string(raw) {
-        if remainder.trim().is_empty() {
-            return Ok(value);
-        }
-    }
-
-    Ok(raw.to_string())
-}
-
-pub(super) fn parse_sql_quoted_string(raw: &str) -> Result<(String, &str), SqlError> {
-    if raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2 {
-        return Ok((raw[1..raw.len() - 1].to_string(), ""));
-    }
-
-    if raw.starts_with('\'') && raw.ends_with('\'') && raw.len() >= 2 {
-        return Ok((raw[1..raw.len() - 1].to_string(), ""));
-    }
-
-    Err(SqlError::new("not a quoted string".into()))
-}
-
-pub(super) fn split_keyword<'a>(raw: &'a str, keyword: &'a str) -> Option<(&'a str, &'a str)> {
-    let lower = raw.to_ascii_lowercase();
-    let keyword_len = keyword.len();
-    let idx = lower.find(&format!(" {keyword} "))?;
-
-    let before = raw[..idx].trim();
-    let pattern_len = keyword_len + 2;
-    let after = raw[idx + pattern_len..].trim_start();
-    if after.is_empty() {
-        None
-    } else {
-        Some((before, after))
-    }
+    parse_data_type(&tokens.join(" "))
 }

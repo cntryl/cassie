@@ -111,16 +111,19 @@ pub(super) fn bind_insert(
 
     if let InsertSource::Select(select) = statement.source {
         let untyped = untyped_nulls::inserted(&select, (catalog, context));
-        let mut source = bind_select(*select, catalog, &super::CteScope::default(), context)?;
-        if matches!(source.projection.as_slice(), [SelectItem::Wildcard]) {
-            if let crate::sql::ast::QuerySource::Collection(name) = &source.source {
-                if let Some(columns) =
-                    super::identity_origin::historical_projection_columns(name, catalog)
-                {
-                    source.projection = columns;
-                }
-            }
+        // Binding expands a star into named outputs. Apply the historical
+        // identity rule while the original star can still be distinguished
+        // from a list that explicitly reads the identity column.
+        let mut select = *select;
+        if let Some(columns) = super::identity_origin::historical_insert_columns(
+            &select,
+            &statement.ctes,
+            catalog,
+            context,
+        ) {
+            select.projection = columns;
         }
+        let source = bind_select(select, catalog, &super::CteScope::default(), context)?;
         untyped_nulls::refuse(
             &untyped,
             &statement.columns,

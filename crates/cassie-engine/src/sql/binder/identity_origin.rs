@@ -41,11 +41,30 @@ pub(crate) fn historical_star(
     })
 }
 
-pub(super) fn historical_projection_columns(
-    name: &str,
+pub(super) fn historical_insert_columns(
+    select: &SelectStatement,
+    enclosing: &[CommonTableExpression],
     catalog: &Catalog,
+    context: &BindingContext,
 ) -> Option<Vec<SelectItem>> {
-    let projection = catalog.get_materialized_projection(name)?;
+    if !matches!(select.projection.as_slice(), [SelectItem::Wildcard]) {
+        return None;
+    }
+    let QuerySource::Collection(path) = &select.source else {
+        return None;
+    };
+    if let Some(name) = crate::sql::cte_identity::reference_name(path) {
+        if select
+            .ctes
+            .iter()
+            .chain(enclosing)
+            .any(|cte| cte.name == name)
+        {
+            return None;
+        }
+    }
+    let name = super::resolve_relation_path(path, catalog, context).ok()?;
+    let projection = catalog.get_materialized_projection(&name)?;
     let definition = projection.materialized?;
     let context = super::stored_definitions::projection_context(&projection.collection);
     let parsed =

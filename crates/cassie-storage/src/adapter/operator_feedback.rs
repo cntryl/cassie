@@ -100,6 +100,6 @@ impl Midge {
     ///
     /// Returns an error when validation, storage, or execution fails.
     pub fn clear_runtime_feedback_records(&self) -> Result<(), CassieError> {
-        self.replace_runtime_feedback_records(&[])
+        super::vector_indexes::retry_bulk_write_stall(|| self.replace_runtime_feedback_records(&[]))
     }
 }

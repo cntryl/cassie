@@ -16,6 +16,7 @@ use super::StorageError;
 use crate::StoredRow;
 
 const STORAGE_WRITER_HANDOFF_TIMEOUT: Duration = Duration::from_secs(90);
+const SCHEMA_WRITE_ADMISSION_WAIT: Duration = Duration::from_secs(10);
 
 pub(super) fn open_midge_engine(
     options: cntryl_midge::OpenOptions,
@@ -241,6 +242,17 @@ impl Midge {
         self.engine
             .wait_for_write_stall_clear(family, timeout)
             .map_err(CassieError::from)
+    }
+
+    /// Waits until Midge admits writes to the schema family, or for as long as a
+    /// flush may take. A commit that is still refused then reports the pressure.
+    pub(super) fn wait_for_schema_write_admission(&self) -> Result<(), CassieError> {
+        let schema = self.ensure_families_ready()?.schema.id();
+        let _cleared = self
+            .engine
+            .wait_for_write_stall_clear(schema, SCHEMA_WRITE_ADMISSION_WAIT)
+            .map_err(CassieError::from)?;
+        Ok(())
     }
 
     /// # Errors

@@ -5,6 +5,7 @@ use crate::adapter::database_catalog_rewrite::{
     key_family, rewrite_catalog_value, rewrite_index_catalog_entry, rewrite_key_component,
     rewrite_string_list, validate_database_catalog_entry,
 };
+use crate::adapter::vector_indexes::retry_bulk_write_stall;
 use crate::adapter::{key_encoding, CassieError, IndexMeta, RawStorageEntry, TransactionMode};
 use crate::catalog::graph_schema::graph_schema_namespace;
 
@@ -22,9 +23,9 @@ impl Midge {
         &self,
         staged: &StagedDatabaseFamily,
         source: &str,
-        entries: Vec<RawStorageEntry>,
+        entries: &[RawStorageEntry],
     ) -> Result<RestoredDatabaseCatalog, CassieError> {
-        self.write_restored_catalog(staged, source, entries)?;
+        retry_bulk_write_stall(|| self.write_restored_catalog(staged, source, entries))?;
         let tx = self.begin_raw_adapter_tx(staged.handle.id(), TransactionMode::ReadOnly)?;
         let mut catalog = Self::load_restored_catalog(&tx, &staged.metadata)?;
         catalog.imported_frontier = catalog.object_id_frontier(&tx)?;
@@ -43,13 +44,13 @@ impl Midge {
         &self,
         staged: &StagedDatabaseFamily,
         source: &str,
-        entries: Vec<RawStorageEntry>,
+        entries: &[RawStorageEntry],
     ) -> Result<(), CassieError> {
         let mut tx = self.begin_raw_adapter_tx(staged.handle.id(), TransactionMode::ReadWrite)?;
         let target = &staged.metadata.name;
         for (key, value) in entries {
-            validate_database_catalog_entry(&key, &value, source)?;
-            let family = key_family(&key).ok_or_else(|| {
+            validate_database_catalog_entry(key, value, source)?;
+            let family = key_family(key).ok_or_else(|| {
                 CassieError::Parse("database image contains an invalid catalog key".to_owned())
             })?;
             let (key, value) = match family {
@@ -57,17 +58,17 @@ impl Midge {
                     continue;
                 }
                 "collections" | "namespaces" => {
-                    let values = rewrite_string_list(&value, source, target)?;
+                    let values = rewrite_string_list(value, source, target)?;
                     let value = serde_json::to_vec(&values)
                         .map_err(|error| CassieError::Parse(error.to_string()))?;
-                    (key, value)
+                    (key.clone(), value)
                 }
                 "index" | "index-publication" => {
-                    rewrite_index_catalog_entry(family, &value, source, target)?
+                    rewrite_index_catalog_entry(family, value, source, target)?
                 }
                 _ => (
-                    rewrite_key_component(&key, source, target),
-                    rewrite_catalog_value(family, &value, source, target)?,
+                    rewrite_key_component(key, source, target),
+                    rewrite_catalog_value(family, value, source, target)?,
                 ),
             };
             tx.put(key, value, None).map_err(CassieError::from)?;

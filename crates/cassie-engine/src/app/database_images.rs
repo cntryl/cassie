@@ -401,7 +401,7 @@ impl DatabaseRestoreSession {
             &staged,
             &header.source_database,
             &header.storage_layout_version,
-            std::mem::take(&mut self.catalog_entries),
+            &std::mem::take(&mut self.catalog_entries),
         );
         self.phase = RestorePhase::Closed;
         publication
@@ -521,7 +521,7 @@ impl DatabaseRestoreSession {
             ));
         }
         self.writes
-            .flush(&self.cassie.midge, staged_family(self.staged.as_ref())?)?;
+            .commit(&self.cassie.midge, staged_family(self.staged.as_ref())?)?;
         self.phase = RestorePhase::Footer;
         Ok(())
     }

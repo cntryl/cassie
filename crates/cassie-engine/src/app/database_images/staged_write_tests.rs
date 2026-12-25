@@ -17,8 +17,11 @@ impl Drop for Directory {
 }
 
 fn memory() -> Cassie {
-    let cassie =
-        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
+    memory_with_config(CassieRuntimeConfig::default())
+}
+
+fn memory_with_config(config: CassieRuntimeConfig) -> Cassie {
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
     cassie.startup().expect("start fixture");
     cassie
 }
@@ -134,6 +137,101 @@ fn should_bound_a_restore_commit_by_its_size() {
     assert!((4..=5).contains(&commits), "{commits} commits");
 }
 
+#[cfg(feature = "replay-benchmark-observation")]
+#[test]
+fn should_commit_an_oversized_entry_as_soon_as_it_arrives() {
+    // Arrange
+    let cassie = memory();
+    let image = image(&cassie, 1, 1_500 * 1024);
+    let mut restore = stage(&cassie);
+    let frames = frames(&image);
+    let oversized = frames
+        .iter()
+        .position(|frame| frame.len() > 1024 * 1024)
+        .expect("oversized frame");
+    for frame in &frames[..oversized] {
+        restore.push_chunk(frame).expect("frame");
+    }
+
+    // Act
+    let (pushed, observed) =
+        cassie_storage::adapter::observe_native_commits(|| restore.push_chunk(frames[oversized]));
+
+    // Assert
+    pushed.expect("oversized entry");
+    assert!(observed.attempted >= 1, "the entry waits in memory");
+}
+
+#[test]
+fn should_leave_little_of_a_restore_in_the_shared_write_memory() {
+    // Arrange
+    let mebibyte = 1024 * 1024;
+    let directory = Directory(std::env::temp_dir().join(format!(
+        "cassie-restore-write-memory-{}",
+        uuid::Uuid::new_v4()
+    )));
+    let source = memory();
+    let image = image(&source, 24, mebibyte);
+    let cassie = local(&directory);
+    let mut restore = stage(&cassie);
+
+    // Act
+    restore.push_chunk(&image).expect("complete image");
+    let unflushed = cassie
+        .midge
+        .native_memory_diagnostics()
+        .expect("storage memory")
+        .runtime
+        .total_memtable_bytes;
+
+    // Assert
+    assert!(unflushed < 10 * mebibyte, "{unflushed} bytes are unflushed");
+    restore.finish().expect("publish");
+}
+
+#[test]
+fn should_wait_for_storage_that_refuses_a_restore_commit() {
+    // Arrange
+    let cassie = memory();
+    let image = image(&cassie, 300, 40);
+    let mut restore = stage(&cassie);
+
+    // Act
+    set_document_write_storage_failures(DocumentWriteStorageFailure::WriteStall, 3);
+    let pushed = restore.push_chunk(&image);
+
+    // Assert
+    pushed.expect("the stall clears");
+    restore.finish().expect("publish");
+    assert_eq!(
+        restored_rows(&cassie, RESTORED),
+        vec![vec![Value::Int64(300), Value::Int64(12_000)]]
+    );
+}
+
+#[test]
+fn should_restore_more_keys_than_one_transaction_can_hold() {
+    // Arrange
+    let source = memory();
+    let image = image(&source, 1_500, 10);
+    let small = memory_with_config(CassieRuntimeConfig {
+        storage_memory_budget_bytes: Some(12 * 1024 * 1024),
+        ..CassieRuntimeConfig::default()
+    });
+    let mut restore = stage(&small);
+
+    // Act
+    let pushed = restore.push_chunk(&image);
+
+    // Assert
+    pushed.expect("smaller commits fit");
+    restore.finish().expect("publish");
+    assert_eq!(
+        restored_rows(&small, RESTORED),
+        vec![vec![Value::Int64(1_500), Value::Int64(15_000)]]
+    );
+}
+
 #[test]
 fn should_restore_the_same_rows_for_each_chunk_size() {
     // Arrange
@@ -187,7 +285,7 @@ fn should_never_publish_a_restore_after_a_failed_write() {
     let mut restore = stage(&cassie);
 
     // Act: a client that sends each frame, whatever the answers are.
-    set_document_write_storage_failures(DocumentWriteStorageFailure::WriteStall, 1);
+    set_document_write_storage_failures(DocumentWriteStorageFailure::Fenced, 1);
     let errors = frames(&image)
         .into_iter()
         .filter_map(|frame| restore.push_chunk(frame).err())
@@ -196,7 +294,7 @@ fn should_never_publish_a_restore_after_a_failed_write() {
     restore.abort().expect("remove staging");
 
     // Assert
-    assert!(errors[0].to_string().contains("stall"), "{}", errors[0]);
+    assert!(errors[0].to_string().contains("fenced"), "{}", errors[0]);
     assert!(errors.len() > 1, "a failed restore accepts no more data");
     assert!(finished.is_err());
     assert!(!is_visible(&cassie));

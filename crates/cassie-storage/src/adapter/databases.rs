@@ -12,6 +12,7 @@ use super::{
     database_catalog_rewrite::{key_components, key_family, scoped_database_catalog_entries},
     key_encoding,
     publication::DatabaseRetirement,
+    vector_indexes::retry_bulk_write_stall,
     CassieError, ColumnFamilyHandle, DatabaseMeta, Midge, Query, RawStorageEntry, TransactionMode,
 };
 
@@ -497,8 +498,13 @@ impl Midge {
             name: metadata.name.clone(),
             physical_family: metadata.physical_family.clone(),
         };
-        let tx = self.begin_schema_rw_tx()?;
-        let handle = self.create_journaled_physical_family(tx, &record)?;
+        let sequence = retry_bulk_write_stall(|| {
+            let mut tx = self.begin_schema_rw_tx()?;
+            self.journal_lifecycle(&mut tx, &record)?;
+            self.commit_before_family_change(tx)
+        })?;
+        self.wait_before_family_change(sequence)?;
+        let handle = self.create_physical_family(&record.physical_family)?;
         Ok(StagedDatabaseFamily {
             metadata,
             handle,
@@ -506,21 +512,61 @@ impl Midge {
         })
     }
 
+    /// Writes staged records, in one transaction if the memory limits of the
+    /// storage engine allow it and in several smaller ones otherwise. Waits
+    /// while the engine refuses writes until it has flushed earlier ones.
     ///
     /// # Errors
     /// Returns an error when staged records cannot be written to the native family.
+    /// Some of them may have been committed by then.
     pub fn write_staged_database_entries(
         &self,
         staged: &StagedDatabaseFamily,
-        entries: Vec<(Vec<u8>, Vec<u8>)>,
+        entries: &[(Vec<u8>, Vec<u8>)],
     ) -> Result<(), CassieError> {
-        if entries.is_empty() {
-            return Ok(());
+        let mut rest = entries;
+        let mut size = entries.len();
+        while !rest.is_empty() {
+            let (group, later) = rest.split_at(size.min(rest.len()));
+            match retry_bulk_write_stall(|| self.commit_staged_database_entries(staged, group)) {
+                Ok(()) => rest = later,
+                Err(CassieError::Native(cntryl_midge::MidgeError::ResourceLimit(_)))
+                    if group.len() > 1 =>
+                {
+                    size = group.len().div_ceil(2);
+                }
+                Err(error) => return Err(error),
+            }
         }
+        Ok(())
+    }
+
+    /// Moves staged records out of the memory that the writes of all databases
+    /// share.
+    ///
+    /// # Errors
+    /// Returns an error when the native family cannot be flushed.
+    pub fn flush_staged_database_family(
+        &self,
+        staged: &StagedDatabaseFamily,
+    ) -> Result<(), CassieError> {
+        retry_bulk_write_stall(|| {
+            self.engine
+                .flush_cf(&staged.handle)
+                .map_err(CassieError::from)
+        })
+    }
+
+    fn commit_staged_database_entries(
+        &self,
+        staged: &StagedDatabaseFamily,
+        entries: &[(Vec<u8>, Vec<u8>)],
+    ) -> Result<(), CassieError> {
         super::check_document_write_storage_failure_injection()?;
         let mut tx = self.begin_raw_adapter_tx(staged.handle.id(), TransactionMode::ReadWrite)?;
         for (key, value) in entries {
-            tx.put(key, value, None).map_err(CassieError::from)?;
+            tx.put(key.clone(), value.clone(), None)
+                .map_err(CassieError::from)?;
         }
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
@@ -547,6 +593,9 @@ impl Midge {
                     let pending = prepare(&mut tx)?;
                     Self::write_database_metadata(&mut tx, &staged.metadata)?;
                     self.clear_lifecycle_journal(&mut tx, &staged.operation_id)?;
+                    // `prepare` may have committed to the staged family, so a
+                    // refused commit cannot start over.
+                    self.wait_for_schema_write_admission()?;
                     tx.commit(self.write_options_buffered())
                         .map_err(CassieError::from)?;
                     let family = DatabaseFamily {
@@ -568,10 +617,12 @@ impl Midge {
     ) -> Result<(), CassieError> {
         let _completion = super::NativePublicationControlScope::terminal_completion();
         self.drop_physical_family_if_present(&staged.metadata.physical_family)?;
-        let mut tx = self.begin_schema_rw_tx()?;
-        self.clear_lifecycle_journal(&mut tx, &staged.operation_id)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)
+        retry_bulk_write_stall(|| {
+            let mut tx = self.begin_schema_rw_tx()?;
+            self.clear_lifecycle_journal(&mut tx, &staged.operation_id)?;
+            tx.commit(self.write_options_buffered())
+                .map_err(CassieError::from)
+        })
     }
 
     fn resolve_database_family(

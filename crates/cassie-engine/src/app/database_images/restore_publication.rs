@@ -18,7 +18,7 @@ impl Cassie {
         staged: &StagedDatabaseFamily,
         source: &str,
         image_layout: &str,
-        entries: Vec<(Vec<u8>, Vec<u8>)>,
+        entries: &[(Vec<u8>, Vec<u8>)],
     ) -> Result<(), CassieError> {
         let (feedback, unrepaired) = match self.prepare_and_publish_database_restore(
             staged,
@@ -60,7 +60,7 @@ impl Cassie {
         staged: &StagedDatabaseFamily,
         source: &str,
         image_layout: &str,
-        entries: Vec<(Vec<u8>, Vec<u8>)>,
+        entries: &[(Vec<u8>, Vec<u8>)],
     ) -> Result<(parking_lot::MutexGuard<'_, ()>, Vec<UnrepairedIndex>), CassieError> {
         #[cfg(test)]
         super::publication_tests::pause_at(super::publication_tests::HydrationPoint::BeforeLoading);

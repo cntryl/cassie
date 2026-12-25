@@ -35,13 +35,13 @@ pub(in crate::adapter) fn bulk_write_stall_delay(
 
 /// Runs `write`, which must build and commit one whole transaction, until it succeeds or fails
 /// with an error [`bulk_write_stall_delay`] does not retry.
-pub(in crate::adapter) fn retry_bulk_write_stall(
-    mut write: impl FnMut() -> Result<(), CassieError>,
-) -> Result<(), CassieError> {
+pub(in crate::adapter) fn retry_bulk_write_stall<T>(
+    mut write: impl FnMut() -> Result<T, CassieError>,
+) -> Result<T, CassieError> {
     let mut attempts = 1_u32;
     loop {
         match write() {
-            Ok(()) => return Ok(()),
+            Ok(written) => return Ok(written),
             Err(error) => {
                 let Some(delay) = bulk_write_stall_delay(&error, attempts) else {
                     return Err(error);

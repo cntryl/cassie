@@ -275,12 +275,14 @@ fn should_store_a_jsonb_value_by_subscript() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE t (id INT PRIMARY KEY, jb JSONB)",
-        r#"INSERT INTO t VALUES (1, '{"a":1,"b":{"c":"x"},"d":[1,2]}')"#,
+        r#"INSERT INTO t VALUES (1, '{"a":1,"b":{"c":"x"},"d":[1,2],"source":null}')"#,
     ]);
     let script = [
         sql("UPDATE t SET jb['a'] = '5' WHERE id = 1").completes("UPDATE 1"),
         sql("UPDATE t SET jb['d'][-1] = '9' WHERE id = 1").completes("UPDATE 1"),
-        sql("SELECT jb FROM t").returns(&[r#"{"a": 5, "b": {"c": "x"}, "d": [1, 9]}"#]),
+        sql("UPDATE t SET jb['source'] = '{\"z\":1}'::json WHERE id = 1").completes("UPDATE 1"),
+        sql("SELECT jb FROM t")
+            .returns(&[r#"{"a": 5, "b": {"c": "x"}, "d": [1, 9], "source": {"z": 1}}"#]),
     ];
 
     // Act

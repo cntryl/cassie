@@ -56,6 +56,50 @@ fn should_accept_nullif_for_more_types() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2372.
+#[test]
+fn should_cast_temporal_conditionals_in_the_statement_time_zone() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SET TIME ZONE 'America/New_York'").completes("SET"),
+        sql("SELECT greatest(TIMESTAMP '2024-01-01 12:00', \
+             TIMESTAMPTZ '2024-01-01 17:00+00')")
+        .returns(&["2024-01-01 12:00:00-05"]),
+        sql("SELECT nullif(TIMESTAMP '2024-01-01 12:00', \
+             TIMESTAMPTZ '2024-01-01 17:00+00') IS NULL")
+        .returns(&["t"]),
+        sql("SET TIME ZONE 'UTC'").completes("SET"),
+        sql("SELECT least(TIMESTAMP '2024-01-01 12:00', \
+             TIMESTAMPTZ '2024-01-01 11:00+00')")
+        .returns(&["2024-01-01 11:00:00+00"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2372.
+#[test]
+fn should_compare_arrays_in_greatest_least_and_nullif() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT greatest(ARRAY[1,3], ARRAY[2])").returns(&["{2}"]),
+        sql("SELECT least(ARRAY[1,3], ARRAY[2])").returns(&["{1,3}"]),
+        sql("SELECT nullif(ARRAY[1,2], ARRAY[1,2])").returns(&["NULL"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2385.
 #[test]
 fn should_evaluate_a_volatile_condition_once_per_row() {

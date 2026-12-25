@@ -646,7 +646,6 @@ fn apply_array_update_value(
             field,
             subscripts,
             assigned,
-            assigned_unknown_literal,
             (row, params, user_functions, session),
         );
     }
@@ -733,7 +732,6 @@ fn apply_jsonb_update_value(
     field: &str,
     subscripts: &[crate::sql::ast::ArraySubscript],
     assigned: &Value,
-    assigned_unknown_literal: bool,
     evaluation: (
         &BatchRow,
         &[Value],
@@ -746,16 +744,8 @@ fn apply_jsonb_update_value(
         .get(field)
         .cloned()
         .unwrap_or(serde_json::Value::Null);
-    let value = if assigned_unknown_literal {
-        match assigned {
-            Value::String(text) => serde_json::from_str(text).map_err(|error| {
-                QueryError::General(format!("invalid JSONB assignment: {error}"))
-            })?,
-            other => super::value_to_json(other)?,
-        }
-    } else {
-        super::value_to_json(assigned)?
-    };
+    let value =
+        super::value_to_json_for_field(field, assigned, &crate::types::DataType::Jsonb, session)?;
     let mut path = Vec::with_capacity(subscripts.len());
     for subscript in subscripts {
         let crate::sql::ast::ArraySubscript::Index(index) = subscript else {

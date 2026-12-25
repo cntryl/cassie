@@ -53,6 +53,19 @@ fn should_keep_nullif_first_argument_domain() {
 }
 
 #[test]
+fn should_keep_the_common_domain_for_temporal_nullif() {
+    // Arrange
+    let zoned = DataType::Extended(ExtendedType::TimestampTz { precision: None });
+    let arguments = [DataType::Timestamp, zoned.clone()];
+
+    // Act
+    let result = result_type("nullif", &arguments);
+
+    // Assert
+    assert_eq!(result, Ok(zoned));
+}
+
+#[test]
 fn should_reject_invalid_conditional_type_inputs() {
     // Arrange
     let wrong_arity = [DataType::Int];
@@ -180,6 +193,65 @@ fn should_cast_coalesce_integer_for_numeric_domain() {
         function.args.first(),
         Some(Expr::Cast { data_type, identity: CastIdentity::Scalar, .. }) if data_type == &numeric
     ));
+}
+
+#[test]
+fn should_coerce_without_requiring_clone_on_the_ast_parameter() {
+    // Arrange
+    struct NotClone;
+    let mut function: FunctionCall<NotClone> = FunctionCall {
+        name: "coalesce".into(),
+        args: vec![Expr::IntegerLiteral(7), Expr::StringLiteral("8".into())],
+        ..FunctionCall::default()
+    };
+
+    // Act
+    coerce_coalesce(&mut function, true, |argument| match argument {
+        Expr::IntegerLiteral(_) => Some(DataType::Int),
+        Expr::StringLiteral(_) => Some(DataType::Text),
+        _ => None,
+    });
+
+    // Assert
+    assert!(matches!(
+        function.args.get(1),
+        Some(Expr::Cast {
+            data_type: DataType::Int,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn should_cast_every_temporal_conditional_argument_to_the_common_type() {
+    // Arrange
+    let zoned = DataType::Extended(ExtendedType::TimestampTz { precision: None });
+    let mut function: FunctionCall = FunctionCall {
+        name: "greatest".into(),
+        args: vec![
+            Expr::Column("without_zone".into()),
+            Expr::Column("with_zone".into()),
+        ],
+        ..FunctionCall::default()
+    };
+
+    // Act
+    coerce_function(&mut function, |argument| match argument {
+        Expr::Column(name) if name == "without_zone" => Some(DataType::Timestamp),
+        Expr::Column(name) if name == "with_zone" => Some(zoned.clone()),
+        _ => None,
+    });
+
+    // Assert
+    assert!(function.args.iter().all(|argument| {
+        matches!(
+            argument,
+            Expr::Cast {
+                data_type,
+                ..
+            } if data_type == &zoned
+        )
+    }));
 }
 
 #[test]

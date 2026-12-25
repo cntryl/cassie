@@ -115,7 +115,10 @@ pub fn result_type(name: &str, arguments: &[DataType]) -> Result<DataType, Condi
         common = common_case_type(common.clone(), argument.clone())
             .ok_or_else(|| incompatible_types(name, &common, argument))?;
     }
-    let result = if name.eq_ignore_ascii_case("nullif") && common != DataType::Float {
+    let result = if name.eq_ignore_ascii_case("nullif")
+        && common != DataType::Float
+        && !is_temporal_type(&common)
+    {
         arguments
             .first()
             .filter(|first| **first != DataType::Null)
@@ -133,7 +136,7 @@ pub fn result_type(name: &str, arguments: &[DataType]) -> Result<DataType, Condi
 
 /// Infers argument types only for conditional functions and normalizes the
 /// selected floating-point domain with a single pass over the inferred types.
-pub fn coerce_function<A: Clone>(
+pub fn coerce_function<A>(
     function: &mut FunctionCall<A>,
     mut expression_type: impl FnMut(&Expr<A>) -> Option<DataType>,
 ) {
@@ -158,10 +161,12 @@ pub fn coerce_function<A: Clone>(
         return;
     }
     for (argument, data_type) in function.args.iter_mut().zip(types) {
-        if matches!(argument, Expr::StringLiteral(_)) {
-            *argument = scalar_carrier(argument.clone(), result.clone());
+        if is_temporal_type(&result) {
+            *argument = scalar_carrier(std::mem::replace(argument, Expr::Null), result.clone());
+        } else if matches!(argument, Expr::StringLiteral(_)) {
+            *argument = scalar_carrier(std::mem::replace(argument, Expr::Null), result.clone());
         } else if result == DataType::Float && is_integer_or_float(&data_type) {
-            *argument = float_carrier(argument.clone());
+            *argument = float_carrier(std::mem::replace(argument, Expr::Null));
         }
     }
 }
@@ -211,8 +216,8 @@ pub fn coerce_coalesce<A>(
     }
     if let Some(result) = result.filter(|data_type| *data_type != DataType::Null) {
         for argument in &mut function.args {
-            if matches!(argument, Expr::StringLiteral(_)) {
-                *argument = scalar_carrier(argument.clone(), result.clone());
+            if is_temporal_type(&result) || matches!(argument, Expr::StringLiteral(_)) {
+                *argument = scalar_carrier(std::mem::replace(argument, Expr::Null), result.clone());
             }
         }
     }
@@ -270,6 +275,23 @@ fn is_integer_or_float(data_type: &DataType) -> bool {
 
 fn is_supported_conditional_type(data_type: &DataType) -> bool {
     !matches!(data_type, DataType::Vector(_))
+}
+
+fn is_temporal_type(data_type: &DataType) -> bool {
+    matches!(
+        data_type.flattened(),
+        DataType::Date
+            | DataType::Time
+            | DataType::Timestamp
+            | DataType::Extended(
+                ExtendedType::Date
+                    | ExtendedType::Time { .. }
+                    | ExtendedType::TimeTz { .. }
+                    | ExtendedType::Timestamp { .. }
+                    | ExtendedType::TimestampTz { .. }
+                    | ExtendedType::Interval { .. }
+            )
+    )
 }
 
 fn common_temporal(left: &DataType, right: &DataType) -> Option<DataType> {

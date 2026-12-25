@@ -15,6 +15,15 @@ pub(super) fn evaluate_argument<R: RowAccess + ?Sized>(
         return None;
     }
     let expr = cassie_sql::definition_guard::original_operand(argument)?;
+    if !matches!(
+        argument,
+        Expr::Cast {
+            data_type: crate::types::DataType::Float,
+            ..
+        }
+    ) {
+        return None;
+    }
     Some(
         super::evaluate_expr_value_with_context(row, expr, context).and_then(|value| match value {
             Value::Int64(_) | Value::Float64(_) | Value::Null => Ok(promote(&value, true)),
@@ -25,21 +34,28 @@ pub(super) fn evaluate_argument<R: RowAccess + ?Sized>(
     )
 }
 
-pub(super) fn evaluate(name: &str, args: &[Value]) -> Option<Result<Value, QueryError>> {
+pub(super) fn evaluate(
+    name: &str,
+    args: &[Value],
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Option<Result<Value, QueryError>> {
     match name {
-        "nullif" => Some(null_if(args)),
-        "greatest" | "least" => Some(extreme(name, args)),
+        "nullif" => Some(null_if(args, controls)),
+        "greatest" | "least" => Some(extreme(name, args, controls)),
         _ => None,
     }
 }
 
-fn null_if(args: &[Value]) -> Result<Value, QueryError> {
+fn null_if(
+    args: &[Value],
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<Value, QueryError> {
     let [left, right] = args else {
         return Err(QueryError::General("nullif requires exactly 2 args".into()));
     };
     let float = args.iter().any(|value| matches!(value, Value::Float64(_)));
     if matches!(left, Value::Null)
-        || (!matches!(right, Value::Null) && compare(left, right, float)?.is_eq())
+        || (!matches!(right, Value::Null) && compare(left, right, float, controls)?.is_eq())
     {
         Ok(Value::Null)
     } else {
@@ -47,7 +63,11 @@ fn null_if(args: &[Value]) -> Result<Value, QueryError> {
     }
 }
 
-fn extreme(name: &str, args: &[Value]) -> Result<Value, QueryError> {
+fn extreme(
+    name: &str,
+    args: &[Value],
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<Value, QueryError> {
     if args.is_empty() {
         return Err(QueryError::General(format!(
             "{name} requires at least 1 arg"
@@ -57,7 +77,7 @@ fn extreme(name: &str, args: &[Value]) -> Result<Value, QueryError> {
     let mut winner = None;
     for value in args.iter().filter(|value| !matches!(value, Value::Null)) {
         if let Some(previous) = winner {
-            let ordering = compare(value, previous, float)?;
+            let ordering = compare(value, previous, float, controls)?;
             if (name == "greatest" && ordering.is_gt()) || (name == "least" && ordering.is_lt()) {
                 winner = Some(value);
             }
@@ -82,7 +102,12 @@ fn promote(value: &Value, float: bool) -> Value {
     value.clone()
 }
 
-fn compare(left: &Value, right: &Value, float: bool) -> Result<Ordering, QueryError> {
+fn compare(
+    left: &Value,
+    right: &Value,
+    float: bool,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<Ordering, QueryError> {
     let numeric = if float {
         super::compare_numeric_values(&promote(left, true), &promote(right, true))
     } else {
@@ -101,10 +126,20 @@ fn compare(left: &Value, right: &Value, float: bool) -> Result<Ordering, QueryEr
         if let Some(ordering) = crate::types::extended::temporal::ops::compare(
             left,
             right,
-            crate::types::extended::temporal::default_session(),
+            &super::temporal::session_of(controls),
         ) {
             return Ok(ordering);
         }
+    }
+    if let (Value::Array(left), Value::Array(right)) = (left, right) {
+        let ordering = if let Some(controls) = controls {
+            super::compare_sql_arrays_controlled(left, right, controls)?
+        } else {
+            super::compare_sql_arrays(left, right)
+        };
+        return ordering.ok_or_else(|| {
+            QueryError::General("incompatible conditional array argument types".into())
+        });
     }
     match (left, right) {
         (

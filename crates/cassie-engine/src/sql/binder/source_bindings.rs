@@ -1,6 +1,7 @@
 //! Bind generated-source and nested array input identities in the concrete OID pass.
 use super::coalesce_results::ResultTypes;
 use super::common_element;
+use super::cte_bodies::cte_is_modifying;
 use super::text_assignment::is_character;
 use super::{
     BindingContext, Catalog, Expr, HashMap, QuerySource, QueryStatement, SelectItem,
@@ -111,9 +112,15 @@ fn select_inputs(
     outer: Option<&ResultTypes>,
     untyped: Untyped,
 ) -> Result<(), CassieError> {
-    if !needed(select) {
+    let is_needed = needed(select);
+    if !is_needed && !select.ctes.iter().any(cte_needed) {
         return Ok(());
     }
+    // Before writes had their own binding, a `WITH` query that writes was bound only
+    // when the rest of the query had an array. So only then is an element of unknown
+    // type cast to text here. Its type should come from the column that stores it:
+    // #2604 asks for one rule for such values.
+    let written = if is_needed { untyped } else { Untyped::KEPT };
     let mut scoped = select.clone();
     let names = ctes.keys().cloned().collect();
     super::boolean_contexts::resolve_nested_sources(&mut scoped, &names, catalog, context)?;
@@ -132,6 +139,7 @@ fn select_inputs(
     };
     types.untyped = untyped;
     for cte in &mut select.ctes {
+        let modifies = cte_is_modifying(cte);
         match &mut cte.query {
             CteQuery::Simple(statement) => statement_with_outer(
                 statement,
@@ -140,7 +148,7 @@ fn select_inputs(
                 parameters,
                 types.cte_schemas(),
                 None,
-                untyped,
+                if modifies { written } else { untyped },
             )?,
             CteQuery::Recursive {
                 base, recursive, ..
@@ -612,9 +620,13 @@ fn item_needed(item: &SelectItem) -> bool {
         _ => false,
     }
 }
+/// Whether a query has an array to bind, apart from its `WITH` queries that write.
 fn needed(select: &SelectStatement) -> bool {
     source_needed(&select.source)
-        || select.ctes.iter().any(cte_needed)
+        || select
+            .ctes
+            .iter()
+            .any(|cte| !cte_is_modifying(cte) && cte_needed(cte))
         || select.set.as_ref().is_some_and(|set| needed(&set.right))
         || select.projection.iter().any(item_needed)
         || select

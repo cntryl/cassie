@@ -134,7 +134,15 @@ const LATERALS: [(&str, &str); 1] = [(
 
 /// Writes whose source repeats a column name, with what `RETURNING` hands to
 /// the `INSERT`.
-const REPEATED: [(&str, &str); 5] = [
+const REPEATED: [(&str, &str); 7] = [
+    (
+        "WITH d AS (UPDATE held SET n = 'new' FROM (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s(i) WHERE held.id = s.i RETURNING s.*) INSERT INTO copied SELECT * FROM d",
+        "1|a|10|2|b|20",
+    ),
+    (
+        "WITH s AS (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id), d AS (DELETE FROM held USING s a WHERE held.n = 'c' RETURNING a.*) INSERT INTO copied SELECT * FROM d",
+        "1|a|10|2|b|20",
+    ),
     (
         "WITH d AS (UPDATE held SET n = 'new' \
          FROM (SELECT gi.*, h.id, h.x FROM gi JOIN gi h ON gi.id < h.id) s(p, q, r, o, m) \
@@ -250,6 +258,108 @@ const REPORTED: [(&str, &str); 6] = [
     ),
 ];
 
+/// The same in lists that name only some columns, and through further derived
+/// tables and `WITH` queries.
+const PASSED_ON_IDS: [(&str, &str); 10] = [
+    (
+        "DELETE FROM held USING (SELECT * FROM g JOIN gi USING (x)) a(p) WHERE held.id = a.id AND a.id > 1",
+        "1|a,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT * FROM g JOIN gi USING (x)) a(p, q, r) WHERE held.id = a.r AND a.r > 1",
+        "1|a,3|c",
+    ),
+    (
+        "UPDATE held SET n = a.t FROM (SELECT *, 'new' AS f FROM g JOIN gi USING (x)) a(p, q, r, s, t) WHERE held.id = a.r",
+        "1|new,2|new,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT * FROM g LEFT JOIN gi USING (x)) a(p, q, r, s) WHERE held.id = a.r AND a.r > 1",
+        "1|a,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT * FROM g JOIN g h USING (x) JOIN gi USING (x)) a(p, q, m, r, s) WHERE held.id = a.r AND a.r > 1",
+        "1|a,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT * FROM (SELECT * FROM g JOIN gi USING (x)) i) a(p, q, r, s) WHERE held.id = a.r AND a.r > 1",
+        "1|a,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT i.* FROM (SELECT * FROM g JOIN gi USING (x)) i) a(p, q, r, s) WHERE held.id = a.r AND a.r > 1",
+        "1|a,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT i.* FROM (SELECT * FROM g JOIN gi USING (x)) i(p, q, r, s)) a WHERE held.id = a.r AND a.r > 1",
+        "1|a,3|c",
+    ),
+    (
+        "WITH w AS (SELECT * FROM g JOIN gi USING (x)) DELETE FROM held USING (SELECT * FROM w) a(p, q, r, s) WHERE held.id = a.r AND a.r > 1",
+        "1|a,3|c",
+    ),
+    (
+        "WITH w AS (SELECT * FROM g JOIN gi USING (x)) DELETE FROM held USING w a(p) WHERE held.id = a.id AND a.id > 1",
+        "1|a,3|c",
+    ),
+];
+
+/// Writes over a source that repeats a name which they do not use.
+const UNUSED_REPEATS: [(&str, &str); 5] = [
+    (
+        "DELETE FROM held USING (SELECT gi.*, gi.* FROM gi) a(l0) WHERE held.id = a.l0",
+        "3|c",
+    ),
+    (
+        "UPDATE held SET n = a.q || '!' FROM (SELECT p.*, q.* FROM gi p JOIN gi q ON p.id = q.id) a(i, q) WHERE held.id = a.i",
+        "1|a!,2|b!,3|c",
+    ),
+    (
+        "MERGE INTO held USING (SELECT gi.*, gi.* FROM gi) a(l0) ON held.id = a.l0 WHEN MATCHED THEN DELETE",
+        "3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT id, x, x FROM gi) a(l0) WHERE held.id = a.l0 AND a.l0 = 2",
+        "1|a,3|c",
+    ),
+    (
+        "WITH s AS (SELECT gi.*, gi.* FROM gi) DELETE FROM held USING s a WHERE held.n = 'c'",
+        "1|a,2|b",
+    ),
+];
+
+/// Subqueries that have a column of their own under a name which the source of
+/// the write has twice.
+const INNER_NAMES: [(&str, &str); 7] = [
+    (
+        "DELETE FROM held USING (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s WHERE EXISTS (SELECT 1 FROM g WHERE x = held.n AND y = 1)",
+        "2|b,3|c",
+    ),
+    (
+        "WITH c AS (SELECT 'b' AS x) DELETE FROM held USING (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s WHERE EXISTS (SELECT 1 FROM c WHERE x = held.n)",
+        "1|a,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s WHERE EXISTS (SELECT 1 FROM g WHERE y = 3 AND EXISTS (SELECT 1 FROM qc WHERE x = held.n))",
+        "1|a,3|c",
+    ),
+    (
+        "DELETE FROM held USING (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s WHERE EXISTS (WITH c AS (SELECT 'c' AS x) SELECT 1 FROM c WHERE x = held.n)",
+        "1|a,2|b",
+    ),
+    (
+        "DELETE FROM held USING (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s WHERE EXISTS (SELECT 1 FROM g, LATERAL (SELECT x AS z FROM qc) q WHERE q.z = held.n AND y = 3)",
+        "1|a,3|c",
+    ),
+    (
+        "MERGE INTO held USING (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s ON held.id = 9 WHEN NOT MATCHED THEN INSERT VALUES (7, (SELECT max(x) FROM g))",
+        "1|a,2|b,3|c,7|b",
+    ),
+    (
+        "UPDATE held SET n = (SELECT max(x) || 'p' FROM g) FROM (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s WHERE held.id = 3",
+        "1|a,2|b,3|bp",
+    ),
+];
+
 /// Writes that name a column which their source has twice.
 const AMBIGUOUS: [&str; 5] = [
     "UPDATE held SET n = s.x FROM (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s",
@@ -260,6 +370,23 @@ const AMBIGUOUS: [&str; 5] = [
     "DELETE FROM held USING (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s RETURNING s.x",
     "MERGE INTO held USING (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s \
      ON held.id = s.id WHEN MATCHED THEN DELETE",
+];
+
+/// The same in a subquery, none of whose own relations has the name, and below
+/// a table with a partial column list.
+const AMBIGUOUS_INSIDE: [&str; 12] = [
+    "DELETE FROM held USING (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s WHERE EXISTS (SELECT 1 FROM qc WHERE x = held.n)",
+    "UPDATE held SET n = (SELECT x || 'p' FROM qc) FROM (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s WHERE held.id = 3",
+    "UPDATE held SET (id, n) = (SELECT 9, x FROM qc) FROM (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s WHERE held.id = 3",
+    "MERGE INTO held USING (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s ON held.id = 9 WHEN NOT MATCHED THEN INSERT VALUES (7, (SELECT x FROM qc))",
+    "MERGE INTO held USING (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s ON held.id = 1 WHEN MATCHED AND EXISTS (SELECT 1 FROM qc WHERE x = 'a') THEN DELETE",
+    "DELETE FROM held USING (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s WHERE held.id = 1 RETURNING (SELECT x FROM qc)",
+    "WITH s AS (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) DELETE FROM held USING s WHERE EXISTS (SELECT 1 FROM qc WHERE x = held.n)",
+    "DELETE FROM held USING (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s WHERE EXISTS (SELECT 1 FROM (SELECT x AS z FROM qc) q)",
+    "DELETE FROM held USING (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s WHERE EXISTS (SELECT 1 FROM g, (SELECT x AS z FROM qc) q WHERE q.z = held.n)",
+    "DELETE FROM held USING (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s WHERE EXISTS (SELECT 1 FROM qc WHERE num = 0 UNION ALL SELECT 2 FROM qc WHERE x = held.n)",
+    "DELETE FROM held USING (SELECT gi.*, h.* FROM gi JOIN gi h ON gi.id < h.id) s WHERE EXISTS (WITH c AS (SELECT x AS z FROM qc) SELECT 1 FROM c)",
+    "DELETE FROM held USING (SELECT p.*, q.* FROM qc p(c0) JOIN qc q(c1) ON p.c0 = q.c1) s WHERE held.id = s.\"Num\"",
 ];
 
 fn text(rows: &[Vec<Value>]) -> String {
@@ -296,6 +423,21 @@ fn outcomes<'sql>(
         .iter()
         .map(|(write, _)| (*write, outcome(&fixture, write, read)))
         .collect()
+}
+
+/// Whether each write is refused as ambiguous, and the rows it leaves.
+fn refusals<'sql>(label: &str, writes: &[&'sql str]) -> Vec<(&'sql str, bool, String)> {
+    let fixture = sql_fixture(label, &SETUP);
+    let refusal = |write: &&'sql str| {
+        for statement in RESET {
+            fixture.execute(statement).expect(statement);
+        }
+        let ambiguous = fixture
+            .execute(write)
+            .is_err_and(|error| error.to_string().contains("ambiguous"));
+        (*write, ambiguous, text(&fixture.rows(HELD)))
+    };
+    writes.iter().map(refusal).collect()
 }
 
 fn expected<'sql>(writes: &[(&'sql str, &str)]) -> Vec<(&'sql str, String)> {
@@ -368,6 +510,42 @@ fn should_write_by_the_declared_id_of_a_join() {
 }
 
 #[test]
+fn should_write_by_a_declared_id_that_a_derived_table_passes_on() {
+    // Arrange
+    let expected = expected(&PASSED_ON_IDS);
+
+    // Act
+    let found = outcomes("starred-source-passed-on", HELD, &PASSED_ON_IDS);
+
+    // Assert
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn should_write_from_a_source_that_repeats_an_unused_name() {
+    // Arrange
+    let expected = expected(&UNUSED_REPEATS);
+
+    // Act
+    let found = outcomes("starred-source-unused", HELD, &UNUSED_REPEATS);
+
+    // Assert
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn should_read_the_own_column_of_a_subquery_before_a_repeated_one() {
+    // Arrange
+    let expected = expected(&INNER_NAMES);
+
+    // Act
+    let found = outcomes("starred-source-inner", HELD, &INNER_NAMES);
+
+    // Assert
+    assert_eq!(found, expected);
+}
+
+#[test]
 fn should_write_from_a_starred_source_with_every_statement() {
     // Arrange
     let expected = expected(&REPORTED);
@@ -398,19 +576,22 @@ fn should_return_each_column_of_a_source_that_repeats_a_name() {
 #[test]
 fn should_refuse_a_name_that_the_source_has_twice() {
     // Arrange
-    let fixture = sql_fixture("starred-source-ambiguous", &SETUP);
     let expected = AMBIGUOUS.map(|write| (write, true, "1|a,2|b,3|c".to_owned()));
 
     // Act
-    let found = AMBIGUOUS.map(|write| {
-        for statement in RESET {
-            fixture.execute(statement).expect(statement);
-        }
-        let ambiguous = fixture
-            .execute(write)
-            .is_err_and(|error| error.to_string().contains("ambiguous"));
-        (write, ambiguous, text(&fixture.rows(HELD)))
-    });
+    let found = refusals("starred-source-ambiguous", &AMBIGUOUS);
+
+    // Assert
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn should_refuse_a_name_in_a_subquery_that_the_source_has_twice() {
+    // Arrange
+    let expected = AMBIGUOUS_INSIDE.map(|write| (write, true, "1|a,2|b,3|c".to_owned()));
+
+    // Act
+    let found = refusals("starred-source-ambiguous-inside", &AMBIGUOUS_INSIDE);
 
     // Assert
     assert_eq!(found, expected);

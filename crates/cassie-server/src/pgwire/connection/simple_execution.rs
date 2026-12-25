@@ -64,6 +64,7 @@ pub(super) async fn run_batch(
     let statement_count = statements.len();
     let standalone = statement_count == 1;
     let mut active = None;
+    let mut implicit_owner = None;
     for (index, (statement, parsed)) in statements.into_iter().zip(parsed).enumerate() {
         operation = session.with_new_wire_operation();
         let session = &operation;
@@ -114,9 +115,19 @@ pub(super) async fn run_batch(
             .commit_trace
             .statement_finished(trace, session, succeeded);
         match result? {
-            StatementOutcome::Succeeded(completion) => active = completion,
+            StatementOutcome::Succeeded(completion) => {
+                active = completion;
+                implicit_owner = (index + 1 < statement_count && session.is_implicit_transaction())
+                    .then(|| session.clone());
+            }
             StatementOutcome::Failed => {
-                transactions::fail_owned_query(runtime, state, session).await;
+                // Rejected admission has no owner. The previous statement in
+                // this message can still retire its own implicit transaction.
+                let owner = implicit_owner
+                    .as_ref()
+                    .filter(|_| session.operation_was_rejected())
+                    .unwrap_or(session);
+                transactions::fail_owned_query(runtime, state, owner).await;
                 break;
             }
         }
@@ -407,8 +418,9 @@ fn transaction_block_warning(
     parsed: &ParsedStatement,
     standalone: bool,
 ) -> Option<WireNotice> {
-    let in_block = session.is_transaction_failed()
-        || (session.is_transaction_active() && !session.is_implicit_transaction());
+    let active = session.is_transaction_active();
+    let in_block =
+        session.is_transaction_failed() || (active && !session.is_implicit_transaction());
     if in_block {
         return None;
     }
@@ -418,10 +430,8 @@ fn transaction_block_warning(
         ),
         QueryStatement::Transaction(statement)
             if !statement.chain
-                && matches!(
-                    statement.action,
-                    TransactionAction::Commit | TransactionAction::Rollback
-                ) =>
+                && (matches!(statement.action, TransactionAction::Rollback)
+                    || (!active && matches!(statement.action, TransactionAction::Commit))) =>
         {
             Some(WireNotice::warning(
                 "25P01",

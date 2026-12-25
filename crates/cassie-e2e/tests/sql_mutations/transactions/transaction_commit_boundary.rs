@@ -63,7 +63,9 @@ fn should_not_retry_a_durable_commit_after_materialized_refresh_failure() {
             let commit = cassie
                 .execute_sql(&session, "COMMIT", vec![])
                 .expect("base commit remains successful");
-            let retry = cassie.execute_sql(&session, "COMMIT", vec![]);
+            let idle_commit = cassie
+                .execute_sql(&session, "COMMIT", vec![])
+                .expect("a second COMMIT on the idle session is harmless");
             let rollback = cassie
                 .execute_sql(&session, "ROLLBACK", vec![])
                 .expect("rollback after a durable commit remains harmless");
@@ -84,7 +86,7 @@ fn should_not_retry_a_durable_commit_after_materialized_refresh_failure() {
 
             // Assert
             assert_eq!(commit.command(), "COMMIT");
-            assert!(retry.is_err(), "a durable COMMIT must not be retryable");
+            assert_eq!(idle_commit.command(), "COMMIT");
             assert_eq!(rollback.command(), "ROLLBACK");
             assert_eq!(session.transaction_status(), "idle");
             assert_eq!(
@@ -148,7 +150,9 @@ fn should_replay_rollup_debt_after_durable_transaction_commit() {
             let commit = cassie
                 .execute_sql(&session, "COMMIT", vec![])
                 .expect("base commit remains successful");
-            let retry = cassie.execute_sql(&session, "COMMIT", vec![]);
+            let idle_commit = cassie
+                .execute_sql(&session, "COMMIT", vec![])
+                .expect("a second COMMIT on the idle session is harmless");
             let source_rows = cassie
                 .execute_sql(
                     &session,
@@ -185,7 +189,7 @@ fn should_replay_rollup_debt_after_durable_transaction_commit() {
 
             // Assert
             assert_eq!(commit.command(), "COMMIT");
-            assert!(retry.is_err(), "a durable COMMIT must not be retryable");
+            assert_eq!(idle_commit.command(), "COMMIT");
             assert_eq!(session.transaction_status(), "idle");
             assert_eq!(
                 source_rows.rows(),

@@ -642,6 +642,7 @@ impl Midge {
                 .scan(&Query::new().prefix(prefix.clone().into()))
                 .map_err(CassieError::from)?
             {
+                self.record_query_scan_entry();
                 super::NativePublicationControlScope::check_current()?;
                 let (key, _) = entry.map_err(CassieError::from)?;
                 let Some(id) = key_encoding::utf8_suffix_after_prefix(&key, &prefix) else {
@@ -664,6 +665,7 @@ impl Midge {
                 .scan(&Query::new().prefix(prefix.clone().into()))
                 .map_err(CassieError::from)?
             {
+                self.record_query_scan_entry();
                 super::NativePublicationControlScope::check_current()?;
                 let (key, raw) = entry.map_err(CassieError::from)?;
                 let Some(id) = key_encoding::utf8_suffix_after_prefix(&key, &prefix) else {

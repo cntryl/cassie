@@ -448,16 +448,19 @@ pub(super) fn definition_by_oid(
         })
 }
 
-/// Whether the UNIQUE flag of a column belongs to a constraint of its own. A
-/// UNIQUE over the primary key's columns in the key's order is the key itself,
-/// as PostgreSQL merges the two; any other one is listed, also when it shares
+/// Whether the UNIQUE flag of a column belongs to a constraint of its own. Earlier
+/// versions kept the flag of a UNIQUE that repeats the primary key's columns in
+/// the key's order, without a name of its own. It is the key itself, as
+/// PostgreSQL merges the two. Any other one is listed, also when it shares
 /// columns with the key.
 fn lists_unique(
     constraints: &[FieldConstraint],
     collection: &str,
     constraint: &FieldConstraint,
 ) -> bool {
-    if !(constraint.unique && constraint.primary_key) {
+    let has_own_name =
+        constraint.unique_name.is_some() && constraint.unique_name != constraint.primary_key_name;
+    if !constraint.unique || !constraint.primary_key || has_own_name {
         return constraint.unique;
     }
     let name = pg_constraint_name(collection, constraint, ConstraintKind::Unique);

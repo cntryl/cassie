@@ -22,7 +22,9 @@ pub(crate) use cassie_core::catalog::{
     DOMAIN_TYPE_FORMAT_VERSION, ENUM_TYPE_FORMAT_VERSION,
 };
 pub(crate) use cassie_sql::catalog_declarations::{IndexKind, IndexMeta, ProjectionMeta};
-pub(crate) use cassie_sql::composite_unique::enforces_single_column_uniqueness;
+pub(crate) use cassie_sql::composite_unique::{
+    enforces_single_column_uniqueness, single_column_keys,
+};
 pub(crate) use cassie_sql::rollup_declarations::RollupMeta;
 pub(crate) use cassie_sql::routine_declarations::{
     ExtensionMeta, FunctionMeta, ProcedureMeta, ViewMeta,

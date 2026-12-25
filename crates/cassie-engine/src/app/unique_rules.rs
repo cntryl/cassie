@@ -442,12 +442,7 @@ impl Cassie {
                 without_keys: Some(indexes.swap_remove(at)),
             });
         }
-        let enforced = constraints
-            .iter()
-            .filter(|constraint| {
-                crate::catalog::enforces_single_column_uniqueness(constraint, &constraints)
-            })
-            .collect::<Vec<_>>();
+        let enforced = crate::catalog::single_column_keys(&constraints);
         if enforced.is_empty() && indexes.is_empty() {
             return Ok(UniqueRules::default());
         }
@@ -465,7 +460,7 @@ impl Cassie {
                 .collect(),
         };
         let mut rules = Vec::with_capacity(enforced.len() + indexes.len());
-        for constraint in enforced {
+        for constraint in &enforced {
             let nulls_are_equal = nulls_are_equal(constraint);
             // Exact JSONB keys exist only in the index that backs the constraint.
             let backing = indexes

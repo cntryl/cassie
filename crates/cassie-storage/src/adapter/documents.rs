@@ -520,13 +520,7 @@ impl Midge {
         if let Some((schema, row_schema, constraints)) = schema_override {
             context.schema = schema.clone();
             context.row_schema = row_schema.clone();
-            context.unique_constraints = constraints
-                .iter()
-                .filter(|constraint| {
-                    crate::catalog::enforces_single_column_uniqueness(constraint, constraints)
-                })
-                .cloned()
-                .collect();
+            context.unique_constraints = crate::catalog::single_column_keys(constraints);
         }
         Ok(context)
     }
@@ -577,14 +571,7 @@ impl Midge {
             .filter(|index| index.kind == IndexKind::FullText)
             .cloned()
             .collect::<Vec<_>>();
-        let loaded = self.load_constraints(collection)?;
-        let constraints = loaded
-            .iter()
-            .filter(|constraint| {
-                crate::catalog::enforces_single_column_uniqueness(constraint, &loaded)
-            })
-            .cloned()
-            .collect::<Vec<_>>();
+        let constraints = crate::catalog::single_column_keys(&self.load_constraints(collection)?);
         let constraints = cassie_sql::declarations::rebind_field_constraints::<A>(constraints);
         let needs_existing_payload = !constraints.is_empty()
             || !unique_scalar_indexes.is_empty()

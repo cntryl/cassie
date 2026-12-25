@@ -71,6 +71,7 @@ pub(super) fn alter_table_add_column(
     )?;
 
     let mut named = constraints.to_vec();
+    super::constraint_names::merge_repeated_primary_key(table, &mut named);
     if !existing {
         super::constraint_names::name_created_keys(cassie, table, &mut named)?;
     }

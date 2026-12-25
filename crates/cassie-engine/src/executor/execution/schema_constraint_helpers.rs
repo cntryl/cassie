@@ -96,14 +96,13 @@ pub(in crate::executor::execution) fn assign_constraint_identities(
                 constraint.primary_key_oid = Some(oid(0, name)?);
             }
         }
-        if constraint.primary_key && !composite_primary_key && constraint.unique {
-            // A redundant UNIQUE on this sole primary key column is merged
-            // into the primary key, including its diagnostic identity.
-            constraint
-                .unique_name
-                .clone_from(&constraint.primary_key_name);
-            constraint.unique_oid = constraint.primary_key_oid;
-        } else if constraint.unique {
+        // Earlier versions stored a UNIQUE that repeats a one-column primary key
+        // without a name. The key stands for it.
+        if constraint.unique
+            && (!constraint.primary_key
+                || composite_primary_key
+                || constraint.unique_name.is_some())
+        {
             let name = constraint.unique_name.clone().unwrap_or_else(|| {
                 crate::catalog::generated_constraint_name(table, &constraint.field, "UNIQUE")
             });
@@ -330,6 +329,7 @@ pub(super) fn alter_table_drop_constraint(
         );
     }
     assign_constraint_identities(cassie, table, &[], &mut constraints)?;
+    let had_primary_key = has_primary_key(&constraints);
     let plan =
         ddl::plan_constraint_drop(table, constraints, name, if_exists).map_err(|message| {
             QueryError::Cassie(cassie_runtime::CassieError::from(
@@ -339,16 +339,21 @@ pub(super) fn alter_table_drop_constraint(
     let Some(plan) = plan else {
         return Ok(());
     };
-    super::schema_foreign_keys::reject_referenced_constraint_drop(
-        cassie,
-        table,
-        name,
-        &plan.constrained_unique_fields,
-    )?;
+    // A foreign key depends on the primary key of a column that also has a
+    // UNIQUE constraint, so only the latter can go.
+    let mut depended = plan.constrained_unique_fields.clone();
+    if !had_primary_key || has_primary_key(&plan.remaining_constraints) {
+        depended = ddl::unique_fields_without_constraints(&plan.remaining_constraints, depended);
+    }
+    super::schema_foreign_keys::reject_referenced_constraint_drop(cassie, table, name, &depended)?;
     for index in save_without_constraint(cassie, table, plan)? {
         drop_constraint_index(cassie, table, &index)?;
     }
     Ok(())
+}
+
+fn has_primary_key(constraints: &[FieldConstraint]) -> bool {
+    constraints.iter().any(|constraint| constraint.primary_key)
 }
 
 /// Drops the UNIQUE constraints whose index covers `field`, which is about to

@@ -407,6 +407,7 @@ fn prepare_table_definition(
         .iter()
         .flat_map(|field| field.constraints.iter().cloned())
         .collect::<Vec<_>>();
+    super::schema_command::constraint_names::merge_repeated_primary_key(table, &mut constraints);
     super::schema_command::constraint_names::name_created_keys(cassie, table, &mut constraints)?;
     super::schema_command::schema_constraint_helpers::name_constraints(
         table,

@@ -291,10 +291,7 @@ enum Arbiter {
 fn named_arbiter(catalog: &Catalog, table: &str, name: &str) -> Result<Arbiter, CassieError> {
     let local = crate::catalog::local_name(table);
     let constraints = catalog.get_constraints(table);
-    for constraint in &constraints {
-        if !crate::catalog::enforces_single_column_uniqueness(constraint, &constraints) {
-            continue;
-        }
+    for constraint in crate::catalog::single_column_keys(&constraints) {
         let postgres_name = if constraint.primary_key {
             format!("{local}_pkey")
         } else {
@@ -305,7 +302,7 @@ fn named_arbiter(catalog: &Catalog, table: &str, name: &str) -> Result<Arbiter, 
             .eq_ignore_ascii_case(name)
             || postgres_name.eq_ignore_ascii_case(name)
         {
-            return Ok(Arbiter::Fields(vec![constraint.field.clone()]));
+            return Ok(Arbiter::Fields(vec![constraint.field]));
         }
     }
     let indexes = crate::catalog::composite_unique_indexes(table, &constraints)

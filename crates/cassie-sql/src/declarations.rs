@@ -398,6 +398,14 @@ impl<A> FieldConstraint<A> {
         .any(|held| held == name)
     }
 
+    pub fn clear_unique(&mut self) {
+        self.unique = false;
+        self.unique_null_policy = cassie_core::catalog::declarations::UniqueNullPolicy::Distinct;
+        self.unique_name = None;
+        self.unique_oid = None;
+        self.unique_ordinal = None;
+    }
+
     pub fn clear_foreign_key(&mut self) {
         self.references_table = None;
         self.references_field = None;

@@ -162,6 +162,31 @@ pub fn enforces_single_column_uniqueness<A>(
         || (constraint.unique && !is_composite_unique_member(constraint, constraints))
 }
 
+/// The rules of `constraints` that make a column unique on their own. A column
+/// can have a part in the primary key and in a UNIQUE constraint. Its record then
+/// keeps only the rule that is meant here, which
+/// [`FieldConstraint::unique_constraint_name`] names: the key, if the column is
+/// all of it, else the UNIQUE.
+#[must_use]
+pub fn single_column_keys<A: Clone>(constraints: &[FieldConstraint<A>]) -> Vec<FieldConstraint<A>> {
+    constraints
+        .iter()
+        .filter(|constraint| enforces_single_column_uniqueness(constraint, constraints))
+        .map(|constraint| {
+            let mut key = constraint.clone();
+            if is_composite_primary_key_member(constraint, constraints) {
+                key.primary_key = false;
+                key.primary_key_name = None;
+                key.primary_key_oid = None;
+                key.primary_key_ordinal = None;
+            } else if key.primary_key {
+                key.clear_unique();
+            }
+            key
+        })
+        .collect()
+}
+
 /// Unique scalar indexes backing composite PRIMARY KEY constraints.
 #[must_use]
 pub fn composite_primary_key_indexes<A>(

@@ -57,6 +57,87 @@ pub(super) fn name_added_constraint(
     Ok(())
 }
 
+/// Merges each UNIQUE that repeats the primary key of a new table or column into
+/// the key, as PostgreSQL does: one over the columns of the key in its order,
+/// without INCLUDE columns or `NULLS NOT DISTINCT`. A key without a name takes
+/// that of the UNIQUE. One that a later `ALTER TABLE` adds is not merged.
+pub(in crate::executor::execution) fn merge_repeated_primary_key(
+    table: &str,
+    constraints: &mut Vec<FieldConstraint>,
+) {
+    let mut key = constraints
+        .iter()
+        .filter(|entry| entry.primary_key)
+        .map(|entry| (entry.primary_key_ordinal, entry.field.clone()))
+        .collect::<Vec<_>>();
+    key.sort_by_key(|(ordinal, _)| *ordinal);
+    if key.is_empty() {
+        return;
+    }
+    let rules = constraints.as_slice();
+    let mut repeated = rules
+        .iter()
+        .map(|entry| entry.unique && repeats_key(entry, rules, &key))
+        .collect::<Vec<_>>()
+        .into_iter();
+
+    // The parser names a key of several columns, so its usual names count as none.
+    let relation = local_name(table);
+    let columns = key.iter().map(|(_, column)| column_name(column));
+    let usual_unique = format!("{relation}_{}_key", columns.collect::<Vec<_>>().join("_"));
+    let usual_key = format!("{relation}_pkey");
+    let several = key.len() > 1;
+    let mut declared = None;
+    constraints.retain_mut(|entry| {
+        if !repeated.next().unwrap_or(false) {
+            return true;
+        }
+        if declared.is_none() {
+            let name = entry.unique_name.take();
+            declared = name.filter(|name| !several || *name != usual_unique);
+        }
+        entry.clear_unique();
+        // A record beside that of the key has nothing but the UNIQUE.
+        entry.primary_key
+    });
+    let Some(declared) = declared else {
+        return;
+    };
+    for entry in constraints.iter_mut().filter(|entry| entry.primary_key) {
+        let name = &mut entry.primary_key_name;
+        if name
+            .as_ref()
+            .is_none_or(|name| several && *name == usual_key)
+        {
+            *name = Some(declared.clone());
+        }
+    }
+}
+
+/// Whether the UNIQUE of `entry` has the columns of the primary key `key`.
+fn repeats_key(
+    entry: &FieldConstraint,
+    constraints: &[FieldConstraint],
+    key: &[(Option<u32>, String)],
+) -> bool {
+    let mut members = if entry.unique_name.is_some() {
+        constraints
+            .iter()
+            .filter(|other| other.unique && other.unique_name == entry.unique_name)
+            .collect::<Vec<_>>()
+    } else {
+        vec![entry]
+    };
+    members.sort_by_key(|member| member.unique_ordinal);
+    members.iter().all(|member| {
+        member.unique_null_policy == crate::catalog::UniqueNullPolicy::Distinct
+            && member.constraint_index_include_fields.is_empty()
+    }) && members
+        .iter()
+        .map(|member| &member.field)
+        .eq(key.iter().map(|(_, column)| column))
+}
+
 /// Gives the keys that a new `table` leaves unnamed a number after their usual
 /// name when another relation of the schema has that name. The parser names a
 /// key of several columns, so its usual name counts as none.

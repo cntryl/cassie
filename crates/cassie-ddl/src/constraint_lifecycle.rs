@@ -3,13 +3,12 @@
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
-use cassie_core::catalog::declarations::UniqueNullPolicy;
 use cassie_core::catalog::scope::{canonical_identifier_component, local_name};
 use cassie_sql::catalog_declarations::{IndexKind, IndexMeta};
 use cassie_sql::column_identifier::ColumnIdentifierPath;
 use cassie_sql::composite_unique::{
     composite_primary_key_constraints, composite_unique_constraints,
-    is_composite_primary_key_member,
+    enforces_single_column_uniqueness, is_composite_primary_key_member,
 };
 use cassie_sql::declarations::{generated_constraint_name, FieldConstraint, NotNullOwnership};
 
@@ -230,11 +229,7 @@ pub fn plan_constraint_drop<A>(
 }
 
 fn clear_unique<A>(constraint: &mut FieldConstraint<A>) {
-    constraint.unique = false;
-    constraint.unique_null_policy = UniqueNullPolicy::Distinct;
-    constraint.unique_name = None;
-    constraint.unique_oid = None;
-    constraint.unique_ordinal = None;
+    constraint.clear_unique();
     constraint.constraint_index_include_fields.clear();
     constraint.constraint_index_options.clear();
 }
@@ -419,11 +414,9 @@ pub fn constraint_index_drop_error<A>(
     let required_by_primary_key = constraints.iter().any(|constraint| {
         constraint.primary_key && is_index(&primary_key_index_name(table, constraint))
     });
-    let required_by_unique_constraint = constraints.iter().any(|constraint| {
-        constraint.unique
-            && !constraint.primary_key
-            && is_index(&constraint.unique_constraint_name(table))
-    });
+    let required_by_unique_constraint = constraints
+        .iter()
+        .any(|constraint| constraint.unique && is_index(&constraint.unique_constraint_name(table)));
     if required_by_primary_key || required_by_unique_constraint {
         Some(format!(
             "cannot drop index '{local}' because constraint '{local}' on '{table}' requires it; drop the constraint instead"
@@ -795,7 +788,8 @@ fn constraint_is_populated<A>(constraint: &FieldConstraint<A>) -> bool {
         || constraint.compression.is_some()
 }
 
-/// Select reservations to release once inbound foreign keys and graph keys pass.
+/// The columns of `candidates` that no remaining rule makes unique on their own.
+/// Their reservations are released once inbound foreign keys and graph keys pass.
 #[must_use]
 pub fn unique_fields_without_constraints<A>(
     constraints: &[FieldConstraint<A>],
@@ -806,7 +800,7 @@ pub fn unique_fields_without_constraints<A>(
         .filter(|field| {
             !constraints.iter().any(|constraint| {
                 ColumnIdentifierPath::same_stored_field(&constraint.field, field)
-                    && (constraint.unique || constraint.primary_key)
+                    && enforces_single_column_uniqueness(constraint, constraints)
             })
         })
         .collect()
@@ -861,8 +855,9 @@ fn constraint_index_to_drop<A>(
             constraints
                 .iter()
                 .find(|constraint| {
+                    // An unnamed UNIQUE of a primary key column has the key's index.
                     constraint.unique
-                        && !constraint.primary_key
+                        && (!constraint.primary_key || constraint.unique_name.is_some())
                         && names.matches(
                             ConstraintKind::Unique,
                             &constraint.field,

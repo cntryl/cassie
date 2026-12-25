@@ -582,6 +582,10 @@ fn update_subscript_type(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<crate::types::DataType, CassieError> {
+    if *data_type == DataType::Jsonb {
+        super::array_subscripts::validate_jsonb(&mut target.subscripts, types, catalog, context)?;
+        return Ok(DataType::Jsonb);
+    }
     let crate::types::DataType::Array(element_type) = data_type else {
         return Err(CassieError::Planner(format!(
             "UPDATE array subscript target '{field}' is not an array"

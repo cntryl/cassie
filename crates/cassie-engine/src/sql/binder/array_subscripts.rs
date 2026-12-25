@@ -15,22 +15,7 @@ pub(super) fn validate(
     super::boolean_contexts::validate_expression_for_subscript(array, types, catalog, context)?;
     let array_type = types.expression_type(array);
     if array_type == Some(DataType::Jsonb) {
-        for subscript in subscripts {
-            if matches!(subscript, ArraySubscript::Slice { .. }) {
-                return Err(cassie_runtime::DiagnosticError::new(
-                    "42804",
-                    "JSONB subscripting does not support slices",
-                )
-                .into());
-            }
-            let ArraySubscript::Index(index) = subscript else {
-                unreachable!("JSONB slices rejected above");
-            };
-            super::boolean_contexts::validate_expression_for_subscript(
-                index, types, catalog, context,
-            )?;
-        }
-        return Ok(());
+        return validate_jsonb(subscripts, types, catalog, context);
     }
     if let Some(data_type) = array_type
         .as_ref()
@@ -68,6 +53,25 @@ pub(super) fn validate(
                 }
             }
         }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_jsonb(
+    subscripts: &mut [ArraySubscript],
+    types: &ResultTypes,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    for subscript in subscripts {
+        let ArraySubscript::Index(index) = subscript else {
+            return Err(cassie_runtime::DiagnosticError::new(
+                "42804",
+                "JSONB subscripting does not support slices",
+            )
+            .into());
+        };
+        super::boolean_contexts::validate_expression_for_subscript(index, types, catalog, context)?;
     }
     Ok(())
 }

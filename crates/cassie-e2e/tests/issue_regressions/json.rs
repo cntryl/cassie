@@ -52,7 +52,7 @@ fn should_decode_raw_json_documents_in_returning_or_excluded() {
     ]);
     let script = [
         sql(
-            r#"INSERT INTO d VALUES (1, '{"c": 3, "a": 4}', '{"c": 3, "a": 4}') ON CONFLICT \
+            r#"INSERT INTO d VALUES (1, '{"c": 3, "a": 4}', '{"c": 3, "a": 4}') ON CONFLICT
              (id) DO UPDATE SET j = excluded.j, jb = excluded.jb RETURNING j, jb"#,
         )
         .returns(&[r#"{"c": 3, "a": 4}|{"a": 4, "c": 3}"#]),

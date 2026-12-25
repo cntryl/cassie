@@ -2,7 +2,6 @@ use std::time::Instant;
 
 use serde_json::json;
 
-use super::super::fulltext_read::SearchProjectionColumn;
 use super::super::BinaryOp;
 use super::*;
 use crate::config::CassieRuntimeLimits;
@@ -33,24 +32,23 @@ fn schema() -> CollectionSchema {
 
 fn spec() -> FulltextFilteredReadSpec {
     let query = SearchQueryInput::new("alpha", SearchSyntax::Terms);
-    let column = |name: &str, output_name: &str| SearchProjectionColumn {
+    let column = |name: &str, output_name: &str| SearchProjection::Column {
         name: name.to_owned(),
         output_name: output_name.to_owned(),
     };
     FulltextFilteredReadSpec {
         collection: "docs".to_owned(),
         text_field: "body".to_owned(),
-        query: query.clone(),
-        columns: vec![
+        query,
+        projection: vec![
             column("made", "first"),
             column("_id", "_id"),
             column("made", "second"),
+            SearchProjection::Snippet {
+                field: "body".to_owned(),
+                output_name: "part".to_owned(),
+            },
         ],
-        snippets: vec![SearchSnippetProjection {
-            field: "body".to_owned(),
-            query,
-            output_name: "part".to_owned(),
-        }],
         score_column: "s".to_owned(),
         residual_filter: None,
         limit: None,

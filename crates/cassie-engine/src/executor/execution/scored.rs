@@ -460,8 +460,7 @@ pub(super) struct FulltextFilteredReadSpec {
     pub(super) collection: String,
     pub(super) text_field: String,
     pub(super) query: SearchQueryInput,
-    pub(super) columns: Vec<fulltext_read::SearchProjectionColumn>,
-    pub(super) snippets: Vec<fulltext_read::SearchSnippetProjection>,
+    pub(super) projection: Vec<fulltext_read::SearchProjection>,
     pub(super) score_column: String,
     pub(super) residual_filter: Option<Expr>,
     limit: Option<usize>,
@@ -550,16 +549,8 @@ pub(super) fn fulltext_filtered_read_spec(
     let QuerySource::Collection(collection) = &plan.source else {
         return None;
     };
-    let (columns, snippets, function, score_column) =
+    let (projection, text_field, query, score_column) =
         fulltext_filtered_projection(plan.projection.as_slice(), params)?;
-    let (text_field, query) = search_function_args_with_params(function, params)?;
-    if snippets.iter().any(|snippet| {
-        crate::sql::ColumnIdentifierPath::reference_field_key(&snippet.field)
-            != crate::sql::ColumnIdentifierPath::reference_field_key(&text_field)
-            || snippet.query != query
-    }) {
-        return None;
-    }
     let residual_filter = match fulltext_read::extract_fulltext_residual_filter(
         plan.filter.as_ref()?,
         &text_field,
@@ -584,8 +575,7 @@ pub(super) fn fulltext_filtered_read_spec(
         collection: collection.to_string(),
         text_field,
         query,
-        columns,
-        snippets,
+        projection,
         score_column,
         residual_filter,
         limit,
@@ -593,13 +583,13 @@ pub(super) fn fulltext_filtered_read_spec(
     })
 }
 
-fn fulltext_filtered_projection<'a>(
-    projection: &'a [SelectItem],
+fn fulltext_filtered_projection(
+    projection: &[SelectItem],
     params: &[Value],
 ) -> Option<(
-    Vec<fulltext_read::SearchProjectionColumn>,
-    Vec<fulltext_read::SearchSnippetProjection>,
-    &'a FunctionCall,
+    Vec<fulltext_read::SearchProjection>,
+    String,
+    SearchQueryInput,
     String,
 )> {
     let (last, columns) = projection.split_last()?;
@@ -613,12 +603,12 @@ fn fulltext_filtered_projection<'a>(
     if !function.name.eq_ignore_ascii_case("search_score") {
         return None;
     }
-    let mut projected_columns = Vec::new();
-    let mut snippets = Vec::new();
+    let (text_field, query) = search_function_args_with_params(function, params)?;
+    let mut projected = Vec::with_capacity(columns.len());
     for item in columns {
         match item {
             SelectItem::Column { name, alias } => {
-                projected_columns.push(fulltext_read::SearchProjectionColumn {
+                projected.push(fulltext_read::SearchProjection::Column {
                     name: name.clone(),
                     output_name: alias.clone().unwrap_or_else(|| name.clone()),
                 });
@@ -626,24 +616,30 @@ fn fulltext_filtered_projection<'a>(
             SelectItem::Function { function, alias }
                 if function.name.eq_ignore_ascii_case("snippet") =>
             {
-                let (field, query) = search_query_function_args(function, "snippet", params)?;
-                snippets.push(fulltext_read::SearchSnippetProjection {
+                let (field, snippet_query) =
+                    search_query_function_args(function, "snippet", params)?;
+                if crate::sql::ColumnIdentifierPath::reference_field_key(&field)
+                    != crate::sql::ColumnIdentifierPath::reference_field_key(&text_field)
+                    || snippet_query != query
+                {
+                    return None;
+                }
+                projected.push(fulltext_read::SearchProjection::Snippet {
                     field,
-                    query,
                     output_name: alias.clone().unwrap_or_else(|| function.name.clone()),
                 });
             }
             _ => return None,
         }
     }
-    if projected_columns.is_empty() && snippets.is_empty() {
+    if projected.is_empty() {
         return None;
     }
 
     Some((
-        projected_columns,
-        snippets,
-        function,
+        projected,
+        text_field,
+        query,
         score_alias.clone().unwrap_or_else(|| function.name.clone()),
     ))
 }

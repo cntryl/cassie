@@ -42,12 +42,12 @@ impl RankedFilteredTopKSpec {
     /// Whether ranking candidates must be fetched to produce the answer.
     fn needs_row_fetch(&self) -> bool {
         self.read.residual_filter.is_some()
-            || !self.read.snippets.is_empty()
-            || self
-                .read
-                .columns
-                .iter()
-                .any(|column| !crate::types::row_identity::is_row_identity_column(&column.name))
+            || self.read.projection.iter().any(|item| match item {
+                fulltext_read::SearchProjection::Column { name, .. } => {
+                    !crate::types::row_identity::is_row_identity_column(name)
+                }
+                fulltext_read::SearchProjection::Snippet { .. } => true,
+            })
     }
 }
 

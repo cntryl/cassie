@@ -4,7 +4,7 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use super::fulltext_read::SearchSnippetProjection;
+use super::fulltext_read::SearchProjection;
 use super::{
     filter, scan, AnalyzerConfig, BatchRow, Cassie, CassieSession, CollectionSchema, DataType,
     Expr, FulltextFilteredReadSpec, FunctionMeta, HashMap, QueryError, Value,
@@ -141,16 +141,18 @@ impl<'a> OutputRows<'a> {
     ) -> Result<Self, QueryError> {
         let declares_id = schema.is_some_and(CollectionSchema::declares_id);
         let sources = spec
-            .columns
+            .projection
             .iter()
-            .map(|column| column.name.clone())
+            .filter_map(|item| match item {
+                SearchProjection::Column { name, .. } => Some(name.clone()),
+                SearchProjection::Snippet { .. } => None,
+            })
             .collect::<Vec<_>>();
         let columns = scan::RowTemplate::projected(&sources, schema);
         let names = spec
-            .columns
+            .projection
             .iter()
-            .map(|column| &column.output_name)
-            .chain(spec.snippets.iter().map(|snippet| &snippet.output_name))
+            .map(SearchProjection::output_name)
             .chain([&spec.score_column])
             .map(ColumnName::from)
             .collect::<Vec<_>>();
@@ -173,24 +175,21 @@ impl<'a> OutputRows<'a> {
 
     /// Bytes of the row that [`Self::row`] builds, without what rows share.
     fn row_bytes(&self, id: &str, payload: &serde_json::Value) -> Result<usize, CassieError> {
-        let identities = self
-            .spec
-            .columns
-            .iter()
-            .filter(|column| is_identity_reference(&column.name, self.declares_id))
-            .count();
-        // The snippets, the score and each copy of the identity.
-        let added = add(identities, add(self.spec.snippets.len(), 1)?)?;
-        let mut bytes = add(
-            self.columns.row_bytes(id, payload)?,
-            add(
-                mul(added, size_of::<(ColumnName, Value)>())?,
-                mul(identities, id.len())?,
-            )?,
-        )?;
-        for snippet in &self.spec.snippets {
-            let source = snippet_source(payload, snippet).map_or(0, str::len);
-            bytes = add(bytes, source)?;
+        let entry = size_of::<(ColumnName, Value)>();
+        let mut bytes = add(self.columns.row_bytes(id, payload)?, entry)?;
+        for item in &self.spec.projection {
+            let content = match item {
+                SearchProjection::Column { name, .. }
+                    if is_identity_reference(name, self.declares_id) =>
+                {
+                    id.len()
+                }
+                SearchProjection::Column { .. } => continue,
+                SearchProjection::Snippet { field, .. } => {
+                    snippet_source(payload, field).map_or(0, str::len)
+                }
+            };
+            bytes = add(bytes, add(entry, content)?)?;
         }
         Ok(bytes)
     }
@@ -204,18 +203,19 @@ impl<'a> OutputRows<'a> {
         let mut columns = self.columns.row(id, payload).into_values().into_iter();
         let identity = columns.next().unwrap_or(Value::Null);
         let mut values = Vec::with_capacity(self.names.len());
-        for column in &self.spec.columns {
-            values.push(if is_identity_reference(&column.name, self.declares_id) {
-                identity.clone()
-            } else {
-                columns.next().unwrap_or(Value::Null)
+        for item in &self.spec.projection {
+            values.push(match item {
+                SearchProjection::Column { name, .. }
+                    if is_identity_reference(name, self.declares_id) =>
+                {
+                    identity.clone()
+                }
+                SearchProjection::Column { .. } => columns.next().unwrap_or(Value::Null),
+                SearchProjection::Snippet { field, .. } => snippet_source(payload, field)
+                    .map_or(Value::Null, |source| {
+                        Value::String(search.snippet(source, analyzer))
+                    }),
             });
-        }
-        for snippet in &self.spec.snippets {
-            let source = snippet_source(payload, snippet);
-            values.push(source.map_or(Value::Null, |source| {
-                Value::String(search.snippet(source, analyzer))
-            }));
         }
         values.push(Value::Float64(score));
         BatchRow::from_projected_values(self.names.iter().cloned().zip(values).collect())
@@ -231,15 +231,15 @@ fn output_types(
     columns: &[DataType],
 ) -> Vec<DataType> {
     let mut columns = columns.iter().skip(1).cloned();
-    let mut types = Vec::with_capacity(spec.columns.len() + spec.snippets.len() + 1);
-    for column in &spec.columns {
-        types.push(if is_identity_reference(&column.name, declares_id) {
-            DataType::Text
-        } else {
-            columns.next().unwrap_or(DataType::Null)
+    let mut types = Vec::with_capacity(spec.projection.len() + 1);
+    for item in &spec.projection {
+        types.push(match item {
+            SearchProjection::Column { name, .. } if !is_identity_reference(name, declares_id) => {
+                columns.next().unwrap_or(DataType::Null)
+            }
+            _ => DataType::Text,
         });
     }
-    types.extend(spec.snippets.iter().map(|_| DataType::Text));
     types.push(DataType::Float);
     types
 }
@@ -259,11 +259,8 @@ fn header_bytes(names: &[ColumnName], types: &[DataType]) -> Result<usize, Cassi
     Ok(bytes)
 }
 
-fn snippet_source<'a>(
-    payload: &'a serde_json::Value,
-    snippet: &SearchSnippetProjection,
-) -> Option<&'a str> {
-    scan::projected_field_value(payload.as_object()?, &snippet.field)?.as_str()
+fn snippet_source<'a>(payload: &'a serde_json::Value, field: &str) -> Option<&'a str> {
+    scan::projected_field_value(payload.as_object()?, field)?.as_str()
 }
 
 #[cfg(test)]

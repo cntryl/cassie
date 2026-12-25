@@ -22,15 +22,18 @@ mod accounting;
 pub(super) use accounting::persisted_search_context_bytes;
 use accounting::{reserve_analyzed_text, reserve_search_context};
 
-pub(in crate::executor::execution) struct SearchProjectionColumn {
-    pub(in crate::executor::execution) name: String,
-    pub(in crate::executor::execution) output_name: String,
+/// Keep the SQL projection order through both the index and row scan paths.
+pub(in crate::executor::execution) enum SearchProjection {
+    Column { name: String, output_name: String },
+    Snippet { field: String, output_name: String },
 }
 
-pub(in crate::executor::execution) struct SearchSnippetProjection {
-    pub(in crate::executor::execution) field: String,
-    pub(in crate::executor::execution) query: SearchQueryInput,
-    pub(in crate::executor::execution) output_name: String,
+impl SearchProjection {
+    pub(super) fn output_name(&self) -> &String {
+        match self {
+            Self::Column { output_name, .. } | Self::Snippet { output_name, .. } => output_name,
+        }
+    }
 }
 
 struct TokenizedFulltextReadDocument {
@@ -706,24 +709,20 @@ fn publish_filtered_fulltext_metrics(
 /// The columns that the search, the output and the condition beside it read.
 fn fulltext_filtered_scan_fields(spec: &FulltextFilteredReadSpec) -> Vec<String> {
     let mut fields = vec![spec.text_field.clone()];
-    for column in &spec.columns {
-        if is_row_id_column(&column.name)
+    for item in &spec.projection {
+        let name = match item {
+            SearchProjection::Column { name, .. } => name,
+            SearchProjection::Snippet { field, .. } => field,
+        };
+        if is_row_id_column(name)
             || fields.iter().any(|field| {
                 crate::sql::ColumnIdentifierPath::reference_field_key(field)
-                    == crate::sql::ColumnIdentifierPath::reference_field_key(&column.name)
+                    == crate::sql::ColumnIdentifierPath::reference_field_key(name)
             })
         {
             continue;
         }
-        fields.push(column.name.clone());
-    }
-    for snippet in &spec.snippets {
-        if !fields.iter().any(|field| {
-            crate::sql::ColumnIdentifierPath::reference_field_key(field)
-                == crate::sql::ColumnIdentifierPath::reference_field_key(&snippet.field)
-        }) {
-            fields.push(snippet.field.clone());
-        }
+        fields.push(name.clone());
     }
     for column in spec.residual_filter.iter().flat_map(condition_columns) {
         if !fields.iter().any(|field| {

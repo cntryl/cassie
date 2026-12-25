@@ -120,6 +120,34 @@ impl CopyCommandOwner {
         Arc::clone(&self.catalog)
     }
 
+    /// A plain READ COMMITTED command keeps its original descriptor through
+    /// a row wait. The other writer may update cardinality and projection
+    /// maintenance data. A local catalog overlay or a repeatable snapshot
+    /// still requires its exact captured metadata.
+    fn matches_fork_catalog(
+        &self,
+        transaction: &SessionTransactionState,
+        current: &Catalog,
+        controls: &QueryExecutionControls,
+    ) -> Result<bool, CassieError> {
+        let snapshot = self.catalog();
+        if snapshot.matches_transaction_metadata(current, controls)? {
+            return Ok(true);
+        }
+        if transaction.catalog_overlay.is_some()
+            || transaction.repeatable_read.is_some()
+            || snapshot.binding_revision() != current.binding_revision()
+        {
+            return Ok(false);
+        }
+        let Some(database) = snapshot.get_database(&self.database) else {
+            return Ok(false);
+        };
+        // Prove that the live changes are confined to row maintenance. The
+        // command has no pending DDL, so the staged definitions equal the base.
+        current.can_rebase_over_row_writes(snapshot, snapshot, &database, controls)
+    }
+
     fn bind_target_guarded(
         &mut self,
         session: &CassieSession,
@@ -622,10 +650,7 @@ impl CassieSession {
             };
             let overlay = transaction.storage_overlay.lock();
             if current.collection_storage_id(target) != Some(*id)
-                || !owner
-                    .catalog
-                    .catalog()
-                    .matches_transaction_metadata(current, controls)?
+                || !owner.matches_fork_catalog(transaction, current, controls)?
                 || !owner
                     .storage
                     .matches(&overlay, &controls.storage_request())?

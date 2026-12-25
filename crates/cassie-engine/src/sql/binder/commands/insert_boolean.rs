@@ -258,7 +258,7 @@ fn validate_insert_array_targets(
         if !field.is_some_and(|field| matches!(field.data_type, DataType::Array(_))) {
             return Err(cassie_runtime::DiagnosticError::new(
                 "42804",
-                "INSERT array target is not an array".into(),
+                "INSERT array target is not an array".to_string(),
             )
             .into());
         }

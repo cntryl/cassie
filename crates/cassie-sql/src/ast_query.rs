@@ -359,10 +359,7 @@ pub const JSONB_ARRAY_ABSENT_ON_NULL: &str = "__cassie_jsonb_array_absent_on_nul
 #[must_use]
 pub fn window_expression_call<A>(
     function: &FunctionCall<A>,
-) -> Option<(WindowFunctionCall<A>, usize)>
-where
-    A: serde::de::DeserializeOwned,
-{
+) -> Option<(WindowFunctionCall<A>, usize)> {
     if !function
         .name
         .eq_ignore_ascii_case(WINDOW_EXPRESSION_FUNCTION)
@@ -373,7 +370,8 @@ where
     else {
         return None;
     };
-    let call = serde_json::from_str(encoded).ok()?;
+    let call: WindowFunctionCall<()> = serde_json::from_str(encoded).ok()?;
+    let call = crate::attachment::MapAttachment::rebind_attachment::<A>(call);
     Some((call, usize::try_from(*slot).ok()?))
 }
 

@@ -1,10 +1,10 @@
 //! Preserve row admission while temporarily yielding catalog publication.
 
-use super::super::volatile_plan_inspection::{probe_mutation_source, PlanProbe};
 use crate::app::StatementReadScope;
 use crate::app::{Cassie, CassieSession, FailureAuthorityIdentity};
 use crate::catalog::collections::CollectionStorageMode;
 use crate::catalog::{Catalog, FieldConstraint, FunctionMeta, IndexMeta};
+use crate::executor::execution::volatile_plan_inspection::{probe_mutation_source, PlanProbe};
 use crate::executor::filter::catalog_dependencies::{
     call_uses_live_catalog, expression_uses_live_catalog,
 };

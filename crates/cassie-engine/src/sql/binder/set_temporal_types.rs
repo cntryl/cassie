@@ -60,8 +60,12 @@ pub(in crate::sql::binder) fn convert(
         .zip(&right)
         .enumerate()
         .filter_map(|(column, (left, right))| {
-            let (left, right) = (instant(&left.data_type)?, instant(&right.data_type)?);
-            (left != right).then(|| (column, left.max(right)))
+            match (instant(&left.data_type), instant(&right.data_type)) {
+                (Some(left), Some(right)) if left != right => Some((column, left.max(right))),
+                (Some(kind), None) if right.data_type == DataType::Null => Some((column, kind)),
+                (None, Some(kind)) if left.data_type == DataType::Null => Some((column, kind)),
+                _ => None,
+            }
         })
         .collect::<Vec<_>>();
     if targets.is_empty() {
@@ -97,10 +101,10 @@ fn convert_operand(
     let earlier = targets
         .iter()
         .filter(|(column, target)| {
-            fields
-                .get(*column)
-                .and_then(|field| instant(&field.data_type))
-                .is_some_and(|own| own < *target)
+            fields.get(*column).is_some_and(|field| {
+                field.data_type == DataType::Null
+                    || instant(&field.data_type).is_some_and(|own| own < *target)
+            })
         })
         .collect::<Vec<_>>();
     if earlier.is_empty() {

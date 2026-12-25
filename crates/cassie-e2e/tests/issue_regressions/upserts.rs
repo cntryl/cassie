@@ -175,6 +175,12 @@ fn should_evaluate_an_inet_condition_on_an_excluded_value() {
         )
         .completes("INSERT 0 1"),
         sql("SELECT c FROM t").returns(&["7"]),
+        sql(
+            "INSERT INTO t(id, a) VALUES (1, '192.0.2.2') ON CONFLICT (id) DO UPDATE SET c = 8 \
+             WHERE excluded.a << '10.0.0.0/8'",
+        )
+        .completes("INSERT 0 0"),
+        sql("SELECT c FROM t").returns(&["7"]),
     ];
 
     // Act

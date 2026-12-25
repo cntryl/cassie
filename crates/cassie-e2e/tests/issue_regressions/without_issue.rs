@@ -193,6 +193,9 @@ fn should_keep_a_time_constant_of_a_view_or_a_prepared_statement() {
              WHERE at = '2026-01-05 10:00'",
         )
         .completes("CREATE VIEW"),
+        sql(r#"CREATE TABLE quoted_at ("At" TIMESTAMPTZ)"#).completes("CREATE TABLE"),
+        sql(r#"PREPARE p3 AS INSERT INTO quoted_at ("At") VALUES ('2026-03-03 10:00')"#)
+            .completes("PREPARE"),
         sql("SELECT id FROM v").returns(&["1"]),
         sql("SET TimeZone = 'America/New_York'").completes("SET"),
         sql("SELECT id FROM v").returns(&["1"]),
@@ -203,6 +206,8 @@ fn should_keep_a_time_constant_of_a_view_or_a_prepared_statement() {
         sql("SELECT id, note FROM v2").returns(&["1|2026-01-05 10:00"]),
         sql("SELECT id FROM v3").returns(&["1"]),
         sql("SELECT ok FROM v4").returns(&["t"]),
+        sql("EXECUTE p3").completes("INSERT 0 1"),
+        sql(r#"SELECT "At" FROM quoted_at"#).returns(&["2026-03-03 05:00:00-05"]),
     ];
 
     // Act

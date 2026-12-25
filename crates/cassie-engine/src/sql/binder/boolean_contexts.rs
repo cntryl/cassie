@@ -391,6 +391,11 @@ fn require_boolean(expr: &mut Expr, types: &ResultTypes, context: &str) -> Resul
             }
         }
     }
+    // An unknown network operand takes its peer's type before the result
+    // can be classified as a Boolean containment test or an integer shift.
+    if let Expr::Binary { left, op, right } = expr {
+        super::network_literals::qualify(op, left, right, types);
+    }
     match types.expression_type(expr) {
         Some(DataType::Boolean | DataType::Null) | None => Ok(()),
         Some(data_type) => Err(CassieError::Planner(format!(

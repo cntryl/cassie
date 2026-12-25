@@ -155,10 +155,14 @@ fn assignments<'a>(
             let field = if insert.columns.is_empty() {
                 schema.fields.get(index)
             } else {
-                insert
-                    .columns
-                    .get(index)
-                    .and_then(|name| schema.fields.iter().find(|field| &field.name == name))
+                insert.columns.get(index).and_then(|name| {
+                    schema.fields.iter().find(|field| {
+                        crate::sql::ColumnIdentifierPath::reference_matches_stored(
+                            name,
+                            &field.name,
+                        )
+                    })
+                })
             };
             if let Some(field) = field {
                 found.push((*token, text.as_str(), field.data_type.clone()));

@@ -19,6 +19,13 @@ fn should_give_a_literal_the_type_of_the_other_side() {
             "infinity",
         ]),
         sql("SELECT d FROM d1 UNION ALL SELECT 'nodate' ORDER BY 1").fails("22007"),
+        sql("SELECT '2026-1-2' UNION SELECT d FROM d1 ORDER BY 1")
+            .returns(&["2026-01-02", "2026-10-02"]),
+        sql("SELECT d FROM d1 UNION SELECT NULL ORDER BY 1").returns(&[
+            "2026-01-02",
+            "2026-10-02",
+            "NULL",
+        ]),
     ];
 
     // Act

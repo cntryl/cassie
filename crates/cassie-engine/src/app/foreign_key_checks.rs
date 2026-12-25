@@ -230,13 +230,18 @@ impl Cassie {
                 found[index] = true;
                 continue;
             }
-            if let Some(held) = lookups.holds(
-                &reference.referenced_table,
-                &reference.referenced_column,
-                &value,
-            )? {
-                found[index] = held;
-                continue;
+            let authoritative_replacement = extra_rows
+                .iter()
+                .any(|(table, _)| crate::catalog::name_matches(table, &reference.referenced_table));
+            if !authoritative_replacement {
+                if let Some(held) = lookups.holds(
+                    &reference.referenced_table,
+                    &reference.referenced_column,
+                    &value,
+                )? {
+                    found[index] = held;
+                    continue;
+                }
             }
             let referenced_schema = self.catalog.get_schema(&reference.referenced_table);
             let pending = match pending_by_table.entry(reference.referenced_table.as_str()) {
@@ -259,11 +264,17 @@ impl Cassie {
         }
 
         for (table, mut pending) in pending_by_table {
+            let authoritative_replacement = extra_rows
+                .iter()
+                .any(|(row_table, _)| crate::catalog::name_matches(row_table, table));
             let columns = pending
                 .keys()
                 .map(|(column, _)| *column)
                 .collect::<BTreeSet<_>>();
             let table_schema = self.catalog.get_schema(table);
+            if authoritative_replacement {
+                continue;
+            }
             let batches =
                 self.scan_documents_batched_for_session(session, table, REFERENCE_SCAN_BATCH_SIZE)?;
             'documents: for document in batches.into_iter().flatten() {

@@ -533,34 +533,34 @@ fn render_constraint_definition(
             ))
         }),
     }
+}
 
-    fn format_constraint_identifier(name: &str) -> String {
-        let bare = name
-            .chars()
-            .next()
-            .is_some_and(|first| first.is_ascii_lowercase() || first == '_')
-            && name.chars().all(|character| {
-                character.is_ascii_lowercase()
-                    || character.is_ascii_digit()
-                    || character == '_'
-                    || character == '$'
-            });
-        if bare {
-            name.to_owned()
-        } else {
-            cassie_catalog::object_identity::quote_identifier(name)
-        }
+fn format_constraint_identifier(name: &str) -> String {
+    let bare = name
+        .chars()
+        .next()
+        .is_some_and(|first| first.is_ascii_lowercase() || first == '_')
+        && name.chars().all(|character| {
+            character.is_ascii_lowercase()
+                || character.is_ascii_digit()
+                || character == '_'
+                || character == '$'
+        });
+    if bare {
+        name.to_owned()
+    } else {
+        cassie_catalog::object_identity::quote_identifier(name)
+    }
+}
 
-        fn constraint_type_sql(data_type: &DataType) -> String {
-            match data_type {
-                DataType::SmallInt => "smallint".to_owned(),
-                DataType::Int => "integer".to_owned(),
-                DataType::BigInt => "bigint".to_owned(),
-                DataType::Float => "double precision".to_owned(),
-                DataType::Text => "text".to_owned(),
-                _ => data_type.type_name(),
-            }
-        }
+fn constraint_type_sql(data_type: &DataType) -> String {
+    match data_type {
+        DataType::SmallInt => "smallint".to_owned(),
+        DataType::Int => "integer".to_owned(),
+        DataType::BigInt => "bigint".to_owned(),
+        DataType::Float => "double precision".to_owned(),
+        DataType::Text => "text".to_owned(),
+        _ => data_type.type_name(),
     }
 }
 

@@ -63,6 +63,19 @@ impl CassieSession {
         self.begin_transaction_with_origin_for_operation(isolation, modes, false, authority)
     }
 
+    pub(crate) fn begin_implicit_transaction_for_operation(
+        &self,
+        isolation: Option<TransactionIsolation>,
+        authority: Option<&super::FailureAuthority>,
+    ) -> Result<(), CassieError> {
+        self.begin_transaction_with_origin_for_operation(
+            isolation,
+            TransactionModes::default(),
+            true,
+            authority,
+        )
+    }
+
     #[cfg(any(test, feature = "transport-test-hooks"))]
     pub(super) fn begin_transaction_with_origin(
         &self,

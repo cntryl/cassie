@@ -31,11 +31,12 @@ pub(super) fn alter_column_flag(
                         && constraint.primary_key
                 })
             {
-                return Err(cassie_runtime::DiagnosticError::new(
-                    "42P16",
-                    format!("column \"{field}\" is in a primary key"),
-                )
-                .into());
+                return Err(QueryError::Cassie(CassieError::from(
+                    cassie_runtime::DiagnosticError::new(
+                        "42P16",
+                        format!("column \"{field}\" is in a primary key"),
+                    ),
+                )));
             }
             super::property_graph_dependents::reject_key_nullable(cassie, table, field)?;
             super::sequence_command::alter_column_drop_not_null(cassie, table, field)

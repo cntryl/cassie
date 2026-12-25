@@ -163,14 +163,15 @@ pub(super) fn rename_sequence(
                 .eq_ignore_ascii_case(&next)
             }))
     {
-        return Err(cassie_runtime::DiagnosticError::new(
-            "42P07",
-            format!(
-                "relation \"{}\" already exists",
-                crate::catalog::local_name(&next)
+        return Err(QueryError::Cassie(cassie_runtime::CassieError::from(
+            cassie_runtime::DiagnosticError::new(
+                "42P07",
+                format!(
+                    "relation \"{}\" already exists",
+                    crate::catalog::local_name(&next)
+                ),
             ),
-        )
-        .into());
+        )));
     }
     sequence.name.clone_from(&next);
     cassie.midge.put_sequence(&sequence)?;

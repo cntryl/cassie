@@ -1,5 +1,5 @@
 #[path = "null_safe_checks.rs"]
-mod null_safe_checks;
+pub(super) mod null_safe_checks;
 use super::vector_helpers::project_payload_fields;
 use super::{
     BTreeMap, Cassie, CassieSession, DocumentRef, FieldConstraint, Instant, MidgeScanTimings,

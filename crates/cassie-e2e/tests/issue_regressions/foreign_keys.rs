@@ -230,3 +230,22 @@ fn should_check_foreign_keys_after_all_parts_of_a_with_statement() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2457.
+#[test]
+fn should_validate_fk_preview_against_rewritten_rows_not_old_parent_rows() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE rewritten_parent (id INT PRIMARY KEY, parent_id INT \
+             REFERENCES rewritten_parent(id))",
+        "INSERT INTO rewritten_parent VALUES (1, NULL), (2, 1)",
+    ]);
+    let statement = sql("ALTER TABLE rewritten_parent ALTER COLUMN id TYPE BIGINT USING id + 10")
+        .fails("23503");
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

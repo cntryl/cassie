@@ -59,10 +59,7 @@ impl Context<'_> {
             }
             // `nextval` yields a bigint.
             return if assignable(&DataType::BigInt, data_type) {
-                Ok(DefaultChange {
-                    literal: Some(self.converted(field, schema, data_type, value)?),
-                    ..unchanged
-                })
+                Ok(unchanged)
             } else {
                 Err(refused(field, data_type))
             };
@@ -72,7 +69,10 @@ impl Context<'_> {
                 if !assignable(source, data_type) {
                     return Err(refused(field, data_type));
                 }
-                Ok(unchanged)
+                Ok(DefaultChange {
+                    literal: Some(self.converted(field, schema, data_type, value)?),
+                    ..unchanged
+                })
             }
             (None, Some(expression)) if !volatile_survives(expression, data_type) => {
                 Err(refused(field, data_type))
@@ -186,7 +186,7 @@ impl Context<'_> {
 }
 
 fn diagnostic(sql_state: &'static str, message: String) -> QueryError {
-    QueryError::Cassie(DiagnosticError::new(sql_state, message).into())
+    QueryError::Cassie(CassieError::from(DiagnosticError::new(sql_state, message)))
 }
 
 fn refused(field: &str, data_type: &DataType) -> QueryError {

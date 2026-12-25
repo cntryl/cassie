@@ -206,3 +206,25 @@ fn should_use_typed_evaluation_for_cast_and_like_checks() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2371.
+#[test]
+fn should_fold_validate_and_backfill_a_constant_default_expression() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE expression_default (id INT PRIMARY KEY)",
+        "INSERT INTO expression_default VALUES (1), (2)",
+    ]);
+    let script = [
+        sql("ALTER TABLE expression_default ADD COLUMN n NUMERIC DEFAULT (1.5 + 1)")
+            .completes("ALTER TABLE"),
+        sql("SELECT n FROM expression_default ORDER BY id").returns(&["2.5", "2.5"]),
+        sql("INSERT INTO expression_default (id) VALUES (3) RETURNING n").returns(&["2.5"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

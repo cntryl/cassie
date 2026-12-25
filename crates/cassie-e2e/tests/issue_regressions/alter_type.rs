@@ -244,3 +244,25 @@ fn should_preflight_the_complete_alter_statement_before_rewrite() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2615.
+#[test]
+fn should_convert_a_default_literal_and_not_rewrite_a_sequence_default() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE converted_default (id INT PRIMARY KEY, n DOUBLE PRECISION DEFAULT 2.5)",
+        "CREATE TABLE serial_default (id SERIAL PRIMARY KEY)",
+    ]);
+    let script = [
+        sql("ALTER TABLE converted_default ALTER COLUMN n TYPE INT").completes("ALTER TABLE"),
+        sql("INSERT INTO converted_default DEFAULT VALUES RETURNING n").returns(&["3"]),
+        sql("ALTER TABLE serial_default ALTER COLUMN id TYPE BIGINT").completes("ALTER TABLE"),
+        sql("INSERT INTO serial_default DEFAULT VALUES RETURNING id").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

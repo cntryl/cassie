@@ -156,33 +156,33 @@ pub(super) fn format_type_oid(oid: i64, typmod: i64) -> String {
         oid if (34_000..50_000).contains(&oid) => "array".to_string(),
         _ => oid.to_string(),
     }
+}
 
-    fn format_numeric_type(typmod: i64) -> String {
-        if typmod < 4 {
-            return "numeric".to_owned();
-        }
-        let encoded = typmod - 4;
-        let precision = (encoded >> 16) & 0xffff;
-        let scale = encoded & 0xffff;
-        format!("numeric({precision},{scale})")
+fn format_numeric_type(typmod: i64) -> String {
+    if typmod < 4 {
+        return "numeric".to_owned();
     }
+    let encoded = typmod - 4;
+    let precision = (encoded >> 16) & 0xffff;
+    let scale = encoded & 0xffff;
+    format!("numeric({precision},{scale})")
+}
 
-    fn format_temporal_type(name: &str, typmod: i64, suffix: &str) -> String {
-        if (0..=6).contains(&typmod) {
-            format!("{name}({typmod}){suffix}")
-        } else {
-            format!("{name}{suffix}")
-        }
+fn format_temporal_type(name: &str, typmod: i64, suffix: &str) -> String {
+    if (0..=6).contains(&typmod) {
+        format!("{name}({typmod}){suffix}")
+    } else {
+        format!("{name}{suffix}")
     }
+}
 
-    fn format_bit_type(name: &str, typmod: i64) -> String {
-        if typmod >= 0 {
-            format!("{name}({typmod})")
-        } else if name == "bit" {
-            "\"bit\"".to_owned()
-        } else {
-            name.to_owned()
-        }
+fn format_bit_type(name: &str, typmod: i64) -> String {
+    if typmod >= 0 {
+        format!("{name}({typmod})")
+    } else if name == "bit" {
+        "\"bit\"".to_owned()
+    } else {
+        name.to_owned()
     }
 }
 

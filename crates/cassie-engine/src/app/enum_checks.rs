@@ -76,7 +76,12 @@ impl Cassie {
         let value = existing.unwrap_or(&serde_json::Value::Null);
         let value_is_sql_null = super::field_value_is_sql_null(existing, schema, &check.field);
         if let Some(expression) = check.bound_expression.as_deref() {
-            return super::null_safe_checks::evaluate(value, check, expression, value_is_sql_null);
+            return super::documents::null_safe_checks::evaluate(
+                value,
+                check,
+                expression,
+                value_is_sql_null,
+            );
         }
         if !value_is_sql_null {
             if let Some(result) = enum_descriptor(schema, &check.field)

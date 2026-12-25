@@ -66,6 +66,7 @@ pub(super) fn bind_column_default(
                 )
             })
         }) {
+            *default_value = Some(fold_constant_default(expression, data_type, context)?);
             return Ok(());
         }
         if !crate::catalog::volatile_default_accepts(expression, data_type.flattened()) {
@@ -169,4 +170,42 @@ fn fold_null_safe_default(expression: &str) -> Result<serde_json::Value, CassieE
         ));
     };
     Ok(serde_json::Value::Bool(value))
+}
+
+fn fold_constant_default(
+    expression: &str,
+    data_type: &DataType,
+    context: &BindingContext,
+) -> Result<serde_json::Value, CassieError> {
+    use crate::sql::ast::{QueryStatement, SelectItem};
+    let parsed =
+        crate::sql::parser::parse_statement(&format!("SELECT {expression} AS default_value"))
+            .map_err(|error| CassieError::InvalidQuery(error.to_string()))?;
+    let bound = crate::sql::binder::bind_with_context(
+        parsed,
+        &crate::catalog::Catalog::default(),
+        context,
+    )?;
+    let QueryStatement::Select(select) = bound.statement.statement else {
+        return Err(CassieError::InvalidQuery(
+            "DEFAULT must bind a scalar constant".into(),
+        ));
+    };
+    let Some(SelectItem::Expr { expr, .. }) = select.projection.first() else {
+        return Err(CassieError::InvalidQuery(
+            "DEFAULT must bind a scalar constant".into(),
+        ));
+    };
+    let value = crate::executor::filter::evaluate_expr_value(
+        &crate::executor::batch::BatchRow::new(Vec::new()),
+        expr,
+        &[],
+        None,
+        &std::collections::HashMap::new(),
+        None,
+        None,
+    )
+    .map_err(CassieError::from)?;
+    crate::executor::execution::dml::value_to_json_for_field("DEFAULT", &value, data_type, None)
+        .map_err(CassieError::from)
 }

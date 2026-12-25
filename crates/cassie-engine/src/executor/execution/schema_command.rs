@@ -463,7 +463,9 @@ fn atomic_autocommit_alter(
     statement: &AlterTableStatement,
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {
-    session.begin_transaction(None).map_err(QueryError::from)?;
+    session
+        .begin_implicit_transaction_for_operation(None, None)
+        .map_err(QueryError::from)?;
     let result = (|| {
         let database = session
             .current_database()

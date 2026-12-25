@@ -47,7 +47,7 @@ pub(super) fn bind_sequence_rename_target(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<String, CassieError> {
-    let next = super::schema::rename_target_in_source_schema(source, target.trim(), context)?;
+    let next = super::rename_target_in_source_schema(source, target.trim(), context)?;
     if catalog.sequence_exists(&next)
         || catalog.relation_exists(&next)
         || catalog.all_indexes_snapshot().iter().any(|index| {

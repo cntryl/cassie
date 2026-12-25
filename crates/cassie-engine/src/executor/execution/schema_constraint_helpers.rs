@@ -210,11 +210,12 @@ pub(super) fn reject_constraint_relation_name_collisions(
                 .insert(name.clone(), kind)
                 .is_some_and(|previous| previous != kind)
             {
-                return Err(cassie_runtime::DiagnosticError::new(
-                    "42710",
-                    format!("constraint \"{name}\" already exists"),
-                )
-                .into());
+                return Err(QueryError::Cassie(cassie_runtime::CassieError::from(
+                    cassie_runtime::DiagnosticError::new(
+                        "42710",
+                        format!("constraint \"{name}\" already exists"),
+                    ),
+                )));
             }
         }
     }
@@ -262,11 +263,12 @@ pub(super) fn reject_constraint_relation_name_collisions(
                         && crate::catalog::name_matches(&index.name, &name))
             });
         if relation_collision {
-            return Err(cassie_runtime::DiagnosticError::new(
-                "42P07",
-                format!("relation \"{name}\" already exists"),
-            )
-            .into());
+            return Err(QueryError::Cassie(cassie_runtime::CassieError::from(
+                cassie_runtime::DiagnosticError::new(
+                    "42P07",
+                    format!("relation \"{name}\" already exists"),
+                ),
+            )));
         }
     }
     Ok(())
@@ -296,7 +298,9 @@ pub(super) fn alter_table_drop_constraint(
     assign_constraint_identities(cassie, table, &[], &mut constraints)?;
     let plan =
         ddl::plan_constraint_drop(table, constraints, name, if_exists).map_err(|message| {
-            QueryError::Cassie(cassie_runtime::DiagnosticError::new("42704", message).into())
+            QueryError::Cassie(cassie_runtime::CassieError::from(
+                cassie_runtime::DiagnosticError::new("42704", message),
+            ))
         })?;
     let Some(mut plan) = plan else {
         return Ok(());
@@ -402,9 +406,9 @@ pub(super) fn reject_constraint_index_drop(
     if let Some(message) =
         ddl::constraint_index_drop_error(table, &cassie.catalog.get_constraints(table), index)
     {
-        return Err(QueryError::Cassie(
-            cassie_runtime::DiagnosticError::new("2BP01", message).into(),
-        ));
+        return Err(QueryError::Cassie(cassie_runtime::CassieError::from(
+            cassie_runtime::DiagnosticError::new("2BP01", message),
+        )));
     }
     Ok(())
 }

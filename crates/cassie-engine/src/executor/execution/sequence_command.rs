@@ -254,13 +254,15 @@ pub(super) fn persist_prepared_sequences(
     cassie: &Cassie,
     sequences: &[crate::catalog::SequenceMeta],
 ) -> Result<(), QueryError> {
-    for sequence in &sequences {
+    for sequence in sequences {
         cassie
             .midge
             .put_sequence(sequence)
             .map_err(QueryError::from)?;
     }
-    register_created_sequences(cassie, sequences.to_vec());
+    for sequence in sequences {
+        cassie.catalog.register_sequence(sequence.clone());
+    }
     Ok(())
 }
 

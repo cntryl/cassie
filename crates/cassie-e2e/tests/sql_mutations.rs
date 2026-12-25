@@ -139,6 +139,9 @@ mod joined_source_subqueries;
 #[path = "sql_mutations/dml/joined_source_search_path.rs"]
 mod joined_source_search_path;
 
+#[path = "sql_mutations/dml/starred_sources.rs"]
+mod starred_sources;
+
 #[path = "sql_mutations/dml/with_names_in_writes.rs"]
 mod with_names_in_writes;
 

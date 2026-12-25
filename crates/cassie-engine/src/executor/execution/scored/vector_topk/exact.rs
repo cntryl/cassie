@@ -12,6 +12,7 @@ use crate::types::Value;
 use cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary;
 use cassie_runtime::controls::QueryExecutionControls;
 
+use super::super::found_rows::{ConditionRows, Evaluation};
 use super::candidate::{candidate_sort_value, vector_rows_from_top, AccountedVectorTopK};
 use super::{
     adaptive_candidate_decision, record_adaptive_candidate_decision, vector_from_json,
@@ -26,6 +27,17 @@ pub(super) struct ExactVectorRequest<'a> {
     pub(super) params: &'a [Value],
     pub(super) filter_expr: Option<&'a Expr>,
     pub(super) controls: &'a QueryExecutionControls,
+}
+
+impl<'a> ExactVectorRequest<'a> {
+    fn evaluation(&self) -> Evaluation<'a> {
+        Evaluation {
+            session: self.session,
+            user_functions: self.user_functions,
+            params: self.params,
+            controls: self.controls,
+        }
+    }
 }
 
 pub(super) fn execute_exact_vector_top_k(
@@ -254,18 +266,16 @@ fn stream_exact_vector_candidates(
     else {
         return Ok(StreamOutcome::Unavailable);
     };
+    let schema = cassie.catalog.get_schema(&spec.collection);
     let prefilter_supported = request.filter_expr.is_none_or(|filter_expr| {
-        cassie
-            .catalog
-            .get_schema(&spec.collection)
-            .is_some_and(|schema| vector_prefilter_supported(filter_expr, &schema))
+        schema
+            .as_ref()
+            .is_some_and(|schema| vector_prefilter_supported(filter_expr, schema))
     });
     if mode == StreamMode::Candidates && !prefilter_supported {
         return Ok(StreamOutcome::Declined);
     }
-    let skipped_field = prefilter_supported.then_some(request.stored_vector_field);
-    let schema = cassie.catalog.get_schema(&spec.collection);
-    let rows = scan::RowTemplate::whole(schema.as_ref());
+    let condition = ConditionRows::new(request.filter_expr, schema.as_ref(), request.evaluation())?;
     let mut ranker = Ranker::try_new(spec, mode, request.controls)?;
     let mut scanned_count = 0usize;
     let direct = if prefilter_supported {
@@ -274,11 +284,6 @@ fn stream_exact_vector_candidates(
         None
     };
     if let Some(column) = direct {
-        let context = FilterContext {
-            mode,
-            rows: &rows,
-            skipped_field,
-        };
         let page_rows = direct_page_rows(spec.query.len());
         let mut state = super::exact_direct::DirectScan {
             cursor: &mut cursor,
@@ -289,7 +294,7 @@ fn stream_exact_vector_candidates(
         if !super::exact_direct::rank_direct_pages(
             cassie,
             &mut state,
-            (request, &context),
+            (request, &condition),
             page_rows,
         )? {
             return Ok(StreamOutcome::Declined);
@@ -305,22 +310,15 @@ fn stream_exact_vector_candidates(
             if documents.is_empty() {
                 break;
             }
-            for mut document in documents {
+            for document in documents {
                 super::super::super::check_timeout(request.controls)?;
                 scanned_count = scanned_count.saturating_add(1);
-                let filter = FilterContext {
-                    mode,
-                    rows: &rows,
-                    skipped_field,
-                };
-                let FilterOutcome::Accepted(detached) =
-                    filter_document(&mut document, request, &filter)?
-                else {
+                if !condition.holds(&document.id, &document.payload)? {
                     continue;
-                };
-                let value = detached
-                    .as_ref()
-                    .or_else(|| document.payload.get(request.stored_vector_field))
+                }
+                let value = document
+                    .payload
+                    .get(request.stored_vector_field)
                     .filter(|value| !value.is_null());
                 if !ranker.rank_stored(request.controls, &document.id, value)? {
                     return Ok(StreamOutcome::Declined);
@@ -435,119 +433,8 @@ fn finish_stream(
     ))
 }
 
-/// What the per-document filter step needs besides the document and the request.
-pub(super) struct FilterContext<'a> {
-    pub(super) mode: StreamMode,
-    pub(super) rows: &'a scan::RowTemplate,
-    pub(super) skipped_field: Option<&'a str>,
-}
-
-pub(super) enum FilterOutcome {
-    Rejected,
-    /// Carries the stored vector when a general query shape detached it so its typed row could be
-    /// built without the elements.
-    Accepted(Option<serde_json::Value>),
-}
-
-/// Applies the filter to one document. A general query shape evaluates it on typed rows exactly
-/// as the generic executor does.
-pub(super) fn filter_document(
-    document: &mut cassie_storage::adapter::DocumentRef,
-    request: &ExactVectorRequest<'_>,
-    filter: &FilterContext<'_>,
-) -> Result<FilterOutcome, QueryError> {
-    let mut detached = None;
-    let matches = match (filter.mode, request.filter_expr) {
-        (StreamMode::Candidates, Some(filter_expr)) => {
-            detached = document
-                .payload
-                .as_object_mut()
-                .and_then(|payload| payload.remove(request.stored_vector_field));
-            typed_row_matches(document, filter.rows, filter_expr, request)?
-        }
-        _ => document_matches_filter(
-            document,
-            request.filter_expr,
-            filter.skipped_field,
-            request.params,
-            request.user_functions,
-            request.session,
-        )?,
-    };
-    Ok(if matches {
-        FilterOutcome::Accepted(detached)
-    } else {
-        FilterOutcome::Rejected
-    })
-}
-
-fn typed_row_matches(
-    document: &cassie_storage::adapter::DocumentRef,
-    rows: &scan::RowTemplate,
-    filter_expr: &Expr,
-    request: &ExactVectorRequest<'_>,
-) -> Result<bool, QueryError> {
-    let row = rows.document_row(document);
-    let row = scan::hydrate_character_arrays(row, request.controls)?;
-    filter::filter_rows(
-        vec![row],
-        filter_expr,
-        request.params,
-        None,
-        request.user_functions,
-        request.session,
-    )
-    .map(|rows| !rows.is_empty())
-}
-
 fn exact_vector_is_valid(spec: &VectorDistanceTopKSpec, vector: &[f32]) -> bool {
     !vector.is_empty() && vector.len() == spec.query.len()
-}
-
-fn document_matches_filter(
-    document: &cassie_storage::adapter::DocumentRef,
-    filter_expr: Option<&Expr>,
-    skipped_field: Option<&str>,
-    params: &[Value],
-    user_functions: &HashMap<String, FunctionMeta>,
-    session: Option<&CassieSession>,
-) -> Result<bool, QueryError> {
-    let Some(filter_expr) = filter_expr else {
-        return Ok(true);
-    };
-    // `filter_expr` was already rewritten (see
-    // `planner::logical::rewrite_reserved_id_references`) to reference `_id`
-    // instead of `id` whenever the schema has no `id` field of its own, so
-    // pushing `_id` here and letting the real payload (which only has an
-    // `id` entry when the schema declares one) flow through unfiltered
-    // resolves either case correctly without needing schema access here.
-    let mut entries = vec![(
-        crate::types::row_identity::ROW_IDENTITY_COLUMN.into(),
-        Value::String(document.id.clone()),
-    )];
-    if let Some(payload) = document.payload.as_object() {
-        // A supported prefilter never references the vector column, so its elements are not converted.
-        entries.extend(
-            payload
-                .iter()
-                .filter(|(name, _)| Some(name.as_str()) != skipped_field)
-                .map(|(name, value)| {
-                    (
-                        name.into(),
-                        super::super::super::projected_read::json_to_query_value(value),
-                    )
-                }),
-        );
-    }
-    filter::filter_rows(
-        vec![BatchRow::new(entries)],
-        filter_expr,
-        params,
-        None,
-        user_functions,
-        session,
-    )
-    .map(|rows| !rows.is_empty())
 }
 
 pub(super) fn validate_exact_vector(

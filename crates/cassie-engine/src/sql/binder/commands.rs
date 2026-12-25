@@ -18,6 +18,8 @@ mod insert_boolean;
 mod joined;
 #[path = "commands/mutations.rs"]
 mod mutations;
+#[path = "commands/source_columns.rs"]
+mod source_columns;
 #[path = "commands/star_columns.rs"]
 mod star_columns;
 #[path = "commands/write_names.rs"]

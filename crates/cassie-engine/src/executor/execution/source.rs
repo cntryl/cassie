@@ -39,6 +39,8 @@ pub(in crate::executor::execution) use source_search_context::{
 mod source_series;
 #[path = "source_set_function.rs"]
 pub(super) mod source_set_function;
+#[path = "source_set_names.rs"]
+mod source_set_names;
 #[path = "source_table_function.rs"]
 mod source_table_function;
 #[path = "source_values.rs"]
@@ -859,7 +861,7 @@ fn finalize_plan_rows(
     }
     let mut rows = rows.into_legacy();
     if let Some(set) = &plan.set {
-        let left_output_names = set_left_output_names(env, plan, &rows);
+        let left_output_names = source_set_names::left_output_names(env, plan, cte_context, &rows)?;
         let mut right_plan = plan_inspection::logical_plan_from_select(&set.right);
         // The left branch was rewritten with the rest of `plan`; the right
         // branch is constructed here and needs the same treatment.
@@ -911,26 +913,6 @@ fn finalize_plan_rows(
         plan.offset_value(),
         plan.limit_value(),
     )))
-}
-
-fn set_left_output_names(
-    env: &PhaseExecutionEnv<'_>,
-    plan: &LogicalPlan,
-    left_rows: &[BatchRow],
-) -> Vec<crate::types::ColumnName> {
-    if let Some(row) = left_rows.first() {
-        return row.entries().iter().map(|(name, _)| name.clone()).collect();
-    }
-
-    let collection_schema = env.cassie.catalog.get_schema(&plan.collection);
-    aggregate::columns_from_projection(
-        &plan.projection,
-        collection_schema.as_ref(),
-        env.user_functions,
-    )
-    .into_iter()
-    .map(|column| column.name.into())
-    .collect()
 }
 
 fn record_plan_metrics(

@@ -221,16 +221,25 @@ impl BatchRow {
                 return Some(index);
             }
         }
+        // The row of a joined write holds the columns of its source under
+        // their qualified names.
+        if let Some(index) = self.nth_entry(slot.column, slot.occurrence) {
+            return Some(index);
+        }
         // A standalone CTE emits its fields without building relation aliases.
         if self.aliases().is_empty() || qualified.is_empty() {
-            return self
-                .values
-                .iter()
-                .enumerate()
-                .filter_map(|(index, (name, _))| (name == unqualified).then_some(index))
-                .nth(slot.occurrence);
+            return self.nth_entry(unqualified, slot.occurrence);
         }
         None
+    }
+
+    /// The entry that is the `occurrence`th one, from zero, with exactly `name`.
+    fn nth_entry(&self, name: &str, occurrence: usize) -> Option<usize> {
+        self.values
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (entry, _))| (entry == name).then_some(index))
+            .nth(occurrence)
     }
 
     fn column_type(&self, name: &str) -> Option<&DataType> {

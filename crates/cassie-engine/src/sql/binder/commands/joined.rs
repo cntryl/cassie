@@ -28,6 +28,7 @@ fn target_only_scope(
         types: ResultTypes::for_source(&source, &[], catalog, context)?,
         ambiguous: HashSet::new(),
         sources: Vec::new(),
+        ctes: Vec::new(),
     })
 }
 
@@ -55,8 +56,9 @@ pub(super) fn bind_joined_update(
     write_names::resolve(
         Write::Update(&mut statement),
         target,
-        &scope.sources,
+        &scope,
         images.as_ref(),
+        (catalog, context),
     )?;
     let scope = scope.with_extra_fields(row_image_fields(
         &schema,
@@ -124,8 +126,9 @@ pub(super) fn bind_joined_delete(
     write_names::resolve(
         Write::Delete(&mut statement),
         target,
-        &scope.sources,
+        &scope,
         images.as_ref(),
+        (catalog, context),
     )?;
     let scope = scope.with_extra_fields(row_image_fields(
         &schema,

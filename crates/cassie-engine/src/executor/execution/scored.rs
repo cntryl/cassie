@@ -11,6 +11,8 @@ use cassie_runtime::controls::QueryExecutionControls;
 
 #[path = "scored/candidate.rs"]
 mod candidate;
+#[path = "scored/found_rows.rs"]
+mod found_rows;
 #[path = "scored/fulltext_filtered_topk.rs"]
 mod fulltext_filtered_topk;
 #[path = "scored/fulltext_read.rs"]

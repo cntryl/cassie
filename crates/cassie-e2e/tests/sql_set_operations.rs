@@ -15,3 +15,6 @@ mod set_operation_chains;
 
 #[path = "sql_set_operations/set_operations/set_operation_widths.rs"]
 mod set_operation_widths;
+
+#[path = "sql_set_operations/set_operations/set_operation_names.rs"]
+mod set_operation_names;

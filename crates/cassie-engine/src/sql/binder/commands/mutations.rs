@@ -11,6 +11,7 @@ use super::super::{
     bind_select, coalesce_results::ResultTypes, resolve_relation_path, virtual_views, wildcard,
     BindingContext, Catalog, CollectionSchema, CteScope, Expr, HashMap, HashSet, SelectItem,
 };
+use super::source_columns::{column_reference, readable_columns, source_leaves};
 use super::write_names::{self, Write};
 use crate::sql::ast::{
     CommonTableExpression, IdentifierPath, MergeAction, MergeStatement, MutationSource,
@@ -124,6 +125,8 @@ pub(super) struct JoinedScope {
     pub(super) ambiguous: HashSet<String>,
     /// The relations of the source.
     pub(super) sources: Vec<write_names::Relation>,
+    /// The `WITH` queries of the statement.
+    pub(super) ctes: Vec<CommonTableExpression>,
 }
 
 impl JoinedScope {
@@ -132,6 +135,7 @@ impl JoinedScope {
             types: self.types.with_extra_fields(fields),
             ambiguous: self.ambiguous,
             sources: self.sources,
+            ctes: self.ctes,
         }
     }
 }
@@ -154,13 +158,14 @@ pub(super) fn bind_mutation_source(
     super::super::output_names::name_source_columns(&mut source.source);
     let ctes = written.ctes.clone();
     let discovered = bind_select(written, catalog, &outer, context)?;
-    let mut fields = Vec::new();
+    let mut held = Vec::new();
     source_leaves(
-        &source.source,
+        (&source.source, Some(&discovered.source)),
         &discovered.ctes,
         (catalog, context),
-        &mut fields,
+        &mut held,
     )?;
+    let (mut fields, slots) = readable_columns(held);
     refuse_repeated_target(&fields, qualifier)?;
     let ambiguous = catalog
         .get_schema(table)
@@ -172,8 +177,13 @@ pub(super) fn bind_mutation_source(
     let mut select = select_over(source.source.clone(), ctes);
     select.projection = fields
         .iter()
-        .map(|field| SelectItem::Column {
-            name: field.qualified_name(),
+        .enumerate()
+        .map(|(index, field)| SelectItem::Column {
+            // The row identities that the write names come after the columns.
+            name: slots
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| field.qualified_name()),
             alias: Some(field.qualified_name()),
         })
         .collect();
@@ -205,12 +215,14 @@ pub(super) fn bind_mutation_source(
     // Later typing reads the written source; have it read the same tables.
     let found = found_relations(&source.source, &bound.ctes, (catalog, context))?;
     retain_resolved_relations(&mut source.source, &found);
+    let ctes = bound.ctes.clone();
     source.query = Some(Box::new(bound));
     source.fields = fields;
     Ok(JoinedScope {
         types,
         ambiguous,
         sources,
+        ctes,
     })
 }
 
@@ -225,7 +237,7 @@ fn type_lateral_fields(fields: &mut [MutationSourceField], types: &ResultTypes) 
 }
 
 /// `source` with each table under the name that the search path finds.
-fn found_relations(
+pub(super) fn found_relations(
     source: &QuerySource,
     ctes: &[CommonTableExpression],
     (catalog, context): (&Catalog, &BindingContext),
@@ -234,56 +246,6 @@ fn found_relations(
     let mut found = source.clone();
     resolve_nested_source(&mut found, &queries, catalog, context)?;
     Ok(found)
-}
-
-fn source_leaves(
-    source: &QuerySource,
-    ctes: &[CommonTableExpression],
-    (catalog, context): (&Catalog, &BindingContext),
-    out: &mut Vec<MutationSourceField>,
-) -> Result<(), CassieError> {
-    let found = |source: &QuerySource| found_relations(source, ctes, (catalog, context));
-    match source {
-        QuerySource::Join { left, right, .. } => {
-            source_leaves(left, ctes, (catalog, context), out)?;
-            source_leaves(right, ctes, (catalog, context), out)
-        }
-        QuerySource::Aliased {
-            source: inner,
-            alias,
-            column_aliases,
-        } => {
-            let inner = found(inner)?;
-            let mut columns = leaf_columns(&inner, ctes, catalog)?;
-            if !column_aliases.is_empty() {
-                columns = listed_columns(&inner, columns, column_aliases, ctes, catalog);
-            }
-            push_leaf(out, alias, columns);
-            Ok(())
-        }
-        QuerySource::Collection(name) => {
-            let columns = leaf_columns(&found(source)?, ctes, catalog)?;
-            push_leaf(out, &collection_qualifier(name, ctes), columns);
-            Ok(())
-        }
-        QuerySource::Cte(name) | QuerySource::TableFunction { name, .. } => {
-            let columns = leaf_columns(source, ctes, catalog)?;
-            push_leaf(out, name, columns);
-            Ok(())
-        }
-        QuerySource::Subquery { alias, .. } => {
-            let columns = leaf_columns(&found(source)?, ctes, catalog)?;
-            push_leaf(out, alias, columns);
-            Ok(())
-        }
-        QuerySource::TableSample { source, .. } => {
-            source_leaves(source, ctes, (catalog, context), out)
-        }
-        QuerySource::Values { .. } => Err(CassieError::Parse(
-            "VALUES in FROM must have an alias".to_string(),
-        )),
-        QuerySource::SingleRow => Ok(()),
-    }
 }
 
 /// The name that qualifies the columns of the table, view or `WITH` query
@@ -311,7 +273,7 @@ pub(super) fn relation_key(name: &str) -> String {
 
 /// The `columns` of `source` under the names of its column list, without the
 /// hidden row identities, which take no name.
-fn listed_columns(
+pub(super) fn listed_columns(
     source: &QuerySource,
     columns: Vec<(String, DataType)>,
     names: &[String],
@@ -342,7 +304,7 @@ fn listed_columns(
         .collect()
 }
 
-fn push_leaf(
+pub(super) fn push_leaf(
     out: &mut Vec<MutationSourceField>,
     qualifier: &str,
     columns: Vec<(String, DataType)>,
@@ -364,7 +326,7 @@ pub(super) fn names_cte(ctes: &[CommonTableExpression], name: &IdentifierPath) -
         .is_some_and(|local| ctes.iter().any(|cte| cte.name == local))
 }
 
-fn leaf_columns(
+pub(super) fn leaf_columns(
     source: &QuerySource,
     ctes: &[CommonTableExpression],
     catalog: &Catalog,
@@ -656,8 +618,8 @@ fn expand_returning_wildcard(
         }
         for field in of_source.into_iter().filter(|field| !field.hidden) {
             expanded.push(SelectItem::Column {
-                name: field.qualified_name(),
-                alias: Some(field.column.clone()),
+                name: column_reference(field, source_fields),
+                alias: Some(write_names::stored_spelling(&field.column)),
             });
         }
     }
@@ -690,8 +652,9 @@ pub(in crate::sql::binder) fn bind_merge(
     write_names::resolve(
         Write::Merge(&mut statement),
         target,
-        &scope.sources,
+        &scope,
         images.as_ref(),
+        (catalog, context),
     )?;
     let scope = scope.with_extra_fields(row_image_fields(
         &schema,

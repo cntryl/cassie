@@ -1,6 +1,7 @@
 use crate::midge::fulltext::FulltextRequestReads;
 
-use super::super::projected_read::{is_row_id_column, json_to_query_value};
+use super::super::projected_read::is_row_id_column;
+use super::found_rows::{condition_columns, Evaluation, FoundRows};
 use super::{
     analyzer_for_search_field, batch, cached_search_context, filter,
     json_search_term_stats_for_query, persisted_search, posting_list_candidate_ids_controlled,
@@ -18,9 +19,7 @@ use cassie_search::query::SearchQueryInput;
 #[path = "fulltext_read/accounting.rs"]
 mod accounting;
 
-pub(super) use accounting::{
-    document_filter_row_bytes, fulltext_result_row_variable_bytes, persisted_search_context_bytes,
-};
+pub(super) use accounting::persisted_search_context_bytes;
 use accounting::{reserve_analyzed_text, reserve_search_context};
 
 pub(in crate::executor::execution) struct SearchProjectionColumn {
@@ -209,14 +208,18 @@ fn execute_row_fulltext_filtered_read(
     )?;
     let candidate_count = candidate_ids.len();
     memory.push(candidate_memory);
+    let evaluation = Evaluation {
+        session,
+        user_functions,
+        params,
+        controls,
+    };
     let (rows, output_memory) = score_row_fulltext_documents(&RowFulltextScoreRequest {
         search_documents: &search_documents,
         candidate_ids: &candidate_ids,
         search_context: &search_context,
         search: &search,
-        session,
-        user_functions,
-        params,
+        found: &FoundRows::new(cassie, spec, evaluation)?,
         spec,
         controls,
     })?;
@@ -243,26 +246,13 @@ fn load_tokenized_read_documents(
     ),
     QueryError,
 > {
-    let mut scan_fields = fulltext_filtered_scan_fields(spec);
-    if spec.residual_filter.is_some() {
-        if let Some(schema) = cassie.catalog.get_schema(&spec.collection) {
-            for field in schema.fields {
-                if !scan_fields.iter().any(|existing| {
-                    crate::sql::ColumnIdentifierPath::reference_matches_stored(
-                        existing,
-                        &field.name,
-                    )
-                }) {
-                    scan_fields.push(field.name);
-                }
-            }
-        }
-    }
     let Some(mut cursor) = cassie
         .open_session_row_cursor(
             session,
             &spec.collection,
-            cassie_storage::adapter::RowDecode::ProjectedHistorical(scan_fields),
+            cassie_storage::adapter::RowDecode::ProjectedHistorical(fulltext_filtered_scan_fields(
+                spec,
+            )),
             controls,
         )
         .map_err(QueryError::from)?
@@ -315,9 +305,7 @@ struct RowFulltextScoreRequest<'a> {
     candidate_ids: &'a HashSet<String>,
     search_context: &'a filter::SearchContext,
     search: &'a filter::PreparedSearch,
-    session: Option<&'a CassieSession>,
-    user_functions: &'a HashMap<String, FunctionMeta>,
-    params: &'a [Value],
+    found: &'a FoundRows<'a>,
     spec: &'a FulltextFilteredReadSpec,
     controls: &'a QueryExecutionControls,
 }
@@ -342,23 +330,8 @@ fn score_row_fulltext_documents(
         ) else {
             continue;
         };
-        if let Some(residual_filter) = &request.spec.residual_filter {
-            let _residual_memory = request
-                .controls
-                .reserve_query_memory(document_filter_row_bytes(&document.id, &document.payload))?;
-            let candidate_row = document_filter_row(&document.id, &document.payload);
-            if filter::filter_rows(
-                vec![candidate_row],
-                residual_filter,
-                request.params,
-                None,
-                request.user_functions,
-                request.session,
-            )?
-            .is_empty()
-            {
-                continue;
-            }
+        if !request.found.keeps(&document.id, &document.payload)? {
+            continue;
         }
         if skipped < request.spec.offset {
             skipped += 1;
@@ -370,17 +343,11 @@ fn score_row_fulltext_documents(
             }
         }
 
-        rows.try_push_with(
-            fulltext_result_row_variable_bytes(&document.id, &document.payload, request.spec),
-            || {
-                fulltext_result_row(
-                    &document.id,
-                    &document.payload,
-                    score,
-                    request.spec,
-                    (request.search, &analyzer),
-                )
-            },
+        request.found.push(
+            &mut rows,
+            (&document.id, &document.payload),
+            score,
+            (request.search, &analyzer),
         )?;
     }
 
@@ -419,14 +386,18 @@ fn try_execute_persisted_fulltext_filtered_read(
     let analyzer = persisted
         .search_context
         .analyzer_for_field(&spec.text_field);
+    let evaluation = Evaluation {
+        session,
+        user_functions,
+        params,
+        controls,
+    };
     let materialized = materialize_persisted_candidates(
         &PersistedMaterializeRequest {
             cassie,
-            session,
-            user_functions,
-            params,
             spec,
             controls,
+            found: &FoundRows::new(cassie, spec, evaluation)?,
             search: &persisted.search,
             analyzer: &analyzer,
         },
@@ -583,11 +554,9 @@ pub(super) fn score_persisted_candidates<'a>(
 
 struct PersistedMaterializeRequest<'a> {
     cassie: &'a Cassie,
-    session: Option<&'a CassieSession>,
-    user_functions: &'a HashMap<String, FunctionMeta>,
-    params: &'a [Value],
     spec: &'a FulltextFilteredReadSpec,
     controls: &'a QueryExecutionControls,
+    found: &'a FoundRows<'a>,
     search: &'a filter::PreparedSearch,
     analyzer: &'a AnalyzerConfig,
 }
@@ -623,39 +592,18 @@ fn materialize_persisted_candidates(
         };
         let (document, _document_memory) = document.into_parts();
         row_fetches = row_fetches.saturating_add(1);
-        if let Some(residual_filter) = &request.spec.residual_filter {
-            let _residual_memory = request
-                .controls
-                .reserve_query_memory(document_filter_row_bytes(id, &document.payload))?;
-            let candidate_row = document_filter_row(id, &document.payload);
-            if filter::filter_rows(
-                vec![candidate_row],
-                residual_filter,
-                request.params,
-                None,
-                request.user_functions,
-                request.session,
-            )?
-            .is_empty()
-            {
-                continue;
-            }
+        if !request.found.keeps(id, &document.payload)? {
+            continue;
         }
         if skipped < request.spec.offset {
             skipped += 1;
             continue;
         }
-        rows.try_push_with(
-            fulltext_result_row_variable_bytes(id, &document.payload, request.spec),
-            || {
-                fulltext_result_row(
-                    id,
-                    &document.payload,
-                    score,
-                    request.spec,
-                    (request.search, request.analyzer),
-                )
-            },
+        request.found.push(
+            &mut rows,
+            (id, &document.payload),
+            score,
+            (request.search, request.analyzer),
         )?;
     }
     let (rows, output_memory) = rows.into_parts();
@@ -755,61 +703,7 @@ fn publish_filtered_fulltext_metrics(
     );
 }
 
-pub(super) fn document_filter_row(id: &str, payload: &serde_json::Value) -> BatchRow {
-    // The filter expression this row is evaluated against was already
-    // rewritten (see `planner::logical::rewrite_reserved_id_references`) to
-    // reference `_id` instead of `id` whenever the schema has no `id` field
-    // of its own, so pushing `_id` here and letting the real payload (which
-    // only has an `id` entry when the schema declares one) flow through
-    // unfiltered resolves either case correctly without needing schema
-    // access here.
-    let mut entries = vec![(
-        crate::types::row_identity::ROW_IDENTITY_COLUMN.into(),
-        Value::String(id.to_string()),
-    )];
-    if let Some(object) = payload.as_object() {
-        entries.extend(
-            object
-                .iter()
-                .map(|(name, value)| (name.into(), json_to_query_value(value))),
-        );
-    }
-    BatchRow::new(entries)
-}
-
-pub(super) fn fulltext_result_row(
-    id: &str,
-    payload: &serde_json::Value,
-    score: f64,
-    spec: &FulltextFilteredReadSpec,
-    highlight: (&filter::PreparedSearch, &AnalyzerConfig),
-) -> BatchRow {
-    let mut entries = Vec::with_capacity(
-        spec.columns
-            .len()
-            .saturating_add(spec.snippets.len())
-            .saturating_add(1),
-    );
-    for column in &spec.columns {
-        let value = if is_row_id_column(&column.name) {
-            Value::String(id.to_string())
-        } else {
-            json_projected_value(payload, &column.name).map_or(Value::Null, json_to_query_value)
-        };
-        entries.push((column.output_name.as_str().into(), value));
-    }
-    for snippet in &spec.snippets {
-        let value = json_projected_value(payload, &snippet.field)
-            .and_then(serde_json::Value::as_str)
-            .map_or(Value::Null, |source| {
-                Value::String(highlight.0.snippet(source, highlight.1))
-            });
-        entries.push((snippet.output_name.as_str().into(), value));
-    }
-    entries.push((spec.score_column.as_str().into(), Value::Float64(score)));
-    BatchRow::new(entries)
-}
-
+/// The columns that the search, the output and the condition beside it read.
 fn fulltext_filtered_scan_fields(spec: &FulltextFilteredReadSpec) -> Vec<String> {
     let mut fields = vec![spec.text_field.clone()];
     for column in &spec.columns {
@@ -829,6 +723,14 @@ fn fulltext_filtered_scan_fields(spec: &FulltextFilteredReadSpec) -> Vec<String>
                 == crate::sql::ColumnIdentifierPath::reference_field_key(&snippet.field)
         }) {
             fields.push(snippet.field.clone());
+        }
+    }
+    for column in spec.residual_filter.iter().flat_map(condition_columns) {
+        if !fields.iter().any(|field| {
+            crate::sql::ColumnIdentifierPath::reference_field_key(field)
+                == crate::sql::ColumnIdentifierPath::reference_field_key(&column)
+        }) {
+            fields.push(column);
         }
     }
     fields

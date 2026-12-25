@@ -637,7 +637,7 @@ fn scalar_index_projection_columns(plan: &LogicalPlan) -> Option<Vec<String>> {
     (!columns.is_empty()).then_some(columns)
 }
 
-fn collect_expression_columns(expr: &Expr, fields: &mut Vec<String>) {
+pub(super) fn collect_expression_columns(expr: &Expr, fields: &mut Vec<String>) {
     if let Expr::Column(name) = expr {
         if !projected_read::is_row_id_column(name)
             && !fields.iter().any(|field| {

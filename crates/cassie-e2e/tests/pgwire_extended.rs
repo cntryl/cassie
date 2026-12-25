@@ -107,6 +107,8 @@ mod case_twin_outer_parameters;
 mod case_twin_parameters;
 #[path = "pgwire_extended/parameters/outer_id_parameters.rs"]
 mod outer_id_parameters;
+#[path = "pgwire_extended/parameters/set_operation_names.rs"]
+mod set_operation_name_parameters;
 
 #[path = "pgwire_extended/parameters/upsert_destination.rs"]
 mod pgwire_upsert_destination;
@@ -262,6 +264,8 @@ mod pgwire_portal_completion;
 
 #[path = "pgwire_extended/results/result_framing.rs"]
 mod pgwire_result_framing;
+#[path = "pgwire_extended/results/search_result_types.rs"]
+mod search_result_types;
 
 #[path = "pgwire_extended/portals/row_limited_portal.rs"]
 mod pgwire_row_limited_portal;

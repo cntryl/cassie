@@ -91,16 +91,16 @@ fn cast_unknown(argument: &mut Expr, data_type: DataType) {
     };
 }
 
+/// Resolves a call of a declared routine by its argument types: a routine that
+/// cannot take them leaves the call to the builtin of the same shape.
+///
+/// # Errors
+/// Returns `42883` when neither takes the arguments.
 pub(super) fn validate_argument_types(
-    function: &FunctionCall,
+    function: &mut FunctionCall,
     types: &ResultTypes,
 ) -> Result<(), cassie_runtime::CassieError> {
-    // WIDTH_BUCKET has its own overload and parameter selection. Its native
-    // four-argument form can coexist with a declared routine of the same name.
-    if function.args.len() == 4 && function.name.eq_ignore_ascii_case("width_bucket") {
-        return Ok(());
-    }
-    let Some(declaration) = types
+    let refused = types
         .declared_function(&function.name)
         .filter(|declaration| {
             declaration.args.len() == function.args.len()
@@ -110,22 +110,54 @@ pub(super) fn validate_argument_types(
                     declaration.args.len(),
                 )
         })
-    else {
+        .is_some_and(|declaration| refuses_arguments(function, declaration, types));
+    if !refused {
         return Ok(());
-    };
-    for (argument, parameter) in function.args.iter().zip(&declaration.args) {
-        if !matches!(argument, Expr::StringLiteral(_) | Expr::Null)
-            && types.expression_type(argument).is_some_and(|kind| {
-                kind != DataType::Null
-                    && !super::known_signatures::accepts_argument(&kind, &parameter.data_type)
-            })
-        {
-            return Err(super::boolean_aggregates::undefined_function(
-                function, types,
-            ));
-        }
     }
-    Ok(())
+    if functions::math::is_bucket_range_call(&function.name, function.args.len()) {
+        BUILTIN_WIDTH_BUCKET.clone_into(&mut function.name);
+        return Ok(());
+    }
+    Err(super::boolean_aggregates::undefined_function(
+        function, types,
+    ))
+}
+
+const BUILTIN_WIDTH_BUCKET: &str = "pg_catalog.width_bucket";
+
+/// Whether a typed argument has no implicit conversion to its declared type.
+/// A quoted value and `NULL` take any type.
+fn refuses_arguments(
+    function: &FunctionCall,
+    declaration: &crate::catalog::FunctionMeta,
+    types: &ResultTypes,
+) -> bool {
+    function
+        .args
+        .iter()
+        .zip(&declaration.args)
+        .any(|(argument, parameter)| {
+            !matches!(argument, Expr::StringLiteral(_) | Expr::Null)
+                && types.expression_type(argument).is_some_and(|kind| {
+                    kind != DataType::Null
+                        && !super::known_signatures::accepts_argument(&kind, &parameter.data_type)
+                })
+        })
+}
+
+/// The builtin that a call selects although a routine with its name and arity is
+/// declared, because that routine does not take the arguments.
+fn preferred_builtin(function: &FunctionCall, types: &ResultTypes) -> Option<&'static str> {
+    let declared = types.declared_function(&function.name)?;
+    if function.name.eq_ignore_ascii_case("lower") {
+        let text_argument = matches!(function.args.as_slice(), [argument] if matches!(argument, Expr::StringLiteral(_) | Expr::Null)
+            || types.expression_type(argument).is_some_and(|kind| super::super::assignment_casts::character_type(&kind)));
+        let other_routine = matches!(declared.args.as_slice(), [arg] if !super::super::assignment_casts::character_type(&arg.data_type));
+        return (text_argument && other_routine).then_some("pg_catalog.lower");
+    }
+    (functions::math::is_bucket_range_call(&function.name, function.args.len())
+        && refuses_arguments(function, declared, types))
+    .then_some(BUILTIN_WIDTH_BUCKET)
 }
 
 pub(super) fn needs_qualification(select: &SelectStatement) -> bool {
@@ -209,17 +241,7 @@ fn qualify_function(
             })
     {
         if let Some(identity) = types.declared_function_identity(&function.name) {
-            let use_builtin = function.name.eq_ignore_ascii_case("lower")
-                && matches!(function.args.as_slice(), [argument] if matches!(argument, Expr::StringLiteral(_) | Expr::Null)
-                    || types.expression_type(argument).is_some_and(|kind| super::super::assignment_casts::character_type(&kind)))
-                && types.declared_function(&function.name).is_some_and(|declared| {
-                    matches!(declared.args.as_slice(), [arg] if !super::super::assignment_casts::character_type(&arg.data_type))
-                });
-            let identity = if use_builtin {
-                "pg_catalog.lower"
-            } else {
-                identity
-            };
+            let identity = preferred_builtin(function, types).unwrap_or(identity);
             let previous = std::mem::replace(&mut function.name, identity.to_owned());
             if let Some(alias @ None) = alias {
                 *alias = Some(previous);

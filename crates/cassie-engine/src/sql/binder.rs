@@ -79,6 +79,7 @@ pub(crate) mod common_element;
 mod extended_inference;
 mod power_coercion;
 pub(crate) use boolean_bindings::bind_boolean_parameters;
+pub(in crate::sql) use boolean_contexts::known_signatures::accepts_argument;
 use std::collections::{HashMap, HashSet};
 use std::mem;
 

@@ -3,7 +3,24 @@
 use crate::sql::{ast, functions};
 
 use super::{check_controls, Fold, Frame, ParameterAdmissionError, Summary};
+use crate::catalog::FunctionArgMeta;
+use crate::sql::binder;
 use crate::types::DataType;
+
+/// Whether a call selects the builtin although a routine of its shape is
+/// declared, because the routine does not take one of the typed arguments.
+pub(super) fn prefers_builtin(
+    function: &ast::FunctionCall,
+    declared: &[FunctionArgMeta],
+    summaries: &[Summary],
+) -> bool {
+    functions::math::is_bucket_range_call(&function.name, function.args.len())
+        && declared.iter().zip(summaries).any(|(declared, summary)| {
+            !matches!(summary.oid, 0 | 705)
+                && binder::parameter_data_type_for_oid(summary.oid)
+                    .is_some_and(|kind| !binder::accepts_argument(&kind, &declared.data_type))
+        })
+}
 
 impl Fold<'_, '_> {
     pub(super) fn width_bucket_input_signature(

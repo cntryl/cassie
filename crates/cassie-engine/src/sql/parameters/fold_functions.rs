@@ -787,7 +787,8 @@ impl Fold<'_, '_> {
                         &function.name,
                         function.args.len(),
                         arguments.len(),
-                    ) {
+                    ) || width_bucket::prefers_builtin(function, arguments, summaries)
+                    {
                         return Ok(None);
                     }
                     if let Some(cast) = functions::primitive_casts::candidate(function) {

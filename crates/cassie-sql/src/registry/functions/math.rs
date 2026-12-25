@@ -563,6 +563,13 @@ pub fn result_type(function: MathFunction, arguments: &[DataType]) -> DataType {
     }
 }
 
+/// Whether an unqualified call has the shape `width_bucket(operand, low, high, count)`,
+/// which a declared routine shares with the builtin.
+#[must_use]
+pub fn is_bucket_range_call(name: &str, arity: usize) -> bool {
+    arity == 4 && name.eq_ignore_ascii_case("width_bucket")
+}
+
 /// The parameter types an untyped `$n` argument resolves to, as PostgreSQL's
 /// overload resolution selects them; `None` leaves the arguments unresolved.
 #[must_use]

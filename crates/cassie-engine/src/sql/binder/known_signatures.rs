@@ -17,10 +17,6 @@ pub(in crate::sql::binder) fn require(
 ) -> Result<(), CassieError> {
     let name = function.name.to_ascii_lowercase();
     let name = name.strip_prefix("pg_catalog.").unwrap_or(&name);
-    // The numeric overload resolves its unknowns and count in math_signatures.
-    if name == "width_bucket" && function.args.len() == 4 {
-        return Ok(());
-    }
     let Ok(position) = SIGNATURES.binary_search_by(|(known, _)| (*known).cmp(name)) else {
         return Ok(());
     };
@@ -199,7 +195,7 @@ fn type_name(data_type: &DataType) -> Option<String> {
 }
 
 /// User routines accept the same implicit conversions as built-in overloads.
-pub(in crate::sql::binder) fn accepts_argument(source: &DataType, target: &DataType) -> bool {
+pub(in crate::sql) fn accepts_argument(source: &DataType, target: &DataType) -> bool {
     if let (DataType::Array(source), DataType::Array(target)) =
         (source.flattened(), target.flattened())
     {

@@ -42,35 +42,26 @@ jobs:
       - name: Lint all workspace targets and features
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -D clippy::pedantic
 
-  # Run every crate on x86_64 and group platform-specific tests on ARM64.
+  # Run every crate on x86_64 and platform-specific tests on ARM64. The slowest
+  # crates have their own job. `remaining` takes all others, new ones included.
   backend-crates:
+    name: backend-crates (${{ matrix.group }})
     strategy:
       fail-fast: false
-      max-parallel: 4
       matrix:
-        runner: [ubuntu-24.04]
-        crate:
-          - cassie
-          - cassie-bench-support
-          - cassie-binder
-          - cassie-catalog
-          - cassie-core
-          - cassie-ddl
-          - cassie-embeddings
-          - cassie-engine
-          - cassie-executor
-          - cassie-expressions
-          - cassie-maintenance
-          - cassie-mutations
-          - cassie-planner
-          - cassie-runtime
-          - cassie-search
-          - cassie-sql
-          - cassie-storage
-          - cassie-vector
         include:
-          - runner: ubuntu-24.04-arm
-            crate: platform
+          - group: cassie
+            runner: ubuntu-24.04
+            packages: -p cassie
+          - group: cassie-engine
+            runner: ubuntu-24.04
+            packages: -p cassie-engine
+          - group: remaining
+            runner: ubuntu-24.04
+            packages: --workspace --exclude cassie --exclude cassie-e2e --exclude cassie-engine
+          - group: platform
+            runner: ubuntu-24.04-arm
+            packages: -p cassie-bench-support -p cassie-storage -p cassie-vector
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -83,25 +74,14 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.crate }}
+          key: ${{ matrix.group }}
 
       - name: Build Cassie binaries
-        if: matrix.crate == 'cassie'
+        if: matrix.group == 'cassie'
         run: cargo build --locked -p cassie --bins
 
-      - name: Test crate and doctests
-        if: matrix.crate != 'platform'
-        env:
-          CRATE: ${{ matrix.crate }}
-        run: cargo test --locked -p "$CRATE" --all-features
-
-      - name: Test ARM64 platform crates
-        if: matrix.crate == 'platform'
-        run: >-
-          cargo test --locked --all-features
-          -p cassie-bench-support
-          -p cassie-storage
-          -p cassie-vector
+      - name: Test crates and doctests
+        run: cargo test --locked --all-features --no-fail-fast ${{ matrix.packages }}
 
   backend-e2e:
     strategy:

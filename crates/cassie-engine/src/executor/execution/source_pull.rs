@@ -8,7 +8,7 @@ use super::filter::SearchContext;
 use super::plan_inspection::SearchFields;
 use super::{
     BatchRow, CteContext, Expr, JoinKind, LogicalPlan, QueryError, QuerySource, SourceExecutionEnv,
-    Value,
+    SourceRowScope, Value,
 };
 use cassie_runtime::controls::QueryMemoryReservation;
 
@@ -74,6 +74,8 @@ struct JoinCursor<'a> {
     template: BatchRow,
     kind: JoinKind,
     source: QuerySource,
+    /// The enclosing rows that `ON` and the right side read.
+    scopes: super::source_join::LateralScopes,
     matched: bool,
     traversal: cassie_storage::adapter::RowTraversal<'static>,
     _memory: QueryMemoryReservation,
@@ -84,7 +86,7 @@ impl<'a> Cursor<'a> {
         env: &SourceExecutionEnv<'a>,
         source: &QuerySource,
         ctes: &mut CteContext,
-        outer: Option<&BatchRow>,
+        scope: SourceRowScope<'_>,
         qualify: bool,
         traversal: cassie_storage::adapter::RowTraversal<'_>,
     ) -> Result<Self, QueryError> {
@@ -98,8 +100,8 @@ impl<'a> Cursor<'a> {
                     // which covers this moved heap allocation for the cursor lifetime.
                     return Ok(Self::Collection(Box::new(cursor)));
                 }
-                let (batches, _) = super::execute_query_source_with_traversal(
-                    env, source, ctes, qualify, outer, None, traversal,
+                let (batches, _) = super::execute_query_source_in_scope(
+                    env, source, ctes, qualify, scope, None, traversal,
                 )?;
                 Ok(Self::Rows(
                     super::batch::flatten_batches(batches).into_iter(),
@@ -114,7 +116,7 @@ impl<'a> Cursor<'a> {
                     env,
                     function,
                     *with_ordinality,
-                    outer,
+                    scope.visible_to_lateral(),
                     ctes,
                 )?)))
             }
@@ -127,13 +129,13 @@ impl<'a> Cursor<'a> {
                     env,
                     function,
                     *with_ordinality,
-                    outer,
+                    scope.visible_to_lateral(),
                     ctes,
                 )?))
             }
             QuerySource::Aliased { source, alias, .. } => {
                 let memory = env.controls.reserve_query_memory(size_of::<Self>())?;
-                let inner = Self::open(env, source, ctes, outer, false, traversal)?;
+                let inner = Self::open(env, source, ctes, scope, false, traversal)?;
                 let (qualifier, scratch) =
                     super::source_qualification::alias_qualifier(env, alias)?;
                 let mut memory = memory;
@@ -153,7 +155,7 @@ impl<'a> Cursor<'a> {
                             size_of::<JoinCursor<'_>>(),
                             crate::sql::parse_analysis::source_clone_bytes(source, env.controls)?,
                         )?)?;
-                let left = Self::open(env, left, ctes, outer, true, traversal.unnamed())?;
+                let left = Self::open(env, left, ctes, scope, true, traversal.unnamed())?;
                 let template = super::source_shape::null_row(env, right, ctes)?;
                 Ok(Self::Join(Box::new(JoinCursor {
                     left,
@@ -162,6 +164,7 @@ impl<'a> Cursor<'a> {
                     template,
                     kind: *kind,
                     source: source.clone(),
+                    scopes: super::source_join::lateral_scopes(env, scope)?,
                     matched: false,
                     traversal: traversal.unnamed(),
                     _memory: memory,
@@ -172,14 +175,14 @@ impl<'a> Cursor<'a> {
                     .name
                     .eq_ignore_ascii_case(crate::sql::ast::SELECT_SET_FUNCTIONS) =>
             {
-                Self::open_select_set_functions(env, function, ctes, outer, traversal)
+                Self::open_select_set_functions(env, function, ctes, scope, traversal)
             }
             QuerySource::Subquery { select, .. } if select.ctes.is_empty() => {
-                Self::open_derived(env, source, ctes, outer, qualify, traversal)
+                Self::open_derived(env, source, ctes, scope, qualify, traversal)
             }
             _ => {
-                let (batches, _) = super::execute_query_source_with_traversal(
-                    env, source, ctes, qualify, outer, None, traversal,
+                let (batches, _) = super::execute_query_source_in_scope(
+                    env, source, ctes, qualify, scope, None, traversal,
                 )?;
                 Ok(Self::Rows(
                     super::batch::flatten_batches(batches).into_iter(),
@@ -192,7 +195,7 @@ impl<'a> Cursor<'a> {
         env: &SourceExecutionEnv<'a>,
         function: &crate::sql::ast::FunctionCall,
         ctes: &mut CteContext,
-        outer: Option<&BatchRow>,
+        scope: SourceRowScope<'_>,
         traversal: cassie_storage::adapter::RowTraversal<'_>,
     ) -> Result<Self, QueryError> {
         let mut inputs = Vec::new();
@@ -213,7 +216,7 @@ impl<'a> Cursor<'a> {
                 env,
                 &child,
                 ctes,
-                outer,
+                scope,
                 false,
                 traversal.unnamed(),
             )?);
@@ -225,7 +228,7 @@ impl<'a> Cursor<'a> {
         env: &SourceExecutionEnv<'a>,
         source: &QuerySource,
         ctes: &mut CteContext,
-        outer: Option<&BatchRow>,
+        scope: SourceRowScope<'_>,
         qualify: bool,
         traversal: cassie_storage::adapter::RowTraversal<'_>,
     ) -> Result<Self, QueryError> {
@@ -236,6 +239,11 @@ impl<'a> Cursor<'a> {
         } = source
         else {
             unreachable!("derived source cursor")
+        };
+        let outer = if *lateral {
+            scope.visible_to_lateral()
+        } else {
+            scope.enclosing
         };
         let bytes = crate::sql::parse_analysis::select_clone_bytes(select, env.controls)?;
         let mut memory =
@@ -265,7 +273,7 @@ impl<'a> Cursor<'a> {
                     params: env.params,
                     parameter_type_oids: env.parameter_type_oids,
                     controls: env.controls,
-                    outer_row: if *lateral { outer } else { None },
+                    outer_row: outer,
                     subqueries: None,
                 },
                 &plan,
@@ -277,7 +285,6 @@ impl<'a> Cursor<'a> {
         if ordinary(&plan, &search) {
             let snippet = super::source_search_context::snippet_context(env, &plan, ctes, &search)?
                 .map(Box::new);
-            let outer = if *lateral { outer } else { None };
             if let Some(row) = outer {
                 memory.try_grow(cassie_runtime::memory::retained::add(
                     row.owned_body_bytes()?,
@@ -292,7 +299,7 @@ impl<'a> Cursor<'a> {
                     env,
                     &plan.source,
                     ctes,
-                    outer,
+                    enclosing_scope(outer),
                     outer.is_some(),
                     if traversal == cassie_storage::adapter::RowTraversal::VisitedRows {
                         traversal
@@ -313,8 +320,8 @@ impl<'a> Cursor<'a> {
                 snippet,
             })));
         }
-        let (batches, _) = super::execute_query_source_with_traversal(
-            env, source, ctes, qualify, outer, None, traversal,
+        let (batches, _) = super::execute_query_source_in_scope(
+            env, source, ctes, qualify, scope, None, traversal,
         )?;
         Ok(Self::Rows(
             super::batch::flatten_batches(batches).into_iter(),
@@ -524,7 +531,7 @@ impl<'a> JoinCursor<'a> {
                     && !super::source_join::left_terms_pass(
                         env,
                         (&self.source, &*ctes),
-                        (&left, None),
+                        (&left, self.scopes.0.as_ref()),
                         &self.template,
                         on,
                     )?
@@ -536,11 +543,22 @@ impl<'a> JoinCursor<'a> {
                     }
                     continue;
                 }
+                let preceding;
+                let visible = if let Some(parent) = &self.scopes.1 {
+                    preceding = super::source_rows::clone_outer_row(&left, env.controls)?
+                        .with_outer_scope(Arc::clone(parent));
+                    &preceding
+                } else {
+                    &left
+                };
                 self.right = Some(Cursor::open(
                     env,
                     right_source,
                     ctes,
-                    Some(&left),
+                    SourceRowScope {
+                        preceding: Some(visible),
+                        ..enclosing_scope(self.scopes.0.as_deref())
+                    },
                     true,
                     self.traversal,
                 )?);
@@ -554,7 +572,8 @@ impl<'a> JoinCursor<'a> {
                 .expect("active right cursor")
                 .next(env, ctes)?
             {
-                let joined = combine(env, left, &right)?;
+                let mut joined = combine(env, left, &right)?;
+                joined.set_outer_scope(self.scopes.0.clone());
                 let passes = matches!(self.kind, JoinKind::Cross)
                     || matches!(
                         super::super::exists_phase::evaluate(
@@ -569,6 +588,7 @@ impl<'a> JoinCursor<'a> {
                     );
                 if passes {
                     self.matched = true;
+                    joined.set_outer_scope(None);
                     return Ok(Some(joined));
                 }
                 continue;
@@ -583,6 +603,14 @@ impl<'a> JoinCursor<'a> {
                 return Ok(result);
             }
         }
+    }
+}
+
+/// The scope of a source whose query is computed for the row `outer`.
+fn enclosing_scope(outer: Option<&BatchRow>) -> SourceRowScope<'_> {
+    SourceRowScope {
+        enclosing: outer,
+        ..SourceRowScope::default()
     }
 }
 
@@ -656,7 +684,7 @@ pub(super) fn try_execute(
         env,
         &plan.source,
         ctes,
-        outer,
+        enclosing_scope(outer),
         outer.is_some(),
         super::source_traversal(plan),
     )?;

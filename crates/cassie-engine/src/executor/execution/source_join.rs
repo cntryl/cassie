@@ -393,19 +393,19 @@ fn execute_loaded_join_with_context(
     Ok(joined)
 }
 
-type LateralScopes = (Option<Arc<BatchRow>>, Option<Arc<BatchRow>>);
+pub(super) type LateralScopes = (Option<Arc<BatchRow>>, Option<Arc<BatchRow>>);
 
-/// The enclosing row that the `ON` of a lateral join reads, and the one that
-/// its right side reads.
-fn lateral_scopes(
+/// The enclosing row that the `ON` of a lateral join in `scope` reads, and the
+/// one that its right side reads.
+pub(super) fn lateral_scopes(
     env: &SourceExecutionEnv<'_>,
-    spec: &JoinExecutionSpec<'_>,
+    scope: SourceRowScope<'_>,
 ) -> Result<LateralScopes, QueryError> {
     // Inside a correlated subquery the `ON` may read the enclosing row, exactly as the
     // `WHERE` does once the source rows carry their outer scope.
-    let outer_scope = owned_predicate_scope(env, spec.scope.enclosing)?;
-    let preceding_scope = if spec.scope.preceding.is_some() {
-        owned_predicate_scope(env, spec.scope.preceding)?
+    let outer_scope = owned_predicate_scope(env, scope.enclosing)?;
+    let preceding_scope = if scope.preceding.is_some() {
+        owned_predicate_scope(env, scope.preceding)?
     } else {
         outer_scope.clone()
     };
@@ -426,7 +426,7 @@ fn execute_lateral_join<'a>(
     let mut matched_rows = 0usize;
     let output_budget = spec.row_budget.unwrap_or(usize::MAX);
     let right_template = super::source_shape::null_row(env, spec.right, cte_context)?;
-    let (outer_scope, preceding_scope) = lateral_scopes(env, spec)?;
+    let (outer_scope, preceding_scope) = lateral_scopes(env, spec.scope)?;
 
     let subqueries = Subqueries::of(spec.source, [spec.on]);
     let calls_readers = calls_readers(env, spec.on);

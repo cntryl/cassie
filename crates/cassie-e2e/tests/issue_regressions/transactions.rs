@@ -216,6 +216,27 @@ fn should_match_savepoint_names_exactly() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2477.
+#[test]
+fn should_release_the_named_savepoint_and_its_nested_quoted_name() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("SAVEPOINT A").completes("SAVEPOINT"),
+        sql(r#"SAVEPOINT "A""#).completes("SAVEPOINT"),
+        sql("RELEASE SAVEPOINT a").completes("RELEASE"),
+        sql(r#"ROLLBACK TO SAVEPOINT "A""#).fails("3B001"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2593.
 #[test]
 fn should_accept_a_savepoint_name_with_a_space() {

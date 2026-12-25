@@ -304,7 +304,7 @@ const PASSED_ON_IDS: [(&str, &str); 10] = [
 ];
 
 /// Writes over a source that repeats a name which they do not use.
-const UNUSED_REPEATS: [(&str, &str); 5] = [
+const UNUSED_REPEATS: [(&str, &str); 8] = [
     (
         "DELETE FROM held USING (SELECT gi.*, gi.* FROM gi) a(l0) WHERE held.id = a.l0",
         "3|c",
@@ -324,6 +324,18 @@ const UNUSED_REPEATS: [(&str, &str); 5] = [
     (
         "WITH s AS (SELECT gi.*, gi.* FROM gi) DELETE FROM held USING s a WHERE held.n = 'c'",
         "1|a,2|b",
+    ),
+    (
+        "DELETE FROM held USING gi a(x) WHERE held.id * 10 = a.n",
+        "3|c",
+    ),
+    (
+        "UPDATE held SET n = b.x || '!' FROM gi a(x) JOIN gi b ON a.n = b.n WHERE held.id = b.id",
+        "1|a!,2|b!,3|c",
+    ),
+    (
+        "DELETE FROM held USING (VALUES (1, 2), (3, 4)) v(column2) WHERE held.n = 'b'",
+        "1|a,3|c",
     ),
 ];
 

@@ -324,6 +324,22 @@ pub(super) const FUNCTIONS: &[ScalarFunction] = &[
         bypass_arity_validation: false,
     },
     ScalarFunction {
+        id: FunctionId::ShobjDescription,
+        name: "shobj_description",
+        arity: FunctionArity::Exact(2),
+        return_type: FunctionReturnType::Text,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    },
+    ScalarFunction {
+        id: FunctionId::ShobjDescription,
+        name: "pg_catalog.shobj_description",
+        arity: FunctionArity::Exact(2),
+        return_type: FunctionReturnType::Text,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    },
+    ScalarFunction {
         id: FunctionId::ColDescription,
         name: "col_description",
         arity: FunctionArity::Exact(2),

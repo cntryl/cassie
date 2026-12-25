@@ -154,6 +154,7 @@ pub(super) const SIGNATURES: &[(&str, &str)] = &[
     ("num_nonnulls", "*any"),
     ("num_nulls", "*any"),
     ("obj_description", "oid|oid name"),
+    ("shobj_description", "oid name"),
     ("octet_length", "bit|bpchar|bytea|text"),
     ("overlaps", "time interval time interval|time interval time time|time time time interval|time time time time|timestamp interval timestamp interval|timestamp interval timestamp timestamp|timestamp timestamp timestamp interval|timestamp timestamp timestamp timestamp|timestamptz interval timestamptz interval|timestamptz interval timestamptz timestamptz|timestamptz timestamptz timestamptz interval|timestamptz timestamptz timestamptz timestamptz|timetz timetz timetz timetz"),
     ("overlay", "bit bit int4|bit bit int4 int4|bytea bytea int4|bytea bytea int4 int4|text text int4|text text int4 int4"),

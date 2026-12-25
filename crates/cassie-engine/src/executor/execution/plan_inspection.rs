@@ -436,6 +436,8 @@ pub(super) fn function_needs_user_functions(function: &FunctionCall) -> bool {
             | "pg_catalog.pg_get_userbyid"
             | "obj_description"
             | "pg_catalog.obj_description"
+            | "shobj_description"
+            | "pg_catalog.shobj_description"
             | "has_schema_privilege"
             | "pg_catalog.has_schema_privilege"
             | "has_table_privilege"

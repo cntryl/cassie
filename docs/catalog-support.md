@@ -293,6 +293,10 @@ run against these additions:
   creates roles and databases.
 - `pg_database` has `datlocprovider`, `daticulocale`, `daticurules` and
   `datacl`, and `encoding` is the PostgreSQL encoding number (6, `UTF8`).
+  `dattablespace` identifies `pg_default` in `pg_tablespace`, which lists
+  `pg_default` and `pg_global`. `shobj_description(oid, name)` returns NULL
+  for shared objects. Physical sizes for individual databases are unavailable
+  through the published Midge API, so `pg_database_size` remains unsupported.
 - `pg_attribute` has `attstattarget` (-1) and `attacl` (NULL); `pg_constraint`
   has `contypid`, `connoinherit`, `conislocal` and `coninhcount`, lists domain
   CHECK constraints, and types `conkey` and `confkey` as `smallint[]`.

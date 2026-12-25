@@ -464,6 +464,7 @@ fn pg_catalog_core_rows(
     current_database: Option<&str>,
 ) -> Option<Vec<VirtualRow>> {
     match name {
+        "pg_catalog.pg_tablespace" => Some(virtual_views_pg::account_catalogs::tablespace_rows()),
         "pg_catalog.pg_database" => {
             Some(virtual_views_pg::account_catalogs::database_rows(catalog))
         }

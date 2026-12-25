@@ -140,6 +140,7 @@ pub enum FunctionId {
     PgGetViewDef,
     PgGetUserById,
     ObjDescription,
+    ShobjDescription,
     ColDescription,
     HasSchemaPrivilege,
     HasTablePrivilege,

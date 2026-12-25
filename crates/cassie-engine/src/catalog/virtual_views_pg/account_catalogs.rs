@@ -7,6 +7,38 @@ use crate::types::{DataType, Value};
 
 /// `pg_char_to_encoding('UTF8')`, the only encoding Cassie stores.
 const UTF8_ENCODING: i64 = 6;
+const DEFAULT_TABLESPACE: i64 = 1663;
+
+pub(in crate::catalog) fn tablespace_schema() -> Vec<(String, DataType)> {
+    vec![
+        oid("oid"),
+        ("spcname".to_owned(), DataType::Name),
+        oid("spcowner"),
+        (
+            "spcacl".to_owned(),
+            DataType::Array(Box::new(DataType::Text)),
+        ),
+        (
+            "spcoptions".to_owned(),
+            DataType::Array(Box::new(DataType::Text)),
+        ),
+    ]
+}
+
+pub(in crate::catalog) fn tablespace_rows() -> Vec<VirtualRow> {
+    [(DEFAULT_TABLESPACE, "pg_default"), (1664, "pg_global")]
+        .into_iter()
+        .map(|(id, name)| {
+            vec![
+                int_value("oid", id),
+                string("spcname", name),
+                int_value("spcowner", super::postgres_role_oid()),
+                ("spcacl".to_owned(), Value::Null),
+                ("spcoptions".to_owned(), Value::Null),
+            ]
+        })
+        .collect()
+}
 
 pub(in crate::catalog) fn database_schema() -> Vec<(String, DataType)> {
     vec![
@@ -14,6 +46,7 @@ pub(in crate::catalog) fn database_schema() -> Vec<(String, DataType)> {
         text("datname"),
         int("datdba"),
         int("encoding"),
+        oid("dattablespace"),
         text("datcollate"),
         text("datctype"),
         text("datlocprovider"),
@@ -63,6 +96,7 @@ fn database_row(database: DatabaseMeta) -> VirtualRow {
         string("datname", database.name),
         int_value("datdba", super::postgres_role_oid()),
         int_value("encoding", UTF8_ENCODING),
+        int_value("dattablespace", DEFAULT_TABLESPACE),
         string("datcollate", "C"),
         string("datctype", "C"),
         // The `C` collation is libc's; there is no ICU locale.

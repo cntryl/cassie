@@ -111,6 +111,12 @@ fn should_answer_the_detailed_database_list_of_psql() {
             .returns(&["pg_default", "pg_global"]),
         sql("SELECT count(dattablespace) > 0 FROM pg_database").returns(&["t"]),
         sql(
+            "SELECT spcname, shobj_description(t.oid, 'pg_tablespace') IS NULL \
+             FROM pg_tablespace t JOIN pg_database d ON t.oid = d.dattablespace \
+             WHERE d.datname = current_database()",
+        )
+        .returns(&["pg_default|t"]),
+        sql(
             "SELECT shobj_description(oid, 'pg_database') IS NULL FROM pg_database WHERE \
              datname = 'none' OR datname = current_database()",
         )

@@ -8,6 +8,9 @@ pub(super) fn evaluate(
     session: Option<&CassieSession>,
 ) -> Option<Result<Value, QueryError>> {
     match name {
+        "shobj_description" | "pg_catalog.shobj_description" => {
+            Some(shared_description(name, args))
+        }
         "obj_description" | "pg_catalog.obj_description" => {
             Some(evaluate_object_description(name, args, session))
         }
@@ -17,6 +20,14 @@ pub(super) fn evaluate(
         _ => None,
     }
 }
+// Shared catalog objects have no COMMENT records in Cassie.
+fn shared_description(name: &str, args: &[Value]) -> Result<Value, QueryError> {
+    super::functions::require_arg_count(name, args, 2)?;
+    oid_argument(name, &args[0])?;
+    super::functions::text_arg(name, &args[1])?;
+    Ok(Value::Null)
+}
+
 fn evaluate_object_description(
     name: &str,
     args: &[Value],

@@ -96,6 +96,7 @@ fn information_schema_schema(name: &str) -> Option<SchemaFactory> {
 fn pg_catalog_core_schema(name: &str) -> Option<SchemaFactory> {
     match name {
         "pg_catalog.pg_database" => Some(virtual_views_pg::account_catalogs::database_schema),
+        "pg_catalog.pg_tablespace" => Some(virtual_views_pg::account_catalogs::tablespace_schema),
         "pg_catalog.pg_extension" => Some(virtual_views_extensions::installed_schema),
         "pg_catalog.pg_available_extensions" => Some(virtual_views_extensions::available_schema),
         "pg_catalog.pg_namespace" => Some(virtual_views_pg::namespace_schema),

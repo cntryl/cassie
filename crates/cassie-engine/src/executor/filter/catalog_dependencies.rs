@@ -58,6 +58,7 @@ pub(crate) fn call_uses_live_catalog(
                     | FunctionId::PgGetFunctionIdentityArguments
                     | FunctionId::PgGetFunctionResult
                     | FunctionId::ObjDescription
+                    | FunctionId::ShobjDescription
                     | FunctionId::ColDescription
                     | FunctionId::ToRegClass
                     | FunctionId::ToRegCollation

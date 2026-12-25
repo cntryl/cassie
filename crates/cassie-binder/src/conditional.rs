@@ -127,8 +127,11 @@ pub fn result_type(name: &str, arguments: &[DataType]) -> Result<DataType, Condi
         arguments
             .first()
             .filter(|first| **first != DataType::Null)
-            .cloned()
-            .unwrap_or(common)
+            .map_or(common, |first| match first {
+                // `varchar` has no comparison of its own.
+                DataType::Varchar { .. } => DataType::Text,
+                first => first.clone(),
+            })
     } else {
         common
     };

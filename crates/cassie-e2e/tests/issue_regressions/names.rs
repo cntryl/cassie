@@ -578,3 +578,48 @@ fn should_test_a_whole_row_for_null_beside_a_column_with_capitals() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+#[test]
+fn should_name_quoted_computed_columns_of_derived_tables() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE "Src" (id INT PRIMARY KEY, "My Col" INT)"#,
+        r#"INSERT INTO "Src" VALUES (1, 5), (2, 4)"#,
+    ]);
+    let script = [sql(r#"SELECT d."My Sum" FROM (SELECT "My Col" + 1 AS "My Sum" FROM "Src") d ORDER BY d."My Sum""#).names(&["My Sum"]).returns(&["5", "6"]), sql(r#"WITH c AS (SELECT "My Col" * 2 AS "Twice It" FROM "Src") SELECT * FROM c ORDER BY "Twice It""#).names(&["Twice It"]).returns(&["8", "10"]), sql(r#"SELECT "Src".id FROM "Src" ORDER BY "Src"."My Col""#).names(&["id"]).returns(&["2", "1"]), sql(r#"SELECT CASE WHEN id = 1 THEN 1 ELSE 2 END, EXISTS (SELECT 1), coalesce(id, 1), id::text FROM "Src" ORDER BY id"#).names(&["case", "exists", "coalesce", "id"]).returns(&["1|t|1|1", "2|t|2|2"]), sql(r#"UPDATE "Src" SET "My Col" = 9 WHERE "Src".id = 1 RETURNING "Src"."My Col", "Src".id"#).returns(&["9|1"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+#[test]
+fn should_run_ddl_on_names_with_capitals_or_spaces() {
+    // Arrange
+    let mut database = Database::with(&[r#"CREATE SCHEMA "x y""#]);
+    let script = [
+        sql(r#"CREATE TABLE "x y"."t t" ("a b" INT PRIMARY KEY)"#).completes("CREATE TABLE"),
+        sql(r#"CREATE VIEW "v w" AS SELECT "a b" FROM "x y"."t t""#).completes("CREATE VIEW"),
+        sql(r#"CREATE INDEX "i i" ON "x y"."t t" ("a b" DESC)"#).completes("CREATE INDEX"),
+        sql(r#"INSERT INTO "x y"."t t" VALUES (1)"#).completes("INSERT 0 1"),
+        sql(r#"SELECT * FROM "v w""#).returns(&["1"]),
+        sql("BEGIN").completes("BEGIN"),
+        sql(r#"SAVEPOINT "My Point""#).completes("SAVEPOINT"),
+        sql(r#"INSERT INTO "x y"."t t" VALUES (2)"#).completes("INSERT 0 1"),
+        sql(r#"ROLLBACK TO SAVEPOINT "My Point""#).completes("ROLLBACK"),
+        sql(r#"RELEASE SAVEPOINT "My Point""#).completes("RELEASE"),
+        sql("COMMIT").completes("COMMIT"),
+        sql(r#"SELECT count(*) FROM "x y"."t t""#).returns(&["1"]),
+        sql(r#"DROP INDEX "x y"."i i", "x y"."none""#).fails("42704"),
+        sql(r#"DROP INDEX IF EXISTS "x y"."i i", "x y"."none""#).completes("DROP INDEX"),
+        sql(r#"DROP VIEW "v w""#).completes("DROP VIEW"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

@@ -75,7 +75,9 @@ fn should_reject_text_true_for_transaction_local_set_config() {
                 .contains("transaction-local settings are not supported"));
         }
         let error = numeric_flag.expect_err("numeric is_local must be rejected");
-        assert!(error.to_string().contains("is_local must be a boolean"));
+        assert!(error
+            .to_string()
+            .contains("function set_config(unknown, unknown, integer) does not exist"));
         assert_eq!(
             setting.rows(),
             vec![vec![Value::String("baseline".to_string())]]

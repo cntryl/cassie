@@ -290,3 +290,76 @@ fn should_track_a_search_when_the_recursive_part_selects_star() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2131.
+#[test]
+fn should_order_recursive_with_queries_by_what_they_read() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE src (id INT PRIMARY KEY, v INT)",
+        "INSERT INTO src VALUES (1, 100), (2, 200), (3, 300)",
+    ]);
+    let script = [sql("WITH RECURSIVE a AS (SELECT id FROM b), b AS (SELECT id FROM src) SELECT count(*) FROM a").returns(&["3"]), sql("WITH RECURSIVE a AS (SELECT id FROM b), b AS (SELECT id FROM a) SELECT count(*) FROM a").fails("0A000"), sql("WITH a AS (SELECT id FROM b), b AS (SELECT id FROM src) SELECT count(*) FROM a").fails("42P01")];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+#[test]
+fn should_refuse_to_read_a_write_without_returning() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE g (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO g VALUES (1, 1), (2, 2)",
+    ]);
+    let script = [
+        sql("WITH n AS (DELETE FROM g) SELECT * FROM n").fails("0A000"),
+        sql("WITH n AS (DELETE FROM g) SELECT 1 FROM n").fails("0A000"),
+        sql("SELECT count(*) FROM g").returns(&["2"]),
+        sql("WITH n AS (DELETE FROM g WHERE id = 1) SELECT count(*) FROM g").returns(&["2"]),
+        sql("SELECT id FROM g").returns(&["2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+#[test]
+fn should_bind_an_unused_with_query_inside_a_subquery() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE src (id INT PRIMARY KEY, v INT)",
+        "INSERT INTO src VALUES (1, 100), (2, 200)",
+    ]);
+    let script = [sql("WITH a AS (SELECT id FROM src) SELECT 1 WHERE EXISTS (WITH b AS (SELECT id FROM a) SELECT 1)").returns(&["1"]), sql("WITH a AS (SELECT id FROM src) SELECT (WITH b AS (SELECT id FROM a) SELECT 1) FROM src").returns(&["1", "1"]), sql("WITH a AS (SELECT id FROM src) SELECT (WITH b AS (SELECT nope FROM a) SELECT 1)").fails("42703"), sql("WITH a AS (SELECT 1 / 0 AS id) SELECT (WITH b AS (SELECT id FROM a) SELECT 1)").returns(&["1"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+#[test]
+fn should_read_the_updated_row_two_queries_deep_beside_a_with_query() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE src (id INT PRIMARY KEY, v INT)",
+        "INSERT INTO src VALUES (1, 100), (2, 200), (3, 300)",
+        "CREATE TABLE held (id INT PRIMARY KEY, v INT)",
+        "INSERT INTO held VALUES (1, 0), (2, 0)",
+    ]);
+    let script = [sql("UPDATE held SET v = (WITH c AS (SELECT * FROM src) SELECT max(c.v) FROM c WHERE c.id = (SELECT max(d.id) FROM c d WHERE d.id = held.id))").completes("UPDATE 2"), sql("SELECT id, v FROM held ORDER BY id").returns(&["1|100", "2|200"]), sql("UPDATE held SET v = (WITH c AS MATERIALIZED (SELECT id AS k, v FROM src) SELECT sum(c.v) FROM c WHERE c.k <> (SELECT max(d.k) FROM c d WHERE d.k = held.id))").completes("UPDATE 2"), sql("SELECT id, v FROM held ORDER BY id").returns(&["1|500", "2|400"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

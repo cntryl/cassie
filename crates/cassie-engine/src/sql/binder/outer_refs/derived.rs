@@ -40,7 +40,9 @@ impl Walk<'_> {
             .chain(std::iter::once(local))
             .flat_map(|level| self.relations(level))
             .any(|relation| relation.qualifier == owner.qualifier);
-        if !owner.renamed || owner.qualifier.is_empty() || is_hidden {
+        // Binding looks a bare name up in the query directly around only.
+        let distant = depth + 1 < self.enclosing.len();
+        if !(owner.renamed || distant) || owner.qualifier.is_empty() || is_hidden {
             return None;
         }
         let column = owner.columns.iter().find(|column| column.is_named(name))?;

@@ -77,7 +77,7 @@ fn name_unnamed_composite_unique(
     let local_table = cassie_core::catalog::scope::local_name(table);
     let columns = constraints
         .iter()
-        .map(|constraint| constraint.field.as_str())
+        .map(|constraint| cassie_core::catalog::scope::local_name(&constraint.field))
         .collect::<Vec<_>>()
         .join("_");
     let name = format!("{local_table}_{columns}_key");

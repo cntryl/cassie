@@ -316,6 +316,10 @@ pub const ROW_CONSTRUCTOR_FUNCTION: &str = "__cassie_row_constructor";
 /// name of each column as a string literal, followed by its value.
 pub const NAMED_ROW_FUNCTION: &str = "__cassie_named_row";
 
+/// The only column of a `WITH` query that writes without `RETURNING`. No query can
+/// read it.
+pub const NO_RETURNING_COLUMN: &str = "__cassie_no_returning";
+
 /// Internal marker for `(expr).field`; the arguments are the composite
 /// expression and the field name as a string literal.
 pub const FIELD_ACCESS_FUNCTION: &str = "__cassie_field_access";

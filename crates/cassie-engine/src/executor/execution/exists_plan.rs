@@ -78,6 +78,13 @@ pub(super) fn plan_has_unresolved_exists(
         || source_has_exists(&plan.source, user_functions)
 }
 
+/// Whether the `WHERE` filter of `plan` has a subquery.
+pub(super) fn filters_by_subquery(plan: &LogicalPlan) -> bool {
+    plan.filter.as_ref().is_some_and(|filter| {
+        filter.any_descendant_or_self(&mut |node| node.subquery_statement().is_some())
+    })
+}
+
 /// Classifies `EXISTS` outside `WHERE`, preserving reached correlated nodes.
 ///
 /// # Errors

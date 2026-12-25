@@ -51,7 +51,7 @@ fn should_return_postgres_shaped_pg_catalog_version_function() {
             .unwrap();
 
         // Assert
-        assert_eq!(result.columns()[0].name, "pg_catalog.version");
+        assert_eq!(result.columns()[0].name, "version");
         assert_eq!(result.rows().len(), 1);
         let Value::String(version) = &result.rows()[0][0] else {
             panic!("pg_catalog.version should return text");

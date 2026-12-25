@@ -145,3 +145,17 @@ fn should_follow_the_template_in_to_number() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2398.
+#[test]
+fn should_refuse_arguments_that_no_overload_takes() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [sql("SELECT upper('a'), upper('a'::varchar), upper(NULL)").returns(&["A|A|NULL"]), sql("SELECT upper(5)").fails("42883"), sql("SELECT length(5)").fails("42883"), sql("SELECT age('2024-01-10'::text)").fails("42883"), sql("SELECT make_date('2024'::text, 1, 1)").fails("42883"), sql("SELECT make_date('2024', 1, 1)").returns(&["2024-01-01"]), sql("SELECT date_bin('1 day', '2024-01-10'::text, now())").fails("42883"), sql("SELECT justify_days('1 day'::text)").fails("42883"), sql("SELECT to_char('invalid'::timetz, 'HH24')").fails("22007"), sql("SELECT to_char('10:00'::timetz, 'HH24')").fails("42883"), sql(r#"SELECT json_extract_path('{"a":{"b":1}}'::json, 'a', 'b'), split_part('a,b', ',', 2::smallint)"#).returns(&["1|b"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

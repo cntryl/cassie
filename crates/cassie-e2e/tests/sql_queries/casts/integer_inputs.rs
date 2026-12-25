@@ -85,8 +85,7 @@ fn should_retain_integer_source_types_given_empty_outputs_when_values_arithmetic
 }
 
 #[test]
-fn should_preserve_json_conversion_boundaries_given_shared_text_parsing_when_integer_casts_execute()
-{
+fn should_refuse_json_conversion_given_shared_text_parsing_when_integer_casts_execute() {
     // Arrange
     let fixture = sql_fixture("integer-json-cast-boundary", &[]);
     // Act
@@ -94,8 +93,10 @@ fn should_preserve_json_conversion_boundaries_given_shared_text_parsing_when_int
     let radix = fixture.execute("SELECT CAST(CAST('0x_FF' AS JSON) AS INT)");
     // Assert
     assert_eq!(
-        decimal.expect("existing decimal JSON conversion").rows(),
-        &[vec![Value::Int64(123)]]
+        decimal
+            .expect_err("json has no conversion to a number")
+            .to_string(),
+        "cannot cast type json to integer"
     );
     assert!(
         radix.is_err(),

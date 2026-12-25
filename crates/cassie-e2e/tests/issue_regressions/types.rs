@@ -472,3 +472,16 @@ fn should_create_a_table_with_nan_in_a_double_precision_column() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+#[test]
+fn should_take_the_first_character_type_in_a_choice() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [sql("SELECT pg_typeof(coalesce('a'::varchar, 'x'::text)), pg_typeof(coalesce('a'::text, 'x'::varchar)), pg_typeof(greatest('a'::varchar, 'x'))").returns(&["character varying|text|character varying"]), sql("SELECT pg_typeof(CASE WHEN true THEN 'a'::varchar ELSE 'b'::text END), pg_typeof(CASE WHEN true THEN 'a'::text ELSE 'b'::varchar END)").returns(&["text|character varying"]), sql("SELECT 12345::varchar(2), 1.5::varchar(2), true::varchar(2), 9223372036854775808::varchar(5)").returns(&["12|1.|tr|92233"]), sql("SELECT pg_typeof(nullif('a'::varchar, 'x'))").returns(&["text"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

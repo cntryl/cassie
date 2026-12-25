@@ -316,9 +316,13 @@ pub(in crate::parser) fn parse_index_target(
         ));
     }
 
+    let mut in_quotes = false;
     let split = raw
         .char_indices()
-        .find_map(|(idx, ch)| (ch.is_whitespace() || ch == '(').then_some(idx))
+        .find_map(|(idx, ch)| {
+            in_quotes ^= ch == '"';
+            (!in_quotes && (ch.is_whitespace() || ch == '(')).then_some(idx)
+        })
         .unwrap_or(raw.len());
     let table = parse_relation_path(&raw[..split])?;
     Ok((table, raw[split..].trim_start()))

@@ -32,7 +32,8 @@ pub(in crate::sql::binder) fn require(
         .args
         .iter()
         .map(|argument| match argument {
-            Expr::StringLiteral(_) | Expr::Null => None,
+            // A parameter converts as the value that it gets.
+            Expr::StringLiteral(_) | Expr::Null | Expr::Param(_) => None,
             argument => types
                 .expression_type(argument)
                 .filter(|data_type| *data_type != DataType::Null),
@@ -46,6 +47,9 @@ pub(in crate::sql::binder) fn require(
     // A wrong number of arguments has its own error.
     if candidates.peek().is_none() || candidates.any(|overload| accepts(overload, &arguments)) {
         return Ok(());
+    }
+    for argument in &function.args {
+        check_written_value(argument)?;
     }
     let written = arguments
         .iter()
@@ -61,6 +65,21 @@ pub(in crate::sql::binder) fn require(
         format!("function {name}({written}) does not exist"),
     )
     .into())
+}
+
+/// A quoted value that its type refuses is the first error of a call.
+fn check_written_value(argument: &Expr) -> Result<(), CassieError> {
+    if let Expr::Cast {
+        expr,
+        data_type: DataType::Extended(kind),
+        ..
+    } = argument
+    {
+        if let Expr::StringLiteral(text) = expr.as_ref() {
+            kind.parse_text(text).map_err(CassieError::TypeInput)?;
+        }
+    }
+    Ok(())
 }
 
 fn takes(overload: &str, count: usize) -> bool {
@@ -96,6 +115,8 @@ fn accepts(overload: &str, arguments: &[Option<DataType>]) -> bool {
             "anynonarray" => !matches!(argument, DataType::Array(_)),
             "anyenum" => matches!(argument, DataType::Enum(_)),
             "record" => matches!(argument, DataType::Composite(_)),
+            // The catalogs hold the expressions as text.
+            "pg_node_tree" => matches!(argument, DataType::Text),
             "anyelement" => unify(&mut same, argument),
             "anyarray" => {
                 matches!(argument, DataType::Array(element) if unify(&mut same, element))

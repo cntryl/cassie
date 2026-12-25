@@ -84,9 +84,10 @@ fn split(
         return Ok(Names::default());
     }
     let (mut names, statements) = mentioned(select);
-    for statement in statements {
-        let nested = match &statement.statement {
+    for mut statement in statements {
+        let nested = match &mut statement.statement {
             QueryStatement::Select(nested) if nested.set.is_none() => {
+                cassie_sql::with_reads::inherit_definitions(nested, &select.ctes);
                 split(context, nested, nested_own, unclear)?
             }
             _ => Names::default(),

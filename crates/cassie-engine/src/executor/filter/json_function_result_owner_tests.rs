@@ -50,7 +50,8 @@ fn should_preserve_function_result_variants_with_scalar_errors() {
             other => json_concat::as_json_document(&scalar_from_value(other)),
         }
         .map_err(|error| error.to_string());
-        let actual = function_json_result(value, context).map_err(|error| error.to_string());
+        let actual =
+            json_scalar_leaf::from_function(value, context).map_err(|error| error.to_string());
         match (expected, actual) {
             (Ok(ScalarValue::Json(a)), Ok(ScalarValue::Json(b))) | (Err(a), Err(b)) => {
                 // Assert
@@ -224,7 +225,8 @@ fn should_keep_function_general_owner_with_ownerless_fallbacks() {
         },
     ] {
         let result =
-            function_json_result(Value::Json(serde_json::json!({"a":1})), context).expect("result");
+            json_scalar_leaf::from_function(Value::Json(serde_json::json!({"a":1})), context)
+                .expect("result");
         // Assert
         assert!(matches!(result, ScalarValue::Json(text) if text == r#"{"a":1}"#));
         assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -249,7 +251,7 @@ fn should_admit_measured_function_result_output_overlap() {
         memory: None,
         deletion_memory: Some(&owner),
     };
-    let result = function_json_result(value.clone(), context).expect("baseline");
+    let result = json_scalar_leaf::from_function(value.clone(), context).expect("baseline");
     let peak = baseline.peak_query_memory_bytes();
     drop(result);
     drop(owner);
@@ -270,7 +272,7 @@ fn should_admit_measured_function_result_output_overlap() {
             memory: None,
             deletion_memory: Some(&owner),
         };
-        let result = function_json_result(value.clone(), context);
+        let result = json_scalar_leaf::from_function(value.clone(), context);
         assert_eq!(result.is_ok(), succeeds);
         drop(result);
         drop(owner);
@@ -297,7 +299,7 @@ fn should_reject_a_foreign_function_result_owner_without_retaining_output() {
         deletion_memory: Some(&owner),
     };
     // Act
-    let result = function_json_result(Value::Json(serde_json::json!({"a":1})), context);
+    let result = json_scalar_leaf::from_function(Value::Json(serde_json::json!({"a":1})), context);
     // Assert
     assert!(result.is_err());
     assert_eq!(run_controls.current_query_memory_bytes(), 0);

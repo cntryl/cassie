@@ -156,6 +156,30 @@ pub(super) fn execute_cte<'a>(
     })
 }
 
+/// The columns of a definition that nothing reads, which is therefore not run.
+pub(super) fn declare_cte(
+    env: &PlanExecutionEnv<'_>,
+    cte: &CommonTableExpression,
+    cte_context: &CteContext,
+) -> Result<CteRelation, QueryError> {
+    let namespace = context_fields(cte_context, env.controls)?;
+    let fields = crate::sql::binder::cte_row_fields(
+        cte,
+        &namespace,
+        &env.cassie.catalog,
+        env.user_functions,
+    )?;
+    let fields_memory = env
+        .controls
+        .reserve_query_memory(retention::fields_bytes(&fields)?)?;
+    Ok(CteRelation {
+        rows: Vec::new(),
+        fields,
+        _rows_memory: None,
+        _fields_memory: Some(fields_memory),
+    })
+}
+
 struct RecursiveCteEnvironment<'a> {
     env: &'a PlanExecutionEnv<'a>,
     cte_context: &'a mut CteContext,

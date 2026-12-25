@@ -257,3 +257,16 @@ fn should_show_constraints_only_for_tables_the_role_may_read() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+#[test]
+fn should_show_the_namespace_of_a_constraint() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE n (id INT CONSTRAINT n_key PRIMARY KEY)"]);
+    let script = [sql("SELECT c.conname, c.connamespace = r.relnamespace FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid WHERE r.oid = 'n'::regclass AND c.contype = 'p'").returns(&["n_key|t"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

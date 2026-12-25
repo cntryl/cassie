@@ -389,3 +389,21 @@ fn should_accept_an_output_alias_in_a_sorted_subquery_of_set() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+#[test]
+fn should_read_a_bare_column_from_two_queries_out() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE src (id INT PRIMARY KEY, v INT)",
+        "INSERT INTO src VALUES (1, 100), (2, 200)",
+        "CREATE TABLE other (id INT PRIMARY KEY, w INT)",
+        "INSERT INTO other VALUES (1, 7)",
+    ]);
+    let script = [sql("SELECT (SELECT (SELECT v)) FROM src ORDER BY id").returns(&["100", "200"]), sql("SELECT (SELECT (SELECT (SELECT v + w)) FROM other) FROM src ORDER BY src.id").returns(&["107", "207"]), sql("SELECT id FROM src WHERE EXISTS (SELECT FROM other WHERE EXISTS (SELECT 1 WHERE v = 200)) ORDER BY id").returns(&["2"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

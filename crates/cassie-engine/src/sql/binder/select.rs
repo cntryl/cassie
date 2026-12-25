@@ -802,6 +802,20 @@ pub(super) fn base_table_fields(
     fields
 }
 
+/// Refuses to read a `WITH` query that writes without `RETURNING`.
+fn require_returning(name: &str, binding: &super::CteBinding) -> Result<(), CassieError> {
+    if binding
+        .row_fields
+        .iter()
+        .any(|field| field.name == crate::sql::ast::NO_RETURNING_COLUMN)
+    {
+        return Err(CassieError::Unsupported(format!(
+            "WITH query \"{name}\" does not have a RETURNING clause"
+        )));
+    }
+    Ok(())
+}
+
 fn bind_collection_source(
     name: &IdentifierPath,
     catalog: &Catalog,
@@ -809,7 +823,8 @@ fn bind_collection_source(
     context: &BindingContext,
 ) -> Result<QuerySource, CassieError> {
     if let Some(local) = crate::sql::cte_identity::reference_name(name) {
-        if scope.contains_key(local) {
+        if let Some(binding) = scope.get(local) {
+            require_returning(local, binding)?;
             return Ok(QuerySource::Cte(local.to_owned()));
         }
     }

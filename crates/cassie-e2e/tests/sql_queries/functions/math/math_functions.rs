@@ -829,6 +829,16 @@ fn should_preserve_width_bucket_error_priority() {
     );
 }
 
+fn assert_undefined_width_bucket<T: std::fmt::Debug>(
+    result: Result<T, cassie_runtime::CassieError>,
+) {
+    let message = result.expect_err("undefined overload").to_string();
+    assert!(
+        message.starts_with("function width_bucket(") && message.ends_with(" does not exist"),
+        "{message}"
+    );
+}
+
 #[test]
 fn should_reject_undefined_width_bucket_count_types_before_null_evaluation() {
     // Arrange
@@ -850,13 +860,9 @@ fn should_reject_undefined_width_bucket_count_types_before_null_evaluation() {
 
     // Assert
     for result in rejected {
-        assert!(
-            matches!(result, Err(cassie_runtime::CassieError::Execution(message)) if message.starts_with("function width_bucket(") && message.ends_with(" does not exist"))
-        );
+        assert_undefined_width_bucket(result);
     }
-    assert!(
-        matches!(qualified, Err(cassie_runtime::CassieError::Execution(message)) if message.contains("width_bucket(") && message.ends_with(" does not exist"))
-    );
+    assert_undefined_width_bucket(qualified);
     assert_eq!(
         controls.expect("valid sibling overloads").rows(),
         &[vec![Value::Int64(1), Value::Null, Value::Int64(1)]]

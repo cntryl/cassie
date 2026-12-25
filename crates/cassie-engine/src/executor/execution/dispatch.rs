@@ -282,23 +282,29 @@ fn execute_plan_with_physical(
         &crate::planner::cte_reachability::plan_parts(plan),
         &cte_controls,
     )?;
+    let has_unresolved_exists =
+        super::exists_plan::plan_has_unresolved_exists(plan, env.user_functions);
     for (index, cte) in plan.ctes.iter().enumerate() {
-        if !live_ctes.contains(index) {
+        let is_live = live_ctes.contains(index);
+        if !is_live && !has_unresolved_exists && !super::exists_plan::filters_by_subquery(plan) {
             continue;
         }
         let cte_env = PlanExecutionEnv {
             controls: &cte_controls,
             ..*env
         };
-        let rows = execute_cte(&cte_env, cte, cte_context, outer_row)?;
+        let rows = if is_live {
+            execute_cte(&cte_env, cte, cte_context, outer_row)?
+        } else {
+            // A subquery may name it in a definition that it does not use.
+            super::cte::declare_cte(&cte_env, cte, cte_context)?
+        };
         let _name_memory = cte_controls.reserve_query_memory(cte.name.len())?;
         cte_context.insert(&cte.name, rows, &cte_controls)?;
     }
 
     let resolved_plan;
     let _exists_memory;
-    let has_unresolved_exists =
-        super::exists_plan::plan_has_unresolved_exists(plan, env.user_functions);
     let (plan, physical) = if has_unresolved_exists {
         (resolved_plan, _exists_memory) = super::exists_plan::resolve_plan_exists(
             &ExistsResolutionContext {

@@ -846,7 +846,7 @@ fn validate_cast(
         validate_expression(expr, types, catalog, context)?;
     }
     *source_type = cast_source_type(expr, data_type, types, catalog);
-    if *identity == crate::sql::ast::CastIdentity::Scalar {
+    if *identity == crate::sql::ast::CastIdentity::Scalar && !matches!(**expr, Expr::Param(_)) {
         known_casts::require(types.expression_type(expr).as_ref(), data_type)?;
     }
     Ok(())

@@ -26,7 +26,7 @@ pub(super) fn name_added_constraint(
         .iter()
         .map(|addition| &addition.field)
         .chain(covered)
-        .map(String::as_str)
+        .map(|column| local_name(column))
         .collect::<Vec<_>>()
         .join("_");
     let relation = local_name(table);
@@ -100,7 +100,7 @@ fn name_composite_unique_keys(
     }
     for (name, mut columns) in keys {
         columns.sort_unstable();
-        let columns = columns.into_iter().map(|(_, column)| column);
+        let columns = columns.into_iter().map(|(_, column)| local_name(&column));
         let columns = columns.collect::<Vec<_>>().join("_");
         if name != format!("{relation}_{columns}_key") {
             continue;

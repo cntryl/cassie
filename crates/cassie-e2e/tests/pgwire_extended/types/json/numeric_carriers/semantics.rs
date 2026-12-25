@@ -128,7 +128,7 @@ fn should_preserve_signed_json_numeric_key_normalization() {
     ];
     let queries = [
         "SELECT COUNT(*) AS n FROM signed_json_number_controls GROUP BY doc",
-        "SELECT COUNT(*) AS n FROM signed_json_number_controls WHERE CAST(doc AS FLOAT) = 1",
+        "SELECT COUNT(*) AS n FROM signed_json_number_controls WHERE CAST(doc::TEXT AS FLOAT) = 1",
     ];
     let cycles = queries
         .into_iter()

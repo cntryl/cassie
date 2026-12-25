@@ -42,6 +42,15 @@ pub(super) fn parse_select_statement(
     query_select::parse_select_statement(sql, withs, recursive)
 }
 
+fn selects(definition: &crate::ast::CommonTableExpression) -> bool {
+    match &definition.query {
+        crate::ast::CteQuery::Simple(body) => {
+            matches!(body.statement, crate::ast::QueryStatement::Select(_))
+        }
+        crate::ast::CteQuery::Recursive { .. } => true,
+    }
+}
+
 pub(super) fn parse_with_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
     let remainder = super::lexical::trim_separators(&sql[4..]);
     let mut recursive = false;
@@ -52,12 +61,24 @@ pub(super) fn parse_with_statement(sql: &str) -> Result<ParsedStatement, SqlErro
     } else {
         remainder
     };
-    let (ctes, main) = parse_cte_list(after_recursive, recursive)
+    let (mut ctes, main) = parse_cte_list(after_recursive, recursive)
         .map_err(|error| error.within(sql, after_recursive))?;
     let starts = |keyword| super::lexical::pattern_end(main, 0, keyword).is_some();
     let writes = ["insert", "update", "delete", "merge"]
         .into_iter()
         .any(starts);
+    if recursive && ctes.iter().all(selects) {
+        let Some(order) = crate::with_reads::read_order(&ctes) else {
+            return Err(SqlError::unsupported(
+                "mutual recursion between WITH items is not implemented".into(),
+            ));
+        };
+        let mut listed = ctes.into_iter().map(Some).collect::<Vec<_>>();
+        ctes = order
+            .into_iter()
+            .filter_map(|position| listed[position].take())
+            .collect();
+    }
     if recursive {
         if let Some(name) = crate::with_reads::unsupported_recursive_read(&ctes, writes) {
             return Err(SqlError::unsupported(format!(

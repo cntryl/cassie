@@ -31,6 +31,34 @@ pub fn definition_reads<A>(definition: &CommonTableExpression<A>, names: &[&str]
     walker.found
 }
 
+/// The order in which each definition of a `WITH RECURSIVE` list comes after the
+/// ones that it reads, which may be later ones. `None` when two of them read
+/// each other.
+#[must_use]
+pub fn read_order<A>(definitions: &[CommonTableExpression<A>]) -> Option<Vec<usize>> {
+    let names = definitions
+        .iter()
+        .map(|definition| definition.name.as_str())
+        .collect::<Vec<_>>();
+    let mut waiting = definitions
+        .iter()
+        .enumerate()
+        .map(|(position, definition)| {
+            let mut reads = definition_reads(definition, &names);
+            reads.retain(|read| *read != position);
+            (position, reads)
+        })
+        .collect::<Vec<_>>();
+    let mut order = Vec::with_capacity(waiting.len());
+    while !waiting.is_empty() {
+        let next = waiting
+            .iter()
+            .position(|(_, reads)| reads.iter().all(|read| order.contains(read)))?;
+        order.push(waiting.remove(next).0);
+    }
+    Some(order)
+}
+
 /// [`query_reads`] for the source that a write joins.
 #[must_use]
 pub fn source_reads<A>(source: &QuerySource<A>, names: &[&str]) -> Vec<usize> {

@@ -428,9 +428,10 @@ pub(super) fn numeric_literal(
     }
     let value = crate::types::extended::numeric::parse_text(input)
         .map_err(|error| QueryError::Cassie(cassie_runtime::CassieError::TypeInput(error)))?;
-    super::cast_scalar(
+    scalar(
         &ScalarValue::Typed(crate::types::typed::TypedValue::Numeric(value)),
         target,
+        None,
         controls,
     )
 }

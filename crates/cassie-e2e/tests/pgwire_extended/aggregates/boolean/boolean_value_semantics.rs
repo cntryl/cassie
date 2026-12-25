@@ -180,11 +180,11 @@ fn should_preserve_declared_scalar_calls_given_boolean_aggregate_names_when_scop
             .collect::<Vec<_>>(),
         [
             ("bool_and", 23),
-            ("public.bool_and", 23),
+            ("bool_and", 23),
             ("bool_or", 23),
-            ("public.bool_or", 23),
+            ("bool_or", 23),
             ("every", 23),
-            ("public.every", 23),
+            ("every", 23),
         ],
     );
     assert_eq!(

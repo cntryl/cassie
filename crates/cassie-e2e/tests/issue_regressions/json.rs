@@ -545,3 +545,34 @@ fn should_read_a_json_column_of_an_outer_row_as_a_document() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2166.
+#[test]
+fn should_type_a_quoted_literal_beside_jsonb() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, jb JSONB, ia INT[])",
+        "INSERT INTO t VALUES (1, NULL, NULL), (2, '[1]', '{1}')",
+    ]);
+    let script = [sql("SELECT coalesce(jb, '[]') || '[2]', pg_typeof(coalesce(jb, '[]') || '[2]') FROM t ORDER BY id").returns(&["[2]|jsonb", "[1, 2]|jsonb"]), sql("SELECT id FROM t WHERE coalesce(jb, '[]') || '[2]' = '[2]' ORDER BY id").returns(&["1"]), sql("SELECT (CASE WHEN id = 1 THEN '[]' ELSE jb END) || '[2]' FROM t ORDER BY id").returns(&["[2]", "[1, 2]"]), sql("UPDATE t SET jb = coalesce(jb, '[]') || '[2]', ia = coalesce(ia, '{}') || 3").completes("UPDATE 2"), sql("SELECT jb, ia FROM t ORDER BY id").returns(&["[2]|{3}", "[1, 2]|{1,3}"]), sql("INSERT INTO t VALUES (3, coalesce(NULL, '[]'::jsonb) || '[7]')").completes("INSERT 0 1"), sql(r#"UPDATE t SET jb = CASE WHEN id = 3 THEN '{"a": 1}' ELSE jb || '[9]' END"#).completes("UPDATE 3"), sql("SELECT id, jb FROM t ORDER BY id").returns(&["1|[2, 9]", "2|[1, 2, 9]", r#"3|{"a": 1}"#])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2280.
+#[test]
+fn should_convert_jsonb_scalars_as_their_types_allow() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [sql("SELECT '1.5'::jsonb::numeric, '2'::jsonb::int, 'true'::jsonb::boolean, '3'::jsonb::float8").returns(&["1.5|2|t|3"]), sql(r#"SELECT '"5"'::jsonb::int"#).fails("22023"), sql("SELECT '[1]'::jsonb::int").fails("22023"), sql("SELECT 'true'::jsonb::int").fails("22023"), sql("SELECT '1e400'::jsonb::float8").fails("22003"), sql("SELECT '1'::json::int").fails("42846"), sql("SELECT 'null'::jsonb::int").returns(&["NULL"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

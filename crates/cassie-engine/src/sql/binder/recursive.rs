@@ -81,6 +81,10 @@ pub(super) fn bind_recursive_cte_query(
         },
     );
 
+    let mut recursive = recursive;
+    if clauses.search.is_some() || clauses.cycle.is_some() {
+        list_own_columns(&mut recursive, cte_name, &recursive_aliases);
+    }
     let bound_recursive = bind_simple_body(
         *recursive,
         catalog,
@@ -115,6 +119,49 @@ pub(super) fn bind_recursive_cte_query(
         base: Box::new(bound_base),
         recursive: Box::new(bound_recursive),
     })
+}
+
+/// Writes a `*` over the recursive query itself as its declared columns. The
+/// columns of `SEARCH` and `CYCLE` are not among them.
+fn list_own_columns(
+    body: &mut crate::sql::ast::ParsedStatement,
+    cte_name: &str,
+    columns: &[String],
+) {
+    let super::QueryStatement::Select(select) = &mut body.statement else {
+        return;
+    };
+    let (source, qualifier) = match &select.source {
+        super::QuerySource::Aliased {
+            source,
+            alias,
+            column_aliases,
+        } if column_aliases.is_empty() => (source.as_ref(), alias.clone()),
+        source => (source, crate::sql::cte_identity::qualifier(cte_name)),
+    };
+    let reads_itself = matches!(source, super::QuerySource::Collection(path)
+        if crate::sql::cte_identity::reference_name(path) == Some(cte_name));
+    if !reads_itself {
+        return;
+    }
+    let star = format!("{qualifier}.*");
+    let listed = std::mem::take(&mut select.projection);
+    for item in listed {
+        let is_star = match &item {
+            super::SelectItem::Wildcard => true,
+            super::SelectItem::Column { name, .. } => *name == star,
+            _ => false,
+        };
+        if is_star {
+            let own = columns.iter().map(|name| super::SelectItem::Column {
+                name: name.clone(),
+                alias: None,
+            });
+            select.projection.extend(own);
+        } else {
+            select.projection.push(item);
+        }
+    }
 }
 
 fn anchor_fields(

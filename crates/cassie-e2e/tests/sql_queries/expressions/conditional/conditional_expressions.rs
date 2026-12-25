@@ -650,7 +650,7 @@ fn should_preserve_explicit_inner_float_cast_errors_in_conditionals() {
     assert!(result
         .expect_err("explicit inner FLOAT cast error")
         .to_string()
-        .contains("cannot cast value to FLOAT"));
+        .contains("out of range"));
 }
 
 #[test]

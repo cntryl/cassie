@@ -91,3 +91,21 @@ fn should_refuse_a_duplicate_composite_key_in_the_update_that_creates_it() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+#[test]
+fn should_name_a_composite_key_without_the_quotes_of_its_columns() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql(r#"CREATE TABLE u ("Id" INT, e INT, UNIQUE ("Id", e), UNIQUE ("Id"))"#)
+            .completes("CREATE TABLE"),
+        sql("SELECT conname FROM pg_constraint WHERE conrelid = 'u'::regclass ORDER BY 1")
+            .returns(&["u_Id_e_key", "u_Id_key"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

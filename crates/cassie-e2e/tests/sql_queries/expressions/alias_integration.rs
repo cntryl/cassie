@@ -47,7 +47,7 @@ fn should_preserve_conditional_scalar_origin_under_alias_bounds() {
     assert!(explicit_cast
         .expect_err("explicit SQL casts keep their error boundary")
         .to_string()
-        .contains("cannot cast value to FLOAT"));
+        .contains("out of range"));
 }
 
 #[test]

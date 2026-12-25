@@ -217,3 +217,20 @@ fn should_reserve_only_index_backing_constraint_names_in_relation_namespace() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+#[test]
+fn should_number_a_key_name_that_another_relation_has() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE a_pkey (id INT)",
+        "CREATE TABLE b_x_key (id INT)",
+        "CREATE TABLE c_x_y_key (id INT)",
+    ]);
+    let script = [sql("CREATE TABLE a (id INT PRIMARY KEY)").completes("CREATE TABLE"), sql("CREATE TABLE b (x INT UNIQUE)").completes("CREATE TABLE"), sql("CREATE TABLE c (x INT, y INT, UNIQUE (x, y))").completes("CREATE TABLE"), sql("SELECT conname FROM pg_constraint WHERE conrelid IN ('a'::regclass, 'b'::regclass, 'c'::regclass) AND contype <> 'n' ORDER BY 1").returns(&["a_pkey1", "b_x_key1", "c_x_y_key1"]), sql("INSERT INTO c VALUES (1, 1), (1, 1)").fails("23505")];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

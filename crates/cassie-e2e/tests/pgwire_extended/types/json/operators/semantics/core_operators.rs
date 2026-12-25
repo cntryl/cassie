@@ -119,15 +119,15 @@ fn should_preserve_ordinary_json_scalar_predicate_carriers() {
     ];
     let cases = [
         (
-            "SELECT doc FROM ordinary_json_number_controls WHERE CAST(doc AS BIGINT) = 9007199254740993",
+            "SELECT doc FROM ordinary_json_number_controls WHERE CASE WHEN k = 1 THEN CAST(doc::TEXT AS BIGINT) END = 9007199254740993",
             b"9007199254740993".as_slice(),
         ),
         (
-            "SELECT doc FROM ordinary_json_number_controls WHERE CAST(doc AS FLOAT) = 3.5",
+            "SELECT doc FROM ordinary_json_number_controls WHERE CASE WHEN k = 2 THEN CAST(doc::TEXT AS FLOAT) END = 3.5",
             b"3.5".as_slice(),
         ),
         (
-            "SELECT doc FROM ordinary_json_number_controls WHERE CAST(doc AS BOOLEAN) = FALSE",
+            "SELECT doc FROM ordinary_json_number_controls WHERE CASE WHEN k = 3 THEN CAST(doc::TEXT AS BOOLEAN) END = FALSE",
             b"false".as_slice(),
         ),
     ];

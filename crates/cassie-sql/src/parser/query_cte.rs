@@ -2,7 +2,10 @@ use super::super::clauses::{find_top_level_keyword, find_top_level_union};
 use super::super::expr::{parse_expression, split_csv};
 use super::super::lexical::{matching_paren, separator_end};
 use super::{parse_decoded_child, CommonTableExpression, SqlError};
-use crate::ast::{CteCycle, CteQuery, CteSearch, CteSearchOrder, Expr, SetOperator};
+use crate::ast::{
+    CteCycle, CteQuery, CteSearch, CteSearchOrder, Expr, ParsedStatement, QueryStatement,
+    SelectItem, SetOperator,
+};
 
 /// Read one CTE at a time. After its body and optional SEARCH/CYCLE
 /// suffix, only a comma continues the WITH list.
@@ -46,7 +49,7 @@ fn parse_cte(raw: &str, recursive: bool) -> Result<(CommonTableExpression, &str)
     } else {
         let parsed_body = parse_decoded_child(raw, body_sql)
             .map_err(|error| explain_cte_error(error, &format!("invalid CTE body for '{name}'")))?;
-        CteQuery::Simple(Box::new(parsed_body))
+        CteQuery::Simple(Box::new(with_result(parsed_body)))
     };
     if (search.is_some() || cycle.is_some()) && !matches!(query, CteQuery::Recursive { .. }) {
         return Err(SqlError::new(
@@ -65,6 +68,25 @@ fn parse_cte(raw: &str, recursive: bool) -> Result<(CommonTableExpression, &str)
         },
         remaining,
     ))
+}
+
+/// Gives a write without `RETURNING` one column, whose name says that no query
+/// can read it.
+fn with_result(mut body: ParsedStatement) -> ParsedStatement {
+    let returning = match &mut body.statement {
+        QueryStatement::Insert(insert) => &mut insert.returning,
+        QueryStatement::Update(update) => &mut update.returning,
+        QueryStatement::Delete(delete) => &mut delete.returning,
+        QueryStatement::Merge(merge) => &mut merge.returning,
+        _ => return body,
+    };
+    if returning.is_empty() {
+        returning.push(SelectItem::Expr {
+            expr: Expr::IntegerLiteral(1),
+            alias: Some(crate::ast::NO_RETURNING_COLUMN.to_owned()),
+        });
+    }
+    body
 }
 
 fn skip_separators(raw: &str) -> &str {

@@ -142,3 +142,87 @@ fn should_restore_the_access_mode_when_a_savepoint_is_released() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+#[test]
+fn should_index_special_double_precision_values() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE f (i INT PRIMARY KEY, x DOUBLE PRECISION)", "INSERT INTO f VALUES (1, 'NaN'), (2, 'Infinity'), (3, '-Infinity'), (4, 1.5), (5, NULL), (6, -3)", "CREATE INDEX fx ON f (x)"]);
+    let script = [
+        sql("SELECT i, x FROM f ORDER BY x, i").returns(&[
+            "3|-Infinity",
+            "6|-3",
+            "4|1.5",
+            "2|Infinity",
+            "1|NaN",
+            "5|NULL",
+        ]),
+        sql("SELECT i FROM f WHERE x > 1 ORDER BY i").returns(&["1", "2", "4"]),
+        sql("SELECT i FROM f WHERE x < 1 ORDER BY i").returns(&["3", "6"]),
+        sql("SELECT i FROM f WHERE x = 'NaN' ORDER BY i").returns(&["1"]),
+        sql("SELECT i FROM f WHERE x = '-Infinity' ORDER BY i").returns(&["3"]),
+        sql("SELECT i FROM f WHERE x >= 'Infinity' ORDER BY i").returns(&["1", "2"]),
+        sql("SELECT i FROM f ORDER BY x LIMIT 2").returns(&["3", "6"]),
+        sql("SELECT i FROM f ORDER BY x DESC NULLS LAST LIMIT 2").returns(&["1", "2"]),
+        sql("SELECT x, count(*) FROM f GROUP BY x ORDER BY x").returns(&[
+            "-Infinity|1",
+            "-3|1",
+            "1.5|1",
+            "Infinity|1",
+            "NaN|1",
+            "NULL|1",
+        ]),
+        sql("SELECT a.i, b.i FROM f a JOIN f b ON a.x = b.x WHERE a.i < 4 ORDER BY 1, 2")
+            .returns(&["1|1", "2|2", "3|3"]),
+        sql("CREATE UNIQUE INDEX fu ON f (x)").completes("CREATE INDEX"),
+        sql("INSERT INTO f VALUES (8, 'NaN')").fails("23505"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+#[test]
+fn should_store_special_double_precision_values_in_defaults() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("CREATE TABLE d (id INT, y FLOAT8 DEFAULT 'NaN', z FLOAT8 DEFAULT 'Infinity'::float8)")
+            .completes("CREATE TABLE"),
+        sql("INSERT INTO d (id) VALUES (1) RETURNING y, z").returns(&["NaN|Infinity"]),
+        sql("ALTER TABLE d ADD COLUMN w FLOAT8 DEFAULT '-Infinity'").completes("ALTER TABLE"),
+        sql("SELECT id, y, z, w FROM d").returns(&["1|NaN|Infinity|-Infinity"]),
+        sql("UPDATE d SET y = z - z, z = w").completes("UPDATE 1"),
+        sql("SELECT y, z FROM d").returns(&["NaN|-Infinity"]),
+        sql("SELECT '1e400'::numeric::float8").fails("22003"),
+        sql("SELECT 'infinity'::timestamp::time").returns(&["NULL"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+#[test]
+fn should_write_the_netmask_of_an_address_as_text() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE h (a INET, t TEXT, b BOOLEAN)",
+        "INSERT INTO h VALUES ('10.0.0.1', NULL, true), ('10.0.0.0/8', NULL, false)",
+    ]);
+    let script = [
+        sql("SELECT a, a::text, a || '!' FROM h ORDER BY a").fails("42702"),
+        sql("UPDATE h SET t = a").completes("UPDATE 2"),
+        sql("SELECT t FROM h ORDER BY t").returns(&["10.0.0.0/8", "10.0.0.1/32"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

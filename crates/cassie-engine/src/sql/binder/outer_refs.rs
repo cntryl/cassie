@@ -238,6 +238,9 @@ impl<'a> Walk<'a> {
                     base, recursive, ..
                 } => {
                     self.statement(&mut base.statement)?;
+                    if let QueryStatement::Select(select) = &mut base.statement {
+                        self.type_passed_on(select, &[]);
+                    }
                     self.ctes.push(definition);
                     self.statement(&mut recursive.statement)?;
                 }

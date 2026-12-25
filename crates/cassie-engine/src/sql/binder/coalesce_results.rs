@@ -36,6 +36,7 @@ pub(super) struct ResultTypes {
     graph: Option<crate::types::graph::GraphDescriptors>,
     origin: ColumnOrigin,
     is_write: bool,
+    pub(super) untyped: super::source_bindings::Untyped,
 }
 
 impl ResultTypes {
@@ -413,6 +414,7 @@ impl ResultTypes {
             comparison_types,
             origin: ColumnOrigin::of(reads_relations),
             is_write: false,
+            untyped: super::source_bindings::Untyped::default(),
             cte_schemas: schemas,
             percentile_array_functions,
             functions,

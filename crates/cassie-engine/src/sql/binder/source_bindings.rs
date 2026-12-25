@@ -1,6 +1,7 @@
 //! Bind generated-source and nested array input identities in the concrete OID pass.
 use super::coalesce_results::ResultTypes;
 use super::common_element;
+use super::text_assignment::is_character;
 use super::{
     BindingContext, Catalog, Expr, HashMap, QuerySource, QueryStatement, SelectItem,
     SelectStatement,
@@ -15,6 +16,35 @@ use cassie_runtime::CassieError;
 #[path = "source_bindings_writes.rs"]
 mod writes;
 
+/// Which elements of `ARRAY[...]` stay as they are when the type of their value is
+/// not known before the statement runs, such as that of a parameter which the
+/// source of a write selects.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Untyped {
+    /// One that no other element gives a type. It is cast to text otherwise.
+    keeps_alone: bool,
+    /// One beside others that have a type. It is cast to that type otherwise.
+    keeps_beside: bool,
+}
+
+impl Untyped {
+    /// Each value reaches the column that stores the array with its own type.
+    const KEPT: Self = Self {
+        keeps_alone: true,
+        keeps_beside: true,
+    };
+
+    /// For an array that is assigned to a column. Text holds a value of any type, so
+    /// an element becomes text there, but not by way of the type of another element.
+    fn of_column(self, column: &DataType) -> Self {
+        let is_text = is_character(innermost(column));
+        Self {
+            keeps_alone: !is_text,
+            keeps_beside: is_text || self.keeps_beside,
+        }
+    }
+}
+
 pub(crate) fn coerce_statement(
     statement: &mut ParsedStatement,
     catalog: &Catalog,
@@ -28,6 +58,7 @@ pub(crate) fn coerce_statement(
         parameters,
         &HashMap::new(),
         None,
+        Untyped::default(),
     )?;
     super::assigned_casts::Place {
         catalog,
@@ -44,10 +75,11 @@ fn statement_with_outer(
     parameters: &[i32],
     ctes: &HashMap<String, Schema>,
     outer: Option<&ResultTypes>,
+    untyped: Untyped,
 ) -> Result<(), CassieError> {
     match &mut statement.statement {
         QueryStatement::Select(select) => {
-            select_inputs(select, catalog, context, parameters, ctes, outer)
+            select_inputs(select, catalog, context, parameters, ctes, outer, untyped)
         }
         QueryStatement::Explain(explain) => statement_with_outer(
             &mut explain.statement,
@@ -56,6 +88,7 @@ fn statement_with_outer(
             parameters,
             ctes,
             outer,
+            untyped,
         ),
         write => writes::Scope {
             catalog,
@@ -63,6 +96,7 @@ fn statement_with_outer(
             parameters,
             ctes,
             outer,
+            untyped,
         }
         .bind(write),
     }
@@ -75,6 +109,7 @@ fn select_inputs(
     parameters: &[i32],
     ctes: &HashMap<String, Schema>,
     outer: Option<&ResultTypes>,
+    untyped: Untyped,
 ) -> Result<(), CassieError> {
     if !needed(select) {
         return Ok(());
@@ -90,11 +125,12 @@ fn select_inputs(
         ctes,
         parameters,
     )?;
-    let types = if let Some(outer) = outer {
+    let mut types = if let Some(outer) = outer {
         types.with_outer_fields(outer)
     } else {
         types
     };
+    types.untyped = untyped;
     for cte in &mut select.ctes {
         match &mut cte.query {
             CteQuery::Simple(statement) => statement_with_outer(
@@ -104,6 +140,7 @@ fn select_inputs(
                 parameters,
                 types.cte_schemas(),
                 None,
+                untyped,
             )?,
             CteQuery::Recursive {
                 base, recursive, ..
@@ -115,6 +152,7 @@ fn select_inputs(
                     parameters,
                     types.cte_schemas(),
                     None,
+                    untyped,
                 )?;
                 statement_with_outer(
                     recursive,
@@ -123,6 +161,7 @@ fn select_inputs(
                     parameters,
                     types.cte_schemas(),
                     None,
+                    untyped,
                 )?;
             }
         }
@@ -147,6 +186,7 @@ fn select_inputs(
             parameters,
             types.cte_schemas(),
             None,
+            untyped,
         )?;
     }
     Ok(())
@@ -257,6 +297,7 @@ fn source(
             parameters,
             types.cte_schemas(),
             lateral.then_some(types),
+            types.untyped,
         )?,
         QuerySource::TableFunction { function, .. } => {
             function_arguments(function, types, catalog, context, parameters)?;
@@ -345,6 +386,7 @@ fn expression(
             parameters,
             types.cte_schemas(),
             Some(types),
+            types.untyped,
         )?;
     }
     if let Expr::Function(function) = expr {
@@ -390,7 +432,7 @@ fn typed_function_arguments(
     }
     let mut common = DataType::Null;
     if constructor {
-        let usage = if cast_type.is_some_and(super::text_assignment::is_character) {
+        let usage = if cast_type.is_some_and(is_character) {
             common_element::Use::Text
         } else {
             common_element::Use::Elements
@@ -414,7 +456,7 @@ fn typed_function_arguments(
             }
         }
         expression(argument, types, catalog, context, parameters)?;
-        if constructor && !stays_unknown(argument, &common, types) {
+        if constructor && !is_kept(argument, &common, cast_type, types) {
             cast_input(argument, &common, types);
         }
     }
@@ -428,7 +470,13 @@ fn constructed_element(
     usage: common_element::Use,
     types: &ResultTypes,
 ) -> Result<Option<DataType>, CassieError> {
-    let type_of = |element: &Expr| types.expression_type(element).unwrap_or(DataType::Null);
+    let type_of = |element: &Expr| {
+        // An element that keeps its value does not tell the type of the others.
+        if types.untyped.keeps_beside && is_untyped(element, types) {
+            return DataType::Null;
+        }
+        types.expression_type(element).unwrap_or(DataType::Null)
+    };
     let common = common_element::of(elements, usage, |element| {
         Ok::<_, CassieError>(type_of(element))
     })?;
@@ -443,18 +491,70 @@ fn constructed_element(
     })
 }
 
-/// Whether an element can have another type than the text that the array seems to
-/// hold, so that it is left as it is for the column that stores the array.
-fn stays_unknown(element: &Expr, common: &DataType, types: &ResultTypes) -> bool {
-    let mut innermost = common;
-    while let DataType::Array(element) = innermost {
-        innermost = element;
+/// Whether an element stays as it is, because its type is not known and [`Untyped`]
+/// does not ask for a cast. `cast_type` is what the array is cast to.
+fn is_kept(
+    element: &Expr,
+    common: &DataType,
+    cast_type: Option<&DataType>,
+    types: &ResultTypes,
+) -> bool {
+    if !is_untyped(element, types) {
+        return false;
     }
-    *innermost == DataType::Text
-        && types.guesses_text()
+    if *innermost(common) != DataType::Text {
+        return types.untyped.keeps_beside;
+    }
+    let is_text = cast_type.is_some_and(|target| is_character(innermost(target)));
+    if types.untyped.keeps_alone && !is_text {
+        return true;
+    }
+    // What a calculation gives is cast to text with the array.
+    types.untyped.keeps_beside
         && types
             .expression_type(element)
-            .is_none_or(|kind| kind == DataType::Null || kind == *common)
+            .is_some_and(|kind| !matches!(kind, DataType::Null | DataType::Text))
+}
+
+/// Whether the type of an element is not known, or is only that of a calculation
+/// with a value whose type is not known.
+fn is_untyped(element: &Expr, types: &ResultTypes) -> bool {
+    !matches!(element, Expr::Null | Expr::StringLiteral(_))
+        && (reads_untyped(element, types)
+            || matches!(types.expression_type(element), None | Some(DataType::Null)))
+}
+
+/// Whether an expression reads a column or a subquery that has no type, or that
+/// can be text only for want of one.
+fn reads_untyped(expr: &Expr, types: &ResultTypes) -> bool {
+    let can_be_guessed = match expr {
+        Expr::Cast { .. } => return false,
+        Expr::Column(_) => types.guesses_text(),
+        Expr::Subquery(_) => true,
+        _ => return expr.any_child(|child| reads_untyped(child, types)),
+    };
+    match types.expression_type(expr) {
+        None | Some(DataType::Null) => true,
+        Some(kind) => can_be_guessed && kind == DataType::Text,
+    }
+}
+
+/// Whether an expression is an array that is constructed, also when it is cast.
+fn is_constructed(expr: &Expr) -> bool {
+    match expr {
+        Expr::Cast { expr, .. } => is_constructed(expr),
+        Expr::Function(function) => function
+            .name
+            .eq_ignore_ascii_case(crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION),
+        _ => false,
+    }
+}
+
+fn innermost(kind: &DataType) -> &DataType {
+    match kind {
+        DataType::Array(element) => innermost(element),
+        kind => kind,
+    }
 }
 
 pub(super) fn cast_input(expr: &mut Expr, target: &DataType, types: &ResultTypes) {

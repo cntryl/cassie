@@ -362,3 +362,94 @@ fn should_delete_by_an_array_of_a_declared_parameter_from_a_with_query() {
     // Assert
     assert_eq!(left, conditions.map(|condition| (condition, Rows::new())));
 }
+
+/// A declared parameter type, a value and its text in an array.
+const TEXTS: [(i32, &str, &str); 7] = [
+    (23, "5", "{5}"),
+    (20, "5000000000", "{5000000000}"),
+    (16, "t", "{true}"),
+    (701, "1.5", "{1.5}"),
+    (3802, "[1]", "{[1]}"),
+    (1114, "2026-01-02 03:04:05", "{\"2026-01-02 03:04:05\"}"),
+    (25, "a b", "{\"a b\"}"),
+];
+
+#[test]
+fn should_store_the_text_of_a_selected_parameter_in_a_text_array() {
+    // Arrange
+    let writes = [
+        (
+            "UPDATE w SET ta = ARRAY[q.v] FROM (SELECT 1 AS k, $1 AS v) q WHERE q.k = w.n",
+            "ta",
+        ),
+        (
+            "WITH q AS (SELECT 1 AS k, $1 AS v) \
+             UPDATE w SET va = ARRAY[q.v] FROM q WHERE q.k = w.n",
+            "va",
+        ),
+        (
+            "UPDATE w SET ta = ARRAY[q.v]::text[] FROM (SELECT 1 AS k, $1 AS v) q \
+             WHERE q.k = w.n",
+            "ta",
+        ),
+        (
+            "MERGE INTO w USING (SELECT 1 AS k, $1 AS v) q ON q.k = w.n \
+             WHEN MATCHED THEN UPDATE SET ta = ARRAY[q.v]",
+            "ta",
+        ),
+        (
+            "WITH q AS (SELECT 2 AS k, $1 AS v) MERGE INTO w USING q ON q.k = w.n \
+             WHEN NOT MATCHED THEN INSERT (n, va) VALUES (q.k, ARRAY[q.v])",
+            "va",
+        ),
+    ];
+
+    // Act
+    let actual = writes.map(|(write, column)| {
+        with_wire_fixture(move |fixture| async move {
+            let mut session = fixture.connect().await;
+            session
+                .rows("CREATE TABLE w (n INT PRIMARY KEY, ta TEXT[], va VARCHAR(40)[])")
+                .await;
+            let mut held = Vec::new();
+            for (declared, value, _) in TEXTS {
+                session.rows("DELETE FROM w").await;
+                session.rows("INSERT INTO w (n) VALUES (1)").await;
+                session.described_rows(write, &[declared], &[value]).await;
+                let read = format!("SELECT {column}::text FROM w ORDER BY n DESC LIMIT 1");
+                held.push(session.rows(&read).await);
+            }
+            (write, held)
+        })
+    });
+
+    // Assert
+    let stored = || TEXTS.map(|(_, _, text)| row(text)).to_vec();
+    assert_eq!(actual, writes.map(|(write, _)| (write, stored())));
+}
+
+#[test]
+fn should_return_the_text_of_a_selected_timestamp_parameter() {
+    // Arrange
+    let updates = [
+        "UPDATE w SET n = 1 FROM (SELECT $1 AS v) q RETURNING ARRAY[q.v]::text",
+        "WITH q AS (SELECT $1 AS v) UPDATE w SET n = 1 FROM q RETURNING ARRAY[q.v]::text",
+    ];
+
+    // Act
+    let actual = updates.map(|update| {
+        with_wire_fixture(move |fixture| async move {
+            let mut session = fixture.connect().await;
+            session.rows("CREATE TABLE w (n INT PRIMARY KEY)").await;
+            session.rows("INSERT INTO w VALUES (1)").await;
+            let (_, rows) = session
+                .described_rows(update, &[1114], &["2026-01-02 03:04:05"])
+                .await;
+            (update, rows)
+        })
+    });
+
+    // Assert
+    let expected = row("{\"2026-01-02 03:04:05\"}");
+    assert_eq!(actual, updates.map(|update| (update, expected.clone())));
+}

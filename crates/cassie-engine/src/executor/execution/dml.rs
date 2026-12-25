@@ -252,7 +252,7 @@ fn converted_elements(
             }
             if is_character {
                 let fitted =
-                    fit_character_length(element, element_type).unwrap_or_else(|| element.clone());
+                    fit_character_length(element, element_type)?.unwrap_or_else(|| element.clone());
                 return crate::executor::filter::cast_value_in(&fitted, element_type, controls);
             }
             if is_number {
@@ -313,37 +313,23 @@ fn assigned_text(
     }
 }
 
-/// Assignment to a length-limited character column drops excess trailing
-/// spaces, as the SQL standard requires. Any other excess keeps its length
-/// and is rejected with `22001` by payload validation.
-fn fit_character_length(value: &Value, data_type: &DataType) -> Option<Value> {
-    let (limit, padded) = match data_type {
+/// Validate a character array element before applying an assignment cast.
+fn fit_character_length(value: &Value, data_type: &DataType) -> Result<Option<Value>, QueryError> {
+    let (width, padded) = match data_type {
         DataType::Varchar {
             length: Some(length),
-        } => (*length as usize, false),
-        DataType::Char { length } => (length.unwrap_or(1) as usize, true),
-        _ => return None,
+        } => (Some(*length), false),
+        DataType::Char { length } => (Some(length.unwrap_or(1)), true),
+        _ => return Ok(None),
     };
     let Value::String(text) = value else {
-        return None;
+        return Ok(None);
     };
-    let count = text.chars().count();
-    if count <= limit {
-        if !padded || count == limit {
-            return Some(Value::String(text.clone()));
-        }
-        let mut text = text.clone();
-        text.extend(std::iter::repeat_n(' ', limit - count));
-        return Some(Value::String(text));
-    }
-    let (kept, _) = text.char_indices().nth(limit)?;
-    text[kept..].chars().all(|excess| excess == ' ').then(|| {
-        let mut kept = text[..kept].to_string();
-        if padded && kept.chars().count() < limit {
-            kept.extend(std::iter::repeat_n(' ', limit - kept.chars().count()));
-        }
-        Value::String(kept)
-    })
+    let plan = crate::types::char_text::conversion_plan(text, width, padded, false)
+        .map_err(cassie_runtime::CassieError::TypeInput)?;
+    let mut fitted = text[..plan.prefix_bytes].to_owned();
+    fitted.extend(std::iter::repeat_n(' ', plan.padding));
+    Ok(Some(Value::String(fitted)))
 }
 
 /// The type an untyped string literal is converted to when it is assigned to

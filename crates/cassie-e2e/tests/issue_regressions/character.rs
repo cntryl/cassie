@@ -8,11 +8,15 @@ fn should_pad_char_values() {
     // Arrange
     let mut database =
         Database::with(&["CREATE TABLE c (x CHAR(5))", "INSERT INTO c VALUES ('ab')"]);
-    let statement =
-        sql("SELECT '[' || x || ']', x, octet_length(x) FROM c").returns(&["[ab]|ab   |5"]);
+    let script = [
+        sql("SELECT '[' || x || ']', x, octet_length(x) FROM c").returns(&["[ab]|ab   |5"]),
+        sql("INSERT INTO c VALUES ('é')").completes("INSERT 0 1"),
+        sql("SELECT x, octet_length(x), length(x), x::text FROM c WHERE x = 'é'")
+            .returns(&["é    |6|1|é"]),
+    ];
 
     // Act
-    let differences = database.differences(&[statement]);
+    let differences = database.differences(&script);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");
@@ -43,6 +47,8 @@ fn should_drop_the_padding_of_a_cast_to_char_in_concatenation() {
     let script = [
         sql("SELECT 'x'::char(2) || 'y'").returns(&["xy"]),
         sql("SELECT a || '|' FROM (SELECT 'x'::char(2) AS a) q").returns(&["x|"]),
+        sql("SELECT 'x '::text || 'y'::char(3)").returns(&["x y"]),
+        sql("SELECT 'x'::char(2) || 'y'::char(2)").returns(&["xy"]),
     ];
 
     // Act

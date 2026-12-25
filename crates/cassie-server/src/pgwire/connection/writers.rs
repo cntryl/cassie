@@ -373,6 +373,11 @@ pub(super) fn append_result_data_row_frame_in(
                     super::codecs::enum_value::encode(other, enum_column, format_code)?
                 } else if let Some(descriptor) = columns[index].record_array() {
                     super::codecs::record_array::encode(other, descriptor, format_code, session)?
+                } else if format_code == 0
+                    && columns[index].type_oid == 1042
+                    && columns[index].atttypmod >= 4
+                {
+                    super::codecs::encode_bpchar_with_typmod(other, columns[index].atttypmod)?
                 } else if format_code == 0 {
                     if postgres_array_text_columns.binary_search(&index).is_ok() {
                         super::codecs::value_to_postgres_array_text_in(

@@ -98,7 +98,7 @@ pub(super) fn conversion(
 ) -> Result<Option<DataType>, CassieError> {
     let Some(from) = arrays::element(source).map(DataType::flattened) else {
         let source = source.flattened();
-        let is_padded = *source == DataType::Char { length: None }
+        let is_padded = matches!(source, DataType::Char { .. })
             && !matches!(target.flattened(), DataType::Char { .. });
         let is_converted = (names_object(source) || is_padded) && is_character(target);
         return Ok(is_converted.then_some(DataType::Text));

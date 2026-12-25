@@ -85,6 +85,19 @@ pub(super) fn rewrite_arguments(
     let name = name.to_ascii_lowercase();
     match (name.as_str(), function.args.as_mut_slice()) {
         ("nullif", [left, right]) => pair(left, right, types, catalog)?,
+        ("octet_length" | "array_agg", [input]) => {
+            // Stored CHAR omits its blanks. These functions consume the
+            // logical value, even after the result loses its width modifier.
+            if let Some(source @ DataType::Char { length: Some(_) }) = types.expression_type(input)
+            {
+                *input = Expr::Cast {
+                    expr: Box::new(std::mem::replace(input, Expr::Null)),
+                    data_type: DataType::Char { length: None },
+                    source_type: Some(source),
+                    identity: CastIdentity::Scalar,
+                };
+            }
+        }
         ("array_length" | "array_lower" | "array_upper", [_, dimension]) => {
             if matches!(dimension, Expr::StringLiteral(_)) {
                 *dimension = cast(std::mem::replace(dimension, Expr::Null), DataType::Int);

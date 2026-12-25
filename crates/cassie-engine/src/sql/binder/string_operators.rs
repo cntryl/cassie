@@ -112,6 +112,14 @@ pub(super) fn qualify(
         }
         return;
     }
+    // Concatenation reads bpchar through its text conversion, dropping only
+    // the trailing blanks of the character operand.
+    if matches!(left_type, Some(DataType::Char { .. })) {
+        cast(left, DataType::Text, left_type.cloned());
+    }
+    if matches!(right_type, Some(DataType::Char { .. })) {
+        cast(right, DataType::Text, right_type.cloned());
+    }
     let json_left = left_type.is_some_and(DataType::is_json);
     let json_right = right_type.is_some_and(DataType::is_json);
     // JSON has no document merge. A quoted or untyped partner takes the

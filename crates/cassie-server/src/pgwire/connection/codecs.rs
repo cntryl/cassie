@@ -258,7 +258,7 @@ fn encode_special_binary_type(
     None
 }
 
-fn encode_bpchar_with_typmod(value: &Value, atttypmod: i32) -> io::Result<Vec<u8>> {
+pub(super) fn encode_bpchar_with_typmod(value: &Value, atttypmod: i32) -> io::Result<Vec<u8>> {
     let Value::String(text) = value else {
         return invalid_value("bpchar");
     };

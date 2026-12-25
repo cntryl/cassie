@@ -60,6 +60,9 @@ fn should_create_a_table_from_array_agg_of_a_char_column() {
     let script = [
         sql("CREATE TABLE r_5 AS SELECT array_agg(c3) v FROM r_s").completes("SELECT 1"),
         sql("SELECT v FROM r_5").returns(&[r#"{"ab "}"#]),
+        sql("CREATE MATERIALIZED VIEW r_6 AS SELECT array_agg(c3) v FROM r_s")
+            .completes("SELECT 1"),
+        sql("SELECT v FROM r_6").returns(&[r#"{"ab "}"#]),
     ];
 
     // Act

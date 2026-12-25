@@ -452,7 +452,7 @@ fn cell_bytes(
     if format == 0 && (postgres_array_text || array_element_oid(oid).is_some()) {
         return postgres_array_text_bytes(value, oid);
     }
-    if format == 1 && oid == 1042 && atttypmod >= 4 {
+    if oid == 1042 && atttypmod >= 4 {
         return bpchar_cell_bytes(value, atttypmod);
     }
     if oid == 3802 {

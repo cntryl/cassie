@@ -186,7 +186,7 @@ impl Cassie {
         Ok(())
     }
 
-    fn hydrate_operational_metadata(&self, restore_vectors: bool) -> Result<(), CassieError> {
+    fn hydrate_operational_metadata(&self, startup: bool) -> Result<(), CassieError> {
         let assignments = self.midge.list_operational_assignments().map_err(|error| {
             self.runtime.record_storage_access("schema", false, false);
             CassieError::Storage(format!("list operational assignments: {error}"))
@@ -206,7 +206,7 @@ impl Cassie {
         self.runtime.record_storage_access("schema", false, true);
         for index in indexes {
             self.catalog.register_vector_index(index.clone());
-            if restore_vectors {
+            if startup {
                 self.restore_vectors(&index)?;
             }
         }
@@ -272,7 +272,11 @@ impl Cassie {
             CassieError::Storage(format!("list sequences: {error}"))
         })?;
         self.runtime.record_storage_access("schema", false, true);
-        for sequence in sequences {
+        for mut sequence in sequences {
+            // Only startup may write: an open schema change holds its database.
+            if startup {
+                sequence = self.repair_sequence_name(sequence)?;
+            }
             self.catalog.register_sequence(sequence);
         }
         Ok(())

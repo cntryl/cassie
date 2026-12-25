@@ -2,7 +2,8 @@
 //! and the binder. Each nested query receives copies of the definitions it
 //! reads, and a data-modifying body those it needs. Where a name cannot be read
 //! from its `WITH` query the statement is refused: a name in scope never falls
-//! back to a table.
+//! back to a table. A definition that copies would run more than once is marked
+//! here, and the executor runs it once and gives every copy its rows.
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
@@ -12,43 +13,35 @@ use cassie_sql::with_reads::{
     query_reads, source_reads, Nesting,
 };
 
-use super::cte_bodies::cte_is_modifying;
+use super::cte_bodies::{cte_is_modifying, mark_run_once};
 use super::{Catalog, CommonTableExpression, CteQuery, QueryStatement, SelectStatement};
 use crate::sql::ast::MutationSource;
 use cassie_runtime::CassieError;
 
 const HIDDEN: &str = "is hidden by another WITH query of the same name and cannot be read \
                       here, which is not supported";
-const UNREADABLE: &str = "cannot be read here: reading a data-modifying WITH query from this \
-                          place is not supported";
-const PER_ROW: &str = "calls a volatile function and is read where it could run once for each \
-                       row, which is not supported";
-const TWICE: &str = "calls a volatile function and is read in more than one place, which is \
-                     not supported here";
 const NESTED: &str = "modifies data and is not at the top level, which is not supported";
 const FORWARD: &str = "cannot be read here: WITH RECURSIVE naming a later query is not \
                        supported in a write";
 
-/// Where copies of definitions go.
-#[derive(Clone, Copy)]
-struct Place {
-    /// It runs at most once in the statement.
-    once: bool,
-    /// The executor replaces a data-modifying definition there with its rows.
-    replaces: bool,
-}
-
 struct Definition {
     cte: CommonTableExpression,
-    /// The definitions that it reads. A data-modifying body carries its own.
+    /// The definitions that it reads. A data-modifying body carries its own,
+    /// except those that modify data themselves.
     reads: Vec<usize>,
-    /// It neither modifies data nor reads a query that does, so a copy returns
-    /// the same rows.
-    copyable: bool,
     /// It calls a volatile function, itself or through what it reads.
     volatile: bool,
     /// The places that run it.
     places: usize,
+    /// It is read in a place that may run once for each row.
+    per_row: bool,
+}
+
+impl Definition {
+    /// Whether copies would call its volatile functions more than once.
+    fn runs_once(&self) -> bool {
+        self.volatile && (self.places > 1 || self.per_row)
+    }
 }
 
 /// Every definition of a statement, addressed by the order in which it was
@@ -94,11 +87,10 @@ impl<'a> Definitions<'a> {
                 }
             }
             let reads = if modifies {
-                Vec::new()
+                self.returned_reads(cte, scope)
             } else {
                 at(scope, definition_reads(cte, &self.names(scope)))
             };
-            let copyable = !modifies && reads.iter().all(|&id| self.all[id].copyable);
             let volatile = !modifies
                 && (crate::executor::cte_evaluates_volatile(cte, self.catalog)
                     || reads.iter().any(|&id| self.all[id].volatile));
@@ -106,12 +98,34 @@ impl<'a> Definitions<'a> {
             self.all.push(Definition {
                 cte: cte.clone(),
                 reads,
-                copyable,
                 volatile,
                 places: 0,
+                per_row: false,
             });
         }
         Ok(())
+    }
+
+    /// The data-modifying definitions that the source of the data-modifying `cte`
+    /// reads. Its `RETURNING` list may name their columns, so a query that reads
+    /// `cte` needs them too.
+    fn returned_reads(&self, cte: &CommonTableExpression, scope: &[usize]) -> Vec<usize> {
+        let CteQuery::Simple(body) = &cte.query else {
+            return Vec::new();
+        };
+        let Some(source) = mutation_source(&body.statement) else {
+            return Vec::new();
+        };
+        let own = list(&body.statement);
+        let read = at(scope, source_reads(&source.source, &self.names(scope)));
+        let read = read.into_iter().filter(|&id| {
+            let name = &self.all[id].cte.name;
+            !own.iter().any(|own| !own.inherited && own.name == *name)
+        });
+        self.closure(read)
+            .into_iter()
+            .filter(|&id| cte_is_modifying(&self.all[id].cte))
+            .collect()
     }
 
     /// What is read through `read`.
@@ -128,30 +142,27 @@ impl<'a> Definitions<'a> {
 
     /// Refuses a place that cannot take copies of `needed` beside its `own`
     /// definitions.
-    fn check(
-        &self,
-        needed: &[usize],
-        own: &[CommonTableExpression],
-        place: Place,
-    ) -> Result<(), CassieError> {
+    fn check(&self, needed: &[usize], own: &[CommonTableExpression]) -> Result<(), CassieError> {
         let mut names = own
             .iter()
             .map(|cte| cte.name.as_str())
             .collect::<HashSet<_>>();
-        for &id in needed {
-            let definition = &self.all[id];
-            let name = definition.cte.name.as_str();
-            if !names.insert(name) {
-                return Err(refusal(name, HIDDEN));
-            }
-            if !place.replaces && !definition.copyable {
-                return Err(refusal(name, UNREADABLE));
-            }
-            if !place.once && definition.volatile {
-                return Err(refusal(name, PER_ROW));
-            }
+        match needed
+            .iter()
+            .map(|&id| self.all[id].cte.name.as_str())
+            .find(|name| !names.insert(*name))
+        {
+            Some(name) => Err(refusal(name, HIDDEN)),
+            None => Ok(()),
         }
-        Ok(())
+    }
+
+    /// Marks the definitions of `list`, whose addresses are `ids`, that the
+    /// executor runs once.
+    fn mark(&self, list: &mut [CommonTableExpression], ids: &[usize]) {
+        for (cte, &id) in list.iter_mut().zip(ids) {
+            mark_run_once(cte, self.all[id].runs_once());
+        }
     }
 
     fn count(&mut self, run: impl IntoIterator<Item = usize>) {
@@ -165,37 +176,33 @@ impl<'a> Definitions<'a> {
     }
 
     /// Gives each query nested in a write copies of the definitions it reads.
-    fn give(
-        &mut self,
-        statement: &mut QueryStatement,
-        scope: &[usize],
-        in_body: bool,
-    ) -> Result<(), CassieError> {
+    fn give(&mut self, statement: &mut QueryStatement, scope: &[usize]) -> Result<(), CassieError> {
         let mut given = Ok(());
         for_each_write_query_mut(statement, &mut |nesting, query| {
             if given.is_ok() {
-                let place = Place {
-                    once: matches!(nesting, Nesting::Source | Nesting::Cell),
-                    replaces: !in_body && nesting != Nesting::Other,
-                };
-                given = self.copy_into(query, scope, place);
+                let once = matches!(nesting, Nesting::Source | Nesting::Cell);
+                given = self.copy_into(query, scope, once);
             }
         });
         given
     }
 
+    /// `once` is whether the query runs at most once in the statement.
     fn copy_into(
         &mut self,
         query: &mut SelectStatement,
         scope: &[usize],
-        place: Place,
+        once: bool,
     ) -> Result<(), CassieError> {
         // The parser copied the whole list; give what is read instead.
         query.ctes.retain(|cte| !cte.inherited);
         let read = at(scope, query_reads(query, &self.names(scope)));
         let needed = self.closure(read).into_iter().collect::<Vec<_>>();
-        self.check(&needed, &query.ctes, place)?;
+        self.check(&needed, &query.ctes)?;
         inherit_definitions(query, &self.copies(&needed));
+        for &id in &needed {
+            self.all[id].per_row |= !once;
+        }
         self.count(needed);
         Ok(())
     }
@@ -215,7 +222,7 @@ impl<'a> Definitions<'a> {
         own.retain(|cte| !cte.inherited);
         let mut scope = enclosing.to_vec();
         self.add(&mut own, &mut scope, true)?;
-        self.give(statement, &scope, true)?;
+        self.give(statement, &scope)?;
         let read = mutation_source(statement).map_or_else(Vec::new, |source| {
             at(&scope, source_reads(&source.source, &self.names(&scope)))
         });
@@ -227,21 +234,38 @@ impl<'a> Definitions<'a> {
             .into_iter()
             .filter(|id| enclosing.contains(id))
             .collect::<Vec<_>>();
-        let place = Place {
-            once: true,
-            replaces: false,
-        };
-        self.check(&needed, &own, place)?;
+        self.check(&needed, &own)?;
+        self.count(run);
+        self.mark_body_list(&mut own, enclosing, defined);
         let mut list = self.copies(&needed);
         for cte in &mut list {
             cte.inherited = true;
         }
         list.append(&mut own);
-        self.count(run);
         if let Some(slot) = list_mut(statement) {
             *slot = list;
         }
         Ok(())
+    }
+
+    /// Marks a body's own definitions. One that is read under the name of an
+    /// enclosing definition with rows of its own runs once too, so that its
+    /// copies are given its rows and not those.
+    fn mark_body_list(
+        &self,
+        own: &mut [CommonTableExpression],
+        enclosing: &[usize],
+        defined: &[usize],
+    ) {
+        for (cte, &id) in own.iter_mut().zip(defined) {
+            let definition = &self.all[id];
+            let hides_rows = definition.places > 0
+                && enclosing.iter().any(|&outer| {
+                    let outer = &self.all[outer];
+                    outer.cte.name == cte.name && (outer.volatile || cte_is_modifying(&outer.cte))
+                });
+            mark_run_once(cte, definition.runs_once() || hides_rows);
+        }
     }
 
     fn write(&mut self, statement: &mut QueryStatement) -> Result<(), CassieError> {
@@ -251,18 +275,15 @@ impl<'a> Definitions<'a> {
         let mut list = std::mem::take(list);
         let mut scope = Vec::new();
         self.add(&mut list, &mut scope, false)?;
-        self.give(statement, &scope, false)?;
+        self.give(statement, &scope)?;
         // The source is bound over the whole list, and runs once.
-        let place = Place {
-            once: true,
-            replaces: true,
-        };
         if let Some(source) = mutation_source(statement) {
             let read = at(&scope, source_reads(&source.source, &self.names(&scope)));
             let run = self.closure(read).into_iter().collect::<Vec<_>>();
-            self.check(&run, &[], place)?;
+            self.check(&run, &[])?;
             self.count(run);
         }
+        self.mark(&mut list, &scope);
         if let Some(slot) = list_mut(statement) {
             *slot = list;
         }
@@ -278,20 +299,9 @@ impl<'a> Definitions<'a> {
         let read = at(&scope, query_reads(select, &self.names(&scope)));
         let run = self.closure(read);
         self.count(run);
+        self.mark(&mut list, &scope);
         select.ctes = list;
         Ok(())
-    }
-
-    /// A volatile definition must run once, which copies do not do.
-    fn check_places(&self) -> Result<(), CassieError> {
-        match self
-            .all
-            .iter()
-            .find(|definition| definition.volatile && definition.places > 1)
-        {
-            Some(definition) => Err(refusal(&definition.cte.name, TWICE)),
-            None => Ok(()),
-        }
     }
 }
 
@@ -316,6 +326,17 @@ fn reject_repeated_names(list: &[CommonTableExpression]) -> Result<(), CassieErr
         )
         .into()),
         None => Ok(()),
+    }
+}
+
+fn list(statement: &QueryStatement) -> &[CommonTableExpression] {
+    match statement {
+        QueryStatement::Insert(insert) => &insert.ctes,
+        QueryStatement::Update(update) => &update.ctes,
+        QueryStatement::Delete(delete) => &delete.ctes,
+        QueryStatement::Merge(merge) => &merge.ctes,
+        QueryStatement::Select(select) => &select.ctes,
+        _ => &[],
     }
 }
 
@@ -392,10 +413,9 @@ pub(super) fn prepare(
     }
     let mut definitions = Definitions::new(catalog);
     match statement {
-        QueryStatement::Select(select) => definitions.query(select)?,
-        _ => definitions.write(statement)?,
+        QueryStatement::Select(select) => definitions.query(select),
+        _ => definitions.write(statement),
     }
-    definitions.check_places()
 }
 
 /// [`prepare`] for a check that runs on the statement as parsed, so that it

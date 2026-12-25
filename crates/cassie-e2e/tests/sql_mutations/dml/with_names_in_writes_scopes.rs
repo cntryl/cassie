@@ -138,23 +138,46 @@ const HIDDEN_BY_AN_INNER_LIST: [&str; 16] = [
     ),
 ];
 
-/// Volatile queries in places that may run once for each row.
-const MAY_RUN_PER_ROW: [&str; 5] = [
-    "WITH s AS (SELECT nextval('q') AS n) INSERT INTO held VALUES (1, 0), (2, 0), (5, 0) \
-     ON CONFLICT (id) DO UPDATE SET v = (SELECT n FROM s)",
-    concat!(
-        "WITH s AS (SELECT id AS k, nextval('q') AS n FROM src) ",
-        merge!(),
-        "WHEN MATCHED THEN UPDATE SET v = (SELECT n FROM s WHERE k = held.id)"
+/// Volatile queries read in places that may run once for each row, with the
+/// `held` rows that PostgreSQL leaves and the next number of the sequence.
+type RunOnce = (&'static str, &'static [&'static [i64]], i64);
+
+const READ_PER_ROW: [RunOnce; 5] = [
+    (
+        "WITH s AS (SELECT nextval('q') AS n) INSERT INTO held VALUES (1, 0), (2, 0), (5, 0) \
+         ON CONFLICT (id) DO UPDATE SET v = (SELECT n FROM s)",
+        &[&[1, 1], &[2, 1], &[5, 1]],
+        2,
     ),
-    "WITH s AS (SELECT id AS k, nextval('q') AS n FROM src), \
-     u AS (UPDATE held SET v = (SELECT n FROM s WHERE k = held.id) WHERE id < 3 RETURNING id) \
-     SELECT * FROM u",
-    concat!(
-        "WITH s AS (SELECT nextval('q') AS n) MERGE INTO held USING src ON src.id = held.id ",
-        "AND held.id > (SELECT n FROM s) WHEN MATCHED THEN UPDATE SET v = 0"
+    (
+        concat!(
+            "WITH s AS (SELECT id AS k, nextval('q') AS n FROM src) ",
+            merge!(),
+            "WHEN MATCHED THEN UPDATE SET v = (SELECT n FROM s WHERE k = held.id)"
+        ),
+        &[&[1, 1], &[2, 2], &[5, 50]],
+        4,
     ),
-    "WITH s AS (SELECT nextval('q') AS n) UPDATE held SET v = (SELECT n FROM s)",
+    (
+        "WITH s AS (SELECT id AS k, nextval('q') AS n FROM src), \
+         u AS (UPDATE held SET v = (SELECT n FROM s WHERE k = held.id) WHERE id < 3 RETURNING id) \
+         SELECT * FROM u",
+        &[&[1, 1], &[2, 2], &[5, 50]],
+        4,
+    ),
+    (
+        concat!(
+            "WITH s AS (SELECT nextval('q') AS n) MERGE INTO held USING src ON src.id = held.id ",
+            "AND held.id > (SELECT n FROM s) WHEN MATCHED THEN UPDATE SET v = 0"
+        ),
+        &[&[1, 10], &[2, 0], &[5, 50]],
+        2,
+    ),
+    (
+        "WITH s AS (SELECT nextval('q') AS n) UPDATE held SET v = (SELECT n FROM s)",
+        &[&[1, 1], &[2, 1], &[5, 1]],
+        2,
+    ),
 ];
 
 /// A statement, the rows it returns, a query over its effect and those rows.
@@ -510,19 +533,33 @@ fn should_refuse_a_write_whose_inner_list_hides_a_name_it_reads() {
 }
 
 #[test]
-fn should_refuse_a_volatile_query_that_may_run_for_each_row() {
+fn should_run_a_volatile_query_once_that_is_read_for_each_row() {
     // Arrange
-    let expected = refused_with(&MAY_RUN_PER_ROW, "0A000");
+    let expected = READ_PER_ROW
+        .map(|(sql, held, next)| {
+            let next: &[i64] = &[next];
+            (sql, Ok::<_, String>((ints(held), ints(&[next]))))
+        })
+        .to_vec();
 
     // Act
-    let actual = refusals(&MAY_RUN_PER_ROW);
+    let actual = READ_PER_ROW
+        .map(|(sql, _, _)| {
+            let fixture = fixture(false);
+            let outcome = fixture
+                .execute(sql)
+                .map(|_| (fixture.rows(HELD), fixture.rows("SELECT nextval('q')")))
+                .map_err(|error| error.to_string());
+            (sql, outcome)
+        })
+        .to_vec();
 
     // Assert
     assert_eq!(actual, expected);
 }
 
 #[test]
-fn should_refuse_a_volatile_function_beside_a_stable_one_of_its_name() {
+fn should_run_a_volatile_function_once_beside_a_stable_one_of_its_name() {
     // Arrange
     let mut fixture = sql_fixture("with-names-volatile-twin", &[]);
     fixture.cassie.startup().expect("start Cassie");
@@ -541,10 +578,12 @@ fn should_refuse_a_volatile_function_beside_a_stable_one_of_its_name() {
             "WITH x AS (SELECT once2() AS n) INSERT INTO held VALUES (1, 0), (2, 0), (5, 0) \
              ON CONFLICT (id) DO UPDATE SET v = (SELECT n FROM x)",
         )
-        .map_or_else(|error| error.sql_state(), |_| "00000");
+        .map(|_| (fixture.rows(HELD), fixture.rows("SELECT nextval('q')")))
+        .map_err(|error| error.to_string());
 
     // Assert
-    assert_eq!((actual, state(&fixture)), ("0A000", untouched()));
+    let expected = (ints(&[&[1, 1], &[2, 1], &[5, 1]]), ints(&[&[2]]));
+    assert_eq!(actual, Ok(expected));
 }
 
 #[test]

@@ -538,7 +538,7 @@ pub(super) fn bind_predicate(
 pub(super) fn bind_returning(
     returning: &mut Vec<SelectItem>,
     target: (&CollectionSchema, &str),
-    source: Option<&MutationSource>,
+    source: (Option<&MutationSource>, StarOrder),
     scope: &JoinedScope,
     catalog: &Catalog,
     context: &BindingContext,
@@ -595,12 +595,21 @@ fn wildcard_relations<'a>(
     )
 }
 
-/// `RETURNING *` names every target column, then every source column, and
+/// Which relation a bare `RETURNING *` lists first.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StarOrder {
+    /// `UPDATE` and `DELETE`.
+    TargetFirst,
+    /// `MERGE`.
+    SourceFirst,
+}
+
+/// `RETURNING *` names every column of the target and of the source, and
 /// `RETURNING relation.*` those of one relation.
 fn expand_returning_wildcard(
     returning: &mut Vec<SelectItem>,
     (schema, qualifier): (&CollectionSchema, &str),
-    source: Option<&MutationSource>,
+    (source, order): (Option<&MutationSource>, StarOrder),
 ) {
     let source_fields = source.map_or(&[][..], |source| source.fields.as_slice());
     let mut expanded = Vec::with_capacity(returning.len());
@@ -616,19 +625,25 @@ fn expand_returning_wildcard(
             expanded.push(item);
             continue;
         }
-        for field in schema.fields.iter().filter(|_| of_target) {
+        let target_items = schema.fields.iter().filter(|_| of_target).map(|field| {
             let column =
                 crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key();
-            expanded.push(SelectItem::Column {
+            SelectItem::Column {
                 name: format!("{qualifier}.{column}"),
                 alias: Some(field.name.clone()),
-            });
-        }
-        for field in of_source.into_iter().filter(|field| !field.hidden) {
-            expanded.push(SelectItem::Column {
+            }
+        });
+        let source_items = of_source
+            .into_iter()
+            .filter(|field| !field.hidden)
+            .map(|field| SelectItem::Column {
                 name: column_reference(field, source_fields),
                 alias: Some(write_names::stored_spelling(&field.column)),
             });
+        if order == StarOrder::SourceFirst && matches!(item, SelectItem::Wildcard) {
+            expanded.extend(source_items.chain(target_items));
+        } else {
+            expanded.extend(target_items.chain(source_items));
         }
     }
     *returning = expanded;
@@ -726,7 +741,7 @@ pub(in crate::sql::binder) fn bind_merge(
     bind_returning(
         &mut statement.returning,
         (&schema, &qualifier),
-        Some(&statement.source),
+        (Some(&statement.source), StarOrder::SourceFirst),
         &scope,
         catalog,
         context,

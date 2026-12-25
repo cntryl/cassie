@@ -19,7 +19,7 @@ impl Fold<'_, '_> {
         i32::try_from(metadata.array_oid()).ok()
     }
 
-    fn enum_element_oid(&self, array_oid: i32) -> Option<i32> {
+    pub(super) fn enum_element_oid(&self, array_oid: i32) -> Option<i32> {
         let metadata = self
             .catalog
             .get_enum_type_by_array_oid(u32::try_from(array_oid).ok()?)?;

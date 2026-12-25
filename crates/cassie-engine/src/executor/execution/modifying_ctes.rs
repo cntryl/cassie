@@ -1,14 +1,16 @@
 //! Data-modifying `WITH` queries, after PostgreSQL's rules:
 //!
 //! - every data-modifying CTE runs exactly once, referenced or not, in order;
+//! - a volatile query that copies would run more than once runs once, in its
+//!   place in that order;
 //! - all of them and the outer statement read one snapshot, taken before the
 //!   first runs, so the outer statement sees their `RETURNING` rows but not
 //!   their effects on the tables;
 //! - the statement is atomic: a failure anywhere discards every change.
 //!
-//! Each data-modifying CTE is replaced by an inline relation of its
-//! `RETURNING` rows, whose values travel as extra parameters so every value
-//! keeps its exact carrier.
+//! Each of these is replaced, wherever it is read, by an inline relation of its
+//! rows, whose values travel as extra parameters so every value keeps its exact
+//! carrier. Each one says the type that its column was declared with.
 use std::mem::size_of;
 
 use super::{
@@ -16,15 +18,18 @@ use super::{
     CteContext, CteQuery, Expr, FunctionMeta, HashMap, LogicalCommand, PhysicalPlan, QueryError,
     QuerySource, QueryStatement, SelectItem, Value,
 };
-use crate::sql::ast::{
-    InsertSource, MergeAction, MergeStatement, OrderExpr, ParsedStatement, SelectStatement,
-};
-use crate::sql::binder::cte_bodies::cte_is_modifying;
+use crate::sql::ast::{OrderExpr, ParsedStatement, SelectStatement};
+use crate::sql::binder::cte_bodies::{cte_is_modifying, cte_runs_once, is_modifying};
+use crate::types::DataType;
 use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
-use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
+use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul, value_clone_bytes};
 use cassie_runtime::QueryResult;
+
+mod column_types;
+mod inherit;
+use inherit::{inherit, replace_listed, Relations};
 
 pub(super) struct StatementInputs<'a> {
     pub(super) cassie: &'a Cassie,
@@ -35,17 +40,20 @@ pub(super) struct StatementInputs<'a> {
     pub(super) authority: Option<&'a crate::app::FailureAuthority>,
 }
 
-/// Runs `plan` when it owns a data-modifying CTE; otherwise returns `None`.
+/// Runs `plan` when it owns a definition that runs once; otherwise returns
+/// `None`.
 pub(super) fn run(
     inputs: &StatementInputs<'_>,
     plan: &PhysicalPlan,
 ) -> Result<Option<QueryResult>, QueryError> {
-    let modifying = owned_ctes(&plan.logical)
-        .iter()
-        .filter(|cte| cte_is_modifying(cte))
-        .cloned()
-        .collect::<Vec<_>>();
-    if modifying.is_empty() {
+    let listed = owned_ctes(&plan.logical);
+    // A query runs its list itself unless one of the definitions modifies data.
+    let runs_list = if plan.logical.command.is_some() {
+        listed.iter().any(cte_runs_once)
+    } else {
+        listed.iter().any(cte_is_modifying)
+    };
+    if !runs_list {
         return Ok(None);
     }
     let owns_transaction = inputs
@@ -56,7 +64,7 @@ pub(super) fn run(
         #[cfg(test)]
         CassieSession::observe_owned_transaction_start_for_test();
     }
-    let result = execute(inputs, plan, &modifying);
+    let result = execute(inputs, plan);
     let Some(session) = inputs.session.filter(|_| owns_transaction) else {
         return result.map(Some);
     };
@@ -78,45 +86,44 @@ pub(super) fn run(
 fn owned_ctes(plan: &super::LogicalPlan) -> &[CommonTableExpression] {
     match &plan.command {
         None => &plan.ctes,
-        Some(LogicalCommand::Insert(statement)) => &statement.ctes,
-        Some(LogicalCommand::Update(statement)) => &statement.ctes,
-        Some(LogicalCommand::Delete(statement)) => &statement.ctes,
-        Some(LogicalCommand::Merge(statement)) => &statement.ctes,
-        Some(_) => &[],
+        Some(command) => command_ctes(command),
     }
 }
 
-fn execute(
-    inputs: &StatementInputs<'_>,
-    plan: &PhysicalPlan,
-    modifying: &[CommonTableExpression],
-) -> Result<QueryResult, QueryError> {
+fn command_ctes(command: &LogicalCommand) -> &[CommonTableExpression] {
+    match command {
+        LogicalCommand::Insert(statement) => &statement.ctes,
+        LogicalCommand::Update(statement) => &statement.ctes,
+        LogicalCommand::Delete(statement) => &statement.ctes,
+        LogicalCommand::Merge(statement) => &statement.ctes,
+        _ => &[],
+    }
+}
+
+fn execute(inputs: &StatementInputs<'_>, plan: &PhysicalPlan) -> Result<QueryResult, QueryError> {
     let snapshot = super::entrypoints::statement_read_controls(
         inputs.cassie,
         inputs.session,
         inputs.controls,
     )?;
-    let mut relation_memory = AccountedVec::<QueryMemoryReservation>::try_new(&snapshot)?;
+    let relation_memory = AccountedVec::<QueryMemoryReservation>::try_new(&snapshot)?;
     let mut params = AccountedVec::try_new(&snapshot)?;
     for value in inputs.params {
         snapshot.check_interruption()?;
         params.try_push_clone(value, value_clone_bytes(value)?)?;
     }
-    let mut relations = Vec::new();
-    for cte in modifying {
-        super::check_timeout(&snapshot)?;
-        let CteQuery::Simple(statement) = &cte.query else {
-            continue;
-        };
-        let returned = run_body(inputs, statement, params.as_slice(), &snapshot)?;
-        relations.push(relation(
-            cte,
-            &returned,
-            &mut params,
-            &snapshot,
-            &mut relation_memory,
-        )?);
-    }
+    let mut run = Run {
+        inputs,
+        snapshot: &snapshot,
+        params,
+        relation_memory,
+    };
+    let relations = run.definitions(owned_ctes(&plan.logical), &[])?;
+    let Run {
+        params,
+        mut relation_memory,
+        ..
+    } = run;
     match &plan.logical.command {
         None => {
             let (_read, _overlay) = super::entrypoints::enter_statement_read(&snapshot);
@@ -148,7 +155,11 @@ fn execute(
         }
         Some(command) => {
             let mut command = command.clone();
-            inherit(&mut command, &relations, &snapshot, &mut relation_memory)?;
+            let rows = Relations {
+                own: &relations,
+                enclosing: &relations,
+            };
+            inherit(&mut command, rows, &snapshot, &mut relation_memory)?;
             dml_command::execute_command_for_operation(
                 inputs.cassie,
                 inputs.session,
@@ -161,42 +172,163 @@ fn execute(
     }
 }
 
-fn run_body(
-    inputs: &StatementInputs<'_>,
-    statement: &ParsedStatement,
-    params: &[Value],
-    snapshot: &QueryExecutionControls,
-) -> Result<QueryResult, QueryError> {
-    let controls = snapshot.for_uncapped_input();
-    let plan = crate::planner::logical::plan(&crate::sql::binder::BoundStatement {
-        statement: statement.clone(),
-        indexes: Vec::new(),
-    })
-    .map_err(QueryError::from)?;
-    let Some(command) = plan.command.as_ref() else {
-        return Err(QueryError::General(
-            "data-modifying WITH query did not plan a command".into(),
-        ));
-    };
-    dml_command::execute_command_for_operation(
-        inputs.cassie,
-        inputs.session,
-        command,
-        params,
-        inputs.user_functions,
-        (&controls, inputs.authority),
-    )
+/// What running the definitions of a statement adds to.
+struct Run<'a, 'inputs> {
+    inputs: &'a StatementInputs<'inputs>,
+    snapshot: &'a QueryExecutionControls,
+    params: AccountedVec<Value>,
+    relation_memory: AccountedVec<QueryMemoryReservation>,
 }
 
-/// `SELECT * FROM (VALUES ($n, ...), ...) AS name(columns)` over the rows.
+impl Run<'_, '_> {
+    /// Runs the definitions of `listed` that run once, in order, and returns
+    /// their rows. `enclosing` has the rows of the list around this one.
+    fn definitions(
+        &mut self,
+        listed: &[CommonTableExpression],
+        enclosing: &[CommonTableExpression],
+    ) -> Result<Vec<CommonTableExpression>, QueryError> {
+        let mut own = Vec::new();
+        for (index, cte) in listed.iter().enumerate() {
+            if cte.inherited || !cte_runs_once(cte) {
+                continue;
+            }
+            super::check_timeout(self.snapshot)?;
+            let returned = match &cte.query {
+                CteQuery::Simple(body) if is_modifying(body) => self.body(body, &own)?,
+                _ => {
+                    let rows = Relations {
+                        own: &own,
+                        enclosing,
+                    };
+                    self.query(&listed[..=index], rows)?
+                }
+            };
+            let types = column_types::declared(self.inputs.cassie, self.inputs.session, &returned)?;
+            own.push(relation(
+                cte,
+                &returned,
+                &types,
+                &mut self.params,
+                self.snapshot,
+                &mut self.relation_memory,
+            )?);
+        }
+        Ok(own)
+    }
+
+    /// Runs a data-modifying definition, which may have definitions of its own
+    /// that run once. `enclosing` has the rows of the earlier ones of its list.
+    fn body(
+        &mut self,
+        statement: &ParsedStatement,
+        enclosing: &[CommonTableExpression],
+    ) -> Result<QueryResult, QueryError> {
+        let plan = crate::planner::logical::plan(&crate::sql::binder::BoundStatement {
+            statement: statement.clone(),
+            indexes: Vec::new(),
+        })
+        .map_err(QueryError::from)?;
+        let Some(mut command) = plan.command else {
+            return Err(QueryError::General(
+                "data-modifying WITH query did not plan a command".into(),
+            ));
+        };
+        let own = self.definitions(command_ctes(&command), enclosing)?;
+        let rows = Relations {
+            own: &own,
+            enclosing,
+        };
+        inherit(&mut command, rows, self.snapshot, &mut self.relation_memory)?;
+        let controls = self.snapshot.for_uncapped_input().for_native_results();
+        dml_command::execute_command_for_operation(
+            self.inputs.cassie,
+            self.inputs.session,
+            &command,
+            self.params.as_slice(),
+            self.inputs.user_functions,
+            (&controls, self.inputs.authority),
+        )
+    }
+
+    /// Runs the last definition of `listed` as a query. The others are those
+    /// before it in its list, and `rows` has what has run of them.
+    fn query(
+        &mut self,
+        listed: &[CommonTableExpression],
+        rows: Relations<'_>,
+    ) -> Result<QueryResult, QueryError> {
+        let Some(definition) = listed.last() else {
+            return Err(QueryError::General("WITH query is not listed".into()));
+        };
+        let mut ctes = listed.to_vec();
+        replace_listed(
+            &mut ctes[..listed.len() - 1],
+            rows,
+            self.snapshot,
+            &mut self.relation_memory,
+        )?;
+        let select = SelectStatement {
+            source: QuerySource::Cte(definition.name.clone()),
+            recursive: ctes
+                .iter()
+                .any(|cte| matches!(cte.query, CteQuery::Recursive { .. })),
+            ctes,
+            distinct: false,
+            distinct_on: Vec::new(),
+            projection: vec![SelectItem::Wildcard],
+            filter: None,
+            group_by: Vec::new(),
+            grouping_subtotal: false,
+            having: None,
+            order: Vec::new(),
+            limit: None,
+            offset: None,
+            set: None,
+        };
+        let logical = crate::planner::logical::plan(&crate::sql::binder::BoundStatement {
+            statement: ParsedStatement {
+                raw_sql: String::new(),
+                statement: QueryStatement::Select(Box::new(select)),
+            },
+            indexes: Vec::new(),
+        })
+        .map_err(QueryError::from)?;
+        let plan: PhysicalPlan = cassie_planner::physical::build(logical);
+        let controls = self.snapshot.for_uncapped_input().for_native_results();
+        let (_read, _overlay) = super::entrypoints::enter_statement_read(&controls);
+        let mut context = CteContext::new();
+        let rows = execute_plan(
+            self.inputs.cassie,
+            self.inputs.session,
+            &plan.logical,
+            &mut context,
+            self.inputs.user_functions,
+            self.params.as_slice(),
+            &controls,
+        )?;
+        build_select_result(
+            self.inputs.cassie,
+            self.inputs.session,
+            &plan,
+            super::owned_rows::OwnedRows::untracked(rows),
+            self.inputs.user_functions,
+            &controls,
+        )
+    }
+}
+
+/// `SELECT * FROM (VALUES ($n, ...), ...) AS name(columns)` over the rows, whose
+/// columns have `types`.
 fn relation(
     cte: &CommonTableExpression,
     returned: &QueryResult,
+    types: &[DataType],
     params: &mut AccountedVec<Value>,
     controls: &QueryExecutionControls,
     relation_memory: &mut AccountedVec<QueryMemoryReservation>,
 ) -> Result<CommonTableExpression, QueryError> {
-    let relation_memory_bytes = relation_storage_bytes(cte, returned)?;
+    let relation_memory_bytes = relation_storage_bytes(cte, returned, types)?;
     let relation_reservation = controls.reserve_query_memory(relation_memory_bytes)?;
     relation_memory.try_push_with(0, || relation_reservation)?;
     controls.check_interruption()?;
@@ -209,17 +341,22 @@ fn relation(
     for row in returned.rows() {
         controls.check_interruption()?;
         let mut expressions = Vec::with_capacity(row.len());
-        for value in row {
+        for (value, data_type) in row.iter().zip(types) {
             controls.check_interruption()?;
-            let index = params.len();
+            let parameter = Expr::Param(params.len());
             params.try_push_clone(value, value_clone_bytes(value)?)?;
-            expressions.push(Expr::Param(index));
+            expressions.push(column_types::carried(parameter, data_type));
         }
         rows.push(expressions);
     }
     let empty = rows.is_empty();
     if empty {
-        rows.push(vec![Expr::Null; columns.len().max(1)]);
+        let typed_null = |data_type| column_types::carried(Expr::Null, data_type);
+        rows.push(if types.is_empty() {
+            vec![Expr::Null]
+        } else {
+            types.iter().map(typed_null).collect()
+        });
     }
     let select = SelectStatement {
         source: QuerySource::Aliased {
@@ -261,9 +398,14 @@ fn relation(
     })
 }
 
+/// The size of one value of a relation: a parameter inside a cast, without what
+/// the type itself allocates.
+const VALUE_BYTES: usize = 2 * size_of::<Expr>();
+
 fn relation_storage_bytes(
     cte: &CommonTableExpression,
     returned: &QueryResult,
+    types: &[DataType],
 ) -> Result<usize, QueryError> {
     let columns = returned.columns();
     let rows = returned.rows();
@@ -282,7 +424,11 @@ fn relation_storage_bytes(
         add(size_of::<SelectStatement>(), size_of::<QuerySource>())?,
     )?;
     bytes = add(bytes, mul(row_count, size_of::<Vec<Expr>>())?)?;
-    bytes = add(bytes, mul(expression_count, size_of::<Expr>())?)?;
+    bytes = add(bytes, mul(expression_count, VALUE_BYTES)?)?;
+    let type_bytes = types.iter().try_fold(0usize, |total, data_type| {
+        add(total, data_type_clone_bytes(data_type)?)
+    })?;
+    bytes = add(bytes, mul(row_count, type_bytes)?)?;
     bytes = add(bytes, size_of::<SelectItem>())?;
     bytes = add(bytes, mul(columns.len(), size_of::<String>())?)?;
     bytes = add(
@@ -380,9 +526,19 @@ fn relation_clone_memory_bytes(cte: &CommonTableExpression) -> Result<usize, Que
     };
     bytes = add(bytes, size_of::<QuerySource>())?;
     bytes = add(bytes, mul(rows.capacity(), size_of::<Vec<Expr>>())?)?;
+    // Every row has the types of the first one.
+    let type_bytes = rows
+        .first()
+        .into_iter()
+        .flatten()
+        .try_fold(0usize, |total, expression| match expression {
+            Expr::Cast { data_type, .. } => add(total, data_type_clone_bytes(data_type)?),
+            _ => Ok(total),
+        })?;
+    bytes = add(bytes, mul(rows.len(), type_bytes)?)?;
     rows.iter()
         .try_fold(bytes, |total, row| {
-            add(total, mul(row.capacity(), size_of::<Expr>())?)
+            add(total, mul(row.capacity(), VALUE_BYTES)?)
         })
         .map_err(Into::into)
 }
@@ -400,170 +556,6 @@ fn replace(
             relation_memory.try_push_with(0, || reservation)?;
             controls.check_interruption()?;
             *cte = relation.clone();
-        }
-    }
-    Ok(())
-}
-
-/// Replaces the data-modifying definitions each nested query inherited.
-fn inherit(
-    command: &mut LogicalCommand,
-    relations: &[CommonTableExpression],
-    controls: &QueryExecutionControls,
-    relation_memory: &mut AccountedVec<QueryMemoryReservation>,
-) -> Result<(), QueryError> {
-    match command {
-        LogicalCommand::Insert(insert) => {
-            insert.ctes.clear();
-            match &mut insert.source {
-                InsertSource::Select(select) => {
-                    copied_ctes(select, relations, controls, relation_memory)?;
-                }
-                InsertSource::Values(rows) => {
-                    for expr in rows.iter_mut().flatten() {
-                        nested(expr, relations, controls, relation_memory)?;
-                    }
-                }
-            }
-            items(&mut insert.returning, relations, controls, relation_memory)?;
-        }
-        LogicalCommand::Update(update) => {
-            update.ctes.clear();
-            for (_, expr) in &mut update.assignments {
-                nested(expr, relations, controls, relation_memory)?;
-            }
-            if let Some(expr) = &mut update.filter {
-                nested(expr, relations, controls, relation_memory)?;
-            }
-            for assignment in &mut update.row_subqueries {
-                statement(&mut assignment.query, relations, controls, relation_memory)?;
-            }
-            if let Some(select) = update.from.as_mut().and_then(|from| from.query.as_mut()) {
-                select_ctes(select, relations, controls, relation_memory)?;
-            }
-            items(&mut update.returning, relations, controls, relation_memory)?;
-        }
-        LogicalCommand::Delete(delete) => {
-            delete.ctes.clear();
-            if let Some(expr) = &mut delete.filter {
-                nested(expr, relations, controls, relation_memory)?;
-            }
-            if let Some(select) = delete.using.as_mut().and_then(|using| using.query.as_mut()) {
-                select_ctes(select, relations, controls, relation_memory)?;
-            }
-            items(&mut delete.returning, relations, controls, relation_memory)?;
-        }
-        LogicalCommand::Merge(merge) => inherit_merge(merge, relations, controls, relation_memory)?,
-        _ => {}
-    }
-    Ok(())
-}
-
-fn inherit_merge(
-    merge: &mut MergeStatement,
-    relations: &[CommonTableExpression],
-    controls: &QueryExecutionControls,
-    relation_memory: &mut AccountedVec<QueryMemoryReservation>,
-) -> Result<(), QueryError> {
-    merge.ctes.clear();
-    if let Some(select) = merge.source.query.as_mut() {
-        select_ctes(select, relations, controls, relation_memory)?;
-    }
-    nested(&mut merge.on, relations, controls, relation_memory)?;
-    for clause in &mut merge.clauses {
-        if let Some(condition) = &mut clause.condition {
-            nested(condition, relations, controls, relation_memory)?;
-        }
-        match &mut clause.action {
-            MergeAction::Update {
-                assignments,
-                row_subqueries,
-            } => {
-                for (_, expr) in assignments {
-                    nested(expr, relations, controls, relation_memory)?;
-                }
-                for assignment in row_subqueries {
-                    statement(&mut assignment.query, relations, controls, relation_memory)?;
-                }
-            }
-            MergeAction::Insert { values, .. } => {
-                for expr in values.iter_mut().flatten() {
-                    nested(expr, relations, controls, relation_memory)?;
-                }
-            }
-            MergeAction::Delete | MergeAction::DoNothing => {}
-        }
-    }
-    items(&mut merge.returning, relations, controls, relation_memory)
-}
-
-fn select_ctes(
-    select: &mut SelectStatement,
-    relations: &[CommonTableExpression],
-    controls: &QueryExecutionControls,
-    relation_memory: &mut AccountedVec<QueryMemoryReservation>,
-) -> Result<(), QueryError> {
-    replace(&mut select.ctes, relations, controls, relation_memory)
-}
-
-/// Replaces only the copies a nested query inherited: a definition of its own
-/// with the same name stays.
-fn copied_ctes(
-    select: &mut SelectStatement,
-    relations: &[CommonTableExpression],
-    controls: &QueryExecutionControls,
-    relation_memory: &mut AccountedVec<QueryMemoryReservation>,
-) -> Result<(), QueryError> {
-    let copies = select.ctes.iter().take_while(|cte| cte.inherited).count();
-    replace(
-        &mut select.ctes[..copies],
-        relations,
-        controls,
-        relation_memory,
-    )
-}
-
-fn statement(
-    query: &mut ParsedStatement,
-    relations: &[CommonTableExpression],
-    controls: &QueryExecutionControls,
-    relation_memory: &mut AccountedVec<QueryMemoryReservation>,
-) -> Result<(), QueryError> {
-    if let QueryStatement::Select(select) = &mut query.statement {
-        copied_ctes(select, relations, controls, relation_memory)?;
-    }
-    Ok(())
-}
-
-fn nested(
-    expr: &mut Expr,
-    relations: &[CommonTableExpression],
-    controls: &QueryExecutionControls,
-    relation_memory: &mut AccountedVec<QueryMemoryReservation>,
-) -> Result<(), QueryError> {
-    if let Some(query) = expr.subquery_statement_mut() {
-        statement(query, relations, controls, relation_memory)?;
-    }
-    expr.try_visit_children_mut(|child| nested(child, relations, controls, relation_memory))
-}
-
-fn items(
-    items: &mut [SelectItem],
-    relations: &[CommonTableExpression],
-    controls: &QueryExecutionControls,
-    relation_memory: &mut AccountedVec<QueryMemoryReservation>,
-) -> Result<(), QueryError> {
-    for item in items {
-        match item {
-            SelectItem::Expr { expr, .. } => nested(expr, relations, controls, relation_memory)?,
-            SelectItem::Function { function, .. } => {
-                for arg in function.expressions_mut() {
-                    nested(arg, relations, controls, relation_memory)?;
-                }
-            }
-            SelectItem::Wildcard
-            | SelectItem::Column { .. }
-            | SelectItem::WindowFunction { .. } => {}
         }
     }
     Ok(())
@@ -625,7 +617,7 @@ mod retained_relation_tests {
             + rows.capacity() * size_of::<Vec<Expr>>()
             + rows
                 .iter()
-                .map(|row| row.capacity() * size_of::<Expr>())
+                .map(|row| (row.capacity() + row.len()) * size_of::<Expr>())
                 .sum::<usize>()
     }
 
@@ -658,6 +650,7 @@ mod retained_relation_tests {
         let relation = relation(
             &cte,
             &returned,
+            &[DataType::Text],
             &mut params,
             &source_controls,
             &mut relation_memory,
@@ -712,13 +705,15 @@ mod retained_relation_tests {
         let prototype = relation(
             &cte,
             &returned,
+            &[DataType::Text],
             &mut prototype_params,
             &prototype_controls,
             &mut prototype_memory,
         )
         .expect("prototype relation");
         let value = &returned.rows()[0][0];
-        let budget = relation_storage_bytes(&cte, &returned).expect("original estimate")
+        let budget = relation_storage_bytes(&cte, &returned, &[DataType::Text])
+            .expect("original estimate")
             + relation_clone_layout_bytes(&prototype)
             + size_of::<Value>()
             + value_clone_bytes(value).expect("parameter heap")
@@ -732,6 +727,7 @@ mod retained_relation_tests {
         let relation = relation(
             &cte,
             &returned,
+            &[DataType::Text],
             &mut params,
             &controls,
             &mut relation_memory,

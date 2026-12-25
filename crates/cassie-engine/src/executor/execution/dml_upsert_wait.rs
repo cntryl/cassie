@@ -324,7 +324,26 @@ impl PendingUpsert<'_> {
                 return Ok(Attempt::Blocked(blocked_on_key(claim)));
             }
         };
-        let publication = self.publish(&statement_controls, &working_cassie, batch, prepared, keys);
+        // The subqueries keep the view of the statement, without the rows that
+        // this attempt writes.
+        let view = prepared
+            .statement_view()
+            .map(|view| {
+                super::entrypoints::working_statement_read_controls(
+                    cassie,
+                    Some(self.session),
+                    batch.session(),
+                    view,
+                )
+            })
+            .transpose()?;
+        let publication = self.publish(
+            (&statement_controls, view),
+            &working_cassie,
+            batch,
+            prepared,
+            keys,
+        );
         // A waiting statement must not hold keys that the owner may need. An
         // open transaction keeps the keys of the rows it wrote.
         let released = match &publication {
@@ -342,7 +361,7 @@ impl PendingUpsert<'_> {
 
     fn publish(
         &self,
-        controls: &QueryExecutionControls,
+        (controls, view): (&QueryExecutionControls, Option<QueryExecutionControls>),
         working_cassie: &Cassie,
         batch: crate::app::StatementMutationBatch,
         prepared: &super::dml::WaitingInsert,
@@ -379,7 +398,8 @@ impl PendingUpsert<'_> {
             controls,
             children: &children,
         };
-        let result = super::dml::execute_prepared_insert(&scope, statement, prepared, &claim_row);
+        let result =
+            super::dml::execute_prepared_insert(&scope, statement, (prepared, view), &claim_row);
         if let Some(blocked) = blocked.take() {
             return Ok(Publication::Blocked(blocked));
         }

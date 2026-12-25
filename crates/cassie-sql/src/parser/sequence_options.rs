@@ -1,6 +1,6 @@
 //! Sequence option clauses shared by `CREATE SEQUENCE`, `ALTER SEQUENCE` and
 //! identity columns.
-use super::schema_identifiers::{parse_column_reference, parse_identifier};
+use super::schema_identifiers::{parse_column_reference, parse_relation_name};
 use super::{DataType, SqlError};
 use crate::ast::SequenceOwnedBy;
 use cassie_core::catalog::declarations::{SequenceOptions, SequencePersistence};
@@ -108,7 +108,7 @@ fn owned_by(target: &str) -> Result<SequenceOwnedBy, SqlError> {
         ));
     };
     Ok(SequenceOwnedBy::Column {
-        table: parse_identifier(table)?,
+        table: parse_relation_name(table)?,
         column: parse_column_reference(column)?,
     })
 }

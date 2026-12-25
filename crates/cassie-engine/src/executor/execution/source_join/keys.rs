@@ -1,10 +1,17 @@
 //! The columns in which joined rows have equal values.
 
+use std::borrow::Cow;
+use std::sync::Arc;
+
 use super::{filter, BatchRow, Expr, QueryError, Value};
 use crate::executor::semantic::SemanticKey;
 use crate::planner::lateral_filter::conjuncts;
 use crate::sql::numeric_comparison::{join_equality_columns, NumericComparisonDomain};
+use crate::types::extended::temporal::{default_session, TemporalSession};
+use crate::types::extended::ExtendedType;
 use crate::types::semantic::SemanticValue;
+use crate::types::typed::TypedValue;
+use cassie_runtime::controls::QueryExecutionControls;
 
 #[derive(Debug, Clone)]
 pub(super) struct EquiJoinKeys {
@@ -12,6 +19,89 @@ pub(super) struct EquiJoinKeys {
     pub(super) right: String,
     pub(super) domain: NumericComparisonDomain,
     pub(super) nulls_equal: bool,
+    /// Set when the columns hold date and timestamp values of different types.
+    pub(super) temporal: Option<TemporalKey>,
+}
+
+/// The type that both values of a key are converted to before they are
+/// compared, in the time zone of the session.
+#[derive(Debug, Clone)]
+pub(super) struct TemporalKey {
+    target: ExtendedType,
+    session: Option<Arc<TemporalSession>>,
+}
+
+impl TemporalKey {
+    fn convert(&self, value: &Value) -> Result<Value, QueryError> {
+        let session = self.session.as_deref().unwrap_or_else(|| default_session());
+        self.target
+            .cast_from_in(value, session)
+            .map(Value::Typed)
+            .map_err(|error| cassie_runtime::CassieError::TypeInput(error).into())
+    }
+}
+
+/// The date and timestamp types, each of which `PostgreSQL` converts to a
+/// later one to compare the two.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Instant {
+    Date,
+    Timestamp,
+    TimestampTz,
+}
+
+/// Converts the keys of columns that hold date and timestamp values of
+/// different types, whose values never match as they are stored.
+pub(super) fn convert_mixed_temporal(
+    keys: &mut [EquiJoinKeys],
+    left_rows: &[BatchRow],
+    right_rows: &[BatchRow],
+    controls: &QueryExecutionControls,
+) {
+    for key in keys {
+        let left = instant_type(left_rows, &key.left);
+        let right = instant_type(right_rows, &key.right);
+        let (Some(left), Some(right)) = (left, right) else {
+            continue;
+        };
+        if left != right {
+            let target = if left.max(right) == Instant::TimestampTz {
+                ExtendedType::TimestampTz { precision: None }
+            } else {
+                ExtendedType::Timestamp { precision: None }
+            };
+            key.temporal = Some(TemporalKey {
+                target,
+                session: controls.temporal_session(),
+            });
+        }
+    }
+}
+
+/// The date or timestamp type of the values of `column`.
+fn instant_type(rows: &[BatchRow], column: &str) -> Option<Instant> {
+    let value = rows
+        .iter()
+        .filter_map(|row| row.get(column))
+        .find(|value| !matches!(value, Value::Null))?;
+    match value {
+        Value::Typed(TypedValue::Date(_)) => Some(Instant::Date),
+        Value::Typed(TypedValue::Timestamp(_)) => Some(Instant::Timestamp),
+        Value::Typed(TypedValue::TimestampTz(_)) => Some(Instant::TimestampTz),
+        _ => None,
+    }
+}
+
+/// The value of a key as it is compared with that of the other side.
+fn key_value<'a>(
+    value: &'a Value,
+    domain: NumericComparisonDomain,
+    temporal: Option<&TemporalKey>,
+) -> Result<Cow<'a, Value>, QueryError> {
+    match temporal {
+        Some(temporal) if !matches!(value, Value::Null) => temporal.convert(value).map(Cow::Owned),
+        _ => filter::comparison_key_value(value, domain),
+    }
 }
 
 pub(super) fn row_join_key(
@@ -19,7 +109,7 @@ pub(super) fn row_join_key(
     key_column: &str,
     domain: NumericComparisonDomain,
 ) -> Result<Option<SemanticKey>, QueryError> {
-    row_join_key_with_nulls(row, key_column, domain, false)
+    row_join_key_with_nulls(row, key_column, domain, false, None)
 }
 
 pub(super) fn row_join_key_with_nulls(
@@ -27,11 +117,12 @@ pub(super) fn row_join_key_with_nulls(
     key_column: &str,
     domain: NumericComparisonDomain,
     nulls_equal: bool,
+    temporal: Option<&TemporalKey>,
 ) -> Result<Option<SemanticKey>, QueryError> {
     row.get(key_column)
         .filter(|value| nulls_equal || !matches!(value, Value::Null))
         .map(|value| {
-            let value = filter::comparison_key_value(value, domain)?;
+            let value = key_value(value, domain, temporal)?;
             Ok(SemanticKey::single(value.as_ref()))
         })
         .transpose()
@@ -59,7 +150,8 @@ fn joined_key(
     column: impl Fn(&EquiJoinKeys) -> &str,
 ) -> Result<Option<SemanticKey>, QueryError> {
     if let [key] = keys {
-        return row_join_key_with_nulls(row, column(key), key.domain, key.nulls_equal);
+        let temporal = key.temporal.as_ref();
+        return row_join_key_with_nulls(row, column(key), key.domain, key.nulls_equal, temporal);
     }
     let mut values = Vec::with_capacity(keys.len());
     for key in keys {
@@ -69,7 +161,7 @@ fn joined_key(
         let Some(value) = value else {
             return Ok(None);
         };
-        let value = filter::comparison_key_value(value, key.domain)?;
+        let value = key_value(value, key.domain, key.temporal.as_ref())?;
         values.push(SemanticValue::from_value(value.as_ref()));
     }
     Ok(Some(SemanticKey::from_semantic_values(values)))
@@ -114,6 +206,7 @@ pub(super) fn merge_join_keys(
             right: right_name.to_owned(),
             domain,
             nulls_equal,
+            temporal: None,
         });
     }
 
@@ -125,6 +218,7 @@ pub(super) fn merge_join_keys(
             right: left_name.to_owned(),
             domain,
             nulls_equal,
+            temporal: None,
         });
     }
 

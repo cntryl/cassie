@@ -308,13 +308,14 @@ fn formatted_text_cast(
 }
 
 /// The text of a timestamp or a time that is held as text itself.
+/// The elements of an array are held that way, also when it declares a precision.
 fn temporal_text(text: &str, source: Option<&DataType>) -> Option<Result<String, QueryError>> {
     let (formatted, kind) = match source? {
-        DataType::Timestamp => (
+        DataType::Timestamp | DataType::Extended(ExtendedType::Timestamp { .. }) => (
             crate::types::temporal::timestamp_text(text),
             ExtendedType::Timestamp { precision: None },
         ),
-        DataType::Time => (
+        DataType::Time | DataType::Extended(ExtendedType::Time { .. }) => (
             crate::types::temporal::time_text(text),
             ExtendedType::Time { precision: None },
         ),

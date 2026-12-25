@@ -7,12 +7,18 @@ use cassie_runtime::QueryResult;
 pub(in crate::executor::execution) struct WaitingInsert {
     schema: CollectionSchema,
     has_exists_returning: bool,
-    returning_read_controls: Option<QueryExecutionControls>,
+    /// The data as the statement began, when one of its subqueries reads it.
+    statement_view: Option<QueryExecutionControls>,
     payloads: Payloads,
 }
 impl WaitingInsert {
     pub(in crate::executor::execution) fn payloads(&self) -> &[serde_json::Value] {
         &self.payloads.rows
+    }
+
+    /// What the subqueries of every attempt read; a wait does not renew it.
+    pub(in crate::executor::execution) fn statement_view(&self) -> Option<&QueryExecutionControls> {
+        self.statement_view.as_ref()
     }
 }
 
@@ -75,6 +81,15 @@ pub(in crate::executor::execution) fn prepare_waiting_insert(
             (&statement.returning, functions),
             controls,
         )?;
+    let statement_view = match returning_read_controls {
+        Some(view) => Some(view),
+        None => super::conflict_update_snapshot_controls(
+            cassie,
+            Some(session),
+            (statement, functions),
+            controls,
+        )?,
+    };
     let (fields, rows) = super::prepare_insert_source_rows(
         cassie,
         Some(session),
@@ -82,7 +97,7 @@ pub(in crate::executor::execution) fn prepare_waiting_insert(
         params,
         functions,
         &schema,
-        returning_read_controls.as_ref().unwrap_or(controls),
+        statement_view.as_ref().unwrap_or(controls),
     )?;
     let defaults = cassie.catalog.get_constraints(&statement.table);
     // A row has at most one entry for each inserted field and each default.
@@ -126,7 +141,7 @@ pub(in crate::executor::execution) fn prepare_waiting_insert(
     Ok(WaitingInsert {
         schema,
         has_exists_returning,
-        returning_read_controls,
+        statement_view,
         payloads,
     })
 }
@@ -154,11 +169,12 @@ fn value_bytes(
 }
 
 /// Runs the insert with its evaluated rows, which stay available for another
-/// attempt after a wait.
+/// attempt after a wait. `statement_view` is the view of the statement, as the
+/// session of this attempt reads it.
 pub(in crate::executor::execution) fn execute_prepared_insert(
     scope: &super::super::dml_joined::ExecutionScope<'_>,
     statement: &crate::sql::ast::InsertStatement,
-    prepared: &WaitingInsert,
+    (prepared, statement_view): (&WaitingInsert, Option<QueryExecutionControls>),
     claim_row: super::ClaimRow<'_>,
 ) -> Result<QueryResult, QueryError> {
     super::execute_insert_payloads(
@@ -172,7 +188,7 @@ pub(in crate::executor::execution) fn execute_prepared_insert(
             claim_row: Some(claim_row),
             schema: prepared.schema.clone(),
             has_exists_returning: prepared.has_exists_returning,
-            returning_read_controls: prepared.returning_read_controls.clone(),
+            statement_view,
             payloads: prepared.payloads().iter().cloned().map(Ok),
         },
     )

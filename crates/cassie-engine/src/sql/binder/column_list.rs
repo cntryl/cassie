@@ -18,7 +18,7 @@ use std::borrow::Cow;
 
 /// Whether `projection` passes on the columns of a source, among them perhaps a
 /// hidden row identity.
-pub(super) fn has_star(projection: &[SelectItem]) -> bool {
+pub(crate) fn has_star(projection: &[SelectItem]) -> bool {
     projection.iter().any(|item| match item {
         SelectItem::Wildcard => true,
         SelectItem::Column { name, .. } => ColumnIdentifierPath::is_qualified_wildcard(name),

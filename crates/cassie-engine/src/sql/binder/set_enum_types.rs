@@ -6,7 +6,7 @@ use crate::types::{DataType, EnumRef};
 use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
 
-use super::super::{inference, BindingContext, Catalog, CteScope, Schema};
+use super::super::{BindingContext, Catalog, CteScope};
 
 const fn operator_name(operator: SetOperator) -> &'static str {
     match operator {
@@ -43,38 +43,13 @@ pub(in crate::sql::binder) fn validate(
     };
     let mut left = select.clone();
     left.set = None;
-    let ctes = scope
-        .iter()
-        .map(|(name, binding)| {
-            (
-                name.clone(),
-                Schema {
-                    fields: binding.row_fields.clone(),
-                },
-            )
-        })
-        .collect();
-    let functions = crate::catalog::function_resolution::functions_for_scope(
-        &catalog.list_functions(),
-        &context.database,
-        &context.search_path,
-        context.scopes_database_objects(),
-    );
-    let schema = |query: &SelectStatement| {
-        inference::select_schema(
-            query,
-            catalog,
-            &ctes,
-            &functions,
-            scope.declared_oids,
-            None,
-            inference::ProjectionMode::SetOperand,
-        )
-    };
-    let (Ok(left), Ok(right)) = (schema(&left), schema(&set.right)) else {
+    let (Ok(left), Ok(right)) = (
+        super::operand_fields(&left, catalog, context, scope),
+        super::operand_fields(&set.right, catalog, context, scope),
+    ) else {
         return Ok(());
     };
-    for (left, right) in left.fields.iter().zip(&right.fields) {
+    for (left, right) in left.iter().zip(&right) {
         if let (Some(left_type), Some(right_type)) =
             (builtin(&left.data_type), builtin(&right.data_type))
         {

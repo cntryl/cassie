@@ -197,6 +197,13 @@ impl ColumnIdentifierPath {
         Ok(Self { components })
     }
 
+    /// The components from the outermost qualifier to the column.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn components(&self) -> &[IdentifierComponent] {
+        &self.components
+    }
+
     #[doc(hidden)]
     #[must_use]
     pub fn from_field_name(name: &str) -> Self {

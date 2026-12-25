@@ -1,8 +1,8 @@
 use super::dml::RowMutation;
 use super::source::WriteSearch;
 use super::{
-    catalog, check_timeout, filter, Cassie, CassieSession, FunctionMeta, HashMap, LogicalCommand,
-    ProcedureMeta, QueryError, Value, Volatility,
+    catalog, check_timeout, filter, routine_drop, Cassie, CassieSession, FunctionMeta, HashMap,
+    LogicalCommand, ProcedureMeta, QueryError, Value, Volatility,
 };
 use crate::types::ColumnName;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -433,15 +433,15 @@ fn execute_routine_group(
         LogicalCommand::CreateFunction(statement) => {
             Some(execute_create_function_command(cassie, statement, controls))
         }
-        LogicalCommand::DropFunction(statement) => {
-            Some(execute_drop_function_command(cassie, statement, controls))
-        }
+        LogicalCommand::DropFunction(statement) => Some(CommandExecution::invalidating(
+            routine_drop::drop_functions(cassie, statement, controls),
+        )),
         LogicalCommand::CreateProcedure(statement) => Some(execute_create_procedure_command(
             cassie, statement, controls,
         )),
-        LogicalCommand::DropProcedure(statement) => {
-            Some(execute_drop_procedure_command(cassie, statement, controls))
-        }
+        LogicalCommand::DropProcedure(statement) => Some(CommandExecution::invalidating(
+            routine_drop::drop_procedures(cassie, statement, controls),
+        )),
         LogicalCommand::CallProcedure(statement) => Some(execute_call_procedure_command(
             cassie,
             session,
@@ -539,39 +539,6 @@ fn routine_object_id(cassie: &Cassie, existing: Option<u64>) -> Result<u64, Quer
     }
 }
 
-fn execute_drop_function_command(
-    cassie: &Cassie,
-    statement: &crate::sql::ast::DropFunctionStatement,
-    controls: &QueryExecutionControls,
-) -> CommandExecution {
-    CommandExecution::invalidating((|| {
-        if statement.if_exists && cassie.catalog.get_function(&statement.name).is_none() {
-            return super::command_output::empty("DROP FUNCTION", controls);
-        }
-        if statement.cascade {
-            return Err(QueryError::Cassie(
-                cassie_runtime::DiagnosticError::new(
-                    "0A000",
-                    "DROP FUNCTION CASCADE is not supported",
-                )
-                .into(),
-            ));
-        }
-        if let Some(function) = cassie.catalog.get_function(&statement.name) {
-            super::view_dependents::reject_function_view_dependents(cassie, &function)?;
-        }
-
-        let output = super::command_output::empty("DROP FUNCTION", controls)?;
-        cassie
-            .midge
-            .delete_function(&statement.name)
-            .map_err(|error| QueryError::General(error.to_string()))?;
-        cassie.catalog.unregister_function(&statement.name);
-
-        Ok(output)
-    })())
-}
-
 fn execute_create_procedure_command(
     cassie: &Cassie,
     statement: &crate::sql::ast::CreateProcedureStatement,
@@ -610,27 +577,6 @@ fn execute_create_procedure_command(
             .put_procedure(&metadata)
             .map_err(|error| QueryError::General(error.to_string()))?;
         cassie.catalog.register_procedure(metadata);
-
-        Ok(output)
-    })())
-}
-
-fn execute_drop_procedure_command(
-    cassie: &Cassie,
-    statement: &crate::sql::ast::DropProcedureStatement,
-    controls: &QueryExecutionControls,
-) -> CommandExecution {
-    CommandExecution::invalidating((|| {
-        if statement.if_exists && cassie.catalog.get_procedure(&statement.name).is_none() {
-            return super::command_output::empty("DROP PROCEDURE", controls);
-        }
-
-        let output = super::command_output::empty("DROP PROCEDURE", controls)?;
-        cassie
-            .midge
-            .delete_procedure(&statement.name)
-            .map_err(|error| QueryError::General(error.to_string()))?;
-        cassie.catalog.unregister_procedure(&statement.name);
 
         Ok(output)
     })())

@@ -202,7 +202,11 @@ fn build_select_result_with_shape(
     for column in columns {
         result.try_push_column(column)?;
     }
-    let object_labels = ObjectLabels::for_columns(cassie, session, columns);
+    let object_labels = if controls.keeps_native_values() {
+        None
+    } else {
+        ObjectLabels::for_columns(cassie, session, columns)
+    };
     let mut object_oids = object_labels
         .as_ref()
         .map_or_default(|labels| labels.oid_columns(rows.len()));

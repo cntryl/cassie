@@ -197,6 +197,7 @@ pub use external_role::ExternalRoleAuthority;
 #[doc(hidden)]
 pub use iam_roles::AwsIamLoginAttempt;
 mod schema_cleanup;
+mod sequence_name_repair;
 mod snapshots;
 mod statement_mutation;
 mod table_alteration;

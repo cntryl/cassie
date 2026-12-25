@@ -418,3 +418,31 @@ fn should_use_the_given_value_given_an_embedded_cursor() {
         [vec![Value::Int64(20)]]
     );
 }
+
+#[test]
+fn should_compute_a_call_argument_from_the_bound_values() {
+    // Arrange
+    let cases: [(&str, &[Option<&str>]); 2] = [
+        ("CALL setv($1 + 1)", &[Some("4")]),
+        ("CALL setv($1 * 10)", &[Some("6")]),
+    ];
+
+    // Act
+    let (outcomes, held) = with_wire_fixture(|fixture| async move {
+        let mut session = seeded(&fixture).await;
+        session
+            .rows("CREATE PROCEDURE setv(x INT) AS \"UPDATE t SET v = $1 WHERE id = 1\"")
+            .await;
+        let mut outcomes = Vec::new();
+        let mut held = Vec::new();
+        for (call, values) in cases {
+            outcomes.push(outcome(&run(&mut session, call, &[], values).await));
+            held.push(session.rows("SELECT v FROM t WHERE id = 1").await);
+        }
+        (outcomes, held)
+    });
+
+    // Assert
+    assert_eq!(outcomes, [Ok(vec![INT4]), Ok(vec![INT4])]);
+    assert_eq!(held, [text_rows("5"), text_rows("60")]);
+}

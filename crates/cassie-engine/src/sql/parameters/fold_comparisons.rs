@@ -3,10 +3,11 @@
 
 use super::super::calculation_types::{beside_time, is_arithmetic, is_number, Calculation};
 use super::super::compared_types::{
-    array_oid, compared_oid, element_oid, is_comparison, listed_oid,
+    array_oid, compared_oid, element_oid, is_comparison, is_computed, listed_oid,
 };
 use super::check_controls;
 use super::{Fold, Frame, Node, ParameterAdmissionError, Summary};
+use crate::sql::functions::{self, FunctionId};
 use crate::sql::{ast, binder};
 use crate::types::DataType;
 
@@ -126,24 +127,92 @@ impl Fold<'_, '_> {
         left: &ast::Expr,
         frame: &Frame<'_>,
     ) -> Result<(), ParameterAdmissionError> {
-        let first = self.summaries.values[frame.start];
-        let second = self.summaries.values[frame.start + 1];
-        let (index, target) = if first.oid == 705 {
-            (0, element_oid(second.oid))
-        } else if second.oid == 705 && !matches!(left, ast::Expr::Binary { .. }) {
-            // A computed value's type here need not be PostgreSQL's.
-            (1, array_oid(first.oid))
+        self.member_inputs(left, frame.start, frame.start + 1)
+    }
+
+    /// The type of `count`, `min`, `max`, `sum`, `avg`, `string_agg` or
+    /// `array_agg`, as `PostgreSQL` gives it, so that a parameter beside one of
+    /// them takes it.
+    pub(super) fn aggregate_output(
+        &self,
+        metadata: Option<&functions::ScalarFunction>,
+        frame: &Frame<'_>,
+    ) -> Summary {
+        use FunctionId::{Avg, CollectionAggregate, Count, Max, Min, StringAgg, Sum};
+        let Some(id) = metadata.map(|metadata| metadata.id) else {
+            return Summary::unqualified();
+        };
+        if id == Count {
+            return Summary::known(20);
+        }
+        let input = self.summaries.values.get(frame.start);
+        let Some(input) = input.filter(|input| input.qualified && input.oid != 705) else {
+            return Summary::unqualified();
+        };
+        let output = match (id, input.oid) {
+            (Min | Max, oid) => Some(compared_oid(oid)),
+            (Sum, 21 | 23) => Some(20),
+            (Sum, 20 | 1700) | (Avg, 20 | 21 | 23 | 1700) => Some(1700),
+            (Sum, 700) => Some(700),
+            (Sum, 701) | (Avg, 700 | 701) => Some(701),
+            (StringAgg, oid) => Some(if oid == 17 { 17 } else { 25 }),
+            (CollectionAggregate(functions::CollectionAggregate::Array), oid) => array_oid(oid),
+            _ => None,
+        };
+        let mut summary = output.map_or_else(Summary::unqualified, Summary::known);
+        // An array type is as certain here as the type of the input.
+        summary.qualified |= output.is_some() && matches!(id, CollectionAggregate(_));
+        summary
+    }
+
+    /// `NULLIF` compares its two arguments, and `array_position` the elements of
+    /// an array with a value.
+    pub(super) fn compared_arguments(
+        &mut self,
+        function: &ast::FunctionCall,
+        function_id: FunctionId,
+        frame: &Frame<'_>,
+    ) -> Result<(), ParameterAdmissionError> {
+        match (function_id, function.args.as_slice()) {
+            // Declared types that do not fit are reported by the comparison.
+            (FunctionId::NullIf, [left, right])
+                if self.summaries.values[frame.start..]
+                    .iter()
+                    .copied()
+                    .any(is_open) =>
+            {
+                self.compared_inputs([left, right], frame, false)
+            }
+            (FunctionId::ArrayPosition | FunctionId::ArrayPositions, [_, value, ..]) => {
+                self.member_inputs(value, frame.start + 1, frame.start)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Types an open `value` by the elements of its array, or an open array by
+    /// the type of `value`. The two indexes are those of their summaries.
+    fn member_inputs(
+        &mut self,
+        value: &ast::Expr,
+        value_index: usize,
+        array_index: usize,
+    ) -> Result<(), ParameterAdmissionError> {
+        let member = self.summaries.values[value_index];
+        let array = self.summaries.values[array_index];
+        let (index, target) = if member.oid == 705 {
+            let element = element_oid(array.oid).or_else(|| self.enum_element_oid(array.oid));
+            (value_index, element)
+        } else if array.oid == 705 && !is_computed(value) {
+            (array_index, array_oid(member.oid))
         } else {
             return Ok(());
         };
         let Some(target) = target else {
             return Ok(());
         };
-        self.occurrences.coerce(
-            &mut self.summaries.values[frame.start + index],
-            target,
-            true,
-        )
+        self.occurrences
+            .coerce(&mut self.summaries.values[index], target, true)
     }
 
     /// An open operand of arithmetic takes the type the operator needs beside a date, time or

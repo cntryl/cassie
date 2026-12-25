@@ -2,38 +2,135 @@
 //!
 //! The binder checks the names of a query and of the queries in its source, but
 //! not those of the subqueries in its expressions, which it binds when they
-//! run. A name in one of them belongs to the closest query that has it.
+//! run. A name in one of them belongs to the closest query that has it, and a
+//! qualified one to the closest query that has the relation, whether or not
+//! this relation has the column.
 
-use super::super::{ExistsResolutionContext, Expr, SelectItem};
-use super::closed_plan;
+use std::collections::HashSet;
+
+use super::super::{ExistsResolutionContext, Expr, QueryError, SelectItem};
+use super::{closed_plan, plan_alone};
 use crate::sql::ast::{CteQuery, ParsedStatement, QuerySource, QueryStatement, SelectStatement};
 use crate::sql::binder::clauses;
+use crate::sql::ColumnIdentifierPath;
+use cassie_runtime::{CassieError, DiagnosticError};
 
 /// The names of a subquery that its own source does not have, those in nested
-/// subqueries included. `None` when they cannot all be told apart.
+/// subqueries included. `None` when they cannot all be told apart. Refuses a
+/// name that no row around the subquery can answer for either.
 pub(super) fn of_outer_rows(
     context: &ExistsResolutionContext<'_>,
     select: &SelectStatement,
-) -> Option<Vec<String>> {
-    let mut nested_own = Vec::new();
-    let names = split(context, select, &mut nested_own)?.outer;
-    // The same name for a column of the row and for one of a nested query.
-    (!names.iter().any(|name| nested_own.contains(name))).then_some(names)
+) -> Result<Option<Vec<String>>, QueryError> {
+    let found = outer_names(context, select, Unclear::Stop)?;
+    Ok(found.clear.then_some(found.names))
 }
 
+/// As [`of_outer_rows`], but with the names that can be told when others cannot.
+pub(super) fn seen_of_outer_rows(
+    context: &ExistsResolutionContext<'_>,
+    select: &SelectStatement,
+) -> Result<OuterNames, QueryError> {
+    outer_names(context, select, Unclear::GoOn)
+}
+
+/// The names that a subquery takes from the rows around it.
+#[derive(Default)]
+pub(in crate::executor::execution) struct OuterNames {
+    pub(in crate::executor::execution) names: Vec<String>,
+    /// Whether these are all, and none is also the name of a column of a
+    /// nested query.
+    pub(in crate::executor::execution) clear: bool,
+}
+
+fn outer_names(
+    context: &ExistsResolutionContext<'_>,
+    select: &SelectStatement,
+    unclear: Unclear,
+) -> Result<OuterNames, QueryError> {
+    let mut nested_own = Vec::new();
+    let found = split(context, select, &mut nested_own, unclear)?;
+    // The same name for a column of the row and for one of a nested query.
+    let clear = found.clear && !found.outer.iter().any(|name| nested_own.contains(name));
+    Ok(OuterNames {
+        names: found.outer,
+        clear,
+    })
+}
+
+/// What to do about a query some of whose names cannot be told.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unclear {
+    Stop,
+    GoOn,
+}
+
+#[derive(Default)]
 struct Names {
     own: Vec<String>,
     outer: Vec<String>,
+    /// Whether these are all names of the query.
+    clear: bool,
 }
 
 fn split(
     context: &ExistsResolutionContext<'_>,
     select: &SelectStatement,
     nested_own: &mut Vec<String>,
-) -> Option<Names> {
-    if has_unseen_names(select) {
-        return None;
+    unclear: Unclear,
+) -> Result<Names, QueryError> {
+    let mut clear = !has_unseen_names(select);
+    if !clear && unclear == Unclear::Stop {
+        return Ok(Names::default());
     }
+    let (mut names, statements) = mentioned(select);
+    for statement in statements {
+        let nested = match &statement.statement {
+            QueryStatement::Select(nested) if nested.set.is_none() => {
+                split(context, nested, nested_own, unclear)?
+            }
+            _ => Names::default(),
+        };
+        if !nested.clear && unclear == Unclear::Stop {
+            return Ok(Names::default());
+        }
+        clear &= nested.clear;
+        nested.outer.iter().for_each(|name| add(name, &mut names));
+        nested_own.extend(nested.own);
+    }
+    let mut probe = only_source(select);
+    probe.projection = vec![SelectItem::Expr {
+        expr: Expr::IntegerLiteral(1),
+        alias: None,
+    }];
+    if closed_plan(context, &parsed(probe.clone())).is_none() {
+        return Ok(Names::default());
+    }
+    let (mut own, mut outer) = (Vec::new(), Vec::new());
+    for name in names {
+        probe.projection = vec![SelectItem::Column {
+            name: name.clone(),
+            alias: None,
+        }];
+        let Err(error) = plan_alone(context, &parsed(probe.clone())) else {
+            own.push(name);
+            continue;
+        };
+        if labels(select).any(|label| name.eq_ignore_ascii_case(label)) {
+            // `ORDER BY` can also mean a column of the output by such a name.
+            clear = false;
+        } else if let Some(refusal) = refusal(&select.source, &name, &error) {
+            return Err(refusal);
+        } else {
+            outer.push(name);
+        }
+    }
+    Ok(Names { own, outer, clear })
+}
+
+/// The column names that the clauses of `select` itself mention, and the
+/// subqueries in them.
+fn mentioned(select: &SelectStatement) -> (Vec<String>, Vec<ParsedStatement>) {
     let mut names = Vec::new();
     for item in &select.projection {
         if let SelectItem::Column { name, .. } = item {
@@ -55,44 +152,92 @@ fn split(
     for argument in sample_arguments(&select.source) {
         read(argument);
     }
-    for statement in statements {
-        let QueryStatement::Select(nested) = &statement.statement else {
-            return None;
-        };
-        if nested.set.is_some() {
-            return None;
-        }
-        let nested = split(context, nested, nested_own)?;
-        nested.outer.iter().for_each(|name| add(name, &mut names));
-        nested_own.extend(nested.own);
-    }
-    let mut probe = only_source(select);
-    probe.projection = vec![SelectItem::Expr {
-        expr: Expr::IntegerLiteral(1),
-        alias: None,
-    }];
-    closed_plan(context, &parsed(probe.clone()))?;
-    let (own, outer): (Vec<_>, Vec<_>) = names.into_iter().partition(|name| {
-        probe.projection = vec![SelectItem::Column {
-            name: name.clone(),
-            alias: None,
-        }];
-        closed_plan(context, &parsed(probe.clone())).is_some()
-    });
-    // `ORDER BY` can also mean a column of the output by such a name.
-    let labels = select.projection.iter().filter_map(|item| match item {
+    (names, statements)
+}
+
+/// The names that `select` gives its output columns.
+fn labels(select: &SelectStatement) -> impl Iterator<Item = &str> {
+    select.projection.iter().filter_map(|item| match item {
         SelectItem::Expr { alias, .. }
         | SelectItem::Column { alias, .. }
         | SelectItem::Function { alias, .. }
         | SelectItem::WindowFunction { alias, .. } => alias.as_deref(),
         SelectItem::Wildcard => None,
-    });
-    for label in labels {
-        if outer.iter().any(|name| name.eq_ignore_ascii_case(label)) {
-            return None;
+    })
+}
+
+/// Why a name that a query with this `source` does not bind is no column of
+/// the rows around it either: the query has more than one such column, or it
+/// has the relation that the name is qualified by.
+fn refusal(source: &QuerySource, name: &str, error: &QueryError) -> Option<QueryError> {
+    match error {
+        QueryError::Cassie(CassieError::AmbiguousColumn(_)) => {
+            Some(CassieError::AmbiguousColumn(name.to_owned()).into())
         }
+        QueryError::Cassie(CassieError::UndefinedColumn(_)) if is_column_of(source, name) => {
+            // Callers take an `UndefinedColumn` for one of the row around.
+            let message = CassieError::UndefinedColumn(name.to_owned()).to_string();
+            Some(CassieError::from(DiagnosticError::new("42703", message)).into())
+        }
+        _ => None,
     }
-    Some(Names { own, outer })
+}
+
+/// Whether `name` is qualified by a relation of `source`.
+fn is_column_of(source: &QuerySource, name: &str) -> bool {
+    let Ok(column) = ColumnIdentifierPath::parse(name) else {
+        return false;
+    };
+    let mut relations = HashSet::new();
+    source_qualifiers(source, &mut relations);
+    column.is_qualified()
+        && column.final_name() != "*"
+        && spells(&relations, &written_qualifier(&column))
+}
+
+/// The names that the relations of `source` are known by, as they are spelled.
+pub(in crate::executor::execution) fn source_qualifiers(
+    source: &QuerySource,
+    out: &mut HashSet<String>,
+) {
+    match source {
+        QuerySource::Collection(name) => {
+            out.insert(crate::catalog::local_name(name));
+            out.insert(name.to_string());
+        }
+        QuerySource::Cte(name) => {
+            out.insert(crate::catalog::canonical_identifier_component(name));
+        }
+        QuerySource::TableFunction { name, .. } => {
+            out.insert(name.clone());
+        }
+        QuerySource::Aliased { alias, .. } | QuerySource::Subquery { alias, .. } => {
+            out.insert(alias.clone());
+        }
+        QuerySource::TableSample { source, .. } => source_qualifiers(source, out),
+        QuerySource::Join { left, right, .. } => {
+            source_qualifiers(left, out);
+            source_qualifiers(right, out);
+        }
+        QuerySource::Values { .. } | QuerySource::SingleRow => {}
+    }
+}
+
+/// The qualifier of `column` as it is spelled.
+pub(in crate::executor::execution) fn written_qualifier(column: &ColumnIdentifierPath) -> String {
+    let key = column.namespace_key();
+    key.strip_suffix(&format!(".{}", column.field_lookup_key()))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Whether `qualifiers` has `qualifier` as it is spelled, quoted or not.
+pub(in crate::executor::execution) fn spells(
+    qualifiers: &HashSet<String>,
+    qualifier: &str,
+) -> bool {
+    let bare = qualifier.trim_matches('"');
+    qualifiers.iter().any(|name| name.trim_matches('"') == bare)
 }
 
 /// Adds a column name. The `*` of `COUNT(*)` is none.

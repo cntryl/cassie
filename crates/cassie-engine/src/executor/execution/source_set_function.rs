@@ -5,7 +5,10 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use super::{BatchRow, Expr, QueryError, SourceExecution, SourceExecutionEnv, Value};
+use crate::executor::batch::RowAccess;
+use crate::executor::filter::temporal::arrays;
 use crate::sql::ast::FunctionCall;
+use crate::types::extended::ExtendedType;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{
     add, data_type_clone_bytes, lookup_bytes, mul, value_clone_bytes,
@@ -21,6 +24,8 @@ pub(super) struct Cursor {
     length: usize,
     ordinal: bool,
     types: Vec<crate::types::DataType>,
+    /// The type of the dates or times that each argument holds as stored text.
+    stored: Vec<Option<ExtendedType>>,
     _memory: QueryMemoryReservation,
 }
 
@@ -49,9 +54,21 @@ impl Cursor {
         let columns = crate::sql::table_sources::unnest_columns(function, ordinal, |argument| {
             crate::sql::binder::infer_expr_type(argument, &empty_schema, env.user_functions, &[])
         })?;
-        let types = columns
+        let types: Vec<_> = columns
             .into_iter()
             .map(|(_, data_type)| data_type)
+            .collect();
+        // A lateral argument is a column of the row it joins, which declares it.
+        let stored = function
+            .args
+            .iter()
+            .zip(&types)
+            .map(|(argument, element)| match argument {
+                Expr::Column(name) => {
+                    RowAccess::column_type(row, name).and_then(arrays::stored_kind)
+                }
+                _ => arrays::stored_kind(element),
+            })
             .collect();
         let mut length = 0;
         for expression in &function.args {
@@ -81,6 +98,7 @@ impl Cursor {
             length,
             ordinal,
             types,
+            stored,
             _memory: memory,
         })
     }
@@ -124,6 +142,10 @@ impl Cursor {
                     .cloned()
                     .unwrap_or(Value::Null),
                 _ => Value::Null,
+            };
+            let value = match self.stored.get(index).copied().flatten() {
+                Some(kind) => arrays::read(value, kind),
+                None => value,
             };
             values.push((
                 crate::sql::table_sources::physical_name(index).into(),

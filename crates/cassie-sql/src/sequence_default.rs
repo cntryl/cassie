@@ -1,6 +1,9 @@
 //! Pure parsing and canonicalization for sequence-backed default expressions.
 
-use cassie_core::catalog::scope::{canonical_identifier_component, split_identifier_path};
+use cassie_core::catalog::scope::{
+    canonical_identifier_component, canonical_relation_name, parse_name, split_identifier_path,
+    ParsedName,
+};
 
 /// Returns the canonical stored expression for a sequence default.
 #[must_use]
@@ -59,10 +62,26 @@ pub fn parse_nextval_default_expression(raw: &str) -> Option<String> {
     None
 }
 
-/// Derives the backing sequence name for a `SERIAL` column.
+/// Derives the backing sequence name for a `SERIAL` column, in the schema of
+/// `table`. A part that needs quotes is quoted as a whole, so the name reads
+/// back with its capitals.
 #[must_use]
 pub fn serial_sequence_name(table: &str, field: &str) -> String {
-    cassie_core::catalog::scope::derive_scoped_name(table, |local| format!("{local}_{field}_seq"))
+    let derived = |local: &str| format!("{local}_{field}_seq");
+    match parse_name(table) {
+        Ok(ParsedName::DatabaseQualified {
+            database,
+            schema,
+            name,
+        }) => canonical_relation_name(&database, &schema, &derived(&name)),
+        Ok(ParsedName::SchemaQualified { schema, name }) => format!(
+            "{}.{}",
+            canonical_identifier_component(&schema),
+            canonical_identifier_component(&derived(&name))
+        ),
+        Ok(ParsedName::Unqualified(name)) => canonical_identifier_component(&derived(&name)),
+        Err(_) => canonical_identifier_component(&derived(table)),
+    }
 }
 
 fn is_identifier(raw: &str) -> bool {

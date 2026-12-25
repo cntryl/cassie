@@ -50,6 +50,9 @@ pub use ast_object_comment::{CommentOnObjectKind, CommentOnStatement};
 
 #[path = "ast_query.rs"]
 mod ast_query;
+#[path = "ast_routine_drop.rs"]
+mod ast_routine_drop;
+pub use ast_routine_drop::{DropFunctionStatement, DropProcedureStatement, RoutineSignature};
 #[path = "ast_table_function.rs"]
 mod ast_table_function;
 pub use ast_table_function::{
@@ -637,14 +640,6 @@ pub struct CreateFunctionStatement {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DropFunctionStatement {
-    pub name: String,
-    pub if_exists: bool,
-    #[serde(default)]
-    pub cascade: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateProcedureStatement {
     pub name: String,
     pub if_not_exists: bool,
@@ -653,12 +648,6 @@ pub struct CreateProcedureStatement {
     pub or_replace: bool,
     pub args: Vec<FunctionArg>,
     pub body: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DropProcedureStatement {
-    pub name: String,
-    pub if_exists: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

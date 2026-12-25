@@ -159,6 +159,12 @@ mod column_change_index_currency;
 #[path = "storage_indexes/indexes/sequence_owner_rename_restart.rs"]
 mod sequence_owner_rename_restart;
 
+#[path = "storage_indexes/indexes/sequence_legacy_name_restart.rs"]
+mod sequence_legacy_name_restart;
+
+#[path = "storage_indexes/storage/materialized_view_column_list_restart.rs"]
+mod materialized_view_column_list_restart;
+
 #[path = "support/catalog_directory.rs"]
 mod support_catalog_directory;
 #[path = "support/constraint_namespace.rs"]

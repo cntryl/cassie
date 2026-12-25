@@ -3,12 +3,15 @@
 //! string is rewritten the way its type stores it, so that a UUID in capitals
 //! or a date without dashes equals the stored value.
 
+mod char_arrays;
+
 use super::coalesce_results::ResultTypes;
 use super::{Catalog, DataType, Expr};
 use crate::sql::ast::{BinaryOp, CastIdentity, FunctionCall};
-use crate::types::extended::ExtendedType;
+use crate::types::extended::{ExtendedType, TypedOperator};
 use crate::types::stored_text;
 use cassie_runtime::CassieError;
+use char_arrays::Search;
 
 /// Types the constants that `expr` itself compares. The caller visits every
 /// expression of a statement, so its operands get their own turn.
@@ -24,6 +27,20 @@ pub(super) fn rewrite(
             right,
         } => type_elements(left, right, types)?,
         Expr::Binary { left, op, right } if is_comparison(op) => pair(left, right, types, catalog)?,
+        Expr::Binary {
+            left,
+            op:
+                BinaryOp::Typed {
+                    operator:
+                        TypedOperator::ContainsOrEqual
+                        | TypedOperator::ContainedOrEqual
+                        | TypedOperator::Overlap,
+                },
+            right,
+        } => {
+            whole_arrays(left, right, types);
+            char_arrays::compare(left, right, types);
+        }
         Expr::InList { expr, values, .. } => {
             for value in values.iter_mut() {
                 pair(expr, value, types, catalog)?;
@@ -56,16 +73,76 @@ pub(super) fn rewrite(
     Ok(())
 }
 
-/// `NULLIF` compares its two arguments.
+/// `NULLIF` compares its two arguments. The array functions take the type of
+/// their array for a constant beside it, which is a value of the element type
+/// or another array.
 pub(super) fn rewrite_arguments(
     function: &mut FunctionCall,
     types: &ResultTypes,
     catalog: &Catalog,
 ) -> Result<(), CassieError> {
-    if function.name.eq_ignore_ascii_case("nullif") {
-        if let [left, right] = function.args.as_mut_slice() {
-            pair(left, right, types, catalog)?;
+    let name = function.name.rsplit('.').next().unwrap_or(&function.name);
+    let name = name.to_ascii_lowercase();
+    match (name.as_str(), function.args.as_mut_slice()) {
+        ("nullif", [left, right]) => pair(left, right, types, catalog)?,
+        ("array_position", [array, value] | [array, value, _])
+        | ("array_positions", [array, value]) => {
+            if char_arrays::holds_chars(array, types) {
+                char_arrays::search(value, array, Search::Function, types);
+            } else {
+                array_element(value, array, types)?;
+            }
         }
+        ("array_append", [array, value]) | ("array_prepend", [value, array]) => {
+            // A `CHAR` element keeps the blanks that it is written with.
+            if !char_arrays::holds_chars(array, types) {
+                array_element(value, array, types)?;
+            }
+        }
+        ("array_cat", [left, right]) => whole_arrays(left, right, types),
+        _ => {}
+    }
+    Ok(())
+}
+
+/// A constant that is joined with or compared with a whole array is an array of
+/// its type.
+fn whole_arrays(left: &mut Expr, right: &mut Expr, types: &ResultTypes) {
+    let (literal, other) = match (&*left, &*right) {
+        (Expr::StringLiteral(_), Expr::StringLiteral(_)) => return,
+        (Expr::StringLiteral(_), _) => (left, right),
+        (_, Expr::StringLiteral(_)) => (right, left),
+        _ => return,
+    };
+    if let Some(data_type @ DataType::Array(_)) = types.expression_type(other) {
+        // The constant is not cut off at the length that the column declares.
+        let data_type = super::array_outputs::unmodified_result(data_type);
+        super::source_bindings::cast_input(literal, &data_type, types);
+    }
+}
+
+/// A constant that is searched for in an array, or added to it, is a value of
+/// its element type.
+fn array_element(value: &mut Expr, array: &Expr, types: &ResultTypes) -> Result<(), CassieError> {
+    let Expr::StringLiteral(text) = value else {
+        return Ok(());
+    };
+    let Some(DataType::Array(element)) = types.expression_type(array) else {
+        return Ok(());
+    };
+    let constant = match element.flattened() {
+        // An array holds these as values of their type, which no string equals.
+        DataType::Extended(
+            kind @ (ExtendedType::TimestampTz { .. }
+            | ExtendedType::TimeTz { .. }
+            | ExtendedType::Interval { .. }),
+        ) => Some(cast(Expr::StringLiteral(text.clone()), untruncated(*kind))),
+        // Only the hexadecimal form of a byte string is read here.
+        DataType::Bytea if canonical_bytes(text).is_none() => None,
+        element => typed_literal(text, element)?,
+    };
+    if let Some(constant) = constant {
+        *value = constant;
     }
     Ok(())
 }
@@ -126,15 +203,15 @@ fn type_elements(
     elements: &mut Expr,
     types: &ResultTypes,
 ) -> Result<(), CassieError> {
+    if char_arrays::holds_chars(elements, types) {
+        char_arrays::search(value, elements, Search::Operator, types);
+        return Ok(());
+    }
     if let (Expr::StringLiteral(text), Some(DataType::Array(element))) =
         (&*value, types.expression_type(elements))
     {
-        let literal = match element.flattened() {
-            DataType::Boolean => Some(boolean_literal(text)?),
-            element => typed_literal(text, element)?,
-        };
-        if let Some(literal) = literal {
-            *value = literal;
+        if let Some(typed) = typed_literal(text, element.flattened())? {
+            *value = typed;
         }
         return Ok(());
     }
@@ -199,6 +276,7 @@ fn cast(expr: Expr, data_type: DataType) -> Expr {
 fn typed_literal(text: &str, data_type: &DataType) -> Result<Option<Expr>, CassieError> {
     let typed = |data_type| cast(Expr::StringLiteral(text.to_owned()), data_type);
     Ok(match data_type {
+        DataType::Boolean => Some(boolean_literal(text)?),
         DataType::SmallInt | DataType::Int | DataType::BigInt => Some(
             text.trim()
                 .parse::<i64>()

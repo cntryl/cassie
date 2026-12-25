@@ -200,3 +200,38 @@ fn should_expose_duplicate_expression_labels_through_a_derived_table() {
     assert_eq!(column_names(&result), ["?column?", "?column?"]);
     assert_eq!(result.rows(), &[vec![Value::Int64(2), Value::Int64(4)]]);
 }
+
+#[test]
+fn should_name_a_column_of_a_constructor_after_its_keyword() {
+    // Arrange
+    let fixture = fixture("constructor-output-name");
+    let cases = [
+        ("ARRAY[1, 2]", "array"),
+        ("ARRAY[1, 2]::text", "array"),
+        ("ARRAY[1, 2]::bigint[]::text", "array"),
+        ("ARRAY[e, 2]", "array"),
+        ("(ARRAY[1, 2])[1]", "array"),
+        ("(ARRAY[1, 2])[1]::text", "array"),
+        ("(ARRAY[f, 'b'])[2] COLLATE \"C\"", "array"),
+        ("ROW(1, 'a')", "row"),
+        ("ROW(e, f)::text", "row"),
+        ("(1, 2)::text", "row"),
+        ("ARRAY[1, 2] AS shown", "shown"),
+    ];
+
+    // Act
+    let names = cases.map(|(item, _)| {
+        let result = fixture.execute(&format!("SELECT {item} FROM cast_names"));
+        (item, result.map(|result| column_names(&result)).ok())
+    });
+    let written = fixture.execute(
+        "INSERT INTO cast_names VALUES (3, 'c') RETURNING ARRAY[e]::text, ROW(e, f)::text",
+    );
+
+    // Assert
+    assert_eq!(
+        names,
+        cases.map(|(item, name)| (item, Some(vec![name.to_owned()])))
+    );
+    assert!(written.is_ok_and(|result| column_names(&result) == ["array", "row"]));
+}

@@ -330,7 +330,8 @@ fn cte_needs_user_functions(cte: &CommonTableExpression) -> bool {
 fn parsed_statement_needs_user_functions(statement: &crate::sql::ast::ParsedStatement) -> bool {
     match &statement.statement {
         QueryStatement::Select(select) => select_needs_user_functions(select),
-        _ => false,
+        // A data-changing `WITH` query can call one in any of its parts.
+        _ => true,
     }
 }
 

@@ -35,6 +35,17 @@ pub(crate) fn kind(data_type: &DataType) -> Option<ExtendedType> {
     })
 }
 
+pub(crate) use crate::types::stored_text::stored_time_type as stored_kind;
+
+/// An element that an array holds, as a value of the type `of`.
+pub(crate) fn read(held: Value, of: ExtendedType) -> Value {
+    let parsed = match &held {
+        Value::String(text) => of.parse_text(text).ok(),
+        _ => None,
+    };
+    parsed.map_or(held, Value::Typed)
+}
+
 /// Whether the elements of an array of `source` are converted to be elements of
 /// an array of `target`.
 pub(crate) fn converts(source: &DataType, target: &DataType) -> bool {
@@ -103,13 +114,7 @@ pub(crate) fn cast(
             if value.is_null() {
                 return Ok(Value::Null);
             }
-            let typed = match value {
-                Value::String(text) => source_kind
-                    .parse_text(text)
-                    .map_or_else(|_| value.clone(), Value::Typed),
-                other => other.clone(),
-            };
-            super::super::cast_value_in(&typed, element_type, controls)
+            super::super::cast_value_in(&read(value.clone(), source_kind), element_type, controls)
         })
         .collect::<Result<Vec<_>, _>>()
         .and_then(|elements| {

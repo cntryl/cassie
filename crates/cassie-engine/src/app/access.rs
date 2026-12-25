@@ -127,7 +127,7 @@ impl super::Cassie {
                 self.reject_implicit_sequence_defaults(
                     context,
                     &copy.table,
-                    &copy.columns,
+                    (&copy.columns, None),
                     |_| false,
                     false,
                     false,
@@ -181,7 +181,7 @@ impl super::Cassie {
         self.reject_implicit_sequence_defaults(
             context,
             &target,
-            &insert.columns,
+            (&insert.columns, listless_width(insert)),
             |index| match &insert.source {
                 crate::sql::ast::InsertSource::Values(rows) => rows
                     .iter()
@@ -335,7 +335,7 @@ impl super::Cassie {
         &self,
         context: &cassie_binder::BindingContext,
         relation: &str,
-        columns: &[String],
+        (columns, width): (&[String], Option<usize>),
         has_default_cell: impl Fn(usize) -> bool,
         default_values: bool,
         overriding_user: bool,
@@ -345,10 +345,13 @@ impl super::Cassie {
             .catalog
             .get_schema(&resolved)
             .ok_or(CassieError::InsufficientPrivilege)?;
+        // Without a column list the columns after the last value take their
+        // default, where the values can be counted.
         let target_columns = if columns.is_empty() {
             schema
                 .fields
                 .iter()
+                .take(width.unwrap_or(usize::MAX))
                 .map(|field| field.name.as_str())
                 .collect::<Vec<_>>()
         } else {
@@ -581,7 +584,7 @@ impl super::Cassie {
                 self.reject_implicit_sequence_defaults(
                     context,
                     target,
-                    columns,
+                    (columns, values.as_ref().map(Vec::len)),
                     |index| {
                         values.as_ref().is_some_and(|row| {
                             row.get(index).is_some_and(Expr::is_default_assignment)
@@ -853,6 +856,16 @@ fn may_name(written: &str, relation: &str) -> bool {
             .map(|character| character.to_ascii_lowercase())
     }
     letters(written).eq(letters(relation))
+}
+
+/// How many values a row of `insert` has, where that is known before it runs.
+fn listless_width(insert: &crate::sql::ast::InsertStatement) -> Option<usize> {
+    match &insert.source {
+        crate::sql::ast::InsertSource::Values(rows) => rows.first().map(Vec::len),
+        crate::sql::ast::InsertSource::Select(select) => {
+            (!crate::sql::binder::has_star(&select.projection)).then_some(select.projection.len())
+        }
+    }
 }
 
 /// Whether `written`, an exact column name or the SQL reference key of one, names

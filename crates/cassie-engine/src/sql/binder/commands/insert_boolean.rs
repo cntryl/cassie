@@ -4,7 +4,10 @@ use super::super::{boolean_contexts, coalesce_results::ResultTypes, temporal_arr
 use super::{
     BindingContext, Catalog, CollectionSchema, DataType, Expr, HashMap, InsertSource, SelectItem,
 };
-use crate::sql::ast::{CommonTableExpression, InsertStatement, QuerySource, SelectStatement};
+use crate::sql::ast::{
+    CastIdentity, CommonTableExpression, InsertStatement, OrderPosition, QuerySource,
+    SelectStatement,
+};
 use crate::types::{FieldSchema, Schema};
 use cassie_runtime::CassieError;
 
@@ -45,20 +48,77 @@ fn validate_with_domains(
             context,
             parameter_types,
         ),
-        InsertSource::Select(select) => validate_select(
-            select,
-            &statement.columns,
-            &statement.array_targets,
-            schema,
-            catalog,
-            context,
-            &SelectScope {
-                schemas: &HashMap::new(),
-                ctes: &[],
-                parameter_types,
-                resolved_domains,
-            },
-        ),
+        InsertSource::Select(select) => {
+            validate_select(
+                select,
+                &statement.columns,
+                &statement.array_targets,
+                schema,
+                catalog,
+                context,
+                &SelectScope {
+                    schemas: &HashMap::new(),
+                    ctes: &[],
+                    parameter_types,
+                    resolved_domains,
+                },
+            )?;
+            assign_number_literals(select, &statement.columns, &statement.array_targets, schema);
+            Ok(())
+        }
+    }
+}
+
+/// A quoted constant that a plain `SELECT` of `INSERT` selects for a number
+/// column is a number, as in `INSERT ... VALUES`. `PostgreSQL` reads it as
+/// text in a set operation, with `DISTINCT`, and where `ORDER BY` or `GROUP BY`
+/// names it.
+fn assign_number_literals(
+    select: &mut SelectStatement,
+    columns: &[String],
+    targets: &[crate::sql::ast::UpdateTarget],
+    schema: &CollectionSchema,
+) {
+    if select.set.is_some() || select.distinct || !select.distinct_on.is_empty() {
+        return;
+    }
+    let (order, groups) = (&select.order, &select.group_by);
+    let items = select
+        .projection
+        .iter_mut()
+        .take_while(|item| !matches!(item, SelectItem::Wildcard));
+    for (index, item) in items.enumerate() {
+        let SelectItem::Expr { expr, alias } = item else {
+            continue;
+        };
+        let Expr::StringLiteral(text) = &*expr else {
+            continue;
+        };
+        // A position in ORDER BY or GROUP BY has become the constant it counts to.
+        let is_constant = |key: &Expr| matches!(key, Expr::StringLiteral(key) if key == text);
+        let is_sorted = order.iter().any(|key| {
+            key.position.and_then(OrderPosition::index) == Some(index)
+                || is_constant(&key.expr)
+                || matches!(&key.expr, Expr::Column(name)
+                    if alias.as_deref().is_some_and(|alias| name.eq_ignore_ascii_case(alias)))
+        }) || groups.iter().any(is_constant);
+        let number = expected_type(index, columns, targets, schema)
+            .map(DataType::flattened)
+            .filter(|data_type| {
+                matches!(
+                    data_type,
+                    DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::Float
+                )
+            });
+        let Some(number) = number.filter(|_| !is_sorted) else {
+            continue;
+        };
+        *expr = Expr::Cast {
+            expr: Box::new(std::mem::replace(expr, Expr::Null)),
+            data_type: number.clone(),
+            source_type: None,
+            identity: CastIdentity::Scalar,
+        };
     }
 }
 
@@ -99,11 +159,13 @@ fn expected_type<'a>(
         .or(Some(field_type))
 }
 
-fn expected_width(columns: &[String], schema: &CollectionSchema) -> usize {
+/// Whether `width` values fit the target: without a column list they fill the
+/// first columns.
+fn fits(width: usize, columns: &[String], schema: &CollectionSchema) -> bool {
     if columns.is_empty() {
-        schema.fields.len()
+        width <= schema.fields.len()
     } else {
-        columns.len()
+        width == columns.len()
     }
 }
 
@@ -117,10 +179,7 @@ fn validate_values(
     parameter_types: &[i32],
 ) -> Result<(), CassieError> {
     validate_insert_array_targets(array_targets, columns, schema)?;
-    if rows
-        .iter()
-        .any(|row| row.len() != expected_width(columns, schema))
-    {
+    if rows.iter().any(|row| !fits(row.len(), columns, schema)) {
         // The existing executor owns INSERT shape errors.
         return Ok(());
     }
@@ -189,7 +248,7 @@ fn validate_select(
             }
         })
         .sum();
-    if width != expected_width(columns, schema) {
+    if !fits(width, columns, schema) {
         // Do not change shape-error phase or coerce an invalid INSERT shape.
         return Ok(());
     }

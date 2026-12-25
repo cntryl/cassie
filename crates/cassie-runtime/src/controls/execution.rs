@@ -627,6 +627,21 @@ impl QueryExecutionControls {
         self.request.uses_relational_cte_boundary()
     }
 
+    /// Controls for rows that the statement reads again: a result built with
+    /// them keeps a date as a date and an object as its OID.
+    #[must_use]
+    pub fn for_native_results(&self) -> Self {
+        Self {
+            request: self.request.for_native_results(),
+            ..self.clone()
+        }
+    }
+
+    #[must_use]
+    pub const fn keeps_native_values(&self) -> bool {
+        self.request.keeps_native_values()
+    }
+
     #[must_use]
     pub fn is_timed_out(&self) -> bool {
         #[cfg(test)]
@@ -686,6 +701,10 @@ impl crate::result::ResultControls for QueryExecutionControls {
         &self,
     ) -> Option<Arc<cassie_core::types::extended::temporal::TemporalSession>> {
         QueryExecutionControls::temporal_session(self)
+    }
+
+    fn keeps_native_values(&self) -> bool {
+        QueryExecutionControls::keeps_native_values(self)
     }
 
     fn builtin_array_element_oid(&self, array_oid: u32) -> Option<u32> {

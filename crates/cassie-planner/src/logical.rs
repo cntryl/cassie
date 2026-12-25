@@ -312,7 +312,10 @@ fn plan_procedure_statement<A: Clone>(
             LogicalCommand::CreateFunction(statement.clone()),
         ),
         CatalogStatementRef::DropFunction(statement) => plan_named_command(
-            &statement.name,
+            statement
+                .routines
+                .first()
+                .map_or("", |routine| routine.name.as_str()),
             "DROP FUNCTION requires a name",
             LogicalCommand::DropFunction(statement.clone()),
         ),
@@ -337,7 +340,10 @@ fn plan_procedure_statement<A: Clone>(
             LogicalCommand::CreateProcedure(statement.clone()),
         ),
         CatalogStatementRef::DropProcedure(statement) => plan_named_command(
-            &statement.name,
+            statement
+                .routines
+                .first()
+                .map_or("", |routine| routine.name.as_str()),
             "DROP PROCEDURE requires a name",
             LogicalCommand::DropProcedure(statement.clone()),
         ),

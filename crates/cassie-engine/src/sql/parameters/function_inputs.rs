@@ -3,6 +3,7 @@
 //! Catalog signatures are borrowed, never copied with their stored bodies. Unknown
 //! finalization is local to an eligible COALESCE, not a statement-wide fallback.
 
+use super::compared_types::infer_compared_arguments;
 use super::inference::{infer_parameter_type_from_expected_expr, infer_parameter_type_oids_expr};
 use super::{
     ParameterAdmissionError, ParameterInference, ParameterSemanticDiagnostic,
@@ -64,6 +65,14 @@ pub(super) fn infer_procedure_parameter_type_oids(
         });
     if let Err(error) = result {
         inference.failure = Some(admission_error(error));
+        return;
+    }
+    // An operator or function types a parameter that no declaration did.
+    let no_columns = FieldTypeMap::new();
+    for argument in &procedure.args {
+        if argument.any_descendant_or_self(&mut |child| matches!(child, Expr::Param(_))) {
+            infer_parameter_type_oids_expr(argument, &no_columns, catalog, inference);
+        }
     }
 }
 
@@ -95,6 +104,7 @@ fn infer_inputs(
     else {
         return Ok(());
     };
+    infer_compared_arguments(function, metadata.id, field_types, inference);
     // Both native pg_size_pretty overloads are candidates for an unknown
     // parameter. Only an explicit cast/declaration selects the bigint path.
     if matches!(

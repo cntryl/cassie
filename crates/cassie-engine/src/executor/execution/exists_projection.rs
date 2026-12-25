@@ -110,7 +110,7 @@ pub(super) fn classify(
                 }
                 let fields = &scope.as_ref().expect("admitted enclosing scope").fields;
                 if ancestor::references(context, statement, fields)?
-                    || takes_enclosing_name(context, statement, fields)
+                    || takes_enclosing_name(context, statement, fields)?
                 {
                     return Ok(expr.clone());
                 }
@@ -155,11 +155,10 @@ fn takes_enclosing_name(
     context: &ExistsResolutionContext<'_>,
     statement: &crate::sql::ast::ParsedStatement,
     fields: &HashSet<String>,
-) -> bool {
-    super::subquery_runs::outer_names(context, statement).is_some_and(|names| {
-        names.iter().any(|name| {
-            crate::sql::ColumnIdentifierPath::parse(name)
-                .is_ok_and(|path| fields.contains(&path.lookup_key()))
-        })
-    })
+) -> Result<bool, QueryError> {
+    let names = super::subquery_runs::outer_names(context, statement)?.unwrap_or_default();
+    Ok(names.iter().any(|name| {
+        crate::sql::ColumnIdentifierPath::parse(name)
+            .is_ok_and(|path| fields.contains(&path.lookup_key()))
+    }))
 }

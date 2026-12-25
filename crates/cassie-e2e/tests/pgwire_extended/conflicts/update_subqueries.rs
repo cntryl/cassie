@@ -164,6 +164,48 @@ const REFUSED: [(&str, &str); 5] = [
     ),
 ];
 
+/// `SET (...) = (SELECT ...)` and the rows of `held` after it, or PostgreSQL's
+/// error code.
+const ROW_ASSIGNMENTS: [(&str, &str); 8] = [
+    (
+        "INSERT INTO held VALUES (1, 0) ON CONFLICT (id) DO UPDATE SET (v) = (SELECT v)",
+        "42702",
+    ),
+    (
+        "INSERT INTO held VALUES (1, 0) ON CONFLICT (id) DO UPDATE \
+         SET (v) = (SELECT excluded.v WHERE v > 1)",
+        "42702",
+    ),
+    (
+        "INSERT INTO held VALUES (1, 0) ON CONFLICT (id) DO UPDATE \
+         SET (id, v) = (SELECT held.id, v + 1)",
+        "42702",
+    ),
+    (
+        "INSERT INTO held AS h VALUES (1, 0) ON CONFLICT (id) DO UPDATE SET (v) = (SELECT v)",
+        "42702",
+    ),
+    (
+        "INSERT INTO held AS h VALUES (1, 0) ON CONFLICT (id) DO UPDATE SET (v) = (SELECT held.v)",
+        "42P01",
+    ),
+    (
+        "INSERT INTO held AS h VALUES (1, 5) ON CONFLICT (id) DO UPDATE \
+         SET (v) = (SELECT h.v + excluded.v)",
+        "1=15 2=20",
+    ),
+    (
+        "INSERT INTO held VALUES (1, 5), (2, 6) ON CONFLICT (id) DO UPDATE \
+         SET (v) = (SELECT held.v + excluded.v)",
+        "1=15 2=26",
+    ),
+    (
+        "INSERT INTO held VALUES (1, 5), (2, 6) ON CONFLICT (id) DO UPDATE \
+         SET (v) = (SELECT v FROM src WHERE id = 1)",
+        "1=100 2=100",
+    ),
+];
+
 #[test]
 fn should_read_the_updated_row_in_a_conflict_subquery() {
     // Arrange
@@ -243,6 +285,26 @@ fn should_refuse_a_name_a_conflict_subquery_cannot_read() {
             reset(&mut session).await;
             let error = wire::error_code(&session.frames(sql).await);
             outcomes.push((sql, error, held(&mut session).await));
+        }
+        outcomes
+    });
+
+    // Assert
+    assert_eq!(outcomes, expected);
+}
+
+#[test]
+fn should_refuse_a_shared_name_in_a_row_assignment_of_a_conflict() {
+    // Arrange
+    let expected = ROW_ASSIGNMENTS.map(|(sql, held)| (sql, held.to_owned()));
+
+    // Act
+    let outcomes = with_wire_fixture(|fixture| async move {
+        let mut session = fixture.connect().await;
+        prepare(&mut session).await;
+        let mut outcomes = Vec::new();
+        for (sql, _) in ROW_ASSIGNMENTS {
+            outcomes.push((sql, held_after(&mut session, sql).await));
         }
         outcomes
     });

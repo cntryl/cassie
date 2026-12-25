@@ -9,6 +9,7 @@ use crate::executor::execution::subquery_runs::{self, Subqueries};
 use crate::executor::execution::ExistsResolutionContext;
 use crate::sql::ast::ParsedStatement;
 use crate::sql::ColumnIdentifierPath;
+use crate::types::row_identity::is_row_identity_column;
 use cassie_runtime::{CassieError, DiagnosticError};
 
 /// The value of `expr`, which runs a subquery, for the row being updated. The
@@ -48,10 +49,10 @@ fn resolve(
     scope: &super::super::super::dml_joined::ExecutionScope<'_>,
     expr: &Expr,
 ) -> Result<Expr, QueryError> {
-    let table = crate::catalog::local_name(&context.statement.table).to_ascii_lowercase();
+    let table = target_name(context);
     let alias = context.statement.alias.as_deref();
     // Bare names are in the set so that they are not tried without the row.
-    let outer_qualifiers = [String::new(), "excluded".to_string(), table.clone()]
+    let outer_qualifiers = [String::new(), "excluded".to_string(), table]
         .into_iter()
         .chain(alias.map(str::to_ascii_lowercase))
         .collect::<HashSet<_>>();
@@ -60,11 +61,22 @@ fn resolve(
         expr,
         &outer_qualifiers,
     )?;
-    let hidden = alias
-        .is_some_and(|alias| !alias.trim_matches('"').eq_ignore_ascii_case(&table))
-        .then_some(table.as_str());
-    refuse_unreadable_names(context, &expr, hidden)?;
+    let mut statements = Vec::new();
+    expr.any_descendant_or_self(&mut |node| {
+        let resolved = matches!(node, Expr::Subquery(subquery) if subquery.outcome.is_some());
+        if let Some(statement) = node.subquery_statement().filter(|_| !resolved) {
+            statements.push(statement.clone());
+        }
+        false
+    });
+    for statement in &statements {
+        refuse_unreadable_names(context, statement)?;
+    }
     Ok(expr)
+}
+
+fn target_name(context: &InsertExecutionContext<'_>) -> String {
+    crate::catalog::local_name(&context.statement.table).to_ascii_lowercase()
 }
 
 /// Whether `statement` names no column of the rows being updated or proposed.
@@ -72,16 +84,16 @@ pub(super) fn takes_nothing_from_rows(
     context: &InsertExecutionContext<'_>,
     statement: &ParsedStatement,
 ) -> bool {
-    outer_names(context, statement).is_some_and(|names| names.is_empty())
+    outer_names(context, statement).is_ok_and(|names| names.is_some_and(|names| names.is_empty()))
 }
 
 /// The columns `statement` takes from rows around it, when they are clear.
 fn outer_names(
     context: &InsertExecutionContext<'_>,
     statement: &ParsedStatement,
-) -> Option<Vec<String>> {
+) -> Result<Option<Vec<String>>, QueryError> {
     let (_read, _overlay) =
-        crate::executor::execution::entrypoints::enter_statement_read(context.controls);
+        crate::executor::execution::entrypoints::enter_statement_read(context.expression_controls);
     let ctes = super::super::CteContext::new();
     let search = ExistsResolutionContext {
         cassie: context.cassie,
@@ -91,7 +103,7 @@ fn outer_names(
         user_functions: context.user_functions,
         params: context.params,
         parameter_type_oids: &[],
-        controls: context.controls,
+        controls: context.expression_controls,
         outer_row: None,
         subqueries: None,
     };
@@ -101,7 +113,7 @@ fn outer_names(
 /// The row that a subquery takes its names of rows around it from. The target
 /// and `excluded` both have each column, so none can be named without one of
 /// them.
-fn outer_row(
+pub(super) fn outer_row(
     context: &InsertExecutionContext<'_>,
     existing_row: &BatchRow,
     excluded_args: &HashMap<String, Value>,
@@ -118,30 +130,24 @@ fn outer_row(
 }
 
 /// PostgreSQL refuses a column of the target that a subquery names without a
-/// relation, and the name of the table where it has an alias (`hidden`).
-fn refuse_unreadable_names(
+/// relation, and the name of the table where it has an alias. The hidden row
+/// identity is no column.
+pub(super) fn refuse_unreadable_names(
     context: &InsertExecutionContext<'_>,
-    expr: &Expr,
-    hidden: Option<&str>,
+    statement: &ParsedStatement,
 ) -> Result<(), QueryError> {
-    let mut statements = Vec::new();
-    expr.any_descendant_or_self(&mut |node| {
-        let resolved = matches!(node, Expr::Subquery(subquery) if subquery.outcome.is_some());
-        if let Some(statement) = node.subquery_statement().filter(|_| !resolved) {
-            statements.push(statement.clone());
-        }
-        false
-    });
-    for statement in &statements {
-        let Some(names) = outer_names(context, statement) else {
-            // The binder refuses the ambiguous ones when the subquery runs.
-            continue;
-        };
-        for name in names {
-            refuse_name(context, &name, hidden)?;
-        }
-    }
-    Ok(())
+    let Some(names) = outer_names(context, statement)? else {
+        // The binder refuses the ambiguous ones when the subquery runs.
+        return Ok(());
+    };
+    let table = target_name(context);
+    let alias = context.statement.alias.as_deref();
+    let hidden = alias
+        .is_some_and(|alias| !alias.trim_matches('"').eq_ignore_ascii_case(&table))
+        .then_some(table.as_str());
+    names
+        .iter()
+        .try_for_each(|name| refuse_name(context, name, hidden))
 }
 
 fn refuse_name(
@@ -157,6 +163,8 @@ fn refuse_name(
             let message = format!("invalid reference to FROM-clause entry for table \"{table}\"");
             return Err(CassieError::from(DiagnosticError::new("42P01", message)).into());
         }
+    } else if !path.is_qualified() && is_row_identity_column(path.final_name()) {
+        return Err(CassieError::UndefinedColumn(name.to_string()).into());
     } else if !path.is_qualified()
         && context
             .schema

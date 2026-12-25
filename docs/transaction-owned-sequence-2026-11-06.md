@@ -81,7 +81,8 @@ This increment routes only `nextval`/`setval` and default advancement to the
 new cursor owner. If a private cursor has already advanced, staged ALTER or
 RESTART fails with `0A000` before updating sequence metadata; transactional
 restart/savepoint semantics remain pending. ALTER before any private cursor
-uses the pre-existing staged path. Published renamed sequences also remain unsupported.
+uses the pre-existing staged path. Published renamed sequences
+were unsupported then; since #2175 they allocate from the staged cursor.
 
 COPY FROM has a separate wire/embedded path that currently binds against the
 published catalog and does not establish a transaction DDL storage scope. A

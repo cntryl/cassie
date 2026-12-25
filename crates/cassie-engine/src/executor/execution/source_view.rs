@@ -42,12 +42,14 @@ pub(super) fn execute_view_source(
             }
         }
         (
-            build_logical_plan_in_context(env.cassie, context, &parsed)?,
+            build_logical_plan_in_context(env.cassie, context, &parsed)
+                .map_err(|error| name_refusal(error, &view.name))?,
             Some(functions),
         )
     } else {
         (
-            build_logical_plan_in_session(env.cassie, env.session, &parsed)?,
+            build_logical_plan_in_session(env.cassie, env.session, &parsed)
+                .map_err(|error| name_refusal(error, &view.name))?,
             None,
         )
     };
@@ -84,10 +86,21 @@ pub(super) fn view_source_plan(
     parsed: &crate::sql::ast::ParsedStatement,
     view: &crate::catalog::ViewMeta,
 ) -> Result<crate::planner::logical::LogicalPlan, QueryError> {
-    Ok(match stored_view_context(env, parsed, view) {
-        Some(context) => build_logical_plan_in_context(env.cassie, &context, parsed)?,
-        None => build_logical_plan_in_session(env.cassie, env.session, parsed)?,
-    })
+    match stored_view_context(env, parsed, view) {
+        Some(context) => build_logical_plan_in_context(env.cassie, &context, parsed),
+        None => build_logical_plan_in_session(env.cassie, env.session, parsed),
+    }
+    .map_err(|error| name_refusal(error, &view.name))
+}
+
+/// Names the view whose stored query is refused.
+fn name_refusal(error: QueryError, view: &str) -> QueryError {
+    match error {
+        QueryError::Cassie(cassie_runtime::CassieError::Unsupported(reason)) => QueryError::Cassie(
+            cassie_runtime::CassieError::Unsupported(format!("view \"{view}\": {reason}")),
+        ),
+        other => other,
+    }
 }
 
 fn retained_view_function(

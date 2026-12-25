@@ -58,6 +58,14 @@ impl Cassie {
         if statement.if_not_exists && scoped.catalog.relation_exists(&bound_target.table) {
             return command_result("SELECT 0", controls);
         }
+        // CALL holds the catalog while its body runs, so the publication of
+        // this statement could never start. A procedure stored by an earlier
+        // version can still carry such a body.
+        if session.inside_procedure_call() {
+            return Err(CassieError::Unsupported(
+                crate::sql::binder::CTAS_IN_PROCEDURE.to_owned(),
+            ));
+        }
 
         let transaction_active = session.is_transaction_active();
         let owns_transaction = !transaction_active;

@@ -70,9 +70,11 @@ pub(super) fn annotate_source(
     }
 }
 
-/// `statement` with typed sublinks, for a check that runs before binding and
-/// would take the column of a derived table for text. `None` when the text of
-/// the statement has too few `SELECT`s to select from a selected subquery.
+/// `statement` with typed sublinks and types on the outer columns that a derived
+/// table passes on, for a check that runs before binding and would take the
+/// column of a derived table for text. `None` when there is nothing to type, or
+/// the text of the statement has too few `SELECT`s to select from a selected
+/// subquery.
 pub(crate) fn typed_before_binding(
     statement: &ParsedStatement,
     catalog: &Catalog,
@@ -84,11 +86,16 @@ pub(crate) fn typed_before_binding(
         .windows(6)
         .filter(|word| word.eq_ignore_ascii_case(b"select"))
         .count();
-    if selects < 3 || !statement_has_sublink(&statement.statement) {
+    if selects < 3 {
         return None;
     }
-    let mut typed = statement.clone();
-    annotate_unbound(&mut typed, catalog, &context());
+    let context = context();
+    let passed_on = super::typed_outer_refs(statement, catalog, &context);
+    if !statement_has_sublink(&statement.statement) {
+        return passed_on;
+    }
+    let mut typed = passed_on.unwrap_or_else(|| statement.clone());
+    annotate_unbound(&mut typed, catalog, &context);
     Some(typed)
 }
 

@@ -403,8 +403,10 @@ pub(in crate::executor::execution) fn build_logical_plan_in_context(
 ) -> Result<LogicalPlan, QueryError> {
     let bound = crate::sql::binder::bind_with_context(statement.clone(), &cassie.catalog, context)
         .map_err(|error| {
-            // The refusal of an older definition keeps its SQLSTATE.
-            if crate::sql::binder::is_older_definition_refusal(&error) {
+            // These refusals keep their SQLSTATE.
+            if matches!(error, cassie_runtime::CassieError::Unsupported(_))
+                || crate::sql::binder::is_older_definition_refusal(&error)
+            {
                 QueryError::Cassie(error)
             } else {
                 QueryError::General(error.to_string())

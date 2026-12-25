@@ -7,6 +7,7 @@ use super::{
 };
 use crate::catalog::CatalogQueryIndexes;
 use crate::executor::semantic::SemanticKey;
+use crate::types::extended::ExtendedType;
 use crate::types::semantic_index::KeyedMap;
 use crate::types::DataType;
 
@@ -189,6 +190,10 @@ fn indexed_join_plan(
         &left_field,
         right_collection,
         &right_field,
+    ) || has_mixed_temporal_types(
+        env,
+        (left_collection, &left_field),
+        (right_collection, &right_field),
     ) {
         return None;
     }
@@ -253,6 +258,27 @@ fn collection_field_data_type(
             crate::sql::ColumnIdentifierPath::matches_stored_field(field, &metadata.name)
         })
         .map(|metadata| metadata.data_type)
+}
+
+/// Whether the two columns hold date and timestamp values of different types.
+/// Their stored forms differ, so only a join that converts them matches them.
+fn has_mixed_temporal_types(
+    env: &SourceExecutionEnv<'_>,
+    (left_collection, left_field): (&str, &str),
+    (right_collection, right_field): (&str, &str),
+) -> bool {
+    let instant = |collection: &str, field: &str| {
+        let data_type = collection_field_data_type(env, collection, field)?;
+        match data_type.flattened() {
+            DataType::Date | DataType::Extended(ExtendedType::Date) => Some(0),
+            DataType::Timestamp | DataType::Extended(ExtendedType::Timestamp { .. }) => Some(1),
+            DataType::Extended(ExtendedType::TimestampTz { .. }) => Some(2),
+            _ => None,
+        }
+    };
+    let left = instant(left_collection, left_field);
+    let right = instant(right_collection, right_field);
+    matches!((left, right), (Some(left), Some(right)) if left != right)
 }
 
 const fn numeric_index_encoding(data_type: &DataType) -> Option<NumericIndexEncoding> {
@@ -545,7 +571,13 @@ fn streaming_join_spec<'a>(
         return None;
     }
     let right_field = join_field_for_collection(&keys.right, right_collection)?;
-    if usable_scalar_join_index(env, right_collection, &right_field).is_some() {
+    if usable_scalar_join_index(env, right_collection, &right_field).is_some()
+        || has_mixed_temporal_types(
+            env,
+            (left_collection, &left_field),
+            (right_collection, &right_field),
+        )
+    {
         return None;
     }
     let left_scan_fields = collection_scan_fields(env, left_collection)?;

@@ -48,6 +48,7 @@ fn run_build(
         left: "unused".into(),
         right: key.into(),
         domain: NumericComparisonDomain::Float8,
+        temporal: None,
     };
     let calls = Cell::new(0);
     let admitted = Cell::new(true);

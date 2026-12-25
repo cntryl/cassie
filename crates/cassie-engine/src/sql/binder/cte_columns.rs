@@ -5,7 +5,7 @@ use super::{BindingContext, Catalog, CteQuery, CteScope, HashMap, HashSet, Query
 use crate::sql::ast::CommonTableExpression;
 use cassie_runtime::CassieError;
 
-pub(super) fn bind_declarations(
+pub(in super::super) fn bind_declarations(
     ctes: Vec<CommonTableExpression>,
     recursive_with: bool,
     catalog: &Catalog,

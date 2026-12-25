@@ -5,7 +5,7 @@ use super::super::boolean_bindings::row_image_fields;
 use super::super::{coalesce_results::ResultTypes, BindingContext, Catalog, HashSet};
 use super::mutations::{
     bind_assignments, bind_mutation_source, bind_predicate, bind_returning, resolve_target,
-    target_qualifier, JoinedScope,
+    target_qualifier, JoinedScope, StarOrder,
 };
 use super::write_names::{self, Write};
 use crate::sql::ast::{DeleteStatement, IdentifierPath, QuerySource, UpdateStatement};
@@ -92,7 +92,7 @@ pub(super) fn bind_joined_update(
     bind_returning(
         &mut statement.returning,
         (&schema, &qualifier),
-        statement.from.as_ref(),
+        (statement.from.as_ref(), StarOrder::TargetFirst),
         &scope,
         catalog,
         context,
@@ -145,7 +145,7 @@ pub(super) fn bind_joined_delete(
     bind_returning(
         &mut statement.returning,
         (&schema, &qualifier),
-        statement.using.as_ref(),
+        (statement.using.as_ref(), StarOrder::TargetFirst),
         &scope,
         catalog,
         context,

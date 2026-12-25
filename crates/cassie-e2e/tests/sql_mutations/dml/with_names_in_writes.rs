@@ -95,44 +95,10 @@ const NESTED_WRITES: [Case; 11] = [
 
 /// Statements that name a `WITH` query where it cannot be read, and that
 /// query's name.
-const REFUSED: [(&str, &str); 8] = [
-    (
-        "WITH s AS (INSERT INTO log VALUES (7) RETURNING id), \
-         b AS (INSERT INTO log SELECT id + 1 FROM s RETURNING id) SELECT * FROM b",
-        "s",
-    ),
-    (
-        "WITH s AS (INSERT INTO log VALUES (7) RETURNING id) INSERT INTO held VALUES (1, 0) \
-         ON CONFLICT (id) DO UPDATE SET v = (SELECT max(id) FROM s)",
-        "s",
-    ),
-    (
-        "WITH s AS (INSERT INTO log VALUES (7) RETURNING id) MERGE INTO held \
-         USING (SELECT 1 AS id) x ON x.id = held.id \
-         WHEN MATCHED THEN UPDATE SET v = (SELECT max(id) FROM s)",
-        "s",
-    ),
+const REFUSED: [(&str, &str); 2] = [
     (
         "WITH RECURSIVE u AS (UPDATE held SET v = (SELECT max(v) FROM s) WHERE id = 2 \
          RETURNING v), s AS (SELECT 5 AS v) SELECT * FROM u",
-        "s",
-    ),
-    (
-        "WITH s AS (SELECT nextval('q') AS v), \
-         u AS (UPDATE held SET v = (SELECT v FROM s) WHERE id = 1 RETURNING v) \
-         SELECT u.v, s.v FROM u, s",
-        "s",
-    ),
-    (
-        "WITH s AS (SELECT nextval('q') AS v) MERGE INTO held USING (SELECT 1 AS id) x \
-         ON x.id = held.id AND EXISTS (SELECT 1 FROM s) \
-         WHEN MATCHED THEN UPDATE SET v = (SELECT v FROM s)",
-        "s",
-    ),
-    // One reader in a place that may run for each row would call it again.
-    (
-        "WITH s AS (SELECT nextval('q') AS v) INSERT INTO held VALUES (1, 0) \
-         ON CONFLICT (id) DO UPDATE SET v = (SELECT v FROM s)",
         "s",
     ),
     // PostgreSQL refuses a data-modifying query below the top level.
@@ -140,6 +106,63 @@ const REFUSED: [(&str, &str); 8] = [
         "WITH u AS (WITH d AS (DELETE FROM held WHERE id = 1 RETURNING id) \
          INSERT INTO log VALUES (8) RETURNING id) SELECT * FROM u",
         "d",
+    ),
+];
+
+/// A statement whose later parts read one of its `WITH` queries, with the rows
+/// PostgreSQL leaves in `held` and `log` and the next number of the sequence.
+type LaterRead = (
+    &'static str,
+    &'static [&'static [i64]],
+    &'static [&'static [i64]],
+    i64,
+);
+
+const READ_BY_LATER_PARTS: [LaterRead; 6] = [
+    (
+        "WITH s AS (INSERT INTO log VALUES (7) RETURNING id), \
+         b AS (INSERT INTO log SELECT id + 1 FROM s RETURNING id) SELECT * FROM b",
+        &[&[1, 10], &[2, 20]],
+        &[&[7], &[8]],
+        1,
+    ),
+    (
+        "WITH s AS (INSERT INTO log VALUES (7) RETURNING id) INSERT INTO held VALUES (1, 0) \
+         ON CONFLICT (id) DO UPDATE SET v = (SELECT max(id) FROM s)",
+        &[&[1, 7], &[2, 20]],
+        &[&[7]],
+        1,
+    ),
+    (
+        "WITH s AS (INSERT INTO log VALUES (7) RETURNING id) MERGE INTO held \
+         USING (SELECT 1 AS id) x ON x.id = held.id \
+         WHEN MATCHED THEN UPDATE SET v = (SELECT max(id) FROM s)",
+        &[&[1, 7], &[2, 20]],
+        &[&[7]],
+        1,
+    ),
+    (
+        "WITH s AS (SELECT nextval('q') AS v), \
+         u AS (UPDATE held SET v = (SELECT v FROM s) WHERE id = 1 RETURNING v) \
+         SELECT u.v, s.v FROM u, s",
+        &[&[1, 1], &[2, 20]],
+        &[],
+        2,
+    ),
+    (
+        "WITH s AS (SELECT nextval('q') AS v) MERGE INTO held USING (SELECT 1 AS id) x \
+         ON x.id = held.id AND EXISTS (SELECT 1 FROM s) \
+         WHEN MATCHED THEN UPDATE SET v = (SELECT v FROM s)",
+        &[&[1, 1], &[2, 20]],
+        &[],
+        2,
+    ),
+    (
+        "WITH s AS (SELECT nextval('q') AS v) INSERT INTO held VALUES (1, 0) \
+         ON CONFLICT (id) DO UPDATE SET v = (SELECT v FROM s)",
+        &[&[1, 1], &[2, 20]],
+        &[],
+        2,
     ),
 ];
 
@@ -207,9 +230,9 @@ const INNER_LISTS: [InnerCase; 8] = [
     ),
 ];
 
-/// An inner `WITH` query with a volatile function and two readers. PostgreSQL
-/// runs it once, which is not supported here.
-const REFUSED_INNER: [&str; 2] = [
+/// An inner `WITH` query with a volatile function and two readers, which runs
+/// once.
+const VOLATILE_INNER: [&str; 2] = [
     "WITH u AS (WITH x AS (SELECT nextval('q') AS n) UPDATE held SET v = (SELECT n FROM x) \
      WHERE id = 1 RETURNING (SELECT n FROM x)) SELECT * FROM u",
     "WITH u AS (WITH x AS (SELECT nextval('q') AS n) UPDATE held SET v = x.n FROM x \
@@ -430,20 +453,63 @@ fn should_read_the_inner_with_list_of_a_data_changing_query() {
 }
 
 #[test]
-fn should_refuse_an_inner_volatile_query_with_two_readers() {
+fn should_run_an_inner_volatile_query_once_for_two_readers() {
     // Arrange
-    let untouched = (ints(&[&[1, 10], &[2, 20]]), ints(&[&[1]]));
-    let expected = REFUSED_INNER
-        .map(|sql| (sql, "0A000", untouched.clone()))
+    let expected = VOLATILE_INNER
+        .map(|sql| {
+            let rows = (ints(&[&[1]]), ints(&[&[1, 1], &[2, 20]]), ints(&[&[2]]));
+            (sql, Ok::<_, String>(rows))
+        })
         .to_vec();
 
     // Act
-    let actual = REFUSED_INNER
+    let actual = VOLATILE_INNER
         .map(|sql| {
             let fixture = fixture("with-names-inner-volatile");
-            let error = fixture.error(sql);
-            let state = (fixture.rows(HELD), fixture.rows("SELECT nextval('q')"));
-            (sql, error.sql_state(), state)
+            let outcome = fixture
+                .execute(sql)
+                .map(|result| {
+                    (
+                        result.rows().to_vec(),
+                        fixture.rows(HELD),
+                        fixture.rows("SELECT nextval('q')"),
+                    )
+                })
+                .map_err(|error| error.to_string());
+            (sql, outcome)
+        })
+        .to_vec();
+
+    // Assert
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn should_read_a_with_query_from_later_parts_of_a_write() {
+    // Arrange
+    let expected = READ_BY_LATER_PARTS
+        .map(|(sql, held, log, next)| {
+            let next: &[i64] = &[next];
+            let rows = (ints(held), ints(log), ints(&[next]));
+            (sql, Ok::<_, String>(rows))
+        })
+        .to_vec();
+
+    // Act
+    let actual = READ_BY_LATER_PARTS
+        .map(|(sql, _, _, _)| {
+            let fixture = fixture("with-names-later-parts");
+            let outcome = fixture
+                .execute(sql)
+                .map(|_| {
+                    (
+                        fixture.rows(HELD),
+                        fixture.rows("SELECT id FROM log ORDER BY id"),
+                        fixture.rows("SELECT nextval('q')"),
+                    )
+                })
+                .map_err(|error| error.to_string());
+            (sql, outcome)
         })
         .to_vec();
 

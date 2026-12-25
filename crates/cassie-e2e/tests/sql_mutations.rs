@@ -10,6 +10,9 @@ mod insert_unknown_literals;
 #[path = "sql_mutations/insert/query_sources.rs"]
 mod insert_query_sources;
 
+#[path = "sql_mutations/insert/short_values.rs"]
+mod insert_short_values;
+
 #[path = "sql_mutations/constraints/unique/reservation_lookup.rs"]
 mod unique_reservation_lookup;
 
@@ -144,6 +147,30 @@ mod starred_sources;
 
 #[path = "sql_mutations/dml/with_names_in_writes.rs"]
 mod with_names_in_writes;
+
+#[path = "sql_mutations/dml/with_queries_run_once.rs"]
+mod with_queries_run_once;
+
+#[path = "sql_mutations/dml/with_query_column_types.rs"]
+mod with_query_column_types;
+
+#[path = "sql_mutations/dml/upsert_statement_view.rs"]
+mod upsert_statement_view;
+
+#[path = "sql_mutations/dml/row_assignment_outer_names.rs"]
+mod row_assignment_outer_names;
+
+#[path = "sql_mutations/dml/row_assignment_own_names.rs"]
+mod row_assignment_own_names;
+
+#[path = "sql_mutations/dml/merge_key_reuse.rs"]
+mod merge_key_reuse;
+
+#[path = "sql_mutations/dml/with_write_functions.rs"]
+mod with_write_functions;
+
+#[path = "sql_mutations/dml/merge_returning_star.rs"]
+mod merge_returning_star;
 
 #[path = "sql_mutations/dml/outer_id_in_writes.rs"]
 mod outer_id_in_writes;
@@ -383,6 +410,30 @@ mod sequence_detach;
 #[path = "sql_mutations/ddl/sequence_owner_columns.rs"]
 mod sequence_owner_columns;
 
+// Sequences of tables and columns with capitals (#2215).
+#[path = "sql_mutations/ddl/sequence_quoted_names.rs"]
+mod sequence_quoted_names;
+
+// Writing to a SERIAL table that the same transaction renamed (#2175, #2263).
+#[path = "sql_mutations/ddl/renamed_sequence_inserts.rs"]
+mod renamed_sequence_inserts;
+
+// DROP FUNCTION and DROP PROCEDURE with argument types (#2159).
+#[path = "sql_mutations/ddl/routine_drop_signatures.rs"]
+mod routine_drop_signatures;
+
+// CALL arguments that are expressions (#2249).
+#[path = "sql_mutations/ddl/call_argument_expressions.rs"]
+mod call_argument_expressions;
+
+// A procedure body that creates a table from a query (#2164).
+#[path = "sql_mutations/ddl/procedure_schema_bodies.rs"]
+mod procedure_schema_bodies;
+
+// The catalogs do not list the tables of a materialized view (#2161).
+#[path = "sql_mutations/ddl/materialized_view_storage_catalogs.rs"]
+mod materialized_view_storage_catalogs;
+
 #[path = "sql_mutations/ddl/scalar_reindex_repair.rs"]
 mod scalar_reindex_repair;
 
@@ -425,3 +476,9 @@ mod interrupted_unique_constraint;
 mod rebuild_swap_restart;
 #[path = "sql_mutations/ddl/staged_drop_columns.rs"]
 mod staged_drop_columns;
+
+#[path = "sql_mutations/types/selected_literals.rs"]
+mod type_selected_literals;
+
+#[path = "sql_mutations/types/assigned_number_arrays.rs"]
+mod type_assigned_number_arrays;

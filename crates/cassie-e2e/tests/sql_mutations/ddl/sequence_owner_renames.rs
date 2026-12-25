@@ -174,8 +174,8 @@ fn should_keep_a_sequence_when_the_old_schema_name_is_reused() {
 
 #[test]
 fn should_commit_a_rename_followed_by_an_insert_in_one_transaction() {
-    // A renamed sequence cannot be advanced before COMMIT, so the table rename
-    // of a SERIAL column and schema renames are not among these.
+    // Table and schema renames that rename the sequence itself are covered by
+    // `renamed_sequence_inserts`.
     let cases = [
         (0, "ALTER TABLE s1.t RENAME COLUMN a TO b", "s1.t", "b"),
         (1, "ALTER TABLE s1.t RENAME COLUMN a TO b", "s1.t", "b"),

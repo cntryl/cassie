@@ -187,8 +187,9 @@ pub(crate) fn value_to_json_for_field(
 
 /// The array that a column of `data_type` stores for `array` when each element is
 /// converted as a single value of its type is: the text given to a `json[]` or
-/// `jsonb[]` column is its document, and a date or time is read or converted in
-/// the time zone of the session. `None` for a column of another type.
+/// `jsonb[]` column is its document, a date or time is read or converted in the
+/// time zone of the session, and a number is converted to the number type of
+/// the column. `None` for another column, and where nothing is converted.
 fn converted_elements(
     field: &str,
     array: &SqlArray,
@@ -199,6 +200,13 @@ fn converted_elements(
         return Ok(None);
     };
     let element_type = element_type.flattened();
+    if array
+        .elements()
+        .iter()
+        .any(|element| is_numeric_assignment(element, element_type))
+    {
+        return converted_numbers(array, element_type).map(Some);
+    }
     let is_json = element_type.is_json();
     let is_temporal = crate::executor::filter::temporal::arrays::kind(element_type).is_some();
     let is_character = crate::sql::binder::assignment_casts::character_type(element_type);
@@ -259,6 +267,19 @@ fn converted_elements(
         .collect::<Result<Vec<_>, _>>()?;
     SqlArray::new(array.dimensions().to_vec(), elements)
         .map(Some)
+        .map_err(|message| cassie_runtime::CassieError::ArrayInput(message).into())
+}
+
+fn converted_numbers(array: &SqlArray, element_type: &DataType) -> Result<SqlArray, QueryError> {
+    let elements = array
+        .elements()
+        .iter()
+        .map(|element| {
+            numeric_assignment(element, element_type)
+                .map(|assigned| assigned.unwrap_or_else(|| element.clone()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    SqlArray::new(array.dimensions().to_vec(), elements)
         .map_err(|message| cassie_runtime::CassieError::ArrayInput(message).into())
 }
 
@@ -367,27 +388,26 @@ pub(super) fn unknown_literal_value(
 /// The assignment cast of a native `numeric` or `real` value into a
 /// `double precision` or integer column.
 fn numeric_assignment(value: &Value, data_type: &DataType) -> Result<Option<Value>, QueryError> {
-    let numeric = matches!(
-        value,
-        Value::Typed(
-            crate::types::typed::TypedValue::Numeric(_) | crate::types::typed::TypedValue::Real(_),
-        ) | Value::Float64(_)
-    );
-    if !numeric {
+    if !is_numeric_assignment(value, data_type) {
         return Ok(None);
     }
-    let target = match data_type {
+    crate::executor::filter::cast_value(value, data_type).map(Some)
+}
+
+fn is_numeric_assignment(value: &Value, data_type: &DataType) -> bool {
+    use crate::types::extended::ExtendedType;
+    use crate::types::typed::TypedValue;
+    matches!(
+        value,
+        Value::Typed(TypedValue::Numeric(_) | TypedValue::Real(_)) | Value::Float64(_)
+    ) && matches!(
+        data_type,
         DataType::Float
-        | DataType::SmallInt
-        | DataType::Int
-        | DataType::BigInt
-        | DataType::Extended(
-            crate::types::extended::ExtendedType::Numeric(_)
-            | crate::types::extended::ExtendedType::Real,
-        ) => data_type,
-        _ => return Ok(None),
-    };
-    crate::executor::filter::cast_value(value, target).map(Some)
+            | DataType::SmallInt
+            | DataType::Int
+            | DataType::BigInt
+            | DataType::Extended(ExtendedType::Numeric(_) | ExtendedType::Real)
+    )
 }
 
 /// Coerces a pgvector-style text literal such as `'[1,2,3]'` into a JSON array.

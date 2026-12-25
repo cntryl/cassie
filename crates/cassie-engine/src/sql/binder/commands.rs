@@ -24,10 +24,13 @@ mod source_columns;
 mod star_columns;
 #[path = "commands/write_names.rs"]
 mod write_names;
+#[path = "commands/write_qualifiers.rs"]
+mod write_qualifiers;
 use mutations::infer_row_image_aliases;
 pub(super) use mutations::{bind_merge, bind_truncate};
 pub(super) use write_names::check_table_expression;
 use write_names::{check_target_only, Write};
+pub(super) use write_qualifiers::prepare as prepare_write_names;
 
 pub(super) fn bind_insert(
     mut statement: crate::sql::ast::InsertStatement,

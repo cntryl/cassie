@@ -135,6 +135,9 @@ impl Fold<'_, '_> {
         if let Some(summary) = self.catalog_input(function, metadata, frame)? {
             return Ok(summary);
         }
+        if let Some(metadata) = metadata {
+            self.compared_arguments(function, metadata.id, frame)?;
+        }
         self.apply_input_signature(function, metadata, frame)
     }
 
@@ -394,7 +397,12 @@ impl Fold<'_, '_> {
                 self.aggregated_string_inputs(metadata, function.args.len(), frame)?;
                 self.occurrences
                     .unqualify_since(frame.occurrence_start, self.controls)?;
-                Ok(declared_output(metadata))
+                let declared = declared_output(metadata);
+                Ok(if declared.qualified {
+                    declared
+                } else {
+                    self.aggregate_output(metadata, frame)
+                })
             }
         }
     }

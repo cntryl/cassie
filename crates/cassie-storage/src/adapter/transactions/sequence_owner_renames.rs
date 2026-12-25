@@ -48,6 +48,15 @@ impl Midge {
         }
     }
 
+    /// Inside transactional DDL, takes later values of the published sequence
+    /// `identity` from the staged cursor until COMMIT. A rename deletes its
+    /// record, which the published sequence still has.
+    pub(crate) fn stage_deleted_sequence_cursor(&self, identity: u64) {
+        if let Some(overlay) = self.staging_overlay() {
+            overlay.lock().stage_sequence_cursor(identity);
+        }
+    }
+
     fn staging_overlay(&self) -> Option<Arc<Mutex<StorageOverlay>>> {
         ACTIVE_STORAGE_SCOPE.with(|current| {
             current

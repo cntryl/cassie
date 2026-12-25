@@ -46,7 +46,19 @@ below according to the declared precision.
 
 An unknown literal beside a boolean is a boolean: `v = 't'`, and the array
 literal in `v = ANY ('{t,f}')` is read as `boolean[]`. The same holds for the
-string in `'t' = ANY (flags)` when `flags` is a `boolean[]`.
+string in `'t' = ANY (flags)` when `flags` is a `boolean[]`. Text that is no
+boolean is refused with `22P02`.
+
+Beside an array, an unknown literal in `array_position`, `array_positions`,
+`array_append` or `array_prepend` is a value of the element type, and in
+`array_cat`, `@>`, `<@` or `&&` an array. An undeclared parameter in `NULLIF` or
+`array_position` takes the type of the other side, as does one in `= ANY ($1)`
+beside a condition such as `(id = 1)`.
+
+A search in a `char(n)[]` with `array_position`, `array_positions`, `= ANY`,
+`ALL`, `@>`, `<@` or `&&` ignores trailing blanks, as a comparison of `char`
+values does. Only a `text` value beside `ANY` or `ALL` is compared with its
+blanks. `varchar(n)[]` and `text[]` elements keep theirs.
 
 A value of any type can be assigned to a `text`, `varchar`, `char` or `name`
 column, as in PostgreSQL. The column stores what `value::text` gives in the
@@ -294,6 +306,12 @@ Network, bit-string, `macaddr`, and `pg_lsn` families have their own values,
 binary codecs, ordering and selected operators. The detailed boundaries and
 known exclusions live in [Extended Types](extended-types.md) and the canonical
 [Feature Support](feature-support.md) matrix.
+
+A date, a `timestamp` and a `timestamptz` compare with each other as in
+PostgreSQL, also in the keys of a join: a date is its midnight, and a `timestamp`
+beside a `timestamptz` is read in the time zone of the session. `UNION`,
+`INTERSECT` and `EXCEPT` give a column that mixes these types the later type of
+the three in every input.
 
 ### Qualified wildcard output positions
 

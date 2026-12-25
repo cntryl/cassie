@@ -26,6 +26,7 @@ use super::{
 use crate::sql::ast::{ParsedStatement, QueryStatement, SubqueryRows};
 use crate::sql::ColumnIdentifierPath;
 use by_key::ByKey;
+pub(super) use names::{source_qualifiers, spells, written_qualifier, OuterNames};
 use shape::{Outer, Shape};
 
 mod by_key;
@@ -302,13 +303,25 @@ fn run_rows(
 }
 
 /// The columns that a subquery takes from rows around it, when they are clear.
+/// Refuses a name that no row around the subquery can answer for either.
 pub(super) fn outer_names(
     context: &ExistsResolutionContext<'_>,
     statement: &ParsedStatement,
-) -> Option<Vec<String>> {
+) -> Result<Option<Vec<String>>, QueryError> {
     match &statement.statement {
         QueryStatement::Select(select) => names::of_outer_rows(context, select),
-        _ => None,
+        _ => Ok(None),
+    }
+}
+
+/// As [`outer_names`], but with the names that can be told when others cannot.
+pub(super) fn seen_outer_names(
+    context: &ExistsResolutionContext<'_>,
+    statement: &ParsedStatement,
+) -> Result<OuterNames, QueryError> {
+    match &statement.statement {
+        QueryStatement::Select(select) => names::seen_of_outer_rows(context, select),
+        _ => Ok(OuterNames::default()),
     }
 }
 
@@ -320,7 +333,8 @@ pub(super) fn mentions_outer_row(
 ) -> bool {
     matches!(&statement.statement, QueryStatement::Select(select)
         if names::has_subquery(select)
-            && names::of_outer_rows(context, select).is_some_and(|names| !names.is_empty()))
+            && names::of_outer_rows(context, select)
+                .is_ok_and(|names| names.is_some_and(|names| !names.is_empty())))
 }
 
 /// Whether `statement` binds when values stand for the columns that it takes
@@ -334,6 +348,8 @@ pub(super) fn binds_with_values(
         return false;
     };
     names::of_outer_rows(context, select)
+        .ok()
+        .flatten()
         .filter(|names| {
             names
                 .iter()
@@ -350,9 +366,17 @@ fn closed_plan(
     context: &ExistsResolutionContext<'_>,
     statement: &ParsedStatement,
 ) -> Option<LogicalPlan> {
+    plan_alone(context, statement).ok()
+}
+
+/// The plan of a statement that sees no outer row.
+fn plan_alone(
+    context: &ExistsResolutionContext<'_>,
+    statement: &ParsedStatement,
+) -> Result<LogicalPlan, QueryError> {
     let alone = ExistsResolutionContext {
         outer_row: None,
         ..*context
     };
-    build_exists_logical_plan(&alone, statement).ok()
+    build_exists_logical_plan(&alone, statement)
 }

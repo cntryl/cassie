@@ -4,7 +4,7 @@ use json_operators::{json_delete_key_family, json_delete_path_family, json_key_o
 
 use super::{
     BinaryOp, Catalog, CommonTableExpression, CteQuery, DataType, Expr, FunctionCall, HashSet,
-    OrderExpr, ParsedStatement, QuerySource, QueryStatement, SelectItem, SelectStatement,
+    ParsedStatement, QuerySource, QueryStatement, SelectItem, SelectStatement,
 };
 use cassie_runtime::CassieError;
 
@@ -502,10 +502,12 @@ fn concat_operand_family(
         let scalar_compatible =
             |array_element: &DataType, scalar: Option<&DataType>, expression: &Expr| {
                 matches!(expression, Expr::StringLiteral(_) | Expr::Null)
-                    || scalar.is_some_and(|scalar| joinable_elements(scalar, array_element))
+                    || scalar.is_some_and(|scalar| {
+                        super::string_operators::joinable_elements(scalar, array_element)
+                    })
             };
         let compatible = match (left_element, right_element) {
-            (Some(left), Some(right)) => joinable_elements(left, right),
+            (Some(left), Some(right)) => super::string_operators::joinable_elements(left, right),
             (Some(element), None) => scalar_compatible(element, right_type, right),
             (None, Some(element)) => scalar_compatible(element, left_type, left),
             (None, None) => false,
@@ -535,20 +537,6 @@ fn concat_operand_family(
         ));
     }
     Ok(Some(OperandFamily::Text))
-}
-
-/// Whether arrays of the two element types join. `CHAR(n)` pads its values, so
-/// it joins only with itself.
-fn joinable_elements(left: &DataType, right: &DataType) -> bool {
-    let string = |kind: &DataType| {
-        matches!(
-            kind.flattened(),
-            DataType::Text | DataType::Varchar { .. } | DataType::Name
-        )
-    };
-    left == right
-        || crate::types::extended::numeric_types::common(left, right).is_some()
-        || (string(left) && string(right))
 }
 
 fn validate_typed_string_comparison(
@@ -920,35 +908,6 @@ pub(super) fn validate_functions(
 }
 
 pub(super) use super::function_validation::validate_function_calls;
-
-pub(super) fn validate_distinct_on_order_prefix(
-    distinct_on: &[Expr],
-    order: &[OrderExpr],
-) -> Result<(), CassieError> {
-    if distinct_on.is_empty() {
-        return Ok(());
-    }
-    if order.len() < distinct_on.len() {
-        return Err(CassieError::Planner(
-            "DISTINCT ON expressions must match the leading ORDER BY expressions".to_string(),
-        ));
-    }
-    for (distinct_expr, order_expr) in distinct_on.iter().zip(order.iter()) {
-        if !distinct_on_expr_matches_order(distinct_expr, &order_expr.expr) {
-            return Err(CassieError::Planner(
-                "DISTINCT ON expressions must match the leading ORDER BY expressions".to_string(),
-            ));
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn distinct_on_expr_matches_order(left: &Expr, right: &Expr) -> bool {
-    match (left, right) {
-        (Expr::Column(left), Expr::Column(right)) => left == right,
-        _ => format!("{left:?}") == format!("{right:?}"),
-    }
-}
 
 #[path = "validation_functions.rs"]
 mod function_calls;

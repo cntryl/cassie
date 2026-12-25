@@ -3,7 +3,10 @@ use super::{
     CreateFunctionStatement, CreateProcedureStatement, DropFunctionStatement,
     DropProcedureStatement, Expr, HashSet, QueryStatement,
 };
+use crate::sql::ast::RoutineSignature;
 use cassie_runtime::CassieError;
+
+pub(crate) const CTAS_IN_PROCEDURE: &str = "CREATE TABLE AS is not supported inside a procedure";
 
 pub(super) fn bind_create_function(
     mut statement: CreateFunctionStatement,
@@ -124,19 +127,24 @@ pub(super) fn bind_drop_function(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<DropFunctionStatement, CassieError> {
-    let name = normalize_relation_name(statement.name.trim(), context)?;
-    if name.is_empty() {
-        return Err(CassieError::Planner("DROP FUNCTION requires a name".into()));
+    for routine in &mut statement.routines {
+        routine.name = normalize_relation_name(routine.name.trim(), context)?;
+        if routine.name.is_empty() {
+            return Err(CassieError::Planner("DROP FUNCTION requires a name".into()));
+        }
+        let fits = catalog
+            .get_function(&routine.name)
+            .is_some_and(|function| routine.fits(&function.args));
+        if !statement.if_exists && !fits {
+            return Err(missing_routine("function", routine));
+        }
     }
-
-    if !statement.if_exists && catalog.get_function(&name).is_none() {
-        return Err(CassieError::Planner(format!(
-            "function '{name}' does not exist"
-        )));
-    }
-
-    statement.name = name;
     Ok(statement)
+}
+
+/// PostgreSQL's error for a `DROP` naming a routine that does not exist.
+pub(crate) fn missing_routine(noun: &str, routine: &RoutineSignature) -> CassieError {
+    cassie_runtime::DiagnosticError::new("42883", routine.missing_message(noun)).into()
 }
 
 pub(super) fn bind_create_procedure(
@@ -199,6 +207,14 @@ pub(super) fn bind_create_procedure(
         ));
     }
 
+    // Its CALL would wait for itself until the statement timed out (#2164).
+    // With IF NOT EXISTS it runs while the table is there.
+    if matches!(&parsed_body.statement, QueryStatement::CreateTable(table)
+        if table.as_query.is_some() && !table.if_not_exists)
+    {
+        return Err(CassieError::Unsupported(CTAS_IN_PROCEDURE.into()));
+    }
+
     let body_parameter_count = crate::sql::parameter_count(&parsed_body);
     if body_parameter_count > statement.args.len() {
         return Err(CassieError::Planner(format!(
@@ -217,20 +233,20 @@ pub(super) fn bind_drop_procedure(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<DropProcedureStatement, CassieError> {
-    let name = normalize_relation_name(statement.name.trim(), context)?;
-    if name.is_empty() {
-        return Err(CassieError::Planner(
-            "DROP PROCEDURE requires a name".into(),
-        ));
+    for routine in &mut statement.routines {
+        routine.name = normalize_relation_name(routine.name.trim(), context)?;
+        if routine.name.is_empty() {
+            return Err(CassieError::Planner(
+                "DROP PROCEDURE requires a name".into(),
+            ));
+        }
+        let fits = catalog
+            .get_procedure(&routine.name)
+            .is_some_and(|procedure| routine.fits(&procedure.args));
+        if !statement.if_exists && !fits {
+            return Err(missing_routine("procedure", routine));
+        }
     }
-
-    if !statement.if_exists && catalog.get_procedure(&name).is_none() {
-        return Err(CassieError::Planner(format!(
-            "procedure '{name}' does not exist"
-        )));
-    }
-
-    statement.name = name;
     Ok(statement)
 }
 
@@ -263,7 +279,52 @@ pub(super) fn bind_call_procedure(
     super::stored_definitions::check_procedure(&metadata, catalog, context)?;
     let mut bound = statement;
     bound.name = name;
+    for argument in &mut bound.args {
+        bind_call_argument(argument)?;
+    }
     Ok(bound)
+}
+
+/// PostgreSQL computes each `CALL` argument on its own: it reads no column,
+/// runs no subquery and folds no aggregate.
+fn bind_call_argument(argument: &mut Expr) -> Result<(), CassieError> {
+    if argument.contains_subquery() {
+        return Err(refused("0A000", "cannot use subquery in CALL argument"));
+    }
+    if argument.any_descendant_or_self(&mut |child| {
+        matches!(child, Expr::Function(function)
+            if crate::sql::functions::is_aggregate_function(&function.name))
+    }) {
+        return Err(refused(
+            "42803",
+            "aggregate functions are not allowed in CALL arguments",
+        ));
+    }
+    bind_call_values(argument)
+}
+
+/// Reads the values written without parentheses; any other name is a column.
+fn bind_call_values(argument: &mut Expr) -> Result<(), CassieError> {
+    if let Expr::Column(name) = argument {
+        let value = match name.as_str() {
+            "user" => "current_user",
+            "current_schema" => "current_schema()",
+            _ => {
+                return Err(refused(
+                    "42703",
+                    &format!("column \"{name}\" does not exist"),
+                ))
+            }
+        };
+        *argument = crate::sql::parser::parse_expression(value)
+            .map_err(|error| CassieError::Planner(error.to_string()))?;
+        return Ok(());
+    }
+    argument.try_visit_children_mut(bind_call_values)
+}
+
+fn refused(code: &'static str, message: &str) -> CassieError {
+    cassie_runtime::DiagnosticError::new(code, message).into()
 }
 
 pub(super) fn function_body_references(

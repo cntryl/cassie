@@ -196,7 +196,7 @@ pub(super) fn of(
             return Ok(Some(shape));
         }
     }
-    let Some(columns) = names::of_outer_rows(context, select) else {
+    let Some(columns) = names::of_outer_rows(context, select)? else {
         return Ok(None);
     };
     if columns.is_empty() {

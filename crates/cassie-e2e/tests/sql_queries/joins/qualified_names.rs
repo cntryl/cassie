@@ -42,6 +42,25 @@ fn should_resolve_a_quoted_table_name_qualifier_in_a_join() {
 }
 
 #[test]
+fn should_resolve_a_quoted_table_name_with_its_database_in_a_join() {
+    // Arrange
+    let fixture = sql_fixture("issue-2111-database", SETUP);
+
+    // Act
+    let selected = fixture.rows(
+        r#"SELECT postgres.public."Mix".u, "postgres"."public"."Mix".k FROM "Mix" CROSS JOIN i1"#,
+    );
+    let joined = fixture.rows(
+        r#"SELECT i1.email FROM "Mix" JOIN i1 ON i1.id = postgres.public."Mix".u
+           WHERE postgres.public."Mix".k = 1"#,
+    );
+
+    // Assert
+    assert_eq!(selected, vec![vec![Value::Int64(7), Value::Int64(1)]]);
+    assert_eq!(joined, vec![vec![ann()]]);
+}
+
+#[test]
 fn should_keep_tables_apart_whose_names_differ_in_case() {
     // Arrange
     let fixture = sql_fixture("issue-2111-case-twins", SETUP);

@@ -144,6 +144,7 @@ pub(super) fn execute_vectorized_join(
                 &spec.keys.left,
                 spec.keys.domain,
                 spec.keys.nulls_equal,
+                spec.keys.temporal.as_ref(),
             )?;
             let right_group = key.as_ref().and_then(|key| build.get(key));
             if let Some(right_group) = right_group {
@@ -204,6 +205,7 @@ fn build_hash_table<'a>(
             &spec.keys.right,
             spec.keys.domain,
             spec.keys.nulls_equal,
+            spec.keys.temporal.as_ref(),
         )? {
             build.entry(key)?.or_default().push(right);
         }

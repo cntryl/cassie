@@ -2,8 +2,9 @@
 //!
 //! A data-modifying CTE exposes its `RETURNING` list as its columns, so its
 //! names and types are those of `SELECT <returning> FROM <target>`. The
-//! statement that owns the `WITH` list keeps the bound data-modifying bodies,
-//! which the executor runs exactly once.
+//! statement that owns the `WITH` list keeps the bound definitions that the
+//! executor runs exactly once: the data-modifying bodies, and the queries that
+//! copies would run more than once.
 use std::borrow::Cow;
 
 use super::{
@@ -11,8 +12,8 @@ use super::{
     CteQuery, ParsedStatement, QuerySource, QueryStatement, SelectStatement,
 };
 use crate::sql::ast::{
-    DeleteStatement, IdentifierPath, InsertStatement, MergeStatement, MutationSource, SelectItem,
-    UpdateStatement,
+    CteMaterialization, DeleteStatement, IdentifierPath, InsertStatement, MergeStatement,
+    MutationSource, SelectItem, UpdateStatement,
 };
 use cassie_runtime::CassieError;
 
@@ -82,13 +83,22 @@ pub(crate) fn select_view(statement: &ParsedStatement) -> Option<Cow<'_, SelectS
         None => target,
     };
     let source = match joined {
-        Some((joined, _)) => QuerySource::Join {
-            left: Box::new(target),
-            right: Box::new(joined.source.clone()),
-            kind: crate::sql::ast::JoinKind::Cross,
-            on: crate::sql::ast::Expr::BoolLiteral(true),
-            using: Vec::new(),
-        },
+        Some((joined, _)) => {
+            let joined = joined.source.clone();
+            // `RETURNING *` of `MERGE` lists the source before the target.
+            let (left, right) = if matches!(statement.statement, QueryStatement::Merge(_)) {
+                (joined, target)
+            } else {
+                (target, joined)
+            };
+            QuerySource::Join {
+                left: Box::new(left),
+                right: Box::new(right),
+                kind: crate::sql::ast::JoinKind::Cross,
+                on: crate::sql::ast::Expr::BoolLiteral(true),
+                using: Vec::new(),
+            }
+        }
         None => target,
     };
     Some(Cow::Owned(SelectStatement {
@@ -166,24 +176,91 @@ pub(crate) fn cte_is_modifying(cte: &CommonTableExpression) -> bool {
     matches!(&cte.query, CteQuery::Simple(statement) if is_modifying(statement))
 }
 
-/// Binds the data-modifying bodies a write keeps; its other `WITH` queries
-/// are already carried by the queries that read them.
+/// Marks whether the executor runs `cte`, a query of a write's list, once.
+pub(super) fn mark_run_once(cte: &mut CommonTableExpression, run_once: bool) {
+    if run_once {
+        cte.materialization = CteMaterialization::Materialized;
+    } else if cte.materialization == CteMaterialization::Materialized {
+        cte.materialization = CteMaterialization::Default;
+    }
+}
+
+/// Whether the executor runs `cte` once and gives every reader its rows.
+pub(crate) fn cte_runs_once(cte: &CommonTableExpression) -> bool {
+    cte_is_modifying(cte)
+        || (!cte.inherited && cte.materialization == CteMaterialization::Materialized)
+}
+
+/// Binds the definitions a write keeps; its other `WITH` queries are already
+/// carried by the queries that read them.
 fn bind_owned(
     ctes: Vec<CommonTableExpression>,
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<Vec<CommonTableExpression>, CassieError> {
+    let runs_a_query = ctes
+        .iter()
+        .any(|cte| cte_runs_once(cte) && !cte_is_modifying(cte));
+    if runs_a_query {
+        return bind_listed(ctes, catalog, context);
+    }
     let mut bound = Vec::new();
-    for mut cte in ctes {
-        if !cte_is_modifying(&cte) {
+    for cte in ctes {
+        if cte_is_modifying(&cte) {
+            bound.push(bind_body(cte, catalog, context)?);
+        }
+    }
+    Ok(bound)
+}
+
+fn bind_body(
+    mut cte: CommonTableExpression,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<CommonTableExpression, CassieError> {
+    if let CteQuery::Simple(statement) = cte.query {
+        let statement =
+            super::bind_statement(*statement, catalog, &super::CteScope::default(), context)?;
+        cte.query = CteQuery::Simple(Box::new(statement));
+    }
+    Ok(cte)
+}
+
+/// Binds the list up to the last definition that runs once, each in the scope of
+/// those before it: a query that the executor runs may read any of them.
+fn bind_listed(
+    mut ctes: Vec<CommonTableExpression>,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<Vec<CommonTableExpression>, CassieError> {
+    let end = ctes
+        .iter()
+        .rposition(cte_runs_once)
+        .map_or(0, |last| last + 1);
+    ctes.truncate(end);
+    let recursive = ctes
+        .iter()
+        .any(|cte| matches!(cte.query, CteQuery::Recursive { .. }));
+    let mut scope = super::CteScope::default();
+    let mut bound = Vec::with_capacity(ctes.len());
+    for cte in ctes {
+        // Nothing can read a write without a `RETURNING` list.
+        let unreadable = matches!(
+            &cte.query,
+            CteQuery::Simple(statement) if select_view(statement).is_none()
+        );
+        if unreadable {
+            bound.push(bind_body(cte, catalog, context)?);
             continue;
         }
-        if let CteQuery::Simple(statement) = cte.query {
-            let statement =
-                super::bind_statement(*statement, catalog, &super::CteScope::default(), context)?;
-            cte.query = CteQuery::Simple(Box::new(statement));
-        }
-        bound.push(cte);
+        bound.extend(super::select::bind_declarations(
+            vec![cte],
+            recursive,
+            catalog,
+            &mut scope,
+            &super::HashSet::new(),
+            context,
+        )?);
     }
     Ok(bound)
 }

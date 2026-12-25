@@ -360,7 +360,7 @@ fn apply_joined_update(
         matches,
     } = *pairs;
     let (assignments, row_subqueries) =
-        prepare_joined_assignments(scope, statement, source, target.qualifier)?;
+        prepare_joined_assignments(scope, statement, source, target)?;
     let assignments = stored_assignments(target.schema, &assignments);
     let subqueries = Subqueries::of_write(assignments.iter().map(|(_, value)| value))
         .and_statements(super::dml_row_subquery::statements(&row_subqueries));
@@ -432,13 +432,13 @@ fn prepare_joined_assignments(
     scope: &ExecutionScope<'_>,
     statement: &UpdateStatement,
     source: &SourceRows,
-    qualifier: &str,
+    target: &JoinedTarget<'_>,
 ) -> Result<PreparedJoinedAssignments, QueryError> {
     let outer_qualifiers = source
         .fields
         .iter()
         .map(|field| field.qualifier.to_ascii_lowercase())
-        .chain(std::iter::once(qualifier.to_ascii_lowercase()))
+        .chain(std::iter::once(target.qualifier.to_ascii_lowercase()))
         .chain(std::iter::once(String::new()))
         .collect::<HashSet<_>>();
     let assignments = statement
@@ -456,7 +456,7 @@ fn prepare_joined_assignments(
     let row_subqueries = super::dml_row_subquery::prepare_row_subqueries(
         scope,
         &statement.row_subqueries,
-        &outer_qualifiers,
+        &super::dml_row_subquery::WrittenRow::new(target, source),
     )?;
     Ok((assignments, row_subqueries))
 }

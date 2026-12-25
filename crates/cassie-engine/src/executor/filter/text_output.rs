@@ -35,7 +35,7 @@ pub(super) fn render_arguments<R: RowAccess + ?Sized>(
         "concat" | "quote_nullable" => 0,
         "concat_ws" | "format" => 1,
         "array_to_string" => {
-            render_documents(function, row, context, args);
+            render_elements(function, row, context, args);
             return;
         }
         _ => return,
@@ -68,8 +68,9 @@ pub(super) fn render_arguments<R: RowAccess + ?Sized>(
     }
 }
 
-/// `array_to_string` writes a `jsonb` element as `jsonb` is written.
-fn render_documents<R: RowAccess + ?Sized>(
+/// `array_to_string` writes a `jsonb`, date or time element as its type is
+/// written.
+fn render_elements<R: RowAccess + ?Sized>(
     function: &FunctionCall,
     row: &R,
     context: EvalContext<'_>,
@@ -79,26 +80,40 @@ fn render_documents<R: RowAccess + ?Sized>(
     else {
         return;
     };
-    if !array
+    let documents = array
         .elements()
         .iter()
-        .any(|element| matches!(element, Value::Json(_)))
-    {
+        .any(|element| matches!(element, Value::Json(_)));
+    let first = array.elements().iter().find(|element| !element.is_null());
+    // The stored text of a date or time starts with a digit.
+    let times = matches!(
+        first,
+        Some(Value::String(text)) if text.starts_with(|c: char| c.is_ascii_digit())
+    );
+    if !documents && !times {
         return;
     }
-    let declared =
-        crate::executor::array_order::expression_type(row, expression, context.user_functions);
+    let declared = match expression {
+        Expr::Cast { data_type, .. } => Some(data_type.clone()),
+        _ => crate::executor::array_order::expression_type(row, expression, context.user_functions),
+    };
     let mut element_type = declared.as_ref().map(DataType::flattened);
     while let Some(DataType::Array(inner)) = element_type {
         element_type = Some(inner.flattened());
     }
-    if element_type != Some(&DataType::Jsonb) {
-        return;
-    }
-    for element in array.elements_mut() {
-        if let Value::Json(document) = element {
-            if let Ok(text) = crate::types::jsonb_format::format(document) {
-                *element = Value::String(text);
+    if element_type == Some(&DataType::Jsonb) {
+        for element in array.elements_mut() {
+            if let Value::Json(document) = element {
+                if let Ok(text) = crate::types::jsonb_format::format(document) {
+                    *element = Value::String(text);
+                }
+            }
+        }
+    } else if let Some(kind) = element_type.and_then(temporal::arrays::stored_kind) {
+        let session = temporal::session_of(temporal::context_controls(context));
+        for element in array.elements_mut() {
+            if let Value::Typed(typed) = temporal::arrays::read(element.clone(), kind) {
+                *element = Value::String(typed.text_in(&session));
             }
         }
     }

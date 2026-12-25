@@ -269,6 +269,7 @@ fn execute_materialized_join_source(
                 ctes: cte_context,
                 outer_scope: outer_scope.as_ref(),
                 search: on_search.as_ref(),
+                calls_readers: calls_readers(env, spec.on),
             }),
             sources: Some((spec.left, spec.right)),
             on: spec.on,
@@ -330,10 +331,12 @@ fn execute_loaded_join_with_context(
     replacement_probe: impl FnOnce(),
     retention: &JoinRetentionContext<'_>,
 ) -> Result<JoinResult, QueryError> {
-    let equal = equal_columns(spec.on, left_lookup_columns, right_lookup_columns);
+    let mut equal = equal_columns(spec.on, left_lookup_columns, right_lookup_columns);
     if matches!(spec.kind, JoinKind::Cross) || equal.keys.is_empty() {
         return execute_nested_loop_join(env, spec, retention);
     }
+    let (left, right) = (spec.left_rows, spec.right_rows);
+    keys::convert_mixed_temporal(&mut equal.keys, left, right, env.controls);
     let joined = match equal.keys.as_slice() {
         [keys] if !equal.has_other_conditions => {
             let VectorizedJoinOutcome { action, joined } = execute_vectorized_join(
@@ -426,6 +429,7 @@ fn execute_lateral_join<'a>(
     let (outer_scope, preceding_scope) = lateral_scopes(env, spec)?;
 
     let subqueries = Subqueries::of(spec.source, [spec.on]);
+    let calls_readers = calls_readers(env, spec.on);
     'left: for left_row in &left_rows {
         check_timeout(env.controls)?;
         if matches!(spec.kind, JoinKind::Inner | JoinKind::Left)
@@ -483,6 +487,7 @@ fn execute_lateral_join<'a>(
                     ctes: cte_context,
                     outer_scope: outer_scope.as_ref(),
                     search: on_search,
+                    calls_readers,
                 });
                 let passes = matches!(spec.kind, JoinKind::Cross)
                     || evaluate_scoped_join_on(env, context, &mut combined, spec.on)?;
@@ -539,6 +544,8 @@ struct JoinPredicateContext<'a> {
     outer_scope: Option<&'a Arc<BatchRow>>,
     /// The search settings of the columns that the condition searches.
     search: Option<&'a filter::SearchContext>,
+    /// Whether the condition calls a function that reads a table.
+    calls_readers: bool,
 }
 
 fn owned_predicate_scope(
@@ -548,6 +555,10 @@ fn owned_predicate_scope(
     outer
         .map(|row| super::source_rows::clone_outer_row(row, env.controls).map(Arc::new))
         .transpose()
+}
+
+fn calls_readers(env: &SourceExecutionEnv<'_>, on: &Expr) -> bool {
+    filter::expression_contains_routine_subquery(on, env.user_functions)
 }
 
 fn evaluate_scoped_join_on(
@@ -613,6 +624,7 @@ pub(super) fn left_terms_pass(
                 ctes: context.1,
                 outer_scope: None,
                 search: None,
+                calls_readers: false,
             }),
             row,
             term,
@@ -630,7 +642,9 @@ fn evaluate_join_on(
     row: &BatchRow,
     on: &Expr,
 ) -> Result<bool, QueryError> {
-    if super::super::exists_correlated::contains_exists(on) {
+    if super::super::exists_correlated::contains_exists(on)
+        || context.is_some_and(|context| context.calls_readers)
+    {
         let context = context.ok_or_else(|| {
             QueryError::General("correlated JOIN predicate requires its source scope".into())
         })?;

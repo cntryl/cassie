@@ -78,10 +78,6 @@ fn should_refuse_an_outer_aggregate_that_a_single_row_would_answer_differently()
             "0A000",
         ),
         (
-            "SELECT k, (SELECT max(g.k) FROM n) FROM g GROUP BY k",
-            "0A000",
-        ),
-        (
             "SELECT k, (SELECT bool_and(g.k > 0)) FROM g GROUP BY ROLLUP (k)",
             "0A000",
         ),
@@ -133,6 +129,97 @@ fn should_read_an_outer_aggregate_of_the_grouping_columns() {
 
     // Assert
     assert_eq!(actual, expected(&cases));
+}
+
+#[test]
+fn should_read_an_outer_aggregate_beside_the_rows_of_its_subquery() {
+    // Arrange
+    let cases = [
+        (
+            "SELECT k, (SELECT max(g.k) FROM n1) FROM g GROUP BY k ORDER BY k",
+            "1|1 2|2",
+        ),
+        (
+            "SELECT k, (SELECT max(g.k) FROM n WHERE n.k = 1) FROM g GROUP BY k ORDER BY k",
+            "1|1 2|2",
+        ),
+        (
+            "SELECT k, (SELECT max(g.k) FROM n WHERE n.k = 9) FROM g GROUP BY k ORDER BY k",
+            "1|- 2|-",
+        ),
+        (
+            "SELECT k, (SELECT max(g.k) + 100 FROM n1) FROM g GROUP BY k ORDER BY k",
+            "1|101 2|102",
+        ),
+        (
+            "SELECT k, (SELECT count(*) + max(g.k) FROM n) FROM g GROUP BY k ORDER BY k",
+            "1|4 2|5",
+        ),
+        (
+            "SELECT k FROM g GROUP BY k HAVING (SELECT max(g.k) FROM n1) > 1",
+            "2",
+        ),
+        (
+            "SELECT k FROM g GROUP BY k ORDER BY (SELECT max(g.k) FROM n1) DESC",
+            "2 1",
+        ),
+        (
+            "SELECT k, EXISTS (SELECT max(g.k) FROM n WHERE n.k = 9) FROM g GROUP BY k ORDER BY k",
+            "1|Bool(false) 2|Bool(false)",
+        ),
+        (
+            "SELECT k, (SELECT r FROM n WHERE n.k = max(g.k)) FROM g GROUP BY k ORDER BY k",
+            "1|2 2|9",
+        ),
+        (
+            "SELECT id, (SELECT max(a.id) FROM n1) FROM a GROUP BY id ORDER BY id",
+            "1|1 2|2 3|3",
+        ),
+        (
+            "SELECT k, (SELECT max(g.k) FROM n) FROM g GROUP BY k",
+            "21000",
+        ),
+        (
+            "CREATE VIEW vm AS SELECT k, (SELECT max(g.k) FROM n1) AS m FROM g GROUP BY k",
+            "",
+        ),
+        ("SELECT * FROM vm ORDER BY k", "1|1 2|2"),
+    ];
+
+    // Act
+    let actual = answers(&cases);
+
+    // Assert
+    assert_eq!(actual, expected(&cases));
+}
+
+#[test]
+fn should_name_the_view_whose_outer_aggregate_is_refused() {
+    // Arrange
+    let fixture = fixture();
+    fixture
+        .execute("CREATE VIEW refused_view AS SELECT k FROM g")
+        .expect("create the view");
+    let mut view = fixture
+        .cassie
+        .catalog
+        .get_view("refused_view")
+        .expect("stored view");
+    // As an older version stored it; this one refuses to create it.
+    "SELECT k, (SELECT sum(g.k)) AS s FROM g GROUP BY k".clone_into(&mut view.query);
+    fixture
+        .cassie
+        .midge
+        .put_view(&view)
+        .expect("store the older view");
+    fixture.cassie.catalog.register_view(view);
+
+    // Act
+    let error = fixture.error("SELECT k FROM refused_view");
+
+    // Assert
+    assert_eq!(error.descriptor().sql_state, "0A000", "{error}");
+    assert!(error.to_string().contains("refused_view"), "{error}");
 }
 
 #[test]

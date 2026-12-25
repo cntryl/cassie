@@ -1,3 +1,6 @@
+#[path = "statements/drop_routine.rs"]
+mod drop_routine;
+pub(super) use drop_routine::{parse_drop_function_statement, parse_drop_procedure_statement};
 #[path = "statements/explain_options.rs"]
 mod explain_options;
 #[path = "statements/session_objects.rs"]
@@ -11,16 +14,15 @@ pub(super) use settings::{parse_reset_statement, parse_set_statement, parse_show
 pub(super) use transaction::parse_transaction_statement;
 pub use transaction::{parse_terminal_transaction_control, parse_transaction_modes};
 
-use super::expr::{parse_expr_token, split_csv};
+use super::expr::{parse_expression, split_csv};
 use super::schema::{
     parse_constraint_literal, parse_data_type, parse_if_exists, parse_if_not_exists,
     starts_with_keyword, tokenize_schema_field,
 };
 use super::{
     find_top_level_keyword, parse_statement, CallProcedureStatement, CreateFunctionStatement,
-    CreateProcedureStatement, CreateViewStatement, DataType, DropFunctionStatement,
-    DropProcedureStatement, DropViewStatement, ExplainStatement, FunctionArg, ParsedStatement,
-    QueryStatement, SqlError, Value, Volatility,
+    CreateProcedureStatement, CreateViewStatement, DataType, DropViewStatement, ExplainStatement,
+    FunctionArg, ParsedStatement, QueryStatement, SqlError, Value, Volatility,
 };
 
 pub(super) fn parse_explain_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
@@ -306,53 +308,6 @@ pub(super) fn parse_create_view_statement(sql: &str) -> Result<ParsedStatement, 
     })
 }
 
-pub(super) fn parse_drop_function_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
-    let trimmed = sql.trim().trim_end_matches(';').trim();
-    let rest = trimmed[14..].trim();
-    let (if_exists, rest) = parse_if_exists(rest);
-
-    let (name, cascade) =
-        if rest.len() > " cascade".len() && rest.to_ascii_lowercase().ends_with(" cascade") {
-            (&rest[..rest.len() - " cascade".len()], true)
-        } else {
-            (rest, false)
-        };
-    if name.trim().is_empty() {
-        return Err(SqlError::new(
-            "missing function name for DROP FUNCTION".into(),
-        ));
-    }
-
-    Ok(ParsedStatement {
-        raw_sql: trimmed.to_string(),
-        statement: QueryStatement::DropFunction(DropFunctionStatement {
-            name: name.trim().to_string(),
-            if_exists,
-            cascade,
-        }),
-    })
-}
-
-pub(super) fn parse_drop_procedure_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
-    let trimmed = sql.trim().trim_end_matches(';').trim();
-    let rest = trimmed[15..].trim();
-    let (if_exists, rest) = parse_if_exists(rest);
-
-    if rest.is_empty() {
-        return Err(SqlError::new(
-            "missing procedure name for DROP PROCEDURE".into(),
-        ));
-    }
-
-    Ok(ParsedStatement {
-        raw_sql: trimmed.to_string(),
-        statement: QueryStatement::DropProcedure(DropProcedureStatement {
-            name: rest.to_string(),
-            if_exists,
-        }),
-    })
-}
-
 pub(super) fn parse_drop_view_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
     let trimmed = sql.trim().trim_end_matches(';').trim();
     let rest = trimmed[10..].trim();
@@ -409,7 +364,7 @@ pub(super) fn parse_call_statement(sql: &str) -> Result<ParsedStatement, SqlErro
     } else {
         split_csv(args_raw)
             .into_iter()
-            .map(parse_expr_token)
+            .map(parse_expression)
             .collect::<Result<Vec<_>, _>>()?
     };
 

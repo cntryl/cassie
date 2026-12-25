@@ -618,19 +618,15 @@ impl Midge {
                 }
             }
         }
-        if let Some(original) = original {
-            if original == &key {
-                // An altered published sequence keeps allocating natively. One
-                // restarted by this transaction allocates from its staged cursor.
-                if !overlay.restarted_sequences.contains(&metadata.object_id) {
-                    return Ok(SequenceTarget::Native);
-                }
-            } else {
-                return Err(CassieError::Unsupported(
-                    "advancing a renamed published sequence in transactional DDL is not supported"
-                        .into(),
-                ));
-            }
+        // An altered published sequence keeps allocating natively. One that
+        // this transaction restarted or renamed allocates from its staged
+        // cursor. COMMIT asserts that the published record did not move.
+        if original == Some(&key)
+            && !overlay
+                .staged_cursor_sequences
+                .contains(&metadata.object_id)
+        {
+            return Ok(SequenceTarget::Native);
         }
         let epoch = overlay.sequence_epoch(metadata.object_id);
         Ok(SequenceTarget::Private {

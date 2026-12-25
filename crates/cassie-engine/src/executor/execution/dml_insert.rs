@@ -80,7 +80,7 @@ pub(in crate::executor::execution) fn execute_insert(
             claim_row: None,
             schema,
             has_exists_returning,
-            returning_read_controls,
+            statement_view: returning_read_controls,
             payloads,
         },
     )
@@ -127,7 +127,8 @@ struct InsertPayloads<'a, I> {
     claim_row: Option<ClaimRow<'a>>,
     schema: CollectionSchema,
     has_exists_returning: bool,
-    returning_read_controls: Option<QueryExecutionControls>,
+    /// What the subqueries of `RETURNING` and `DO UPDATE` read.
+    statement_view: Option<QueryExecutionControls>,
     payloads: I,
 }
 
@@ -144,13 +145,10 @@ fn execute_insert_payloads(
         claim_row,
         schema,
         has_exists_returning,
-        returning_read_controls,
+        statement_view,
         payloads,
     } = inputs;
-    let snapshot_controls =
-        conflict_update_snapshot_controls(cassie, session, (statement, user_functions), controls)?;
-    let controls = snapshot_controls.as_ref().unwrap_or(controls);
-    let statement_read_controls = returning_read_controls.as_ref().unwrap_or(controls);
+    let statement_read_controls = statement_view.as_ref().unwrap_or(controls);
     let mut affected_count = 0usize;
     let conflict_images = std::cell::RefCell::new(HashMap::new());
     let insert_context = InsertExecutionContext {
@@ -161,6 +159,7 @@ fn execute_insert_payloads(
         user_functions,
         schema: &schema,
         controls,
+        expression_controls: statement_read_controls,
         apply_defaults: false,
         conflict_images: statement
             .returning_aliases
@@ -264,6 +263,12 @@ fn prepare_insert_source_rows(
         || cassie_mutations::insert_source::insert_source_width(statement, schema),
         Vec::len,
     );
+    if short_star_is_unclear(cassie, statement, schema, source_width) {
+        return Err(QueryError::General(format!(
+            "INSERT column/value counts mismatch: {} columns, {source_width} values",
+            schema.fields.len()
+        )));
+    }
     let target_fields = insert_target_fields(statement, schema, source_width)?;
     cassie_mutations::insert_source::validate_insert_source_rows(
         source_rows.rows(),
@@ -333,6 +338,7 @@ pub(super) fn insert_evaluated_row(
         user_functions,
         schema: &schema,
         controls,
+        expression_controls: controls,
         apply_defaults: true,
         conflict_images: None,
         conflict_source: std::cell::OnceCell::new(),
@@ -597,6 +603,9 @@ struct InsertExecutionContext<'a> {
     user_functions: &'a HashMap<String, FunctionMeta>,
     schema: &'a CollectionSchema,
     controls: &'a QueryExecutionControls,
+    /// Where the subqueries of `DO UPDATE` read. The rows that the statement
+    /// writes are read with `controls`, as they are now.
+    expression_controls: &'a QueryExecutionControls,
     apply_defaults: bool,
     /// Prior payloads of rows a conflict update changed, for `RETURNING OLD`.
     conflict_images: Option<&'a std::cell::RefCell<HashMap<String, serde_json::Value>>>,
@@ -842,25 +851,61 @@ fn with_row_images(
     BatchRow::with_aliases(values, aliases_index)
 }
 
+/// Whether an `INSERT` without a column list gets its values from a `SELECT *`
+/// that is too narrow, and which columns the values are for is not certain:
+///
+/// - `*` passes on the hidden row identity of a table without an `id`, and a
+///   `WITH` query that ran once keeps no mark of it;
+/// - a column left out takes a sequence default, which the privilege check
+///   cannot see before the values are counted.
+fn short_star_is_unclear(
+    cassie: &Cassie,
+    statement: &crate::sql::ast::InsertStatement,
+    schema: &CollectionSchema,
+    width: usize,
+) -> bool {
+    let InsertSource::Select(select) = &statement.source else {
+        return false;
+    };
+    let Some(left_out) = schema.fields.get(width..) else {
+        return false;
+    };
+    if !statement.columns.is_empty()
+        || left_out.is_empty()
+        || !crate::sql::binder::has_star(&select.projection)
+    {
+        return false;
+    }
+    !statement.ctes.is_empty()
+        || !select.ctes.is_empty()
+        || !crate::sql::binder::passes_no_identity(select, width, &cassie.catalog)
+        || cassie
+            .catalog
+            .get_constraints(&statement.table)
+            .iter()
+            .filter(|constraint| constraint.default_sequence.is_some())
+            .any(|constraint| {
+                left_out
+                    .iter()
+                    .any(|field| field.name.eq_ignore_ascii_case(&constraint.field))
+            })
+}
+
 fn insert_target_fields(
     statement: &crate::sql::ast::InsertStatement,
     schema: &CollectionSchema,
     value_count: usize,
 ) -> Result<Vec<FieldMeta>, QueryError> {
     if statement.columns.is_empty() {
-        // `DEFAULT VALUES` names no column and supplies no value.
-        if value_count == 0 {
-            return Ok(Vec::new());
-        }
-        if schema.fields.len() != value_count {
-            return Err(QueryError::General(format!(
-                "INSERT column/value counts mismatch: {} columns, {} values",
-                schema.fields.len(),
-                value_count
-            )));
-        }
-
-        return Ok(schema.fields.clone());
+        // The columns after the last value take their default. `DEFAULT VALUES`
+        // supplies no value.
+        let Some(fields) = schema.fields.get(..value_count) else {
+            return Err(cassie_runtime::CassieError::Parse(
+                "INSERT has more expressions than target columns".to_string(),
+            )
+            .into());
+        };
+        return Ok(fields.to_vec());
     }
 
     if statement.columns.len() != value_count {

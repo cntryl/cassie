@@ -65,7 +65,9 @@ impl Midge {
     ///
     /// Returns an error when validation, storage, or execution fails.
     pub fn delete_sequence(&self, name: &str) -> Result<(), CassieError> {
-        let stored_name = self.get_sequence(name)?.map_or_else(
+        let stored = self.get_sequence(name)?;
+        let identity = stored.as_ref().map(|sequence| sequence.object_id);
+        let stored_name = stored.map_or_else(
             || self.canonical_collection_name(name),
             |sequence| sequence.name,
         );
@@ -74,6 +76,9 @@ impl Midge {
             .map_err(CassieError::from)?;
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
+        if let Some(identity) = identity {
+            self.stage_deleted_sequence_cursor(identity);
+        }
         Ok(())
     }
 

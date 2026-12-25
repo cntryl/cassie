@@ -12,6 +12,8 @@
 mod aggregates;
 #[path = "outer_refs/columns.rs"]
 mod columns;
+#[path = "outer_refs/derived.rs"]
+mod derived;
 #[path = "outer_refs/twins.rs"]
 mod twins;
 
@@ -197,6 +199,7 @@ impl<'a> Walk<'a> {
                 CteQuery::Simple(body) => {
                     self.statement(&mut body.statement)?;
                     if let QueryStatement::Select(select) = &mut body.statement {
+                        self.type_passed_on(select, &[]);
                         if self.list_starred_columns(select)? {
                             definition = cte.clone();
                         }
@@ -340,10 +343,12 @@ impl<'a> Walk<'a> {
                     let level = self.preceding_level(preceding);
                     self.enclosing.push(level);
                     let walked = self.select(select);
+                    self.type_passed_on(select, &[]);
                     self.enclosing.pop();
                     walked?;
                 } else {
                     self.select(select)?;
+                    self.type_passed_on(select, &[]);
                 }
                 self.list_starred_columns(select).map(drop)
             }
@@ -380,8 +385,28 @@ impl<'a> Walk<'a> {
                 }
                 Ok(())
             }
-            SelectItem::Expr { expr, .. } => self.expr(expr, local),
-            SelectItem::Function { function, .. } => self.call(function, local),
+            SelectItem::Expr { expr, alias } => {
+                let unnamed = !self.enclosing.is_empty() && alias.is_none();
+                let label = unnamed.then(|| expr.implicit_output_name());
+                self.expr(expr, local)?;
+                // An aggregate computed alone is a subquery, which names nothing.
+                if let Some(label) = label.filter(|label| *label != expr.implicit_output_name()) {
+                    *alias = Some(label);
+                }
+                Ok(())
+            }
+            SelectItem::Function { function, alias } => {
+                if self.call(function, local)? {
+                    let label = alias.take().unwrap_or_else(|| function.name.clone());
+                    let expr = aggregates::alone(function)?;
+                    self.changed = true;
+                    *item = SelectItem::Expr {
+                        expr,
+                        alias: Some(label),
+                    };
+                }
+                Ok(())
+            }
             SelectItem::WindowFunction { function, .. } => function
                 .args
                 .iter_mut()
@@ -408,7 +433,11 @@ impl<'a> Walk<'a> {
             return Ok(());
         }
         if let Expr::Function(function) = expr {
-            return self.call(function, local);
+            if self.call(function, local)? {
+                *expr = aggregates::alone(function)?;
+                self.changed = true;
+            }
+            return Ok(());
         }
         if let Some(statement) = expr.subquery_statement_mut() {
             self.nested(&mut statement.statement, local)?;

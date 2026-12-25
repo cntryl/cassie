@@ -27,9 +27,9 @@ pub struct StorageOverlay {
     /// New owners of sequences a rename touched, by key, with the sequence
     /// identity they are meant for.
     pub(super) sequence_owners: BTreeMap<Vec<u8>, (u64, SequenceOwner)>,
-    /// Published sequences whose cursor this transaction restarted. They are
-    /// allocated from the staged cursor until COMMIT publishes it (#1302).
-    pub(super) restarted_sequences: std::collections::BTreeSet<u64>,
+    /// Published sequences that this transaction restarted or renamed. They
+    /// are allocated from the staged cursor until COMMIT publishes it (#1302).
+    pub(super) staged_cursor_sequences: std::collections::BTreeSet<u64>,
     /// The part of `ranges` that a pending `TRUNCATE` deletes (#2598).
     pub(super) truncated_ranges: BTreeSet<(Vec<u8>, Vec<u8>)>,
     /// Write generation of each table a pending `TRUNCATE` cleared (#1921).
@@ -43,7 +43,7 @@ impl PartialEq for StorageOverlay {
         self.changes == other.changes
             && self.ranges == other.ranges
             && self.truncated_ranges == other.truncated_ranges
-            && self.restarted_sequences == other.restarted_sequences
+            && self.staged_cursor_sequences == other.staged_cursor_sequences
             && self.sequence_owners == other.sequence_owners
             && self.truncate_generations == other.truncate_generations
             && self.truncated_relations == other.truncated_relations
@@ -74,10 +74,11 @@ impl StorageOverlay {
         self.stage_ranges(ranges);
     }
 
-    /// Routes later allocations of a restarted published sequence through the
-    /// transaction's staged cursor instead of the native, non-transactional one.
-    pub fn mark_sequence_restarted(&mut self, object_id: u64) {
-        self.restarted_sequences.insert(object_id);
+    /// Routes later allocations of a restarted or renamed published sequence
+    /// through the transaction's staged cursor instead of the native,
+    /// non-transactional one.
+    pub fn stage_sequence_cursor(&mut self, object_id: u64) {
+        self.staged_cursor_sequences.insert(object_id);
     }
 
     #[must_use]

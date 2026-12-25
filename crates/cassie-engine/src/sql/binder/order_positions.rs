@@ -319,7 +319,7 @@ fn is_qualified(name: &str) -> bool {
         || ColumnIdentifierPath::parse(name).is_ok_and(|path| path.is_qualified())
 }
 
-fn is_star(item: &SelectItem) -> bool {
+pub(super) fn is_star(item: &SelectItem) -> bool {
     matches!(item, SelectItem::Wildcard)
         || matches!(item, SelectItem::Column { name, .. } if ColumnIdentifierPath::is_qualified_wildcard(name))
 }

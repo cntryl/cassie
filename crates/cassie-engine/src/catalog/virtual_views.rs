@@ -631,7 +631,7 @@ fn information_schema_tables(
 ) -> Vec<VirtualRow> {
     let readable = session_readable(catalog, current_database, session);
     let mut rows = catalog
-        .list_collections_canonical()
+        .list_table_collections_canonical()
         .into_iter()
         .filter(|collection| {
             current_database
@@ -743,7 +743,7 @@ fn information_schema_columns(
 ) -> Vec<VirtualRow> {
     let catalog = numbers.catalog();
     let mut rows = Vec::new();
-    for collection in catalog.list_collections_canonical() {
+    for collection in catalog.list_table_collections_canonical() {
         if current_database
             .is_some_and(|database| !relation_belongs_to_database(&collection.name, database))
         {

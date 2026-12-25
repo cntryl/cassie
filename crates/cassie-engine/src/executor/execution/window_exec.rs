@@ -318,6 +318,7 @@ fn sort_partition(
     sort_partition_observing_order(rows, function, indices, context, |_| {})
 }
 
+#[cfg(test)]
 fn sort_partition_observing(
     rows: &[BatchRow],
     function: &WindowFunctionCall,

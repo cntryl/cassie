@@ -101,6 +101,9 @@ mod write_table_functions;
 #[path = "pgwire_extended/mutations/returning_whole_rows.rs"]
 mod returning_whole_rows;
 
+#[path = "pgwire_extended/mutations/write_full_names.rs"]
+mod write_full_names;
+
 #[path = "pgwire_extended/parameters/aliased_returning_parameters.rs"]
 mod aliased_returning_parameters;
 #[path = "pgwire_extended/parameters/case_twin_outer_parameters.rs"]
@@ -150,6 +153,9 @@ mod scalar_index_bounds;
 #[path = "pgwire_extended/security/portal_authorization.rs"]
 mod portal_authorization;
 
+#[path = "pgwire_extended/security/short_insert_privileges.rs"]
+mod short_insert_privileges;
+
 #[path = "pgwire_extended/security/quoted_grant_targets.rs"]
 mod quoted_grant_targets;
 
@@ -185,6 +191,9 @@ mod projector_visibility;
 
 #[path = "pgwire_extended/transactions/row_wait_roles.rs"]
 mod row_wait_roles;
+
+#[path = "pgwire_extended/transactions/row_wait_subqueries.rs"]
+mod row_wait_subqueries;
 
 #[path = "pgwire_extended/transactions/open_writer_schema_change.rs"]
 mod open_writer_schema_change;
@@ -260,6 +269,9 @@ mod pgwire_simple_query_batch;
 
 #[path = "pgwire_extended/simple_query/report_semantics.rs"]
 mod pgwire_report_semantics;
+
+#[path = "pgwire_extended/simple_query/routine_drop_reports.rs"]
+mod pgwire_routine_drop_reports;
 
 #[path = "pgwire_extended/portals/portal_completion.rs"]
 mod pgwire_portal_completion;
@@ -409,3 +421,9 @@ mod join_column_names;
 
 #[path = "pgwire_extended/aggregates/constant_join_select.rs"]
 mod constant_join_select;
+
+#[path = "pgwire_extended/expressions/operand_parameter_types.rs"]
+mod operand_parameter_types;
+
+#[path = "pgwire_extended/parameters/aggregate_parameter_types.rs"]
+mod aggregate_parameter_types;

@@ -238,7 +238,7 @@ fn restart_owned_sequences(
             working
                 .transaction_storage_overlay()?
                 .lock()
-                .mark_sequence_restarted(updated.object_id);
+                .stage_sequence_cursor(updated.object_id);
         }
         // A staged restart must not reach the published catalog before COMMIT.
         if !staged || working.transaction_catalog_overlay().is_some() {

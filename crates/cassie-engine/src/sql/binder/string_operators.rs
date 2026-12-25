@@ -1,6 +1,7 @@
 //! Resolve text and BYTEA concatenation before their shared carriers are evaluated.
 use super::temporal_arrays;
 use crate::sql::ast::{BinaryOp, CastIdentity, Expr};
+use crate::types::extended::ExtendedType;
 use crate::types::DataType;
 use cassie_runtime::CassieError;
 
@@ -149,6 +150,28 @@ pub(super) fn qualify(
     {
         cast(right, DataType::Text, Some(DataType::Bytea));
     }
+}
+
+/// Whether arrays of the two element types join. Any two number types have a
+/// common one. `CHAR(n)` pads its values, so it joins only with itself.
+pub(super) fn joinable_elements(left: &DataType, right: &DataType) -> bool {
+    let string = |kind: &DataType| {
+        matches!(
+            kind.flattened(),
+            DataType::Text | DataType::Varchar { .. } | DataType::Name
+        )
+    };
+    let number = |kind: &DataType| {
+        matches!(
+            kind.flattened(),
+            DataType::SmallInt
+                | DataType::Int
+                | DataType::BigInt
+                | DataType::Float
+                | DataType::Extended(ExtendedType::Numeric(_) | ExtendedType::Real)
+        )
+    };
+    left == right || (number(left) && number(right)) || (string(left) && string(right))
 }
 
 fn qualify_array_operand(expression: &mut Expr, kind: Option<&DataType>, array: &DataType) {

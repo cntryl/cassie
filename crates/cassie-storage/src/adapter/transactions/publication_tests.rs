@@ -30,7 +30,7 @@ fn should_publish_a_staged_range_deletion() {
 fn should_publish_a_restarted_sequence_cursor() {
     // Arrange
     let mut overlay = StorageOverlay::default();
-    overlay.mark_sequence_restarted(7);
+    overlay.stage_sequence_cursor(7);
 
     // Act
     let quiet = overlay.publishes_nothing();

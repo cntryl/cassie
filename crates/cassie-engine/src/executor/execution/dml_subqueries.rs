@@ -229,7 +229,7 @@ fn resolve_expression_subqueries(
             outer_row: None,
             subqueries: None,
         };
-        let outer = crate::executor::execution::subquery_runs::outer_names(&context, statement);
+        let outer = crate::executor::execution::subquery_runs::outer_names(&context, statement)?;
         if outer.is_some_and(|names| {
             !names.is_empty()
                 && names

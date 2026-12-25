@@ -106,6 +106,15 @@ mod integration_sql_null_semantics;
 #[path = "sql_queries/names/own_qualified_references.rs"]
 mod own_qualified_references;
 
+#[path = "sql_queries/names/quoted_lateral_names.rs"]
+mod quoted_lateral_names;
+
+#[path = "sql_queries/names/hidden_outer_relations.rs"]
+mod hidden_outer_relations;
+
+#[path = "sql_queries/names/set_order_names.rs"]
+mod set_order_names;
+
 // Formerly tests/integration_sql_ordering.rs.
 #[path = "sql_queries/ordering/semantics.rs"]
 mod integration_sql_ordering;
@@ -151,6 +160,9 @@ mod sql_type_derived_subquery_columns;
 #[path = "sql_queries/relations/nested_outer_references.rs"]
 mod sql_nested_outer_references;
 
+#[path = "sql_queries/relations/passed_outer_columns.rs"]
+mod passed_outer_columns;
+
 #[path = "sql_queries/relations/outer_id_references.rs"]
 mod outer_id_references;
 
@@ -194,6 +206,9 @@ mod function_body_scope;
 
 #[path = "sql_queries/functions/function_body_ids.rs"]
 mod function_body_ids;
+
+#[path = "sql_queries/functions/function_join_conditions.rs"]
+mod function_join_conditions;
 
 // Formerly tests/sql_semantic_regressions.rs.
 #[path = "sql_queries/expressions/sql_semantic_regressions.rs"]
@@ -269,6 +284,8 @@ mod order_by_constant_positions;
 #[path = "sql_queries/ordering/order_by_shared_names.rs"]
 mod order_by_shared_names;
 
+#[path = "sql_queries/ordering/distinct_on_in_set_operations.rs"]
+mod distinct_on_in_set_operations;
 #[path = "sql_queries/ordering/distinct_on_output_names.rs"]
 mod distinct_on_output_names;
 
@@ -470,3 +487,21 @@ mod time_with_interval;
 
 #[path = "sql_queries/types/arrays/element_concatenation.rs"]
 mod array_element_concatenation;
+
+#[path = "sql_queries/types/temporal/mixed_timestamp_joins.rs"]
+mod mixed_timestamp_joins;
+
+#[path = "sql_queries/expressions/operand_literal_types.rs"]
+mod operand_literal_types;
+
+#[path = "sql_queries/types/arrays/character_search.rs"]
+mod character_array_search;
+
+#[path = "sql_queries/types/temporal/array_element_reads.rs"]
+mod array_element_reads;
+
+#[path = "sql_queries/expressions/array_concat_widths.rs"]
+mod array_concat_widths;
+
+#[path = "sql_queries/types/temporal/array_precision_text.rs"]
+mod array_precision_text;

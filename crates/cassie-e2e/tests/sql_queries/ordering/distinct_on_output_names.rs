@@ -208,13 +208,19 @@ fn should_refuse_distinct_on_keys_that_postgres_refuses() {
 
     // Act
     let errors = cases.map(|(sql, state)| (sql, state, fixture.error(sql)));
-    let messages = unmatched.map(|sql| (sql, fixture.error(sql).to_string()));
+    let mismatches = unmatched.map(|sql| (sql, fixture.error(sql)));
 
     // Assert
     for (sql, state, error) in errors {
         assert_eq!(error.sql_state(), state, "{sql}: {error}");
     }
-    for (sql, message) in messages {
-        assert!(message.contains("leading ORDER BY"), "{sql}: {message}");
+    for (sql, error) in mismatches {
+        assert_eq!(error.sql_state(), "42P10", "{sql}: {error}");
+        assert!(
+            error
+                .to_string()
+                .contains("SELECT DISTINCT ON expressions must match initial ORDER BY expressions"),
+            "{sql}: {error}"
+        );
     }
 }

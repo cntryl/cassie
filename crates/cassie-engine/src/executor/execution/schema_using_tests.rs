@@ -3,6 +3,19 @@ use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use cassie_runtime::controls::QueryCancellationHandle;
 use std::time::Instant;
 
+impl Context<'_> {
+    /// The new values of the stored rows alone.
+    fn evaluate(
+        &self,
+        table: &str,
+        field: &str,
+        data_type: &DataType,
+        expression: &Expr,
+    ) -> Result<Prepared, QueryError> {
+        self.stored_rows(&self.rewrite(table, field, data_type, expression)?)
+    }
+}
+
 fn fixture() -> (CassieSession, Cassie) {
     let cassie =
         Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");

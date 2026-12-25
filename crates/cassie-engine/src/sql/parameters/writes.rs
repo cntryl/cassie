@@ -145,7 +145,7 @@ fn infer_insert_select_boolean_parameter_type_oids(
         return;
     }
     // A wildcard can expand to several slots; leave its output mapping to the binder.
-    let positional = select.projection.len() == fields.len()
+    let positional = select.projection.len() <= fields.len()
         && !select.projection.iter().any(|item| {
             matches!(item, ast::SelectItem::Wildcard)
                 || matches!(item, ast::SelectItem::Column { name, .. } if name.ends_with('*'))

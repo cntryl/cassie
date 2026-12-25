@@ -73,6 +73,26 @@ pub fn try_stored_text_in(
     }
 }
 
+/// The type of the dates or times that `data_type`, or an array of it, holds as
+/// the text that a column stores: a `date`, a `time` or a `timestamp`.
+#[must_use]
+pub fn stored_time_type(data_type: &DataType) -> Option<ExtendedType> {
+    let mut element = data_type.flattened();
+    while let DataType::Array(inner) = element {
+        element = inner.flattened();
+    }
+    match element {
+        DataType::Date | DataType::Extended(ExtendedType::Date) => Some(ExtendedType::Date),
+        DataType::Time | DataType::Extended(ExtendedType::Time { .. }) => {
+            Some(ExtendedType::Time { precision: None })
+        }
+        DataType::Timestamp | DataType::Extended(ExtendedType::Timestamp { .. }) => {
+            Some(ExtendedType::Timestamp { precision: None })
+        }
+        _ => None,
+    }
+}
+
 /// `value` as an array holds it. Dates and times without a zone are the text a
 /// column stores, so arrays compare alike however they were built.
 #[must_use]

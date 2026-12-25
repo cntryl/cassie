@@ -20,6 +20,7 @@ enum RestDeadlineState {
 pub struct RequestControlState {
     rest_deadline_state: RestDeadlineState,
     relational_cte_boundary: bool,
+    native_results: bool,
     memory: RequestMemory,
     partial_explain: Option<Arc<PartialExplain>>,
     statement: Arc<StatementControlState>,
@@ -36,6 +37,7 @@ impl RequestControlState {
                 RestDeadlineState::Absent
             },
             relational_cte_boundary: false,
+            native_results: false,
             memory,
             partial_explain: None,
             statement: Arc::new(StatementControlState::new(rest_deadline)),
@@ -67,6 +69,22 @@ impl RequestControlState {
     #[must_use]
     pub const fn uses_relational_cte_boundary(&self) -> bool {
         self.relational_cte_boundary
+    }
+
+    /// Derives controls whose results keep every value as it is, for rows that
+    /// the statement reads again.
+    #[must_use]
+    pub fn for_native_results(&self) -> Self {
+        Self {
+            native_results: true,
+            ..self.clone()
+        }
+    }
+
+    /// Whether a result keeps its values instead of the text a client gets.
+    #[must_use]
+    pub const fn keeps_native_values(&self) -> bool {
+        self.native_results
     }
 
     /// Derives controls with an independent ordered-read observer and shared work counters.

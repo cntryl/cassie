@@ -10,11 +10,11 @@ mod tests;
 
 impl StorageOverlay {
     /// Whether committing this overlay publishes nothing: it stages no row,
-    /// range, or sequence restart. A published sequence's `nextval` advances
+    /// range, or sequence restart or rename. A published sequence's `nextval` advances
     /// its owner directly and leaves no change here.
     #[must_use]
     pub fn publishes_nothing(&self) -> bool {
-        !self.has_changes() && self.restarted_sequences.is_empty()
+        !self.has_changes() && self.staged_cursor_sequences.is_empty()
     }
 }
 

@@ -4,14 +4,14 @@
 //! expression, and `DISTINCT ON` is matched with `ORDER BY` by those readings.
 
 use super::super::order_positions::{
-    alias_of, constant_key, is_constant, source_column, window_key,
+    alias_of, constant_key, is_constant, is_star, source_column, window_key,
 };
 use super::{
     namespaces, qualified_wildcard_namespace, Catalog, CteScope, Expr, Namespace, QuerySource,
     SelectItem, SelectStatement,
 };
 use crate::executor::sort::{alias_expr, key_expr};
-use crate::sql::ast::{OrderExpr, SortDirection};
+use crate::sql::ast::{OrderExpr, OrderPosition, SortDirection};
 use crate::sql::ColumnIdentifierPath;
 use cassie_binder::aliases::{resolve_reference_with_outer, AliasResolutionError};
 use cassie_runtime::CassieError;
@@ -151,6 +151,43 @@ fn read_distinct_names(
             }
         }
         *key = constant_key(read);
+    }
+    Ok(())
+}
+
+/// Gives each bare name of the `ORDER BY` of a set operation the place of the
+/// output column that it names, whatever columns the sources have. Call this
+/// once the outputs have their names; `fields` are those of the sources.
+///
+/// # Errors
+///
+/// Returns that several outputs have the name, or that none has it and it is a
+/// column that several sources have.
+pub(in crate::sql::binder) fn place_set_order_names(
+    select: &mut SelectStatement,
+    fields: &HashSet<String>,
+) -> Result<(), CassieError> {
+    // The places of the columns after a `*` are not those of their items.
+    if select.projection.iter().any(is_star) {
+        return Ok(());
+    }
+    for order in &mut select.order {
+        let Some(name) = bare(&order.expr).filter(|_| order.position.is_none()) else {
+            continue;
+        };
+        let key = ColumnIdentifierPath::reference_field_key(name);
+        let mut places =
+            select.projection.iter().enumerate().filter(|(_, item)| {
+                ColumnIdentifierPath::stored_field_key(&item.output_name()) == key
+            });
+        match (places.next(), places.next()) {
+            (Some((place, _)), None) => order.position = Some(OrderPosition::Output(place)),
+            (Some(_), Some(_)) => return Err(CassieError::AmbiguousColumn(name.to_owned())),
+            (None, _) if fields.contains(&format!("__cassie_ambiguous__.{name}")) => {
+                return Err(CassieError::UndefinedColumn(name.to_owned()));
+            }
+            (None, _) => {}
+        }
     }
     Ok(())
 }
@@ -321,7 +358,9 @@ fn qualifies(qualified: &str, name: &str) -> bool {
 }
 
 fn unmatched() -> CassieError {
-    CassieError::Planner(
-        "DISTINCT ON expressions must match the leading ORDER BY expressions".to_owned(),
+    cassie_runtime::DiagnosticError::new(
+        "42P10",
+        "SELECT DISTINCT ON expressions must match initial ORDER BY expressions",
     )
+    .into()
 }

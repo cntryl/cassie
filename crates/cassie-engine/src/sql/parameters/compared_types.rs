@@ -7,8 +7,9 @@ use super::inference::{
     record_operand_parameter_demand,
 };
 use super::ParameterInference;
+use crate::sql::functions::FunctionId;
 use crate::sql::{ast, binder, column_expr_type, FieldTypeMap};
-use crate::types::extended::ExtendedType;
+use crate::types::extended::{ExtendedType, TypedOperator};
 use crate::types::{DataType, ObjectIdKind};
 
 /// PostgreSQL has no comparison of its own for `varchar`, `cidr` or a `reg*` type, so a
@@ -68,6 +69,33 @@ pub(super) const fn is_comparison(op: &ast::BinaryOp) -> bool {
     )
 }
 
+/// Whether the type that is known here for `value` may differ from the one that
+/// `PostgreSQL` gives it, as for arithmetic. A condition is a `boolean` in both.
+pub(super) fn is_computed(value: &ast::Expr) -> bool {
+    matches!(value, ast::Expr::Binary { op, .. } if !is_condition(op))
+}
+
+const fn is_condition(op: &ast::BinaryOp) -> bool {
+    is_comparison(op)
+        || matches!(
+            op,
+            ast::BinaryOp::And
+                | ast::BinaryOp::Or
+                | ast::BinaryOp::Quantified { .. }
+                | ast::BinaryOp::JsonbCompare { .. }
+                | ast::BinaryOp::JsonbKeyExists
+                | ast::BinaryOp::JsonbKeyExistsAny
+                | ast::BinaryOp::JsonbKeyExistsAll
+                | ast::BinaryOp::JsonPathExists
+                | ast::BinaryOp::JsonPathMatch
+                | ast::BinaryOp::Typed {
+                    operator: TypedOperator::ContainsOrEqual
+                        | TypedOperator::ContainedOrEqual
+                        | TypedOperator::Overlap,
+                }
+        )
+}
+
 /// The type one operand of `op` gives the other.
 pub(super) fn operand_type(op: &ast::BinaryOp, data_type: &DataType) -> DataType {
     if is_comparison(op) {
@@ -124,13 +152,15 @@ pub(super) fn infer_quantified(
     if !matches!(op, ast::BinaryOp::Quantified { .. }) {
         return false;
     }
-    let known = |expr: &ast::Expr| binder::known_expr_type(expr, field_types);
+    let known = |expr: &ast::Expr| match expr {
+        ast::Expr::Binary { op, .. } => is_condition(op).then_some(DataType::Boolean),
+        expr => binder::known_expr_type(expr, field_types),
+    };
     let typed = match (left, right) {
         (ast::Expr::Param(_), array) => known(array)
             .and_then(|array| element_of(&array))
             .map(|data_type| (left, data_type)),
-        // A computed value's type here need not be PostgreSQL's.
-        (value, ast::Expr::Param(_)) if !matches!(value, ast::Expr::Binary { .. }) => known(value)
+        (value, ast::Expr::Param(_)) => known(value)
             .and_then(|value| array_of(&value))
             .map(|data_type| (right, data_type)),
         _ => None,
@@ -140,6 +170,37 @@ pub(super) fn infer_quantified(
     };
     infer_parameter_type_from_expected_expr(parameter, &data_type, oids);
     true
+}
+
+/// `NULLIF` compares its two arguments, and `array_position` the elements of an
+/// array with a value, so each side gives a parameter on the other its type.
+pub(super) fn infer_compared_arguments(
+    function: &ast::FunctionCall,
+    function_id: FunctionId,
+    field_types: &FieldTypeMap,
+    oids: &mut ParameterInference,
+) {
+    match (function_id, function.args.as_slice()) {
+        (FunctionId::NullIf, [left, right]) => {
+            let data_type = column_expr_type(left, field_types)
+                .or_else(|| column_expr_type(right, field_types))
+                .map(compared_type);
+            if let Some(data_type) = data_type {
+                for operand in [left, right] {
+                    infer_parameter_type_from_expected_expr(operand, &data_type, oids);
+                }
+            }
+        }
+        (FunctionId::ArrayPosition | FunctionId::ArrayPositions, [array, value, ..]) => {
+            if let Some(element) = column_expr_type(array, field_types).and_then(element_of) {
+                infer_parameter_type_from_expected_expr(value, &element, oids);
+            } else if let Some(data_type) = column_expr_type(value, field_types).and_then(array_of)
+            {
+                infer_parameter_type_from_expected_expr(array, &data_type, oids);
+            }
+        }
+        _ => {}
+    }
 }
 
 pub(super) fn infer_between(

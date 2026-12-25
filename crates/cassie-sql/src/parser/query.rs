@@ -332,7 +332,6 @@ fn split_bare_alias(raw: &str) -> Option<(&str, String)> {
 
 /// PostgreSQL names an unaliased cast of a column after that column, so
 /// `SELECT e::text` returns a column `e` and `ORDER BY e` sorts the output.
-/// A field selection `(v).b`, cast or not, is named after its field.
 fn cast_output_name(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Cast { expr: operand, .. } => match operand.as_ref() {
@@ -341,12 +340,26 @@ fn cast_output_name(expr: &Expr) -> Option<String> {
                 .map(|path| path.declared_name()),
             nested => cast_output_name(nested),
         },
-        Expr::Function(function) if function.name == crate::ast::FIELD_ACCESS_FUNCTION => {
-            match function.args.as_slice() {
-                [_, Expr::StringLiteral(field)] => Some(field.clone()),
-                _ => None,
+        _ => syntax_output_name(expr),
+    }
+}
+
+/// The name of a column that holds syntax which is read as an internal function,
+/// or a value taken from it. A field selection `(v).b` is named after its field,
+/// `ARRAY[...]` and `ROW(...)` after their keyword.
+fn syntax_output_name(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Function(function) => match (function.name.as_str(), function.args.as_slice()) {
+            (crate::ast::FIELD_ACCESS_FUNCTION, [_, Expr::StringLiteral(field)]) => {
+                Some(field.clone())
             }
-        }
+            (crate::ast::ARRAY_CONSTRUCTOR_FUNCTION, _) => Some("array".to_owned()),
+            (crate::ast::ROW_CONSTRUCTOR_FUNCTION, _) => Some("row".to_owned()),
+            _ => None,
+        },
+        Expr::Cast { expr, .. }
+        | Expr::Collate { expr, .. }
+        | Expr::ArraySubscript { array: expr, .. } => syntax_output_name(expr),
         _ => None,
     }
 }

@@ -27,6 +27,17 @@ impl Held {
 /// The columns of each CTE in scope.
 type Scope = HashMap<String, Vec<Held>>;
 
+/// Whether the columns of the bound `select` are known, and none of its `width`
+/// columns is a hidden row identity.
+pub(crate) fn passes_no_identity(
+    select: &SelectStatement,
+    width: usize,
+    catalog: &Catalog,
+) -> bool {
+    output_columns(select, &Scope::new(), catalog)
+        .is_some_and(|held| held.len() == width && held.iter().all(|column| !column.identity))
+}
+
 /// The positions of the row identities among the `width` columns of `select`.
 pub(super) fn select_positions(
     select: &SelectStatement,

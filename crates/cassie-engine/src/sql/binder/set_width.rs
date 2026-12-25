@@ -10,6 +10,43 @@ use cassie_runtime::CassieError;
 
 #[path = "set_enum_types.rs"]
 mod enum_types;
+#[path = "set_temporal_types.rs"]
+mod temporal_types;
+
+pub(super) use temporal_types::convert as convert_set_instants;
+
+/// The columns of one input of a set operation, where an unknown literal has no
+/// type yet.
+fn operand_fields(
+    query: &SelectStatement,
+    catalog: &Catalog,
+    context: &super::BindingContext,
+    scope: &super::CteScope<'_>,
+) -> Result<Vec<crate::types::FieldSchema>, CassieError> {
+    let ctes = scope
+        .iter()
+        .map(|(name, binding)| {
+            let fields = binding.row_fields.clone();
+            (name.clone(), super::Schema { fields })
+        })
+        .collect();
+    let functions = crate::catalog::function_resolution::functions_for_scope(
+        &catalog.list_functions(),
+        &context.database,
+        &context.search_path,
+        context.scopes_database_objects(),
+    );
+    super::inference::select_schema(
+        query,
+        catalog,
+        &ctes,
+        &functions,
+        scope.declared_oids,
+        None,
+        super::inference::ProjectionMode::SetOperand,
+    )
+    .map(|schema| schema.fields)
+}
 
 /// Rejects a set operation whose paired output columns are incompatible known type categories or enum identities.
 ///

@@ -1,6 +1,7 @@
 //! Scalar functions over the native SQL array value.
 use super::{QueryError, Value};
 use crate::executor::filter::array_operators::same_element;
+use std::borrow::Cow;
 use std::fmt::Write as _;
 #[path = "array_admission.rs"]
 mod admission;
@@ -473,7 +474,7 @@ fn array_position(args: &[Value]) -> Result<Value, QueryError> {
         };
     };
     check_search_dimensions(array)?;
-    let search = enum_search::search_value(array, search)?;
+    let search = held_value(array, search)?;
     let search = search.as_ref();
     let Some(dimension) = array.dimensions().first() else {
         return Ok(Value::Null);
@@ -500,6 +501,20 @@ fn array_position(args: &[Value]) -> Result<Value, QueryError> {
         }))
 }
 
+/// `search` in the form in which `array` holds its elements. An array holds
+/// dates and times without a zone as text, and enum labels as members.
+fn held_value<'a>(
+    array: &crate::types::SqlArray,
+    search: &'a Value,
+) -> Result<Cow<'a, Value>, QueryError> {
+    match search {
+        Value::Typed(_) => Ok(Cow::Owned(crate::types::stored_text::stored_element(
+            search.clone(),
+        ))),
+        _ => enum_search::search_value(array, search),
+    }
+}
+
 fn array_positions(args: &[Value]) -> Result<Value, QueryError> {
     let [array, search] = args else {
         return Err(invalid_call("array_positions"));
@@ -512,7 +527,7 @@ fn array_positions(args: &[Value]) -> Result<Value, QueryError> {
         };
     };
     check_search_dimensions(array)?;
-    let search = enum_search::search_value(array, search)?;
+    let search = held_value(array, search)?;
     let search = search.as_ref();
     let elements = array.elements();
     let Some(dimension) = array.dimensions().first() else {

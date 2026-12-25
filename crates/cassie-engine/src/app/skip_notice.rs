@@ -1,4 +1,5 @@
-//! NOTICEs for `CREATE ... IF NOT EXISTS` statements that skip an existing object.
+//! NOTICEs for `CREATE ... IF NOT EXISTS` statements that skip an existing
+//! object and for `DROP FUNCTION`/`PROCEDURE ... IF EXISTS` that find none.
 
 use super::{Cassie, CassieSession};
 use crate::catalog::local_name;
@@ -63,5 +64,48 @@ impl Cassie {
             }
             _ => None,
         }
+    }
+
+    /// PostgreSQL's `... does not exist, skipping` NOTICE when `parsed` is a
+    /// `DROP FUNCTION IF EXISTS` or `DROP PROCEDURE IF EXISTS` with a name
+    /// that no routine fits. A list reports the first such name.
+    #[must_use]
+    pub fn drop_routine_skip_notice(
+        &self,
+        session: &CassieSession,
+        parsed: &ParsedStatement,
+    ) -> Option<SkipNotice> {
+        let (noun, routines) = match &parsed.statement {
+            QueryStatement::DropFunction(statement) if statement.if_exists => {
+                ("function", &statement.routines)
+            }
+            QueryStatement::DropProcedure(statement) if statement.if_exists => {
+                ("procedure", &statement.routines)
+            }
+            _ => return None,
+        };
+        let context = self.binding_context_for_session(Some(session));
+        let overlay = session.transaction_catalog_overlay();
+        let catalog = overlay.as_ref().unwrap_or(&self.catalog);
+        let missing = routines.iter().find(|routine| {
+            let Ok(name) = crate::sql::binder::normalize_relation_name(&routine.name, &context)
+            else {
+                return false;
+            };
+            let fits = if noun == "function" {
+                catalog
+                    .get_function(&name)
+                    .is_some_and(|function| routine.fits(&function.args))
+            } else {
+                catalog
+                    .get_procedure(&name)
+                    .is_some_and(|procedure| routine.fits(&procedure.args))
+            };
+            !fits
+        })?;
+        Some(SkipNotice {
+            code: "00000",
+            message: missing.skip_message(noun),
+        })
     }
 }

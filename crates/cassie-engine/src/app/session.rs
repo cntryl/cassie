@@ -634,6 +634,10 @@ impl CassieSession {
         procedure_calls.pop();
     }
 
+    pub(crate) fn inside_procedure_call(&self) -> bool {
+        !self.procedure_calls.lock().is_empty()
+    }
+
     pub(crate) fn stage_document_write(
         &self,
         collection: &str,

@@ -2,19 +2,31 @@
 //!
 //! References the subquery cannot resolve against its own relations are
 //! outer references to the joined mutation row; they are replaced with that
-//! row's values before the subquery is bound and run.
+//! row's values before the subquery is bound and run. Values cannot be put into
+//! a query that is inside the subquery, so a subquery with one reads the row
+//! while it runs instead.
 
 use std::collections::HashSet;
 
+use cassie_runtime::controls::QueryExecutionControls;
+
 use super::dml_assigned_casts::AssignedCasts;
-use super::dml_joined::ExecutionScope;
+use super::dml_joined::{ExecutionScope, JoinedTarget, SourceRows};
 use super::{
     check_timeout, execute_plan, BatchRow, CteContext, Expr, QueryError, QuerySource, Value,
 };
-use crate::executor::execution::subquery_runs::{Need, Subqueries};
-use crate::sql::ast::{
-    ParsedStatement, QueryStatement, RowSubqueryAssignment, SelectItem, SelectStatement,
+use crate::executor::execution::dispatch::build_exists_logical_plan;
+use crate::executor::execution::subquery_runs::{
+    self, source_qualifiers, spells, written_qualifier, Need, Subqueries,
 };
+use crate::executor::execution::{
+    execute_plan_with_outer_row, plan_execution_env_with_parameter_oids,
+};
+use crate::sql::ast::{
+    CteQuery, ParsedStatement, QueryStatement, RowSubqueryAssignment, SelectItem, SelectStatement,
+};
+use crate::types::row_identity::is_identity_reference;
+use cassie_runtime::{CassieError, DiagnosticError};
 
 #[path = "dml_row_subquery_owner.rs"]
 mod owner;
@@ -28,10 +40,64 @@ pub(super) enum PreparedRowSubquery {
     },
 }
 
+/// What a row subquery can name of the row being written.
+pub(super) struct WrittenRow {
+    /// The names of its relations, as they are spelled.
+    relations: HashSet<String>,
+    /// Which of `id` and `_id` are columns of one of them, and not only names
+    /// of the hidden row identity.
+    declared_identities: HashSet<String>,
+}
+
+impl WrittenRow {
+    pub(super) fn new(target: &JoinedTarget<'_>, source: &SourceRows) -> Self {
+        let relations = source.fields.iter().map(|field| field.qualifier.clone());
+        let read = source.fields.iter().filter(|field| !field.hidden);
+        let columns = target.schema.fields.iter().map(|field| &field.name);
+        Self {
+            relations: relations
+                .chain(std::iter::once(target.qualifier.to_owned()))
+                .collect(),
+            declared_identities: columns
+                .chain(read.map(|field| &field.column))
+                .filter(|column| is_identity_reference(column, false))
+                .map(|column| column.to_ascii_lowercase())
+                .collect(),
+        }
+    }
+
+    /// Refuses a name that the subquery takes from around it but that is no
+    /// column of the row. The row itself finds a column by its bare name too,
+    /// whatever relation is written before it.
+    fn admit(&self, name: &str) -> Result<(), QueryError> {
+        let Ok(column) = crate::sql::ColumnIdentifierPath::parse(name) else {
+            return Ok(());
+        };
+        let Some(relation) = column.namespace_prefix_keys().pop() else {
+            let column = column.final_name().to_ascii_lowercase();
+            let hidden = is_identity_reference(&column, false)
+                && !self.declared_identities.contains(&column);
+            return if hidden {
+                Err(CassieError::UndefinedColumn(name.to_owned()).into())
+            } else {
+                Ok(())
+            };
+        };
+        if spells(&self.relations, &relation) {
+            return Ok(());
+        }
+        let message = format!(
+            "missing FROM-clause entry for table \"{}\"",
+            relation.trim_matches('"')
+        );
+        Err(CassieError::from(DiagnosticError::new("42P01", message)).into())
+    }
+}
+
 pub(super) fn prepare_row_subqueries(
     scope: &ExecutionScope<'_>,
     assignments: &[RowSubqueryAssignment],
-    outer_qualifiers: &HashSet<String>,
+    written: &WrittenRow,
 ) -> Result<Vec<PreparedRowSubquery>, QueryError> {
     assignments
         .iter()
@@ -40,7 +106,8 @@ pub(super) fn prepare_row_subqueries(
                 return Ok(PreparedRowSubquery::Correlated(assignment.clone()));
             };
             let inner = select_inner_qualifiers(select);
-            if select_references_outer(select, &inner, outer_qualifiers) {
+            let takes_names = takes_names_inside(scope, select, &assignment.query, written)?;
+            if takes_names || select_references_outer(select, &inner, &written.relations) {
                 return Ok(PreparedRowSubquery::Correlated(assignment.clone()));
             }
             let mut values = evaluate_row_subquery(scope, assignment, &BatchRow::new(Vec::new()))?;
@@ -71,7 +138,9 @@ fn select_references_outer(
     let references = |expr: &Expr| {
         expr.any_descendant_or_self(&mut |node| {
             let Expr::Column(name) = node else {
-                return false;
+                return node
+                    .subquery_statement()
+                    .is_some_and(|statement| query_references_outer(statement, inner, outer));
             };
             let Ok(column) = crate::sql::ColumnIdentifierPath::parse(name) else {
                 return false;
@@ -106,20 +175,152 @@ fn select_references_outer(
         .chain(select.distinct_on.iter())
         .chain(select.order.iter().map(|order| &order.expr))
         .any(references)
+        || source_references_outer(&select.source, inner, outer)
+        || select.ctes.iter().any(|cte| match &cte.query {
+            CteQuery::Simple(statement) => query_references_outer(statement, inner, outer),
+            CteQuery::Recursive {
+                base, recursive, ..
+            } => {
+                query_references_outer(base, inner, outer)
+                    || query_references_outer(recursive, inner, outer)
+            }
+        })
+        || select
+            .set
+            .as_ref()
+            .is_some_and(|set| nested_references_outer(&set.right, inner, outer))
 }
 
-/// The qualifier of `column` as it is spelled.
-fn written_qualifier(column: &crate::sql::ColumnIdentifierPath) -> String {
-    let key = column.namespace_key();
-    key.strip_suffix(&format!(".{}", column.field_lookup_key()))
-        .unwrap_or_default()
-        .to_string()
+/// Whether a query inside another one names a relation of the row. It sees
+/// the relations of the queries around it before those of the row.
+fn nested_references_outer(
+    select: &SelectStatement,
+    enclosing: &HashSet<String>,
+    outer: &HashSet<String>,
+) -> bool {
+    let mut inner = select_inner_qualifiers(select);
+    inner.extend(enclosing.iter().cloned());
+    select_references_outer(select, &inner, outer)
 }
 
-/// Whether `qualifiers` has `qualifier` as it is spelled, quoted or not.
-fn spells(qualifiers: &HashSet<String>, qualifier: &str) -> bool {
-    let bare = qualifier.trim_matches('"');
-    qualifiers.iter().any(|name| name.trim_matches('"') == bare)
+fn query_references_outer(
+    statement: &ParsedStatement,
+    enclosing: &HashSet<String>,
+    outer: &HashSet<String>,
+) -> bool {
+    matches!(&statement.statement, QueryStatement::Select(select)
+        if nested_references_outer(select, enclosing, outer))
+}
+
+fn source_references_outer(
+    source: &QuerySource,
+    inner: &HashSet<String>,
+    outer: &HashSet<String>,
+) -> bool {
+    match source {
+        QuerySource::Subquery { select, .. } => nested_references_outer(select, inner, outer),
+        QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
+            source_references_outer(source, inner, outer)
+        }
+        QuerySource::Join { left, right, .. } => {
+            source_references_outer(left, inner, outer)
+                || source_references_outer(right, inner, outer)
+        }
+        QuerySource::Collection(_)
+        | QuerySource::Cte(_)
+        | QuerySource::TableFunction { .. }
+        | QuerySource::Values { .. }
+        | QuerySource::SingleRow => false,
+    }
+}
+
+/// Whether there is a query inside `select`, which values cannot be put into.
+fn has_inner_query(select: &SelectStatement) -> bool {
+    select.projection.iter().any(|item| match item {
+        SelectItem::Expr { expr, .. } => expr.contains_subquery(),
+        SelectItem::Function { function, .. } => {
+            function.expressions().any(Expr::contains_subquery)
+        }
+        SelectItem::WindowFunction { function, .. } => function
+            .args
+            .iter()
+            .chain(function.filter.as_deref())
+            .chain(function.partition_by.iter())
+            .chain(function.order_by.iter().map(|order| &order.expr))
+            .any(Expr::contains_subquery),
+        SelectItem::Column { .. } | SelectItem::Wildcard => false,
+    }) || select
+        .filter
+        .iter()
+        .chain(select.having.iter())
+        .chain(select.group_by.iter())
+        .chain(select.distinct_on.iter())
+        .chain(select.order.iter().map(|order| &order.expr))
+        .any(Expr::contains_subquery)
+        || source_has_inner_query(&select.source)
+        || !select.ctes.is_empty()
+        || select.set.is_some()
+}
+
+fn source_has_inner_query(source: &QuerySource) -> bool {
+    match source {
+        QuerySource::Subquery { .. } => true,
+        QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
+            source_has_inner_query(source)
+        }
+        QuerySource::Join {
+            left, right, on, ..
+        } => {
+            on.contains_subquery() || source_has_inner_query(left) || source_has_inner_query(right)
+        }
+        QuerySource::Collection(_)
+        | QuerySource::Cte(_)
+        | QuerySource::TableFunction { .. }
+        | QuerySource::Values { .. }
+        | QuerySource::SingleRow => false,
+    }
+}
+
+/// Whether a subquery with a query inside it names a column of the row, also
+/// one without its table, which only the sources of the queries tell.
+fn takes_names_inside(
+    scope: &ExecutionScope<'_>,
+    select: &SelectStatement,
+    statement: &ParsedStatement,
+    written: &WrittenRow,
+) -> Result<bool, QueryError> {
+    if !has_inner_query(select) {
+        return Ok(false);
+    }
+    let (_read, _overlay) =
+        crate::executor::execution::entrypoints::enter_statement_read(scope.controls);
+    let ctes = CteContext::new();
+    let context = resolution_context(scope, &ctes, scope.controls);
+    let outer = subquery_runs::seen_outer_names(&context, statement)?;
+    outer
+        .names
+        .iter()
+        .try_for_each(|name| written.admit(name))?;
+    Ok(outer.clear && !outer.names.is_empty())
+}
+
+fn resolution_context<'a>(
+    scope: &ExecutionScope<'a>,
+    ctes: &'a CteContext,
+    controls: &'a QueryExecutionControls,
+) -> super::ExistsResolutionContext<'a> {
+    super::ExistsResolutionContext {
+        cassie: scope.cassie,
+        session: scope.session,
+        binding_context: None,
+        cte_context: ctes,
+        user_functions: scope.user_functions,
+        params: scope.params,
+        parameter_type_oids: &[],
+        controls,
+        outer_row: None,
+        subqueries: None,
+    }
 }
 
 /// Whether `qualifiers` has `qualifier` in any case.
@@ -169,23 +370,12 @@ fn known_values(
         crate::executor::execution::entrypoints::enter_statement_read(scope.controls);
     let ctes = CteContext::new();
     let context = super::ExistsResolutionContext {
-        cassie: scope.cassie,
-        session: scope.session,
-        binding_context: None,
-        cte_context: &ctes,
-        user_functions: scope.user_functions,
-        params: scope.params,
-        parameter_type_oids: &[],
-        controls: scope.controls,
         outer_row: Some(outer),
         subqueries: Some(subqueries),
+        ..resolution_context(scope, &ctes, scope.controls)
     };
     let width = assignment.columns.len();
-    let Some(known) = crate::executor::execution::subquery_runs::rows(
-        &context,
-        &assignment.query,
-        Need::Columns(width),
-    )?
+    let Some(known) = subquery_runs::rows(&context, &assignment.query, Need::Columns(width))?
     else {
         return Ok(None);
     };
@@ -207,6 +397,11 @@ pub(super) fn evaluate_row_subquery(
     outer: &BatchRow,
 ) -> Result<OwnedAssignmentValues, QueryError> {
     check_timeout(scope.controls)?;
+    if let QueryStatement::Select(select) = &assignment.query.statement {
+        if !outer.entries().is_empty() && has_inner_query(select) {
+            return evaluate_beside_the_row(scope, assignment, outer);
+        }
+    }
     let mut statement = (*assignment.query).clone();
     let mut params = scope.params.to_vec();
     if let QueryStatement::Select(select) = &mut statement.statement {
@@ -252,6 +447,53 @@ fn convert(
         scope.controls,
     )
     .map_or(Ok(()), |casts| casts.assigned(values))
+}
+
+/// Runs a subquery that reads the row while it runs, as the queries of
+/// `SET column = (SELECT ...)` do.
+fn evaluate_beside_the_row(
+    scope: &ExecutionScope<'_>,
+    assignment: &RowSubqueryAssignment,
+    outer: &BatchRow,
+) -> Result<OwnedAssignmentValues, QueryError> {
+    let controls = crate::executor::execution::entrypoints::statement_read_controls(
+        scope.cassie,
+        scope.session,
+        scope.controls,
+    )?
+    .for_uncapped_input();
+    let (_read_scope, _overlay_scope) =
+        crate::executor::execution::entrypoints::enter_statement_read(&controls);
+    let ctes = CteContext::new();
+    let context = super::ExistsResolutionContext {
+        outer_row: Some(outer),
+        ..resolution_context(scope, &ctes, &controls)
+    };
+    let plan = build_exists_logical_plan(&context, &assignment.query)?;
+    let (plan, _bound_memory) = if crate::sql::pagination::plan_needs_resolution(&plan, &controls)?
+    {
+        let (resolved, reservation) =
+            crate::sql::pagination::resolve_plan(&plan, scope.params, &controls)?;
+        (resolved, Some(reservation))
+    } else {
+        (plan, None)
+    };
+    let row = crate::executor::execution::exists_correlated::scoped_outer_row(
+        &context,
+        &plan.source,
+        outer,
+    )?;
+    let env = plan_execution_env_with_parameter_oids(
+        scope.cassie,
+        scope.session,
+        scope.user_functions,
+        scope.params,
+        &[],
+        &controls,
+    );
+    let mut cte_context = CteContext::new();
+    let rows = execute_plan_with_outer_row(&env, &plan, &mut cte_context, Some(&row))?;
+    owner::retain_rows(rows, assignment.columns.len(), &controls)
 }
 
 fn substitute_select(select: &mut SelectStatement, outer: &BatchRow, params: &mut Vec<Value>) {
@@ -309,30 +551,6 @@ fn output_label(name: &str) -> String {
         |_| name.to_string(),
         |column| column.implicit_output_label(),
     )
-}
-
-fn source_qualifiers(source: &QuerySource, out: &mut HashSet<String>) {
-    match source {
-        QuerySource::Collection(name) => {
-            out.insert(crate::catalog::local_name(name));
-            out.insert(name.to_string());
-        }
-        QuerySource::Cte(name) => {
-            out.insert(crate::catalog::canonical_identifier_component(name));
-        }
-        QuerySource::TableFunction { name, .. } => {
-            out.insert(name.clone());
-        }
-        QuerySource::Aliased { alias, .. } | QuerySource::Subquery { alias, .. } => {
-            out.insert(alias.clone());
-        }
-        QuerySource::TableSample { source, .. } => source_qualifiers(source, out),
-        QuerySource::Join { left, right, .. } => {
-            source_qualifiers(left, out);
-            source_qualifiers(right, out);
-        }
-        QuerySource::Values { .. } | QuerySource::SingleRow => {}
-    }
 }
 
 fn substitute_source(

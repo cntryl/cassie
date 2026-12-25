@@ -110,7 +110,7 @@ fn write_scope<'a>(
         session: context.session,
         params: context.params,
         user_functions: context.user_functions,
-        controls: context.controls,
+        controls: context.expression_controls,
         children,
     }
 }
@@ -140,7 +140,7 @@ fn conflict_filter_holds(
         filter_expr,
         context.user_functions,
         context.params,
-        context.controls,
+        context.expression_controls,
     )?;
     filter::eval_scalar(
         existing_row,
@@ -155,7 +155,8 @@ fn conflict_filter_holds(
 }
 
 /// What one `SET (...) = (SELECT ...)` returns for the row. It runs once for
-/// the statement when it takes nothing from the rows.
+/// the statement when it takes nothing from the rows, and its names are checked
+/// before the first run.
 fn row_values(
     context: &InsertExecutionContext<'_>,
     scope: &super::super::dml_joined::ExecutionScope<'_>,
@@ -163,8 +164,11 @@ fn row_values(
     assignment: &crate::sql::ast::RowSubqueryAssignment,
     outer: &BatchRow,
 ) -> Result<super::SharedValues, QueryError> {
-    if let Some(Some(values)) = context.run_once.rows.borrow().get(&position) {
-        return Ok(std::rc::Rc::clone(values));
+    let run = context.run_once.rows.borrow().get(&position).cloned();
+    match run {
+        Some(Some(values)) => return Ok(values),
+        Some(None) => {}
+        None => action::refuse_unreadable_names(context, &assignment.query)?,
     }
     let values = std::rc::Rc::new(super::super::dml_row_subquery::evaluate_row_subquery(
         scope, assignment, outer,
@@ -177,16 +181,20 @@ fn row_values(
     Ok(values)
 }
 
-/// Assigns each `SET (...) = (SELECT ...)` result into `payload`.
+/// Assigns each `SET (...) = (SELECT ...)` result into `payload`. The row has
+/// the names that `SET column = (SELECT ...)` sees, so that both refuse a
+/// column named without its table.
 fn apply_row_subqueries(
     context: &InsertExecutionContext<'_>,
     row_subqueries: &[crate::sql::ast::RowSubqueryAssignment],
-    outer: &BatchRow,
+    existing_row: &BatchRow,
+    excluded_args: &HashMap<String, Value>,
     payload: &mut serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), QueryError> {
     if row_subqueries.is_empty() {
         return Ok(());
     }
+    let outer = &action::outer_row(context, existing_row, excluded_args);
     let children = dml_referential_actions::ChildRows::default();
     let scope = write_scope(context, &children);
     for (position, assignment) in row_subqueries.iter().enumerate() {
@@ -220,7 +228,7 @@ fn subquery_outer_row(
 }
 
 /// The conflicting row's payload with the `SET` assignments applied. Their
-/// subqueries read one view of the data, which a wait for a row renews.
+/// subqueries read the data as the statement began, also after a wait.
 fn resolved_conflict_payload(
     context: &InsertExecutionContext<'_>,
     current: &serde_json::Value,
@@ -228,7 +236,7 @@ fn resolved_conflict_payload(
     assignment_context: &ConflictAssignmentContext<'_>,
 ) -> Result<serde_json::Map<String, serde_json::Value>, QueryError> {
     let (_read, _overlay) =
-        crate::executor::execution::entrypoints::enter_statement_read(context.controls);
+        crate::executor::execution::entrypoints::enter_statement_read(context.expression_controls);
     merged_conflict_payload(context, current, assignments, assignment_context)
 }
 
@@ -282,8 +290,9 @@ pub(super) fn execute_insert_conflict_update(
     let excluded = excluded_local_args(&proposed, context.schema, context.controls)?;
     let excluded_args = &excluded.values;
     let filter_holds = {
-        let (_read, _overlay) =
-            crate::executor::execution::entrypoints::enter_statement_read(context.controls);
+        let (_read, _overlay) = crate::executor::execution::entrypoints::enter_statement_read(
+            context.expression_controls,
+        );
         conflict_filter_holds(context, conflict_filter, &existing_row, excluded_args)?
     };
     if !filter_holds {
@@ -309,7 +318,8 @@ pub(super) fn execute_insert_conflict_update(
     apply_row_subqueries(
         context,
         row_subqueries,
-        &subquery_outer_row(&existing_row, excluded_args, context.statement),
+        &existing_row,
+        excluded_args,
         &mut merged_payload,
     )?;
     let mut merged_payload = serde_json::Value::Object(merged_payload);

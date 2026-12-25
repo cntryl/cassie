@@ -523,6 +523,33 @@ fn should_store_a_selected_array_of_times_as_its_text() {
     assert_eq!(rows, expected);
 }
 
+/// `regclass` and `regtype` are held as the number of the object, and their
+/// text is its name. An `oid` has no name.
+#[test]
+fn should_store_the_name_of_a_selected_object_in_a_text_column() {
+    // Arrange
+    let fixture = arrays("text-assignment-objects");
+    let inserts = [
+        "INSERT INTO out (k, n) SELECT 2, 'src'::regclass",
+        "INSERT INTO out (k, n) SELECT 3, tp FROM (SELECT 'integer'::regtype AS tp) q",
+        "INSERT INTO out (k, n) SELECT * FROM (SELECT 4 AS k, 'src'::regclass AS o) q",
+        "INSERT INTO out (k, n) SELECT 5, 'integer'::regtype::oid",
+        "INSERT INTO out (k, n) WITH q AS (SELECT 'src'::regclass AS o) SELECT 6, o FROM q",
+        "WITH q AS (SELECT 'src'::regclass AS o, random()), \
+         z AS (INSERT INTO out (k, n) SELECT 7, o FROM q RETURNING k) \
+         INSERT INTO out (k, n) SELECT 8, o FROM q",
+    ];
+
+    // Act
+    run(&fixture, &inserts);
+    let rows = fixture.rows("SELECT n FROM out ORDER BY k");
+
+    // Assert
+    let expected =
+        ["o", "src", "integer", "src", "23", "src", "src", "src"].map(|value| vec![text(value)]);
+    assert_eq!(rows, expected);
+}
+
 /// A `regtype` value is a number, and only its type tells the name to store.
 #[test]
 fn should_store_the_name_of_an_object_on_each_path() {

@@ -391,6 +391,11 @@ pub(super) fn statement_notice(
         })
         .or_else(|| {
             cassie
+                .drop_routine_skip_notice(session, parsed)
+                .map(|skip| WireNotice::notice(skip.code, skip.message))
+        })
+        .or_else(|| {
+            cassie
                 .enum_add_value_skip_notice(session, parsed)
                 .map(WireNotice::from)
         })

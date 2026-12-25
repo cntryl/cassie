@@ -24,6 +24,10 @@ fn parse_values_source(raw: &str, column_count: usize) -> Result<Vec<Vec<Expr>>,
                 row.len()
             )));
         }
+    } else if values.windows(2).any(|rows| rows[0].len() != rows[1].len()) {
+        return Err(SqlError::new(
+            "VALUES lists must all be the same length".into(),
+        ));
     }
     Ok(values)
 }

@@ -89,8 +89,8 @@ use crate::sql::ast::{
     CreateSequenceStatement, CreateViewStatement, CteQuery, DatabaseConnectPrivilegeStatement,
     DropDatabaseStatement, DropFunctionStatement, DropIndexStatement, DropProcedureStatement,
     DropSchemaStatement, DropSequenceStatement, DropViewStatement, Expr, FunctionCall,
-    InsertSource, OrderExpr, ParsedStatement, QuerySource, QueryStatement, ReindexStatement,
-    ReindexTarget, RuntimeStatement, SelectItem, SelectSet, SelectStatement, StatementRoute,
+    InsertSource, ParsedStatement, QuerySource, QueryStatement, ReindexStatement, ReindexTarget,
+    RuntimeStatement, SelectItem, SelectSet, SelectStatement, StatementRoute,
 };
 use crate::types::{DataType, FieldSchema, Schema};
 use cassie_catalog::CollectionSchema;
@@ -225,11 +225,11 @@ mod validation;
 mod wildcard;
 
 use cassie_binder::BindingContext;
-pub(crate) use column_list::{hidden_output_positions, written_ctes, written_list};
+pub(crate) use column_list::{has_star, hidden_output_positions, written_ctes, written_list};
 pub(crate) use commands::validate_retention_definition;
 use commands::{
     bind_alter_retention_policy, bind_create_retention_policy, bind_create_rollup, bind_delete,
-    bind_enforce_retention_policy, bind_insert, bind_update,
+    bind_enforce_retention_policy, bind_insert, bind_update, prepare_write_names,
 };
 use comments::bind_comment_on;
 pub(crate) use context::effective_search_path;
@@ -241,6 +241,7 @@ pub(crate) use context::resolve_existing_name;
 pub use context::resolve_relation_name;
 pub(crate) use context::resolve_relation_path;
 use context::resolve_schema_name;
+pub(crate) use identity_origin::passes_no_identity;
 pub(crate) use inference::cte_collection_schema_with_functions;
 pub(crate) use inference::infer_projection_expr_type;
 #[doc(hidden)]
@@ -253,6 +254,7 @@ use routines::{
     bind_call_procedure, bind_create_function, bind_create_procedure, bind_drop_function,
     bind_drop_procedure,
 };
+pub(crate) use routines::{missing_routine, CTAS_IN_PROCEDURE};
 pub(crate) use schema::{
     assigned_column, existing_index_skip, retype_check_bounds, unique_index_without_keys,
     unique_keys_of_another_form, IndexDefinition,
@@ -280,10 +282,9 @@ pub(crate) use source_schema::{
 use validation::{
     collect_expr, collect_item, collect_projection_aliases, qualified_fields,
     recursive_cte_reference_count, recursive_cte_references_self, select_contains_parameters,
-    validate_distinct_on_order_prefix, validate_expression, validate_expression_in_scope,
-    validate_expression_operand_families, validate_expression_references, validate_function_calls,
-    validate_functions, validate_order_by_references, validate_projection_references,
-    validate_select_operand_families,
+    validate_expression, validate_expression_in_scope, validate_expression_operand_families,
+    validate_expression_references, validate_function_calls, validate_functions,
+    validate_order_by_references, validate_projection_references, validate_select_operand_families,
 };
 
 pub(crate) fn collect_functions(

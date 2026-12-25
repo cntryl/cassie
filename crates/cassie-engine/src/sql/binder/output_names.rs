@@ -129,13 +129,9 @@ pub(super) fn name_with_query_columns(query: &mut CteQuery) {
 fn naming_function(expr: &Expr) -> Option<&str> {
     match expr {
         Expr::Function(function) => Some(&function.name),
-        Expr::Cast { expr, .. } => match expr.as_ref() {
-            Expr::Function(function) => Some(&function.name),
-            _ => None,
-        },
-        Expr::Collate { expr, .. } | Expr::ArraySubscript { array: expr, .. } => {
-            naming_function(expr)
-        }
+        Expr::Cast { expr, .. }
+        | Expr::Collate { expr, .. }
+        | Expr::ArraySubscript { array: expr, .. } => naming_function(expr),
         _ => None,
     }
 }

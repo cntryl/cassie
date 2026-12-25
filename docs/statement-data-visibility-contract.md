@@ -82,6 +82,8 @@ for its source, expression subqueries and prior staged writes. After acquiring
 an admitted target, the action rechecks that target against a fresh committed
 row view. The outer read and sibling source reads still use the shared command
 view. RETURNING rows carry the action's result to the outer statement.
+A volatile `WITH` query that more than one place of a write reads runs once, in
+its place in the list, and every reader gets its rows.
 
 Subqueries in `INSERT`, `UPDATE` and `DELETE` `RETURNING` expressions use the
 same pre-command Data view and immutable snapshot of prior transaction writes

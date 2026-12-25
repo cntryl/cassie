@@ -69,6 +69,9 @@ fn cast_constant<R: RowAccess + ?Sized>(
     else {
         unreachable!("only casts use constant conversion");
     };
+    if *identity == crate::sql::ast::CastIdentity::Carried {
+        return resolve(child, row, context);
+    }
     if let Some(admit) = context.admit_cast {
         admit(expr)?;
     }

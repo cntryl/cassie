@@ -1,9 +1,38 @@
+//! Rewrites the column references of an expression and of its subqueries.
+//!
 //! A target alias that a mutation drops while binding must still name the
 //! target inside its correlated subqueries: `UPDATE t AS x SET v =
 //! (SELECT ... WHERE s.id = x.id)` reads `t.id` from the target row.
 use super::{Expr, ParsedStatement, QuerySource, QueryStatement, SelectItem, SelectStatement};
 use crate::sql::ast::CteQuery;
 use crate::sql::ColumnIdentifierPath;
+use cassie_runtime::CassieError;
+
+/// The new name, if any, of each column reference that a walk reads.
+pub(super) trait Rewrite {
+    /// Whether to read the subquery whose `FROM` is `source`. An admitted one
+    /// is left again with [`Rewrite::leave`].
+    fn enter(&mut self, source: &QuerySource) -> bool;
+    fn leave(&mut self) {}
+    fn rewrite(&mut self, name: &str) -> Result<Option<String>, CassieError>;
+}
+
+/// Renames `from.column` to `to.column`, outside the subqueries that have a
+/// relation named `from`.
+struct Rename<'a> {
+    from: &'a str,
+    to: &'a str,
+}
+
+impl Rewrite for Rename<'_> {
+    fn enter(&mut self, source: &QuerySource) -> bool {
+        !shadows(source, self.from)
+    }
+
+    fn rewrite(&mut self, name: &str) -> Result<Option<String>, CassieError> {
+        Ok(renamed(name, self.from, self.to))
+    }
+}
 
 /// `UPDATE t AS alias`: the alias names `t` inside the statement's subqueries.
 pub(super) fn rename_update_alias(statement: &mut crate::sql::ast::UpdateStatement, alias: &str) {
@@ -37,13 +66,15 @@ pub(super) fn rename_delete_alias(statement: &mut crate::sql::ast::DeleteStateme
 fn rename_in_subqueries<'a>(exprs: impl IntoIterator<Item = &'a mut Expr>, from: &str, to: &str) {
     let from = ColumnIdentifierPath::parse(from)
         .map_or_else(|_| from.to_ascii_lowercase(), |path| path.declared_name());
+    let mut rename = Rename { from: &from, to };
     for expr in exprs {
-        subqueries(expr, &from, to);
+        // A rename refuses no name.
+        let _ = subqueries(expr, &mut rename);
     }
 }
 
 /// Every expression of a RETURNING list.
-fn item_exprs(items: &mut [SelectItem]) -> impl Iterator<Item = &mut Expr> {
+pub(super) fn item_exprs(items: &mut [SelectItem]) -> impl Iterator<Item = &mut Expr> {
     items.iter_mut().flat_map(|item| match item {
         SelectItem::Expr { expr, .. } => vec![expr],
         SelectItem::Function { function, .. } => function.expressions_mut().collect(),
@@ -58,42 +89,54 @@ fn item_exprs(items: &mut [SelectItem]) -> impl Iterator<Item = &mut Expr> {
     })
 }
 
-fn subqueries(expr: &mut Expr, from: &str, to: &str) {
-    if let Some(statement) = expr.subquery_statement_mut() {
-        self::statement(statement, from, to);
+/// Reads the subqueries of `expr`, but not its own references.
+fn subqueries(target: &mut Expr, rewrite: &mut dyn Rewrite) -> Result<(), CassieError> {
+    if let Some(query) = target.subquery_statement_mut() {
+        statement(query, rewrite)?;
     }
-    let _ = expr.try_visit_children_mut(|child| {
-        subqueries(child, from, to);
-        Ok::<_, ()>(())
-    });
+    target.try_visit_children_mut(|child| subqueries(child, rewrite))
 }
 
-fn statement(statement: &mut ParsedStatement, from: &str, to: &str) {
-    if let QueryStatement::Select(select) = &mut statement.statement {
-        self::select(select, from, to);
+pub(super) fn statement(
+    statement: &mut ParsedStatement,
+    rewrite: &mut dyn Rewrite,
+) -> Result<(), CassieError> {
+    match &mut statement.statement {
+        QueryStatement::Select(query) => select(query, rewrite),
+        _ => Ok(()),
     }
 }
 
-fn select(select: &mut SelectStatement, from: &str, to: &str) {
-    if shadows(&select.source, from) {
-        return;
+fn select(select: &mut SelectStatement, rewrite: &mut dyn Rewrite) -> Result<(), CassieError> {
+    if !rewrite.enter(&select.source) {
+        return Ok(());
     }
+    let read = clauses(select, rewrite);
+    rewrite.leave();
+    read?;
+    match &mut select.set {
+        Some(set) => self::select(&mut set.right, rewrite),
+        None => Ok(()),
+    }
+}
+
+fn clauses(select: &mut SelectStatement, rewrite: &mut dyn Rewrite) -> Result<(), CassieError> {
     for cte in &mut select.ctes {
         match &mut cte.query {
-            CteQuery::Simple(body) => statement(body, from, to),
+            CteQuery::Simple(body) => statement(body, rewrite)?,
             CteQuery::Recursive {
                 base, recursive, ..
             } => {
-                statement(base, from, to);
-                statement(recursive, from, to);
+                statement(base, rewrite)?;
+                statement(recursive, rewrite)?;
             }
         }
     }
-    source(&mut select.source, from, to);
+    source(&mut select.source, rewrite)?;
     for item in &mut select.projection {
         if let SelectItem::Column { name, alias } = item {
-            if let Some(renamed) = renamed(name, from, to) {
-                if alias.is_none() {
+            if let Some(renamed) = rewrite.rewrite(name)? {
+                if alias.is_none() && !name.ends_with('*') {
                     *alias = ColumnIdentifierPath::parse(name)
                         .ok()
                         .map(|path| path.implicit_output_label());
@@ -102,71 +145,74 @@ fn select(select: &mut SelectStatement, from: &str, to: &str) {
             }
         }
     }
-    for expr in item_exprs(&mut select.projection)
+    for target in item_exprs(&mut select.projection)
         .chain(select.filter.iter_mut())
         .chain(select.having.iter_mut())
         .chain(&mut select.group_by)
         .chain(&mut select.distinct_on)
         .chain(select.order.iter_mut().map(|order| &mut order.expr))
+        .chain(select.limit.iter_mut())
+        .chain(select.offset.iter_mut())
     {
-        self::expr(expr, from, to);
+        expr(target, rewrite)?;
     }
-    if let Some(set) = &mut select.set {
-        self::select(&mut set.right, from, to);
-    }
+    Ok(())
 }
 
-fn source(source: &mut QuerySource, from: &str, to: &str) {
-    match source {
-        QuerySource::Aliased { source, .. } => self::source(source, from, to),
+pub(super) fn source(
+    target: &mut QuerySource,
+    rewrite: &mut dyn Rewrite,
+) -> Result<(), CassieError> {
+    match target {
+        QuerySource::Aliased { source: inner, .. } => source(inner, rewrite),
         QuerySource::TableSample {
-            source,
+            source: inner,
             rate,
             repeatable,
             ..
         } => {
-            self::source(source, from, to);
-            expr(rate, from, to);
-            if let Some(seed) = repeatable {
-                expr(seed, from, to);
-            }
+            source(inner, rewrite)?;
+            expr(rate, rewrite)?;
+            repeatable
+                .as_mut()
+                .map_or(Ok(()), |seed| expr(seed, rewrite))
         }
-        QuerySource::Subquery { select, .. } => self::select(select, from, to),
+        QuerySource::Subquery { select: query, .. } => select(query, rewrite),
         QuerySource::Join {
             left, right, on, ..
         } => {
-            self::source(left, from, to);
-            self::source(right, from, to);
-            expr(on, from, to);
+            source(left, rewrite)?;
+            source(right, rewrite)?;
+            expr(on, rewrite)
         }
         QuerySource::TableFunction { function, .. } => {
             for arg in function.expressions_mut() {
-                expr(arg, from, to);
+                expr(arg, rewrite)?;
             }
+            Ok(())
         }
         QuerySource::Values { rows } => {
             for value in rows.iter_mut().flatten() {
-                expr(value, from, to);
+                expr(value, rewrite)?;
             }
+            Ok(())
         }
-        QuerySource::Collection(_) | QuerySource::Cte(_) | QuerySource::SingleRow => {}
+        QuerySource::Collection(_) | QuerySource::Cte(_) | QuerySource::SingleRow => Ok(()),
     }
 }
 
-fn expr(expr: &mut Expr, from: &str, to: &str) {
-    if let Expr::Column(name) = expr {
-        if let Some(renamed) = renamed(name, from, to) {
+/// Reads `target` and its subqueries.
+pub(super) fn expr(target: &mut Expr, rewrite: &mut dyn Rewrite) -> Result<(), CassieError> {
+    if let Expr::Column(name) = target {
+        if let Some(renamed) = rewrite.rewrite(name)? {
             *name = renamed;
         }
-        return;
+        return Ok(());
     }
-    if let Some(statement) = expr.subquery_statement_mut() {
-        self::statement(statement, from, to);
+    if let Some(query) = target.subquery_statement_mut() {
+        statement(query, rewrite)?;
     }
-    let _ = expr.try_visit_children_mut(|child| {
-        self::expr(child, from, to);
-        Ok::<_, ()>(())
-    });
+    target.try_visit_children_mut(|child| expr(child, rewrite))
 }
 
 fn renamed(name: &str, from: &str, to: &str) -> Option<String> {
@@ -206,7 +252,11 @@ mod tests {
         };
 
         // Act
-        select(&mut query, "target", "records");
+        let mut rename = Rename {
+            from: "target",
+            to: "records",
+        };
+        select(&mut query, &mut rename).expect("rename");
 
         // Assert
         let SelectItem::WindowFunction { function, .. } = &query.projection[0] else {

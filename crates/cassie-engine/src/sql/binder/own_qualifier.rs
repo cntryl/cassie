@@ -52,7 +52,7 @@ fn strip_result_name(expr: &mut Expr, projection: &[SelectItem], qualifiers: &[S
 
 /// Whether an alias of `projection` gives the name `name` to another value than
 /// that of the column.
-fn output_takes(name: &str, projection: &[SelectItem]) -> bool {
+pub(super) fn output_takes(name: &str, projection: &[SelectItem]) -> bool {
     let key = ColumnIdentifierPath::reference_field_key(name);
     projection.iter().any(|item| {
         let alias = match item {
@@ -68,7 +68,7 @@ fn output_takes(name: &str, projection: &[SelectItem]) -> bool {
     })
 }
 
-fn collection_qualifiers(
+pub(super) fn collection_qualifiers(
     name: &crate::sql::ast::IdentifierPath,
     catalog: &super::Catalog,
     context: &super::BindingContext,

@@ -181,6 +181,7 @@ mod property_graph_views;
 mod retention;
 mod role_command;
 mod rollups;
+mod routine_drop;
 pub(super) mod schema_command;
 mod schema_creation;
 mod schema_sql_rewrite;

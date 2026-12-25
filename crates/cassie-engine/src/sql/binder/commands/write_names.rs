@@ -410,7 +410,7 @@ fn key(name: &str) -> String {
 
 /// The qualifiers of a stored table that no alias hides: its name, alone and
 /// after its schema and database, each part as it is spelled.
-fn table_names(table: &str) -> Vec<String> {
+pub(super) fn table_names(table: &str) -> Vec<String> {
     let parts = crate::catalog::split_identifier_path(table)
         .unwrap_or_else(|_| vec![table.to_string()])
         .iter()
@@ -440,7 +440,7 @@ fn relation_names(source: &QuerySource, names: &mut Vec<String>) {
 }
 
 /// The qualifier of a reference, spelled as the keys of relations are.
-fn qualifier(column: &ColumnIdentifierPath) -> Option<String> {
+pub(super) fn qualifier(column: &ColumnIdentifierPath) -> Option<String> {
     let written = column.namespace_key();
     written
         .strip_suffix(&column.field_lookup_key())

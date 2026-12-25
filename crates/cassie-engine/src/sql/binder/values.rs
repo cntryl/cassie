@@ -127,7 +127,12 @@ fn validate(
         crate::sql::literal_inputs::validate_with_controls(expr, data_type, *identity, controls)?;
     }
     match expression {
-        Expr::Exists(_) | Expr::Subquery(_) => return Ok(()),
+        Expr::Exists(_)
+        | Expr::Subquery(_)
+        | Expr::Cast {
+            identity: crate::sql::ast::CastIdentity::Carried,
+            ..
+        } => return Ok(()),
         Expr::Column(name) => {
             return Err(CassieError::Planner(format!(
                 "unknown column {name:?} in VALUES"

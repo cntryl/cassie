@@ -565,3 +565,66 @@ fn should_check_the_tables_of_a_function_a_write_calls() {
     });
     assert_eq!(outcomes, expected);
 }
+
+#[test]
+fn should_run_each_with_query_once_across_a_row_wait() {
+    // Arrange
+    // Each write, with the value of row 1 after the owner rolls back and after
+    // it commits, and the rows that the `WITH` queries leave in `log`.
+    type RunOnce = (&'static str, [(&'static str, &'static [&'static str]); 2]);
+    let writes: [RunOnce; 3] = [
+        (
+            "WITH a AS (INSERT INTO log VALUES (7) RETURNING id), \
+             b AS (INSERT INTO log SELECT id + 1 FROM a RETURNING id) \
+             UPDATE held SET v = held.v + (SELECT max(id) FROM b) WHERE id = 1",
+            [("9", &["7", "8"]), ("108", &["7", "8"])],
+        ),
+        (
+            "WITH a AS (UPDATE held SET v = v + 10 WHERE id = 1 RETURNING v), \
+             b AS (INSERT INTO log SELECT v FROM a RETURNING id) SELECT * FROM b",
+            [("11", &["11"]), ("110", &["110"])],
+        ),
+        (
+            "WITH s AS (SELECT random() AS n) UPDATE held SET v = held.v + \
+             (CASE WHEN (SELECT n FROM s) = (SELECT n FROM s) THEN 1000 ELSE 0 END) WHERE id = 1",
+            [("1001", &[]), ("1100", &[])],
+        ),
+    ];
+    let expected: Vec<_> = writes
+        .iter()
+        .flat_map(|(write, ends)| {
+            ["ROLLBACK", "COMMIT"]
+                .into_iter()
+                .zip(ends)
+                .map(|(end, (value, log))| {
+                    let log: Rows = log.iter().map(|id| vec![Some((*id).to_owned())]).collect();
+                    (*write, end, (None, stored(Some(*value))), log)
+                })
+        })
+        .collect();
+
+    // Act
+    let outcomes = with_wire_fixture(|fixture| async move {
+        let contended = Contended::new(fixture).await;
+        contended
+            .admin(&[
+                "CREATE TABLE log (id INT)",
+                "GRANT SELECT, INSERT ON TABLE log TO row_writer",
+            ])
+            .await;
+        let mut outcomes = Vec::new();
+        for (write, _) in writes {
+            for end in ["ROLLBACK", "COMMIT"] {
+                contended.admin(&["DELETE FROM log"]).await;
+                let outcome = contended.outcome("held", (&[], write), &[], end).await;
+                let mut admin = contended.fixture.connect().await;
+                let log = admin.rows("SELECT id FROM log ORDER BY id").await;
+                outcomes.push((write, end, outcome, log));
+            }
+        }
+        outcomes
+    });
+
+    // Assert
+    assert_eq!(outcomes, expected);
+}

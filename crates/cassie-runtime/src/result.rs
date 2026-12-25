@@ -44,6 +44,12 @@ pub trait ResultControls {
     /// The temporal session installed for the statement, when present.
     fn temporal_session(&self) -> Option<Arc<TemporalSession>>;
 
+    /// Whether the statement reads the rows again, so that a result keeps their
+    /// values and not the text that a client gets.
+    fn keeps_native_values(&self) -> bool {
+        false
+    }
+
     /// Returns the scalar element OID for a built-in array OID.
     fn builtin_array_element_oid(&self, array_oid: u32) -> Option<u32>;
 }
@@ -153,7 +159,8 @@ impl QueryResult {
         &self.payload.columns
     }
 
-    /// The retained rows, with natively represented values rendered as text.
+    /// The retained rows. Natively represented values are rendered as text, unless
+    /// the statement reads the rows again.
     #[must_use]
     pub fn rows(&self) -> &[Vec<Value>] {
         &self.payload.rows
@@ -492,14 +499,19 @@ impl<C: ResultControls> QueryResultBuilder<'_, C> {
         let temporal = temporal
             .as_deref()
             .unwrap_or_else(|| temporal::default_session());
-        let _rendering_memory = rendering::admit(values.clone(), self.controls, temporal)?;
+        let renders = !self.controls.keeps_native_values();
+        let _rendering_memory = renders
+            .then(|| rendering::admit(values.clone(), self.controls, temporal))
+            .transpose()?;
         let (count, variable_bytes, real_nans) =
             values
                 .clone()
                 .try_fold((0, 0, 0), |(count, bytes, real_nans), value| {
                     self.controls.check_canceled()?;
                     let value_bytes = match value {
-                        Value::Typed(typed) => rendering::format(typed, temporal).capacity(),
+                        Value::Typed(typed) if renders => {
+                            rendering::format(typed, temporal).capacity()
+                        }
                         other => retained::value_clone_bytes(other)?,
                     };
                     Ok::<_, C::Error>((
@@ -523,7 +535,7 @@ impl<C: ResultControls> QueryResultBuilder<'_, C> {
             self.controls.check_canceled()?;
             // Natively represented types publish their PostgreSQL text output.
             pending.values.push(match value {
-                Value::Typed(typed) => Value::String(rendering::format(typed, temporal)),
+                Value::Typed(typed) if renders => Value::String(rendering::format(typed, temporal)),
                 other => other.clone(),
             });
         }

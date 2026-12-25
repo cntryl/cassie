@@ -168,6 +168,10 @@ pub(super) fn validate_order_by_references(
     scope: ReferenceScope<'_, '_>,
 ) -> Result<(), CassieError> {
     for item in order {
+        // A key that has its place in the result reads no column of a source.
+        if item.position.is_some() {
+            continue;
+        }
         // Only a bare name sorts by an output. In an expression it is a column.
         let bare = matches!(item.expr, Expr::Column(_));
         validate_expression_in_scope(&item.expr, known_fields, projection_aliases, bare, scope)?;

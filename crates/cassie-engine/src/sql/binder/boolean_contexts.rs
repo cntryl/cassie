@@ -556,6 +556,7 @@ fn validate_expression(
         Expr::Collate { expr, .. } => validate_expression(expr, types, catalog, context)?,
         Expr::ArraySubscript { array, subscripts } => {
             super::array_subscripts::validate(array, subscripts, types, catalog, context)?;
+            super::temporal_arrays::read_element(expr, types);
         }
         Expr::TruthTest {
             expr,
@@ -804,6 +805,13 @@ fn validate_cast(
         if let Some(width) = abs_width.filter(|width| width.data_type() != *data_type) {
             let call = std::mem::replace(expr.as_mut(), Expr::Null);
             **expr = integer_width_cast(call, width);
+        }
+    } else if super::temporal_arrays::element_read(expr.as_ref(), types).as_ref()
+        == Some(&*data_type)
+    {
+        // The cast reads the element itself.
+        if let Expr::ArraySubscript { array, subscripts } = expr.as_mut() {
+            super::array_subscripts::validate(array, subscripts, types, catalog, context)?;
         }
     } else {
         validate_expression(expr, types, catalog, context)?;

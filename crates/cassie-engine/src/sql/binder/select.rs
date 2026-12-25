@@ -1,12 +1,11 @@
 use super::table_functions::bind as bind_table_function;
 pub(super) use super::table_functions::columns as table_function_columns;
 use super::{
-    mem, qualified_fields, resolve_relation_path, validate_distinct_on_order_prefix,
-    validate_expression_in_scope, validate_expression_operand_families,
-    validate_expression_references, validate_functions, validate_order_by_references,
-    validate_projection_references, validate_select_operand_families, virtual_views,
-    BindingContext, Catalog, CteQuery, CteScope, DataType, HashMap, HashSet, QuerySource,
-    QueryStatement, Schema, SelectItem, SelectSet, SelectStatement,
+    mem, qualified_fields, resolve_relation_path, validate_expression_in_scope,
+    validate_expression_operand_families, validate_expression_references, validate_functions,
+    validate_order_by_references, validate_projection_references, validate_select_operand_families,
+    virtual_views, BindingContext, Catalog, CteQuery, CteScope, DataType, HashMap, HashSet,
+    QuerySource, QueryStatement, Schema, SelectItem, SelectSet, SelectStatement,
 };
 use crate::sql::ast::IdentifierPath;
 use crate::sql::ast::{Expr, JoinKind, TableSampleMethod};
@@ -14,6 +13,7 @@ use crate::types::row_identity::{
     is_legacy_id_column, is_row_identity_column, LEGACY_ID_COLUMN, ROW_IDENTITY_COLUMN,
 };
 use cassie_runtime::CassieError;
+pub(super) use cte_columns::bind_declarations;
 
 use std::borrow::Cow;
 
@@ -82,7 +82,10 @@ pub(super) fn bind_select_with_lateral_fields(
     }
     let grouped_fields = (!lateral_fields.is_empty()).then(|| own_fields.clone());
     let known_fields = super::references::fields_with_outer_scope(own_fields, lateral_fields);
-    if lateral_fields.is_empty() {
+    if let Some(own_fields) = &grouped_fields {
+        let fields = (&known_fields, own_fields);
+        super::quoted_relations::strip_correlated_own_qualifiers(&mut select, fields, &scope);
+    } else {
         super::own_qualifier::strip_select_own_qualifiers(&mut select, catalog, context);
     }
 
@@ -95,16 +98,18 @@ pub(super) fn bind_select_with_lateral_fields(
 
     let projection_aliases =
         super::grouped_projection::prepare(&mut select, &known_fields, catalog, &scope)?;
+    if set.is_some() {
+        super::aliases::order_outputs::place_set_order_names(&mut select, &known_fields)?;
+    }
     validate_bound_select_references(
         &select,
         (&known_fields, grouped_fields.as_ref()),
         &projection_aliases,
         super::references::ReferenceScope::new(&scope, catalog, context),
     )?;
-    // A set operation orders its result, so its keys are matched as they stand.
-    if set.is_some() {
-        validate_distinct_on_order_prefix(&select.distinct_on, &select.order)?;
-    } else {
+    // The `ORDER BY` of a set operation orders its result, not what its first
+    // query is distinct on.
+    if set.is_none() {
         super::aliases::order_outputs::order_by_distinct_keys(&mut select, &known_fields)?;
     }
     super::boolean_contexts::validate_select(&mut select, catalog, context, outer_scope)?;
@@ -137,7 +142,8 @@ fn bind_set_operand(
         right: Box::new(right),
     }));
     super::set_width::validate_set_operand_widths(select, catalog)?;
-    super::set_width::validate_set_operand_types(select, catalog, context, scope)
+    super::set_width::validate_set_operand_types(select, catalog, context, scope)?;
+    super::set_width::convert_set_instants(select, catalog, context, scope)
 }
 
 /// Checks the names of `select` against all known fields and, when some of

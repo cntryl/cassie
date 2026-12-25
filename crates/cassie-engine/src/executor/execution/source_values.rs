@@ -160,6 +160,11 @@ pub(in crate::executor::execution) fn scratch_bytes(
     let own = match expression {
         Expr::StringLiteral(text) => text.len(),
         Expr::Param(index) => params.get(*index).map_or(Ok(0), value_clone_bytes)?,
+        // The value is there with its blanks and is not padded again.
+        Expr::Cast {
+            identity: crate::sql::ast::CastIdentity::Carried,
+            ..
+        } => 0,
         Expr::Cast {
             data_type:
                 crate::types::DataType::Char {

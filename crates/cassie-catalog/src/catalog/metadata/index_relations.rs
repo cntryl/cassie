@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::Catalog;
 use crate::catalog::{
-    canonical_relation_name, local_name, name_matches, parse_name, IndexMeta, ParsedName,
-    RelationId,
+    canonical_relation_name, local_name, name_matches, parse_name, CollectionMeta, IndexMeta,
+    ParsedName, RelationId,
 };
 
 pub(super) fn rename_scoped_index_name(
@@ -63,6 +63,32 @@ impl Catalog {
             .and_then(|projection| projection.materialized)
             .as_ref()
             .is_some_and(crate::catalog::is_sql_materialized_view)
+    }
+
+    /// The collections that PostgreSQL's catalogs list as tables: all but the
+    /// ones that hold the rows of a materialized view.
+    #[must_use]
+    pub fn list_table_collections_canonical(&self) -> Vec<CollectionMeta> {
+        let view_storage = self
+            .list_projection_metadata()
+            .into_iter()
+            .filter_map(|projection| {
+                let materialized = projection
+                    .materialized
+                    .filter(crate::catalog::is_sql_materialized_view)?;
+                Some(
+                    projection
+                        .versions
+                        .into_iter()
+                        .map(|version| version.output_collection)
+                        .chain([materialized.output_collection]),
+                )
+            })
+            .flatten()
+            .collect::<HashSet<_>>();
+        let mut collections = self.list_collections_canonical();
+        collections.retain(|collection| !view_storage.contains(&collection.name));
+        collections
     }
 
     pub fn materialized_view_output_collection(&self, relation: &str) -> Option<String> {

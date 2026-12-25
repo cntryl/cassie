@@ -4,7 +4,9 @@
 //! processed in order: each matched pair takes the first `WHEN MATCHED` clause
 //! whose condition holds, and an unmatched source row the first `WHEN NOT
 //! MATCHED [BY TARGET]` clause. Target rows no source row matched then take
-//! the first `WHEN NOT MATCHED BY SOURCE` clause. A target row that a second
+//! the first `WHEN NOT MATCHED BY SOURCE` clause. Where the statement also
+//! inserts, the deletes among these run before the source rows, so that an
+//! inserted row can take a key that a delete frees. A target row that a second
 //! source row would update or delete again raises 21000. All actions run in the
 //! statement's mutation batch, so any failure leaves no partial effect.
 
@@ -26,6 +28,7 @@ use crate::sql::ast::{
     InsertSource, InsertStatement, MergeAction, MergeClause, MergeMatch, MergeStatement,
     MERGE_ACTION_COLUMN,
 };
+use crate::types::DataType;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;
 
@@ -106,8 +109,13 @@ pub(in crate::executor::execution) fn execute_merge(
     } else {
         target_rows(&scope, &statement.table)?
     };
-    let prepared_row_subqueries =
-        prepare_merge_row_subqueries(&scope, statement, &outer_qualifiers)?;
+    let target = JoinedTarget::new(
+        &statement.table,
+        &qualifier,
+        &schema,
+        Some(&statement.source),
+    );
+    let prepared_row_subqueries = prepare_merge_row_subqueries(&scope, statement, &target, source)?;
     let returning_schema = joined_returning_schema(
         &schema,
         &qualifier,
@@ -129,12 +137,7 @@ pub(in crate::executor::execution) fn execute_merge(
     })?;
     let on = PairCondition::of(&scope, Some(&statement.on));
     let mut run = MergeRun {
-        target: JoinedTarget::new(
-            &statement.table,
-            &qualifier,
-            &schema,
-            Some(&statement.source),
-        ),
+        target,
         scope,
         statement,
         source,
@@ -153,6 +156,32 @@ pub(in crate::executor::execution) fn execute_merge(
     }
     let affected = run.affected;
     run.returning.finish(affected)
+}
+
+/// Whether the foreign keys of `table` lead back to it, through other tables
+/// or directly.
+fn references_itself(catalog: &crate::catalog::Catalog, table: &str) -> bool {
+    let mut reached: Vec<String> = Vec::new();
+    let mut pending = vec![table.to_owned()];
+    while let Some(next) = pending.pop() {
+        for parent in catalog
+            .get_constraints(&next)
+            .into_iter()
+            .filter_map(|constraint| constraint.references_table)
+        {
+            if crate::catalog::name_matches(&parent, table) {
+                return true;
+            }
+            if !reached
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(&parent))
+            {
+                reached.push(parent.clone());
+                pending.push(parent);
+            }
+        }
+    }
+    false
 }
 
 fn prepare_merge_statement(
@@ -238,18 +267,16 @@ fn merge_subqueries<'a>(
 fn prepare_merge_row_subqueries(
     scope: &ExecutionScope<'_>,
     statement: &MergeStatement,
-    outer_qualifiers: &HashSet<String>,
+    target: &JoinedTarget<'_>,
+    source: &SourceRows,
 ) -> Result<Vec<Vec<super::dml_row_subquery::PreparedRowSubquery>>, QueryError> {
+    let written = super::dml_row_subquery::WrittenRow::new(target, source);
     statement
         .clauses
         .iter()
         .map(|clause| match &clause.action {
             MergeAction::Update { row_subqueries, .. } => {
-                super::dml_row_subquery::prepare_row_subqueries(
-                    scope,
-                    row_subqueries,
-                    outer_qualifiers,
-                )
+                super::dml_row_subquery::prepare_row_subqueries(scope, row_subqueries, &written)
             }
             _ => Ok(Vec::new()),
         })
@@ -266,47 +293,115 @@ impl<'a> MergeRun<'a> {
             Some(&self.statement.on),
         )?;
         let mut matched_targets = vec![false; self.targets.len()];
+        for &target_index in matches.iter().flatten() {
+            matched_targets[target_index] = true;
+        }
+        let unmatched = if self.has_by_source_clause() {
+            matched_targets
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, matched)| (!matched).then_some(index))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let by_source = self.delete_by_source_first(unmatched)?;
         for (source_index, target_indexes) in matches.iter().enumerate() {
             if target_indexes.is_empty() {
                 self.not_matched_by_target(source_index)?;
             }
             for &target_index in target_indexes {
-                matched_targets[target_index] = true;
                 self.matched(target_index, Some(source_index), MergeMatch::Matched)?;
             }
         }
-        if self.has_by_source_clause() {
-            for (target_index, matched) in matched_targets.into_iter().enumerate() {
-                if !matched {
-                    self.matched(target_index, None, MergeMatch::NotMatchedBySource)?;
-                }
-            }
-        }
-        Ok(())
+        self.apply_by_source(by_source)
     }
 
     fn apply_admitted_pairs(&mut self, join: &AdmittedJoin) -> Result<(), QueryError> {
         let current = join.current_indexes(&self.targets, self.scope.controls)?;
         let mut initially_matched = vec![false; current.len()];
+        for &initial_index in join.matches.iter().flatten() {
+            initially_matched[initial_index] = true;
+        }
         let by_source = self.has_by_source_clause();
+        let unmatched = if by_source {
+            current
+                .iter()
+                .zip(initially_matched)
+                .filter_map(|(current_index, matched)| current_index.filter(|_| !matched))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let remaining = self.delete_by_source_first(unmatched)?;
         for (source_index, target_indexes) in join.matches.iter().enumerate() {
             if target_indexes.is_empty() {
                 self.not_matched_by_target(source_index)?;
             }
             for &initial_index in target_indexes {
-                initially_matched[initial_index] = true;
                 let current = current[initial_index];
                 self.recheck_pair(current, source_index, &join.selected, by_source)?;
             }
         }
-        if by_source {
-            for (current_index, matched) in current.into_iter().zip(initially_matched) {
-                if let (Some(index), false) = (current_index, matched) {
-                    self.matched(index, None, MergeMatch::NotMatchedBySource)?;
+        self.apply_by_source(remaining)
+    }
+
+    /// Where a delete can free a key for an insert, runs the `BY SOURCE`
+    /// deletes of the `unmatched` targets now. Returns the targets still to
+    /// act on, with the clause already chosen for them, so that no condition
+    /// is evaluated twice.
+    fn delete_by_source_first(
+        &mut self,
+        unmatched: Vec<usize>,
+    ) -> Result<Vec<(usize, Option<usize>)>, QueryError> {
+        if unmatched.is_empty() || !self.deletes_free_keys() {
+            return Ok(unmatched.into_iter().map(|index| (index, None)).collect());
+        }
+        let mut remaining = Vec::new();
+        for target_index in unmatched {
+            check_timeout(self.scope.controls)?;
+            let row = self.pair_row(target_index, None);
+            let Some((clause_index, clause)) =
+                self.select_clause(MergeMatch::NotMatchedBySource, &row)?
+            else {
+                continue;
+            };
+            if matches!(clause.action, MergeAction::Delete) {
+                self.apply_clause(target_index, None, clause_index, &row)?;
+            } else {
+                remaining.push((target_index, Some(clause_index)));
+            }
+        }
+        Ok(remaining)
+    }
+
+    fn apply_by_source(&mut self, targets: Vec<(usize, Option<usize>)>) -> Result<(), QueryError> {
+        for (target_index, chosen) in targets {
+            match chosen {
+                Some(clause_index) => {
+                    let row = self.pair_row(target_index, None);
+                    self.apply_clause(target_index, None, clause_index, &row)?;
                 }
+                None => self.matched(target_index, None, MergeMatch::NotMatchedBySource)?,
             }
         }
         Ok(())
+    }
+
+    /// Whether a row that is deleted `BY SOURCE` can free a key for a row the
+    /// statement inserts. Not where the foreign keys of the table lead back to
+    /// it: the delete could then reach a row that an inserted one references,
+    /// and the statement keeps its order.
+    fn deletes_free_keys(&self) -> bool {
+        let clauses = &self.statement.clauses;
+        clauses
+            .iter()
+            .any(|clause| matches!(clause.action, MergeAction::Insert { .. }))
+            && clauses.iter().any(|clause| {
+                clause.kind == MergeMatch::NotMatchedBySource
+                    && matches!(clause.action, MergeAction::Delete)
+            })
+            && !references_itself(&self.scope.cassie.catalog, &self.statement.table)
     }
 
     fn recheck_pair(
@@ -383,6 +478,17 @@ impl<'a> MergeRun<'a> {
         Ok(None)
     }
 
+    /// The target row beside the source row it matched, if any.
+    fn pair_row(&self, target_index: usize, source_index: Option<usize>) -> BatchRow {
+        combined_row(
+            &self.target,
+            Some(&self.targets[target_index]),
+            self.source,
+            self.source_row(source_index),
+            Vec::new(),
+        )
+    }
+
     fn matched(
         &mut self,
         target_index: usize,
@@ -390,16 +496,23 @@ impl<'a> MergeRun<'a> {
         kind: MergeMatch,
     ) -> Result<(), QueryError> {
         check_timeout(self.scope.controls)?;
-        let row = combined_row(
-            &self.target,
-            Some(&self.targets[target_index]),
-            self.source,
-            self.source_row(source_index),
-            Vec::new(),
-        );
-        let Some((clause_index, clause)) = self.select_clause(kind, &row)? else {
+        let row = self.pair_row(target_index, source_index);
+        let Some((clause_index, _)) = self.select_clause(kind, &row)? else {
             return Ok(());
         };
+        self.apply_clause(target_index, source_index, clause_index, &row)
+    }
+
+    /// Runs the action of the chosen clause on a target row.
+    fn apply_clause(
+        &mut self,
+        target_index: usize,
+        source_index: Option<usize>,
+        clause_index: usize,
+        row: &BatchRow,
+    ) -> Result<(), QueryError> {
+        let statement: &'a MergeStatement = self.statement;
+        let clause = &statement.clauses[clause_index];
         if matches!(clause.action, MergeAction::DoNothing) {
             return Ok(());
         }
@@ -420,7 +533,7 @@ impl<'a> MergeRun<'a> {
                     &self.scope,
                     &self.target,
                     &row_id,
-                    &row,
+                    row,
                     &RowChange {
                         assignments,
                         array_targets: &[],
@@ -521,6 +634,15 @@ impl<'a> MergeRun<'a> {
         Ok(())
     }
 
+    fn column_type(&self, column: &str) -> Option<&DataType> {
+        self.target
+            .schema
+            .fields
+            .iter()
+            .find(|field| field.name == column)
+            .map(|field| &field.data_type)
+    }
+
     /// Evaluates `INSERT` values; a `DEFAULT` value leaves its column to the
     /// column default.
     fn insert_values(
@@ -551,12 +673,16 @@ impl<'a> MergeRun<'a> {
             if value.is_default_assignment() {
                 continue;
             }
-            kept_values.push(super::dml_subqueries::evaluate_joined(
-                &self.scope,
-                &self.subqueries,
-                row,
-                value,
-            )?);
+            let evaluated =
+                super::dml_subqueries::evaluate_joined(&self.scope, &self.subqueries, row, value)?;
+            // A quoted constant takes the type of its column, as in `INSERT`.
+            let evaluated = match self.column_type(&column) {
+                Some(data_type) if matches!(value, Expr::StringLiteral(_)) => {
+                    super::unknown_literal_value(evaluated, data_type, self.scope.session)?
+                }
+                _ => evaluated,
+            };
+            kept_values.push(evaluated);
             kept_columns.push(column);
         }
         Ok((kept_columns, kept_values))

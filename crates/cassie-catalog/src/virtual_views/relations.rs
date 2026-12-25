@@ -75,7 +75,7 @@ pub fn rows(catalog: &Catalog, name: &str, database: Option<&str>) -> Option<Vec
     let mut rows = match name {
         "pg_catalog.pg_tables" => {
             catalog
-                .list_collections_canonical()
+                .list_table_collections_canonical()
                 .into_iter()
                 .filter(|table| visible(&table.name, database))
                 .map(|table| {

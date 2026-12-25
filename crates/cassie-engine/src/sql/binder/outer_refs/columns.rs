@@ -85,7 +85,7 @@ impl Listed {
 
 /// The relations that the qualifier of `name` means: those of exactly that
 /// name, else those of that name in another case. All of them for a bare name.
-fn named<'r>(relations: &'r [Relation], name: &str) -> Vec<&'r Relation> {
+pub(super) fn named<'r>(relations: &'r [Relation], name: &str) -> Vec<&'r Relation> {
     let Some(qualifier) = ColumnIdentifierPath::parse(name)
         .ok()
         .filter(ColumnIdentifierPath::is_qualified)

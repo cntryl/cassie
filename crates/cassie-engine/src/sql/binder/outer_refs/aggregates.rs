@@ -1,10 +1,12 @@
 //! An aggregate whose arguments read only columns of an enclosing query belongs
-//! to that query. Cassie runs no such aggregate: it is refused where PostgreSQL
-//! refuses it, and elsewhere unless one row of each group answers as all do.
+//! to that query. It is refused where PostgreSQL refuses it. Cassie computes it
+//! only where one row of each group answers as all do, in a subquery of its own
+//! that reads one row, so that it is a constant beside the rows around it.
 
 use super::{is_bare_id, Level, Walk};
 use crate::sql::ast::{
-    AggregateQuantifier, Expr, FunctionCall, QuerySource, SelectItem, SelectStatement,
+    AggregateQuantifier, Expr, FunctionCall, QuerySource, QueryStatement, SelectItem,
+    SelectStatement, SubqueryExpr, SubqueryKind,
 };
 use crate::sql::functions::is_aggregate_function;
 use crate::sql::ColumnIdentifierPath;
@@ -69,6 +71,24 @@ pub(super) fn reads_one_row(select: &SelectStatement) -> bool {
         && select.set.is_none()
 }
 
+/// `(SELECT call)`: `call` computed over the outer row alone.
+pub(super) fn alone(call: &FunctionCall) -> Result<Expr, CassieError> {
+    let mut query = crate::sql::parser::parse_statement("SELECT NULL")
+        .map_err(|error| CassieError::Planner(error.to_string()))?;
+    if let QueryStatement::Select(select) = &mut query.statement {
+        select.projection = vec![SelectItem::Function {
+            function: call.clone(),
+            alias: None,
+        }];
+    }
+    // Two subqueries are told apart by their texts.
+    query.raw_sql = format!("SELECT {call:?}");
+    Ok(Expr::Subquery(Box::new(SubqueryExpr::new(
+        SubqueryKind::Scalar,
+        query,
+    ))))
+}
+
 /// Whether the two names mean one column, as far as their qualifiers tell.
 fn same_column(key: &str, name: &str) -> bool {
     let (Ok(key), Ok(name)) = (
@@ -103,17 +123,18 @@ fn answers_alike(call: &FunctionCall, keys: &[String]) -> bool {
 
 impl Walk<'_> {
     /// Walks the arguments of `call`, and refuses it where it is an aggregate of
-    /// an enclosing query that Cassie would answer otherwise.
+    /// an enclosing query that Cassie would answer otherwise. Returns whether
+    /// it is one that has to be computed [`alone`].
     pub(super) fn call(
         &mut self,
         call: &mut FunctionCall,
         local: &Level,
-    ) -> Result<(), CassieError> {
+    ) -> Result<bool, CassieError> {
         // At the top level there is no enclosing query it could belong to.
         if self.enclosing.is_empty() || !is_aggregate_function(&call.name) {
-            return call
-                .expressions_mut()
-                .try_for_each(|expr| self.expr(expr, local));
+            call.expressions_mut()
+                .try_for_each(|expr| self.expr(expr, local))?;
+            return Ok(false);
         }
         let depth = self.enclosing.len();
         self.readings.push(Reading {
@@ -128,10 +149,10 @@ impl Walk<'_> {
         let reading = self.readings.pop();
         walked?;
         let Some(reading) = reading.filter(|reading| !reading.unknown) else {
-            return Ok(());
+            return Ok(false);
         };
         let Some(level) = reading.nearest.filter(|level| *level < depth) else {
-            return Ok(());
+            return Ok(false);
         };
         match &self.enclosing[level].clause {
             // PostgreSQL looks up the arguments before it places the aggregate.
@@ -145,10 +166,10 @@ impl Walk<'_> {
                 },
                 CassieError::AmbiguousColumn,
             )),
-            Clause::With(keys) if local.single && answers_alike(call, keys) => Ok(()),
+            Clause::With(keys) if answers_alike(call, keys) => Ok(!local.single),
             Clause::With(_) => Err(CassieError::Unsupported(
                 "an aggregate of an enclosing query is supported only over its grouping columns, \
-                 where repeated rows do not change it, in a subquery without FROM or conditions"
+                 where repeated rows do not change it"
                     .to_owned(),
             )),
         }

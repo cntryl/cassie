@@ -6,7 +6,7 @@ use std::time::Instant;
 use crate::app::Cassie;
 use crate::catalog::canonical_relation_name;
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use crate::executor::batch::flatten_batches;
+use crate::executor::batch::{flatten_batches, BatchRow};
 use crate::sql::{bind, parse_statement, QuerySource, QueryStatement};
 use crate::types::Value;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -117,6 +117,7 @@ fn observe(fixture: &Fixture, dense: bool, reverse: bool) -> Observation {
             left: left_key.to_owned(),
             right: right_key.to_owned(),
             domain,
+            temporal: None,
         },
         on: &on,
         left_scan_fields: vec!["k".into()],
@@ -148,27 +149,23 @@ fn observe(fixture: &Fixture, dense: bool, reverse: bool) -> Observation {
     let result = joined
         .and_then(|joined| finish_retained_join(&env, joined))
         .map_err(CassieError::from);
-    let mut values = Vec::new();
-    let live_output;
-    match result {
+    let (values, live_output) = match result {
         Ok((batches, _text)) => {
             let rows = flatten_batches(batches);
-            live_output = controls.current_query_memory_bytes();
-            for row in &rows {
-                let integer = row
-                    .get(&format!("{}.k", fixture.integer))
-                    .expect("original integer")
-                    .clone();
-                let float = row
-                    .get(&format!("{}.k", fixture.float))
-                    .expect("original float")
-                    .clone();
-                values.push((integer, float));
-            }
-            drop(rows);
+            let live_output = controls.current_query_memory_bytes();
+            let value = |row: &BatchRow, table: &str| {
+                row.get(&format!("{table}.k"))
+                    .expect("original key")
+                    .clone()
+            };
+            let values = rows
+                .iter()
+                .map(|row| (value(row, &fixture.integer), value(row, &fixture.float)))
+                .collect();
+            (values, live_output)
         }
         Err(error) => panic!("unexpected stream failure: {error}"),
-    }
+    };
     Observation {
         rows: values,
         source_calls: source_calls.get(),

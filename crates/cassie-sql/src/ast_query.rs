@@ -514,6 +514,9 @@ pub enum CastIdentity {
     Scalar,
     /// NUMERIC/DECIMAL has no qualified exact carrier in the current runtime.
     Numeric,
+    /// The operand has the type already. Nothing is converted; the cast says
+    /// what a parameter holds.
+    Carried,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -618,16 +621,31 @@ impl<A> Expr<A> {
             Self::Function(function) => function.name.clone(),
             Self::Cast {
                 expr, data_type, ..
-            } => match expr.as_ref() {
-                Self::Column(_) | Self::Function(_) => expr.implicit_output_name(),
-                _ => Self::cast_output_name(data_type),
-            },
+            } => {
+                if expr.names_its_casts() {
+                    expr.implicit_output_name()
+                } else {
+                    Self::cast_output_name(data_type)
+                }
+            }
             Self::Collate { expr, .. } | Self::ArraySubscript { array: expr, .. } => {
                 expr.implicit_output_name()
             }
             Self::Case { .. } => "case".to_owned(),
             Self::Exists(_) => "exists".to_owned(),
             _ => "?column?".to_owned(),
+        }
+    }
+
+    /// Whether a cast of this expression keeps its name, as in `PostgreSQL`: it
+    /// reads a column or calls a function.
+    fn names_its_casts(&self) -> bool {
+        match self {
+            Self::Column(_) | Self::Function(_) => true,
+            Self::Cast { expr, .. }
+            | Self::Collate { expr, .. }
+            | Self::ArraySubscript { array: expr, .. } => expr.names_its_casts(),
+            _ => false,
         }
     }
 

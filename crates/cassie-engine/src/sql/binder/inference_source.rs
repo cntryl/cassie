@@ -359,7 +359,7 @@ pub(in crate::sql::binder) fn infer_select_source_fields(
             super::CteQuery::Simple(statement) => statement,
             super::CteQuery::Recursive { base, .. } => base,
         };
-        if let Some(body) = super::cte_bodies::select_view(query) {
+        if let Some(body) = super::super::cte_bodies::select_view(query) {
             let mut fields = infer_select_source_fields(
                 body,
                 catalog,
@@ -466,13 +466,39 @@ pub(in crate::sql::binder) fn infer_select_source_fields(
             parameter_types,
             outer_fields,
         )?;
-        for (left, right) in fields.iter_mut().zip(right) {
+        fields = merge_set_source_fields(fields, right);
+    }
+    Ok(fields)
+}
+
+fn merge_set_source_fields(left: Vec<SourceField>, right: Vec<SourceField>) -> Vec<SourceField> {
+    let visible = right
+        .iter()
+        .filter(|field| !field.hidden)
+        .cloned()
+        .collect::<Vec<_>>();
+    let hidden = right
+        .iter()
+        .filter(|field| field.hidden)
+        .cloned()
+        .collect::<Vec<_>>();
+    let (mut visible, mut hidden) = (visible.into_iter(), hidden.into_iter());
+    left.into_iter()
+        .filter_map(|mut left| {
+            let matching = if left.hidden {
+                hidden.next()
+            } else {
+                visible.next()
+            };
+            let Some(right) = matching else {
+                return (!left.hidden).then_some(left);
+            };
             if let Some(data_type) = super::resolved_set_type(&left.data_type, &right.data_type) {
                 left.data_type = data_type;
             }
-        }
-    }
-    Ok(fields)
+            Some(left)
+        })
+        .collect()
 }
 
 fn infer_join_source_schemas(
@@ -705,5 +731,43 @@ mod tests {
         assert!(fields[0].hidden);
         assert!(!fields[0].lookup_visible);
         assert_eq!(fields[1].visible, "name");
+    }
+
+    #[test]
+    fn should_pair_union_visible_fields_and_preserve_matching_identity_only() {
+        // Arrange
+        let catalog = Catalog::new();
+        catalog.register_collection("items", vec![("value".into(), DataType::Int)]);
+        catalog.register_collection("wide_items", vec![("value".into(), DataType::BigInt)]);
+        let query = |sql: &str| {
+            let parsed = crate::sql::parse_statement(sql).expect("UNION select");
+            let crate::sql::ast::QueryStatement::Select(select) = parsed.statement else {
+                panic!("expected SELECT");
+            };
+            infer_select_source_fields(
+                &select,
+                &catalog,
+                &HashMap::new(),
+                &HashMap::new(),
+                &[],
+                None,
+            )
+            .expect("UNION source fields")
+        };
+
+        // Act
+        let preserved = query("SELECT * FROM items UNION SELECT * FROM wide_items");
+        let visible_only = query("SELECT * FROM items UNION SELECT value FROM items");
+
+        // Assert
+        assert_eq!(preserved.len(), 2);
+        assert!(preserved[0].hidden);
+        assert_eq!(preserved[0].data_type, DataType::Text);
+        assert_eq!(preserved[1].visible, "value");
+        assert_eq!(preserved[1].data_type, DataType::BigInt);
+        assert_eq!(visible_only.len(), 1);
+        assert!(!visible_only[0].hidden);
+        assert_eq!(visible_only[0].visible, "value");
+        assert_eq!(visible_only[0].data_type, DataType::Int);
     }
 }

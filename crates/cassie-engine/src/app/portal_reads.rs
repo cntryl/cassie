@@ -68,7 +68,7 @@ impl Cassie {
         }
         Ok(Some(PortalReadSpec {
             collection: collection.to_string(),
-            projection: physical.logical.projection,
+            projection: physical.logical.projection.clone(),
             source_fields,
             includes_wildcard,
             traversal: if physical.logical.limit_value().is_some()
@@ -211,7 +211,7 @@ mod tests {
         // Assert
         assert_eq!(spec.source_fields, ["second_col"]);
         assert!(matches!(
-            &spec.projection,
+            spec.projection.as_slice(),
             [SelectItem::Column { name, .. }] if name == "second_col"
         ));
     }

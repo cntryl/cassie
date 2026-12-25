@@ -7,8 +7,7 @@ use super::mutations::{
 };
 use crate::sql::ast::{CommonTableExpression, MutationSourceField, QuerySource};
 use crate::sql::{projection_slot, ColumnIdentifierPath};
-use crate::types::row_identity::{is_row_identity_column, ROW_IDENTITY_COLUMN};
-use crate::types::DataType;
+use crate::types::row_identity::is_row_identity_column;
 use cassie_runtime::CassieError;
 
 /// Lists the columns of each relation of a write's `source`. Binding it into
@@ -36,23 +35,22 @@ pub(super) fn source_leaves(
             alias,
             column_aliases,
         } => {
-            let columns = match bound {
-                Some(QuerySource::Aliased {
-                    source: derived,
-                    column_aliases: names,
-                    ..
-                }) if matches!(**derived, QuerySource::Subquery { .. }) => {
-                    named_columns(derived_columns((inner, derived), ctes, catalog)?, names)
+            if let Some(QuerySource::Aliased {
+                source: derived,
+                column_aliases: names,
+                ..
+            }) = bound
+            {
+                if matches!(**derived, QuerySource::Subquery { .. }) {
+                    return push_derived(out, alias, ((inner, derived), names), ctes, catalog);
                 }
-                _ => {
-                    let inner = found(inner)?;
-                    let columns = leaf_columns(&inner, ctes, catalog)?;
-                    if column_aliases.is_empty() {
-                        columns
-                    } else {
-                        listed_columns(&inner, columns, column_aliases, ctes, catalog)
-                    }
-                }
+            }
+            let inner = found(inner)?;
+            let columns = leaf_columns(&inner, ctes, catalog)?;
+            let columns = if column_aliases.is_empty() {
+                columns
+            } else {
+                listed_columns(&inner, columns, column_aliases, ctes, catalog)
             };
             push_leaf(out, alias, columns);
             Ok(())
@@ -68,12 +66,10 @@ pub(super) fn source_leaves(
             Ok(())
         }
         QuerySource::Subquery { alias, .. } => {
-            let columns = match bound {
-                Some(derived @ QuerySource::Subquery { .. }) => {
-                    named_columns(derived_columns((source, derived), ctes, catalog)?, &[])
-                }
-                _ => leaf_columns(&found(source)?, ctes, catalog)?,
-            };
+            if let Some(derived @ QuerySource::Subquery { .. }) = bound {
+                return push_derived(out, alias, ((source, derived), &[]), ctes, catalog);
+            }
+            let columns = leaf_columns(&found(source)?, ctes, catalog)?;
             push_leaf(out, alias, columns);
             Ok(())
         }
@@ -91,41 +87,49 @@ pub(super) fn source_leaves(
     }
 }
 
-/// The columns of a derived table, given as written and as `bound`, with `_id`
-/// for a hidden row identity. Binding calls the one of a `relation.*` `id`.
-fn derived_columns(
-    (written, bound): (&QuerySource, &QuerySource),
+/// Lists the columns of a derived table, given as written and as `bound`, under
+/// the `names` of its bound column list. A hidden row identity is listed as
+/// hidden: binding calls the one of a `relation.*` `id` and any other `_id`.
+fn push_derived(
+    out: &mut Vec<MutationSourceField>,
+    alias: &str,
+    ((written, bound), names): ((&QuerySource, &QuerySource), &[String]),
     ctes: &[CommonTableExpression],
     catalog: &Catalog,
-) -> Result<Vec<(String, DataType)>, CassieError> {
-    let mut fields = wildcard::held_star_fields(bound, ctes, catalog, &HashMap::new(), &[])?;
+) -> Result<(), CassieError> {
+    let fields = wildcard::held_star_fields(bound, ctes, catalog, &HashMap::new(), &[])?;
     let starred = matches!(written, QuerySource::Subquery { select, .. }
         if column_list::has_star(&select.projection));
-    if starred {
-        for index in identity_origin::bound_positions(bound, fields.len(), ctes, catalog) {
-            fields[index].name = ROW_IDENTITY_COLUMN.to_owned();
-        }
+    let identities = if starred {
+        identity_origin::bound_positions(bound, fields.len(), ctes, catalog)
+    } else {
+        Vec::new()
+    };
+    let columns = fields.into_iter().enumerate().map(|(index, field)| {
+        let listed = names.get(index).cloned();
+        let name = listed.unwrap_or_else(|| ColumnIdentifierPath::stored_field_key(&field.name));
+        (name, field.data_type)
+    });
+    let start = out.len();
+    push_leaf(out, alias, columns.collect());
+    for (index, field) in out[start..].iter_mut().enumerate() {
+        field.hidden = is_row_identity_column(&field.column)
+            || (index >= names.len() && identities.contains(&index));
     }
-    Ok(fields
-        .into_iter()
-        .map(|field| {
-            (
-                ColumnIdentifierPath::stored_field_key(&field.name),
-                field.data_type,
-            )
-        })
-        .collect())
+    Ok(())
 }
 
-/// The `columns` of a derived table under the `names` of its bound column list.
-/// A hidden row identity, `_id` in both, is no column that a write can name.
-fn named_columns(columns: Vec<(String, DataType)>, names: &[String]) -> Vec<(String, DataType)> {
-    let mut names = names.iter();
-    columns
-        .into_iter()
-        .map(|(column, data_type)| (names.next().cloned().unwrap_or(column), data_type))
-        .filter(|(column, _)| !is_row_identity_column(column))
-        .collect()
+/// The columns among the `held` ones that a write can name, and the name that
+/// reads each of them from the bound source, which has the hidden ones too.
+pub(super) fn readable_columns(
+    held: Vec<MutationSourceField>,
+) -> (Vec<MutationSourceField>, Vec<String>) {
+    let visible = held.iter().filter(|field| !field.hidden);
+    let names = visible
+        .map(|field| column_reference(field, &held))
+        .collect();
+    let fields = held.into_iter().filter(|field| !field.hidden).collect();
+    (fields, names)
 }
 
 /// The name that reads `field`, one of the source columns `fields`. Columns of

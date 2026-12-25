@@ -10,7 +10,7 @@ use super::super::{
     bind_select, coalesce_results::ResultTypes, resolve_relation_path, virtual_views, wildcard,
     BindingContext, Catalog, CollectionSchema, CteScope, Expr, HashMap, HashSet, SelectItem,
 };
-use super::source_columns::{column_reference, source_leaves};
+use super::source_columns::{column_reference, readable_columns, source_leaves};
 use super::write_names::{self, Write};
 use crate::sql::ast::{
     CommonTableExpression, IdentifierPath, MergeAction, MergeStatement, MutationSource,
@@ -156,13 +156,14 @@ pub(super) fn bind_mutation_source(
     source.source = written.source.clone();
     let ctes = written.ctes.clone();
     let discovered = bind_select(written, catalog, &outer, context)?;
-    let mut fields = Vec::new();
+    let mut held = Vec::new();
     source_leaves(
         (&source.source, Some(&discovered.source)),
         &discovered.ctes,
         (catalog, context),
-        &mut fields,
+        &mut held,
     )?;
+    let (mut fields, names) = readable_columns(held);
     refuse_repeated_target(&fields, qualifier)?;
     let ambiguous = catalog
         .get_schema(table)
@@ -174,8 +175,13 @@ pub(super) fn bind_mutation_source(
     let mut select = select_over(source.source.clone(), ctes);
     select.projection = fields
         .iter()
-        .map(|field| SelectItem::Column {
-            name: column_reference(field, &fields),
+        .enumerate()
+        .map(|(index, field)| SelectItem::Column {
+            // The row identities that the write names come after the columns.
+            name: names
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| field.qualified_name()),
             alias: Some(field.qualified_name()),
         })
         .collect();

@@ -281,9 +281,23 @@ fn apply_field_constraint(
         "key" => return Err(SqlError::new("KEY without PRIMARY".to_string())),
         "default" => {
             *saw_constraint = true;
-            let value = parts
+            let mut value = parts
                 .next()
                 .ok_or_else(|| SqlError::new("DEFAULT requires a value".into()))?;
+            while let Some(operator) = parts.next_if(|token| {
+                matches!(
+                    token.as_str(),
+                    "||" | "+" | "-" | "*" | "/" | "%" | "^" | "::"
+                )
+            }) {
+                let operand = parts
+                    .next()
+                    .ok_or_else(|| SqlError::syntax("DEFAULT requires an operand".into()))?;
+                value.push(' ');
+                value.push_str(&operator);
+                value.push(' ');
+                value.push_str(&operand);
+            }
             apply_default_constraint(constraint, &value)?;
         }
         "references" => {

@@ -31,7 +31,7 @@ pub(super) fn parse_check_constraint(raw: &str) -> Result<ConstraintCheck, SqlEr
 
     let (left, op, right, value_cast) = parse_simple_comparison(inner).ok_or_else(|| {
         non_finite_identifier(inner)
-            .unwrap_or_else(|| SqlError::new("unsupported CHECK expression".to_string()))
+            .unwrap_or_else(|| SqlError::unsupported("unsupported CHECK expression".to_string()))
     })?;
 
     if left.starts_with('(') {

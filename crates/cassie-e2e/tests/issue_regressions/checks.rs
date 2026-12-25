@@ -121,6 +121,8 @@ fn should_keep_casts_in_check_rules() {
         sql("INSERT INTO c1 VALUES (3)").fails("23514"),
         sql("CREATE TABLE c2 (s TEXT, CHECK (s::int > 5))").completes("CREATE TABLE"),
         sql("INSERT INTO c2 VALUES ('4')").fails("23514"),
+        sql("INSERT INTO c2 VALUES ('10')").completes("INSERT 0 1"),
+        sql("INSERT INTO c2 VALUES ('bad')").fails("22P02"),
         sql("CREATE TABLE c3 (t TIMESTAMP, CHECK (t::date = '2026-01-01'::date))")
             .completes("CREATE TABLE"),
         sql("INSERT INTO c3 VALUES ('2026-01-01 10:00')").completes("INSERT 0 1"),
@@ -146,6 +148,8 @@ fn should_accept_casts_or_decimal_arrays_in_defaults() {
         )
         .completes("CREATE TABLE"),
         sql("INSERT INTO c4 (id) VALUES (1) RETURNING g").returns(&["1x"]),
+        sql("CREATE TABLE c6 (id INT DEFAULT 1 + 2 NOT NULL, t TEXT DEFAULT 'a' || 'b' CHECK (t <> 'x'))").completes("CREATE TABLE"),
+        sql("INSERT INTO c6 DEFAULT VALUES RETURNING id, t").returns(&["3|ab"]),
         sql("INSERT INTO c5 (id) VALUES (1) RETURNING a, b").returns(&["{2.5,-2.5}|2.5"]),
     ];
 
@@ -168,7 +172,12 @@ fn should_apply_the_check_of_a_new_column_to_the_column_it_names() {
         sql("INSERT INTO t VALUES (2, 6, -7)").completes("INSERT 0 1"),
         sql("INSERT INTO t VALUES (3, -6, 7)").fails("23514"),
         sql("ALTER TABLE t ADD COLUMN e INT CHECK (nothing > 0)").fails("42703"),
-        sql("ALTER TABLE t ADD COLUMN f INT CHECK (f > c)").completes("ALTER TABLE"),
+        sql("ALTER TABLE t ADD COLUMN f INT CHECK (f > c)").fails("0A000"),
+        sql("ALTER TABLE t ADD COLUMN g INT NOT NULL DEFAULT 7 CHECK (c < 10)")
+            .completes("ALTER TABLE"),
+        sql("INSERT INTO t (id, c, d) VALUES (4, 10, 1)").fails("23514"),
+        sql("INSERT INTO t (id, c, d) VALUES (5, 8, -1) RETURNING g").returns(&["7"]),
+        sql("INSERT INTO t VALUES (6, 5, -1, NULL)").fails("23502"),
     ];
 
     // Act

@@ -9,10 +9,16 @@ pub(in crate::parser) fn tokenize_schema_field(raw: &str) -> Vec<String> {
     for (idx, ch) in raw.char_indices() {
         match ch {
             '\'' if !in_double => in_single = !in_single,
-            '"' if !in_single => in_double = !in_double,
-            '(' if !in_single && !in_double => depth += 1,
-            ')' if !in_single && !in_double => depth -= 1,
-            ' ' if !in_single && !in_double && depth == 0 => {
+            '"' if !in_single => {
+                if !in_double && depth == 0 && raw[start..idx].eq_ignore_ascii_case("references") {
+                    out.push(raw[start..idx].to_string());
+                    start = idx;
+                }
+                in_double = !in_double;
+            }
+            '(' | '[' if !in_single && !in_double => depth += 1,
+            ')' | ']' if !in_single && !in_double => depth -= 1,
+            ch if ch.is_whitespace() && !in_single && !in_double && depth == 0 => {
                 if start != idx {
                     out.push(raw[start..idx].to_string());
                 }

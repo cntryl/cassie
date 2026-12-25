@@ -210,6 +210,9 @@ fn bind_checks(
         ) {
             continue;
         }
+        if check.field_cast.is_some() {
+            continue;
+        }
         if !booleans.contains(&crate::sql::ColumnIdentifierPath::stored_field_key(
             &check.field,
         )) && !booleans.contains(&crate::sql::ColumnIdentifierPath::reference_field_key(

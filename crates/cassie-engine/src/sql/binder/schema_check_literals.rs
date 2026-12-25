@@ -41,8 +41,10 @@ pub(super) fn bind(
         };
         let target = check
             .value_cast
-            .clone()
-            .unwrap_or_else(|| field.data_type.clone());
+            .as_ref()
+            .or(check.field_cast.as_ref())
+            .unwrap_or(&field.data_type)
+            .clone();
         bind_check(check, target.flattened(), session)?;
     }
     Ok(())

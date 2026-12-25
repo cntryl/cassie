@@ -188,6 +188,9 @@ pub(super) fn bind_alter_constraint_targets(
         _ => return Ok(()),
     };
 
+    if let Some((field, _)) = new_field {
+        attach_existing_checks(constraints, field, schema)?;
+    }
     for constraint in constraints {
         if let Some((field, _)) = new_field {
             constraint.use_declared_field_spelling(field);
@@ -210,6 +213,38 @@ pub(super) fn bind_alter_constraint_targets(
         bind_foreign_key_reference(constraint, &label, owner, catalog, context)?;
     }
 
+    Ok(())
+}
+
+/// A CHECK of an existing column must travel with that column, even if the
+/// declaration also gives the new column its own default or NOT NULL rule.
+fn attach_existing_checks(
+    constraints: &mut Vec<crate::catalog::FieldConstraint>,
+    new_field: &str,
+    schema: &CollectionSchema,
+) -> Result<(), CassieError> {
+    use crate::sql::ColumnIdentifierPath;
+    let mut attached = Vec::new();
+    for constraint in constraints.iter_mut() {
+        let Some(check) = &constraint.check else {
+            continue;
+        };
+        if ColumnIdentifierPath::reference_matches_stored(&check.field, new_field) {
+            continue;
+        }
+        let field = schema
+            .fields
+            .iter()
+            .find(|field| ColumnIdentifierPath::reference_matches_stored(&check.field, &field.name))
+            .ok_or_else(|| CassieError::UndefinedColumn(check.field.clone()))?;
+        let mut rule = crate::catalog::FieldConstraint::new(field.name.clone());
+        rule.check = constraint.check.take();
+        rule.check_name = constraint.check_name.take();
+        rule.definition_semantics_version = constraint.definition_semantics_version;
+        rule.use_declared_field_spelling(&field.name);
+        attached.push(rule);
+    }
+    constraints.extend(attached);
     Ok(())
 }
 

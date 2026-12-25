@@ -301,6 +301,41 @@ fn should_check_foreign_keys_after_all_parts_of_a_with_statement() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2156 and #2509.
+#[test]
+fn should_check_earlier_child_writes_before_a_later_with_cascade() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE p (id INT PRIMARY KEY)",
+        "CREATE TABLE c (id INT PRIMARY KEY, par INT REFERENCES p(id) ON UPDATE CASCADE ON DELETE CASCADE, v INT)",
+        "INSERT INTO p VALUES (1)",
+        "INSERT INTO c VALUES (4, 1, 0), (5, 1, 0)",
+    ]);
+    let script = [
+        sql("WITH a AS (UPDATE c SET v = 1 WHERE id = 4 RETURNING id), \
+             b AS (UPDATE p SET id = 2 FROM (SELECT 1 i) x WHERE id = x.i RETURNING p.id) \
+             SELECT (SELECT count(*) FROM a), (SELECT count(*) FROM b)")
+        .fails("23503"),
+        sql("WITH a AS (UPDATE c SET v = 1 WHERE id = 4 RETURNING id), \
+             b AS (DELETE FROM p WHERE id = 1 RETURNING id) \
+             SELECT (SELECT count(*) FROM a), (SELECT count(*) FROM b)")
+        .fails("23503"),
+        sql("SELECT id, par, v FROM c ORDER BY id").returns(&["4|1|0", "5|1|0"]),
+        sql("WITH a AS (UPDATE c SET v = 1 WHERE id = 4 RETURNING id), \
+             b AS (UPDATE p SET id = 2 WHERE id = 1 RETURNING id) \
+             SELECT (SELECT count(*) FROM a), (SELECT count(*) FROM b)")
+        .fails("23503"),
+        sql("UPDATE p SET id = 2 WHERE id = 1").completes("UPDATE 1"),
+        sql("SELECT id, par, v FROM c ORDER BY id").returns(&["4|2|0", "5|2|0"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2509.
 #[test]
 fn should_reject_an_orphan_at_the_end_of_a_writing_with_statement() {

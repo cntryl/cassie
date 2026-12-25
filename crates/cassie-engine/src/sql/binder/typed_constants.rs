@@ -210,6 +210,17 @@ fn pair(
         return Ok(());
     }
     if let Expr::StringLiteral(text) = literal {
+        // Read even an unreachable constant at bind time. Its syntax and date
+        // order must not depend on whether a scan produces a row.
+        if stored_text::follows_session(&data_type) {
+            let session = types
+                .temporal
+                .as_deref()
+                .unwrap_or_else(|| crate::types::extended::temporal::default_session());
+            if let Some(value) = stored_text::try_stored_text_in(text, &data_type, session) {
+                value.map_err(CassieError::TypeInput)?;
+            }
+        }
         if let Some(typed) = typed_literal(text, data_type.flattened())? {
             *literal = typed;
         }

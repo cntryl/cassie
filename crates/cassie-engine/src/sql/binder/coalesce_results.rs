@@ -29,6 +29,7 @@ impl ColumnOrigin {
 
 pub(super) struct ResultTypes {
     controls: Option<cassie_runtime::controls::QueryExecutionControls>,
+    pub(super) temporal: Option<std::sync::Arc<crate::types::extended::temporal::TemporalSession>>,
     schema: Schema,
     comparison_types: super::numeric_outputs::ComparisonTypes,
     cte_schemas: std::collections::HashMap<String, Schema>,
@@ -421,6 +422,7 @@ impl ResultTypes {
             super::array_assignment::reads_relations(source, &|name| schemas.contains_key(name));
         Ok(Self {
             controls: None,
+            temporal: context.temporal.clone(),
             schema,
             comparison_types,
             origin: ColumnOrigin::of(reads_relations),

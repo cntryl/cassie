@@ -342,6 +342,9 @@ fn should_refuse_a_constant_that_is_no_date() {
         sql("SELECT id FROM t WHERE at = 'nonsense'").fails("22007"),
         sql("SELECT id FROM t WHERE d IN ('2026-02-30')").fails("22008"),
         sql("DELETE FROM t WHERE d = '2026-02-30'").fails("22008"),
+        sql("SELECT id FROM t WHERE at = '2026-02-30'").fails("22008"),
+        sql("SET DateStyle = 'ISO, DMY'").completes("SET"),
+        sql("SELECT id FROM t WHERE d = '28/02/2026'").returns_nothing(),
     ];
 
     // Act

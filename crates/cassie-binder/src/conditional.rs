@@ -184,7 +184,7 @@ pub fn coerce_function<A>(
                 identity: CastIdentity::Scalar,
             };
         } else if is_temporal_type(&result) || matches!(argument, Expr::StringLiteral(_)) {
-            *argument = scalar_carrier(std::mem::replace(argument, Expr::Null), result.clone());
+            *argument = scalar_carrier(std::mem::replace(argument, Expr::Null), &result);
         } else if result == DataType::Float && is_integer_or_float(&data_type) {
             *argument = float_carrier(std::mem::replace(argument, Expr::Null));
         }
@@ -230,7 +230,7 @@ pub fn coerce_coalesce<A>(
     if result != DataType::Null {
         for argument in &mut function.args {
             if is_temporal_type(&result) || matches!(argument, Expr::StringLiteral(_)) {
-                *argument = scalar_carrier(std::mem::replace(argument, Expr::Null), result.clone());
+                *argument = scalar_carrier(std::mem::replace(argument, Expr::Null), &result);
             }
         }
     }
@@ -283,18 +283,29 @@ fn coerce_integer_arguments<A>(
     }
 }
 
-fn scalar_carrier<A>(operand: Expr<A>, data_type: DataType) -> Expr<A> {
-    if original_operand(&operand).is_some() {
+/// Casts an argument to the common type of a conditional function. Binding an
+/// expression again leaves the cast as it is, so that the definition of an index
+/// and a query have the same expression. A literal gets the cast that `::`
+/// writes, which reads a date in the time zone of its session.
+fn scalar_carrier<A>(operand: Expr<A>, data_type: &DataType) -> Expr<A> {
+    // The common type of a domain and another value is the type under the domain.
+    let data_type = data_type.flattened();
+    if matches!(&operand, Expr::Cast { data_type: own, .. } if own == data_type) {
         return operand;
     }
-    Expr::Cast {
-        expr: Box::new(Expr::Case {
+    let operand = if matches!(operand, Expr::StringLiteral(_)) {
+        operand
+    } else {
+        Expr::Case {
             operand: None,
             branches: Vec::new(),
             else_expr: Some(Box::new(operand)),
-        }),
-        data_type,
-        source_type: Some(DataType::Text),
+        }
+    };
+    Expr::Cast {
+        expr: Box::new(operand),
+        data_type: data_type.clone(),
+        source_type: None,
         identity: CastIdentity::Scalar,
     }
 }

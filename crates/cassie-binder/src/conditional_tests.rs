@@ -306,3 +306,39 @@ fn should_stop_inferring_coalesce_arguments_after_incompatible_types() {
     assert_eq!(lookups, 2);
     assert_eq!(function.args.len(), 3);
 }
+
+#[test]
+fn should_leave_bound_conditional_arguments_as_they_are() {
+    // Arrange
+    let zoned = DataType::Extended(ExtendedType::TimestampTz { precision: None });
+    let infer = |argument: &Expr| match argument {
+        Expr::Column(_) => Some(zoned.clone()),
+        Expr::Cast { data_type, .. } => Some(data_type.clone()),
+        _ => None,
+    };
+    let call = |name: &str| FunctionCall {
+        name: name.into(),
+        args: vec![
+            Expr::Column("at".into()),
+            Expr::StringLiteral("2024-01-01".into()),
+        ],
+        ..FunctionCall::default()
+    };
+    let (mut coalesce, mut greatest) = (call("coalesce"), call("greatest"));
+    coerce_coalesce(&mut coalesce, true, infer);
+    coerce_function(&mut greatest, infer);
+    let bound = format!("{coalesce:?} {greatest:?}");
+
+    // Act
+    coerce_coalesce(&mut coalesce, true, infer);
+    coerce_function(&mut greatest, infer);
+
+    // Assert
+    assert_eq!(format!("{coalesce:?} {greatest:?}"), bound);
+    assert!(matches!(
+        coalesce.args.as_slice(),
+        [Expr::Cast { expr: column, .. }, Expr::Cast { expr: literal, .. }]
+            if case_operand(column).is_some()
+                && matches!(literal.as_ref(), Expr::StringLiteral(_))
+    ));
+}

@@ -145,11 +145,15 @@ fn format_index_expression(expression: &crate::sql::ast::Expr) -> Option<String>
         | Expr::Not { .. } => format_index_predicate(expression),
         Expr::Cast {
             expr, data_type, ..
-        } => Some(format!(
-            "({})::{}",
-            format_index_expression(expr)?,
-            data_type.type_name()
-        )),
+        } => {
+            // The binder writes its own casts around an empty CASE.
+            let expr = cassie_sql::definition_guard::case_operand(expr).unwrap_or(expr);
+            Some(format!(
+                "({})::{}",
+                format_index_expression(expr)?,
+                data_type.type_name()
+            ))
+        }
         Expr::Collate { expr, collation } => Some(format!(
             "({}) COLLATE {}",
             format_index_expression(expr)?,

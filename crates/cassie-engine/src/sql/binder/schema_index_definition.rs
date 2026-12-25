@@ -3,7 +3,7 @@
 
 use cassie_binder::conditional::has_float_domain;
 use cassie_runtime::{CassieError, DiagnosticError};
-use cassie_sql::definition_guard::original_operand;
+use cassie_sql::definition_guard::case_operand;
 use cassie_sql::index_sql_spelling::{columns_in_sql, expression_in_sql};
 
 use super::{
@@ -265,7 +265,7 @@ fn without_operand_additions(expression: &Expr) -> Option<Expr> {
 /// follow the types of the operands.
 fn without_outer_addition(expression: &Expr) -> Option<Expr> {
     match expression {
-        Expr::Cast { expr, .. } => Some(original_operand(expression).unwrap_or(expr).clone()),
+        Expr::Cast { expr, .. } => Some(case_operand(expr).unwrap_or(expr).clone()),
         Expr::Function(function)
             if function.name.eq_ignore_ascii_case("coalesce") && has_float_domain(function) =>
         {

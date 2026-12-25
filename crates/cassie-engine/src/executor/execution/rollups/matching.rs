@@ -77,7 +77,7 @@ pub(super) fn stored_aggregate_signature(aggregate: &RollupAggregateMeta) -> Opt
     stored_aggregate(aggregate).map(|function| aggregate_signature(&function))
 }
 
-fn stored_aggregate(aggregate: &RollupAggregateMeta) -> Option<Box<FunctionCall>> {
+pub(super) fn stored_aggregate(aggregate: &RollupAggregateMeta) -> Option<Box<FunctionCall>> {
     let Expr::Function(function) =
         crate::sql::parser::parse_expression(&aggregate.expression).ok()?
     else {

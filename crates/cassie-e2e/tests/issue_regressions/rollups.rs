@@ -89,6 +89,34 @@ fn should_create_rollups_for_more_aggregates() {
 
 /// Refs #2504.
 #[test]
+fn should_keep_exact_bigint_sums_in_the_rollup() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE ev (id INT PRIMARY KEY, at TIMESTAMP, g TEXT, n BIGINT)",
+        "INSERT INTO ev VALUES (1, '2026-01-01', 'a', 9223372036854775807), \
+         (2, '2026-01-01', 'a', 1)",
+    ]);
+    let script = [
+        sql(
+            "CREATE ROLLUP r ON ev USING time_bucket('1 day', at) GROUP BY g \
+             AGGREGATES SUM(n) AS total",
+        )
+        .succeeds(),
+        sql("SELECT total FROM __cassie_rollup_r").returns(&["9223372036854775808"]),
+        sql("REFRESH ROLLUP r").succeeds(),
+        sql("SELECT SUM(n) FROM ev GROUP BY time_bucket('1 day', at), g")
+            .returns(&["9223372036854775808"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2504.
+#[test]
 fn should_refresh_a_rollup_after_a_type_change() {
     // Arrange
     let mut database = Database::with(&[
@@ -100,6 +128,7 @@ fn should_refresh_a_rollup_after_a_type_change() {
     ]);
     let script = [
         sql("REFRESH ROLLUP rr").succeeds(),
+        sql("SELECT sn FROM __cassie_rollup_rr").returns(&["1.00"]),
         sql("SELECT g, SUM(n) AS sn FROM r2 GROUP BY time_bucket('1 day', at), g")
             .returns(&["a|1.00"]),
     ];

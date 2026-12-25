@@ -190,7 +190,18 @@ fn supported_aggregates(cassie: &Cassie, meta: &RollupMeta) -> Option<Vec<Aggreg
             DataType::SmallInt | DataType::Int | DataType::BigInt
         ),
     });
-    maintenance::supported_aggregates(stored, &fields)
+    let aggregates = maintenance::supported_aggregates(stored, &fields)?;
+    // The bounded accumulator stores sums in i64, while sum(bigint) is
+    // numeric and can exceed i64 even when every source row is in range.
+    if aggregates.iter().any(|aggregate| {
+        matches!(&aggregate.kind, AggregateKind::Sum(column)
+        if schema.fields.iter().any(|field| {
+            field.name.eq_ignore_ascii_case(column) && field.data_type == DataType::BigInt
+        }))
+    }) {
+        return None;
+    }
+    Some(aggregates)
 }
 
 fn affected_groups(

@@ -84,8 +84,14 @@ fn create_rollup_gated(
         .put_rollup(&meta)
         .map_err(|error| QueryError::General(error.to_string()))?;
     cassie.catalog.register_rollup(meta.clone());
-    if let Err(error) = publish_rollup_rows(cassie, meta.clone(), rows, source_generation, controls)
-    {
+    if let Err(error) = publish_rollup_rows(
+        cassie,
+        meta.clone(),
+        rows,
+        source_generation,
+        None,
+        controls,
+    ) {
         if let Err(cleanup_error) = drop_rollup_data(cassie, &meta.name, false) {
             return Err(QueryError::General(format!(
                 "rollup build failed: {error}; cleanup failed: {cleanup_error}"
@@ -150,7 +156,14 @@ fn refresh_rollup_data(
             "rollup '{name}' definition changed while refresh was being prepared; retry refresh"
         )));
     }
-    publish_rollup_rows(cassie, current_meta, rows, source_generation, controls)?;
+    publish_rollup_rows(
+        cassie,
+        current_meta,
+        rows,
+        source_generation,
+        Some(user_functions),
+        controls,
+    )?;
     Ok(())
 }
 
@@ -176,6 +189,7 @@ fn publish_rollup_rows(
     meta: RollupMeta,
     rows: rollup_payload::OwnedRollupRows,
     source_generation: u64,
+    refresh_functions: Option<&HashMap<String, FunctionMeta>>,
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {
     let output_collection = meta.output_collection.clone();
@@ -184,7 +198,14 @@ fn publish_rollup_rows(
     cassie
         .midge
         .with_collection_gates(std::slice::from_ref(&output_collection), || {
-            publish_rollup_rows_gated(cassie, meta, rows, source_generation, controls)
+            publish_rollup_rows_gated(
+                cassie,
+                meta,
+                rows,
+                source_generation,
+                refresh_functions,
+                controls,
+            )
         })
 }
 
@@ -193,6 +214,7 @@ fn publish_rollup_rows_gated(
     mut meta: RollupMeta,
     rows: rollup_payload::OwnedRollupRows,
     source_generation: u64,
+    refresh_functions: Option<&HashMap<String, FunctionMeta>>,
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {
     ensure_current_rollup_format(&meta)?;
@@ -207,6 +229,19 @@ fn publish_rollup_rows_gated(
         )));
     }
     ensure_source_generation(cassie, &meta, source_generation)?;
+    // Compare the stored definition before changing its derived types. An
+    // ALTER COLUMN can change the aggregate result without changing its SQL.
+    if let Some(user_functions) = refresh_functions {
+        let schema = cassie
+            .midge
+            .collection_schema(&meta.source_collection)
+            .ok_or_else(|| QueryError::General("missing rollup source schema".into()))?;
+        for aggregate in &mut meta.aggregates {
+            let function = matching::stored_aggregate(aggregate)
+                .ok_or_else(|| QueryError::General("invalid rollup aggregate".into()))?;
+            aggregate.data_type = aggregate_data_type(&schema, &function, user_functions);
+        }
+    }
     meta.state = RollupState::Building;
     cassie
         .midge
@@ -518,10 +553,14 @@ fn metadata_from_statement(
         .args
         .get(2)
         .map(legacy_rollup_expression_key);
+    let schema = cassie
+        .midge
+        .collection_schema(&statement.source)
+        .ok_or_else(|| QueryError::General("missing rollup source schema".into()))?;
     let aggregates = statement
         .aggregates
         .iter()
-        .map(|item| aggregate_meta(cassie, &statement.source, item, user_functions))
+        .map(|item| aggregate_meta(&schema, item, user_functions))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(RollupMeta::new(RollupDefinition {
         name: statement.name.clone(),
@@ -543,8 +582,7 @@ fn metadata_from_statement(
 }
 
 fn aggregate_meta(
-    cassie: &Cassie,
-    source: &str,
+    source_schema: &Schema,
     item: &SelectItem,
     user_functions: &HashMap<String, FunctionMeta>,
 ) -> Result<RollupAggregateMeta, QueryError> {
@@ -562,24 +600,27 @@ fn aggregate_meta(
         alias,
         function: function.name.to_ascii_lowercase(),
         expression,
-        data_type: aggregate_data_type(cassie, source, function, user_functions),
+        data_type: aggregate_data_type(source_schema, function, user_functions),
     })
 }
 
 fn aggregate_data_type(
-    cassie: &Cassie,
-    source: &str,
+    source_schema: &Schema,
     function: &FunctionCall,
     user_functions: &HashMap<String, FunctionMeta>,
 ) -> DataType {
-    let source_schema = cassie
-        .midge
-        .collection_schema(source)
-        .unwrap_or_else(|| Schema { fields: Vec::new() });
-    let argument_type = function.args.first().and_then(|expression| {
-        crate::sql::binder::infer_expr_type(expression, &source_schema, user_functions, &[])
-    });
-    aggregate_type::aggregate_result_type(&function.name, argument_type)
+    crate::sql::binder::infer_expr_type(
+        &Expr::Function(Box::new(function.clone())),
+        source_schema,
+        user_functions,
+        &[],
+    )
+    .unwrap_or_else(|| {
+        let argument_type = function.args.first().and_then(|expression| {
+            crate::sql::binder::infer_expr_type(expression, source_schema, user_functions, &[])
+        });
+        aggregate_type::aggregate_result_type(&function.name, argument_type)
+    })
 }
 
 fn create_rollup_collection(cassie: &Cassie, meta: &RollupMeta) -> Result<(), QueryError> {

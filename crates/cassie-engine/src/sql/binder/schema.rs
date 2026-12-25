@@ -90,6 +90,12 @@ pub(super) fn bind_create_view(
         ));
     };
 
+    let body = super::definition_sql(
+        &body,
+        &QueryStatement::Select(select.clone()),
+        catalog,
+        context,
+    )?;
     let select_list = select.projection.clone();
     let bound = bind_select(*select, catalog, &super::CteScope::default(), context)?;
     if select_contains_parameters(&bound) {

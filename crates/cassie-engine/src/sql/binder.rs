@@ -137,10 +137,12 @@ pub(crate) use stored_definitions::{check_projection, is_older_definition_refusa
 #[path = "binder/case_unify.rs"]
 mod case_unify;
 pub(crate) mod clauses;
+mod definition_literals;
 mod enum_literals;
 mod network_literals;
 mod rollup_statements;
 mod session_constants;
+pub(crate) use definition_literals::definition_sql;
 mod session_dependence;
 mod temporal_arrays;
 mod temporal_comparison;

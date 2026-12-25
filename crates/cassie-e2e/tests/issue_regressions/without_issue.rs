@@ -179,11 +179,21 @@ fn should_keep_a_time_constant_of_a_view_or_a_prepared_statement() {
         sql("CREATE VIEW v AS SELECT id FROM t WHERE at = '2026-01-05 10:00'")
             .completes("CREATE VIEW"),
         sql("PREPARE p AS INSERT INTO t VALUES (2, '2026-03-03 10:00')").completes("PREPARE"),
+        sql("PREPARE p2 (int) AS INSERT INTO t (at, id) VALUES ('2026-03-04 10:00', $1)")
+            .completes("PREPARE"),
+        sql(
+            "CREATE VIEW v2 AS SELECT id, '2026-01-05 10:00' AS note FROM t \
+             WHERE at = '2026-01-05 10:00'",
+        )
+        .completes("CREATE VIEW"),
         sql("SELECT id FROM v").returns(&["1"]),
         sql("SET TimeZone = 'America/New_York'").completes("SET"),
         sql("SELECT id FROM v").returns(&["1"]),
         sql("EXECUTE p").completes("INSERT 0 1"),
         sql("SELECT at FROM t WHERE id = 2").returns(&["2026-03-03 05:00:00-05"]),
+        sql("EXECUTE p2(3)").completes("INSERT 0 1"),
+        sql("SELECT at FROM t WHERE id = 3").returns(&["2026-03-04 05:00:00-05"]),
+        sql("SELECT id, note FROM v2").returns(&["1|2026-01-05 10:00"]),
     ];
 
     // Act

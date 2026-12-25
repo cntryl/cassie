@@ -42,8 +42,15 @@ impl Cassie {
                 .max(crate::sql::parser::max_positional_parameter(
                     &prepare.statement_sql,
                 ));
+        let context = self.binding_context_for_session(Some(session));
+        let body_sql = crate::sql::binder::definition_sql(
+            &prepare.statement_sql,
+            &prepare.statement.statement,
+            &self.catalog,
+            &context,
+        )?;
         let mut bytes = SessionPrepared::registry_bytes(&prepare.name)?;
-        bytes = add(bytes, add(raw_sql.len(), prepare.statement_sql.len())?)?;
+        bytes = add(bytes, add(raw_sql.len(), body_sql.len())?)?;
         bytes = add(bytes, 4 * size_of::<usize>())?;
         bytes = add(bytes, mul(parameter_count, size_of::<String>())?)?;
         for data_type in &prepare.parameter_types {
@@ -86,7 +93,7 @@ impl Cassie {
         result_types.extend(columns.into_iter().map(|column| column.data_type));
         let prepared = Arc::new(SessionPrepared {
             statement_text: Arc::from(raw_sql),
-            body_sql: Arc::from(prepare.statement_sql.as_str()),
+            body_sql: Arc::from(body_sql),
             parameter_types,
             result_types,
             wire_id: None,

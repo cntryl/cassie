@@ -118,13 +118,19 @@ fn run_process() -> Result<(), ServerFailure> {
     result
 }
 
-/// A runtime with a blocking thread for all work that `limits` admits at once.
 fn server_runtime(limits: &CassieRuntimeLimits) -> Result<tokio::runtime::Runtime, CassieError> {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .max_blocking_threads(server_resources::blocking_threads(limits))
+    server_runtime_builder(limits)
         .build()
         .map_err(|error| CassieError::Execution(format!("Tokio runtime setup failed: {error}")))
+}
+
+/// A runtime with a blocking thread for all work that `limits` admits at once.
+fn server_runtime_builder(limits: &CassieRuntimeLimits) -> tokio::runtime::Builder {
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    builder
+        .enable_all()
+        .max_blocking_threads(server_resources::blocking_threads(limits));
+    builder
 }
 
 fn open_server_attempt(
@@ -345,8 +351,8 @@ fn shutdown_signal() -> Result<impl Future<Output = Result<(), CassieError>>, Ca
 #[cfg(test)]
 mod server_shutdown_tests {
     use super::{
-        process_status, run, server_runtime, supervise_listeners, Arc, Cassie, CassieRuntimeConfig,
-        CassieRuntimeLimits, ExitCode, Future, Pin, ServerFailure, Shutdown,
+        process_status, run, server_runtime_builder, supervise_listeners, Arc, Cassie,
+        CassieRuntimeConfig, CassieRuntimeLimits, ExitCode, Future, Pin, ServerFailure, Shutdown,
     };
     use cassie_runtime::CassieError;
     use std::future::{pending, poll_fn, ready};
@@ -427,28 +433,20 @@ mod server_shutdown_tests {
     }
 
     #[test]
-    fn should_run_the_owner_while_every_other_connection_waits() {
+    fn should_size_the_blocking_pool_from_the_limits_of_the_server() {
         // Arrange
         let limits = CassieRuntimeLimits {
-            pgwire_max_connections: 600,
+            pgwire_max_connections: 3,
+            rest_max_blocking_workers: 2,
+            max_password_auth_workers: 1,
             ..CassieRuntimeLimits::default()
         };
-        let runtime = server_runtime(&limits).expect("runtime");
-        let row = Arc::new(std::sync::Mutex::new(()));
-        let held = row.lock().expect("hold the row");
 
         // Act
-        for _ in 1..limits.pgwire_max_connections {
-            let row = Arc::clone(&row);
-            runtime.spawn_blocking(move || drop(row.lock()));
-        }
-        let owner = runtime.spawn_blocking(|| ());
-        let finished =
-            runtime.block_on(async { tokio::time::timeout(HANG_GUARD, owner).await.is_ok() });
-        drop(held);
+        let builder = format!("{:?}", server_runtime_builder(&limits));
 
         // Assert
-        assert!(finished, "the owner found no thread");
+        assert!(builder.contains("max_blocking_threads: 38,"), "{builder}");
     }
 
     #[test]

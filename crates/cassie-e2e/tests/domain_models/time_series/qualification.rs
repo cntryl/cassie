@@ -90,8 +90,9 @@ fn should_preserve_signed_zero_float_partition_rows() {
 #[test]
 fn should_use_the_same_daily_bucket_for_a_timestamp_with_or_without_an_origin() {
     // Arrange
-    let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::from_env().expect("config"))
-        .expect("cassie");
+    let cassie =
+        Cassie::new_in_memory_with_config(CassieRuntimeConfig::from_env().expect("config"))
+            .expect("cassie");
     cassie.startup().expect("startup");
     let session = cassie.create_session("qualification", None);
 
@@ -186,8 +187,14 @@ fn should_use_fixed_utc_day_buckets_across_spring_dst_transition() {
         assert_eq!(
             indexed,
             vec![
-                vec![Value::String("2024-03-10 05:30:00+00".into()), Value::Int64(1)],
-                vec![Value::String("2024-03-11 03:30:00+00".into()), Value::Int64(2)],
+                vec![
+                    Value::String("2024-03-10 05:30:00+00".into()),
+                    Value::Int64(1)
+                ],
+                vec![
+                    Value::String("2024-03-11 03:30:00+00".into()),
+                    Value::Int64(2)
+                ],
             ]
         );
         assert_eq!(

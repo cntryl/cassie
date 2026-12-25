@@ -240,6 +240,11 @@ fn should_accept_a_built_in_type_name_in_double_quotes() {
         sql(r#"SELECT 1::"INT4""#).fails("42704"),
         sql(r#"SELECT 1::"PG_CATALOG"."int4""#).fails("42704"),
         sql(r#"SELECT ARRAY[[1, 2]]::"int4"[][]"#).returns(&["{{1,2}}"]),
+        sql(r#"CREATE TABLE typed (k "int4", v pg_catalog."varchar")"#).completes("CREATE TABLE"),
+        sql("INSERT INTO typed VALUES (8, 'quoted')").completes("INSERT 0 1"),
+        sql(r#"CREATE FUNCTION typed_id(x "int4") RETURNS "int4" AS 'x'"#)
+            .completes("CREATE FUNCTION"),
+        sql("SELECT typed_id(k), v FROM typed").returns(&["8|quoted"]),
     ];
 
     // Act

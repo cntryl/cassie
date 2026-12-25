@@ -100,6 +100,11 @@ fn should_accept_a_parameter_of_a_composite_type() {
     )]);
     let oid = wire::data_rows(&oid)[0][0].clone().expect("type OID");
     let oid = oid.parse::<i32>().expect("numeric type OID");
+    let binary = [2_i32, 23, 4, 2, 25, 1]
+        .into_iter()
+        .flat_map(i32::to_be_bytes)
+        .chain([b'y'])
+        .collect::<Vec<_>>();
 
     // Act
     let answer = client.send(vec![
@@ -108,10 +113,65 @@ fn should_accept_a_parameter_of_a_composite_type() {
         wire::execute_frame(""),
         wire::sync_frame(),
     ]);
+    let reversed = client.send(vec![
+        wire::parse_frame_with_types("", "SELECT id FROM ct WHERE $1 = v", &[oid]),
+        wire::bind_frame("", "", &["(1,x)"]),
+        wire::execute_frame(""),
+        wire::sync_frame(),
+    ]);
+    let binary_answer = client.send(vec![
+        wire::parse_frame_with_types("", "SELECT id FROM ct WHERE v = $1", &[oid]),
+        wire::bind_frame_with_formats("", "", &[1], &[Some(&binary)], &[]),
+        wire::execute_frame(""),
+        wire::sync_frame(),
+    ]);
+    let malformed = client.send(vec![
+        wire::parse_frame_with_types("", "SELECT id FROM ct WHERE v = $1", &[oid]),
+        wire::bind_frame("", "", &["(1)"]),
+        wire::execute_frame(""),
+        wire::sync_frame(),
+    ]);
 
     // Assert
     assert_eq!(wire::error_code(&answer), None);
     assert_eq!(wire::data_rows(&answer), text("2"));
+    assert_eq!(wire::error_code(&reversed), None);
+    assert_eq!(wire::data_rows(&reversed), text("1"));
+    assert_eq!(wire::error_code(&binary_answer), None);
+    assert_eq!(wire::data_rows(&binary_answer), text("2"));
+    assert_eq!(wire::error_code(&malformed).as_deref(), Some("22P02"));
+}
+
+/// Refs #2478.
+#[test]
+fn should_read_a_composite_timestamp_parameter_in_the_binding_session() {
+    // Arrange
+    let mut client = Client::with(&[
+        "CREATE TYPE instant AS (at_time TIMESTAMPTZ)",
+        "CREATE TABLE moments (id INT, value instant)",
+        "INSERT INTO moments VALUES (1, ROW('2026-01-01 05:00:00+00'::timestamptz))",
+        "SET TimeZone = 'America/New_York'",
+    ]);
+    let oid = client.send(vec![wire::simple_query_frame(
+        "SELECT oid FROM pg_type WHERE typname = 'instant'",
+    )]);
+    let oid = wire::data_rows(&oid)[0][0]
+        .as_ref()
+        .expect("type OID")
+        .parse::<i32>()
+        .expect("numeric type OID");
+
+    // Act
+    let answer = client.send(vec![
+        wire::parse_frame_with_types("", "SELECT id FROM moments WHERE value = $1", &[oid]),
+        wire::bind_frame("", "", &["(2026-01-01 00:00:00)"]),
+        wire::execute_frame(""),
+        wire::sync_frame(),
+    ]);
+
+    // Assert
+    assert_eq!(wire::error_code(&answer), None);
+    assert_eq!(wire::data_rows(&answer), text("1"));
 }
 
 /// Refs #2520.

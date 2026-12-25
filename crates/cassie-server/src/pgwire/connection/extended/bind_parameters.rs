@@ -74,10 +74,12 @@ pub(super) struct DecodedParameters {
 }
 
 /// Whether the session's settings decide what the text of a parameter means.
-pub(super) fn need_session(parameter_types: &[i32]) -> bool {
+pub(super) fn need_session(parameter_types: &[i32], user_types: &UserParameters<'_>) -> bool {
     parameter_types.iter().any(|oid| {
-        crate::sql::binder::parameter_data_type_for_oid(*oid)
-            .is_some_and(|data_type| crate::types::session_text::is_read_by_session(&data_type))
+        crate::sql::binder::parameter_data_type_for_oid(*oid).map_or_else(
+            || matches!(user_types.get(*oid), Some(UserParameter::Record(_))),
+            |data_type| crate::types::session_text::is_read_by_session(&data_type),
+        )
     })
 }
 

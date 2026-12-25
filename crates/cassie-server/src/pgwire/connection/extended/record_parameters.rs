@@ -8,11 +8,11 @@ use super::super::codecs::{self, input_memory};
 use super::text_parameters::{admit_owned_text, array_text_memory, DecodedTextParameter};
 use super::{Cassie, ExtendedQueryError};
 use crate::types::composite::{format_record_with, receive_record_binary, CompositeRef};
-use crate::types::extended::temporal::default_session;
+use crate::types::extended::{temporal::default_session, ExtendedType};
 use crate::types::typed::TypedValue;
 use crate::types::{ArrayDimension, DataType, RecordValue, SqlArray, Value};
 use cassie_runtime::controls::QueryExecutionControls;
-use cassie_runtime::memory::retained::{add, mul};
+use cassie_runtime::memory::retained::{add, mul, numeric_input_bytes};
 use cassie_runtime::CassieError;
 use std::mem::size_of;
 
@@ -65,7 +65,9 @@ fn malformed(index: usize, detail: &str) -> ExtendedQueryError {
     ExtendedQueryError::cassie(&error)
 }
 
-/// Decodes one composite or composite array parameter to its literal text.
+/// Named records retain their descriptor at Bind so comparisons, field reads
+/// and explicit casts all see the same value. Ordinary composite arrays still
+/// use the array input path when cast.
 pub(super) fn decode(
     parameter: Option<&[u8]>,
     format: i16,
@@ -76,18 +78,16 @@ pub(super) fn decode(
     let Some(parameter) = parameter else {
         return Ok(DecodedTextParameter::unaccounted(Value::Null));
     };
-    let reserved = crate::types::graph::GraphTypeKind::of(&record.descriptor).is_some();
+    let typed = !record.is_array && !record.descriptor.is_anonymous()
+        || crate::types::graph::GraphTypeKind::of(&record.descriptor).is_some();
     if format == 0 {
         let text = std::str::from_utf8(parameter)
             .map_err(|_| ExtendedQueryError::protocol("invalid composite bind parameter"))?;
-        if !reserved {
+        if !typed {
             return admit_owned_text(text, controls);
         }
-        let memory = controls.reserve_query_memory(array_text_memory(text)?)?;
-        if let Some(value) = validate_reserved(text, record)? {
-            return DecodedTextParameter::admitted(value, memory);
-        }
-        return DecodedTextParameter::admitted(Value::String(text.to_owned()), memory);
+        let memory = controls.reserve_query_memory(typed_input_bytes(text, record)?)?;
+        return DecodedTextParameter::admitted(parse_typed(text, record, controls)?, memory);
     }
     let bytes = if record.is_array {
         binary_record_array_bytes(parameter, &record.descriptor)?
@@ -104,10 +104,10 @@ pub(super) fn decode(
             .map_err(|detail| malformed(index, &detail))?;
         record_text(&value)
     };
-    if reserved {
+    if typed {
         let mut memory = memory;
-        memory.try_grow(array_text_memory(&text)?)?;
-        let value = validate_reserved(&text, record)?.unwrap_or(Value::String(text));
+        memory.try_grow(typed_input_bytes(&text, record)?)?;
+        let value = parse_typed(&text, record, controls)?;
         return DecodedTextParameter::admitted(value, memory);
     }
     DecodedTextParameter::admitted(Value::String(text), memory)
@@ -165,32 +165,64 @@ fn binary_record_bytes(mut input: &[u8], descriptor: &CompositeRef) -> Result<us
     Ok(bytes)
 }
 
-/// The reserved `cassie_graph` types carry invariants beyond their field
-/// types, so a parameter of one is parsed and validated at `Bind`: malformed
-/// text is `22P02` and a well-formed but invalid value is `22023`, in either
-/// wire format. The validated value is returned typed, so it reaches function
-/// arguments as its declared type rather than as text. Any other composite
-/// stays a literal until it is cast.
-fn validate_reserved(
+/// Account for field directories even inside quoted nested records, where
+/// the structural separators are invisible to the array estimator.
+fn typed_input_bytes(text: &str, record: &RecordParameter) -> Result<usize, CassieError> {
+    let mut bytes = array_text_memory(text)?;
+    if !record.is_array {
+        let mut numeric = false;
+        bytes = add(bytes, record_field_bytes(&record.descriptor, &mut numeric)?)?;
+        if numeric {
+            for field in text
+                .split(['(', ')', ',', '"', '\\', '{', '}'])
+                .filter(|part| !part.is_empty())
+            {
+                bytes = add(bytes, numeric_input_bytes(field)?)?;
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+fn record_field_bytes(descriptor: &CompositeRef, numeric: &mut bool) -> Result<usize, CassieError> {
+    let mut bytes = mul(
+        descriptor.fields.len(),
+        size_of::<Value>() + size_of::<String>(),
+    )?;
+    for field in &descriptor.fields {
+        let mut data_type = field.data_type.flattened();
+        while let DataType::Array(inner) = data_type {
+            data_type = inner.flattened();
+        }
+        match data_type {
+            DataType::Composite(nested) => {
+                bytes = add(bytes, record_field_bytes(nested, numeric)?)?;
+            }
+            DataType::Extended(ExtendedType::Numeric(_)) => *numeric = true,
+            _ => {}
+        }
+    }
+    Ok(bytes)
+}
+
+/// Use the assignment input path for both wire formats, including the
+/// additional invariants on reserved graph values.
+fn parse_typed(
     text: &str,
     record: &RecordParameter,
-) -> Result<Option<Value>, ExtendedQueryError> {
-    if crate::types::graph::GraphTypeKind::of(&record.descriptor).is_none() {
-        return Ok(None);
-    }
+    controls: &QueryExecutionControls,
+) -> Result<Value, ExtendedQueryError> {
     let outcome = if record.is_array {
         crate::executor::scan::composite_arrays::from_text(text, &record.descriptor)
     } else {
         crate::executor::filter::assign_record(
             &Value::String(text.to_owned()),
             &record.descriptor,
-            None,
+            Some(controls),
         )
         .map_err(cassie_runtime::CassieError::from)
     };
-    outcome
-        .map(Some)
-        .map_err(|error| ExtendedQueryError::cassie(&error))
+    outcome.map_err(|error| ExtendedQueryError::cassie(&error))
 }
 
 /// The element descriptor of an array-of-composite field type.

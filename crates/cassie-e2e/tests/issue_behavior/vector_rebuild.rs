@@ -142,4 +142,8 @@ fn should_keep_a_graph_rebuild_within_the_query_memory_budget() {
         graph.is_none_or(|graph| graph.version == 1),
         "{ROWS} vectors were rebuilt within 1,024 bytes"
     );
+    drop(restarted);
+    let recovered = directory.open(None);
+    recovered.startup().expect("retry with adequate memory");
+    assert_eq!(index_searches(&recovered), Some(1));
 }

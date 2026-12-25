@@ -6,7 +6,9 @@
 use super::{Catalog, CteScope, Expr, HashMap, QuerySource, SelectItem, SelectStatement};
 use crate::sql::ast::JoinKind;
 use crate::sql::ColumnIdentifierPath;
-use cassie_binder::aliases::{self as alias_semantics, AliasResolutionError, Namespace};
+use cassie_binder::aliases::{
+    self as alias_semantics, AliasResolutionError, Namespace, NamespaceKind,
+};
 use cassie_runtime::CassieError;
 
 /// Ordered visible-to-physical fields of a SQL relation.
@@ -139,8 +141,7 @@ fn namespaces(
         QuerySource::TableSample { source, .. } => namespaces(source, catalog, scope, result)?,
         QuerySource::Collection(name) => result.push(Namespace {
             nullable: false,
-            qualifier_only: false,
-            function_value: false,
+            kind: NamespaceKind::Relation,
             name: name.to_string(),
             qualifier: name.to_string(),
             hidden: Vec::new(),
@@ -155,8 +156,7 @@ fn namespaces(
                 .map_or_else(Vec::new, |binding| binding.identities.clone());
             result.push(Namespace {
                 nullable: false,
-                qualifier_only: false,
-                function_value: false,
+                kind: NamespaceKind::Relation,
                 name: name.clone(),
                 qualifier: crate::sql::cte_identity::qualifier(name),
                 hidden: Vec::new(),
@@ -169,7 +169,9 @@ fn namespaces(
         QuerySource::TableFunction { name, .. } => {
             let fields = columns(source, &[], catalog, scope)?;
             let mut namespace = plain_namespace(name, fields, Vec::new());
-            namespace.function_value = namespace.fields.len() == 1;
+            if namespace.fields.len() == 1 {
+                namespace.kind = NamespaceKind::ScalarFunction;
+            }
             result.push(namespace);
         }
         QuerySource::Subquery { alias, .. } => {
@@ -236,8 +238,11 @@ fn aliased_namespace(
     };
     Ok(Namespace {
         nullable: false,
-        qualifier_only: false,
-        function_value: matches!(source, QuerySource::TableFunction { .. }) && fields.len() == 1,
+        kind: if matches!(source, QuerySource::TableFunction { .. }) && fields.len() == 1 {
+            NamespaceKind::ScalarFunction
+        } else {
+            NamespaceKind::Relation
+        },
         hidden: match source {
             QuerySource::Collection(name) => crate::catalog::qualifier_variants(name),
             _ => Vec::new(),
@@ -253,8 +258,7 @@ fn aliased_namespace(
 fn plain_namespace(name: &str, fields: Vec<(String, String)>, identities: Vec<usize>) -> Namespace {
     Namespace {
         nullable: false,
-        qualifier_only: false,
-        function_value: false,
+        kind: NamespaceKind::Relation,
         name: name.to_owned(),
         qualifier: name.to_owned(),
         hidden: Vec::new(),

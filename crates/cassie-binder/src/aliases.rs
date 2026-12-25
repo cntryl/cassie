@@ -9,11 +9,21 @@ mod rewrite;
 
 pub use rewrite::{may_miss_row, rewrite_expression};
 
+/// The meaning of a source name in a binding scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NamespaceKind {
+    /// A relation name denotes its row.
+    Relation,
+    /// A bare alias of a single-column function denotes its value.
+    ScalarFunction,
+    /// A generated namespace keeps its qualifier and has no field map.
+    QualifierOnly,
+}
+
 /// The visible and physical fields exposed by one relation in a binding scope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Namespace {
-    /// A bare alias of a single-column function denotes its value.
-    pub function_value: bool,
+    pub kind: NamespaceKind,
     /// Name accepted in a SQL qualifier before lowering.
     pub name: String,
     /// Internal row qualifier used after lowering.
@@ -28,8 +38,6 @@ pub struct Namespace {
     pub hidden: Vec<String>,
     /// Whether an outer join can put `NULL`s in the place of its rows.
     pub nullable: bool,
-    /// A generated namespace whose references keep the qualifier and have no field map.
-    pub qualifier_only: bool,
 }
 
 impl Namespace {
@@ -196,7 +204,7 @@ fn resolve_parsed_reference(
             // Catalog schema-qualified names keep the engine's existing authority.
             return Ok(name.to_string());
         };
-        if namespace.qualifier_only {
+        if namespace.kind == NamespaceKind::QualifierOnly {
             return Ok(format!("{}.{field}", namespace.qualifier));
         }
         let physical = resolve_field(namespace, &field, name)?
@@ -288,7 +296,10 @@ fn resolve_field<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_reference, resolve_reference_with_outer, AliasResolutionError, Namespace};
+    use super::{
+        resolve_reference, resolve_reference_with_outer, AliasResolutionError, Namespace,
+        NamespaceKind,
+    };
     use std::collections::HashSet;
 
     fn namespace(
@@ -298,7 +309,6 @@ mod tests {
         reserved_identity: bool,
     ) -> Namespace {
         Namespace {
-            function_value: false,
             name: name.to_owned(),
             qualifier: qualifier.to_owned(),
             fields: fields
@@ -309,7 +319,7 @@ mod tests {
             identities: Vec::new(),
             hidden: Vec::new(),
             nullable: false,
-            qualifier_only: false,
+            kind: NamespaceKind::Relation,
         }
     }
 

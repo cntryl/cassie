@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use cassie_binder::aliases::{
     ordered_fields, qualifier, resolve_reference, resolve_reference_with_outer,
-    AliasResolutionError, Namespace,
+    AliasResolutionError, Namespace, NamespaceKind,
 };
 
 use super::namespace_fixtures::{namespace, wide_namespace};
@@ -194,7 +194,7 @@ fn alias_boundary_fixture(scale: &str) -> ReferenceFixture {
         ),
         "passthrough" => {
             let mut generated = namespace("generator", "generated_row", &[], false);
-            generated.qualifier_only = true;
+            generated.kind = NamespaceKind::QualifierOnly;
             (
                 vec![
                     narrow_namespace(),

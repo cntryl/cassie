@@ -4,6 +4,7 @@ use super::{
 };
 use crate::sql::ast::{CteQuery, QueryStatement};
 use crate::sql::projection_slot::{self, ProjectionSlot};
+use cassie_binder::aliases::NamespaceKind;
 use cassie_runtime::CassieError;
 use std::collections::{HashMap, HashSet};
 
@@ -60,8 +61,7 @@ pub(super) fn allocate(
             identities: Vec::new(),
             hidden: Vec::new(),
             nullable: false,
-            qualifier_only: true,
-            function_value: false,
+            kind: NamespaceKind::QualifierOnly,
         });
         allocated.insert(name, carrier);
     }

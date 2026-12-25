@@ -14,7 +14,9 @@ mod tier2;
 use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
-use cassie_binder::aliases::{qualifier, resolve_reference, AliasResolutionError, Namespace};
+use cassie_binder::aliases::{
+    qualifier, resolve_reference, AliasResolutionError, Namespace, NamespaceKind,
+};
 
 const FIELDS: usize = 64;
 
@@ -44,8 +46,7 @@ fn main() {
             reserved_identity: false,
             identities: Vec::new(),
             hidden: Vec::new(),
-            qualifier_only: false,
-            function_value: false,
+            kind: NamespaceKind::Relation,
             nullable: false,
         });
         let references = namespaces

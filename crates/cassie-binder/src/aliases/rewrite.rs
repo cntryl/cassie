@@ -1,4 +1,6 @@
-use super::{is_relation_row, resolve_reference_with_outer, AliasResolutionError, Namespace};
+use super::{
+    is_relation_row, resolve_reference_with_outer, AliasResolutionError, Namespace, NamespaceKind,
+};
 use cassie_sql::ast::{
     BinaryOp, Expr, FunctionCall, ParsedStatement, RowComparison, RowComparisonOp,
     NAMED_ROW_FUNCTION,
@@ -209,7 +211,7 @@ pub fn may_miss_row(name: &str, namespaces: &[Namespace]) -> bool {
     namespaces.iter().any(|namespace| {
         namespace.nullable
             && !namespace.reserved_identity
-            && !namespace.function_value
+            && namespace.kind != NamespaceKind::ScalarFunction
             && namespace.is_called(name)
     })
 }
@@ -348,7 +350,7 @@ fn named_row<A: Clone>(
     if let [(_, value)] = fields.as_slice() {
         if namespaces
             .iter()
-            .any(|space| space.function_value && space.is_called(name))
+            .any(|space| space.kind == NamespaceKind::ScalarFunction && space.is_called(name))
         {
             return Ok(value.clone());
         }

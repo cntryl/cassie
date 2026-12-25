@@ -1,4 +1,4 @@
-use cassie_binder::aliases::Namespace;
+use cassie_binder::aliases::{Namespace, NamespaceKind};
 
 pub fn namespace(
     name: &str,
@@ -16,8 +16,7 @@ pub fn namespace(
         reserved_identity,
         identities: Vec::new(),
         hidden: Vec::new(),
-        qualifier_only: false,
-        function_value: false,
+        kind: NamespaceKind::Relation,
         nullable: false,
     }
 }

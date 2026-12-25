@@ -467,9 +467,86 @@ fn parse_statement_body(sql: &str) -> Result<ParsedStatement, SqlError> {
         return Ok(parsed);
     }
 
-    Err(SqlError::unsupported(
-        "unsupported SQL statement".to_string(),
-    ))
+    Err(unrecognized_statement(trimmed, &lower))
+}
+
+/// Preserve the feature diagnostic for recognized command families. A word
+/// outside the statement grammar is a syntax error at the first token.
+fn unrecognized_statement(sql: &str, lower: &str) -> SqlError {
+    let word = lower
+        .split(|character| !lexical::identifier_character(character))
+        .next()
+        .unwrap_or_default();
+    if matches!(
+        word,
+        "alter"
+            | "analyse"
+            | "analyze"
+            | "begin"
+            | "call"
+            | "checkpoint"
+            | "close"
+            | "cluster"
+            | "comment"
+            | "commit"
+            | "compare"
+            | "copy"
+            | "create"
+            | "deallocate"
+            | "declare"
+            | "delete"
+            | "diff"
+            | "discard"
+            | "do"
+            | "drop"
+            | "end"
+            | "enforce"
+            | "execute"
+            | "explain"
+            | "fetch"
+            | "grant"
+            | "import"
+            | "insert"
+            | "listen"
+            | "load"
+            | "lock"
+            | "merge"
+            | "move"
+            | "notify"
+            | "plan"
+            | "prepare"
+            | "reassign"
+            | "refresh"
+            | "reindex"
+            | "release"
+            | "repair"
+            | "reset"
+            | "revoke"
+            | "rollback"
+            | "savepoint"
+            | "security"
+            | "select"
+            | "set"
+            | "show"
+            | "start"
+            | "table"
+            | "truncate"
+            | "unlisten"
+            | "update"
+            | "vacuum"
+            | "values"
+            | "verify"
+            | "with"
+    ) {
+        return SqlError::unsupported("unsupported SQL statement".into());
+    }
+    let message = if sql.is_empty() {
+        "syntax error at end of input".to_owned()
+    } else {
+        let length = word.len().max(sql.chars().next().map_or(0, char::len_utf8));
+        format!("syntax error at or near \"{}\"", &sql[..length])
+    };
+    SqlError::syntax(message).with_position(0)
 }
 
 fn parse_query_or_dml_statement(
@@ -802,8 +879,25 @@ mod benchmark_fixture_tests;
 
 #[cfg(test)]
 mod projection_diagnostic_tests {
-    use super::parse_statement;
+    use super::{parse_statement, SqlErrorKind};
     use crate::sql::ast::SelectItem;
+
+    #[test]
+    fn should_report_an_unknown_statement_word_at_its_original_position() {
+        // Arrange
+        let typo = " /* hint */ SELEC 1";
+        let unsupported = "VACUUM t";
+
+        // Act
+        let error = parse_statement(typo).expect_err("unknown command");
+        let feature = parse_statement(unsupported).expect_err("unsupported command");
+
+        // Assert
+        assert_eq!(error.kind(), SqlErrorKind::Syntax);
+        assert_eq!(error.position(), Some(13));
+        assert_eq!(error.message(), "syntax error at or near \"SELEC\"");
+        assert_eq!(feature.kind(), SqlErrorKind::Unsupported);
+    }
 
     #[test]
     fn should_preserve_quoted_projection_alias_with_whitespace() {

@@ -41,6 +41,7 @@ fn check(operator: ConstraintOperator, member_id: u64) -> ConstraintCheck {
     ConstraintCheck {
         field: "s".to_owned(),
         field_cast: None,
+        value_cast: None,
         operator,
         value: stored(member_id),
         bound_expression: None,

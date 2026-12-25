@@ -123,10 +123,20 @@ fn should_draw_nextval_only_for_the_rows_that_limit_returns() {
 #[test]
 fn should_rename_a_sequence() {
     // Arrange
-    let mut database = Database::with(&["CREATE SEQUENCE sq"]);
+    let mut database = Database::with(&[
+        "CREATE SEQUENCE sq",
+        "CREATE TABLE sq_oid_before (old_oid BIGINT)",
+        "INSERT INTO sq_oid_before SELECT oid::BIGINT FROM pg_class \
+         WHERE relkind = 'S' AND relname = 'sq'",
+    ]);
     let script = [
         sql("ALTER SEQUENCE sq RENAME TO sq2").completes("ALTER SEQUENCE"),
         sql("SELECT nextval('sq2')").returns(&["1"]),
+        sql(
+            "SELECT c.oid::BIGINT = b.old_oid FROM pg_class c, sq_oid_before b \
+             WHERE c.relkind = 'S' AND c.relname = 'sq2'",
+        )
+        .returns(&["t"]),
     ];
 
     // Act

@@ -84,6 +84,7 @@ unit_enum_heap!(cassie_core::catalog::CollectionStorageMode {
 metadata_heap!(C; cassie_sql::declarations::ConstraintCheck<C::ExpressionAttachment> {
     field,
     field_cast,
+    value_cast,
     operator,
     value,
     bound_expression,

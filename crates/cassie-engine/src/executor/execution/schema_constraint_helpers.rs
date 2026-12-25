@@ -55,6 +55,7 @@ pub(in crate::executor::execution) fn name_constraints(
 pub(super) fn assign_constraint_identities(
     cassie: &Cassie,
     table: &str,
+    existing: &[FieldConstraint],
     constraints: &mut [FieldConstraint],
 ) -> Result<(), QueryError> {
     use std::collections::BTreeMap;
@@ -112,6 +113,18 @@ pub(super) fn assign_constraint_identities(
             }
         }
         if constraint.not_null {
+            if constraint.not_null_oid.is_none() {
+                let prior = existing.iter().find(|held| {
+                    crate::sql::ColumnIdentifierPath::same_stored_field(
+                        &held.field,
+                        &constraint.field,
+                    ) && held.not_null
+                });
+                if let Some(prior) = prior {
+                    constraint.not_null_name.clone_from(&prior.not_null_name);
+                    constraint.not_null_oid = prior.not_null_oid;
+                }
+            }
             let name = constraint.not_null_name.clone().unwrap_or_else(|| {
                 crate::catalog::generated_constraint_name(table, &constraint.field, "NOT NULL")
             });
@@ -130,39 +143,100 @@ pub(super) fn reject_constraint_relation_name_collisions(
     existing: &[FieldConstraint],
     additions: &[FieldConstraint],
 ) -> Result<(), QueryError> {
-    let explicit = additions
+    let mut names = std::collections::BTreeMap::<String, u8>::new();
+    for constraint in existing.iter().chain(additions) {
+        for (kind, name) in [
+            constraint.primary_key.then(|| {
+                (
+                    0,
+                    constraint.primary_key_name.clone().unwrap_or_else(|| {
+                        crate::catalog::generated_constraint_name(
+                            table,
+                            &constraint.field,
+                            "PRIMARY KEY",
+                        )
+                    }),
+                )
+            }),
+            constraint.unique.then(|| {
+                (
+                    1,
+                    constraint.unique_name.clone().unwrap_or_else(|| {
+                        crate::catalog::generated_constraint_name(
+                            table,
+                            &constraint.field,
+                            "UNIQUE",
+                        )
+                    }),
+                )
+            }),
+            constraint.check.is_some().then(|| {
+                (
+                    2,
+                    constraint.check_name.clone().unwrap_or_else(|| {
+                        crate::catalog::generated_constraint_name(table, &constraint.field, "CHECK")
+                    }),
+                )
+            }),
+            constraint.references_table.is_some().then(|| {
+                (
+                    3,
+                    constraint.foreign_key_name.clone().unwrap_or_else(|| {
+                        crate::catalog::generated_constraint_name(
+                            table,
+                            &constraint.field,
+                            "FOREIGN KEY",
+                        )
+                    }),
+                )
+            }),
+            constraint.not_null.then(|| {
+                (
+                    4,
+                    constraint.not_null_name.clone().unwrap_or_else(|| {
+                        crate::catalog::generated_constraint_name(
+                            table,
+                            &constraint.field,
+                            "NOT NULL",
+                        )
+                    }),
+                )
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if names
+                .insert(name.clone(), kind)
+                .is_some_and(|previous| previous != kind)
+            {
+                return Err(cassie_runtime::DiagnosticError::new(
+                    "42710",
+                    format!("constraint \"{name}\" already exists"),
+                )
+                .into());
+            }
+        }
+    }
+    let backing_names = additions
         .iter()
         .flat_map(|constraint| {
             [
-                constraint.primary_key_name.as_deref(),
-                constraint.unique_name.as_deref(),
-                constraint.check_name.as_deref(),
-                constraint.foreign_key_name.as_deref(),
+                constraint
+                    .primary_key
+                    .then(|| constraint.primary_key_name.as_deref())
+                    .flatten(),
+                constraint
+                    .unique
+                    .then(|| constraint.unique_name.as_deref())
+                    .flatten(),
             ]
             .into_iter()
             .flatten()
         })
         .map(str::to_owned)
         .collect::<std::collections::BTreeSet<_>>();
-    for name in explicit {
-        let held = existing.iter().any(|constraint| {
-            [
-                constraint.primary_key_name.as_deref(),
-                constraint.unique_name.as_deref(),
-                constraint.check_name.as_deref(),
-                constraint.foreign_key_name.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .any(|held| held.eq_ignore_ascii_case(&name))
-        });
-        if held {
-            return Err(cassie_runtime::DiagnosticError::new(
-                "42710",
-                format!("constraint \"{name}\" already exists"),
-            )
-            .into());
-        }
+    for name in backing_names {
         let scoped = cassie_core::catalog::scope::derive_scoped_name(table, |_| name.clone());
         let relation_collision = cassie.catalog.relation_exists(&scoped)
             || cassie.catalog.sequence_exists(&scoped)
@@ -204,15 +278,12 @@ pub(super) fn alter_table_drop_constraint(
     name: &str,
     if_exists: bool,
 ) -> Result<(), QueryError> {
-    let plan = ddl::plan_constraint_drop(
-        table,
-        cassie.catalog.get_constraints(table),
-        name,
-        if_exists,
-    )
-    .map_err(|message| {
-        QueryError::Cassie(cassie_runtime::DiagnosticError::new("42704", message).into())
-    })?;
+    let mut constraints = cassie.catalog.get_constraints(table);
+    assign_constraint_identities(cassie, table, &[], &mut constraints)?;
+    let plan =
+        ddl::plan_constraint_drop(table, constraints, name, if_exists).map_err(|message| {
+            QueryError::Cassie(cassie_runtime::DiagnosticError::new("42704", message).into())
+        })?;
     let Some(mut plan) = plan else {
         return Ok(());
     };

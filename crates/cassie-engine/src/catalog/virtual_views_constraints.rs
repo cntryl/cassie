@@ -502,11 +502,21 @@ fn render_constraint_definition(
                     crate::catalog::ConstraintOperator::IsDistinctFrom => "IS DISTINCT FROM",
                     crate::catalog::ConstraintOperator::IsNotDistinctFrom => "IS NOT DISTINCT FROM",
                 };
-                format!(
-                    "CHECK (({} {operator} {}))",
-                    check.field,
-                    constraint_value_sql(&check.value)
-                )
+                let field = format_constraint_identifier(&check.field);
+                let field = check.field_cast.as_ref().map_or(field.clone(), |cast| {
+                    format!("({field})::{}", constraint_type_sql(cast))
+                });
+                let value = check.value_cast.as_ref().map_or_else(
+                    || constraint_value_sql(&check.value),
+                    |cast| {
+                        format!(
+                            "{}::{}",
+                            constraint_value_sql(&check.value),
+                            constraint_type_sql(cast)
+                        )
+                    },
+                );
+                format!("CHECK (({} {operator} {}))", field, value)
             })
         }),
         ConstraintKind::ForeignKey => members.first().and_then(|constraint| {
@@ -539,6 +549,17 @@ fn render_constraint_definition(
             name.to_owned()
         } else {
             cassie_catalog::object_identity::quote_identifier(name)
+        }
+
+        fn constraint_type_sql(data_type: &DataType) -> String {
+            match data_type {
+                DataType::SmallInt => "smallint".to_owned(),
+                DataType::Int => "integer".to_owned(),
+                DataType::BigInt => "bigint".to_owned(),
+                DataType::Float => "double precision".to_owned(),
+                DataType::Text => "text".to_owned(),
+                _ => data_type.type_name(),
+            }
         }
     }
 }

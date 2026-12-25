@@ -20,19 +20,27 @@ pub fn validate<A>(check: &ConstraintCheck<A>) -> Result<(), DefinitionError> {
     };
     let valid_op = matches!(
         (op, &check.operator),
-        (
-            BinaryOp::IsDistinctFrom
-                | BinaryOp::JsonbCompare {
-                    comparison: RowComparisonOp::IsDistinctFrom
-                },
-            ConstraintOperator::IsDistinctFrom
-        ) | (
-            BinaryOp::IsNotDistinctFrom
-                | BinaryOp::JsonbCompare {
-                    comparison: RowComparisonOp::IsNotDistinctFrom
-                },
-            ConstraintOperator::IsNotDistinctFrom
-        )
+        (BinaryOp::Eq, ConstraintOperator::Eq)
+            | (BinaryOp::NotEq, ConstraintOperator::NotEq)
+            | (BinaryOp::Lt, ConstraintOperator::Lt)
+            | (BinaryOp::Lte, ConstraintOperator::Lte)
+            | (BinaryOp::Gt, ConstraintOperator::Gt)
+            | (BinaryOp::Gte, ConstraintOperator::Gte)
+            | (BinaryOp::Like, ConstraintOperator::Like)
+            | (
+                BinaryOp::IsDistinctFrom
+                    | BinaryOp::JsonbCompare {
+                        comparison: RowComparisonOp::IsDistinctFrom
+                    },
+                ConstraintOperator::IsDistinctFrom
+            )
+            | (
+                BinaryOp::IsNotDistinctFrom
+                    | BinaryOp::JsonbCompare {
+                        comparison: RowComparisonOp::IsNotDistinctFrom
+                    },
+                ConstraintOperator::IsNotDistinctFrom
+            )
     );
     if !valid_op
         || field_type(left, &check.field).is_none()

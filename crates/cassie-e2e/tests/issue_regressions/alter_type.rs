@@ -191,3 +191,29 @@ fn should_keep_the_time_of_a_default_through_a_change_to_date() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2457.
+#[test]
+fn should_validate_not_null_against_the_final_type_rewrite_atomically() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE nn_rewrite (id INT PRIMARY KEY, v INT)",
+        "INSERT INTO nn_rewrite VALUES (1, NULL)",
+    ]);
+    let script = [
+        sql(
+            "ALTER TABLE nn_rewrite ALTER COLUMN v SET NOT NULL, ALTER COLUMN v TYPE TEXT \
+             USING v::text",
+        )
+        .fails("23502"),
+        sql("INSERT INTO nn_rewrite VALUES (2, NULL)").completes("INSERT 0 1"),
+        sql("SELECT id, v, pg_typeof(v) FROM nn_rewrite ORDER BY id")
+            .returns(&["1|NULL|integer", "2|NULL|integer"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

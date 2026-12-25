@@ -9,9 +9,11 @@ use crate::app::Cassie;
 use crate::catalog::{
     volatile_default_accepts, FieldConstraint, SequenceOptions, SequenceParameters,
 };
-use crate::executor::QueryError;
+use crate::executor::{scan, QueryError};
+use crate::sql::binder::assigned_column;
 use crate::sql::binder::assignment_casts::{assignable, family, Family};
 use crate::types::DataType;
+use cassie_catalog::CollectionSchema;
 use cassie_runtime::{CassieError, DiagnosticError};
 
 /// What the type change does to the column default. It is worked out, and can
@@ -41,7 +43,7 @@ impl Context<'_> {
             .get_constraints(table)
             .into_iter()
             .find(|constraint| constraint.field == field);
-        let (Some((_, source)), Some(constraint)) = (source, constraint) else {
+        let (Some((schema, source)), Some(constraint)) = (source, constraint) else {
             return Ok(unchanged);
         };
         if source == data_type {
@@ -57,7 +59,10 @@ impl Context<'_> {
             }
             // `nextval` yields a bigint.
             return if assignable(&DataType::BigInt, data_type) {
-                Ok(unchanged)
+                Ok(DefaultChange {
+                    literal: Some(self.converted(field, schema, data_type, value)?),
+                    ..unchanged
+                })
             } else {
                 Err(refused(field, data_type))
             };
@@ -74,6 +79,32 @@ impl Context<'_> {
             }
             _ => Ok(unchanged),
         }
+    }
+
+    /// Converts the literal default through the same assignment cast used for
+    /// an ordinary value of the old column, retaining the target spelling.
+    fn converted(
+        &self,
+        field: &str,
+        schema: &CollectionSchema,
+        target: &DataType,
+        default: &serde_json::Value,
+    ) -> Result<serde_json::Value, QueryError> {
+        let context = self.cassie.binding_context_for_session(self.session);
+        let expression = assigned_column(field, target, schema, &self.cassie.catalog, &context)?;
+        let mut values = serde_json::Map::new();
+        values.insert(field.to_owned(), default.clone());
+        let row =
+            scan::RowTemplate::whole(Some(schema)).row("", &serde_json::Value::Object(values));
+        let row = scan::hydrate_character_arrays(row, self.controls)?;
+        let (value, _memory) = self.evaluated(&expression, &row)?;
+        crate::executor::execution::dml::value_to_json_for_field(
+            field,
+            &value,
+            target,
+            self.session,
+        )
+        .map_err(QueryError::from)
     }
 
     pub(super) fn publish_default(

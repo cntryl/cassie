@@ -504,7 +504,12 @@ fn bind_alter_table_with_schema(
             schema_sequences::resolve_sequence_name(&source_table, catalog, context)?
         {
             statement.table = canonical_relation_path(sequence)?;
-            *next = rename_target_in_source_schema(statement.table.as_str(), next.trim(), context)?;
+            *next = schema_sequences::bind_sequence_rename_target(
+                statement.table.as_str(),
+                next,
+                catalog,
+                context,
+            )?;
             return Ok(statement);
         }
     }
@@ -980,7 +985,7 @@ fn validate_alter_drop_column(
 
 /// PostgreSQL's `RENAME TO` takes an unqualified name and keeps the relation
 /// in its current schema, whatever `search_path` says.
-fn rename_target_in_source_schema(
+pub(super) fn rename_target_in_source_schema(
     source: &str,
     target: &str,
     context: &BindingContext,

@@ -75,80 +75,14 @@ impl Cassie {
     ) -> Result<bool, CassieError> {
         let value = existing.unwrap_or(&serde_json::Value::Null);
         let value_is_sql_null = super::field_value_is_sql_null(existing, schema, &check.field);
-        if let Some(target) = check.field_cast.as_ref().filter(|_| !value_is_sql_null) {
-            if check.value.is_null() {
-                return Self::satisfies_check_constraint(value, check, false);
-            }
-            let left = cast_check_value(value, target)?;
-            let right = cast_check_value(&check.value, target)?;
-            return Ok(Self::compare_constraint_values(&left, &right).is_some_and(
-                |order| match check.operator {
-                    crate::catalog::ConstraintOperator::Eq
-                    | crate::catalog::ConstraintOperator::IsNotDistinctFrom => order.is_eq(),
-                    crate::catalog::ConstraintOperator::NotEq
-                    | crate::catalog::ConstraintOperator::IsDistinctFrom => order.is_ne(),
-                    crate::catalog::ConstraintOperator::Lt => order.is_lt(),
-                    crate::catalog::ConstraintOperator::Lte => order.is_le(),
-                    crate::catalog::ConstraintOperator::Gt => order.is_gt(),
-                    crate::catalog::ConstraintOperator::Gte => order.is_ge(),
-                    crate::catalog::ConstraintOperator::Like => false,
-                },
-            ));
+        if let Some(expression) = check.bound_expression.as_deref() {
+            return super::null_safe_checks::evaluate(value, check, expression, value_is_sql_null);
         }
         if !value_is_sql_null {
             if let Some(result) = enum_descriptor(schema, &check.field)
                 .and_then(|descriptor| evaluate(descriptor, value, check))
             {
                 return result;
-            }
-
-            fn cast_check_value(
-                value: &serde_json::Value,
-                target: &crate::types::DataType,
-            ) -> Result<serde_json::Value, CassieError> {
-                use crate::types::DataType;
-
-                match target {
-                    DataType::SmallInt | DataType::Int | DataType::BigInt => {
-                        let parsed = value
-                            .as_i64()
-                            .or_else(|| value.as_u64().and_then(|value| i64::try_from(value).ok()))
-                            .or_else(|| {
-                                value
-                                    .as_str()
-                                    .and_then(|text| text.trim().parse::<i64>().ok())
-                            })
-                            .ok_or_else(|| {
-                                CassieError::TypeInput(crate::types::extended::TypeInputError::new(
-                                    "22P02",
-                                    format!("cannot cast {value} to {}", target.type_name()),
-                                ))
-                            })?;
-                        Ok(serde_json::Value::from(parsed))
-                    }
-                    DataType::Date => value
-                        .as_str()
-                        .map(|text| text.split([' ', 'T']).next().unwrap_or(text).to_owned())
-                        .map(serde_json::Value::String)
-                        .ok_or_else(|| {
-                            CassieError::TypeInput(crate::types::extended::TypeInputError::new(
-                                "22007",
-                                format!("cannot cast {value} to date"),
-                            ))
-                        }),
-                    DataType::Text | DataType::Varchar { .. } | DataType::Char { .. } => {
-                        Ok(value.as_str().map_or_else(
-                            || serde_json::Value::String(value.to_string()),
-                            |text| serde_json::Value::String(text.to_owned()),
-                        ))
-                    }
-                    _ => Err(CassieError::TypeInput(
-                        crate::types::extended::TypeInputError::new(
-                            "42846",
-                            format!("CHECK cast to {} is not supported", target.type_name()),
-                        ),
-                    )),
-                }
             }
         }
         if !value_is_sql_null && !check.value.is_null() {

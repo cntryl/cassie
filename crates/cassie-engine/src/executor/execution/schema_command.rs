@@ -696,7 +696,12 @@ fn alter_table_add_constraint(
             schema_constraint_helpers::reject_constraint_relation_name_collisions(
                 cassie, table, &existing, &additions,
             )?;
-            schema_constraint_helpers::assign_constraint_identities(cassie, table, &mut additions)?;
+            schema_constraint_helpers::assign_constraint_identities(
+                cassie,
+                table,
+                &existing,
+                &mut additions,
+            )?;
             cassie.validate_existing_check_and_not_null_rows(session, table, &additions)?;
             cassie.validate_existing_foreign_key_rows(session, table, &additions)?;
             let attached_index_name =

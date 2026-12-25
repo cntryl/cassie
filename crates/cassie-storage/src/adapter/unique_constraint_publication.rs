@@ -378,6 +378,7 @@ mod tests {
         storage_constraint.check = Some(cassie_sql::declarations::ConstraintCheck {
             field: "value".into(),
             field_cast: None,
+            value_cast: None,
             operator: cassie_sql::declarations::ConstraintOperator::Eq,
             value: serde_json::Value::from(1),
             bound_expression: None,
@@ -390,6 +391,7 @@ mod tests {
         runtime_constraint.check = Some(cassie_sql::declarations::ConstraintCheck {
             field: "value".into(),
             field_cast: None,
+            value_cast: None,
             operator: cassie_sql::declarations::ConstraintOperator::Eq,
             value: serde_json::Value::from(1),
             bound_expression: None,

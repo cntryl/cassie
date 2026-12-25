@@ -421,6 +421,7 @@ fn prepare_table_definition(
     super::schema_command::schema_constraint_helpers::assign_constraint_identities(
         cassie,
         table,
+        &[],
         &mut constraints,
     )?;
     let schema = Schema {

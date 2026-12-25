@@ -142,12 +142,24 @@ impl Cassie {
     /// compares equal to parent keys the row encoder canonicalized on write
     /// (for example TIMESTAMP text or a whole-number FLOAT).
     fn canonical_referenced_value(&self, reference: &ForeignKeyReference) -> serde_json::Value {
-        self.catalog
-            .get_schema(&reference.referenced_table)
+        self.canonical_referenced_value_in(
+            reference,
+            self.catalog
+                .get_schema(&reference.referenced_table)
+                .as_ref(),
+        )
+    }
+
+    fn canonical_referenced_value_in(
+        &self,
+        reference: &ForeignKeyReference,
+        schema: Option<&cassie_catalog::CollectionSchema>,
+    ) -> serde_json::Value {
+        schema
             .and_then(|schema| {
                 schema
                     .fields
-                    .into_iter()
+                    .iter()
                     .find(|field| field.name == reference.referenced_column)
             })
             .and_then(|field| {
@@ -171,6 +183,17 @@ impl Cassie {
         collection: &str,
         references: &ForeignKeyReferences,
     ) -> Result<(), CassieError> {
+        self.validate_foreign_key_references_with_rows(session, collection, references, &[], None)
+    }
+
+    pub(crate) fn validate_foreign_key_references_with_rows(
+        &self,
+        session: Option<&CassieSession>,
+        collection: &str,
+        references: &ForeignKeyReferences,
+        extra_rows: &[(String, serde_json::Value)],
+        extra_schema: Option<&cassie_catalog::CollectionSchema>,
+    ) -> Result<(), CassieError> {
         if references.is_empty() {
             return Ok(());
         }
@@ -181,7 +204,32 @@ impl Cassie {
         let mut found = vec![false; references.len()];
         let mut lookups = super::foreign_key_lookup::ReferenceLookups::new(self, session);
         for (index, reference) in references.references.iter().enumerate() {
-            let value = self.canonical_referenced_value(reference);
+            let latest_schema = extra_schema
+                .filter(|_| crate::catalog::name_matches(collection, &reference.referenced_table));
+            let value = latest_schema.map_or_else(
+                || self.canonical_referenced_value(reference),
+                |schema| self.canonical_referenced_value_in(reference, Some(schema)),
+            );
+            if extra_rows.iter().any(|(table, payload)| {
+                crate::catalog::name_matches(table, &reference.referenced_table)
+                    && payload
+                        .get(&reference.referenced_column)
+                        .is_some_and(|held| {
+                            let schema = extra_schema
+                                .filter(|_| crate::catalog::name_matches(table, collection))
+                                .cloned()
+                                .or_else(|| self.catalog.get_schema(table));
+                            column_value_key(schema.as_ref(), &reference.referenced_column, held)
+                                == column_value_key(
+                                    schema.as_ref(),
+                                    &reference.referenced_column,
+                                    &value,
+                                )
+                        })
+            }) {
+                found[index] = true;
+                continue;
+            }
             if let Some(held) = lookups.holds(
                 &reference.referenced_table,
                 &reference.referenced_column,

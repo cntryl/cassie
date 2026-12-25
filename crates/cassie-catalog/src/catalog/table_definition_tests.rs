@@ -14,6 +14,7 @@ fn check(field: &str, value: i64) -> FieldConstraint {
     constraint.check = Some(ConstraintCheck {
         field: field.to_owned(),
         field_cast: None,
+        value_cast: None,
         operator: ConstraintOperator::Eq,
         value: serde_json::Value::from(value),
         bound_expression: None,

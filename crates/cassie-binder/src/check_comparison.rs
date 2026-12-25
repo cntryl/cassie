@@ -35,6 +35,7 @@ mod tests {
             let check = ConstraintCheck {
                 field: "n".into(),
                 field_cast: None,
+                value_cast: None,
                 operator: ConstraintOperator::IsNotDistinctFrom,
                 value: 7.into(),
                 bound_expression: Some(Box::new(

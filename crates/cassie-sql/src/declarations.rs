@@ -24,6 +24,8 @@ pub struct ConstraintCheck<A = ()> {
     pub field: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field_cast: Option<cassie_core::types::DataType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value_cast: Option<cassie_core::types::DataType>,
     pub operator: ConstraintOperator,
     pub value: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -34,6 +36,7 @@ impl<A: std::fmt::Debug> PartialEq for ConstraintCheck<A> {
     fn eq(&self, other: &Self) -> bool {
         self.field == other.field
             && self.field_cast == other.field_cast
+            && self.value_cast == other.value_cast
             && self.operator == other.operator
             && self.value == other.value
             && match (&self.bound_expression, &other.bound_expression) {
@@ -689,10 +692,10 @@ fn name_new_foreign_keys<A>(
             continue;
         }
         let taken = |name: &str| {
-            existing.iter().chain(earlier.iter()).any(|entry| {
-                entry.references_table.is_some()
-                    && entry.foreign_key_constraint_name(collection) == name
-            })
+            existing
+                .iter()
+                .chain(earlier.iter())
+                .any(|entry| entry.holds_name(collection, name))
         };
         if let Some(name) = &addition.foreign_key_name {
             if taken(name) {

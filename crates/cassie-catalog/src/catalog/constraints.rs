@@ -45,6 +45,7 @@ mod tests {
         constraint.check = Some(cassie_sql::declarations::ConstraintCheck {
             field: "value".to_string(),
             field_cast: None,
+            value_cast: None,
             operator: cassie_sql::declarations::ConstraintOperator::Eq,
             value: serde_json::Value::from(1),
             bound_expression: Some(Box::new(cassie_sql::ast::Expr::IntegerLiteral(1))),

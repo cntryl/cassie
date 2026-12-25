@@ -558,6 +558,7 @@ impl MapAttachment for ConstraintCheck<()> {
         ConstraintCheck {
             field: self.field,
             field_cast: self.field_cast,
+            value_cast: self.value_cast,
             operator: self.operator,
             value: self.value,
             bound_expression: self.bound_expression.rebind_attachment::<B>(),

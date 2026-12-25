@@ -36,39 +36,37 @@ pub(super) fn bind_create_sequence(
             bind_owner_column(table, column, catalog)?;
         }
     }
-    if let Some(next) = statement.rename_to.as_mut().filter(|_| found) {
-        *next = super::normalize_new_relation_name(next.trim(), context, catalog)?;
-        let same_schema = |name: &str| {
-            crate::catalog::relation_schema_name(name)
-                .eq_ignore_ascii_case(crate::catalog::relation_schema_name(&statement.name))
-        };
-        if !same_schema(next) {
-            return Err(cassie_runtime::DiagnosticError::new(
-                "55000",
-                "sequence must be renamed within its schema",
-            )
-            .into());
-        }
-        if catalog.sequence_exists(next)
-            || catalog.relation_exists(next)
-            || catalog.all_indexes_snapshot().iter().any(|index| {
-                crate::catalog::scope::derive_scoped_name(&index.collection, |_| {
-                    crate::catalog::local_name(&index.name).to_owned()
-                })
-                .eq_ignore_ascii_case(next)
-            })
-        {
-            return Err(cassie_runtime::DiagnosticError::new(
-                "42P07",
-                format!(
-                    "relation \"{}\" already exists",
-                    crate::catalog::local_name(next)
-                ),
-            )
-            .into());
-        }
-    }
     Ok(statement)
+}
+
+/// Binds the unqualified target of `ALTER SEQUENCE ... RENAME TO` in the
+/// sequence's own schema, independent of the search path.
+pub(super) fn bind_sequence_rename_target(
+    source: &str,
+    target: &str,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<String, CassieError> {
+    let next = super::schema::rename_target_in_source_schema(source, target.trim(), context)?;
+    if catalog.sequence_exists(&next)
+        || catalog.relation_exists(&next)
+        || catalog.all_indexes_snapshot().iter().any(|index| {
+            crate::catalog::scope::derive_scoped_name(&index.collection, |_| {
+                crate::catalog::local_name(&index.name).to_owned()
+            })
+            .eq_ignore_ascii_case(&next)
+        })
+    {
+        return Err(cassie_runtime::DiagnosticError::new(
+            "42P07",
+            format!(
+                "relation \"{}\" already exists",
+                crate::catalog::local_name(&next)
+            ),
+        )
+        .into());
+    }
+    Ok(next)
 }
 
 /// Refuses an owner column that the table does not have (`42703`), and names it
@@ -168,6 +166,14 @@ pub(super) fn bind_alter_sequence(
             require_same_schema(&statement.name, table)?;
             bind_owner_column(table, column, catalog)?;
         }
+    }
+    if let (Some(next), true) = (statement.rename_to.as_deref(), found) {
+        statement.rename_to = Some(bind_sequence_rename_target(
+            &statement.name,
+            next,
+            catalog,
+            context,
+        )?);
     }
     Ok(statement)
 }

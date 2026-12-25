@@ -193,6 +193,7 @@ fn merged_column_constraints(
     super::schema_constraint_helpers::assign_constraint_identities(
         cassie,
         context.table,
+        &other_columns,
         &mut additions,
     )?;
     crate::catalog::merge_constraint_set(&mut merged, additions);

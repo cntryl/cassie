@@ -177,3 +177,32 @@ fn should_apply_the_check_of_a_new_column_to_the_column_it_names() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2371.
+#[test]
+fn should_use_typed_evaluation_for_cast_and_like_checks() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE cast_checks (s TEXT CHECK (s::int > 5), t TEXT CHECK \
+         (t::date = '2026-01-01'::date), p TEXT CHECK (p LIKE 'pre%'))",
+    ]);
+    let script = [
+        sql("INSERT INTO cast_checks VALUES ('6', '2026-01-01', 'prefix')").completes("INSERT 0 1"),
+        sql("INSERT INTO cast_checks VALUES ('999999999999999999999', '2026-01-01', 'prefix')")
+            .fails("22003"),
+        sql("INSERT INTO cast_checks VALUES ('6', 'not-a-date', 'prefix')").fails("22007"),
+        sql("INSERT INTO cast_checks VALUES ('6', '2026-01-01', 'other')").fails("23514"),
+        sql("SELECT pg_get_constraintdef(oid) FROM pg_constraint \
+             WHERE conrelid = 'cast_checks'::regclass AND conname = 'cast_checks_s_check'")
+        .returns(&["CHECK (((s)::integer > 5))"]),
+        sql("SELECT pg_get_constraintdef(oid) FROM pg_constraint \
+             WHERE conrelid = 'cast_checks'::regclass AND conname = 'cast_checks_p_check'")
+        .returns(&["CHECK ((p LIKE 'pre%'))"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

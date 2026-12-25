@@ -29,7 +29,7 @@ pub(super) fn parse_check_constraint(raw: &str) -> Result<ConstraintCheck, SqlEr
     crate::definition_guard::expression_sql(inner)
         .map_err(|error| SqlError::unsupported(error.to_string()))?;
 
-    let (left, op, right) = parse_simple_comparison(inner).ok_or_else(|| {
+    let (left, op, right, value_cast) = parse_simple_comparison(inner).ok_or_else(|| {
         non_finite_identifier(inner)
             .unwrap_or_else(|| SqlError::new("unsupported CHECK expression".to_string()))
     })?;
@@ -44,6 +44,7 @@ pub(super) fn parse_check_constraint(raw: &str) -> Result<ConstraintCheck, SqlEr
     Ok(ConstraintCheck {
         field,
         field_cast,
+        value_cast,
         operator: op,
         value: right,
         bound_expression: None,
@@ -114,14 +115,50 @@ fn non_finite_identifier(expression: &str) -> Option<SqlError> {
         })
 }
 
-fn parse_simple_comparison(raw: &str) -> Option<(String, ConstraintOperator, Value)> {
+fn parse_simple_comparison(
+    raw: &str,
+) -> Option<(
+    String,
+    ConstraintOperator,
+    Value,
+    Option<cassie_core::types::DataType>,
+)> {
     comparison_splits(raw)
         .into_iter()
         .find_map(|(left, kind, right)| {
-            parse_constant_literal(right)
+            parse_cast_literal(right)
                 .ok()
-                .map(|value| (left.to_string(), kind, value))
+                .map(|(value, cast)| (left.to_string(), kind, value, cast))
         })
+}
+
+fn parse_cast_literal(
+    raw: &str,
+) -> Result<(Value, Option<cassie_core::types::DataType>), SqlError> {
+    let mut quoted = false;
+    let mut cast = None;
+    let mut chars = raw.char_indices().peekable();
+    while let Some((index, character)) = chars.next() {
+        if character == '\'' {
+            if chars.peek().is_some_and(|(_, next)| *next == '\'') {
+                chars.next();
+            } else {
+                quoted = !quoted;
+            }
+        } else if character == ':' && !quoted && raw[index + 1..].starts_with(':') {
+            cast = Some(index);
+            break;
+        }
+    }
+    let Some(index) = cast else {
+        return parse_constant_literal(raw).map(|value| (value, None));
+    };
+    let value = raw[..index].trim();
+    let target = raw[index + 2..].trim();
+    Ok((
+        parse_constant_literal(value)?,
+        Some(super::parse_data_type(target)?),
+    ))
 }
 
 /// Every way `raw` splits at one top-level comparison operator, matching

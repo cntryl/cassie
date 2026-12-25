@@ -16,10 +16,27 @@ pub(super) fn prepare(
         .filter_map(|constraint| constraint.check.as_mut())
     {
         let op = match check.operator {
+            ConstraintOperator::Eq => BinaryOp::Eq,
+            ConstraintOperator::NotEq => BinaryOp::NotEq,
+            ConstraintOperator::Lt => BinaryOp::Lt,
+            ConstraintOperator::Lte => BinaryOp::Lte,
+            ConstraintOperator::Gt => BinaryOp::Gt,
+            ConstraintOperator::Gte => BinaryOp::Gte,
+            ConstraintOperator::Like => BinaryOp::Like,
             ConstraintOperator::IsDistinctFrom => BinaryOp::IsDistinctFrom,
             ConstraintOperator::IsNotDistinctFrom => BinaryOp::IsNotDistinctFrom,
-            _ => continue,
         };
+        if check.field_cast.is_none()
+            && check.value_cast.is_none()
+            && !matches!(
+                check.operator,
+                ConstraintOperator::Like
+                    | ConstraintOperator::IsDistinctFrom
+                    | ConstraintOperator::IsNotDistinctFrom
+            )
+        {
+            continue;
+        }
         if check.value.is_null() {
             continue;
         }
@@ -38,20 +55,35 @@ pub(super) fn prepare(
                 nullable: true,
             }])
             .with_resolved_coalesce_domains(true);
-        let target = match &field.data_type {
-            DataType::Char { .. } => DataType::Char { length: None },
-            DataType::Varchar { .. } => DataType::Varchar { length: None },
-            other => other.clone(),
+        let left_target = check
+            .field_cast
+            .clone()
+            .unwrap_or_else(|| match &field.data_type {
+                DataType::Char { .. } => DataType::Char { length: None },
+                DataType::Varchar { .. } => DataType::Varchar { length: None },
+                other => other.clone(),
+            });
+        let left = Expr::Cast {
+            expr: Box::new(Expr::Column(check.field.clone())),
+            data_type: left_target,
+            source_type: Some(field.data_type.clone()),
+            identity: CastIdentity::Scalar,
+        };
+        let right = literal(&check.value)?;
+        let right = if let Some(target) = check.value_cast.clone() {
+            Expr::Cast {
+                expr: Box::new(right),
+                data_type: target,
+                source_type: None,
+                identity: CastIdentity::Scalar,
+            }
+        } else {
+            right
         };
         let mut expression = Expr::Binary {
-            left: Box::new(Expr::Cast {
-                expr: Box::new(Expr::Column(check.field.clone())),
-                data_type: target,
-                source_type: Some(field.data_type.clone()),
-                identity: CastIdentity::Scalar,
-            }),
+            left: Box::new(left),
             op,
-            right: Box::new(literal(&check.value)?),
+            right: Box::new(right),
         };
         boolean_contexts::validate_predicate(&mut expression, &types, "CHECK", &catalog, &context)?;
         let field_types =
@@ -62,26 +94,16 @@ pub(super) fn prepare(
                 "CHECK binding must retain its simple comparison".into(),
             ));
         };
-        if matches!(
-            field.data_type,
-            DataType::SmallInt
-                | DataType::Int
-                | DataType::BigInt
-                | DataType::Float
-                | DataType::Boolean
-                | DataType::Text
-        ) {
-            crate::executor::filter::evaluate_expr_value(
-                &Vec::<(crate::types::ColumnName, crate::types::Value)>::new(),
-                right,
-                &[],
-                None,
-                &std::collections::HashMap::new(),
-                None,
-                None,
-            )
-            .map_err(CassieError::from)?;
-        }
+        crate::executor::filter::evaluate_expr_value(
+            &Vec::<(crate::types::ColumnName, crate::types::Value)>::new(),
+            right,
+            &[],
+            None,
+            &std::collections::HashMap::new(),
+            None,
+            None,
+        )
+        .map_err(CassieError::from)?;
         check.value = crate::sql::check_comparison::literal(right)
             .ok_or_else(|| CassieError::Unsupported("CHECK must retain a bound literal".into()))?;
         check.bound_expression = Some(Box::new(expression));

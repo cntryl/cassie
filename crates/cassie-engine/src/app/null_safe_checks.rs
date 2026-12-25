@@ -51,8 +51,9 @@ pub(super) fn evaluate(
     .map_err(CassieError::from)?;
     match result {
         Value::Bool(value) => Ok(value),
+        Value::Null => Ok(true),
         _ => Err(CassieError::InvalidQuery(
-            "null-safe CHECK must produce BOOLEAN".into(),
+            "CHECK must produce BOOLEAN".into(),
         )),
     }
 }
@@ -104,6 +105,7 @@ mod tests {
         let check = ConstraintCheck {
             field: "n".into(),
             field_cast: None,
+            value_cast: None,
             operator: crate::catalog::ConstraintOperator::IsNotDistinctFrom,
             value: "a".into(),
             bound_expression: Some(Box::new(expression.clone())),

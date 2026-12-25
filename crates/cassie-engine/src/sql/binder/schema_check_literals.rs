@@ -39,7 +39,11 @@ pub(super) fn bind(
         }) else {
             continue;
         };
-        bind_check(check, field.data_type.flattened(), session)?;
+        let target = check
+            .value_cast
+            .clone()
+            .unwrap_or_else(|| field.data_type.clone());
+        bind_check(check, target.flattened(), session)?;
     }
     Ok(())
 }

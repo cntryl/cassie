@@ -357,10 +357,24 @@ pub(super) fn alter_column_set_not_null(
         }
     }
 
-    mutate_field_constraint(cassie, table, field, |constraint| {
+    let existing = cassie.catalog.get_constraints(table);
+    let mut constraints = existing.clone();
+    field_constraint_set::mutate_field_constraint(&mut constraints, field, |constraint| {
         constraint.not_null = true;
         constraint.not_null_ownership = constraint.not_null_ownership.with_explicit();
-    })
+    });
+    super::schema_constraint_helpers::assign_constraint_identities(
+        cassie,
+        table,
+        &existing,
+        &mut constraints,
+    )?;
+    cassie
+        .midge
+        .save_constraints(table, constraints.as_slice())
+        .map_err(QueryError::from)?;
+    cassie.catalog.register_constraints(table, constraints);
+    Ok(())
 }
 
 pub(super) fn alter_column_drop_not_null(
@@ -371,6 +385,8 @@ pub(super) fn alter_column_drop_not_null(
     mutate_field_constraint(cassie, table, field, |constraint| {
         constraint.not_null = false;
         constraint.not_null_ownership = crate::catalog::NotNullOwnership::None;
+        constraint.not_null_name = None;
+        constraint.not_null_oid = None;
     })
 }
 

@@ -152,3 +152,68 @@ fn should_keep_not_null_after_a_primary_key_was_dropped() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2438.
+#[test]
+fn should_keep_and_replace_not_null_constraint_identity_by_lifecycle() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE nn_identity (v INT)",
+        "ALTER TABLE nn_identity ALTER COLUMN v SET NOT NULL",
+        "CREATE TABLE nn_identity_before (old_oid BIGINT)",
+        "INSERT INTO nn_identity_before SELECT oid::BIGINT FROM pg_constraint \
+         WHERE conrelid = 'nn_identity'::regclass AND contype = 'n'",
+    ]);
+    let script = [
+        sql("ALTER TABLE nn_identity ALTER COLUMN v TYPE BIGINT").completes("ALTER TABLE"),
+        sql(
+            "SELECT c.oid::BIGINT = b.old_oid FROM pg_constraint c, nn_identity_before b \
+             WHERE c.conrelid = 'nn_identity'::regclass AND c.contype = 'n'",
+        )
+        .returns(&["t"]),
+        sql("ALTER TABLE nn_identity ALTER COLUMN v DROP NOT NULL").completes("ALTER TABLE"),
+        sql("ALTER TABLE nn_identity ALTER COLUMN v SET NOT NULL").completes("ALTER TABLE"),
+        sql(
+            "SELECT c.oid::BIGINT <> b.old_oid FROM pg_constraint c, nn_identity_before b \
+             WHERE c.conrelid = 'nn_identity'::regclass AND c.contype = 'n'",
+        )
+        .returns(&["t"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2376.
+#[test]
+fn should_reserve_only_index_backing_constraint_names_in_relation_namespace() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE relation_name (id INT)",
+        "CREATE TABLE foreign_name (id INT PRIMARY KEY)",
+        "CREATE TABLE relation_owner (id INT PRIMARY KEY, n INT)",
+    ]);
+    let script = [
+        sql("ALTER TABLE relation_owner ADD CONSTRAINT relation_name CHECK (id > 0)")
+            .completes("ALTER TABLE"),
+        sql(
+            "ALTER TABLE relation_owner ADD CONSTRAINT relation_name FOREIGN KEY (n) \
+             REFERENCES relation_owner(id)",
+        )
+        .fails("42710"),
+        sql(
+            "ALTER TABLE relation_owner ADD CONSTRAINT foreign_name FOREIGN KEY (n) \
+             REFERENCES foreign_name(id)",
+        )
+        .completes("ALTER TABLE"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

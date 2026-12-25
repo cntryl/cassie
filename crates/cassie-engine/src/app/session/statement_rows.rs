@@ -98,3 +98,68 @@ impl CassieSession {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::CassieRuntimeLimits;
+    use cassie_runtime::memory::retained::hash_table_bytes;
+    use std::time::Instant;
+
+    fn controls(bytes: usize) -> QueryExecutionControls {
+        QueryExecutionControls::from_limits(
+            &CassieRuntimeLimits {
+                query_memory_budget_bytes: bytes,
+                ..CassieRuntimeLimits::default()
+            },
+            Instant::now(),
+        )
+    }
+
+    #[test]
+    fn should_reserve_both_claim_maps_before_retaining_the_first_row() {
+        // Arrange
+        let required = hash_table_bytes::<(String, HashMap<String, usize>)>(1).unwrap()
+            + hash_table_bytes::<(String, usize)>(1).unwrap()
+            + "items".len()
+            + "1".len();
+
+        // Act
+        let claims = [required - 1, required].map(|budget| {
+            let controls = controls(budget);
+            let mut session = CassieSession::new("root".into(), None);
+            session.track_statement_rows(&controls).unwrap();
+            let writer = session.for_statement_query(0, true);
+            let result = writer.claim_statement_row("items", "1");
+            (result, controls.current_query_memory_bytes())
+        });
+
+        // Assert
+        assert!(matches!(claims[0], (Err(CassieError::ResourceLimit(_)), 0)));
+        assert!(matches!(claims[1], (Ok(true), bytes) if bytes == required));
+    }
+
+    #[test]
+    fn should_reuse_row_claims_on_retry_and_preserve_the_previous_writer() {
+        // Arrange
+        let controls = controls(4096);
+        let mut session = CassieSession::new("root".into(), None);
+        session.track_statement_rows(&controls).unwrap();
+        let earlier = session.for_statement_query(0, true);
+        let writer = session.for_statement_query(1, true);
+        assert!(earlier.claim_statement_row("a", "1").unwrap());
+        assert!(writer.claim_statement_row("b", "1").unwrap());
+        let first_charge = controls.current_query_memory_bytes();
+
+        // Act
+        let retry = writer.statement_rows.as_ref().unwrap().for_attempt();
+        let blocked = writer.claim_statement_row("a", "1").unwrap();
+        let claimed = writer.claim_statement_row("b", "1").unwrap();
+
+        // Assert
+        assert!(!blocked);
+        assert!(claimed);
+        assert_eq!(controls.current_query_memory_bytes(), first_charge);
+        drop(retry);
+    }
+}

@@ -302,6 +302,7 @@ pub(super) fn validate_items(
                 boolean_contexts::validate_value(expr, types, None, catalog, context)?;
             }
             SelectItem::Function { function, .. } => {
+                boolean_contexts::known_signatures::require(function, types)?;
                 super::typed_constants::rewrite_arguments(function, types, catalog)?;
                 for argument in function.expressions_mut() {
                     boolean_contexts::validate_value(argument, types, None, catalog, context)?;

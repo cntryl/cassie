@@ -400,6 +400,20 @@ pub fn convert(
     apply_typmod(converted, target)
 }
 
+/// Whether `value` is a timestamp of infinity, which has no time of day. Its cast
+/// to `target` is NULL.
+#[must_use]
+pub fn has_no_time(value: &TypedValue, target: ExtendedType) -> bool {
+    match (value, target) {
+        (
+            TypedValue::Timestamp(value) | TypedValue::TimestampTz(value),
+            ExtendedType::Time { .. },
+        )
+        | (TypedValue::TimestampTz(value), ExtendedType::TimeTz { .. }) => is_infinite(*value),
+        _ => false,
+    }
+}
+
 fn is_infinite(value: i64) -> bool {
     value == TIMESTAMP_NOBEGIN || value == TIMESTAMP_NOEND
 }

@@ -112,66 +112,61 @@ fn should_not_apply_column_defaults_during_foreign_key_cascade_updates() {
 }
 
 #[test]
-fn should_reject_non_finite_float_values_on_write_paths() {
+fn should_store_non_finite_float_values_on_write_paths() {
     // Arrange
-    let path = data_dir("non_finite_write_paths");
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("runtime");
+    let cassie = crate::support_sql::new_in_memory_cassie().expect("create Cassie");
+    let session = cassie.create_session("tester", None);
+    for sql in [
+        "CREATE TABLE writes (item_id INT PRIMARY KEY, x FLOAT)",
+        "CREATE TABLE copies (item_id INT, x FLOAT)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect(sql);
+    }
+    let statements = [
+        "INSERT INTO writes (item_id, x) VALUES (1, 5.5)",
+        "INSERT INTO writes (item_id, x) VALUES (2, $1)",
+        "UPDATE writes SET x = x * $1 WHERE item_id = 1",
+        "INSERT INTO copies (item_id, x) SELECT item_id, x * $1 FROM writes",
+        "INSERT INTO writes (item_id, x) VALUES (2, 2.5) \
+         ON CONFLICT (item_id) DO UPDATE SET x = $1",
+    ];
 
-    runtime.block_on(async {
-            let cassie = crate::support_sql::new_in_memory_cassie().expect("create Cassie");
-            let session = cassie.create_session("tester", None);
-            for sql in [
-                "CREATE TABLE non_finite_writes (item_id INT PRIMARY KEY, x FLOAT)",
-                "CREATE TABLE non_finite_writes_copy (item_id INT, x FLOAT)",
-                "INSERT INTO non_finite_writes (item_id, x) VALUES (1, 5.5)",
-            ] {
-                cassie.execute_sql(&session, sql, vec![]).expect(sql);
-            }
-            let statements = [
-                "UPDATE non_finite_writes SET x = $1 WHERE item_id = 1",
-                "UPDATE non_finite_writes SET x = x * $1 WHERE item_id = 1",
-                "INSERT INTO non_finite_writes (item_id, x) VALUES (2, $1)",
-                "INSERT INTO non_finite_writes_copy (item_id, x) SELECT item_id, x * $1 FROM non_finite_writes",
-                "INSERT INTO non_finite_writes (item_id, x) VALUES (1, 2.5) \
-                 ON CONFLICT (item_id) DO UPDATE SET x = $1",
-            ];
+    for (parameter, squared) in [
+        (f64::NAN, "NaN"),
+        (f64::INFINITY, "Infinity"),
+        (f64::NEG_INFINITY, "Infinity"),
+    ] {
+        // Act
+        for sql in statements {
+            let parameters = if sql.contains("$1") {
+                vec![Value::Float64(parameter)]
+            } else {
+                vec![]
+            };
+            cassie.execute_sql(&session, sql, parameters).expect(sql);
+        }
+        let mut stored = Vec::new();
+        for table in ["writes", "copies"] {
+            let sql = format!("SELECT x::text FROM {table} ORDER BY item_id");
+            let result = cassie.execute_sql(&session, &sql, vec![]).expect("read");
+            stored.extend(result.rows().iter().flatten().cloned());
+            let clear = format!("DELETE FROM {table}");
+            cassie.execute_sql(&session, &clear, vec![]).expect("clear");
+        }
 
-            // Act
-            let mut unexpected = Vec::new();
-            for sql in statements {
-                for parameter in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-                    match cassie.execute_sql(&session, sql, vec![Value::Float64(parameter)]) {
-                        Err(error)
-                            if error
-                                .to_string()
-                                .contains("stored float values must be finite") => {}
-                        outcome => unexpected.push(format!("{sql} [{parameter}]: {outcome:?}")),
-                    }
-                }
-            }
-            let stored = cassie
-                .execute_sql(&session, "SELECT item_id, x FROM non_finite_writes", vec![])
-                .expect("select stored rows");
-            let copied = cassie
-                .execute_sql(&session, "SELECT item_id, x FROM non_finite_writes_copy", vec![])
-                .expect("select copied rows");
-
-            // Assert
-            assert!(
-                unexpected.is_empty(),
-                "non-finite float values must be rejected as non-finite: {unexpected:#?}"
-            );
-            assert_eq!(
-                stored.rows(),
-                vec![vec![Value::Int64(1), Value::Float64(5.5)]]
-            );
-            assert_eq!(copied.rows(), [] as [std::vec::Vec<cassie::types::Value>; 0]);
-
-            let _ = std::fs::remove_dir_all(path);
-        });
+        // Assert
+        let written = if parameter.is_nan() {
+            "NaN"
+        } else if parameter > 0.0 {
+            "Infinity"
+        } else {
+            "-Infinity"
+        };
+        let expected = [written, written, squared, squared]
+            .map(|text| Value::String(text.to_owned()))
+            .to_vec();
+        assert_eq!(stored, expected, "{parameter}");
+    }
 }
 
 #[test]

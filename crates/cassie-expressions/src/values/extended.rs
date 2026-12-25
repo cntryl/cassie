@@ -9,6 +9,6 @@ pub use cassie_core::types::extended::{
 pub use crate::values::context::parameter_from_text_with_controls as temporal_parameter_from_text_with_controls;
 
 pub use cassie_core::types::extended::{
-    convert_temporal, temporal_column_value, temporal_date_column_value, temporal_display_name,
-    temporal_legacy_text, temporal_parameter_from_text, temporal_type_name,
+    convert_temporal, has_no_time, temporal_column_value, temporal_date_column_value,
+    temporal_display_name, temporal_legacy_text, temporal_parameter_from_text, temporal_type_name,
 };

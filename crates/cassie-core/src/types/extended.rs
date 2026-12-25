@@ -39,8 +39,8 @@ mod temporal_types;
 pub use temporal_types::{
     column_value as temporal_column_value, convert as convert_temporal,
     date_column_value as temporal_date_column_value, display_name as temporal_display_name,
-    legacy_text as temporal_legacy_text, parameter_from_text as temporal_parameter_from_text,
-    parse_type_name as temporal_type_name,
+    has_no_time, legacy_text as temporal_legacy_text,
+    parameter_from_text as temporal_parameter_from_text, parse_type_name as temporal_type_name,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

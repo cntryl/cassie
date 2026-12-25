@@ -339,8 +339,13 @@ pub(super) fn cast(
             }
             other => other.to_value(),
         };
-        if matches!(&source, crate::types::Value::Typed(typed) if !ops::is_temporal(typed)) {
-            return None;
+        if let crate::types::Value::Typed(typed) = &source {
+            if !ops::is_temporal(typed) {
+                return None;
+            }
+            if crate::types::extended::has_no_time(typed, kind) {
+                return Some(Ok(ScalarValue::Null));
+            }
         }
         let cast = controls.map_or_else(
             || {

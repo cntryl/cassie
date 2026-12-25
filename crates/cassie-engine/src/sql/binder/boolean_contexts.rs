@@ -32,12 +32,16 @@ mod operand_checks;
 use operand_checks::{
     validate_between_expression, validate_collation_pair, validate_concatenation_comparison,
 };
+#[path = "builtin_signatures.rs"]
+mod builtin_signatures;
 #[path = "comparison_operands.rs"]
 mod comparison_operands;
 #[path = "enum_operands.rs"]
 mod enum_operands;
 #[path = "known_casts.rs"]
 mod known_casts;
+#[path = "known_signatures.rs"]
+pub(super) mod known_signatures;
 pub(super) use enum_operands::type_support_arguments;
 #[path = "math_signatures.rs"]
 mod math_signatures;
@@ -227,6 +231,7 @@ pub(super) fn validate_select_with_types(
         match item {
             SelectItem::Expr { expr, .. } => validate_expression(expr, types, catalog, context)?,
             SelectItem::Function { function, .. } => {
+                known_signatures::require(function, types)?;
                 declared_functions::coerce_input_literals(function);
                 super::typed_constants::rewrite_arguments(function, types, catalog)?;
                 for argument in function.expressions_mut() {
@@ -517,6 +522,7 @@ fn validate_function_expression(
     context: &BindingContext,
     preserve_abs_width: bool,
 ) -> Result<Option<crate::types::IntegerWidth>, CassieError> {
+    known_signatures::require(function, types)?;
     declared_functions::coerce_input_literals(function);
     for argument in function.expressions_mut() {
         validate_expression(argument, types, catalog, context)?;

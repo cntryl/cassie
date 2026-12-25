@@ -81,8 +81,7 @@ impl TemporaryOwner for AdmittedRows {
 pub(super) struct AdmittedJoin {
     pub(super) source: SourceRows,
     pub(super) matches: Vec<Vec<usize>>,
-    /// The condition used to recheck a changed target. Stable uncorrelated
-    /// subqueries keep their original result.
+    /// The condition used to recheck a changed target.
     pub(super) condition: Option<Expr>,
     /// The targets that `condition` matched, when it is volatile.
     pub(super) selected: SelectedRows,
@@ -123,8 +122,8 @@ impl AdmittedJoin {
     }
 
     /// Matches `source` with `targets` as the statement found them. The
-    /// uncorrelated subqueries run here once. A volatile one runs again only
-    /// if an admitted target changes while its owner is holding it.
+    /// uncorrelated subqueries run here once. A data-changing WITH query
+    /// rechecks a volatile condition against a changed target in its own scope.
     pub(super) fn select(
         scope: &ExecutionScope<'_>,
         target: &JoinedTarget<'_>,
@@ -146,12 +145,14 @@ impl AdmittedJoin {
             &scope.cassie.catalog,
             scope.controls,
         )?;
-        admitted.condition =
-            if !admitted.selected.is_empty() && condition.is_some_and(Expr::contains_subquery) {
-                condition.cloned()
-            } else {
-                folded
-            };
+        admitted.condition = if !admitted.selected.is_empty()
+            && condition.is_some_and(Expr::contains_subquery)
+            && scope.cassie.has_enclosing_row_statement()
+        {
+            condition.cloned()
+        } else {
+            folded
+        };
         Ok(admitted)
     }
 

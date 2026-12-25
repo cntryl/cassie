@@ -39,6 +39,14 @@ struct StatementCatalogRead {
     direct_row_statement: bool,
 }
 
+impl StatementCatalogRead {
+    fn belongs_to(&self, lock: &Arc<RecursiveRwLock<()>>) -> bool {
+        self.guard
+            .as_ref()
+            .is_some_and(|guard| Arc::ptr_eq(CatalogReadGuard::rwlock(guard), lock))
+    }
+}
+
 /// Scopes one statement's read guard to the synchronous execution thread.
 pub(super) struct StatementCatalogReadScope {
     _thread_bound: PhantomData<*const ()>,
@@ -68,6 +76,15 @@ impl Drop for StatementCatalogReadScope {
 }
 
 impl Cassie {
+    /// A row mutation inside a CALL or data-changing WITH query.
+    pub(crate) fn has_enclosing_row_statement(&self) -> bool {
+        CATALOG_READS.with_borrow(|reads| {
+            reads.iter().any(|entry| {
+                !entry.direct_row_statement && entry.belongs_to(&self.catalog_publication)
+            })
+        })
+    }
+
     /// Runs only the registry wait for another transaction, without this
     /// engine's statement readers and without the query worker: the owner may
     /// need either to end. Returns whether a containing command may still
@@ -86,11 +103,7 @@ impl Cassie {
             let mut positions = Vec::new();
             let mut enclosing_statement = false;
             for (position, entry) in reads.iter_mut().enumerate() {
-                if entry
-                    .guard
-                    .as_ref()
-                    .is_some_and(|guard| Arc::ptr_eq(CatalogReadGuard::rwlock(guard), lock))
-                {
+                if entry.belongs_to(lock) {
                     entry.guard.take();
                     positions.push(position);
                     enclosing_statement |= !entry.direct_row_statement;

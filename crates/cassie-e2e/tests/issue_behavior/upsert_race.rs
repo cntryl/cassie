@@ -93,7 +93,7 @@ fn should_discard_a_dependent_write_on_a_lost_upsert() {
         fixture.rows("SELECT id, seen FROM users"),
         [[Value::Int64(2), Value::Int64(0)]]
     );
-    assert!(fixture.rows("SELECT id FROM logins").is_empty());
+    assert_eq!(fixture.rows("SELECT id FROM logins"), [] as [Vec<Value>; 0]);
 }
 
 /// Refs #2102.
@@ -128,7 +128,7 @@ fn should_retry_a_lost_upsert_after_rolling_back_the_dependent_write() {
         fixture.rows("SELECT id, seen FROM users"),
         [[Value::Int64(2), Value::Int64(1)]]
     );
-    assert!(fixture.rows("SELECT id FROM logins").is_empty());
+    assert_eq!(fixture.rows("SELECT id FROM logins"), [] as [Vec<Value>; 0]);
 }
 
 /// Refs #2102.

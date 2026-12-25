@@ -58,6 +58,10 @@ fn should_accept_the_last_subscript_on_a_value_that_is_not_an_array() {
         sql(r#"SELECT jsonb_path_query_array('[1,{"a":1},null,[],[1,2]]', '$[*][last]')"#)
             .returns(&[r#"[1, {"a": 1}, null, 2]"#]),
         sql(r#"SELECT jsonb_path_query_array('{"a":1}', '$.a[0 to last]')"#).returns(&["[1]"]),
+        sql(r#"SELECT jsonb_path_query_array('[{"a":1},{"a":[2,1]},{"a":[2,3]},{}]', '$[*] ? (@.a[last] == 1)')"#)
+            .returns(&[r#"[{"a": 1}, {"a": [2, 1]}]"#]),
+        sql(r#"SELECT jsonb_path_query_array('{"a":1}', 'exists($.a[last])')"#)
+            .returns(&["[true]"]),
         sql(r#"SELECT jsonb_path_query_array('{"a":1}', '$.a[last - 1]')"#).returns(&["[]"]),
         sql(r#"SELECT jsonb_path_query_array('{"last":2}', '$."last"')"#).returns(&["[2]"]),
         sql("SELECT id FROM jp WHERE jsonb_path_exists(j, '$[last] ? (@ == 2)')").returns(&["1"]),

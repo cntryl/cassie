@@ -656,7 +656,7 @@ mod tests {
     }
 
     #[test]
-    fn should_preserve_hidden_provenance_through_alias_and_derived_star() {
+    fn should_preserve_hidden_provenance_through_an_aliased_derived_star() {
         // Arrange
         let catalog = Catalog::new();
         catalog.register_collection("items", vec![("name".into(), DataType::Text)]);
@@ -717,7 +717,7 @@ mod tests {
     }
 
     #[test]
-    fn should_pair_union_visible_fields_and_preserve_matching_identity_only() {
+    fn should_preserve_only_matching_identities_when_pairing_union_fields() {
         // Arrange
         let catalog = Catalog::new();
         catalog.register_collection("items", vec![("value".into(), DataType::Int)]);

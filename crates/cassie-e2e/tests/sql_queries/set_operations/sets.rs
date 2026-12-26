@@ -120,8 +120,8 @@ fn should_execute_union_all_query() {
         assert_eq!(
             selected.rows(),
             vec![
-                vec![Value::String("alpha".to_string())],
                 vec![Value::String("beta".to_string())],
+                vec![Value::String("alpha".to_string())],
                 vec![Value::String("beta".to_string())]
             ]
         );

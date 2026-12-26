@@ -126,6 +126,48 @@ pub(super) fn ambiguous_columns(
         .collect()
 }
 
+/// Bare column names that two relations of the source declare. A `USING` join
+/// reads its named columns as one.
+pub(super) fn repeated_source_columns(
+    source: &QuerySource,
+    source_fields: &[MutationSourceField],
+) -> HashSet<String> {
+    let mut merged = HashSet::new();
+    merged_columns(source, &mut merged);
+    let mut holders = HashMap::<&str, &str>::new();
+    source_fields
+        .iter()
+        .filter(|field| {
+            *holders
+                .entry(field.column.as_str())
+                .or_insert(field.qualifier.as_str())
+                != field.qualifier
+        })
+        .map(|field| field.column.clone())
+        .filter(|column| !merged.contains(column))
+        .collect()
+}
+
+fn merged_columns(source: &QuerySource, merged: &mut HashSet<String>) {
+    match source {
+        QuerySource::Join {
+            left, right, using, ..
+        } => {
+            merged.extend(
+                using
+                    .iter()
+                    .map(|name| ColumnIdentifierPath::reference_field_key(name)),
+            );
+            merged_columns(left, merged);
+            merged_columns(right, merged);
+        }
+        QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
+            merged_columns(source, merged);
+        }
+        _ => {}
+    }
+}
+
 /// Rejects an unqualified reference in `expr` that names an ambiguous column.
 pub(super) fn check_expr(
     expr: &Expr,

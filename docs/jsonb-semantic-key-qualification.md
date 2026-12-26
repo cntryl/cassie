@@ -64,8 +64,7 @@ JSONB to hash or merge joins.
 - [Native document keys](../crates/cassie-engine/src/types/semantic/jsonb_tests.rs): exact Eq/Hash/Ord,
   signed decimal weights, measured admission boundary, cancellation after actual
   token work, last-clone lifetime and late numeric-error cleanup.
-- [Decorated UNION ALL keys](../crates/cassie-engine/src/executor/execution/source_rows/jsonb_key_tests.rs)
-  and [outer-column projection ownership](../crates/cassie-engine/src/executor/execution/jsonb_projection_tests.rs):
+- [Outer-column projection ownership](../crates/cassie-engine/src/executor/execution/jsonb_projection_tests.rs):
   measured admission boundaries, last-row ownership and late-error cleanup.
 - [Typed carrier cases](../crates/cassie-engine/src/executor/semantic/tests.rs): TEXT contrast,
   SQL/document NULL, native/legacy/text SQL-array carriers, lower bounds and

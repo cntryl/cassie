@@ -698,6 +698,8 @@ pub(super) fn parse_order_by(raw: &str) -> Result<Vec<OrderExpr>, SqlError> {
                 (token, SortDirection::Desc)
             } else if let Some(token) = super::lexical::strip_keyword_suffix(token, " asc") {
                 (token, SortDirection::Asc)
+            } else if let Some(sorted) = strip_using_operator(token) {
+                sorted
             } else {
                 (token, SortDirection::Asc)
             };
@@ -709,6 +711,18 @@ pub(super) fn parse_order_by(raw: &str) -> Result<Vec<OrderExpr>, SqlError> {
         });
     }
     Ok(items)
+}
+
+/// The key and direction of `key USING <` or `key USING >`, which sort as
+/// `ASC` and `DESC` do.
+fn strip_using_operator(token: &str) -> Option<(&str, SortDirection)> {
+    let (head, direction) = if let Some(head) = token.strip_suffix('<') {
+        (head, SortDirection::Asc)
+    } else {
+        (token.strip_suffix('>')?, SortDirection::Desc)
+    };
+    let head = super::lexical::trim_separators(head);
+    super::lexical::strip_keyword_suffix(head, " using").map(|key| (key, direction))
 }
 
 pub(super) fn parse_expr_token(raw: &str) -> Result<Expr, SqlError> {

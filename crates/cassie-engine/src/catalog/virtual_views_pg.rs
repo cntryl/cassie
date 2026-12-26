@@ -582,10 +582,7 @@ fn class_row(
                 "p"
             },
         ),
-        (
-            "reltuples".into(),
-            Value::Typed(TypedValue::Real(0.0)),
-        ),
+        ("reltuples".into(), Value::Typed(TypedValue::Real(0.0))),
         (
             "relacl".into(),
             acl::table_acl(catalog, current_database, name, kind),

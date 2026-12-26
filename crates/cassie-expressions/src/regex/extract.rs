@@ -1,4 +1,4 @@
-//! `regexp_match`, `regexp_split_to_array`, `regexp_substr` and
+//! `regexp_match`, `regexp_split_to_array`, `regexp_substr`, `regexp_instr` and
 //! `substring(... FROM pattern)`.
 
 use std::{iter::Peekable, mem::size_of, str::Chars};
@@ -88,6 +88,46 @@ impl Matcher {
             controls,
         )?;
         Ok(captures.get_match())
+    }
+
+    /// Finds match number `occurrence` at or after the character `start`, both
+    /// counted from 1, and says whether there is one.
+    fn find_nth(
+        &self,
+        input: &str,
+        start: i64,
+        occurrence: i64,
+        captures: &mut Captures,
+        controls: Option<&QueryExecutionControls>,
+    ) -> Result<bool, CassieError> {
+        let Some(mut from) = character_start(input, start, controls)? else {
+            return Ok(false);
+        };
+        let mut remaining = occurrence;
+        loop {
+            let Some(span) = self.find(input, from, captures, controls)? else {
+                return Ok(false);
+            };
+            remaining -= 1;
+            if remaining == 0 {
+                return Ok(true);
+            }
+            let Some(next) = advance_after_match(input, span) else {
+                return Ok(false);
+            };
+            from = next;
+        }
+    }
+
+    /// The span of one subexpression of a match, 0 being the whole match.
+    /// Without parentheses the first subexpression is the whole match too. Any
+    /// other group the pattern does not have captures nothing.
+    fn group(&self, captures: &Captures, subexpression: i64) -> Option<Span> {
+        let group = match subexpression {
+            1 if self.leftmost.capture_groups() == 0 => 0,
+            _ => usize::try_from(subexpression).unwrap_or(usize::MAX),
+        };
+        captures.get_group(group)
     }
 
     /// Calls `visit` with each piece of `input` between the matches. As in
@@ -207,30 +247,51 @@ pub(super) fn regexp_substr(
     refuse_global("regexp_substr", flags)?;
     let matcher = Matcher::compile(pattern, flags, controls)?;
     let mut captures = matcher.captures(controls)?;
-    let Some(mut from) = character_start(input, start, controls)? else {
+    if !matcher.find_nth(input, start, occurrence, &mut captures, controls)? {
         return Ok(Value::Null);
-    };
-    let mut remaining = occurrence;
-    loop {
-        let Some(span) = matcher.find(input, from, &mut captures, controls)? else {
-            return Ok(Value::Null);
-        };
-        remaining -= 1;
-        if remaining == 0 {
-            break;
-        }
-        let Some(next) = advance_after_match(input, span) else {
-            return Ok(Value::Null);
-        };
-        from = next;
     }
-    // Without parentheses the first subexpression is the whole match. Any
-    // other group the pattern does not have captures nothing.
-    let group = match subexpression {
-        1 if matcher.leftmost.capture_groups() == 0 => 0,
-        _ => usize::try_from(subexpression).unwrap_or(usize::MAX),
+    copy(input, matcher.group(&captures, subexpression), controls)
+}
+
+/// `regexp_instr`: the character position, counted from 1, where the selected
+/// match or subexpression starts, or the position after it when `endoption` is
+/// 1. Zero when there is no such match.
+pub(super) fn regexp_instr(
+    arguments: &[Value],
+    controls: Option<&QueryExecutionControls>,
+) -> Result<Value, CassieError> {
+    if arguments.iter().any(Value::is_null) {
+        return Ok(Value::Null);
+    }
+    let input = text_argument("regexp_instr", arguments, 0)?;
+    let pattern = text_argument("regexp_instr", arguments, 1)?;
+    let start = optional_integer_argument("regexp_instr", arguments, 2)?.unwrap_or(1);
+    let occurrence = optional_integer_argument("regexp_instr", arguments, 3)?.unwrap_or(1);
+    let end_option = optional_integer_argument("regexp_instr", arguments, 4)?.unwrap_or(0);
+    let flags = optional_text_argument("regexp_instr", arguments, 5)?.unwrap_or_default();
+    let subexpression = optional_integer_argument("regexp_instr", arguments, 6)?.unwrap_or(0);
+    require_parameter("start", start, start > 0)?;
+    require_parameter("n", occurrence, occurrence > 0)?;
+    require_parameter("endoption", end_option, matches!(end_option, 0 | 1))?;
+    require_parameter("subexpr", subexpression, subexpression >= 0)?;
+    refuse_global("regexp_instr", flags)?;
+    let matcher = Matcher::compile(pattern, flags, controls)?;
+    let mut captures = matcher.captures(controls)?;
+    if !matcher.find_nth(input, start, occurrence, &mut captures, controls)? {
+        return Ok(Value::Int64(0));
+    }
+    let Some(span) = matcher.group(&captures, subexpression) else {
+        return Ok(Value::Int64(0));
     };
-    copy(input, captures.get_group(group), controls)
+    let offset = if end_option == 0 {
+        span.start
+    } else {
+        span.end
+    };
+    let position = input[..offset].chars().count().saturating_add(1);
+    i32::try_from(position)
+        .map(|position| Value::Int64(i64::from(position)))
+        .map_err(|_| resource_limit("regexp_instr position overflow"))
 }
 
 /// `substring(string FROM pattern)`: the first parenthesized subexpression of

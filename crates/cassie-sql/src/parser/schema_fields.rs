@@ -224,6 +224,28 @@ fn is_varying_type_token(token: &str) -> bool {
         })
 }
 
+/// The text of a `DEFAULT` expression, with the operators that join its operands.
+fn default_expression(parts: &mut Peekable<IntoIter<String>>) -> Result<String, SqlError> {
+    let mut value = parts
+        .next()
+        .ok_or_else(|| SqlError::new("DEFAULT requires a value".into()))?;
+    while let Some(operator) = parts.next_if(|token| {
+        matches!(
+            token.as_str(),
+            "||" | "+" | "-" | "*" | "/" | "%" | "^" | "::"
+        )
+    }) {
+        let operand = parts
+            .next()
+            .ok_or_else(|| SqlError::syntax("DEFAULT requires an operand".into()))?;
+        value.push(' ');
+        value.push_str(&operator);
+        value.push(' ');
+        value.push_str(&operand);
+    }
+    Ok(value)
+}
+
 fn apply_field_constraint(
     token: &str,
     parts: &mut Peekable<IntoIter<String>>,
@@ -301,23 +323,7 @@ fn apply_field_constraint(
         "default" => {
             require_unassigned_column(constraint)?;
             *saw_constraint = true;
-            let mut value = parts
-                .next()
-                .ok_or_else(|| SqlError::new("DEFAULT requires a value".into()))?;
-            while let Some(operator) = parts.next_if(|token| {
-                matches!(
-                    token.as_str(),
-                    "||" | "+" | "-" | "*" | "/" | "%" | "^" | "::"
-                )
-            }) {
-                let operand = parts
-                    .next()
-                    .ok_or_else(|| SqlError::syntax("DEFAULT requires an operand".into()))?;
-                value.push(' ');
-                value.push_str(&operator);
-                value.push(' ');
-                value.push_str(&operand);
-            }
+            let value = default_expression(parts)?;
             apply_default_constraint(constraint, &value)?;
         }
         "references" => {

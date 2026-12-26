@@ -854,9 +854,8 @@ fn value_to_json(value: &Value) -> JsonValue {
         Value::Null => JsonValue::Null,
         Value::Bool(value) => JsonValue::Bool(*value),
         Value::Int64(value) => JsonValue::from(*value),
-        Value::Float64(value) => {
-            serde_json::Number::from_f64(*value).map_or(JsonValue::Null, JsonValue::Number)
-        }
+        // NaN and the infinities are kept as their text, never as NULL.
+        Value::Float64(value) => super::float_input::to_json(*value),
         Value::String(value) => JsonValue::String(value.clone()),
         Value::Vector(value) => JsonValue::Array(
             value

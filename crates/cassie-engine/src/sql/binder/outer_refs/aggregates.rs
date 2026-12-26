@@ -10,6 +10,7 @@ use crate::sql::ast::{
 };
 use crate::sql::functions::is_aggregate_function;
 use crate::sql::ColumnIdentifierPath;
+use crate::types::row_identity::is_row_identity_column;
 use cassie_runtime::CassieError;
 
 /// What a clause does with an aggregate of its query level.
@@ -188,7 +189,10 @@ impl Walk<'_> {
         if self.readings.is_empty() || name == "*" {
             return;
         }
-        let level = self.level_of(name, local);
+        // A column that its relation lacks is reported before the aggregate.
+        let level = self
+            .level_of(name, local)
+            .filter(|level| !self.lacks(name, *level, local));
         let ambiguous = level.is_some_and(|level| self.is_ambiguous(name, level, local));
         for reading in &mut self.readings {
             if ambiguous && reading.ambiguous.is_none() {
@@ -202,6 +206,31 @@ impl Walk<'_> {
                 None => reading.unknown = true,
             }
         }
+    }
+
+    /// Whether `name` is qualified by relations of `level` whose columns are
+    /// all known and none of which is it.
+    fn lacks(&self, name: &str, level: usize, local: &Level) -> bool {
+        let Ok(path) = ColumnIdentifierPath::parse(name) else {
+            return false;
+        };
+        let Some(qualifier) = path.namespace_prefix_keys().pop() else {
+            return false;
+        };
+        let field = path.field_lookup_key();
+        if path.final_name() == "*" || is_bare_id(&field) || is_row_identity_column(&field) {
+            return false;
+        }
+        let relations = self.relations(self.enclosing.get(level).unwrap_or(local));
+        let mut named = relations
+            .iter()
+            .filter(|relation| relation.qualifier == qualifier)
+            .peekable();
+        named.peek().is_some()
+            && named.all(|relation| {
+                !relation.columns.is_empty()
+                    && !relation.columns.iter().any(|column| column.is_named(name))
+            })
     }
 
     /// Whether `name` has no qualifier and several relations of `level` declare

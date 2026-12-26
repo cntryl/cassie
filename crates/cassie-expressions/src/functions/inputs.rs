@@ -242,6 +242,9 @@ pub const fn input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
         FunctionId::RegexpSubstr => Some(FunctionInputSignature::Positional(&[
             25, 25, 23, 23, 25, 23,
         ])),
+        FunctionId::RegexpInstr => Some(FunctionInputSignature::Positional(&[
+            25, 25, 23, 23, 23, 25, 23,
+        ])),
         _ => None,
     }
 }

@@ -200,6 +200,7 @@ pub(crate) use row_owner_waits::{RowIds, UnsessionedRowClaim};
 mod schema_cleanup;
 mod sequence_name_repair;
 mod snapshots;
+mod stale_check_repair;
 mod statement_mutation;
 mod table_alteration;
 mod transaction_unique_waits;

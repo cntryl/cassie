@@ -528,10 +528,16 @@ fn unsupported_whole_row() -> CassieError {
 
 fn mentions_in_unsupported_clauses(select: &SelectStatement, bindings: &Bindings) -> bool {
     let aliases = output_aliases(select);
+    // The rewrite covers `DISTINCT ON` of a single table.
+    let distinct_on = if is_single_table(select, bindings) {
+        &[][..]
+    } else {
+        select.distinct_on.as_slice()
+    };
     select
         .group_by
         .iter()
-        .chain(&select.distinct_on)
+        .chain(distinct_on)
         .filter(|expr| !names_output_alias(expr, &aliases))
         .chain(select.having.iter())
         .any(|expr| mentions_whole_row(expr, bindings))
@@ -629,8 +635,7 @@ fn has_unsupported_whole_row(
 /// # Errors
 ///
 /// Returns SQLSTATE `0A000` for a `(expr).*` whose type is not evident and for
-/// a bare table reference in a join, set operation, `GROUP BY`, `HAVING` or
-/// `DISTINCT ON`.
+/// a bare table reference in a join, set operation, `GROUP BY` or `HAVING`.
 pub(super) fn rewrite(
     statement: &mut ParsedStatement,
     catalog: &Catalog,
@@ -669,6 +674,14 @@ pub(super) fn rewrite(
             .map(|order| names_output_alias(&order.expr, &aliases))
             .collect()
     };
+    let aliased_keys: Vec<bool> = {
+        let aliases = output_aliases(select);
+        select
+            .distinct_on
+            .iter()
+            .map(|key| names_output_alias(key, &aliases))
+            .collect()
+    };
     let items = std::mem::take(&mut select.projection);
     let mut rewritten = Vec::with_capacity(items.len());
     for item in items {
@@ -681,6 +694,11 @@ pub(super) fn rewrite(
     for (order, aliased) in select.order.iter_mut().zip(aliased_orders) {
         if !aliased {
             scope.rewrite_expr(&mut order.expr);
+        }
+    }
+    for (key, aliased) in select.distinct_on.iter_mut().zip(aliased_keys) {
+        if !aliased {
+            scope.rewrite_expr(key);
         }
     }
     Ok(())

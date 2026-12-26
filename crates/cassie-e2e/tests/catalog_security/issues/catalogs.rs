@@ -473,9 +473,11 @@ fn should_give_each_offered_catalog_column_the_type_of_postgresql() {
 fn should_keep_pg_index_vectors_as_text() {
     // Arrange
     let mut database = Database::with(&["CREATE TABLE typed (id INT PRIMARY KEY)"]);
-    let statement = sql("SELECT pg_typeof(indkey), pg_typeof(indoption) FROM pg_index \
-                         WHERE indrelid = 'typed'::regclass")
-        .returns(&["text|text"]);
+    let statement = sql(
+        "SELECT pg_typeof(indkey), pg_typeof(indoption) FROM pg_index \
+                         WHERE indrelid = 'typed'::regclass",
+    )
+    .returns(&["text|text"]);
 
     // Act
     let differences = database.differences(&[statement]);

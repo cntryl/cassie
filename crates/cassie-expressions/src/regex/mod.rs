@@ -58,6 +58,7 @@ pub fn evaluate(
         FunctionId::RegexpMatch => Some(extract::regexp_match(arguments, controls)),
         FunctionId::RegexpSplitToArray => Some(extract::regexp_split_to_array(arguments, controls)),
         FunctionId::RegexpSubstr => Some(extract::regexp_substr(arguments, controls)),
+        FunctionId::RegexpInstr => Some(extract::regexp_instr(arguments, controls)),
         _ => None,
     }
 }

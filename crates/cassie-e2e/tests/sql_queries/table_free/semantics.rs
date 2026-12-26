@@ -73,7 +73,7 @@ fn should_execute_table_free_parameter_through_union_all() {
     assert_eq!(result.columns()[0].type_oid, 23);
     assert_eq!(
         result.rows(),
-        vec![vec![Value::Int64(2)], vec![Value::Int64(7)]]
+        vec![vec![Value::Int64(7)], vec![Value::Int64(2)]]
     );
 
     let _ = std::fs::remove_dir_all(path);

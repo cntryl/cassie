@@ -171,12 +171,12 @@ fn should_accept_several_word_array_types_when_a_table_is_altered() {
             "ALTER TABLE z ALTER COLUMN p TYPE TIMESTAMP WITH TIME ZONE[] \
              USING p::TIMESTAMP WITH TIME ZONE[]",
         )
-            .completes("ALTER TABLE"),
+        .completes("ALTER TABLE"),
         sql(
             "ALTER TABLE z ALTER COLUMN q TYPE TIME WITHOUT TIME ZONE[] \
              USING q::TIME WITHOUT TIME ZONE[]",
         )
-            .completes("ALTER TABLE"),
+        .completes("ALTER TABLE"),
     ];
 
     // Act

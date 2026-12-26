@@ -211,6 +211,7 @@ pub enum FunctionId {
     RegexpMatch,
     RegexpSplitToArray,
     RegexpSubstr,
+    RegexpInstr,
     StartsWith,
     NumNulls,
     NumNonNulls,

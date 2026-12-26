@@ -230,6 +230,7 @@ pub(super) const SIGNATURES: &[(&str, &str)] = &[
     ("random", "|int4 int4|int8 int8|numeric numeric"),
     ("random_normal", "?float8 ?float8"),
     ("regexp_count", "text text|text text int4|text text int4 text"),
+    ("regexp_instr", "text text|text text int4|text text int4 int4|text text int4 int4 int4|text text int4 int4 int4 text|text text int4 int4 int4 text int4"),
     ("regexp_like", "text text|text text text"),
     ("regexp_match", "text text|text text text"),
     ("regexp_replace", "text text text|text text text int4|text text text int4 int4|text text text int4 int4 text|text text text text"),

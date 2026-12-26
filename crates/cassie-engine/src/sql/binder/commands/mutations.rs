@@ -169,11 +169,15 @@ pub(super) fn bind_mutation_source(
     )?;
     let (mut fields, slots) = readable_columns(held);
     refuse_repeated_target(&fields, qualifier)?;
-    let ambiguous = catalog
+    let mut ambiguous = catalog
         .get_schema(table)
         .map_or_else(HashSet::new, |schema| {
             super::ambiguity::ambiguous_columns(&schema, &fields)
         });
+    ambiguous.extend(super::ambiguity::repeated_source_columns(
+        &source.source,
+        &fields,
+    ));
     let scope = (catalog, context);
     let sources = write_names::sources(&source.source, &ctes, &mut fields, wanted, scope);
     let untyped = untyped_nulls::source_columns(&source.source, &ctes, scope);

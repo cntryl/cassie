@@ -338,14 +338,11 @@ fn is_explicit_not_deferrable_timing(raw: &str) -> bool {
 fn is_explicit_immediate_timing(raw: &str) -> bool {
     let start = crate::parser::lexical::separator_end(raw, 0);
     let not_deferrable_end = crate::parser::lexical::pattern_end(raw, start, "not deferrable");
-    let initially_start = not_deferrable_end
-        .map_or(start, |end| crate::parser::lexical::separator_end(raw, end));
-    let initially_immediate = crate::parser::lexical::pattern_end(
-        raw,
-        initially_start,
-        "initially immediate",
-    )
-    .is_some_and(|end| crate::parser::lexical::separator_end(raw, end) == raw.len());
+    let initially_start =
+        not_deferrable_end.map_or(start, |end| crate::parser::lexical::separator_end(raw, end));
+    let initially_immediate =
+        crate::parser::lexical::pattern_end(raw, initially_start, "initially immediate")
+            .is_some_and(|end| crate::parser::lexical::separator_end(raw, end) == raw.len());
     is_explicit_not_deferrable_timing(raw) || initially_immediate
 }
 
@@ -359,11 +356,7 @@ fn strip_explicit_immediate_timing(raw: &str, allowed: bool) -> std::borrow::Cow
     let start = lowered
         .match_indices("not")
         .map(|(start, _)| start)
-        .chain(
-            lowered
-                .match_indices("initially")
-                .map(|(start, _)| start),
-        )
+        .chain(lowered.match_indices("initially").map(|(start, _)| start))
         .filter(|start| {
             trimmed
                 .get(*start..)

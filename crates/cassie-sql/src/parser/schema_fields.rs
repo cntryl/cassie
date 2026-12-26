@@ -170,7 +170,9 @@ fn parse_field_type_token(
             let zone = parts.next().ok_or_else(|| {
                 SqlError::new(format!("{zone_modifier} TIME must be followed by ZONE"))
             })?;
-            if !time.eq_ignore_ascii_case("time") || !zone.eq_ignore_ascii_case("zone") {
+            // `zone[]` is the last word of an array type.
+            let zone_word = zone.split('[').next().unwrap_or_default();
+            if !time.eq_ignore_ascii_case("time") || !zone_word.eq_ignore_ascii_case("zone") {
                 return Err(SqlError::new(format!(
                     "unsupported temporal type qualifier '{zone_modifier} {time} {zone}'"
                 )));
@@ -217,9 +219,9 @@ fn is_sql_standard_array_suffix_token(token: &str) -> bool {
 
 fn is_varying_type_token(token: &str) -> bool {
     token.eq_ignore_ascii_case("varying")
-        || token
-            .get(..8)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("varying("))
+        || token.get(..8).is_some_and(|prefix| {
+            prefix.eq_ignore_ascii_case("varying(") || prefix.eq_ignore_ascii_case("varying[")
+        })
 }
 
 fn apply_field_constraint(

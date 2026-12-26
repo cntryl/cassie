@@ -201,7 +201,7 @@ fn infer_inserted_output_parameter_type_oids(
             ast::SelectItem::Function { function, .. }
                 if function.name == ast::ARRAY_CONSTRUCTOR_FUNCTION =>
             {
-                array_elements::infer_target(function, &field.data_type, oids);
+                array_elements::infer_expected(function, &field.data_type, oids);
             }
             _ => {}
         }

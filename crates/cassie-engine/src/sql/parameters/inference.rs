@@ -743,7 +743,7 @@ pub(super) fn infer_parameter_type_from_write_target_expr(
     match expr {
         ast::Expr::Function(function) if function.name == ast::ARRAY_CONSTRUCTOR_FUNCTION => {
             infer_parameter_type_oids_expr(expr, field_types, catalog, oids);
-            array_elements::infer_target(function, data_type, oids);
+            array_elements::infer_expected(function, data_type, oids);
         }
         _ => {
             infer_parameter_type_from_expected_expr(expr, data_type, oids);

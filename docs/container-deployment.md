@@ -27,6 +27,10 @@ the CA path. Mount the server PEM files read-only. Replace the Cassie task or po
 to load renewed certificates. During CA rotation, roll out the new root to clients
 before switching the server certificate.
 
+The REST listener closes a kept-alive connection 10 seconds after its last
+answer. An HTTP client or load balancer that reuses connections needs a shorter
+idle timeout, or its next request can fail with a closed connection.
+
 ## Stopping the server
 
 `SIGTERM` or `SIGINT` stops Cassie in order. Both listeners stop accepting

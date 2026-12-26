@@ -722,3 +722,116 @@ fn should_cancel_worker_when_http_client_disconnects() {
     // Assert
     assert_eq!(observed, Ok(true));
 }
+
+type TlsClient = tokio_rustls::client::TlsStream<tokio::io::DuplexStream>;
+
+/// A served TLS connection over a pipe that holds `capacity` bytes, after its
+/// client sent one request.
+async fn requesting_tls_client(capacity: usize) -> (TlsClient, tokio::task::JoinHandle<()>) {
+    use tokio::io::AsyncWriteExt;
+    let cassie =
+        Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default()).unwrap();
+    let identity = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(
+        identity.signing_key.serialize_der(),
+    ));
+    let mut tls = server_config_builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![identity.cert.der().clone()], key)
+        .unwrap();
+    // A small pipe cannot take the tickets before the client reads.
+    tls.send_tls13_tickets = 0;
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(identity.cert.der().clone()).unwrap();
+    let trust = rustls::ClientConfig::builder_with_provider(Arc::clone(tls.crypto_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let (server, client) = tokio::io::duplex(capacity);
+    let (server, client) = tokio::join!(
+        TlsAcceptor::from(Arc::new(tls)).accept(server),
+        tokio_rustls::TlsConnector::from(Arc::new(trust))
+            .connect("localhost".try_into().unwrap(), client),
+    );
+    let mut client = client.unwrap();
+    let address = SocketAddr::from(([127, 0, 0, 1], 0));
+    let context = AcceptedConnection {
+        cassie: Arc::new(cassie),
+        admin_ui: Arc::new(AdminUiStaticFiles::new(PathBuf::new())),
+        shutdown: Arc::new(Shutdown::new()),
+        peer: address,
+        listener: address,
+        oidc: None,
+    };
+    let serving = tokio::spawn(serve_application(server.unwrap(), context, true));
+    client
+        .write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await
+        .unwrap();
+    client.flush().await.unwrap();
+    (client, serving)
+}
+
+fn with_paused_clock(scenario: impl std::future::Future<Output = ()>) {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .unwrap()
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(300), scenario)
+                .await
+                .expect("the scenario ends");
+        });
+}
+
+/// Refs #1761. A client that gets no `close_notify` reports a broken
+/// connection when it uses its idle connection again.
+#[test]
+fn should_close_an_idle_tls_connection_without_truncating_it() {
+    with_paused_clock(async {
+        // Arrange
+        use tokio::io::AsyncReadExt;
+        let (mut client, serving) = requesting_tls_client(64 * 1024).await;
+        let mut answer = Vec::new();
+        let started = tokio::time::Instant::now();
+
+        // Act
+        let end = client.read_to_end(&mut answer).await;
+
+        // Assert
+        assert!(answer.starts_with(b"HTTP/1.1 200"));
+        assert!(end.is_ok(), "{end:?}");
+        assert!(started.elapsed() >= REST_HEADER_READ_TIMEOUT);
+        serving.await.unwrap();
+    });
+}
+
+/// Refs #1761. The pipe is too small for the `close_notify` of the server.
+#[test]
+fn should_release_an_idle_tls_connection_whose_client_stopped_reading() {
+    with_paused_clock(async {
+        // Arrange
+        use tokio::io::AsyncReadExt;
+        let (mut client, serving) = requesting_tls_client(8).await;
+        let mut answer = Vec::new();
+        while !answer.ends_with(b"\r\n\r\n") {
+            answer.push(client.read_u8().await.unwrap());
+        }
+        let head = String::from_utf8(answer).unwrap().to_ascii_lowercase();
+        let length = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length: "))
+            .expect("the answer names its length");
+        let mut body = vec![0; length.parse().unwrap()];
+        client.read_exact(&mut body).await.unwrap();
+
+        // Act
+        let released = tokio::time::timeout(Duration::from_secs(60), serving).await;
+
+        // Assert
+        assert!(head.starts_with("http/1.1 200"));
+        released.expect("the connection task ends").unwrap();
+    });
+}

@@ -374,6 +374,7 @@ impl Cassie {
         self.hydrate_catalog()
             .map_err(|error| CassieError::Storage(format!("catalog hydration: {error}")))?;
         self.report_unrepaired_indexes(unrepaired)?;
+        self.repair_stale_checks()?;
         self.bootstrap_graph_schemas()?;
         self.rebuild_outdated_indexes();
         self.retry_materialized_projection_maintenance_debt()?;

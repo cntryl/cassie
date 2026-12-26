@@ -1,8 +1,8 @@
 //! Typed values of two categories, such as `integer` and `text`, have no
 //! comparison operator in PostgreSQL. Untyped literals can take the other
 //! operand's type instead.
+use super::{validate_expression, validate_nested_statement, ResultTypes};
 use super::{BindingContext, Catalog, DataType, Expr, SelectItem};
-use super::{ResultTypes, validate_expression, validate_nested_statement};
 use crate::sql::ast::{BinaryOp, QueryStatement, SubqueryExpr, SubqueryKind};
 use crate::types::extended::ExtendedType;
 use cassie_runtime::{CassieError, DiagnosticError};

@@ -26,11 +26,9 @@ fn should_filter_integer_gte_parameter_rows() {
 
     // Assert
     assert_eq!(filtered.len(), 16);
-    assert!(
-        filtered
-            .iter()
-            .all(|row| { matches!(row.get("score"), Some(Value::Int64(score)) if *score >= 16) })
-    );
+    assert!(filtered
+        .iter()
+        .all(|row| { matches!(row.get("score"), Some(Value::Int64(score)) if *score >= 16) }));
 }
 
 #[test]

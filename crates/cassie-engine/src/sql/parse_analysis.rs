@@ -77,7 +77,7 @@ pub fn validate_with_declared_types(
     context: &cassie_binder::BindingContext,
     controls: &QueryExecutionControls,
 ) -> Result<(), CassieError> {
-    if !is_select(parsed, controls)? {
+    if !requires_parameter_analysis(parsed, parameter_types, controls)? {
         return Ok(());
     }
     let bytes = Footprint::new(controls).statement(parsed, 0)?;
@@ -182,6 +182,28 @@ fn is_select(
         match &current.statement {
             QueryStatement::Select(_) => return Ok(true),
             QueryStatement::Explain(explain) => current = &explain.statement,
+            _ => return Ok(false),
+        }
+    }
+}
+
+fn requires_parameter_analysis(
+    parsed: &ParsedStatement,
+    parameter_types: &[i32],
+    controls: &QueryExecutionControls,
+) -> Result<bool, CassieError> {
+    let mut current = parsed;
+    let mut depth = 0;
+    loop {
+        Footprint::new(controls).check(depth)?;
+        depth += 1;
+        match &current.statement {
+            QueryStatement::Explain(explain) => current = &explain.statement,
+            QueryStatement::Select(_) => return Ok(true),
+            QueryStatement::Insert(_)
+            | QueryStatement::Update(_)
+            | QueryStatement::Delete(_)
+            | QueryStatement::Merge(_) => return Ok(!parameter_types.is_empty()),
             _ => return Ok(false),
         }
     }

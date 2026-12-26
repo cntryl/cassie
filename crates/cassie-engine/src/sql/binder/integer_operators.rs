@@ -20,9 +20,14 @@ pub(super) fn require_arithmetic_types(
         BinaryOp::Modulo => "%",
         _ => return Ok(()),
     };
-    // A literal or a parameter takes the type that the other operand asks for.
-    let has_own_type =
-        |expr: &Expr| !matches!(expr, Expr::StringLiteral(_) | Expr::Param(_) | Expr::Null);
+    // Untyped literals, NULL, and parameters without a declared type take the
+    // type that the other operand asks for. A declared parameter keeps its
+    // supplied type just like a column does.
+    let has_own_type = |expr: &Expr, data_type: Option<&DataType>| match expr {
+        Expr::StringLiteral(_) | Expr::Null => false,
+        Expr::Param(_) => data_type.is_some_and(|kind| !matches!(kind, DataType::Null)),
+        _ => true,
+    };
     let has_no_arithmetic = |data_type: Option<&DataType>| {
         matches!(
             data_type,
@@ -38,8 +43,8 @@ pub(super) fn require_arithmetic_types(
     };
     let removes_key =
         matches!(op, BinaryOp::Sub) && matches!(left_type, Some(DataType::Json | DataType::Jsonb));
-    let refused = (has_own_type(left) && has_no_arithmetic(left_type))
-        || (has_own_type(right) && has_no_arithmetic(right_type));
+    let refused = (has_own_type(left, left_type) && has_no_arithmetic(left_type))
+        || (has_own_type(right, right_type) && has_no_arithmetic(right_type));
     if removes_key || !refused {
         return Ok(());
     }

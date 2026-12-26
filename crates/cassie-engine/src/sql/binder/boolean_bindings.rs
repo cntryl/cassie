@@ -6,8 +6,8 @@ use super::{
     QuerySource, QueryStatement, SelectItem,
 };
 use crate::sql::ast::{
-    IdentifierPath, InsertConflictAction, InsertStatement, MutationSource, MutationSourceField,
-    ReturningAliases, UpdateTarget, MERGE_ACTION_COLUMN,
+    IdentifierPath, InsertConflictAction, InsertStatement, MergeAction, MergeStatement,
+    MutationSource, MutationSourceField, ReturningAliases, UpdateTarget, MERGE_ACTION_COLUMN,
 };
 use crate::types::{DataType, FieldSchema};
 use cassie_runtime::CassieError;
@@ -91,10 +91,105 @@ pub(crate) fn bind_boolean_parameters(
                 validate_items(&mut delete.returning, &types, catalog, context)?;
             }
         }
+        QueryStatement::Merge(merge) if !parameter_types.is_empty() => {
+            bind_merge_parameters(merge, catalog, context, parameter_types)?;
+        }
         QueryStatement::Explain(explain) => {
             bind_boolean_parameters(&mut explain.statement, catalog, context, parameter_types)?;
         }
         _ => {}
+    }
+    Ok(())
+}
+
+fn bind_merge_parameters(
+    merge: &mut MergeStatement,
+    catalog: &Catalog,
+    context: &BindingContext,
+    parameter_types: &[i32],
+) -> Result<(), CassieError> {
+    refresh_mutation_source_types(&mut merge.source, catalog, context, parameter_types)?;
+    let types = mutation_types(
+        (&merge.table, merge.alias.as_deref(), Some(&merge.source)),
+        catalog,
+        context,
+        parameter_types,
+    )?
+    .with_resolved_coalesce_domains(true);
+    boolean_contexts::validate_predicate(&mut merge.on, &types, "MERGE ON", catalog, context)?;
+
+    let source = source_types(&merge.source, catalog, context, parameter_types)?
+        .with_resolved_coalesce_domains(true);
+    let schema = catalog
+        .get_schema(&merge.table)
+        .ok_or_else(|| CassieError::CollectionNotFound(merge.table.to_string()))?;
+    let table = merge.table.to_string();
+    for clause in &mut merge.clauses {
+        if let Some(condition) = &mut clause.condition {
+            boolean_contexts::validate_predicate(
+                condition,
+                &types,
+                "MERGE WHEN",
+                catalog,
+                context,
+            )?;
+        }
+        match &mut clause.action {
+            MergeAction::Update { assignments, .. } => {
+                validate_assignments(assignments, &[], &merge.table, &types, catalog, context)?
+            }
+            MergeAction::Insert {
+                columns, values, ..
+            } => {
+                super::commands::bind_merge_insert(
+                    columns,
+                    values.as_mut(),
+                    (&schema, &table),
+                    &source,
+                    catalog,
+                    context,
+                )?;
+            }
+            MergeAction::Delete | MergeAction::DoNothing => {}
+        }
+    }
+    if !merge.returning.is_empty() {
+        let types = returning_types(
+            types,
+            (&merge.table, merge.returning_aliases.as_ref(), true),
+            catalog,
+        )?;
+        validate_items(&mut merge.returning, &types, catalog, context)?;
+    }
+    Ok(())
+}
+
+fn refresh_mutation_source_types(
+    source: &mut MutationSource,
+    catalog: &Catalog,
+    context: &BindingContext,
+    parameter_types: &[i32],
+) -> Result<(), CassieError> {
+    let Some(query) = &source.query else {
+        return Ok(());
+    };
+    let QueryStatement::Select(select) = &query.statement else {
+        return Ok(());
+    };
+    let types = ResultTypes::for_source_with_parameters(
+        &select.source,
+        &select.ctes,
+        catalog,
+        context,
+        parameter_types,
+    )?;
+    for (field, item) in source.fields.iter_mut().zip(&select.projection) {
+        let SelectItem::Column { name, .. } = item else {
+            continue;
+        };
+        if let Some(data_type) = types.expression_type(&Expr::Column(name.clone())) {
+            field.data_type = data_type;
+        }
     }
     Ok(())
 }

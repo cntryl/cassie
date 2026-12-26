@@ -774,26 +774,45 @@ fn like_match(value: Option<&str>, pattern: Option<&str>) -> Result<Option<bool>
         .map_err(|error| QueryError::General(error.to_string()))
 }
 
-fn math_result(
-    left: &ScalarValue,
-    right: &ScalarValue,
-    op: impl Fn(f64, f64) -> f64,
-) -> ScalarValue {
-    binary_math(left, right, op).map_or(ScalarValue::Null, ScalarValue::Float)
-}
-
 fn checked_math_result(
+    operator: &str,
     left: &ScalarValue,
     right: &ScalarValue,
     int_op: impl Fn(i64, i64) -> Option<i64>,
     float_op: impl Fn(f64, f64) -> f64,
 ) -> Result<ScalarValue, QueryError> {
+    if matches!(left, ScalarValue::Null) || matches!(right, ScalarValue::Null) {
+        return Ok(ScalarValue::Null);
+    }
     if let (ScalarValue::Int(left), ScalarValue::Int(right)) = (left, right) {
         return int_op(*left, *right)
             .map(ScalarValue::Int)
             .ok_or_else(|| QueryError::General(BIGINT_OUT_OF_RANGE.to_string()));
     }
-    Ok(math_result(left, right, float_op))
+    let (Some(left), Some(right)) = (arithmetic_number(left), arithmetic_number(right)) else {
+        return Err(unsupported_arithmetic(operator));
+    };
+    Ok(ScalarValue::Float(float_op(left, right)))
+}
+
+fn arithmetic_number(value: &ScalarValue) -> Option<f64> {
+    match value {
+        ScalarValue::Bool(_)
+        | ScalarValue::Str(_)
+        | ScalarValue::Json(_)
+        | ScalarValue::Array(_) => None,
+        _ => value.to_f64(),
+    }
+}
+
+fn unsupported_arithmetic(operator: &str) -> QueryError {
+    QueryError::Cassie(
+        cassie_runtime::DiagnosticError::new(
+            "42883",
+            format!("operator does not exist: {operator} for these operand types"),
+        )
+        .into(),
+    )
 }
 
 fn ordered_cmp(
@@ -821,16 +840,6 @@ fn ordered_cmp(
             .zip(right.as_str())
             .map(|(left, right)| cmp(left.cmp(right))),
     }
-}
-
-fn binary_math(
-    left: &ScalarValue,
-    right: &ScalarValue,
-    op: impl Fn(f64, f64) -> f64,
-) -> Option<f64> {
-    left.to_f64()
-        .zip(right.to_f64())
-        .map(|(left, right)| op(left, right))
 }
 
 fn eq_value(

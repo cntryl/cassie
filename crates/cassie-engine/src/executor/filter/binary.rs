@@ -1,7 +1,8 @@
 //! Selected scalar binary kernels.
 use super::{
-    cast_to_text, checked_math_result, comparison_result, eq_value, integers, like_match,
-    ordered_cmp, vector_distance, BinaryOp, QueryError, ScalarValue,
+    arithmetic_number, cast_to_text, checked_math_result, comparison_result, eq_value, integers,
+    like_match, ordered_cmp, unsupported_arithmetic, vector_distance, BinaryOp, QueryError,
+    ScalarValue,
 };
 
 pub(super) fn binary_scalar_with_controls(
@@ -139,9 +140,9 @@ pub(super) fn binary_scalar(
         BinaryOp::Integer { operation, width } => {
             integers::arithmetic(left, *operation, *width, right)?
         }
-        BinaryOp::Add => checked_math_result(left, right, i64::checked_add, |a, b| a + b)?,
-        BinaryOp::Sub => checked_math_result(left, right, i64::checked_sub, |a, b| a - b)?,
-        BinaryOp::Mul => checked_math_result(left, right, i64::checked_mul, |a, b| a * b)?,
+        BinaryOp::Add => checked_math_result("+", left, right, i64::checked_add, |a, b| a + b)?,
+        BinaryOp::Sub => checked_math_result("-", left, right, i64::checked_sub, |a, b| a - b)?,
+        BinaryOp::Mul => checked_math_result("*", left, right, i64::checked_mul, |a, b| a * b)?,
         BinaryOp::Power => power(left, right)?,
         BinaryOp::Bitwise { .. }
             if matches!(left, ScalarValue::Null) || matches!(right, ScalarValue::Null) =>
@@ -186,12 +187,18 @@ fn concatenate_text(
 /// Integer operands divide with truncation toward zero, as in PostgreSQL;
 /// `i64::MIN / -1` is the one overflowing quotient.
 fn divide(left: &ScalarValue, right: &ScalarValue) -> Result<ScalarValue, QueryError> {
+    if matches!(left, ScalarValue::Null) || matches!(right, ScalarValue::Null) {
+        return Ok(ScalarValue::Null);
+    }
+    if arithmetic_number(left).is_none() || arithmetic_number(right).is_none() {
+        return Err(unsupported_arithmetic("/"));
+    }
     if right.to_f64().is_some_and(|value| value == 0.0)
         && left.to_f64().is_some_and(|value| !value.is_nan())
     {
         return Err(QueryError::General("division by zero".to_string()));
     }
-    checked_math_result(left, right, i64::checked_div, |a, b| a / b)
+    checked_math_result("/", left, right, i64::checked_div, |a, b| a / b)
 }
 
 fn null_safe_comparison(

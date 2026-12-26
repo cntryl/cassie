@@ -30,7 +30,7 @@ mod write_qualifiers;
 use super::outer_refs::untyped_nulls;
 use super::sequence_relations::written_relation;
 pub(super) use mutations::infer_row_image_aliases;
-pub(super) use mutations::{bind_merge, bind_truncate};
+pub(super) use mutations::{bind_merge, bind_merge_insert, bind_truncate};
 pub(super) use source_rows::SourceRows;
 pub(super) use write_names::{check_table_expression, qualifier, stored_spelling, table_names};
 use write_names::{check_target_only, Write};

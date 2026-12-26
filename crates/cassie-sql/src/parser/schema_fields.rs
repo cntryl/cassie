@@ -247,7 +247,24 @@ fn apply_field_constraint(
                 .ok_or_else(|| SqlError::new("CONSTRAINT requires a name".into()))?;
             *pending_constraint_name = Some(super::schema_identifiers::parse_identifier(&name)?);
         }
+        "not"
+            if (constraint.primary_key || constraint.unique)
+                && parts
+                    .peek()
+                    .is_some_and(|next| next.eq_ignore_ascii_case("deferrable")) =>
+        {
+            apply_not_deferrable_timing(parts, saw_constraint)?;
+        }
         "not" => apply_not_null_constraint(token, parts, constraint, saw_constraint)?,
+        "initially" if constraint.primary_key || constraint.unique => {
+            *saw_constraint = true;
+            apply_initially_immediate_timing(parts)?;
+        }
+        "deferrable" if constraint.primary_key || constraint.unique => {
+            return Err(SqlError::unsupported(
+                "DEFERRABLE constraints are not supported".into(),
+            ));
+        }
         "null" => {
             *saw_null = true;
             *pending_constraint_name = None;
@@ -412,6 +429,42 @@ fn apply_not_null_constraint(
     *saw_constraint = true;
     constraint.not_null = true;
     constraint.not_null_ownership = constraint.not_null_ownership.with_explicit();
+    Ok(())
+}
+
+fn apply_not_deferrable_timing(
+    parts: &mut Peekable<IntoIter<String>>,
+    saw_constraint: &mut bool,
+) -> Result<(), SqlError> {
+    let deferrable = parts
+        .next()
+        .ok_or_else(|| SqlError::new("NOT must be followed by DEFERRABLE".into()))?;
+    if !deferrable.eq_ignore_ascii_case("deferrable") {
+        return Err(SqlError::unsupported(
+            "DEFERRABLE constraints are not supported".into(),
+        ));
+    }
+    *saw_constraint = true;
+    if parts
+        .next_if(|next| next.eq_ignore_ascii_case("initially"))
+        .is_some()
+    {
+        apply_initially_immediate_timing(parts)?;
+    }
+    Ok(())
+}
+
+fn apply_initially_immediate_timing(
+    parts: &mut impl Iterator<Item = String>,
+) -> Result<(), SqlError> {
+    let timing = parts
+        .next()
+        .ok_or_else(|| SqlError::new("INITIALLY requires IMMEDIATE or DEFERRED".into()))?;
+    if !timing.eq_ignore_ascii_case("immediate") {
+        return Err(SqlError::unsupported(
+            "INITIALLY DEFERRED constraints are not supported".into(),
+        ));
+    }
     Ok(())
 }
 

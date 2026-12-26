@@ -399,15 +399,27 @@ fn should_accept_the_default_constraint_clauses_in_every_place() {
         "CREATE TABLE late (pid INT)",
     ]);
     let script = [
-        sql("CREATE TABLE c1 (id INT PRIMARY KEY NOT DEFERRABLE, pid INT REFERENCES p(id) NOT DEFERRABLE)")
-            .completes("CREATE TABLE"),
-        sql("CREATE TABLE c2 (u INT UNIQUE NOT DEFERRABLE INITIALLY IMMEDIATE, v INT, UNIQUE (v) INITIALLY IMMEDIATE)")
-            .completes("CREATE TABLE"),
+        sql(
+            "CREATE TABLE c1 (id INT PRIMARY KEY NOT DEFERRABLE INITIALLY IMMEDIATE, \
+             pid INT REFERENCES p(id) NOT DEFERRABLE INITIALLY IMMEDIATE)",
+        )
+        .completes("CREATE TABLE"),
+        sql(
+            "CREATE TABLE c2 (u INT UNIQUE NOT DEFERRABLE INITIALLY IMMEDIATE, v INT, w INT, x INT, \
+             UNIQUE (v) NOT DEFERRABLE INITIALLY IMMEDIATE, UNIQUE (w) INITIALLY IMMEDIATE, \
+             PRIMARY KEY (x) NOT DEFERRABLE INITIALLY IMMEDIATE)",
+        )
+        .completes("CREATE TABLE"),
         sql("ALTER TABLE late ADD CONSTRAINT late_fk FOREIGN KEY (pid) REFERENCES p(id) NOT DEFERRABLE INITIALLY IMMEDIATE")
             .completes("ALTER TABLE"),
         sql("INSERT INTO late VALUES (9)").fails("23503"),
         // Refused by Cassie on purpose: it has no deferred checks.
-        sql("CREATE TABLE c3 (pid INT REFERENCES p(id) DEFERRABLE)").fails("0A000"),
+        sql("CREATE TABLE c3 (pid INT REFERENCES p(id) DEFERRABLE)")
+            .fails("0A000")
+            .with_error_field(
+                'M',
+                "unsupported feature: DEFERRABLE and INITIALLY on a foreign key are not supported",
+            ),
     ];
 
     // Act

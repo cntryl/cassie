@@ -176,40 +176,7 @@ const OTHER_WRITES: [Write; 3] = [
     ),
 ];
 
-const TARGET_ONLY: [Write; 4] = [
-    (
-        "UPDATE t SET n = ARRAY[$1]",
-        &["2.25"],
-        &[NUMERIC],
-        N,
-        "{2.25}",
-    ),
-    (
-        "INSERT INTO t (id, n) VALUES (2, ARRAY[$1])",
-        &["2.25"],
-        &[NUMERIC],
-        "SELECT n FROM t WHERE id = 2",
-        "{2.25}",
-    ),
-    (
-        "MERGE INTO t USING (SELECT 1 AS id) q ON q.id = t.id \
-         WHEN MATCHED THEN UPDATE SET n = ARRAY[$1]",
-        &["2.25"],
-        &[NUMERIC],
-        N,
-        "{2.25}",
-    ),
-    (
-        "MERGE INTO t USING (SELECT 2 AS id) q ON q.id = t.id \
-         WHEN NOT MATCHED THEN INSERT (id, n) VALUES (q.id, ARRAY[$1])",
-        &["2.25"],
-        &[NUMERIC],
-        "SELECT n FROM t WHERE id = 2",
-        "{2.25}",
-    ),
-];
-
-const MIXED_TARGETS: [Write; 2] = [
+const MIXED_TARGETS: [Write; 4] = [
     (
         "UPDATE t SET f = ARRAY[1.5, $1]",
         &["2.25"],
@@ -219,6 +186,22 @@ const MIXED_TARGETS: [Write; 2] = [
     ),
     (
         "INSERT INTO t (id, f) VALUES (2, ARRAY[1.5, $1])",
+        &["2.25"],
+        &[NUMERIC],
+        "SELECT f FROM t WHERE id = 2",
+        "{1.5,2.25}",
+    ),
+    (
+        "MERGE INTO t USING (SELECT 1 AS id) q ON q.id = t.id \
+         WHEN MATCHED THEN UPDATE SET f = ARRAY[1.5, $1]",
+        &["2.25"],
+        &[NUMERIC],
+        F,
+        "{1.5,2.25}",
+    ),
+    (
+        "MERGE INTO t USING (SELECT 2 AS id) q ON q.id = t.id \
+         WHEN NOT MATCHED THEN INSERT (id, f) VALUES (q.id, ARRAY[1.5, $1])",
         &["2.25"],
         &[NUMERIC],
         "SELECT f FROM t WHERE id = 2",
@@ -298,9 +281,9 @@ fn should_type_a_parameter_in_an_array_of_an_insert() {
 
 /// Refs #2346.
 #[test]
-fn should_type_a_lone_array_parameter_from_its_write_target() {
+fn should_keep_the_common_array_element_type_before_write_target_coercion() {
     // Arrange
-    let writes = &TARGET_ONLY;
+    let writes = &MIXED_TARGETS;
 
     // Act
     let outcomes = write(writes);
@@ -311,15 +294,21 @@ fn should_type_a_lone_array_parameter_from_its_write_target() {
 
 /// Refs #2346.
 #[test]
-fn should_keep_the_common_array_element_type_before_write_target_coercion() {
+fn should_type_a_parameter_in_a_query_array_from_its_concrete_sibling() {
     // Arrange
-    let writes = &MIXED_TARGETS;
+    let sql = "SELECT ARRAY[1.5, $1]";
 
     // Act
-    let outcomes = write(writes);
+    let (described, rows) = with_wire_fixture(move |fixture| async move {
+        let mut session = fixture.connect().await;
+        session.described_rows(sql, &[], &["2.25"]).await
+    });
 
     // Assert
-    assert_eq!(outcomes, expected(writes));
+    assert_eq!(
+        (described, render(rows)),
+        (vec![NUMERIC], "{1.5,2.25}".to_owned())
+    );
 }
 
 #[test]

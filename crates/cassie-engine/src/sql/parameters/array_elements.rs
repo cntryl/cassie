@@ -116,6 +116,15 @@ pub(super) fn infer_target(
     }
     let array_type = DataType::Array(element.clone());
     for argument in &function.args {
+        if let Expr::Param(index) = argument {
+            if inference
+                .array_elements
+                .iter()
+                .any(|(parameter, _)| parameter == index)
+            {
+                continue;
+            }
+        }
         if let Expr::Function(inner) = argument {
             if inner.name == ARRAY_CONSTRUCTOR_FUNCTION {
                 infer_target(inner, &array_type, inference);

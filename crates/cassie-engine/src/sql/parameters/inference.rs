@@ -192,9 +192,16 @@ pub(super) fn infer_assignment_parameter_type_oids(
     }
     for (field, expr) in assignments {
         if let Some(data_type) = field_type_for_column(field_types, field) {
-            infer_parameter_type_from_write_target_expr(expr, data_type, oids);
+            infer_parameter_type_from_write_target_expr(
+                expr,
+                data_type,
+                field_types,
+                catalog,
+                oids,
+            );
+        } else {
+            infer_parameter_type_oids_expr(expr, field_types, catalog, oids);
         }
-        infer_parameter_type_oids_expr(expr, field_types, catalog, oids);
     }
 }
 
@@ -729,13 +736,19 @@ pub(super) fn infer_parameter_type_from_expected_expr(
 pub(super) fn infer_parameter_type_from_write_target_expr(
     expr: &ast::Expr,
     data_type: &DataType,
+    field_types: &FieldTypeMap,
+    catalog: &crate::catalog::Catalog,
     oids: &mut ParameterInference,
 ) {
     match expr {
         ast::Expr::Function(function) if function.name == ast::ARRAY_CONSTRUCTOR_FUNCTION => {
+            infer_parameter_type_oids_expr(expr, field_types, catalog, oids);
             array_elements::infer_target(function, data_type, oids);
         }
-        _ => infer_parameter_type_from_expected_expr(expr, data_type, oids),
+        _ => {
+            infer_parameter_type_from_expected_expr(expr, data_type, oids);
+            infer_parameter_type_oids_expr(expr, field_types, catalog, oids);
+        }
     }
 }
 

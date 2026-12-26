@@ -66,8 +66,13 @@ pub(super) fn infer_insert_parameter_type_oids(
         ast::InsertSource::Values(rows) => {
             for row in rows {
                 for (expr, field) in row.iter().zip(fields.iter()) {
-                    infer_parameter_type_from_write_target_expr(expr, &field.data_type, oids);
-                    infer_parameter_type_oids_expr(expr, &field_types, catalog, oids);
+                    infer_parameter_type_from_write_target_expr(
+                        expr,
+                        &field.data_type,
+                        &field_types,
+                        catalog,
+                        oids,
+                    );
                 }
             }
         }
@@ -243,9 +248,16 @@ pub(super) fn infer_update_parameter_type_oids(
                 })
         });
         if let Some(expected) = expected {
-            infer_parameter_type_from_write_target_expr(expression, expected, oids);
+            infer_parameter_type_from_write_target_expr(
+                expression,
+                expected,
+                &field_types,
+                catalog,
+                oids,
+            );
+        } else {
+            infer_parameter_type_oids_expr(expression, &field_types, catalog, oids);
         }
-        infer_parameter_type_oids_expr(expression, &field_types, catalog, oids);
         if let Some(target) = statement
             .array_targets
             .iter()

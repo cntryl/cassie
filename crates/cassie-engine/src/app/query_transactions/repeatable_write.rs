@@ -44,6 +44,9 @@ impl Cassie {
         if !write && !read {
             return Ok(None);
         }
+        // New statements hold back for an announced writer. Without this,
+        // readers that overlap would never leave the catalog free.
+        let _intent = write.then(|| self.publication_intent.announce());
         loop {
             crate::midge::adapter::PublicationControlScope::check_interruption(controls)?;
             self.check_storage_recovery_required()?;

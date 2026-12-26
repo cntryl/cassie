@@ -3,7 +3,8 @@ use crate::catalog::{
     local_name, relation_belongs_to_database, relation_schema_name, schema_belongs_to_database,
     Catalog, FieldConstraint, IndexMeta,
 };
-use crate::types::{DataType, ExtendedType, TypedValue, Value};
+use crate::types::{DataType, TypedValue, Value};
+use cassie_core::types::ExtendedType;
 use cassie_storage::adapter::Midge;
 
 use super::VirtualRow;

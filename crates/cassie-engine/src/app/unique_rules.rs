@@ -213,11 +213,14 @@ impl UniqueRule {
         if let KeySource::Index(index) = &self.definition.source {
             let expressions = index.normalized_expressions();
             if !expressions.is_empty() {
-                let labels = expressions
+                // A key holds the columns first and the expressions after them.
+                let labels = index
+                    .normalized_fields()
                     .iter()
-                    .map(|expression| {
+                    .map(|field| cassie_catalog::object_identity::quote_identifier(field))
+                    .chain(expressions.iter().map(|expression| {
                         crate::catalog::virtual_views::format_stored_expression(expression)
-                    })
+                    }))
                     .collect::<Vec<_>>()
                     .join(", ");
                 let values = key

@@ -289,7 +289,7 @@ Broader array SQL acceptance remains under #807, following its #796 and #762
 prerequisites.
 
 Array-producing functions retain their native element-array identity, including
-`array_prepend` and `array_fill`; explicit casts to TEXT use PostgreSQL array
+`array_prepend`, `array_remove`, `array_replace` and `array_fill`; explicit casts to TEXT use PostgreSQL array
 literal syntax. Prepending preserves the source lower bound. Array concatenation
 accepts scalar elements in either operand position, keeps typed TEXT elements
 distinct from unknown array literals, and preserves typed NULL element versus

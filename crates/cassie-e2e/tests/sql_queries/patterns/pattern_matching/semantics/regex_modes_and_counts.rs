@@ -89,7 +89,7 @@ fn should_count_the_longest_alternative_before_advancing() {
 }
 
 #[test]
-fn should_keep_leftmost_longest_count_selection_for_lazy_quantifiers() {
+fn should_count_the_shortest_matches_of_a_lazy_quantifier() {
     // Arrange
     let fixture = sql_fixture("issue-799-regexp-count-lazy-selection", &[]);
 
@@ -98,10 +98,8 @@ fn should_keep_leftmost_longest_count_selection_for_lazy_quantifiers() {
 
     // Assert
     assert_eq!(
-        result
-            .expect("leftmost-longest lazy-quantifier count")
-            .rows(),
-        &[vec![Value::Int64(1)]]
+        result.expect("lazy-quantifier count").rows(),
+        &[vec![Value::Int64(3)]]
     );
 }
 

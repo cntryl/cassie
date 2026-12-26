@@ -5,6 +5,8 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 #[path = "array_admission.rs"]
 mod admission;
+#[path = "array_edits.rs"]
+mod edits;
 #[path = "array_enum_search.rs"]
 mod enum_search;
 
@@ -35,6 +37,10 @@ pub(super) fn evaluate(
         "array_upper" => Some(array_bound(args, true)),
         "array_position" => Some(array_position(args)),
         "array_positions" => Some(array_positions(args)),
+        "array_remove" => Some(edits::remove(args, false)),
+        "_cassie_char_array_remove" => Some(edits::remove(args, true)),
+        "array_replace" => Some(edits::replace(args, false)),
+        "_cassie_char_array_replace" => Some(edits::replace(args, true)),
         "array_ndims" => Some(array_ndims(args)),
         "array_reverse" => Some(array_reverse(args)),
         "array_sort" => Some(array_sort(args)),

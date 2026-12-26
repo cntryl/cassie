@@ -369,21 +369,11 @@ fn string_arg<'a>(value: &'a Value, type_name: &str) -> Result<&'a str, QueryErr
 }
 
 fn path_error(error: &sql_json_path::EvalError) -> QueryError {
-    if matches!(error, sql_json_path::EvalError::UnaryOperandNotNumeric(_)) {
-        return CassieError::from(cassie_runtime::DiagnosticError::new(
-            "2203B",
-            error.to_string(),
-        ))
-        .into();
-    }
-    if matches!(error, sql_json_path::EvalError::ExpectSingleBoolean) {
-        return CassieError::TypeInput(crate::types::extended::TypeInputError::new(
-            "22038",
-            error.to_string(),
-        ))
-        .into();
-    }
-    CassieError::Execution(error.to_string()).into()
+    CassieError::from(cassie_runtime::DiagnosticError::new(
+        crate::executor::filter::json_path_eval::eval_state(error),
+        error.to_string(),
+    ))
+    .into()
 }
 
 fn timezone_offset(

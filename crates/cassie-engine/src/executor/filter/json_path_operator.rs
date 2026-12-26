@@ -65,13 +65,8 @@ fn evaluate_path(
 }
 
 fn jsonpath_runtime_error(error: &sql_json_path::EvalError) -> QueryError {
-    let sqlstate = if error.is_structural() {
-        "22039"
-    } else {
-        "2203B"
-    };
     CassieError::from(cassie_runtime::DiagnosticError::new(
-        sqlstate,
+        super::json_path_eval::eval_state(error),
         error.to_string(),
     ))
     .into()

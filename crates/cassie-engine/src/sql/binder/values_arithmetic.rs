@@ -2,6 +2,7 @@
 use super::{DataType, Expr, HashMap};
 use crate::catalog::FunctionMeta;
 use crate::sql::ast::BinaryOp;
+use crate::types::extended::ExtendedType;
 use crate::types::{IntegerWidth, Schema};
 use cassie_runtime::CassieError;
 
@@ -45,7 +46,31 @@ pub(super) fn bind(
     );
     let left_type = super::super::inference::infer_expr_type(left, &schema, functions, params);
     let right_type = super::super::inference::infer_expr_type(right, &schema, functions, params);
-    if !super::super::integer_operators::resolve(op, left_type.as_ref(), right_type.as_ref())? {
+    let arithmetic = matches!(
+        op,
+        BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div
+    );
+    let is_number = |kind: Option<&DataType>| {
+        kind.is_some_and(|kind| {
+            matches!(
+                kind,
+                DataType::Float | DataType::Extended(ExtendedType::Numeric(_) | ExtendedType::Real)
+            ) || IntegerWidth::from_data_type(kind).is_some()
+        })
+    };
+    let is_fractional = |kind: Option<&DataType>| {
+        is_number(kind) && kind.and_then(IntegerWidth::from_data_type).is_none()
+    };
+    let (left_kind, right_kind) = (left_type.as_ref(), right_type.as_ref());
+    // Two numbers of which one has a fraction calculate as in any expression.
+    if arithmetic
+        && is_number(left_kind)
+        && is_number(right_kind)
+        && (is_fractional(left_kind) || is_fractional(right_kind))
+    {
+        return Ok(());
+    }
+    if !super::super::integer_operators::resolve(op, left_kind, right_kind)? {
         return Err(CassieError::Unsupported(
             "VALUES arithmetic requires resolved integer operands".into(),
         ));

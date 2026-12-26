@@ -203,7 +203,10 @@ pub(super) fn infer_compared_arguments(
             }
         }
         (
-            FunctionId::ArrayPosition | FunctionId::ArrayPositions | FunctionId::ArrayAppend,
+            FunctionId::ArrayPosition
+            | FunctionId::ArrayPositions
+            | FunctionId::ArrayAppend
+            | FunctionId::ArrayRemove,
             [array, value, ..],
         )
         | (FunctionId::ArrayPrepend, [value, array]) => {
@@ -212,6 +215,13 @@ pub(super) fn infer_compared_arguments(
             } else if let Some(data_type) = column_expr_type(value, field_types).and_then(array_of)
             {
                 infer_parameter_type_from_expected_expr(array, &data_type, oids);
+            }
+        }
+        (FunctionId::ArrayReplace, [array, values @ ..]) => {
+            if let Some(element) = column_expr_type(array, field_types).and_then(element_of) {
+                for value in values {
+                    infer_parameter_type_from_expected_expr(value, &element, oids);
+                }
             }
         }
         _ => {}

@@ -109,8 +109,16 @@ fn regexp_count(
     }
     check_interruption(controls)?;
     let regex = compiler::compile(pattern, flags, controls)?;
-    let longest_regex =
-        compiler::compile_with_match_kind(pattern, flags, Some(MatchKind::All), controls)?;
+    let longest_regex = if extract::prefers_shortest(pattern, flags) {
+        None
+    } else {
+        Some(compiler::compile_with_match_kind(
+            pattern,
+            flags,
+            Some(MatchKind::All),
+            controls,
+        )?)
+    };
     check_interruption(controls)?;
     let start = usize::try_from(start - 1).unwrap_or(usize::MAX);
     let byte_start = if let Some((byte, _)) = input.char_indices().nth(start) {
@@ -124,8 +132,13 @@ fn regexp_count(
     let mut search_start = byte_start;
     loop {
         check_interruption(controls)?;
-        let Some(matched) =
-            find_leftmost_longest(&regex, &longest_regex, input, search_start, controls)?
+        let Some(matched) = find_preferred(
+            &regex,
+            longest_regex.as_ref(),
+            input,
+            search_start,
+            controls,
+        )?
         else {
             break;
         };
@@ -182,11 +195,7 @@ fn regexp_replace(
 
     check_interruption(controls)?;
     let (leftmost, longest, global_flag) = compiler::compile_for_replace(pattern, flags, controls)?;
-    let preferred = if extract::prefers_shortest(pattern, flags) {
-        &leftmost
-    } else {
-        &longest
-    };
+    let preferred = (!extract::prefers_shortest(pattern, flags)).then_some(&longest);
     check_interruption(controls)?;
     let Some(start_byte) = character_start(input, start, controls)? else {
         return copy_input(input, controls);
@@ -236,9 +245,10 @@ fn increment_match_count(count: &mut i32) -> Result<(), CassieError> {
     Ok(())
 }
 
-fn find_leftmost_longest(
+/// Finds the first match, which is the shortest one without `longest`.
+fn find_preferred(
     leftmost: &Regex,
-    longest: &Regex,
+    longest: Option<&Regex>,
     input: &str,
     search_start: usize,
     controls: Option<&QueryExecutionControls>,
@@ -248,10 +258,11 @@ fn find_leftmost_longest(
     else {
         return Ok(None);
     };
-    longest.find(
+    longest.unwrap_or(leftmost).find(
         Input::new(input)
             .range(first.start()..input.len())
-            .anchored(Anchored::Yes),
+            .anchored(Anchored::Yes)
+            .earliest(longest.is_none()),
         controls,
     )
 }
@@ -259,7 +270,8 @@ fn find_leftmost_longest(
 struct ReplacementWalk<'a> {
     input: &'a str,
     leftmost: &'a Regex,
-    longest: &'a Regex,
+    /// Absent when the pattern prefers the shortest match.
+    longest: Option<&'a Regex>,
     start: usize,
     occurrence: usize,
     replace_all: bool,
@@ -272,13 +284,16 @@ impl ReplacementWalk<'_> {
         check: &mut impl FnMut() -> Result<(), CassieError>,
         mut visit: impl FnMut(&Captures, std::ops::Range<usize>) -> Result<(), CassieError>,
     ) -> Result<usize, CassieError> {
-        let mut captures = self.longest.create_captures(self.controls)?;
+        let mut captures = self
+            .longest
+            .unwrap_or(self.leftmost)
+            .create_captures(self.controls)?;
         let mut search_start = self.start;
         let mut output_cursor = 0_usize;
         let mut found = 0_usize;
         loop {
             check()?;
-            let Some(matched) = find_leftmost_longest_captures(
+            let Some(matched) = find_preferred_captures(
                 self.leftmost,
                 self.longest,
                 self.input,
@@ -308,9 +323,10 @@ impl ReplacementWalk<'_> {
     }
 }
 
-fn find_leftmost_longest_captures(
+/// [`find_preferred`] with the groups of the match.
+fn find_preferred_captures(
     leftmost: &Regex,
-    longest: &Regex,
+    longest: Option<&Regex>,
     input: &str,
     search_start: usize,
     captures: &mut Captures,
@@ -321,10 +337,11 @@ fn find_leftmost_longest_captures(
     else {
         return Ok(None);
     };
-    longest.search_captures(
+    longest.unwrap_or(leftmost).search_captures(
         &Input::new(input)
             .range(first.start()..input.len())
-            .anchored(Anchored::Yes),
+            .anchored(Anchored::Yes)
+            .earliest(longest.is_none()),
         captures,
         controls,
     )?;
@@ -578,7 +595,7 @@ fn invalid_regular_expression(message: &str) -> CassieError {
 #[cfg(test)]
 mod tests {
     use super::{
-        find_leftmost_longest, increment_match_count, regexp_count, regexp_like, regexp_replace,
+        find_preferred, increment_match_count, regexp_count, regexp_like, regexp_replace,
         ReplacementWalk,
     };
     use cassie_core::types::Value;
@@ -628,7 +645,7 @@ mod tests {
     }
 
     #[test]
-    fn should_find_leftmost_longest_alternatives_at_each_search_position() {
+    fn should_find_preferred_alternatives_at_each_search_position() {
         // Arrange
         let input = "aaa";
         let leftmost = compile("a|aa", "").expect("leftmost regex compiles");
@@ -636,10 +653,10 @@ mod tests {
             .expect("longest regex compiles");
 
         // Act
-        let first = find_leftmost_longest(&leftmost, &longest, input, 0, None)
+        let first = find_preferred(&leftmost, Some(&longest), input, 0, None)
             .expect("search succeeds")
             .expect("first match");
-        let second = find_leftmost_longest(&leftmost, &longest, input, first.end(), None)
+        let second = find_preferred(&leftmost, Some(&longest), input, first.end(), None)
             .expect("search succeeds")
             .expect("second match");
 
@@ -785,7 +802,7 @@ mod tests {
         let matches = ReplacementWalk {
             input: "aaaa",
             leftmost: &leftmost,
-            longest: &longest,
+            longest: Some(&longest),
             start: 0,
             occurrence: 0,
             replace_all: true,

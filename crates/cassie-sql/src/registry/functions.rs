@@ -172,6 +172,8 @@ pub enum FunctionId {
     ArrayUpper,
     ArrayPosition,
     ArrayPositions,
+    ArrayRemove,
+    ArrayReplace,
     ArrayNdims,
     ArrayReverse,
     ArraySort,

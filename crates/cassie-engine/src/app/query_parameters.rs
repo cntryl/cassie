@@ -22,14 +22,24 @@ pub(super) fn canonicalize_string_parameters(
     session: &CassieSession,
     params: &mut [Value],
 ) -> Vec<(usize, i32)> {
+    let temporal = session.binding_temporal_session().unwrap_or_default();
+    cassie.with_parameter_input_scope(session, |scope| {
+        canonicalize_strings_in_scope(parsed, (&cassie.catalog, scope), &temporal, params)
+    })
+}
+
+/// [`canonicalize_string_parameters`] for the names that `scope` finds.
+pub(super) fn canonicalize_strings_in_scope(
+    parsed: &ParsedStatement,
+    (catalog, scope): (&Catalog, &crate::catalog::FunctionInputScope<'_>),
+    temporal: &crate::types::extended::temporal::TemporalSession,
+    params: &mut [Value],
+) -> Vec<(usize, i32)> {
     let mut contextual = Vec::new();
     if !params.iter().any(|value| matches!(value, Value::String(_))) {
         return contextual;
     }
-    let oids = cassie.with_parameter_input_scope(session, |scope| {
-        crate::sql::contextual_string_parameter_type_oids(parsed, &cassie.catalog, scope)
-    });
-    let temporal = session.binding_temporal_session().unwrap_or_default();
+    let oids = crate::sql::contextual_string_parameter_type_oids(parsed, catalog, scope);
     for (index, (param, oid)) in params.iter_mut().zip(oids).enumerate() {
         let Value::String(text) = param else {
             continue;
@@ -40,11 +50,11 @@ pub(super) fn canonicalize_string_parameters(
             }
             Some(DataType::Bytea) => crate::midge::row_blob::canonical_bytea_text(text).ok(),
             Some(data_type @ (DataType::Date | DataType::Time | DataType::Timestamp)) => {
-                crate::types::stored_text::stored_text_in(text, &data_type, &temporal)
+                crate::types::stored_text::stored_text_in(text, &data_type, temporal)
             }
             Some(data_type @ DataType::Array(_)) => {
                 let array =
-                    crate::types::session_text::array_in_session(text, &data_type, &temporal);
+                    crate::types::session_text::array_in_session(text, &data_type, temporal);
                 if let Some(Ok(array)) = array {
                     *param = Value::Array(array);
                 }

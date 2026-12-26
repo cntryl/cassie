@@ -230,6 +230,28 @@ fn typed_key(
                     .collect(),
             })
         }
+        // The text of a date sorts by its year only within four digits.
+        Value::Array(array)
+            if crate::types::stored_text::stored_time_type(element_type).is_some() =>
+        {
+            let kind = crate::types::stored_text::stored_time_type(element_type);
+            let read = |element: &Value| match kind {
+                Some(kind) => super::filter::temporal::arrays::read(element.clone(), kind),
+                None => element.clone(),
+            };
+            Ok(SemanticValue::SqlArray {
+                dimensions: array
+                    .dimensions()
+                    .iter()
+                    .map(|dimension| (dimension.length, dimension.lower_bound))
+                    .collect(),
+                elements: array
+                    .elements()
+                    .iter()
+                    .map(|element| SemanticValue::from_value(&read(element)))
+                    .collect(),
+            })
+        }
         Value::Json(json) => {
             Ok(array_key(json, element_type).unwrap_or_else(|| SemanticValue::from_value(value)))
         }

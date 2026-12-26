@@ -176,9 +176,16 @@ fn julian(local: i64) -> Result<Numeric, QueryError> {
     let day = date2j(fields.year, fields.month, fields.day);
     let micros = i128::from(local.rem_euclid(USECS_PER_DAY));
     let total = num_bigint::BigInt::from(i128::from(day) * i128::from(USECS_PER_DAY) + micros);
-    // PostgreSQL divides at 20 fractional digits, rounding half away from zero.
+    // PostgreSQL divides the time of day by the length of a day to 16 digits,
+    // and to four more for each group of four digits that the time is shorter.
+    // It rounds half away from zero.
+    let scale = match micros {
+        0..=9_999 => 28,
+        10_000..=99_999_999 => 24,
+        _ => 20,
+    };
     let divisor = num_bigint::BigInt::from(USECS_PER_DAY);
-    let scaled_total = total * pow10(20) * 2 + &divisor;
+    let scaled_total = total * pow10(scale) * 2 + &divisor;
     let mantissa = scaled_total / (divisor * 2);
-    Ok(Numeric::finite(mantissa, 20))
+    Ok(Numeric::finite(mantissa, scale))
 }

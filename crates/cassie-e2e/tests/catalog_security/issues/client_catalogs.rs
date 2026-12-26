@@ -92,6 +92,11 @@ fn should_run_the_catalog_functions_that_clients_use() {
         sql("SELECT k FROM generate_subscripts(ARRAY[7,8], 1) AS k").returns(&["1", "2"]),
         sql("SELECT pg_relation_size('r') >= 0, pg_total_relation_size('r') >= 0")
             .returns(&["t|t"]),
+        sql(
+            "SELECT pg_size_pretty(sum(pg_total_relation_size(oid))) IS NOT NULL FROM pg_class \
+             WHERE relkind = 'r'",
+        )
+        .returns(&["t"]),
         sql("SELECT has_schema_privilege(2200,'USAGE')").returns(&["t"]),
         sql("SELECT nullif(23::oid, 0)").returns(&["23"]),
     ];

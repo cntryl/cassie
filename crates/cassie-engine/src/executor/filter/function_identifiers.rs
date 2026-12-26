@@ -121,7 +121,42 @@ pub(super) fn format_user_type_oid(
     (label != oid.to_string()).then_some(label)
 }
 
+/// The element type of a built-in array type.
+const fn array_element_oid(oid: i64) -> Option<i64> {
+    Some(match oid {
+        199 => 114,
+        1000 => 16,
+        1001 => 17,
+        1003 => 19,
+        1005 => 21,
+        1007 => 23,
+        1009 => 25,
+        1014 => 1042,
+        1015 => 1043,
+        1016 => 20,
+        1021 => 700,
+        1022 => 701,
+        1028 => 26,
+        1041 => 869,
+        1115 => 1114,
+        1182 => 1082,
+        1183 => 1083,
+        1185 => 1184,
+        1187 => 1186,
+        1231 => 1700,
+        1270 => 1266,
+        1561 => 1560,
+        1563 => 1562,
+        2951 => 2950,
+        3807 => 3802,
+        _ => return None,
+    })
+}
+
 pub(super) fn format_type_oid(oid: i64, typmod: i64) -> String {
+    if let Some(element) = array_element_oid(oid) {
+        return format!("{}[]", format_type_oid(element, typmod));
+    }
     match oid {
         16 => "boolean".to_string(),
         17 => "bytea".to_string(),
@@ -139,17 +174,14 @@ pub(super) fn format_type_oid(oid: i64, typmod: i64) -> String {
         1560 => format_bit_type("bit", typmod),
         1562 => format_bit_type("bit varying", typmod),
         1082 => "date".to_string(),
-        1083 => "time without time zone".to_string(),
+        1083 => format_temporal_type("time", typmod, " without time zone"),
         1114 => format_temporal_type("timestamp", typmod, " without time zone"),
         1184 => format_temporal_type("timestamp", typmod, " with time zone"),
         1186 => "interval".to_string(),
-        1266 => "time with time zone".to_string(),
+        1266 => format_temporal_type("time", typmod, " with time zone"),
         869 => "inet".to_string(),
         19 => "name".to_string(),
         26 => "oid".to_string(),
-        1007 => "integer[]".to_string(),
-        1009 => "text[]".to_string(),
-        1231 => "numeric[]".to_string(),
         1700 => format_numeric_type(typmod),
         3802 => "jsonb".to_string(),
         2950 => "uuid".to_string(),

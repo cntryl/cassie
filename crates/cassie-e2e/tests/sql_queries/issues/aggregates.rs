@@ -173,11 +173,9 @@ fn should_format_the_size_of_other_aggregates_as_well_as_window_results() {
         .returns(&["41 kB|3 bytes"]),
         sql("SELECT pg_size_pretty(sum(n) OVER ()) FROM t").returns(&["41 kB", "41 kB", "41 kB"]),
         sql("SELECT pg_size_pretty(count(*)) LIKE '% bytes' FROM pg_class").returns(&["t"]),
-        sql(
-            "SELECT pg_size_pretty(sum(pg_total_relation_size(oid))) IS NOT NULL FROM \
-             pg_class WHERE relkind = 'r'",
-        )
-        .returns(&["t"]),
+        sql("SELECT pg_size_pretty(sum(pg_table_size(oid))) IS NULL, \
+             pg_size_pretty(sum(length(relname))) IS NOT NULL FROM pg_class WHERE relkind = 'r'")
+        .returns(&["t|t"]),
     ];
 
     // Act

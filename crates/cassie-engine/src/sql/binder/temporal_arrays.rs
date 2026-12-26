@@ -173,12 +173,19 @@ pub(super) fn fit(expression: &mut Expr, kind: Option<&DataType>, array: &DataTy
     differs
 }
 
-/// Converts the arguments of `array_append`, `array_prepend` and `array_cat`.
+/// Converts the arguments of the functions that return an array of the common
+/// type of their arguments.
 pub(super) fn function(function: &mut FunctionCall, types: &ResultTypes) {
     let name = function.name.rsplit('.').next().unwrap_or(&function.name);
-    let joins = ["array_append", "array_prepend", "array_cat"]
-        .iter()
-        .any(|joining| name.eq_ignore_ascii_case(joining));
+    let joins = [
+        "array_append",
+        "array_prepend",
+        "array_cat",
+        "array_remove",
+        "array_replace",
+    ]
+    .iter()
+    .any(|joining| name.eq_ignore_ascii_case(joining));
     if !joins {
         return;
     }

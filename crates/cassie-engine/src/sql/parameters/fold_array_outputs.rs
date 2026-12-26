@@ -77,7 +77,13 @@ impl Fold<'_, '_> {
                     {
                         element_oid
                     }
-                    functions::FunctionId::ArrayAppend if index == 1 => element_oid,
+                    functions::FunctionId::ArrayAppend
+                    | functions::FunctionId::ArrayRemove
+                    | functions::FunctionId::ArrayReplace
+                        if index > 0 =>
+                    {
+                        element_oid
+                    }
                     functions::FunctionId::ArrayFill => 1_007,
                     functions::FunctionId::ArraySample | functions::FunctionId::TrimArray
                         if index == 1 =>

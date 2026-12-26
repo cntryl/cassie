@@ -5,7 +5,8 @@ use crate::ast::OrderPosition;
 /// 1-based position of `projection`, as PostgreSQL does. Any other ORDER BY
 /// expression is left unchanged. A position that the binder has to resolve, one
 /// at or after a `*`, one whose column another item's alias hides, or one that
-/// names an untyped constant, is kept as a position. The binder must distinguish
+/// names an untyped constant or an unaliased window function, is kept as a
+/// position. The binder must distinguish
 /// a compared literal from an identical literal elsewhere in the list.
 ///
 /// # Errors
@@ -59,7 +60,10 @@ pub(super) fn resolve_order_ordinals(
                 }
                 return Ok(item);
             };
-            if wildcard_columns.is_empty() && reaches_wildcard(position, projection) {
+            if wildcard_columns.is_empty()
+                && (reaches_wildcard(position, projection)
+                    || names_unaliased_window(position, projection))
+            {
                 return Ok(positional(item, position));
             }
             let expr = output_column_at(position, projection, wildcard_columns)?;
@@ -89,12 +93,24 @@ pub(super) fn resolve_set_order_ordinals(
             let Expr::IntegerLiteral(position) = item.expr else {
                 return Ok(item);
             };
-            if !reaches_wildcard(position, projection) {
+            if !reaches_wildcard(position, projection)
+                && !names_unaliased_window(position, projection)
+            {
                 output_column_at(position, projection, &[])?;
             }
             Ok(positional(item, position))
         })
         .collect()
+}
+
+/// Whether the item at the 1-based `position` is a window function without an
+/// alias, which no expression stands for.
+fn names_unaliased_window(position: i64, projection: &[SelectItem]) -> bool {
+    usize::try_from(position)
+        .ok()
+        .and_then(|position| position.checked_sub(1))
+        .and_then(|index| projection.get(index))
+        .is_some_and(|item| matches!(item, SelectItem::WindowFunction { alias: None, .. }))
 }
 
 /// `item` as the place in the output that it was written as.

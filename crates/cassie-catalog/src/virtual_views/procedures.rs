@@ -28,6 +28,36 @@ pub fn schema() -> Vec<(String, DataType)> {
         ),
         ("prokind".to_owned(), DataType::Text),
         ("prolang".to_owned(), DataType::ObjectId(ObjectIdKind::Oid)),
+        ("proowner".to_owned(), DataType::ObjectId(ObjectIdKind::Oid)),
+        ("provolatile".to_owned(), DataType::Text),
+        ("proparallel".to_owned(), DataType::Text),
+        ("prosecdef".to_owned(), DataType::Boolean),
+        ("proleakproof".to_owned(), DataType::Boolean),
+        ("prosrc".to_owned(), DataType::Text),
+        (
+            "proacl".to_owned(),
+            DataType::Array(Box::new(DataType::Text)),
+        ),
+    ]
+}
+
+/// The columns about the execution of a routine. Those that Cassie does not know
+/// for a built-in function, its volatility and parallel safety, are NULL.
+fn execution(volatility: Option<char>, source: String) -> VirtualRow {
+    let text =
+        |value: Option<char>| value.map_or(Value::Null, |value| Value::String(value.to_string()));
+    vec![
+        (
+            "proowner".into(),
+            Value::Int64(super::pg::postgres_role_oid()),
+        ),
+        ("provolatile".into(), text(volatility)),
+        // PostgreSQL's default for a function that says nothing else.
+        ("proparallel".into(), text(volatility.map(|_| 'u'))),
+        ("prosecdef".into(), Value::Bool(false)),
+        ("proleakproof".into(), Value::Bool(false)),
+        ("prosrc".into(), Value::String(source)),
+        ("proacl".into(), Value::Null),
     ]
 }
 
@@ -58,7 +88,7 @@ pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow
         .procs
         .iter()
         .map(|procedure| {
-            vec![
+            let mut row = vec![
                 ("oid".into(), Value::Int64(i64::from(procedure.oid))),
                 ("proname".into(), Value::String(procedure.name.clone())),
                 (
@@ -68,7 +98,9 @@ pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow
                 ("pronamespace".into(), Value::Int64(11)),
                 ("prokind".into(), Value::String(procedure.kind.to_string())),
                 ("prolang".into(), Value::Int64(INTERNAL)),
-            ]
+            ];
+            row.extend(execution(None, procedure.name.clone()));
+            row
         })
         .collect::<Vec<_>>();
     let extensions = current_database.map_or_else(
@@ -94,14 +126,16 @@ pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow
             let Some(oid) = normal_oid(object_id) else {
                 continue;
             };
-            rows.push(vec![
+            let mut row = vec![
                 ("oid".into(), Value::Int64(i64::from(oid))),
                 ("proname".into(), Value::String("digest".to_owned())),
                 ("prorettype".into(), Value::Int64(17)),
                 ("pronamespace".into(), Value::Int64(i64::from(namespace))),
                 ("prokind".into(), Value::String("f".to_owned())),
                 ("prolang".into(), Value::Int64(C)),
-            ]);
+            ];
+            row.extend(execution(Some('i'), "pg_digest".to_owned()));
+            rows.push(row);
         }
     }
     let scope = LookupScope {
@@ -110,7 +144,7 @@ pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow
         enforce_database_scope: true,
     };
     for routine in ObjectScope::new(catalog, scope).described_routines() {
-        rows.push(vec![
+        let mut row = vec![
             ("oid".into(), Value::Int64(i64::from(routine.oid))),
             ("proname".into(), Value::String(routine.name)),
             (
@@ -123,7 +157,9 @@ pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow
             ),
             ("prokind".into(), Value::String(routine.kind.to_string())),
             ("prolang".into(), Value::Int64(SQL)),
-        ]);
+        ];
+        row.extend(execution(Some(routine.volatility), routine.body));
+        rows.push(row);
     }
     rows
 }

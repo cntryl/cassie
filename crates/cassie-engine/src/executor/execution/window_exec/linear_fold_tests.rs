@@ -162,15 +162,33 @@ fn should_fold_the_default_frame_on_a_unique_order_key() {
     );
 }
 
+/// Refs #2582.
+#[test]
+fn should_fold_a_filtered_running_count_once_per_row() {
+    // Arrange
+    let cassie = fixture();
+
+    // Act
+    let (result, work) = observe_window_work(None, || {
+        sql(
+            &cassie,
+            &format!("SELECT COUNT(*) FILTER (WHERE n > 0) OVER (ORDER BY id {PREFIX}) AS v FROM window_rows WHERE id <= 4 ORDER BY id"),
+        )
+    });
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        [0, 0, 0, 1].map(|value| vec![Value::Int64(value)])
+    );
+    assert_eq!(work.scalar, 0);
+}
+
 #[test]
 fn should_keep_noneligible_window_shapes_on_the_scalar_fold() {
     // Arrange
     let cassie = fixture();
     let cases = [
-        (
-            format!("COUNT(*) FILTER (WHERE n > 0) OVER (ORDER BY id {PREFIX})"),
-            vec![0, 0, 0, 1],
-        ),
         ("COUNT(*) OVER (ORDER BY g)".into(), vec![4, 4, 4, 4]),
         (
             format!("COUNT(*) OVER (ORDER BY id + 0 {PREFIX})"),

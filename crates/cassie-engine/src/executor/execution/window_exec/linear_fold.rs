@@ -23,7 +23,7 @@ pub(super) fn select(
     source: Option<DirectWindowSource<'_>>,
     context: &WindowExecutionContext<'_>,
 ) -> Result<Option<Plan>, QueryError> {
-    if function.filter.is_some() || context.evaluate.is_some() {
+    if context.evaluate.is_some() {
         return Ok(None);
     }
     let Some(builtin) = aggregate_window_function(&function.name) else {

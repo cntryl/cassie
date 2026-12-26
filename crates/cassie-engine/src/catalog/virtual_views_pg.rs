@@ -171,6 +171,9 @@ pub(super) fn type_schema() -> Vec<(String, DataType)> {
         oid("typrelid"),
         oid("typcollation"),
         text("typdefault"),
+        oid("typowner"),
+        text_array("typacl"),
+        oid("tableoid"),
     ]
 }
 

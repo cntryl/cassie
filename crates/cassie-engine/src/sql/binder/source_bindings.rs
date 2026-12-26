@@ -317,7 +317,7 @@ fn source(
             if let Some(record) = table_sources::record_source(&function.name) {
                 record_document_family(function, record, types)?;
             }
-            if table_sources::is_generated(&function.name) {
+            if has_prefix_operator(function) || table_sources::is_generated(&function.name) {
                 for argument in &mut function.args {
                     super::boolean_contexts::validate_value(
                         argument, types, None, catalog, context,
@@ -615,9 +615,18 @@ fn needed(select: &SelectStatement) -> bool {
             .chain(select.order.iter().map(|order| &order.expr))
             .any(expression_needed)
 }
+/// Whether an argument has a sign or another prefix operator, which works only
+/// with the type of its operand.
+fn has_prefix_operator(function: &crate::sql::ast::FunctionCall) -> bool {
+    function.args.iter().any(|argument| {
+        argument.any_descendant_or_self(&mut |expr| matches!(expr, Expr::UnaryNumeric { .. }))
+    })
+}
 fn source_needed(source: &QuerySource) -> bool {
     match source {
-        QuerySource::TableFunction { function, .. } => table_sources::is_generated(&function.name),
+        QuerySource::TableFunction { function, .. } => {
+            table_sources::is_generated(&function.name) || has_prefix_operator(function)
+        }
         QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
             source_needed(source)
         }

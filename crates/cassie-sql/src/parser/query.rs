@@ -747,9 +747,13 @@ fn parse_parenthesized_query_source(raw: &str, lateral: bool) -> Result<QuerySou
         && select.set.is_none()
     {
         if lateral {
-            return Err(SqlError::unsupported(
-                "lateral VALUES is not yet supported".into(),
-            ));
+            // Its rows read the outer row, as those of a lateral query do.
+            let rows = QuerySource::Subquery {
+                alias: UNNAMED_SUBQUERY_ALIAS.to_string(),
+                select,
+                lateral,
+            };
+            return relation_alias::parse(rows, alias_raw);
         }
         return relation_alias::parse(select.source, alias_raw);
     }

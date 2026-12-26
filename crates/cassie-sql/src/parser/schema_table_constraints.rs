@@ -336,16 +336,17 @@ fn is_explicit_not_deferrable_timing(raw: &str) -> bool {
 }
 
 fn is_explicit_immediate_timing(raw: &str) -> bool {
-    if is_explicit_not_deferrable_timing(raw) {
-        return true;
-    }
     let start = crate::parser::lexical::separator_end(raw, 0);
-    let Some(end) = crate::parser::lexical::pattern_end(raw, start, "not deferrable") else {
-        return false;
-    };
-    let initially = crate::parser::lexical::separator_end(raw, end);
-    crate::parser::lexical::pattern_end(raw, initially, "initially immediate")
-        .is_some_and(|end| crate::parser::lexical::separator_end(raw, end) == raw.len())
+    let not_deferrable_end = crate::parser::lexical::pattern_end(raw, start, "not deferrable");
+    let initially_start = not_deferrable_end
+        .map_or(start, |end| crate::parser::lexical::separator_end(raw, end));
+    let initially_immediate = crate::parser::lexical::pattern_end(
+        raw,
+        initially_start,
+        "initially immediate",
+    )
+    .is_some_and(|end| crate::parser::lexical::separator_end(raw, end) == raw.len());
+    is_explicit_not_deferrable_timing(raw) || initially_immediate
 }
 
 fn strip_explicit_immediate_timing(raw: &str, allowed: bool) -> std::borrow::Cow<'_, str> {
@@ -355,15 +356,23 @@ fn strip_explicit_immediate_timing(raw: &str, allowed: bool) -> std::borrow::Cow
     let trimmed = raw.trim_end();
     let uncommented = crate::parser::lexical::without_comments(trimmed);
     let lowered = uncommented.to_ascii_lowercase();
-    let Some(start) = lowered.rfind("not") else {
+    let start = lowered
+        .match_indices("not")
+        .map(|(start, _)| start)
+        .chain(
+            lowered
+                .match_indices("initially")
+                .map(|(start, _)| start),
+        )
+        .filter(|start| {
+            trimmed
+                .get(*start..)
+                .is_some_and(is_explicit_immediate_timing)
+        })
+        .min();
+    let Some(start) = start else {
         return std::borrow::Cow::Borrowed(raw);
     };
-    let Some(suffix) = trimmed.get(start..) else {
-        return std::borrow::Cow::Borrowed(raw);
-    };
-    if !is_explicit_immediate_timing(suffix) {
-        return std::borrow::Cow::Borrowed(raw);
-    }
     let Some(prefix) = trimmed.get(..start) else {
         return std::borrow::Cow::Borrowed(raw);
     };

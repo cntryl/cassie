@@ -104,18 +104,63 @@ pub(super) fn take_foreign_key_actions(
             )));
         }
     }
-    if tokens.peek().is_some_and(|token| {
-        token.eq_ignore_ascii_case("deferrable") || token.eq_ignore_ascii_case("initially")
-    }) {
-        return Err(SqlError::unsupported(
-            "DEFERRABLE and INITIALLY on a foreign key are not supported".into(),
-        ));
-    }
+    take_foreign_key_timing(tokens)?;
     let no_action = || "NO ACTION".to_string();
     Ok((
         on_delete.unwrap_or_else(no_action),
         on_update.unwrap_or_else(no_action),
     ))
+}
+
+fn take_foreign_key_timing(tokens: &mut Peekable<IntoIter<String>>) -> Result<(), SqlError> {
+    if tokens
+        .peek()
+        .is_some_and(|token| token.eq_ignore_ascii_case("not"))
+    {
+        let mut lookahead = tokens.clone();
+        let _ = lookahead.next();
+        if lookahead
+            .peek()
+            .is_some_and(|token| token.eq_ignore_ascii_case("deferrable"))
+        {
+            let _ = tokens.next();
+            let _ = tokens.next();
+            if tokens
+                .next_if(|token| token.eq_ignore_ascii_case("initially"))
+                .is_some()
+            {
+                take_immediate_timing(tokens)?;
+            }
+            return Ok(());
+        }
+        return Ok(());
+    }
+    if tokens
+        .next_if(|token| token.eq_ignore_ascii_case("initially"))
+        .is_some()
+    {
+        return take_immediate_timing(tokens);
+    }
+    if tokens
+        .peek()
+        .is_some_and(|token| token.eq_ignore_ascii_case("deferrable"))
+    {
+        return Err(SqlError::unsupported(
+            "DEFERRABLE and INITIALLY on a foreign key are not supported".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn take_immediate_timing(tokens: &mut Peekable<IntoIter<String>>) -> Result<(), SqlError> {
+    let timing = tokens.next().unwrap_or_default();
+    if timing.eq_ignore_ascii_case("immediate") {
+        Ok(())
+    } else {
+        Err(SqlError::unsupported(
+            "DEFERRABLE and INITIALLY on a foreign key are not supported".into(),
+        ))
+    }
 }
 
 fn take_foreign_key_action(tokens: &mut Peekable<IntoIter<String>>) -> Result<String, SqlError> {

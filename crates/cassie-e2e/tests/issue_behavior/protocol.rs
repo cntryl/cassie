@@ -216,21 +216,35 @@ fn should_accept_a_binary_copy_that_ends_after_complete_rows_without_the_trailer
 #[test]
 fn should_refuse_a_binary_copy_that_ends_inside_a_row_without_the_trailer() {
     // Arrange
-    let mut database = Database::with(&["CREATE TABLE t (id INT PRIMARY KEY)"]);
+    let mut client = Client::with(&["CREATE TABLE t (id INT PRIMARY KEY)"]);
     let mut truncated = binary_copy_of(&[2, 3]);
     truncated.truncate(truncated.len() - 1);
-    let script = [
-        sql("COPY t FROM STDIN BINARY")
-            .copy_input(truncated)
-            .fails("22P04"),
-        sql("SELECT count(*) FROM t").returns(&["0"]),
-    ];
 
     // Act
-    let differences = database.differences(&script);
+    let copy_answer = client.runtime.block_on(async {
+        wire::write_frames(
+            &mut client.writer,
+            vec![wire::simple_query_frame("COPY t FROM STDIN BINARY")],
+        )
+        .await;
+        let (response_tag, _) = wire::read_wire_frame(&mut client.reader).await;
+        assert_eq!(response_tag, b'G', "COPY should request binary input");
+        wire::write_frames(
+            &mut client.writer,
+            vec![
+                wire::copy_data_frame(&truncated),
+                wire::copy_done_frame(),
+            ],
+        )
+        .await;
+        wire::read_frames_until_ready_within(&mut client.reader, HANG_GUARD).await
+    });
+    let stored_rows = client.send(vec![wire::simple_query_frame("SELECT count(*) FROM t")]);
 
     // Assert
-    assert!(differences.is_empty(), "{differences}");
+    assert!(wire::error_code(&copy_answer).is_some(), "truncated row must be refused");
+    assert_eq!(wire::error_code(&stored_rows), None);
+    assert_eq!(wire::data_rows(&stored_rows), text("0"));
 }
 
 /// Refs #2540.

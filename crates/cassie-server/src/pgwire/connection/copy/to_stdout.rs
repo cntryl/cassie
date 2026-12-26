@@ -70,17 +70,13 @@ pub(super) async fn handle_simple_copy_to_stdout(
             return SimpleCopyOutcome::ConnectionClosed;
         }
     }
-    if let Some(prefix) = binary_prefix {
-        if write_copy_data(write_half, &prefix).await.is_err() {
+    if request.format == CopyWireFormat::Binary {
+        // Without a row, the header and the trailer are one message.
+        let mut end = binary_prefix.unwrap_or_default();
+        end.extend_from_slice(&output::binary_trailer());
+        if write_copy_data(write_half, &end).await.is_err() {
             return SimpleCopyOutcome::ConnectionClosed;
         }
-    }
-    if request.format == CopyWireFormat::Binary
-        && write_copy_data(write_half, &output::binary_trailer())
-            .await
-            .is_err()
-    {
-        return SimpleCopyOutcome::ConnectionClosed;
     }
     let command = format!("COPY {}", result.row_count());
     if write_copy_done(write_half).await.is_err()

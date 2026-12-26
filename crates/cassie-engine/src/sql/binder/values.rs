@@ -182,6 +182,7 @@ fn validate(
                     | DataType::Enum(_)
                     | DataType::Extended(
                         crate::types::extended::ExtendedType::Numeric(_)
+                            | crate::types::extended::ExtendedType::Real
                             | crate::types::extended::ExtendedType::Date
                             | crate::types::extended::ExtendedType::Time { .. }
                             | crate::types::extended::ExtendedType::TimeTz { .. }

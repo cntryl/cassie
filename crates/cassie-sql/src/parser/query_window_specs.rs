@@ -19,7 +19,14 @@ pub(in crate::parser) fn parse_window_function_with_named_windows(
         if let Some(over_body) = strip_parentheses(over_raw.trim()) {
             parse_window_spec_with_named_windows(over_body, named_windows)?
         } else {
-            let name = parse_window_name(over_raw.trim())?;
+            let (written, rest) = split_window_name(over_raw.trim());
+            let name = parse_window_name(written)?;
+            if !rest.is_empty() && named_windows.contains_key(&name) {
+                // The caller reads `w label` as a name and an output label.
+                return Err(SqlError::syntax(format!(
+                    "syntax error at or near \"{rest}\""
+                )));
+            }
             named_windows
                 .get(&name)
                 .cloned()
@@ -33,6 +40,17 @@ pub(in crate::parser) fn parse_window_function_with_named_windows(
         order_by,
         frame,
     }))
+}
+
+/// The window name at the start of `raw`, and the text after it.
+fn split_window_name(raw: &str) -> (&str, &str) {
+    let end = if raw.starts_with('"') {
+        crate::parser::lexical::quoted_end(raw, 0)
+    } else {
+        raw.find(char::is_whitespace)
+    };
+    let (name, rest) = raw.split_at(end.unwrap_or(raw.len()));
+    (name, rest.trim_start())
 }
 
 fn missing_window(name: &str) -> SqlError {

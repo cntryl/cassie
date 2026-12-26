@@ -58,7 +58,8 @@ fn type_text(raw: &str) -> Result<cassie_core::types::DataType, SqlError> {
 fn parse_rename(rest: &str) -> Result<TypeAlteration, SqlError> {
     if let Some(after) = strip_keyword(rest, "to") {
         let new_name = parse_identifier(after.trim())?;
-        if new_name.is_empty() || after.trim().contains(char::is_whitespace) {
+        let is_split = !after.starts_with('"') && after.trim().contains(char::is_whitespace);
+        if new_name.is_empty() || is_split {
             return Err(syntax("ALTER TYPE ... RENAME TO requires a new name"));
         }
         return Ok(TypeAlteration::RenameTo { new_name });

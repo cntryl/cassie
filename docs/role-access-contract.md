@@ -121,8 +121,10 @@ The focused rejection regression is authored but unexecuted.
 Grant identity follows stable object identity across rename. A schema or table
 grant prevents `DROP ROLE` with SQLSTATE `2BP01` until the grant is revoked or
 its target is dropped. Cassie grants CONNECT on the issuing database at role
-creation and stores CONNECT rights without their origin. These rights leave
-with the role. A newly created role receives its own identity and no inherited
+creation. That right leaves with the role. A CONNECT right that a `GRANT`
+statement gave prevents `DROP ROLE` with `2BP01` in the same way, until it is
+revoked or its database is dropped. The role record keeps these rights in the
+optional field `explicit_database_grants`; a record without the field has none. A newly created role receives its own identity and no inherited
 object grants. Dropping a schema, table or database removes its grant records
 from the Schema family;
 transactional schema/table drops clean up only after successful database-family

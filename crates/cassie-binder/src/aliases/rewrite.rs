@@ -1,5 +1,6 @@
 use super::{
-    is_relation_row, resolve_reference_with_outer, AliasResolutionError, Namespace, NamespaceKind,
+    is_relation_row, relation_star, resolve_reference_with_outer, AliasResolutionError, Namespace,
+    NamespaceKind,
 };
 use cassie_sql::ast::{
     BinaryOp, Expr, FunctionCall, ParsedStatement, RowComparison, RowComparisonOp,
@@ -49,6 +50,18 @@ where
             return Ok(());
         }
         if is_projection_slot(name) {
+            return Ok(());
+        }
+        // `relation.*` as an argument is the row of the relation.
+        if let Some(relation) = relation_star(name, namespaces) {
+            *expr = named_row(
+                relation,
+                namespaces,
+                outer_fields,
+                single,
+                is_projection_slot,
+            )
+            .map_err(convert_error)?;
             return Ok(());
         }
         *name = resolve_reference_with_outer(name, namespaces, single, outer_fields)

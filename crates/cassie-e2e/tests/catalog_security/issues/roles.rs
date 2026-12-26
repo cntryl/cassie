@@ -98,6 +98,27 @@ fn should_refuse_to_drop_a_role_with_schema_or_database_rights() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2391. A new role has the right to its database without a `GRANT`.
+#[test]
+fn should_refuse_to_drop_a_role_only_for_a_granted_database_that_exists() {
+    // Arrange
+    let mut database = Database::with(&["CREATE ROLE unused", "CREATE ROLE rr"]);
+    let script = [
+        sql("DROP ROLE unused").completes("DROP ROLE"),
+        sql("CREATE DATABASE \"MyDb\"").completes("CREATE DATABASE"),
+        sql("GRANT CONNECT ON DATABASE \"MyDb\" TO rr").completes("GRANT"),
+        sql("DROP ROLE rr").fails("2BP01"),
+        sql("DROP DATABASE \"MyDb\"").completes("DROP DATABASE"),
+        sql("DROP ROLE rr").completes("DROP ROLE"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2551.
 #[test]
 fn should_accept_resetting_the_session_authorization() {

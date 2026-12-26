@@ -14,6 +14,10 @@ pub struct RoleMeta {
     pub password_hash: Option<String>,
     #[serde(default)]
     pub database_grants: Option<BTreeSet<String>>,
+    /// The members of `database_grants` that a `GRANT` statement gave. A role
+    /// gets the database of its creation without one.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub explicit_database_grants: BTreeSet<String>,
     /// Stable identity allocated at creation; zero for the bootstrap admin.
     #[serde(default)]
     pub object_id: u64,
@@ -69,6 +73,7 @@ impl RoleMeta {
             is_admin,
             password_hash,
             database_grants: Some(BTreeSet::new()),
+            explicit_database_grants: BTreeSet::new(),
             object_id: 0,
         }
     }
@@ -97,7 +102,16 @@ impl RoleMeta {
             .insert(database.as_ref().trim().to_ascii_lowercase());
     }
 
+    /// The effect of a `GRANT CONNECT` statement.
+    pub fn grant_database_explicitly(&mut self, database: &str) {
+        self.grant_database(database);
+        self.explicit_database_grants
+            .insert(database.trim().to_ascii_lowercase());
+    }
+
     pub fn revoke_database(&mut self, database: &str) {
+        self.explicit_database_grants
+            .retain(|grant| !grant.eq_ignore_ascii_case(database));
         if let Some(grants) = &mut self.database_grants {
             grants.retain(|grant| !grant.eq_ignore_ascii_case(database));
         }
@@ -122,6 +136,28 @@ pub fn quoted_legacy_role_name(name: &str) -> String {
 mod tests {
     use super::{normalize_role_name, RoleGrantTarget, RoleMeta};
 
+    /// Refs #2391.
+    #[test]
+    fn should_keep_explicit_database_grants_apart_from_the_one_of_creation() {
+        // Arrange
+        let stored = serde_json::json!({
+            "name": "r", "can_login": true, "is_admin": false,
+            "password_hash": null, "database_grants": ["postgres"]
+        });
+        let mut role: RoleMeta = serde_json::from_value(stored).expect("read an older record");
+        let before = role.explicit_database_grants.len();
+
+        // Act
+        role.grant_database_explicitly("Postgres");
+        let granted = role.explicit_database_grants.len();
+        role.revoke_database("postgres");
+
+        // Assert
+        assert_eq!((before, granted), (0, 1));
+        assert!(role.explicit_database_grants.is_empty());
+        assert!(!role.can_access_database("postgres"));
+    }
+
     #[test]
     fn should_preserve_normalized_role_grant_encoding() {
         // Arrange
@@ -135,6 +171,7 @@ mod tests {
         // Assert
         assert_eq!(role.name, " Analyst ");
         assert_eq!(encoded["database_grants"], serde_json::json!([]));
+        assert!(encoded.get("explicit_database_grants").is_none());
         assert_eq!(
             target,
             serde_json::json!({"kind": "table", "object_id": 42})

@@ -505,7 +505,7 @@ impl Cassie {
                 ));
             }
             if grant {
-                role.grant_database(database);
+                role.grant_database_explicitly(database);
             } else {
                 role.revoke_database(database);
             }
@@ -546,6 +546,15 @@ impl Cassie {
                 .list_role_object_grants()?
                 .iter()
                 .any(|grant| grant.role_id == role.object_id && !grant.privileges.is_empty())
+                || self
+                    .catalog
+                    .list_databases()
+                    .iter()
+                    // A grant holds the name in lower case.
+                    .any(|database| {
+                        role.explicit_database_grants
+                            .contains(&database.name.to_ascii_lowercase())
+                    })
             {
                 return Err(cassie_runtime::DiagnosticError::new(
                     "2BP01",

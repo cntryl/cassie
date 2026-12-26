@@ -565,6 +565,13 @@ pub(in crate::sql::binder) fn append_source_qualifiers(
 
 fn lookup_schema(fields: &[SourceField], qualify: bool) -> Schema {
     let mut lookup = Vec::new();
+    // A bare `id` names a declared column before the identity of a row.
+    let declares_id = crate::types::row_identity::declares_id(
+        fields
+            .iter()
+            .filter(|field| !field.hidden)
+            .map(|field| field.visible.as_str()),
+    );
     for field in fields {
         if field.hidden && !field.lookup_visible {
             continue;
@@ -574,8 +581,10 @@ fn lookup_schema(fields: &[SourceField], qualify: bool) -> Schema {
         let start = lookup.len();
         let visible = crate::sql::ColumnIdentifierPath::stored_field_key(&field.visible);
         push_lookup(&mut lookup, start, field, &field.physical);
-        push_lookup(&mut lookup, start, field, &visible);
-        push_lookup(&mut lookup, start, field, &field.visible);
+        if !(field.hidden && declares_id) {
+            push_lookup(&mut lookup, start, field, &visible);
+            push_lookup(&mut lookup, start, field, &field.visible);
+        }
         if qualify {
             for qualifier in &field.qualifiers {
                 push_lookup(

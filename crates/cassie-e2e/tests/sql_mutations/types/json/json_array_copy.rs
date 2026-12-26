@@ -83,7 +83,7 @@ fn should_preserve_copy_malformed_json_array_parse_errors() {
             .copy_from_csv_stdin(&fixture.session, &statement, payload.as_bytes());
 
     // Assert
-    assert!(matches!(result, Err(CassieError::Parse(_))));
+    assert!(matches!(result, Err(CassieError::ArrayInput(_))));
     assert_eq!(
         fixture.rows("SELECT id FROM json_array_copy"),
         Vec::<Vec<Value>>::new()

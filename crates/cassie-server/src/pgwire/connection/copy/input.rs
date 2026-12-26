@@ -168,9 +168,10 @@ fn parse_binary_header(
 ) -> Result<(), super::filter::CopyWhereError> {
     check_binary_signature(payload)?;
     take(payload, cursor, BINARY_SIGNATURE.len())?;
-    let flags = i32::from_be_bytes(take(payload, cursor, 4)?.try_into().map_err(|_| {
-        CassieError::Parse("COPY binary payload has a truncated flags field".to_string())
-    })?);
+    let flags =
+        i32::from_be_bytes(take(payload, cursor, 4)?.try_into().map_err(|_| {
+            bad_format("COPY binary payload has a truncated flags field".to_string())
+        })?);
     if flags != 0 {
         return Err(
             CassieError::Unsupported("COPY binary flags are not supported".to_string()).into(),
@@ -179,10 +180,10 @@ fn parse_binary_header(
     let extension_length = i32::from_be_bytes(
         take(payload, cursor, 4)?
             .try_into()
-            .map_err(|_| CassieError::Parse("COPY binary header is truncated".to_string()))?,
+            .map_err(|_| bad_format("COPY binary header is truncated".to_string()))?,
     );
     let extension_length = usize::try_from(extension_length)
-        .map_err(|_| CassieError::Parse("COPY binary extension length is negative".into()))?;
+        .map_err(|_| bad_format("COPY binary extension length is negative"))?;
     let _extension = take(payload, cursor, extension_length)?;
     Ok(())
 }
@@ -220,25 +221,25 @@ fn validate_binary_row_header(
     let field_count = i16::from_be_bytes(
         take(payload, cursor, 2)?
             .try_into()
-            .map_err(|_| CassieError::Parse("COPY binary row header is truncated".into()))?,
+            .map_err(|_| bad_format("COPY binary row header is truncated"))?,
     );
     if field_count == -1 {
         if *cursor != payload.len() {
-            return Err(CassieError::Parse(
-                "COPY binary payload has trailing bytes after its trailer".into(),
+            return Err(bad_format(
+                "COPY binary payload has trailing bytes after its trailer",
             ));
         }
         return Ok(None);
     }
     if field_count < 0 {
-        return Err(CassieError::Parse(
+        return Err(bad_format(
             "COPY binary row has an invalid field count".to_string(),
         ));
     }
     let expected = i16::try_from(column_count)
         .map_err(|_| CassieError::ResourceLimit("COPY column count exceeds int16".into()))?;
     if field_count != expected {
-        return Err(CassieError::Parse(format!(
+        return Err(bad_format(format!(
             "COPY binary row has {field_count} columns but target expects {expected}"
         )));
     }
@@ -259,14 +260,14 @@ fn parse_binary_row(
         let length = i32::from_be_bytes(
             take(payload, cursor, 4)?
                 .try_into()
-                .map_err(|_| CassieError::Parse("COPY binary field length is truncated".into()))?,
+                .map_err(|_| bad_format("COPY binary field length is truncated"))?,
         );
         if length == -1 {
             row.push(None);
             continue;
         }
         let length = usize::try_from(length)
-            .map_err(|_| CassieError::Parse("COPY binary field length is negative".into()))?;
+            .map_err(|_| bad_format("COPY binary field length is negative"))?;
         let bytes = take(payload, cursor, length)?;
         match decode_binary_field(column_type, bytes, column_index, controls)? {
             DecodedBinaryField::Null => row.push(None),
@@ -548,13 +549,18 @@ fn copy_column_type(
     })
 }
 
+/// Data that is not in the binary format of `COPY`.
+fn bad_format(message: impl Into<String>) -> CassieError {
+    cassie_runtime::DiagnosticError::new("22P04", message).into()
+}
+
 fn take<'a>(payload: &'a [u8], cursor: &mut usize, length: usize) -> Result<&'a [u8], CassieError> {
     let end = cursor
         .checked_add(length)
         .ok_or_else(|| CassieError::ResourceLimit("COPY binary length overflow".into()))?;
     let bytes = payload
         .get(*cursor..end)
-        .ok_or_else(|| CassieError::Parse("COPY binary payload is truncated".to_string()))?;
+        .ok_or_else(|| bad_format("unexpected EOF in COPY data"))?;
     *cursor = end;
     Ok(bytes)
 }

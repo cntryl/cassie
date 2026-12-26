@@ -711,7 +711,9 @@ fn copy_non_json_value(value: String, field: &FieldMeta) -> Result<serde_json::V
             crate::types::array::parse_text_array(&value, element_type).map_err(|error| {
                 let message = format!("field '{}' expects array: {error}", field.name);
                 match error {
-                    crate::types::array::TextArrayError::Invalid(_) => CassieError::Parse(message),
+                    crate::types::array::TextArrayError::Invalid(_) => {
+                        CassieError::ArrayInput(message)
+                    }
                     crate::types::array::TextArrayError::TypeInput(error) => {
                         CassieError::TypeInput(error)
                     }

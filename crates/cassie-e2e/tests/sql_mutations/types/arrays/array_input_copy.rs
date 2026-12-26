@@ -61,7 +61,7 @@ fn should_reject_copy_scalar_array_input_before_publication() {
         // Assert
         assert!(
             match &result {
-                Err(CassieError::Parse(_)) => label == "integer",
+                Err(CassieError::ArrayInput(_)) => label == "integer",
                 Err(CassieError::TypeInput(error)) =>
                     label != "integer" && error.sqlstate == "22001",
                 _ => false,

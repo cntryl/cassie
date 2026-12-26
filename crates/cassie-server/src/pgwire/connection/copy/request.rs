@@ -207,17 +207,15 @@ pub(super) fn parse_copy_request(sql: &str) -> Result<Option<CopyRequest>, Cassi
     let target_text = after_copy[..direction_at].trim();
     let transfer = after_copy[direction_at + keyword_len..].trim();
     let target = parse_target(target_text)?;
-    let expected = match direction {
-        CopyDirection::FromStdin => "STDIN",
-        CopyDirection::ToStdout => "STDOUT",
-    };
-    let after_destination = strip_keyword_prefix(transfer, expected);
+    // `PostgreSQL` takes either name in both directions.
+    let after_destination = strip_keyword_prefix(transfer, "STDIN")
+        .or_else(|| strip_keyword_prefix(transfer, "STDOUT"));
     let Some(after_destination) = after_destination else {
         return Err(CassieError::Parse(format!(
-            "COPY {} requires {expected}",
+            "COPY {}",
             match direction {
-                CopyDirection::FromStdin => "FROM",
-                CopyDirection::ToStdout => "TO",
+                CopyDirection::FromStdin => "FROM requires STDIN",
+                CopyDirection::ToStdout => "TO requires STDOUT",
             }
         )));
     };

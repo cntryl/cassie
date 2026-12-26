@@ -345,6 +345,7 @@ mod retention;
 mod rollups;
 #[path = "parser/schema.rs"]
 mod schema;
+mod select_into;
 #[path = "parser/statements.rs"]
 mod statements;
 
@@ -402,6 +403,13 @@ pub fn parse_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
     let mut decoded = lexical::decode_unicode_identifiers(raw_sql)?;
     if !is_query_or_dml(&decoded) {
         decoded = decoded.with_single_spaces();
+    }
+    if let Some(create) = select_into::as_create_table(&decoded) {
+        let parsed = parse_statement(&create)?;
+        return Ok(ParsedStatement {
+            raw_sql: raw_sql.to_string(),
+            statement: parsed.statement,
+        });
     }
     let start = lexical::separator_end(&decoded, 0);
     let leading_chars = sql[..sql.len() - sql.trim_start().len()].chars().count();

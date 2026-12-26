@@ -223,6 +223,10 @@ impl ResultTypes {
             if let Ok(column) = crate::sql::ColumnIdentifierPath::parse(&field.column) {
                 bare.name = column.declared_name();
             }
+            // A target without a column `id` has the identity of its row there.
+            if bare.name == crate::types::row_identity::LEGACY_ID_COLUMN {
+                self.schema.fields.retain(|held| held.name != bare.name);
+            }
             self.schema.fields.push(bare);
         }
         self

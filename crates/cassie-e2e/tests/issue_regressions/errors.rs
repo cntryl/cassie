@@ -1,6 +1,6 @@
 //! Open issues about errors: each test shows the right answers.
 
-use crate::support_sql_script::{sql, Database};
+use crate::support_sql_script::{Database, sql};
 
 /// Refs #2269.
 #[test]
@@ -97,13 +97,37 @@ fn should_refuse_arithmetic_on_wrong_operand_types_in_writes() {
     ]);
     let script = [
         sql("UPDATE tt SET n = n + 1 WHERE id = 2").fails("42883"),
+        sql("UPDATE tt SET n = n - 1 WHERE id = 2").fails("42883"),
         sql("UPDATE tt SET n = n * 2 WHERE id = 2").fails("42883"),
+        sql("UPDATE tt SET n = n / 2 WHERE id = 2").fails("42883"),
+        sql("UPDATE tt SET n = n + n WHERE id = 2").fails("42883"),
         sql("UPDATE tt SET i = i + 'abc'::text WHERE id = 2").fails("42883"),
         sql("UPDATE tt SET i = i + (j->>'a') WHERE id = 2").fails("42883"),
         sql("UPDATE tt SET j = j + 1 WHERE id = 2").fails("42883"),
         sql("DELETE FROM tt WHERE (n + 1) IS NULL").fails("42883"),
+        sql("INSERT INTO tt (id, i) VALUES (3, 1 + 'x'::text)").fails("42883"),
+        sql(
+            "INSERT INTO tt (id, i) VALUES (1, 7) ON CONFLICT (id) DO UPDATE \
+           SET i = tt.i + 'x'::text",
+        )
+        .fails("42883"),
+        sql("UPDATE tt SET i = tt.i + s.v FROM (VALUES ('x'::text)) s(v) WHERE id = 1")
+            .fails("42883"),
+        sql(
+            "MERGE INTO tt t USING (VALUES ('x'::text)) s(v) ON t.id = 1 \
+           WHEN MATCHED THEN UPDATE SET i = t.i + s.v",
+        )
+        .fails("42883"),
+        sql(
+            "MERGE INTO tt t USING (VALUES (3, 'x'::text)) s(id, v) ON t.id = s.id \
+           WHEN NOT MATCHED THEN INSERT (id, i) VALUES (s.id, s.v + 1)",
+        )
+        .fails("42883"),
+        sql("UPDATE tt SET i = i WHERE id = 1 RETURNING i + 'x'::text").fails("42883"),
+        sql("DELETE FROM tt WHERE id = 2 RETURNING i + 'x'::text").fails("42883"),
+        sql("INSERT INTO tt (id, i) VALUES (3, 7) RETURNING i + 'x'::text").fails("42883"),
         sql("SELECT i + 'x'::text FROM tt").fails("42883"),
-        sql("SELECT id, n, i FROM tt ORDER BY id").returns(&["1|alice|5", "2|bob|6"]),
+        sql("SELECT id, n, i, j->>'a' FROM tt ORDER BY id").returns(&["1|alice|5|x", "2|bob|6|x"]),
     ];
 
     // Act

@@ -1,6 +1,6 @@
 //! Open issues about subqueries: each test shows the right answers.
 
-use crate::support_sql_script::{on, sql, Database};
+use crate::support_sql_script::{Database, on, sql};
 
 /// Refs #2202.
 #[test]
@@ -240,6 +240,45 @@ fn should_refuse_a_write_that_compares_an_integer_with_a_text_column_of_a_subque
         sql("DELETE FROM item WHERE NOT EXISTS (SELECT 1 FROM tag WHERE tag.item_id = item.id)")
             .fails("42883"),
         sql("SELECT count(*) FROM item").returns(&["2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2560.
+#[test]
+fn should_refuse_incompatible_subquery_comparisons_before_writes() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE target (n INT)",
+        "INSERT INTO target VALUES (1)",
+        "CREATE TABLE text_rows (value TEXT)",
+        "INSERT INTO text_rows VALUES ('1')",
+    ]);
+    let script = [
+        sql("SELECT 1 WHERE 1 IN (SELECT value FROM text_rows)").fails("42883"),
+        sql("SELECT 1 WHERE 1 NOT IN (SELECT value FROM text_rows)").fails("42883"),
+        sql("SELECT 1 WHERE 1 = ANY (SELECT value FROM text_rows)").fails("42883"),
+        sql("SELECT 1 WHERE 1 <> ALL (SELECT value FROM text_rows)").fails("42883"),
+        sql("SELECT 1 WHERE 1 = (SELECT value FROM text_rows)").fails("42883"),
+        sql("SELECT 1 WHERE EXISTS (SELECT 1 FROM text_rows WHERE 1 = value)").fails("42883"),
+        sql("SELECT 1 WHERE (1, 1) = (SELECT 1, value FROM text_rows)").fails("42883"),
+        sql("UPDATE target SET n = 2 WHERE n = ANY (SELECT value FROM text_rows)").fails("42883"),
+        sql("DELETE FROM target WHERE n = (SELECT value FROM text_rows)").fails("42883"),
+        sql("INSERT INTO target SELECT 2 WHERE 2 = (SELECT value FROM text_rows)").fails("42883"),
+        sql("SELECT 1 = (SELECT 1::SMALLINT)").returns(&["t"]),
+        sql("SELECT 1 WHERE 1 = ANY (SELECT 1::BIGINT)").returns(&["1"]),
+        sql("SELECT 1 WHERE 1 = ANY (SELECT 1::NUMERIC)").returns(&["1"]),
+        sql("SELECT 'a' WHERE 'a' = ANY (SELECT 'a'::VARCHAR)").returns(&["a"]),
+        sql("SELECT 1 WHERE DATE '2020-01-01' = ANY (SELECT TIMESTAMP '2020-01-01')")
+            .returns(&["1"]),
+        sql("UPDATE target SET n = n + 1 WHERE n = ANY (SELECT value::INT FROM text_rows)")
+            .completes("UPDATE 1"),
+        sql("SELECT n FROM target").returns(&["2"]),
     ];
 
     // Act

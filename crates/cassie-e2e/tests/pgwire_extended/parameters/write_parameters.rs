@@ -1,7 +1,8 @@
 //! Parameters in every clause of `MERGE`, and in the sources, `WITH` lists and
 //! row subqueries of the other writes.
 
-use crate::support_wire_sessions::{with_wire_fixture, Rows};
+use crate::support_pgwire as wire;
+use crate::support_wire_sessions::{Rows, with_wire_fixture};
 
 const INT4: i32 = 23;
 const INT8: i32 = 20;
@@ -228,6 +229,109 @@ fn should_type_a_parameter_in_the_sources_of_other_writes() {
 
     // Assert
     assert_writes(&cases, outcomes);
+}
+
+/// Refs #2468.
+#[test]
+fn should_reject_a_text_parameter_in_integer_write_arithmetic_during_parse() {
+    // Arrange
+    let found = with_wire_fixture(|fixture| async move {
+        let mut session = fixture.connect().await;
+        session
+            .rows("CREATE TABLE typed_write (id INT PRIMARY KEY, n INT)")
+            .await;
+        session
+            .rows("INSERT INTO typed_write VALUES (1, 5), (2, 6)")
+            .await;
+        let frames = session
+            .exchange(vec![
+                wire::parse_frame_with_types(
+                    "typed_write_error",
+                    "UPDATE typed_write SET n = n + $1 WHERE id = 1",
+                    &[TEXT],
+                ),
+                wire::describe_statement_frame("typed_write_error"),
+                wire::sync_frame(),
+            ])
+            .await;
+        let state = wire::error_code(&frames);
+        let rows = session
+            .rows("SELECT id, n FROM typed_write ORDER BY id")
+            .await;
+        (state, rows)
+    });
+
+    // Act
+    let (state, found_rows) = found;
+
+    // Assert
+    assert_eq!(state.as_deref(), Some("42883"));
+    assert_eq!(found_rows, rows("1:5 2:6"));
+}
+
+/// Refs #2468.
+#[test]
+fn should_reject_wrong_operand_types_in_each_extended_write_context_during_parse() {
+    // Arrange
+    let cases = [
+        (
+            "typed_update_error",
+            "UPDATE typed_write SET n = n + $1 WHERE id = 1",
+        ),
+        (
+            "typed_delete_error",
+            "DELETE FROM typed_write WHERE n + $1 > 0",
+        ),
+        (
+            "typed_insert_error",
+            "INSERT INTO typed_write VALUES (3, 7 + $1)",
+        ),
+        (
+            "typed_upsert_error",
+            "INSERT INTO typed_write VALUES (1, 7) ON CONFLICT (id) \
+             DO UPDATE SET n = typed_write.n + $1",
+        ),
+        (
+            "typed_merge_error",
+            "MERGE INTO typed_write t USING (VALUES (1)) s(id) ON t.id = s.id \
+             WHEN MATCHED THEN UPDATE SET n = t.n + $1",
+        ),
+        (
+            "typed_returning_error",
+            "UPDATE typed_write SET n = n WHERE id = 1 RETURNING n + $1",
+        ),
+    ];
+    let found = with_wire_fixture(|fixture| async move {
+        let mut session = fixture.connect().await;
+        session
+            .rows("CREATE TABLE typed_write (id INT PRIMARY KEY, n INT)")
+            .await;
+        session
+            .rows("INSERT INTO typed_write VALUES (1, 5), (2, 6)")
+            .await;
+        let mut states = Vec::with_capacity(cases.len());
+        for (name, statement) in cases {
+            let frames = session
+                .exchange(vec![
+                    wire::parse_frame_with_types(name, statement, &[TEXT]),
+                    wire::describe_statement_frame(name),
+                    wire::sync_frame(),
+                ])
+                .await;
+            states.push(wire::error_code(&frames));
+        }
+        let held = session
+            .rows("SELECT id, n FROM typed_write ORDER BY id")
+            .await;
+        (states, held)
+    });
+
+    // Act
+    let (states, held) = found;
+
+    // Assert
+    assert_eq!(states, vec![Some("42883".to_owned()); 6]);
+    assert_eq!(held, rows("1:5 2:6"));
 }
 
 #[test]

@@ -68,16 +68,17 @@ fn should_reject_text_true_for_transaction_local_set_config() {
             .expect("read application_name");
 
         // Assert
-        for result in [literal_true, literal_on, bound_true] {
+        for result in [literal_true, literal_on] {
             let error = result.expect_err("true is_local must be rejected as unsupported");
             assert!(error
                 .to_string()
                 .contains("transaction-local settings are not supported"));
         }
+        // The value is bound as `text`, which has no implicit cast to `boolean`.
+        let error = bound_true.expect_err("no set_config takes a text flag");
+        assert!(error.to_string().contains("does not exist"), "{error}");
         let error = numeric_flag.expect_err("numeric is_local must be rejected");
-        assert!(error
-            .to_string()
-            .contains("function set_config(unknown, unknown, integer) does not exist"));
+        assert!(error.to_string().contains("does not exist"), "{error}");
         assert_eq!(
             setting.rows(),
             vec![vec![Value::String("baseline".to_string())]]

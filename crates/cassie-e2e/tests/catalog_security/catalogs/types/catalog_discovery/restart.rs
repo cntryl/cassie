@@ -47,7 +47,7 @@ fn should_preserve_unpopulated_materialized_view_vector_type_after_restart() {
             std::process::Command::new(std::env::current_exe().expect("test executable"));
         command.args([
             "--exact",
-            "type_catalog_discovery::should_preserve_unpopulated_materialized_view_vector_type_after_restart",
+            "type_catalog_discovery::restart_cases::should_preserve_unpopulated_materialized_view_vector_type_after_restart",
             "--nocapture",
             "--test-threads=1",
         ]);

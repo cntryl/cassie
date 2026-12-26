@@ -158,7 +158,8 @@ fn should_accept_type_names_of_several_words_as_arrays() {
 #[test]
 fn should_accept_several_word_array_types_when_a_table_is_altered() {
     // Arrange
-    let mut database = Database::with(&["CREATE TABLE z (id INT, x FLOAT8[], y VARCHAR[])"]);
+    let mut database =
+        Database::with(&["CREATE TABLE z (id INT, x FLOAT8[], y VARCHAR[], p TEXT[], q TEXT[])"]);
     let script = [
         sql("ALTER TABLE z ADD COLUMN g DOUBLE PRECISION[]").completes("ALTER TABLE"),
         sql("ALTER TABLE z ADD COLUMN h CHARACTER VARYING[]").completes("ALTER TABLE"),
@@ -166,9 +167,15 @@ fn should_accept_several_word_array_types_when_a_table_is_altered() {
         sql("ALTER TABLE z ADD COLUMN j TIME WITHOUT TIME ZONE[]").completes("ALTER TABLE"),
         sql("ALTER TABLE z ALTER COLUMN x TYPE DOUBLE PRECISION[]").completes("ALTER TABLE"),
         sql("ALTER TABLE z ALTER COLUMN y TYPE CHARACTER VARYING(5)[]").completes("ALTER TABLE"),
-        sql("ALTER TABLE z ALTER COLUMN x TYPE TIMESTAMP WITH TIME ZONE[]")
+        sql(
+            "ALTER TABLE z ALTER COLUMN p TYPE TIMESTAMP WITH TIME ZONE[] \
+             USING p::TIMESTAMP WITH TIME ZONE[]",
+        )
             .completes("ALTER TABLE"),
-        sql("ALTER TABLE z ALTER COLUMN y TYPE TIME WITHOUT TIME ZONE[]")
+        sql(
+            "ALTER TABLE z ALTER COLUMN q TYPE TIME WITHOUT TIME ZONE[] \
+             USING q::TIME WITHOUT TIME ZONE[]",
+        )
             .completes("ALTER TABLE"),
     ];
 

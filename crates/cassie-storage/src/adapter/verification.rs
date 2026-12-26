@@ -255,8 +255,15 @@ impl Midge {
 
         for (id, payload) in documents {
             let row_blob = encode_row(&row_schema, &payload)?;
+            // Verification hashes a row as it reads back, where a timestamp or
+            // an array can have another form than the query gave.
+            let stored = crate::adapter::error::decode_row_with_hooks(
+                &row_schema,
+                &row_blob,
+                &self.value_hooks(),
+            )?;
             let record =
-                compute_row_hash_record(&collection, &collection, None, &row_schema, &id, &payload);
+                compute_row_hash_record(&collection, &collection, None, &row_schema, &id, &stored);
 
             report.ids.push(id.clone());
             report.row_delta = report.row_delta.saturating_add(1);
@@ -647,6 +654,7 @@ fn verify_projection_hash_component(
         .into_iter()
         .map(|record| (record.row_id.clone(), record))
         .collect::<BTreeMap<_, _>>();
+    let mut expected_rows = Vec::with_capacity(documents.len());
     for document in &documents {
         let expected = compute_row_hash_record(
             collection,
@@ -665,6 +673,7 @@ fn verify_projection_hash_component(
             Some(_) => stats.mismatches += 1,
             None => stats.missing += 1,
         }
+        expected_rows.push(expected);
     }
 
     let ranges = midge.list_range_hashes(collection)?;
@@ -678,20 +687,31 @@ fn verify_projection_hash_component(
     if ranges.is_empty() {
         stats.missing += 1;
     }
-    let stored_rows = stored.values().cloned().collect::<Vec<_>>();
-    let expected_ranges =
-        build_range_hash_records(collection, None, row_schema.schema_version, &stored_rows);
-    let expected_root = build_root_hash_record(
-        collection,
-        None,
-        row_schema.schema_version,
-        midge.collection_generation(collection)?,
-        &stored_rows,
-        &expected_ranges,
-    );
+    let generation = midge.collection_generation(collection)?;
+    let root_digest = |rows: &[RowHashRecord]| {
+        let ranges = build_range_hash_records(collection, None, row_schema.schema_version, rows);
+        build_root_hash_record(
+            collection,
+            None,
+            row_schema.schema_version,
+            generation,
+            rows,
+            &ranges,
+        )
+        .digest
+    };
     match root {
-        Some(actual) if actual.digest == expected_root.digest => {}
-        Some(_) => stats.mismatches += 1,
+        // A damaged row or row hash is counted above. The root is damaged only
+        // when it fits neither the stored hashes nor the rows.
+        Some(actual) => {
+            let stored_rows = stored.values().cloned().collect::<Vec<_>>();
+            if actual.digest != root_digest(&stored_rows) {
+                expected_rows.sort_by(|left, right| left.row_id.cmp(&right.row_id));
+                if actual.digest != root_digest(&expected_rows) {
+                    stats.mismatches += 1;
+                }
+            }
+        }
         None => stats.missing += 1,
     }
     Ok(())
@@ -850,3 +870,7 @@ fn now_ms() -> u64 {
 fn duration_ms(duration: std::time::Duration) -> u64 {
     duration.as_millis().try_into().unwrap_or(u64::MAX)
 }
+
+#[cfg(test)]
+#[path = "verification/damage_tests.rs"]
+mod damage_tests;

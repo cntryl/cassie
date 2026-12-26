@@ -93,6 +93,61 @@ impl BooleanConstruct {
     }
 }
 
+const MAX_LISTED_ARGUMENTS: usize = 6;
+
+/// The types of the first arguments of a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct ArgumentTypes {
+    oids: [i32; MAX_LISTED_ARGUMENTS],
+    count: usize,
+}
+
+impl ArgumentTypes {
+    pub(super) fn new(arguments: &[super::occurrences::Summary]) -> Self {
+        let mut oids = [0; MAX_LISTED_ARGUMENTS];
+        for (oid, argument) in oids.iter_mut().zip(arguments) {
+            *oid = argument.oid;
+        }
+        Self {
+            oids,
+            count: arguments.len(),
+        }
+    }
+
+    fn message_capacity(&self) -> usize {
+        let listed = self.oids.iter().take(self.count);
+        listed
+            .map(|oid| argument_type(*oid).0.len() + "[], ".len())
+            .sum::<usize>()
+            + "...".len()
+    }
+
+    fn write(&self, output: &mut impl fmt::Write) -> fmt::Result {
+        for (index, oid) in self.oids.iter().take(self.count).enumerate() {
+            if index != 0 {
+                output.write_str(", ")?;
+            }
+            let (name, suffix) = argument_type(*oid);
+            write!(output, "{name}{suffix}")?;
+        }
+        if self.count > MAX_LISTED_ARGUMENTS {
+            output.write_str(", ...")?;
+        }
+        Ok(())
+    }
+}
+
+/// The name of an argument type, with its suffix when it is an array.
+fn argument_type(oid: i32) -> (TypeName, &'static str) {
+    match crate::sql::binder::parameter_data_type_for_oid(oid) {
+        Some(crate::types::DataType::Array(element)) => {
+            (type_name(super::fold::expressions::oid(&element)), "[]")
+        }
+        _ => (type_name(oid), ""),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[doc(hidden)]
 pub enum ParameterSemanticDiagnostic {
@@ -137,6 +192,10 @@ pub enum ParameterSemanticDiagnostic {
         argument_count: usize,
         actual: Option<i32>,
     },
+    UndefinedCall {
+        function: &'static str,
+        arguments: ArgumentTypes,
+    },
     ToCharTimeTz {
         qualified: bool,
     },
@@ -155,6 +214,7 @@ impl ParameterSemanticDiagnostic {
                 | Self::AmbiguousFunction { .. }
                 | Self::PolymorphicUnknown
                 | Self::UndefinedFunction { .. }
+                | Self::UndefinedCall { .. }
                 | Self::BooleanOperand {
                     construct: BooleanConstruct::Filter | BooleanConstruct::Truth(..),
                     ..
@@ -174,6 +234,7 @@ impl ParameterSemanticDiagnostic {
             Self::DistinctAggregateOrder => "42P10",
             Self::MissingEquality { .. }
             | Self::UndefinedFunction { .. }
+            | Self::UndefinedCall { .. }
             | Self::ToCharTimeTz { .. } => "42883",
             Self::Inconsistent { .. } | Self::Indeterminate { .. } => "42P08",
             Self::Unresolved { .. } => "42P18",
@@ -258,6 +319,10 @@ impl ParameterSemanticDiagnostic {
                         |oid| type_name(oid).len(),
                     )
             }
+            Self::UndefinedCall {
+                function,
+                arguments,
+            } => "function () does not exist".len() + function.len() + arguments.message_capacity(),
             Self::ToCharTimeTz { qualified } => timetz_message(qualified).len(),
         }
     }
@@ -328,6 +393,14 @@ impl ParameterSemanticDiagnostic {
                 }
                 output.write_str(") does not exist")
             }
+            Self::UndefinedCall {
+                function,
+                arguments,
+            } => {
+                write!(output, "function {function}(")?;
+                arguments.write(output)?;
+                output.write_str(") does not exist")
+            }
             Self::ToCharTimeTz { qualified } => output.write_str(timetz_message(qualified)),
         }
     }
@@ -355,6 +428,7 @@ impl ParameterSemanticDiagnostic {
             | Self::Unresolved { .. }
             | Self::BooleanOperand { .. }
             | Self::UndefinedFunction { .. }
+            | Self::UndefinedCall { .. }
             | Self::ToCharTimeTz { .. }
             | Self::AmbiguousFunction { .. }
             | Self::PendingNameInput
@@ -444,6 +518,11 @@ pub(super) fn type_name(oid: i32) -> TypeName {
         1082 => "date",
         1083 => "time without time zone",
         1114 => "timestamp without time zone",
+        1184 => "timestamp with time zone",
+        1186 => "interval",
+        1266 => "time with time zone",
+        26 => "oid",
+        2205 => "regclass",
         _ => "unknown",
     })
 }

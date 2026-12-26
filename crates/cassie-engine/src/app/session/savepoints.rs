@@ -161,6 +161,24 @@ impl CassieSession {
         Ok(())
     }
 
+    /// Releases what a failed transaction claimed. `ROLLBACK TO` can return to
+    /// its last savepoint, so the claims made before that one stay.
+    pub(super) fn release_failed_claims(&self, transaction: &super::SessionTransactionState) {
+        let Some(waits) = self.transaction_unique_waits() else {
+            return;
+        };
+        let owner = transaction.unique_owner_id;
+        let kept = transaction.savepoints.last().is_some_and(|savepoint| {
+            waits
+                .restore_owner_keys(owner, &savepoint.unique_keys)
+                .and_then(|()| waits.restore_owner_rows(owner, &savepoint.row_keys))
+                .is_ok()
+        });
+        if !kept {
+            waits.release_owner(owner);
+        }
+    }
+
     pub(crate) fn release_savepoint(&self, name: &str) -> Result<(), CassieError> {
         let mut transaction = self.transaction.lock();
         self.ensure_operation_current_locked(&transaction)?;

@@ -496,3 +496,62 @@ fn should_keep_waiting_when_the_lock_timeout_is_zero() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2510. The writer already waits when the statement fails.
+#[test]
+fn should_wake_a_writer_that_waits_for_a_row_claimed_after_the_last_savepoint() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, v INT)",
+        "INSERT INTO t VALUES (1, 10), (2, 20)",
+    ]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("UPDATE t SET v = 11 WHERE id = 1").completes("UPDATE 1"),
+        sql("SAVEPOINT s").completes("SAVEPOINT"),
+        sql("UPDATE t SET v = 21 WHERE id = 2").completes("UPDATE 1"),
+        on("b", "UPDATE t SET v = v + 1 WHERE id = 2").waits(),
+        sql("SELECT 1/0").fails("22012"),
+        answer_of("b").completes("UPDATE 1"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("SELECT id, v FROM t ORDER BY id").returns(&["1|10", "2|21"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2510.
+#[test]
+fn should_keep_the_claims_of_an_older_savepoint_after_a_newer_one_was_released() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, v INT)",
+        "INSERT INTO t VALUES (1, 10), (2, 20), (3, 30)",
+    ]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("UPDATE t SET v = 11 WHERE id = 1").completes("UPDATE 1"),
+        sql("SAVEPOINT a").completes("SAVEPOINT"),
+        sql("UPDATE t SET v = 21 WHERE id = 2").completes("UPDATE 1"),
+        sql("SAVEPOINT b").completes("SAVEPOINT"),
+        sql("UPDATE t SET v = 31 WHERE id = 3").completes("UPDATE 1"),
+        sql("RELEASE b").completes("RELEASE"),
+        sql("SELECT 1/0").fails("22012"),
+        on("b", "UPDATE t SET v = v + 1 WHERE id > 1").completes("UPDATE 2"),
+        on("b", "UPDATE t SET v = v + 1 WHERE id = 1").waits(),
+        sql("ROLLBACK TO a").completes("ROLLBACK"),
+        sql("COMMIT").completes("COMMIT"),
+        answer_of("b").completes("UPDATE 1"),
+        sql("SELECT id, v FROM t ORDER BY id").returns(&["1|12", "2|21", "3|31"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

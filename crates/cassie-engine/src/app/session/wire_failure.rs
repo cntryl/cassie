@@ -410,11 +410,7 @@ impl CassieSession {
         } else {
             transaction.fail_or_defer();
             if transaction.status == super::SessionTransactionStatus::Failed {
-                let owner = transaction.unique_owner_id;
-                drop(transaction);
-                if let Some(waits) = self.transaction_unique_waits() {
-                    waits.release_owner(owner);
-                }
+                self.release_failed_claims(&transaction);
             }
         }
     }

@@ -2,6 +2,7 @@
 
 use super::{check_controls, oid, Fold, Frame, ParameterAdmissionError, Summary};
 use crate::sql::functions::{self, FunctionId, MathFunction};
+use crate::sql::parameters::diagnostics::ArgumentTypes;
 use crate::types::DataType;
 
 impl Fold<'_, '_> {
@@ -18,11 +19,8 @@ impl Fold<'_, '_> {
         if numeric {
             for input in &self.summaries.values[frame.start..] {
                 if input.qualified && matches!(input.oid, 25 | 1042 | 1043) {
-                    self.occurrences.undefined_function(
-                        metadata.name,
-                        self.summaries.values.len() - frame.start,
-                        Some(input.oid),
-                    )?;
+                    let arguments = ArgumentTypes::new(&self.summaries.values[frame.start..]);
+                    self.occurrences.undefined_call(metadata.name, arguments)?;
                 }
             }
         }

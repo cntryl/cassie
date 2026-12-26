@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use crate::adapter::{CassieError, StorageRetryKind};
+use crate::adapter::{CassieError, NativePublicationControlScope, StorageRetryKind};
 
 const BULK_WRITE_STALL_ATTEMPTS: u32 = 400;
 const BULK_WRITE_STALL_STEP: Duration = Duration::from_millis(5);
@@ -34,7 +34,8 @@ pub(in crate::adapter) fn bulk_write_stall_delay(
 }
 
 /// Runs `write`, which must build and commit one whole transaction, until it succeeds or fails
-/// with an error [`bulk_write_stall_delay`] does not retry.
+/// with an error [`bulk_write_stall_delay`] does not retry. A canceled request, or one past its
+/// deadline, stops waiting.
 pub(in crate::adapter) fn retry_bulk_write_stall<T>(
     mut write: impl FnMut() -> Result<T, CassieError>,
 ) -> Result<T, CassieError> {
@@ -46,6 +47,7 @@ pub(in crate::adapter) fn retry_bulk_write_stall<T>(
                 let Some(delay) = bulk_write_stall_delay(&error, attempts) else {
                     return Err(error);
                 };
+                NativePublicationControlScope::check_current()?;
                 attempts = attempts.saturating_add(1);
                 std::thread::sleep(delay);
             }

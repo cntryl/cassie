@@ -10,7 +10,7 @@
 //! (`transaction_index_visible`). `should_read_the_vertex_keys_in_full_when_a_repeatable_read_cannot_see_the_replacing_key_index`
 //! covers it with two sessions.
 
-use crate::world::{started, Variant, VariantGuard};
+use crate::graph_weighted_world::{started, Variant, VariantGuard};
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
 

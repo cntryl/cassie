@@ -1,4 +1,4 @@
-use cassie_test_support::support_sql;
+use crate::support_sql;
 
 use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
@@ -63,6 +63,6 @@ fn cleanup(cassie: Cassie, path: String) {
     let _ = std::fs::remove_dir_all(path);
 }
 
-include!("expression_index_upsert/contracts/semantics.rs");
+include!("contracts/semantics.rs");
 
-include!("expression_index_upsert/contracts/transactions.rs");
+include!("contracts/transactions.rs");

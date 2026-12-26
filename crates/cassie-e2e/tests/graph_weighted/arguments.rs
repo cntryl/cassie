@@ -1,13 +1,13 @@
 //! Argument validation of `graph_weighted_paths`, with the contract's SQLSTATEs.
 
-use crate::world::{fast, fast_edge, vertex, Wg};
+use crate::graph_weighted_world::{fast, fast_edge, vertex, Wg};
 
 fn world() -> Wg {
     Wg::new(
         3,
         &[
-            crate::world::fast(1, 1, 2, 1),
-            crate::world::slow(2, 2, 3, 2),
+            crate::graph_weighted_world::fast(1, 1, 2, 1),
+            crate::graph_weighted_world::slow(2, 2, 3, 2),
         ],
     )
 }
@@ -289,7 +289,10 @@ fn should_reject_a_non_finite_or_negative_max_cost_with_22023() {
 #[test]
 fn should_apply_the_float_to_numeric_digit_rule_to_a_float_max_cost() {
     // Arrange
-    let world = Wg::new(2, &[crate::world::fast_micro(1, 1, 2, 100_000)]);
+    let world = Wg::new(
+        2,
+        &[crate::graph_weighted_world::fast_micro(1, 1, 2, 100_000)],
+    );
     let call = |limit: &str| {
         world
             .call(1, 2, &format!("'weight', 1, 'out', NULL, {limit}, 1"))

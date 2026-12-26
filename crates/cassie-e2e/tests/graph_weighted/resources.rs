@@ -1,6 +1,6 @@
 //! Memory budget and cancellation of a weighted search.
 
-use crate::world::{fast, slow, vertex, Wg};
+use crate::graph_weighted_world::{fast, slow, vertex, Wg};
 use cassie::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary;
 use cassie_runtime::controls::QueryCancellationHandle;
@@ -9,7 +9,7 @@ fn complete(count: i64) -> Wg {
     Wg::new(count, &links(count))
 }
 
-fn links(count: i64) -> Vec<crate::world::Link> {
+fn links(count: i64) -> Vec<crate::graph_weighted_world::Link> {
     let mut links = Vec::new();
     let mut id = 0;
     for from in 1..=count {

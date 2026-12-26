@@ -1,14 +1,14 @@
 //! Positional, named and mixed calls, defaults and argument-name errors.
 
-use crate::world::{vertex, Wg};
+use crate::graph_weighted_world::{vertex, Wg};
 
 fn world() -> Wg {
     Wg::new(
         3,
         &[
-            crate::world::fast(1, 1, 2, 1),
-            crate::world::fast(2, 2, 3, 1),
-            crate::world::fast(3, 1, 3, 5),
+            crate::graph_weighted_world::fast(1, 1, 2, 1),
+            crate::graph_weighted_world::fast(2, 2, 3, 1),
+            crate::graph_weighted_world::fast(3, 1, 3, 5),
         ],
     )
 }

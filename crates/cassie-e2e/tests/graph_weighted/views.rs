@@ -1,8 +1,8 @@
 //! The statement's own view, the typed result and its composition with the path functions.
 
+use crate::graph_weighted_world::{fast, vertex, Wg};
 use crate::support_pgwire as wire;
 use crate::support_type_metadata_contract as fixture;
-use crate::world::{fast, vertex, Wg};
 use cassie::types::Value;
 
 const BIGINT_OID: i32 = 20;

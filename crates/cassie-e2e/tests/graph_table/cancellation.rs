@@ -1,6 +1,6 @@
 //! Cancellation at the traversal loop itself, and release of query memory after failures.
 
-use crate::world::{link, node, Link, Node, World};
+use crate::graph_table_world::{link, node, Link, Node, World};
 use cassie::config::CassieRuntimeConfig;
 use cassie_runtime::controls::test_pause::scoring::QueryScoringTestBoundary;
 use cassie_runtime::controls::QueryCancellationHandle;
@@ -120,7 +120,7 @@ fn should_release_query_memory_after_a_budget_failure() {
 #[test]
 fn should_release_query_memory_after_a_shortest_search_exceeds_its_budget() {
     // Arrange
-    let world = crate::resources::limited(12, 512 * 1024);
+    let world = crate::graph_table_resources::limited(12, 512 * 1024);
     let shortest = |most: u32| {
         format!(
             "SELECT * FROM GRAPH_TABLE (g MATCH (s IS node) -[IS link]->{{1,9}} \
@@ -130,7 +130,7 @@ fn should_release_query_memory_after_a_shortest_search_exceeds_its_budget() {
 
     // Act
     let few = world.fixture.rows(&shortest(1));
-    let many = crate::resources::failure(&world, &shortest(100_000));
+    let many = crate::graph_table_resources::failure(&world, &shortest(100_000));
 
     // Assert: no path is a result, so only the search itself holds memory.
     assert_eq!(few.len(), 0);

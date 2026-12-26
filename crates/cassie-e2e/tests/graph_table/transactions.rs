@@ -1,7 +1,7 @@
 //! The statement's own transaction view: uncommitted writes, savepoints, other sessions and
 //! snapshot isolation (#1254).
 
-use crate::world::{ints, link, node, World};
+use crate::graph_table_world::{ints, link, node, World};
 use cassie::app::CassieSession;
 
 const EDGES: &str = "SELECT * FROM GRAPH_TABLE (g MATCH (s IS node) -[e IS link]-> (t IS node) \

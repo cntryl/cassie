@@ -95,180 +95,12 @@ name = "everyday_queries"
 path = "tests/everyday_queries.rs"
 
 [[test]]
-name = "analytics"
-path = "tests/analytics.rs"
-
-[[test]]
-name = "bench_diagnostics"
-path = "tests/bench_diagnostics.rs"
-
-[[test]]
-name = "bench_operations"
-path = "tests/bench_operations.rs"
-
-[[test]]
-name = "catalog_security"
-path = "tests/catalog_security.rs"
-
-[[test]]
-name = "columnar_surface"
-path = "tests/columnar_surface.rs"
-
-[[test]]
-name = "compatibility"
-path = "tests/compatibility.rs"
-
-[[test]]
 name = "configuration_isolated"
 path = "tests/configuration_isolated.rs"
 
 [[test]]
-name = "composite_types"
-path = "tests/composite_types.rs"
-
-[[test]]
-name = "graph_types"
-path = "tests/graph_types.rs"
-
-[[test]]
-name = "graph_table"
-path = "tests/graph_table.rs"
-
-[[test]]
-name = "graph_weighted"
-path = "tests/graph_weighted.rs"
-
-[[test]]
-name = "graph_guide"
-path = "tests/graph_guide.rs"
-
-[[test]]
-name = "domain_types"
-path = "tests/domain_types.rs"
-
-[[test]]
-name = "enum_types"
-path = "tests/enum_types.rs"
-
-[[test]]
-name = "constraint_ingress"
-path = "tests/constraint_ingress.rs"
-
-[[test]]
-name = "domain_models"
-path = "tests/domain_models.rs"
-
-[[test]]
-name = "executor"
-path = "tests/executor.rs"
-
-[[test]]
-name = "expression_index_upsert"
-path = "tests/expression_index_upsert.rs"
-
-[[test]]
-name = "json_writes"
-path = "tests/json_writes.rs"
-
-[[test]]
-name = "metrics"
-path = "tests/metrics.rs"
-
-[[test]]
 name = "native_wal_background"
 path = "tests/native_wal_background.rs"
-
-[[test]]
-name = "null_safe_predicates"
-path = "tests/null_safe_predicates.rs"
-
-[[test]]
-name = "parser_types"
-path = "tests/parser_types.rs"
-
-[[test]]
-name = "pgwire_catalogs"
-path = "tests/pgwire_catalogs.rs"
-
-[[test]]
-name = "pgwire_core"
-path = "tests/pgwire_core.rs"
-
-[[test]]
-name = "pgwire_extended"
-path = "tests/pgwire_extended.rs"
-
-[[test]]
-name = "pgwire_grammar"
-path = "tests/pgwire_grammar.rs"
-
-[[test]]
-name = "pgwire_types"
-path = "tests/pgwire_types.rs"
-
-[[test]]
-name = "planner_controls"
-path = "tests/planner_controls.rs"
-
-[[test]]
-name = "query_scan_controls"
-path = "tests/query_scan_controls.rs"
-
-[[test]]
-name = "relational_qualification"
-path = "tests/relational_qualification.rs"
-
-[[test]]
-name = "rest"
-path = "tests/rest.rs"
-
-[[test]]
-name = "search"
-path = "tests/search.rs"
-
-[[test]]
-name = "sql_contextual_literals"
-path = "tests/sql_contextual_literals.rs"
-
-[[test]]
-name = "sql_derived_sources"
-path = "tests/sql_derived_sources.rs"
-
-[[test]]
-name = "sql_exists_subqueries"
-path = "tests/sql_exists_subqueries.rs"
-
-[[test]]
-name = "sql_mutations"
-path = "tests/sql_mutations.rs"
-
-[[test]]
-name = "sql_queries"
-path = "tests/sql_queries.rs"
-
-[[test]]
-name = "sql_relation_identifiers"
-path = "tests/sql_relation_identifiers.rs"
-
-[[test]]
-name = "sql_set_operations"
-path = "tests/sql_set_operations.rs"
-
-[[test]]
-name = "storage_indexes"
-path = "tests/storage_indexes.rs"
-
-[[test]]
-name = "temporal_predicate_literals"
-path = "tests/temporal_predicate_literals.rs"
-
-[[test]]
-name = "time_series_float_partitions"
-path = "tests/time_series_float_partitions.rs"
-
-[[test]]
-name = "vector_embeddings"
-path = "tests/vector_embeddings.rs"
 
 [[bench]]
 name = "tier3_application_queries"
@@ -430,3 +262,51 @@ harness = false
 name = "tier5_embedding_workloads"
 path = "benches/tier5_embedding_workloads.rs"
 harness = false
+
+[[test]]
+name = "sql_queries"
+path = "tests/sql_queries.rs"
+
+[[test]]
+name = "sql_mutations"
+path = "tests/sql_mutations.rs"
+
+[[test]]
+name = "types"
+path = "tests/types.rs"
+
+[[test]]
+name = "sql_grammar"
+path = "tests/sql_grammar.rs"
+
+[[test]]
+name = "pgwire"
+path = "tests/pgwire.rs"
+
+[[test]]
+name = "compatibility"
+path = "tests/compatibility.rs"
+
+[[test]]
+name = "catalog_security"
+path = "tests/catalog_security.rs"
+
+[[test]]
+name = "graph"
+path = "tests/graph.rs"
+
+[[test]]
+name = "storage_indexes"
+path = "tests/storage_indexes.rs"
+
+[[test]]
+name = "search"
+path = "tests/search.rs"
+
+[[test]]
+name = "server"
+path = "tests/server.rs"
+
+[[test]]
+name = "bench_diagnostics"
+path = "tests/bench_diagnostics.rs"

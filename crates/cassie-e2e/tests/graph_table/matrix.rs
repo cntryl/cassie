@@ -6,7 +6,7 @@ use crate::graph_oracle::model::Direction;
 use crate::graph_oracle::pattern::{
     EdgePattern, Mode, Pattern, Quantifier, Selector, VertexPattern,
 };
-use crate::world::{ends, link, node, World};
+use crate::graph_table_world::{ends, link, node, World};
 
 const MODES: [(Mode, &str); 4] = [
     (Mode::Walk, "WALK"),

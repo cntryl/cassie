@@ -3,7 +3,7 @@
 //! index entries, row fetches, full rows, neighborhoods expanded and edges admitted. Nothing
 //! is timed and results are compared with the exact full read on the same data.
 
-use crate::world::{ints, link, node, Link, Node, Variant, VariantGuard, World};
+use crate::graph_table_world::{ints, link, node, Link, Node, Variant, VariantGuard, World};
 
 const INDEXED: Variant = Variant {
     exact: false,

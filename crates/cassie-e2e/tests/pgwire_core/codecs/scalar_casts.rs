@@ -1,8 +1,8 @@
 //! PostgreSQL 18.6 scalar-cast observations that distinguish older rejection contracts.
 
 use crate::support_pgwire as wire;
-use crate::support_type_metadata_contract as fixture;
 use crate::support_wire_bind as bind;
+use crate::support_wire_queries as fixture;
 
 fn assert_text_row(frames: &fixture::Frames, oids: &[i32], values: &[&str]) {
     fixture::assert_success(frames);

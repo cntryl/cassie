@@ -118,60 +118,30 @@ jobs:
         if: matrix.suite == 'pgwire'
         run: >-
           cargo test --locked --all-features -p cassie-e2e
-          --test pgwire_catalogs
-          --test pgwire_core
-          --test pgwire_extended
-          --test pgwire_grammar
-          --test pgwire_types
+          --test pgwire
 
       - name: Test SQL integration targets
         if: matrix.suite == 'sql'
         run: >-
           cargo test --locked --all-features -p cassie-e2e
           --test compatibility
-          --test composite_types
-          --test constraint_ingress
-          --test domain_models
-          --test domain_types
-          --test enum_types
-          --test executor
-          --test expression_index_upsert
-          --test graph_guide
-          --test graph_table
-          --test graph_types
-          --test graph_weighted
-          --test json_writes
-          --test null_safe_predicates
-          --test parser_types
-          --test planner_controls
-          --test query_scan_controls
-          --test relational_qualification
-          --test sql_contextual_literals
-          --test sql_derived_sources
-          --test sql_exists_subqueries
+          --test graph
+          --test sql_grammar
           --test sql_mutations
           --test sql_queries
-          --test sql_relation_identifiers
-          --test sql_set_operations
-          --test temporal_predicate_literals
+          --test types
 
       - name: Test storage integration targets and library
         if: matrix.suite == 'storage'
         run: >-
           cargo test --locked --all-features -p cassie-e2e --lib
-          --test analytics
           --test bench_diagnostics
-          --test bench_operations
           --test catalog_security
-          --test columnar_surface
           --test configuration_isolated
-          --test metrics
           --test native_wal_background
-          --test rest
           --test search
+          --test server
           --test storage_indexes
-          --test time_series_float_partitions
-          --test vector_embeddings
 
       - name: Test end-to-end doctests
         if: matrix.suite == 'storage'

@@ -1,6 +1,6 @@
 //! Read authority: a graph grants nothing, every table the call can read needs SELECT.
 
-use crate::world::{fast, slow, vertex, Wg};
+use crate::graph_weighted_world::{fast, slow, vertex, Wg};
 
 fn reader(world: &Wg) -> cassie::app::CassieSession {
     let password = crate::support_sql::test_root_password();

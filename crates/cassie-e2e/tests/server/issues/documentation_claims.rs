@@ -1,8 +1,8 @@
 //! Facts that the documentation states about the storage engine.
 
-const README: &str = include_str!("../../../../README.md");
-const MANIFEST: &str = include_str!("../../../../Cargo.toml");
-const RECOVERY: &str = include_str!("../../../../docs/storage-recovery-qualification.md");
+const README: &str = include_str!("../../../../../README.md");
+const MANIFEST: &str = include_str!("../../../../../Cargo.toml");
+const RECOVERY: &str = include_str!("../../../../../docs/storage-recovery-qualification.md");
 
 /// The version of the `cntryl-midge` dependency of the workspace.
 fn midge_version() -> &'static str {

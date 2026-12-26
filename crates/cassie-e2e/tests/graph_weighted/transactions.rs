@@ -4,7 +4,7 @@
 //! full read (#1258, #1268).
 
 use crate::graph_oracle::model::SCALE;
-use crate::world::{fast, Variant, VariantGuard, Wg};
+use crate::graph_weighted_world::{fast, Variant, VariantGuard, Wg};
 
 const VARIANTS: [Variant; 4] = [
     Variant {

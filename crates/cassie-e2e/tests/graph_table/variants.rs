@@ -3,7 +3,7 @@
 //! them. The default run of those suites already covers the lazy store with no endpoint
 //! index (the fallback), so together every combination answers identically (#1253, #1254).
 
-use crate::world::{Variant, VariantGuard};
+use crate::graph_table_world::{Variant, VariantGuard};
 
 fn run_all(variant: Variant, tests: &[(&str, fn())]) {
     let _guard = VariantGuard::set(variant);
@@ -32,12 +32,12 @@ fn matrix_tests() -> Vec<(&'static str, fn())> {
     vec![
         (
             "should_agree_with_the_oracle_for_every_mode_direction_bound_selector",
-            crate::matrix::should_agree_with_the_oracle_for_every_mode_direction_bound_selector
+            crate::graph_table_matrix::should_agree_with_the_oracle_for_every_mode_direction_bound_selector
                 as fn(),
         ),
         (
             "should_agree_with_the_oracle_for_unbounded_quantifiers_under_finite_modes",
-            crate::matrix::should_agree_with_the_oracle_for_unbounded_quantifiers_under_finite_modes
+            crate::graph_table_matrix::should_agree_with_the_oracle_for_unbounded_quantifiers_under_finite_modes
                 as fn(),
         ),
         (
@@ -159,71 +159,71 @@ fn paths_tests() -> Vec<(&'static str, fn())> {
     vec![
         (
             "should_bind_a_projected_path_to_the_graph_path_type",
-            crate::paths::should_bind_a_projected_path_to_the_graph_path_type as fn(),
+            crate::graph_table_paths::should_bind_a_projected_path_to_the_graph_path_type as fn(),
         ),
         (
             "should_project_the_contract_path_example",
-            crate::paths::should_project_the_contract_path_example as fn(),
+            crate::graph_table_paths::should_project_the_contract_path_example as fn(),
         ),
         (
             "should_project_a_zero_hop_path_with_one_vertex_without_edges",
-            crate::paths::should_project_a_zero_hop_path_with_one_vertex_without_edges as fn(),
+            crate::graph_table_paths::should_project_a_zero_hop_path_with_one_vertex_without_edges as fn(),
         ),
         (
             "should_carry_the_durable_identities_of_the_graph_elements",
-            crate::paths::should_carry_the_durable_identities_of_the_graph_elements as fn(),
+            crate::graph_table_paths::should_carry_the_durable_identities_of_the_graph_elements as fn(),
         ),
         (
             "should_carry_composite_keys_in_key_order",
-            crate::paths::should_carry_composite_keys_in_key_order as fn(),
+            crate::graph_table_paths::should_carry_composite_keys_in_key_order as fn(),
         ),
         (
             "should_carry_uuid_keys_as_uuid_parts",
-            crate::paths::should_carry_uuid_keys_as_uuid_parts as fn(),
+            crate::graph_table_paths::should_carry_uuid_keys_as_uuid_parts as fn(),
         ),
         (
             "should_preserve_the_declared_width_of_integer_keys",
-            crate::paths::should_preserve_the_declared_width_of_integer_keys as fn(),
+            crate::graph_table_paths::should_preserve_the_declared_width_of_integer_keys as fn(),
         ),
         (
             "should_record_reverse_plus_undirected_directions_like_the_oracle_does",
-            crate::paths::should_record_reverse_plus_undirected_directions_like_the_oracle_does
+            crate::graph_table_paths::should_record_reverse_plus_undirected_directions_like_the_oracle_does
                 as fn(),
         ),
         (
             "should_match_the_oracle_for_variable_length_projected_paths",
-            crate::paths::should_match_the_oracle_for_variable_length_projected_paths as fn(),
+            crate::graph_table_paths::should_match_the_oracle_for_variable_length_projected_paths as fn(),
         ),
         (
             "should_choose_the_tied_shortest_path_by_the_contract_total_order",
-            crate::paths::should_choose_the_tied_shortest_path_by_the_contract_total_order
+            crate::graph_table_paths::should_choose_the_tied_shortest_path_by_the_contract_total_order
                 as fn(),
         ),
         (
             "should_choose_the_k_lowest_tied_paths_by_the_contract_total_order",
-            crate::paths::should_choose_the_k_lowest_tied_paths_by_the_contract_total_order
+            crate::graph_table_paths::should_choose_the_k_lowest_tied_paths_by_the_contract_total_order
                 as fn(),
         ),
         (
             "should_export_a_projected_path_to_jsonb_without_rounding_bigint_keys",
-            crate::paths::should_export_a_projected_path_to_jsonb_without_rounding_bigint_keys
+            crate::graph_table_paths::should_export_a_projected_path_to_jsonb_without_rounding_bigint_keys
                 as fn(),
         ),
         (
             "should_list_the_steps_of_a_projected_path",
-            crate::paths::should_list_the_steps_of_a_projected_path as fn(),
+            crate::graph_table_paths::should_list_the_steps_of_a_projected_path as fn(),
         ),
         (
             "should_read_back_a_projected_path_stored_in_a_graph_path_column",
-            crate::paths::should_read_back_a_projected_path_stored_in_a_graph_path_column as fn(),
+            crate::graph_table_paths::should_read_back_a_projected_path_stored_in_a_graph_path_column as fn(),
         ),
         (
             "should_accept_a_projected_path_back_as_a_parameter",
-            crate::paths::should_accept_a_projected_path_back_as_a_parameter as fn(),
+            crate::graph_table_paths::should_accept_a_projected_path_back_as_a_parameter as fn(),
         ),
         (
             "should_resolve_a_reference_constructor_like_the_pattern_source",
-            crate::paths::should_resolve_a_reference_constructor_like_the_pattern_source as fn(),
+            crate::graph_table_paths::should_resolve_a_reference_constructor_like_the_pattern_source as fn(),
         ),
     ]
 }
@@ -261,33 +261,33 @@ fn transactions_tests() -> Vec<(&'static str, fn())> {
     vec![
         (
             "should_see_own_uncommitted_inserts",
-            crate::transactions::should_see_own_uncommitted_inserts as fn(),
+            crate::graph_table_transactions::should_see_own_uncommitted_inserts as fn(),
         ),
         (
             "should_hide_uncommitted_writes_from_another_session_until_commit",
-            crate::transactions::should_hide_uncommitted_writes_from_another_session_until_commit
+            crate::graph_table_transactions::should_hide_uncommitted_writes_from_another_session_until_commit
                 as fn(),
         ),
         (
             "should_see_an_own_update_that_changes_an_inline_predicate",
-            crate::transactions::should_see_an_own_update_that_changes_an_inline_predicate
+            crate::graph_table_transactions::should_see_an_own_update_that_changes_an_inline_predicate
                 as fn(),
         ),
         (
             "should_see_own_deletes",
-            crate::transactions::should_see_own_deletes as fn(),
+            crate::graph_table_transactions::should_see_own_deletes as fn(),
         ),
         (
             "should_follow_repeated_mutation_of_one_element",
-            crate::transactions::should_follow_repeated_mutation_of_one_element as fn(),
+            crate::graph_table_transactions::should_follow_repeated_mutation_of_one_element as fn(),
         ),
         (
             "should_roll_back_to_a_savepoint",
-            crate::transactions::should_roll_back_to_a_savepoint as fn(),
+            crate::graph_table_transactions::should_roll_back_to_a_savepoint as fn(),
         ),
         (
             "should_keep_a_repeatable_read_snapshot_across_a_concurrent_commit",
-            crate::transactions::should_keep_a_repeatable_read_snapshot_across_a_concurrent_commit
+            crate::graph_table_transactions::should_keep_a_repeatable_read_snapshot_across_a_concurrent_commit
                 as fn(),
         ),
     ]

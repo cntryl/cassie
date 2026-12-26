@@ -33,9 +33,6 @@ mod postgresql18_temporal_function_compat;
 #[path = "types/uuid_lsn/uuid_hash_lsn.rs"]
 mod postgresql18_uuid_hash_lsn_compat;
 
-#[path = "types/arrays/unnest_sources.rs"]
-mod unnest_sources;
-
 #[path = "functions/math/overload_errors.rs"]
 mod functions_math_overload_errors;
 

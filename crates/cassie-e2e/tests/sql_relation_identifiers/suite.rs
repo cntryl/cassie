@@ -1,11 +1,11 @@
-use cassie_test_support::support_sql;
-use cassie_test_support::support_sql_fixture;
+use crate::support_sql;
+use crate::support_sql_fixture;
 
-use support_sql_fixture::sql_fixture;
+use crate::support_sql_fixture::sql_fixture;
 
-include!("sql_relation_identifiers/contracts/restart.rs");
+include!("contracts/restart.rs");
 
-include!("sql_relation_identifiers/contracts/semantics.rs");
+include!("contracts/semantics.rs");
 
 fn relation_fixture(label: &str, scoped: bool) -> support_sql_fixture::SqlFixture {
     let fixture = sql_fixture(label, &[]);

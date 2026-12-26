@@ -1,6 +1,6 @@
 //! Memory budget and cancellation of a graph traversal.
 
-use crate::world::{link, node, Link, Node, World};
+use crate::graph_table_world::{link, node, Link, Node, World};
 use cassie::config::CassieRuntimeConfig;
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::CassieError;

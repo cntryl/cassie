@@ -57,7 +57,8 @@ find crates -type f -name '*.rs' -print0 | xargs -0 wc -l | sort -nr | head -40
 - Use Midge memory mode for every Cassie test fixture unless the test exercises disk-backed
   persistence, restart/recovery, or on-disk layout. Keep those cases explicitly local with
   isolated data directories.
-- All integration tests live in `crates/cassie-e2e/tests/`. Module tests live near the code they cover.
+- A test that needs only one crate lives in that crate. Tests that need a running engine or the wire protocol live in `crates/cassie-e2e/tests/`, one suite per subsystem: `sql_queries`, `sql_mutations`, `sql_grammar`, `types`, `pgwire`, `compatibility`, `catalog_security`, `graph`, `storage_indexes`, `search`, `server` and `bench_diagnostics`. Add to a suite; do not add one unless the tests need their own process.
+- A regression test for an issue goes next to the related tests and carries `/// Refs #N`.
 - **Async tests**: use `tokio::runtime::Builder::new_current_thread().enable_all().build()` — never `#[tokio::test]`.
 - Benchmark fixtures select `CASSIE_STORAGE_MODE=memory` for ephemeral runs and
   `local` explicitly when restart or persisted-state behavior is under test.
@@ -67,7 +68,7 @@ find crates -type f -name '*.rs' -print0 | xargs -0 wc -l | sort -nr | head -40
 ```sh
 # specific split integration tests
 cargo test --locked -p cassie-e2e --test sql_queries integration_sql_joins:: -- --nocapture
-cargo test --locked -p cassie-e2e --test executor executor_parallel:: -- --nocapture
+cargo test --locked -p cassie-e2e --test sql_queries executor_parallel:: -- --nocapture
 
 # single unit test
 cargo test --locked should_reuse_cached_plan_arc

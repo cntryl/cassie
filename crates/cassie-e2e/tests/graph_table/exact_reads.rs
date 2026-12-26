@@ -1,7 +1,7 @@
 //! Exact reads of the mapped tables: dangling edges, shared labels and label alternatives.
 
+use crate::graph_table_world::{ints, link, node, World};
 use crate::support_sql_fixture::sql_fixture;
-use crate::world::{ints, link, node, World};
 use cassie::types::Value;
 
 const ENTITY_SETUP: [&str; 9] = [

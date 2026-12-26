@@ -2,7 +2,7 @@
 //! compared with the independent oracle, and NUMERIC weights keep the full search.
 
 use crate::graph_oracle::model::{Direction, SCALE};
-use crate::world::{fast, slow, Link, OracleCall, Row, Variant, VariantGuard, Wg};
+use crate::graph_weighted_world::{fast, slow, Link, OracleCall, Row, Variant, VariantGuard, Wg};
 
 fn indexed(vertices: i64, links: &[Link]) -> Wg {
     let _guard = VariantGuard::set(Variant {

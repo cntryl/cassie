@@ -3,7 +3,7 @@
 
 use crate::graph_oracle::model::{vertex_ref, Edge, Graph, KeyPart, Scalar, Vertex, SCALE};
 use crate::graph_oracle::weighted::{weighted_paths, WeightedQuery};
-use crate::world::{current_variant, started};
+use crate::graph_weighted_world::{current_variant, started};
 use cassie::types::graph::{compare_paths, Direction, ElementKind, ElementRef, Path};
 use cassie::types::Value;
 

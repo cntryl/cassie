@@ -2,7 +2,9 @@
 //! counted separately from the search. Each test fixes the queried neighbourhood and grows only what the
 //! contract says may grow. Every value is a counter, never a timing.
 
-use crate::world::{fast, slow, started, vertex, Fixture, Link, Variant, VariantGuard, Wg};
+use crate::graph_weighted_world::{
+    fast, slow, started, vertex, Fixture, Link, Variant, VariantGuard, Wg,
+};
 use cassie::app::{ProjectionReplayBatch, ProjectionReplayEvent};
 
 const INDEXED: Variant = Variant {

@@ -1,9 +1,7 @@
-use cassie_test_support::support_sql;
-
+use crate::support_sql::{data_dir, new_in_memory_cassie, use_local_storage};
 use cassie::app::{Cassie, CassieSession};
 use cassie::sql::ast::{CopyFormat, CopyStatement};
 use cassie::types::Value;
-use support_sql::{data_dir, new_in_memory_cassie, use_local_storage};
 
 fn with_json_database(test: impl FnOnce(&Cassie, &CassieSession)) {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -38,12 +36,12 @@ fn seed_valid_json_row(cassie: &Cassie, session: &CassieSession, table: &str) {
         .expect("insert valid JSON");
 }
 
-include!("json_writes/contracts/semantics.rs");
+include!("contracts/semantics.rs");
 
-include!("json_writes/contracts/errors.rs");
+include!("contracts/errors.rs");
 
-include!("json_writes/contracts/nulls_distinguish_json_document_null_from_sql_null.rs");
+include!("contracts/nulls_distinguish_json_document_null_from_sql_null.rs");
 
-include!("json_writes/contracts/restart.rs");
+include!("contracts/restart.rs");
 
-include!("json_writes/contracts/nulls_apply_check_constraints_to_json_null_values.rs");
+include!("contracts/nulls_apply_check_constraints_to_json_null_values.rs");

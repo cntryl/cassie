@@ -1,7 +1,7 @@
 //! `GRAPH_TABLE` as an ordinary source: joins, LATERAL, aggregates, EXISTS, views and
 //! prepared parameters.
 
-use crate::world::{ints, link, node, Variant, VariantGuard, World};
+use crate::graph_table_world::{ints, link, node, Variant, VariantGuard, World};
 use cassie::types::Value;
 
 fn world() -> World {

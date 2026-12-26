@@ -1,8 +1,8 @@
 //! Restart, key-part identity and insertion-order independence of `GRAPH_TABLE` reads.
 
+use crate::graph_table_world::{link, node, World};
 use crate::support_sql::{data_dir, use_local_storage};
 use crate::support_sql_fixture::sql_fixture;
-use crate::world::{link, node, World};
 use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
 

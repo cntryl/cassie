@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 
 use crate::graph_oracle::model::{Direction, Path as OraclePath};
 use crate::graph_oracle::pattern::{EdgePattern, Pattern, Quantifier, Selector, VertexPattern};
-use crate::world::{link, node, Keys, Node, Storage, World};
+use crate::graph_table_world::{link, node, Keys, Node, Storage, World};
 use cassie::types::graph::{Direction as Step, ElementKind, ElementRef, KeyPart, Path};
 use cassie::types::Value;
 
@@ -135,7 +135,7 @@ pub(crate) fn shape(path: &Path) -> Vec<i64> {
 }
 
 pub(crate) fn oracle_shape(world: &World, path: &OraclePath) -> Vec<i64> {
-    let mut row = crate::world::vertices_and_edges(world, path);
+    let mut row = crate::graph_table_world::vertices_and_edges(world, path);
     row.extend(path.directions.iter().map(|d| i64::from(*d)));
     row
 }
@@ -579,9 +579,12 @@ pub(crate) fn should_accept_a_projected_path_back_as_a_parameter() {
 #[test]
 pub(crate) fn should_resolve_a_reference_constructor_like_the_pattern_source() {
     // Arrange
-    let world = crate::world::World::simple(
-        &[crate::world::node(1), crate::world::node(2)],
-        &[crate::world::link(1, 1, 2)],
+    let world = crate::graph_table_world::World::simple(
+        &[
+            crate::graph_table_world::node(1),
+            crate::graph_table_world::node(2),
+        ],
+        &[crate::graph_table_world::link(1, 1, 2)],
     );
     let resolves = |sql: &str| world.fixture.execute(sql).is_ok();
 

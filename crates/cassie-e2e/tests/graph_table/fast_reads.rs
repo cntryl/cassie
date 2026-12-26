@@ -2,8 +2,8 @@
 //! statement's own writes and snapshot (#1253, #1254), reuse across `LATERAL` rows (#1259)
 //! and the access paths `EXPLAIN` reports. Reads are counted, never timed.
 
+use crate::graph_table_world::{ints, link, node, Link, Node, Variant, VariantGuard, World};
 use crate::support_sql_fixture::sql_fixture;
-use crate::world::{ints, link, node, Link, Node, Variant, VariantGuard, World};
 use cassie::app::CassieSession;
 use cassie::types::Value;
 
@@ -520,7 +520,7 @@ const ANCHORED_WALKS: &str = "SELECT * FROM GRAPH_TABLE (g MATCH \
 
 fn limited_indexed(count: i64, budget: usize) -> World {
     let _guard = VariantGuard::set(INDEXED);
-    crate::resources::limited(count, budget)
+    crate::graph_table_resources::limited(count, budget)
 }
 
 #[test]
@@ -528,10 +528,11 @@ fn should_enforce_the_measured_peak_as_the_budget_boundary_given_indexed_reads()
     // Arrange
     let measured = limited_indexed(6, 64 * 1024 * 1024);
     let measured_rows = measured.fixture.rows(ANCHORED_WALKS).len();
-    let needed = crate::resources::peak(&measured);
+    let needed = crate::graph_table_resources::peak(&measured);
 
     // Act
-    let below = crate::resources::failure(&limited_indexed(6, needed - 1), ANCHORED_WALKS);
+    let below =
+        crate::graph_table_resources::failure(&limited_indexed(6, needed - 1), ANCHORED_WALKS);
     let at = limited_indexed(6, needed)
         .fixture
         .rows(ANCHORED_WALKS)
@@ -545,7 +546,7 @@ fn should_enforce_the_measured_peak_as_the_budget_boundary_given_indexed_reads()
 #[test]
 fn should_cancel_an_indexed_traversal_at_an_inline_predicate_boundary() {
     // Arrange
-    let (nodes, links) = crate::resources::complete(4);
+    let (nodes, links) = crate::graph_table_resources::complete(4);
     let world = {
         let _guard = VariantGuard::set(INDEXED);
         World::simple(&nodes, &links)

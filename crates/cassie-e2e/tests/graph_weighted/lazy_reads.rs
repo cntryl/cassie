@@ -2,7 +2,7 @@
 //! streams every selected edge row once, and the search reads only the neighbourhoods of
 //! the vertices it visits (#1258, #1268). Reads are counted, never timed.
 
-use crate::world::{fast, slow, vertex, Link, Variant, VariantGuard, Wg};
+use crate::graph_weighted_world::{fast, slow, vertex, Link, Variant, VariantGuard, Wg};
 
 const INDEXED: Variant = Variant {
     exact: false,

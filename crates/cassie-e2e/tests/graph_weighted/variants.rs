@@ -3,7 +3,7 @@
 //! default run of those suites already covers the lazy store with no endpoint index (the
 //! fallback), so together every combination answers identically (#1258, #1268).
 
-use crate::world::{Variant, VariantGuard};
+use crate::graph_weighted_world::{Variant, VariantGuard};
 
 fn run_all(variant: Variant, tests: &[(&str, fn())]) {
     let _guard = VariantGuard::set(variant);
@@ -108,11 +108,11 @@ fn suite() -> Vec<(&'static str, fn())> {
         ),
         (
             "should_agree_with_the_oracle_for_every_argument_combination",
-            crate::matrix::should_agree_with_the_oracle_for_every_argument_combination as fn(),
+            crate::graph_weighted_matrix::should_agree_with_the_oracle_for_every_argument_combination as fn(),
         ),
         (
             "should_agree_with_the_oracle_when_an_invalid_weight_decides_the_answer",
-            crate::matrix::should_agree_with_the_oracle_when_an_invalid_weight_decides_the_answer as fn(),
+            crate::graph_weighted_matrix::should_agree_with_the_oracle_when_an_invalid_weight_decides_the_answer as fn(),
         ),
         (
             "should_order_mixed_mapping_ties_by_the_shared_reference_order",

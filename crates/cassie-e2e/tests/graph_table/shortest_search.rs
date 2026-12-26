@@ -7,9 +7,9 @@ use crate::graph_oracle::pattern::{
     EdgePattern, Mode, Pattern, Quantifier, Selector, VertexPattern,
 };
 use crate::graph_oracle::select::{candidates, select};
-use crate::paths::{oracle_shape, project, shape};
-use crate::resources::{failure, limited};
-use crate::world::{link, node, Link, Variant, VariantGuard, World};
+use crate::graph_table_paths::{oracle_shape, project, shape};
+use crate::graph_table_resources::{failure, limited};
+use crate::graph_table_world::{link, node, Link, Variant, VariantGuard, World};
 
 const DIRECTIONS: [(Direction, &str, &str); 3] = [
     (Direction::Forward, "-", "->"),

@@ -1,7 +1,7 @@
 //! `graph_weighted_paths` against the independent oracle on the contract's required cases.
 
 use crate::graph_oracle::model::{Direction, SCALE};
-use crate::world::{fast, fast_micro, slow, unweighted, OracleCall, Wg};
+use crate::graph_weighted_world::{fast, fast_micro, slow, unweighted, OracleCall, Wg};
 
 #[test]
 pub fn should_reject_a_hidden_negative_edge_even_when_the_cheapest_path_avoids_it() {
@@ -382,8 +382,8 @@ pub fn should_fail_with_22003_when_a_cost_sum_is_unrepresentable() {
     let call = world.call(1, 3, "'weight', 2");
     let single_hop = world.fixture.rows(&format!(
         "SELECT count(*) FROM graph_weighted_paths('wg', {}, {}, 'weight', 1) AS p",
-        crate::world::vertex(1),
-        crate::world::vertex(2)
+        crate::graph_weighted_world::vertex(1),
+        crate::graph_weighted_world::vertex(2)
     ));
 
     // Assert

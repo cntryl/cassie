@@ -2,8 +2,8 @@
 //! between vertices, remove or re-key a vertex, and for text keys that differ only by case
 //! or trailing space.
 
+use crate::graph_table_world::{ints, link, node, Variant, VariantGuard, World};
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};
-use crate::world::{ints, link, node, Variant, VariantGuard, World};
 use cassie::app::CassieSession;
 use cassie::types::Value;
 

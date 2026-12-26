@@ -24,6 +24,9 @@ pub mod support_sql;
 #[path = "../sql_fixture.rs"]
 pub mod support_sql_fixture;
 
+#[path = "../sql_script.rs"]
+pub mod support_sql_script;
+
 #[path = "../temp_dirs.rs"]
 pub mod support_temp_dirs;
 

@@ -4,7 +4,7 @@ use crate::graph_oracle::model::{Direction, Path, Scalar, Vertex};
 use crate::graph_oracle::pattern::{
     EdgePattern, Mode, Pattern, Quantifier, Selector, VertexPattern,
 };
-use crate::world::{
+use crate::graph_table_world::{
     ends, link, node, vertices, vertices_and_edges, Keys, Link, Node, Storage, World,
 };
 

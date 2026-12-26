@@ -3,7 +3,7 @@
 //! with a zero-cost two-cycle, a self-loop, parallel edges and two labels.
 
 use crate::graph_oracle::model::{Direction, SCALE};
-use crate::world::{fast, slow, Link, OracleCall, Wg};
+use crate::graph_weighted_world::{fast, slow, Link, OracleCall, Wg};
 
 const DIRECTIONS: [(Direction, &str); 3] = [
     (Direction::Forward, "out"),

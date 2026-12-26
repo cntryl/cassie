@@ -301,7 +301,7 @@ fn should_execute_binary_extended_query_lifecycle_return_backend_frames() {
 }
 
 #[test]
-fn should_preserve_unknown_for_incompatible_text_parameters() {
+fn should_refuse_text_parameters_compared_with_an_integer_column() {
     // Arrange
     let path = data_dir("incompatible-text-parameters");
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -344,32 +344,20 @@ fn should_preserve_unknown_for_incompatible_text_parameters() {
         )
         .await;
 
-        // Assert
-        let parameter_description = not_equal
-            .iter()
-            .find(|frame| frame.0 == b't')
-            .expect("parameter description");
-        assert_eq!(
-            parse_parameter_description(&parameter_description.1),
-            vec![25]
-        );
-        for (operator, frames) in [
-            ("!=", not_equal.as_slice()),
-            ("=", equal.as_slice()),
-            ("<", less_than.as_slice()),
-        ] {
+        // Assert: PostgreSQL 19 has no operator between integer and text.
+        for (operator, frames) in [("!=", not_equal), ("=", equal), ("<", less_than)] {
             assert!(
-                frames.iter().all(|frame| frame.0 != b'E'),
-                "{operator} query should not return an error"
+                frames
+                    .iter()
+                    .any(|frame| frame.0 == b'E'
+                        && frame.1.windows(7).any(|field| field == b"C42883\0")),
+                "{operator} query should be refused with 42883"
             );
             assert!(
-                frames.iter().any(|frame| frame.0 == b'C'),
-                "{operator} query should complete"
+                frames.iter().all(|frame| frame.0 != b'D'),
+                "{operator} query should return no row"
             );
         }
-        assert_eq!(not_equal.iter().filter(|frame| frame.0 == b'D').count(), 0);
-        assert_eq!(equal.iter().filter(|frame| frame.0 == b'D').count(), 0);
-        assert_eq!(less_than.iter().filter(|frame| frame.0 == b'D').count(), 0);
 
         drop(socket);
         server.abort();

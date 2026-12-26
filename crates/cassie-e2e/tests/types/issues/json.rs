@@ -367,19 +367,22 @@ fn should_keep_json_agg_a_json_value_inside_other_functions() {
             "SELECT json_build_array(json_object_agg(id, n ORDER BY id) \
            FILTER (WHERE id = 1)) FROM t HAVING count(*) = 2",
         )
-        .returns(&[r#"[{"1" : 10}]"#]),
+        .returns(&[r#"[{ "1" : 10 }]"#]),
         sql(
             "SELECT json_build_object('rows', json_object_agg(id, n ORDER BY id) \
            FILTER (WHERE n > 10)) FROM t HAVING count(*) = 2",
         )
-        .returns(&[r#"{"rows" : {"2" : 20}}"#]),
+        .returns(&[r#"{"rows" : { "2" : 20 }}"#]),
         sql("SELECT id, json_build_object('a', json_agg(n)) FROM t GROUP BY id ORDER BY id")
             .returns(&[r#"1|{"a" : [10]}"#, r#"2|{"a" : [20]}"#]),
         sql(
             "SELECT id, json_build_object('rows', json_object_agg(id, n ORDER BY id)) \
            FROM t GROUP BY id ORDER BY id",
         )
-        .returns(&[r#"1|{"rows" : {"1" : 10}}"#, r#"2|{"rows" : {"2" : 20}}"#]),
+        .returns(&[
+            r#"1|{"rows" : { "1" : 10 }}"#,
+            r#"2|{"rows" : { "2" : 20 }}"#,
+        ]),
         sql(
             "SELECT jsonb_build_array(json_agg(n ORDER BY id) FILTER (WHERE n > 10)) \
            FROM t HAVING count(*) = 2",

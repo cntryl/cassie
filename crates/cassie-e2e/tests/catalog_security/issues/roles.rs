@@ -107,7 +107,7 @@ fn should_accept_resetting_the_session_authorization() {
         sql("SET SESSION AUTHORIZATION DEFAULT").completes("SET"),
         sql("RESET SESSION AUTHORIZATION").completes("RESET"),
         sql("SELECT session_user, current_user").returns(&["root|root"]),
-        sql("SET SESSION AUTHORIZATION 'someone'").fails("0A000"),
+        sql("SET SESSION AUTHORIZATION 'someone'").fails("22023"),
     ];
 
     // Act

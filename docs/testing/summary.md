@@ -106,7 +106,7 @@ These groups already exceed 800 lines of test bodies, before imports and helpers
 | `tests/sql_queries/issues/names.rs` | 844 | 38 |
 | `tests/sql_queries/issues/subqueries.rs` | 929 | 26 |
 | `tests/sql_queries/joins/semantics.rs` | 827 | 13 |
-| `tests/types/issues/json.rs` | 981 | 38 |
+| `tests/types/issues/json.rs` | 984 | 38 |
 | `tests/vector_embeddings/embeddings/embedding_workloads.rs` | 840 | 39 |
 
 ## Backfill authoring status

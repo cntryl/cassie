@@ -66,7 +66,12 @@ fn should_end_a_recursion_once_an_outer_limit_has_its_rows() {
 #[test]
 fn should_stop_an_endless_recursion_at_the_memory_limit() {
     // Arrange
-    let fixture = fixture("recursion-memory", &[], Some(1024 * 1024));
+    // The depth limit is raised so that only the memory budget can stop the query.
+    let mut config = crate::support_sql::with_test_root_password(CassieRuntimeConfig::default());
+    config.limits.query_timeout_ms = 60_000;
+    config.limits.query_memory_budget_bytes = 1024 * 1024;
+    config.limits.cte_recursion_depth = usize::MAX;
+    let fixture = sql_fixture_with_config("recursion-memory", &[], config);
 
     // Act
     let error = fixture

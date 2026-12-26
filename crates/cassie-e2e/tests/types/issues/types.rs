@@ -344,7 +344,7 @@ fn should_find_a_composite_type_whose_name_has_capitals() {
 
 /// Refs #2607.
 #[test]
-fn should_refuse_casts_that_do_not_exist() {
+fn should_refuse_only_the_casts_that_postgresql_refuses() {
     // Arrange
     let mut database = Database::with(&[]);
     let script = [

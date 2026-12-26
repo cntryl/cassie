@@ -185,7 +185,7 @@ fn should_reject_unique_using_index_name_that_belongs_to_another_object() {
 
 /// Refs #2101.
 #[test]
-fn should_keep_a_cast_of_an_index_expression_when_its_column_changes_type() {
+fn should_not_keep_a_same_type_cast_in_an_index_expression_when_its_column_changes_type() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE ab (id INT, v INT)",
@@ -194,7 +194,8 @@ fn should_keep_a_cast_of_an_index_expression_when_its_column_changes_type() {
     let script = [
         sql("ALTER TABLE ab ALTER COLUMN v TYPE NUMERIC").completes("ALTER TABLE"),
         sql("INSERT INTO ab VALUES (1, 2.3)").completes("INSERT 0 1"),
-        sql("INSERT INTO ab VALUES (2, 2.4)").fails("23505"),
+        // PostgreSQL 19 stores `abs(v)`, so the two values stay distinct.
+        sql("INSERT INTO ab VALUES (2, 2.4)").completes("INSERT 0 1"),
     ];
 
     // Act

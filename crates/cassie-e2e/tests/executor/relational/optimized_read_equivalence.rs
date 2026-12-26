@@ -40,26 +40,35 @@ fn should_preserve_typed_row_identity_range_predicates_with_limit() {
             "INSERT INTO keyset_types VALUES ('a'),('b'),('c')",
         );
         // Act
-        for (bound, params) in [
-            ("0", vec![]),
+        let outcomes = [
             ("NULL", vec![]),
-            ("$1", vec![Value::Int64(0)]),
             ("$1", vec![Value::Null]),
-        ] {
-            for direction in ["ASC", "DESC"] {
+            ("0", vec![]),
+            ("$1", vec![Value::Int64(0)]),
+        ]
+        .map(|(bound, params)| {
+            ["ASC", "DESC"].map(|direction| {
                 let statement = format!(
                     "SELECT v FROM keyset_types WHERE _id >= {bound} ORDER BY _id {direction}"
                 );
-                let baseline = cassie
-                    .execute_sql(session, &statement, params.clone())
-                    .expect("baseline");
-                let bounded = cassie
-                    .execute_sql(session, &format!("{statement} LIMIT 10"), params.clone())
-                    .expect("bounded");
-                // Assert
-                assert!(baseline.rows().is_empty(), "{statement}");
-                assert_eq!(bounded.rows(), baseline.rows(), "{statement}");
-            }
+                ["", " LIMIT 10"].map(|limit| {
+                    cassie
+                        .execute_sql(session, &format!("{statement}{limit}"), params.clone())
+                        .map(|result| result.rows().to_vec())
+                        .map_err(|error| error.to_string())
+                })
+            })
+        });
+
+        // Assert
+        let [null_literal, null_parameter, number_literal, number_parameter] = outcomes;
+        for [baseline, bounded] in null_literal.into_iter().chain(null_parameter) {
+            assert_eq!(baseline, Ok(Vec::new()));
+            assert_eq!(bounded, baseline);
+        }
+        for [baseline, bounded] in number_literal.into_iter().chain(number_parameter) {
+            assert!(baseline.is_err(), "{baseline:?}");
+            assert_eq!(bounded, baseline);
         }
     });
 }

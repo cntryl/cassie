@@ -83,7 +83,7 @@ fn should_return_the_position_of_a_match_with_regexp_instr() {
         sql("SELECT regexp_instr(NULL, 'a'), regexp_instr('a.b', '.', 1, 2, 0, 'q')")
             .returns(&["NULL|0"]),
         sql(
-            "SELECT regexp_instr('abc', ''), regexp_instr('abc', 'b', 1, 1, 0, '', 1), \
+            "SELECT regexp_instr('abc', ''), regexp_instr('abc', 'b', 1, 1, 0, '', 2), \
              regexp_instr('abc', '(b)', 1, 1, 0, '', 0)",
         )
         .returns(&["1|0|2"]),

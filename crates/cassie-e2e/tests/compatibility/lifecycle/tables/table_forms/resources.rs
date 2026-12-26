@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_skip_missing_table_drop_in_fresh_memory_storage() {
     // Arrange

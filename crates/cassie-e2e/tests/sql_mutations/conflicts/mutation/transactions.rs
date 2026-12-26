@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_rollback_update_cte_when_its_outer_insert_hits_a_unique_conflict() {
     // Arrange

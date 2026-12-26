@@ -1,6 +1,7 @@
+use super::*;
 // PostgreSQL 18.6 parity for Bind validation order and binary parameter widths.
 
-fn run_bind(
+pub(super) fn run_bind(
     sql: &str,
     parameter_types: &[i32],
     parameter_formats: &[i16],
@@ -28,7 +29,7 @@ fn run_bind(
     })
 }
 
-fn assert_error(frames: &[WireFrame], sqlstate: &str, message: &str) {
+pub(super) fn assert_error(frames: &[WireFrame], sqlstate: &str, message: &str) {
     assert_eq!(
         support::error_code(frames).as_deref(),
         Some(sqlstate),
@@ -84,10 +85,7 @@ fn should_check_parameter_count_before_result_formats() {
 #[test]
 fn should_report_binary_parameter_width_errors_like_postgresql() {
     // Arrange
-    const EXCESS: (&str, &str) = (
-        "22P03",
-        "incorrect binary data format in bind parameter 1",
-    );
+    const EXCESS: (&str, &str) = ("22P03", "incorrect binary data format in bind parameter 1");
     const SHORT: (&str, &str) = ("08P01", "insufficient data left in message");
     let cases: [(i32, usize, (&str, &str)); 21] = [
         (23, 5, EXCESS),
@@ -133,7 +131,7 @@ fn should_report_binary_parameter_width_errors_like_postgresql() {
     }
 }
 
-fn run_copy_fail(message: &[u8]) -> Vec<WireFrame> {
+pub(super) fn run_copy_fail(message: &[u8]) -> Vec<WireFrame> {
     runtime().block_on(async {
         let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");
         cassie.startup().expect("startup");
@@ -199,7 +197,11 @@ fn should_report_valid_copy_fail_message_as_query_canceled() {
 fn should_accept_non_finite_float_array_text_parameters() {
     // Arrange
     let cases: [(i32, &[u8], &str); 3] = [
-        (1_022, b"{NaN,Infinity,-Infinity}", "{NaN,Infinity,-Infinity}"),
+        (
+            1_022,
+            b"{NaN,Infinity,-Infinity}",
+            "{NaN,Infinity,-Infinity}",
+        ),
         (1_021, b"{NaN,-inf}", "{NaN,-Infinity}"),
         (1_022, b"{1.5,NULL}", "{1.5,NULL}"),
     ];

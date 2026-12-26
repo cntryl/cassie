@@ -10,13 +10,17 @@ use super::support_sql as support;
 use super::support_time_series_evidence::TimeSeriesWidthEvidence;
 use support::*;
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
-include!("errors.rs");
+#[path = "errors.rs"]
+mod errors_cases;
 
-include!("restart.rs");
+#[path = "restart.rs"]
+mod restart_cases;
 
-include!("parameters.rs");
+#[path = "parameters.rs"]
+mod parameters_cases;
 
 fn same_second_event_amounts(
     cassie: &Cassie,

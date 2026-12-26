@@ -4,6 +4,8 @@ use cassie::types::Value;
 
 use crate::support_sql_fixture::sql_fixture;
 
-include!("nulls.rs");
+#[path = "nulls.rs"]
+mod nulls_cases;
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;

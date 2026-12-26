@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_return_statistical_regression_aggregate_values() {
     // Arrange

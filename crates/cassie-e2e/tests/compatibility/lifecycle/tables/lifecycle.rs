@@ -1,3 +1,4 @@
 use super::*;
 
-include!("lifecycle/semantics.rs");
+#[path = "lifecycle/semantics.rs"]
+mod lifecycle_semantics;

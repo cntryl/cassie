@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_concatenate_text_with_non_text_scalar_values() {
     // Arrange

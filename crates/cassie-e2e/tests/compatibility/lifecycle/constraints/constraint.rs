@@ -1,9 +1,13 @@
 use super::*;
 
-include!("constraint/errors.rs");
+#[path = "constraint/errors.rs"]
+mod constraint_errors;
 
-include!("constraint/nulls.rs");
+#[path = "constraint/nulls.rs"]
+mod constraint_nulls;
 
-include!("constraint/semantics.rs");
+#[path = "constraint/semantics.rs"]
+mod constraint_semantics;
 
-include!("constraint/transactions.rs");
+#[path = "constraint/transactions.rs"]
+mod constraint_transactions;

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_change_an_existing_sequence_to_smallint_with_postgres_default_bounds() {
     // Arrange

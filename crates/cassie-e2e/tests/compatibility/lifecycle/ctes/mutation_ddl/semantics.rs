@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_attach_a_non_modifying_cte_to_update() {
     // Arrange

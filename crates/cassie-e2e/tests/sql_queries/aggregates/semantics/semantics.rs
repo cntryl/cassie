@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_execute_grouped_count_query() {
     // Arrange
@@ -119,7 +120,7 @@ fn should_execute_basic_numeric_aggregates_query() {
 #[test]
 fn should_apply_distinct_filter_to_grouped_aggregates() {
     // Arrange
-    let fixture = super::support_sql_fixture::sql_fixture(
+    let fixture = crate::support_sql_fixture::sql_fixture(
             "aggregate_local_distinct_filter",
             &[
                 "CREATE TABLE aggregate_local_options (team TEXT, sku TEXT, amount INT, enabled BOOLEAN)",
@@ -153,7 +154,7 @@ fn should_apply_distinct_filter_to_grouped_aggregates() {
 #[test]
 fn should_apply_order_by_inside_string_aggregate() {
     // Arrange
-    let fixture = super::support_sql_fixture::sql_fixture(
+    let fixture = crate::support_sql_fixture::sql_fixture(
             "aggregate_local_order_by",
             &[
                 "CREATE TABLE aggregate_local_order (team TEXT, sku TEXT, amount INT)",
@@ -185,7 +186,7 @@ fn should_apply_order_by_inside_string_aggregate() {
 #[test]
 fn should_return_statistical_aggregate_values_for_float_inputs() {
     // Arrange
-    let fixture = super::support_sql_fixture::sql_fixture(
+    let fixture = crate::support_sql_fixture::sql_fixture(
             "aggregate_boolean_statistics",
             &[
                 "CREATE TABLE aggregate_statistical_inputs (value FLOAT, keep BOOLEAN)",
@@ -236,7 +237,7 @@ fn should_return_statistical_aggregate_values_for_float_inputs() {
 #[test]
 fn should_execute_ordered_set_rank_aggregate_family() {
     // Arrange
-    let fixture = super::support_sql_fixture::sql_fixture(
+    let fixture = crate::support_sql_fixture::sql_fixture(
         "aggregate_ordered_hypothetical",
         &[
             "CREATE TABLE aggregate_ordered_inputs (x INT)",
@@ -481,7 +482,7 @@ fn should_filter_grouped_rows_with_having() {
 #[test]
 fn should_report_each_unaliased_aggregate_sharing_a_function_name() {
     // Arrange
-    let fixture = super::support_sql_fixture::sql_fixture(
+    let fixture = crate::support_sql_fixture::sql_fixture(
         "aggregate_same_name_outputs",
         &[
             "CREATE TABLE t (k INT, v INT)",
@@ -510,7 +511,7 @@ fn should_report_each_unaliased_aggregate_sharing_a_function_name() {
 #[test]
 fn should_report_each_unaliased_aggregate_from_column_batch_summaries() {
     // Arrange
-    let fixture = super::support_sql_fixture::sql_fixture(
+    let fixture = crate::support_sql_fixture::sql_fixture(
         "aggregate_same_name_column_batch",
         &[
             "CREATE TABLE tc (k INT, v INT)",
@@ -541,7 +542,7 @@ fn should_report_each_unaliased_aggregate_from_column_batch_summaries() {
 #[test]
 fn should_report_aggregate_value_when_a_column_shares_its_name() {
     // Arrange
-    let fixture = super::support_sql_fixture::sql_fixture(
+    let fixture = crate::support_sql_fixture::sql_fixture(
         "aggregate_column_name_collision",
         &[
             "CREATE TABLE t2 (sum INT, x INT)",

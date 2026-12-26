@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_bind_altered_check_constraint_to_declared_column_case() {
     // Arrange

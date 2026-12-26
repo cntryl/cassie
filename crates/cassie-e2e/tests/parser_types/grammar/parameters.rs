@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_bind_double_precision_type_names_in_casts() {
     // Arrange
@@ -44,10 +45,13 @@ fn should_bind_chained_qualified_type_modifier_casts() {
 
     // Assert
     let result = result.expect("qualified typmod cast chain matches nested CAST");
-    assert_eq!(result.rows(), &[vec![
-        Value::String("1.23".to_owned()),
-        Value::String("1.23".to_owned()),
-    ]]);
+    assert_eq!(
+        result.rows(),
+        &[vec![
+            Value::String("1.23".to_owned()),
+            Value::String("1.23".to_owned()),
+        ]]
+    );
     assert_eq!(result.columns()[0].type_oid, 25);
     assert_eq!(result.columns()[1].type_oid, 25);
 }
@@ -84,9 +88,14 @@ fn should_reject_legacy_type_aliases_in_sql_type_positions_given_array_suffixes(
         .into_iter()
         .filter_map(|(sql, alias, result)| match result {
             Err(cassie_runtime::CassieError::Unsupported(message))
-                if message == format!("unsupported data type '{alias}'") => None,
+                if message == format!("unsupported data type '{alias}'") =>
+            {
+                None
+            }
             Ok(result) => Some(format!("{sql}: unexpectedly accepted {result:?}")),
-            Err(error) => Some(format!("{sql}: expected unsupported alias rejection, got {error}")),
+            Err(error) => Some(format!(
+                "{sql}: expected unsupported alias rejection, got {error}"
+            )),
         })
         .collect::<Vec<_>>();
     assert!(

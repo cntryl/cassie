@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_bind_split_part_parameters_with_text_descriptor() {
     // Arrange

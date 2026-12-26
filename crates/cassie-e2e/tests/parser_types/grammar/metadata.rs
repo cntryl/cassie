@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_map_float_precision_boundaries_to_postgres_type_oids() {
     // Arrange
@@ -31,19 +32,21 @@ fn should_map_float_precision_boundaries_to_postgres_type_oids() {
     ];
     let failures = cases
         .iter()
-        .filter_map(|(sql, expected_oid, expected_value)| match fixture.execute(sql) {
-            Ok(result)
-                if result.rows() == [vec![expected_value.clone()]]
-                    && result.columns()[0].type_oid == *expected_oid =>
-            {
-                None
-            }
-            Ok(result) => Some(format!(
+        .filter_map(
+            |(sql, expected_oid, expected_value)| match fixture.execute(sql) {
+                Ok(result)
+                    if result.rows() == [vec![expected_value.clone()]]
+                        && result.columns()[0].type_oid == *expected_oid =>
+                {
+                    None
+                }
+                Ok(result) => Some(format!(
                 "{sql}: expected oid {expected_oid} and value {expected_value:?}, got {:?} / {}",
                 result.rows(), result.columns()[0].type_oid
             )),
-            Err(error) => Some(format!("{sql}: {error}")),
-        })
+                Err(error) => Some(format!("{sql}: {error}")),
+            },
+        )
         .collect::<Vec<_>>();
 
     // Assert
@@ -94,9 +97,8 @@ fn should_apply_float_precision_type_selection_to_declared_columns() {
         .expect("values insert through both selected float representations");
 
     // Act
-    let result = fixture.execute(
-        "SELECT single_precision, double_precision FROM float_precision_declarations",
-    );
+    let result = fixture
+        .execute("SELECT single_precision, double_precision FROM float_precision_declarations");
 
     // Assert
     let result = result.expect("declared FLOAT precisions remain readable");

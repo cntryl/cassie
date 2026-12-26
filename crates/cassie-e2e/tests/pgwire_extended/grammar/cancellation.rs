@@ -1,6 +1,7 @@
-const TABLESAMPLE_PHASE_LIMIT: Duration = Duration::from_secs(5);
+use super::*;
+pub(super) const TABLESAMPLE_PHASE_LIMIT: Duration = Duration::from_secs(5);
 
-async fn read_tablesample_phase(
+pub(super) async fn read_tablesample_phase(
     reader: &mut (impl tokio::io::AsyncRead + Unpin),
     phase: &str,
 ) -> Vec<(u8, Vec<u8>)> {
@@ -12,7 +13,11 @@ async fn read_tablesample_phase(
     .unwrap_or_else(|error| panic!("TABLESAMPLE {phase} timed out before ReadyForQuery: {error}"))
 }
 
-async fn cancel_tablesample_query(addr: std::net::SocketAddr, process_id: i32, secret_key: i32) {
+pub(super) async fn cancel_tablesample_query(
+    addr: std::net::SocketAddr,
+    process_id: i32,
+    secret_key: i32,
+) {
     use tokio::io::AsyncReadExt as _;
 
     tokio::time::timeout(TABLESAMPLE_PHASE_LIMIT, async {
@@ -96,7 +101,8 @@ fn should_cancel_tablesample_filter_without_partial_rows_or_stale_state() {
         .await;
         let baseline = read_tablesample_phase(&mut reader, "baseline query").await;
 
-        let (_pause, entered, resume) = cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
+        let (_pause, entered, resume) =
+            cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
         wire::write_frames(
             &mut writer,
             vec![wire::simple_query_frame(

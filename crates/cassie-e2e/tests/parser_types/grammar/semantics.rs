@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_accept_postgres_float_type_aliases() {
     // Arrange
@@ -24,20 +25,22 @@ fn should_accept_postgres_float_type_aliases() {
     ];
     let failures = cases
         .iter()
-        .filter_map(|(sql, expected_values, expected_oid)| match fixture.execute(sql) {
-            Ok(result)
-                if result.rows() == [expected_values.clone()]
-                    && result.columns()[0].type_oid == *expected_oid =>
-            {
-                None
-            }
-            Ok(result) => Some(format!(
+        .filter_map(
+            |(sql, expected_values, expected_oid)| match fixture.execute(sql) {
+                Ok(result)
+                    if result.rows() == [expected_values.clone()]
+                        && result.columns()[0].type_oid == *expected_oid =>
+                {
+                    None
+                }
+                Ok(result) => Some(format!(
                 "{sql}: expected oid {expected_oid} and values {expected_values:?}, got {:?} / {}",
                 result.rows(),
                 result.columns()[0].type_oid
             )),
-            Err(error) => Some(format!("{sql}: {error}")),
-        })
+                Err(error) => Some(format!("{sql}: {error}")),
+            },
+        )
         .collect::<Vec<_>>();
 
     // Assert
@@ -216,7 +219,9 @@ fn should_ignore_collation_keywords_inside_expression_comments() {
 
     // Assert
     assert_eq!(
-        result.expect("commented collation keyword is ignored").rows(),
+        result
+            .expect("commented collation keyword is ignored")
+            .rows(),
         &[vec![Value::Bool(true)]]
     );
 }

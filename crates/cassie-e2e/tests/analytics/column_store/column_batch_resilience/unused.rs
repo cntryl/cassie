@@ -1,10 +1,11 @@
+use super::*;
 /// Too small for every row of the table at once, large enough to filter them
 /// one at a time.
-const UNUSED_INDEX_BUDGET: usize = 128 * 1024;
+pub(super) const UNUSED_INDEX_BUDGET: usize = 128 * 1024;
 
 /// An amount table of 2,000 rows whose column index a restore from an earlier
 /// version left unused.
-fn unused_index_fixture(table: &str) -> AmountFixture {
+pub(super) fn unused_index_fixture(table: &str) -> AmountFixture {
     let fixture = amount_fixture_with_rows(table, 2_000);
     let (key, metadata) = metadata_entry(&fixture);
     let mut raw =
@@ -14,7 +15,7 @@ fn unused_index_fixture(table: &str) -> AmountFixture {
     fixture
 }
 
-fn amount_fixture_with_rows(table: &str, rows: usize) -> AmountFixture {
+pub(super) fn amount_fixture_with_rows(table: &str, rows: usize) -> AmountFixture {
     let path = data_dir(table);
     let cassie = support::new_in_memory_cassie().expect("create Cassie");
     let session = cassie.create_session("tester", None);
@@ -39,7 +40,7 @@ fn amount_fixture_with_rows(table: &str, rows: usize) -> AmountFixture {
     }
 }
 
-fn amounts_within_budget(fixture: &AmountFixture, sql: &str) -> Vec<i64> {
+pub(super) fn amounts_within_budget(fixture: &AmountFixture, sql: &str) -> Vec<i64> {
     let limits = cassie::config::CassieRuntimeLimits {
         query_memory_budget_bytes: UNUSED_INDEX_BUDGET,
         ..cassie::config::CassieRuntimeLimits::default()

@@ -47,4 +47,5 @@ fn should_round_trip_multidimensional_nondefault_bounds_in_binary_format() {
     }
 }
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;

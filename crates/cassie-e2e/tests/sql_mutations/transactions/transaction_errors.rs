@@ -181,7 +181,11 @@ fn start_deadlock_wait_cycle(fixture: &SqlFixture) -> DeadlockWaitCycle {
     }
 }
 
-include!("transaction_errors/transaction_state.rs");
-include!("transaction_errors/unique_conflicts.rs");
-include!("transaction_errors/deadlock_recovery.rs");
-include!("transaction_errors/transactional_ddl.rs");
+#[path = "transaction_errors/deadlock_recovery.rs"]
+mod deadlock_recovery;
+#[path = "transaction_errors/transaction_state.rs"]
+mod transaction_state;
+#[path = "transaction_errors/transactional_ddl.rs"]
+mod transactional_ddl;
+#[path = "transaction_errors/unique_conflicts.rs"]
+mod unique_conflicts;

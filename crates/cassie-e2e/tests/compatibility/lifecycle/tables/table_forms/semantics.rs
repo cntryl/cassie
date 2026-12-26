@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_table_like_from_a_missing_source_before_creating_the_target() {
     // Arrange
@@ -121,10 +122,7 @@ fn should_reject_generated_columns_but_accept_like_generated_as_a_noop() {
             .get(0);
 
         // Assert
-        let generated_column_state = db_error(&generated_column)
-            .code()
-            .code()
-            .to_owned();
+        let generated_column_state = db_error(&generated_column).code().code().to_owned();
         let generated_like_ok = generated_like.is_ok();
         drop(client);
         server.shutdown(connection).await;
@@ -364,13 +362,17 @@ fn should_preserve_materialized_view_names_when_rename_target_exists() {
             .batch_execute("CREATE MATERIALIZED VIEW compat_mv_rename AS SELECT 1 AS view_id")
             .await
             .expect("create materialized view before testing rename collision");
-        client.batch_execute("CREATE TABLE compat_mv_renamed (id INT)").await.expect("occupy destination relation name");
+        client
+            .batch_execute("CREATE TABLE compat_mv_renamed (id INT)")
+            .await
+            .expect("occupy destination relation name");
 
         // Act
         let result = client
             .batch_execute("ALTER MATERIALIZED VIEW compat_mv_rename RENAME TO compat_mv_renamed")
             .await;
-        let error = result.expect_err("materialized-view rename must reject a destination collision");
+        let error =
+            result.expect_err("materialized-view rename must reject a destination collision");
         let catalog = client
             .query_one(
                 "SELECT count(*) FILTER (WHERE matviewname = 'compat_mv_rename'), \
@@ -831,7 +833,10 @@ fn should_track_materialized_view_rename_in_pg_matviews() {
             .await
             .expect("inspect renamed materialized-view catalog row");
 
-        let readable = client.query_one("SELECT view_id FROM compat_mv_renamed", &[]).await.expect("renamed output stays readable");
+        let readable = client
+            .query_one("SELECT view_id FROM compat_mv_renamed", &[])
+            .await
+            .expect("renamed output stays readable");
 
         // Assert
         assert_eq!(catalog.get::<_, String>(0), "compat_mv_renamed");

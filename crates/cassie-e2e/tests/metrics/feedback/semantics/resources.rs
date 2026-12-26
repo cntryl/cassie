@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_evict_runtime_feedback_when_retention_limit_is_exceeded() {
     // Arrange
@@ -21,7 +22,10 @@ fn should_evict_runtime_feedback_when_retention_limit_is_exceeded() {
         // Act
         cassie.execute_sql(&session, first_sql, vec![]).unwrap();
         cassie.execute_sql(&session, second_sql, vec![]).unwrap();
-        assert!(cassie.flush_runtime_feedback().is_ok(), "flush queued feedback");
+        assert!(
+            cassie.flush_runtime_feedback().is_ok(),
+            "flush queued feedback"
+        );
         let metrics = cassie.metrics();
         let persisted = cassie.midge.list_runtime_feedback_records().unwrap();
 

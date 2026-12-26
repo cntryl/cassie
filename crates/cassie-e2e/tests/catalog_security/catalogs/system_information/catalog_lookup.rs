@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_map_postgresql_character_encoding_names() {
     // Arrange

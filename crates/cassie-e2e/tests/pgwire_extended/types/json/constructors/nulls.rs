@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_omit_sql_null_values_in_unique_jsonb_object_aggregation() {
     // Arrange

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_accept_postgres_postfix_null_predicates() {
     // Arrange

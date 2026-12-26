@@ -14,9 +14,11 @@ use uuid::Uuid;
 use super::support_sql as support;
 use support::*;
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
-include!("errors.rs");
+#[path = "errors.rs"]
+mod errors_cases;
 
 fn assert_relation_already_exists(result: &Result<serde_json::Value, CassieError>) {
     assert!(matches!(
@@ -42,4 +44,5 @@ fn assert_table_integrity_constraints(constraints: &[FieldConstraint]) {
         .any(|constraint| constraint.default_value.is_some()));
 }
 
-include!("restart.rs");
+#[path = "restart.rs"]
+mod restart_cases;

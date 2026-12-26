@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_expose_updated_cte_rows_beside_the_original_statement_snapshot() {
     // Arrange

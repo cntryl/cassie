@@ -87,10 +87,14 @@ fn create_case_distinct_dml_fixture(cassie: &Cassie, session: &CassieSession) {
     );
 }
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
-include!("resources.rs");
+#[path = "resources.rs"]
+mod resources_cases;
 
-include!("parameters.rs");
+#[path = "parameters.rs"]
+mod parameters_cases;
 
-include!("restart.rs");
+#[path = "restart.rs"]
+mod restart_cases;

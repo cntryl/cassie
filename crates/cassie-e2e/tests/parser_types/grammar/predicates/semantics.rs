@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_filter_rows_with_a_tagged_dollar_quoted_constant() {
     // Arrange

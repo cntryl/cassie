@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_apply_nonpositive_substring_offsets_by_characters() {
     // Arrange

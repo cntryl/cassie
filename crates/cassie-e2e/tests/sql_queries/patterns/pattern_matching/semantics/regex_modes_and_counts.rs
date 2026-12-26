@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_apply_the_last_conflicting_regex_mode_flag() {
     // Arrange
@@ -10,7 +11,9 @@ fn should_apply_the_last_conflicting_regex_mode_flag() {
 
     // Assert
     assert_eq!(
-        result.expect("last conflicting regular-expression mode flag").rows(),
+        result
+            .expect("last conflicting regular-expression mode flag")
+            .rows(),
         &[vec![
             Value::Bool(false),
             Value::Bool(true),
@@ -78,7 +81,9 @@ fn should_count_the_longest_alternative_before_advancing() {
 
     // Assert
     assert_eq!(
-        result.expect("leftmost-longest regexp_count matches").rows(),
+        result
+            .expect("leftmost-longest regexp_count matches")
+            .rows(),
         &[vec![Value::Int64(2)]]
     );
 }
@@ -93,7 +98,9 @@ fn should_keep_leftmost_longest_count_selection_for_lazy_quantifiers() {
 
     // Assert
     assert_eq!(
-        result.expect("leftmost-longest lazy-quantifier count").rows(),
+        result
+            .expect("leftmost-longest lazy-quantifier count")
+            .rows(),
         &[vec![Value::Int64(1)]]
     );
 }
@@ -140,7 +147,9 @@ fn should_match_unicode_letters_with_the_regex_word_class() {
 
     // Assert
     assert_eq!(
-        result.expect("Unicode regular-expression word class").rows(),
+        result
+            .expect("Unicode regular-expression word class")
+            .rows(),
         &[vec![Value::Bool(true)]]
     );
 }
@@ -155,7 +164,9 @@ fn should_count_nonoverlapping_zero_width_regex_matches() {
 
     // Assert
     assert_eq!(
-        result.expect("non-overlapping zero-width regexp_count matches").rows(),
+        result
+            .expect("non-overlapping zero-width regexp_count matches")
+            .rows(),
         &[vec![Value::Int64(2)]]
     );
 }
@@ -225,7 +236,9 @@ fn should_return_zero_for_maximum_regexp_count_start_on_nonempty_text() {
 
     // Assert
     assert_eq!(
-        result.expect("maximum regexp_count start on nonempty text").rows(),
+        result
+            .expect("maximum regexp_count start on nonempty text")
+            .rows(),
         &[vec![Value::Int64(0), Value::Int64(0)]]
     );
 }
@@ -336,4 +349,3 @@ fn should_reject_nonpositive_regexp_count_start_positions() {
         CassieError::InvalidParameterValue(_)
     ));
 }
-

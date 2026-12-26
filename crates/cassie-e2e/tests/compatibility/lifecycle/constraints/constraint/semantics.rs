@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_protect_constraint_owned_index_until_constraint_drop() {
     // Arrange

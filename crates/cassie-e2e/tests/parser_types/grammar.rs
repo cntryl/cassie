@@ -11,34 +11,50 @@ mod integer_bitwise_operator_precedence;
 
 type ValuePredicate = fn(&Value) -> bool;
 
-include!("grammar/ddl/parameters.rs");
+#[path = "grammar/ddl/parameters.rs"]
+mod ddl_parameters;
 
-include!("grammar/parameters.rs");
+#[path = "grammar/parameters.rs"]
+mod grammar_parameters;
 
-include!("grammar/metadata.rs");
+#[path = "grammar/metadata.rs"]
+mod grammar_metadata;
 
-include!("grammar/semantics.rs");
+#[path = "grammar/semantics.rs"]
+mod grammar_semantics;
 
-include!("grammar/parameters/parameters.rs");
+#[path = "grammar/parameters/parameters.rs"]
+mod parameters_parameters;
 
-include!("grammar/functions/string/semantics.rs");
+#[path = "grammar/functions/string/semantics.rs"]
+mod string_semantics;
 
-include!("grammar/predicates/semantics.rs");
+#[path = "grammar/predicates/semantics.rs"]
+mod predicates_semantics;
 
-include!("grammar/operators/semantics.rs");
+#[path = "grammar/operators/semantics.rs"]
+mod operators_semantics;
 
-include!("grammar/patterns/semantics.rs");
+#[path = "grammar/patterns/semantics.rs"]
+mod patterns_semantics;
 
-include!("grammar/resources.rs");
+#[path = "grammar/resources.rs"]
+mod grammar_resources;
 
-include!("grammar/predicates/nulls.rs");
+#[path = "grammar/predicates/nulls.rs"]
+mod predicates_nulls;
 
-include!("grammar/relations/semantics.rs");
+#[path = "grammar/relations/semantics.rs"]
+mod relations_semantics;
 
-include!("grammar/types/numeric/semantics.rs");
+#[path = "grammar/types/numeric/semantics.rs"]
+mod numeric_semantics;
 
-include!("grammar/operators/binary.rs");
+#[path = "grammar/operators/binary.rs"]
+mod operators_binary;
 
-include!("grammar/functions/math/semantics.rs");
+#[path = "grammar/functions/math/semantics.rs"]
+mod math_semantics;
 
-include!("grammar/errors.rs");
+#[path = "grammar/errors.rs"]
+mod grammar_errors;

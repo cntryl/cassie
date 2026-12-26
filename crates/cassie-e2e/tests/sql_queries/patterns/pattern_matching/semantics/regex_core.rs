@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_match_posix_patterns_without_implicit_anchors() {
     // Arrange
@@ -25,9 +26,7 @@ fn should_ignore_nonexpression_regex_tokens() {
     let fixture = sql_fixture("issue-799-regex-operator-token-boundaries", &[]);
 
     // Act
-    let result = fixture.execute(
-        "SELECT 'a~b' = 'a~b', 'alpha' /* ~ ignored */ ~ 'ph'",
-    );
+    let result = fixture.execute("SELECT 'a~b' = 'a~b', 'alpha' /* ~ ignored */ ~ 'ph'");
 
     // Assert
     assert_eq!(
@@ -120,7 +119,9 @@ fn should_match_newlines_with_the_default_regular_expression_mode() {
 
     // Assert
     assert_eq!(
-        result.expect("default regex mode includes newline characters").rows(),
+        result
+            .expect("default regex mode includes newline characters")
+            .rows(),
         &[vec![
             Value::Bool(true),
             Value::Bool(true),
@@ -172,7 +173,9 @@ fn should_preserve_regex_class_quoting_while_excluding_newlines() {
 
     // Assert
     assert_eq!(
-        result.expect("quoted and Unicode negated-class boundaries").rows(),
+        result
+            .expect("quoted and Unicode negated-class boundaries")
+            .rows(),
         &[vec![
             Value::Bool(true),
             Value::Bool(false),
@@ -190,9 +193,8 @@ fn should_reject_incompatible_modes_for_quoted_regex_patterns() {
     let flags = ["qn", "nq", "qp", "qw", "qx"];
 
     // Act
-    let results = flags.map(|flags| {
-        fixture.execute(&format!("SELECT regexp_like('[^x]', '[^x]', '{flags}')"))
-    });
+    let results = flags
+        .map(|flags| fixture.execute(&format!("SELECT regexp_like('[^x]', '[^x]', '{flags}')")));
 
     // Assert
     for (flags, result) in flags.into_iter().zip(results) {
@@ -215,7 +217,9 @@ fn should_treat_regex_directors_as_literal_text_in_quoted_mode() {
 
     // Assert
     assert_eq!(
-        result.expect("quoted syntax keeps director prefixes literal").rows(),
+        result
+            .expect("quoted syntax keeps director prefixes literal")
+            .rows(),
         &[vec![
             Value::Bool(true),
             Value::Bool(false),
@@ -239,8 +243,14 @@ fn should_accept_quoted_regex_modes_after_conflicting_flags_are_reset() {
 
     // Assert
     assert_eq!(
-        result.expect("last mode flag restores compatible quoted syntax").rows(),
-        &[vec![Value::Bool(true), Value::Bool(true), Value::Bool(true)]]
+        result
+            .expect("last mode flag restores compatible quoted syntax")
+            .rows(),
+        &[vec![
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::Bool(true)
+        ]]
     );
 }
 
@@ -394,7 +404,9 @@ fn should_match_postgres_regex_newline_flag_matrix() {
 
     // Assert
     assert_eq!(
-        result.expect("PostgreSQL newline-sensitive anchor and dot behavior").rows(),
+        result
+            .expect("PostgreSQL newline-sensitive anchor and dot behavior")
+            .rows(),
         &[vec![
             Value::Bool(true),
             Value::Bool(true),
@@ -409,4 +421,3 @@ fn should_match_postgres_regex_newline_flag_matrix() {
         ]]
     );
 }
-

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_render_supported_constraint_definitions_from_pg_catalog_oids() {
     // Arrange

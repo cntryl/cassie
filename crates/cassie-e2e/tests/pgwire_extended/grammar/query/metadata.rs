@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_select_postgres_integer_literal_oids_at_the_signed_boundary() {
     // Arrange

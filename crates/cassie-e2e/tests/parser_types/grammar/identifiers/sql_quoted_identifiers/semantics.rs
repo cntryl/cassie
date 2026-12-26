@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_resolve_a_quoted_identifier_in_where_to_the_column() {
     with_users_table("quoted_ident_where", |cassie, session| {

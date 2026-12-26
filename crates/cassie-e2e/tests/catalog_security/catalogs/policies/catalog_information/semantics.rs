@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_no_policies_for_a_plain_table() {
     // Arrange

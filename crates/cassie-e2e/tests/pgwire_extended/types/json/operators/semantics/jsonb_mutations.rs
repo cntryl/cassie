@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_delete_a_jsonb_object_key_with_the_minus_operator() {
     // Arrange
@@ -108,12 +109,7 @@ fn should_infer_text_for_jsonb_deletion_parameters() {
 #[test]
 fn should_propagate_sql_null_for_jsonb_text_key_deletion() {
     // Arrange
-    let cycle = fixture::execute_cycle(
-        "SELECT NULL::JSONB - NULL::TEXT",
-        None,
-        0,
-        true,
-    );
+    let cycle = fixture::execute_cycle("SELECT NULL::JSONB - NULL::TEXT", None, 0, true);
 
     // Act
     let batches = fixture::run_cycles("issue-809-jsonb-delete-null", &[], vec![cycle]);
@@ -216,7 +212,6 @@ fn should_preserve_jsonb_object_key_order_after_text_key_deletion() {
                 .to_owned()
         )]]
     );
-
 }
 
 #[test]
@@ -258,4 +253,3 @@ fn should_preserve_jsonb_result_type_after_text_key_deletion() {
         vec![vec![Some("{\"b\": 2}".to_owned())]]
     );
 }
-

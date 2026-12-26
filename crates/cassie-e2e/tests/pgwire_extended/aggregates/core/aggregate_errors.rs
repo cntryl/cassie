@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_apply_primary_key_functional_dependency_for_grouped_aggregates() {
     // Arrange

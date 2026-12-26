@@ -46,18 +46,26 @@ fn run_invalid_percentile_and_recovery() -> Vec<Frames> {
     batches
 }
 
-include!("bit_bytea/aggregate_type_and_window_boundaries/nulls.rs");
+#[path = "bit_bytea/aggregate_type_and_window_boundaries/nulls.rs"]
+mod aggregate_type_and_window_boundaries_nulls;
 
-include!("ordered_set/aggregate_type_and_window_boundaries/metadata.rs");
+#[path = "ordered_set/aggregate_type_and_window_boundaries/metadata.rs"]
+mod aggregate_type_and_window_boundaries_metadata;
 
-include!("../statistics/aggregate_type_and_window_boundaries/semantics.rs");
+#[path = "../statistics/aggregate_type_and_window_boundaries/semantics.rs"]
+mod aggregate_type_and_window_boundaries_semantics;
 
-include!("ordered_set/aggregate_type_and_window_boundaries/nulls.rs");
+#[path = "ordered_set/aggregate_type_and_window_boundaries/nulls.rs"]
+mod ordered_set_aggregate_type_and_window_boundaries_nulls;
 
-include!("windows/aggregate_type_and_window_boundaries/nulls.rs");
+#[path = "windows/aggregate_type_and_window_boundaries/nulls.rs"]
+mod windows_aggregate_type_and_window_boundaries_nulls;
 
-include!("ordered_set/aggregate_type_and_window_boundaries/errors.rs");
+#[path = "ordered_set/aggregate_type_and_window_boundaries/errors.rs"]
+mod aggregate_type_and_window_boundaries_errors;
 
-include!("../sequences/aggregate_type_and_window_boundaries/semantics.rs");
+#[path = "../sequences/aggregate_type_and_window_boundaries/semantics.rs"]
+mod sequences_aggregate_type_and_window_boundaries_semantics;
 
-include!("statistical/aggregate_type_and_window_boundaries/semantics.rs");
+#[path = "statistical/aggregate_type_and_window_boundaries/semantics.rs"]
+mod statistical_aggregate_type_and_window_boundaries_semantics;

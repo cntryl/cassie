@@ -1,9 +1,15 @@
-include!("semantics/core_operators.rs");
+use super::*;
+#[path = "semantics/core_operators.rs"]
+mod core_operators;
 
-include!("semantics/jsonb_mutations.rs");
+#[path = "semantics/jsonb_mutations.rs"]
+mod jsonb_mutations;
 
-include!("semantics/array_and_extraction.rs");
+#[path = "semantics/array_and_extraction.rs"]
+mod array_and_extraction;
 
-include!("semantics/key_predicates.rs");
+#[path = "semantics/key_predicates.rs"]
+mod key_predicates;
 
-include!("semantics/document_functions.rs");
+#[path = "semantics/document_functions.rs"]
+mod document_functions;

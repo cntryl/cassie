@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_parse_escape_string_constants_with_postgres_backslash_rules() {
     // Arrange

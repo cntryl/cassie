@@ -1,4 +1,5 @@
-fn psql_probe_command(psql_bin: &str, connection: &str) -> Command {
+use super::*;
+pub(super) fn psql_probe_command(psql_bin: &str, connection: &str) -> Command {
     let mut command = Command::new(psql_bin);
     command.args([
         "-X",
@@ -93,7 +94,7 @@ fn psql_probe_command(psql_bin: &str, connection: &str) -> Command {
     command
 }
 
-fn assert_psql_probe(output: &ProbeOutput) {
+pub(super) fn assert_psql_probe(output: &ProbeOutput) {
     assert!(
         !output.timed_out,
         "psql timed out\nstdout:\n{}\nstderr:\n{}",

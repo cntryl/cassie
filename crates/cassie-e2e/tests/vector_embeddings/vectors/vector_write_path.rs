@@ -5,17 +5,14 @@ use cassie::types::{Value, Vector};
 use super::support_sql as support;
 use support::{data_dir, use_local_storage};
 
-mod publication_restart {
-    include!("../publication/restart.rs");
-}
+#[path = "../publication/restart.rs"]
+mod publication_restart;
 
-mod publication_orphans {
-    include!("../publication/orphans.rs");
-}
+#[path = "../publication/orphans.rs"]
+mod publication_orphans;
 
-mod cache_publication {
-    include!("../publication/cache.rs");
-}
+#[path = "../publication/cache.rs"]
+mod cache_publication;
 
 fn new_in_memory_vector_cassie() -> Cassie {
     let mut config = CassieRuntimeConfig::from_env().expect("runtime config");

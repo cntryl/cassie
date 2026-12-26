@@ -185,30 +185,44 @@ fn should_distinct_array_aggregate_inputs_before_ordering() {
     );
 }
 
-include!("../bounds_subscripts/nulls.rs");
+#[path = "../bounds_subscripts/nulls.rs"]
+mod bounds_subscripts_nulls;
 
-include!("../bounds_subscripts/semantics.rs");
+#[path = "../bounds_subscripts/semantics.rs"]
+mod bounds_subscripts_semantics;
 
-include!("../dml_identity/semantics.rs");
+#[path = "../dml_identity/semantics.rs"]
+mod dml_identity_semantics;
 
-include!("../functions/nulls.rs");
+#[path = "../functions/nulls.rs"]
+mod functions_nulls;
 
-include!("../index_queries/restart.rs");
+#[path = "../index_queries/restart.rs"]
+mod index_queries_restart;
 
-include!("../operators/nulls.rs");
+#[path = "../operators/nulls.rs"]
+mod operators_nulls;
 
-include!("../operators/semantics.rs");
+#[path = "../operators/semantics.rs"]
+mod operators_semantics;
 
-include!("../text_inputs/binary.rs");
+#[path = "../text_inputs/binary.rs"]
+mod text_inputs_binary;
 
-include!("../text_inputs/errors.rs");
+#[path = "../text_inputs/errors.rs"]
+mod text_inputs_errors;
 
-include!("../text_inputs/nulls.rs");
+#[path = "../text_inputs/nulls.rs"]
+mod text_inputs_nulls;
 
-include!("../text_inputs/parameters.rs");
+#[path = "../text_inputs/parameters.rs"]
+mod text_inputs_parameters;
 
-include!("../text_inputs/resources.rs");
+#[path = "../text_inputs/resources.rs"]
+mod text_inputs_resources;
 
-include!("../text_inputs/restart.rs");
+#[path = "../text_inputs/restart.rs"]
+mod text_inputs_restart;
 
-include!("../text_inputs/semantics.rs");
+#[path = "../text_inputs/semantics.rs"]
+mod text_inputs_semantics;

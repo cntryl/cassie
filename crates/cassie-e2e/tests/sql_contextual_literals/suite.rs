@@ -1,6 +1,8 @@
 use cassie::types::Value;
 use cassie_runtime::CassieError;
 
-include!("contracts/errors.rs");
+#[path = "contracts/errors.rs"]
+mod contracts_errors;
 
-include!("contracts/semantics.rs");
+#[path = "contracts/semantics.rs"]
+mod contracts_semantics;

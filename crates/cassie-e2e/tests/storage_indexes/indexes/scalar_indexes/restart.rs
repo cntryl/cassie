@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_covering_scalar_index_order_after_restart() {
     // Arrange
@@ -483,7 +484,11 @@ fn should_recover_partial_index_entries_after_committed_writes_on_restart() {
         panic!("expected textual plan");
     };
     restarted
-        .execute_sql(&session, "DROP INDEX sql_partial_index_entries_restart_idx", vec![])
+        .execute_sql(
+            &session,
+            "DROP INDEX sql_partial_index_entries_restart_idx",
+            vec![],
+        )
         .unwrap();
     let scanned_rows = restarted
         .execute_sql(

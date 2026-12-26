@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_copy_rows_into_a_quoted_dotted_relation() {
     // Arrange

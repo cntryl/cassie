@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_bind_like_escape_parameters_over_pgwire() {
     // Arrange
@@ -13,11 +14,7 @@ fn should_bind_like_escape_parameters_over_pgwire() {
             wire::sync_frame(),
         ]),
         Step::ThroughReady(vec![
-            wire::bind_frame(
-                "pattern_portal",
-                "pattern_parameters",
-                &["ab", "a!_%", "!"],
-            ),
+            wire::bind_frame("pattern_portal", "pattern_parameters", &["ab", "a!_%", "!"]),
             wire::describe_portal_frame("pattern_portal"),
             wire::execute_frame("pattern_portal"),
             wire::sync_frame(),
@@ -54,8 +51,5 @@ fn should_bind_like_escape_parameters_over_pgwire() {
         vec![16]
     );
     assert_eq!(wire::error_code(executed), None);
-    assert_eq!(
-        wire::data_rows(executed),
-        vec![vec![Some("t".to_owned())]]
-    );
+    assert_eq!(wire::data_rows(executed), vec![vec![Some("t".to_owned())]]);
 }

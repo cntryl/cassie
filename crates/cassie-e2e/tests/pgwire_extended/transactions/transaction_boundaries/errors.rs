@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_savepoints_in_an_implicit_segment() {
     // Arrange

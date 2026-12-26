@@ -4,8 +4,11 @@ use cassie::types::Value;
 
 use crate::support_sql_fixture::sql_fixture;
 
-include!("../joins/aggregate_window_oracle/semantics.rs");
+#[path = "../joins/aggregate_window_oracle/semantics.rs"]
+mod aggregate_window_oracle_semantics;
 
-include!("windows/aggregate_window_oracle/semantics.rs");
+#[path = "windows/aggregate_window_oracle/semantics.rs"]
+mod windows_aggregate_window_oracle_semantics;
 
-include!("windows/aggregate_window_oracle/nulls.rs");
+#[path = "windows/aggregate_window_oracle/nulls.rs"]
+mod aggregate_window_oracle_nulls;

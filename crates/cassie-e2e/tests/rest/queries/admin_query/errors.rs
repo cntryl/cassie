@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_unauthorized_access_to_admin_query_routes() {
     // Arrange

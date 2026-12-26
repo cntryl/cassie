@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_describe_namespace_identity_in_both_wire_formats() {
     // Arrange

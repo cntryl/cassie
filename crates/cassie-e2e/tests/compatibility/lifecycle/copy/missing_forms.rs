@@ -30,6 +30,8 @@ fn copy_command(frames: &[(u8, Vec<u8>)]) -> Option<String> {
         })
 }
 
-include!("missing_forms/binary.rs");
+#[path = "missing_forms/binary.rs"]
+mod missing_forms_binary;
 
-include!("missing_forms/semantics.rs");
+#[path = "missing_forms/semantics.rs"]
+mod missing_forms_semantics;

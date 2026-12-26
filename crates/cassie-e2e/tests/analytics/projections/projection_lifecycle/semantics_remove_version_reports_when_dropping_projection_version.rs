@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_remove_version_reports_when_dropping_projection_version() {
     // Arrange

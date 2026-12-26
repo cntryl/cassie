@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_resolve_regtype_aliases_with_nullable_lookup() {
     // Arrange

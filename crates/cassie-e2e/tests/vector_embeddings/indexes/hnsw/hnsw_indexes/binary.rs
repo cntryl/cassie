@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_store_hnsw_nodes_as_point_readable_binary_records() {
     // Arrange

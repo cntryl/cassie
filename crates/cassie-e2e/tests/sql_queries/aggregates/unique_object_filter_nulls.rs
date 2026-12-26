@@ -50,6 +50,8 @@ fn run_queries(label: &str, setup: &[&str], queries: &[&str]) -> Vec<Frames> {
     batches
 }
 
-include!("windows/unique_object_aggregate_filter_null/semantics.rs");
+#[path = "windows/unique_object_aggregate_filter_null/semantics.rs"]
+mod unique_object_aggregate_filter_null_semantics;
 
-include!("json/unique_object_aggregate_filter_null/errors.rs");
+#[path = "json/unique_object_aggregate_filter_null/errors.rs"]
+mod unique_object_aggregate_filter_null_errors;

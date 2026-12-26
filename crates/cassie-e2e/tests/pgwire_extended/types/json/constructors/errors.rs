@@ -73,29 +73,41 @@ fn unsigned_json_predicate_setup() -> Vec<(&'static str, Vec<Value>)> {
     ]
 }
 
-include!("nulls.rs");
+#[path = "nulls.rs"]
+mod nulls_cases;
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
-include!("../numeric_carriers/errors.rs");
+#[path = "../numeric_carriers/errors.rs"]
+mod numeric_carriers_errors;
 
-include!("../numeric_carriers/restart.rs");
+#[path = "../numeric_carriers/restart.rs"]
+mod numeric_carriers_restart;
 
-include!("../numeric_carriers/semantics.rs");
+#[path = "../numeric_carriers/semantics.rs"]
+mod numeric_carriers_semantics;
 
-include!("../operators/errors.rs");
+#[path = "../operators/errors.rs"]
+mod operators_errors;
 
-include!("../operators/metadata.rs");
+#[path = "../operators/metadata.rs"]
+mod operators_metadata;
 
-include!("../operators/nulls.rs");
+#[path = "../operators/nulls.rs"]
+mod operators_nulls;
 
-include!("../operators/semantics.rs");
+#[path = "../operators/semantics.rs"]
+mod operators_semantics;
 
-include!("../operators/concat.rs");
+#[path = "../operators/concat.rs"]
+mod concat;
 
-include!("../sql_json/semantics.rs");
+#[path = "../sql_json/semantics.rs"]
+mod sql_json_semantics;
 
-include!("../table_functions/semantics.rs");
+#[path = "../table_functions/semantics.rs"]
+mod table_functions_semantics;
 
 #[path = "../native_comparisons.rs"]
 mod native_comparisons;

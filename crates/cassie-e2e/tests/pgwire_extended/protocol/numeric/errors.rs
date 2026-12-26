@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_negative_scale_typmod_rounding_at_overflow() {
     // Arrange

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_decode_temporal_infinity_text_parameters() {
     // Arrange
@@ -154,11 +155,7 @@ fn should_bind_pg_catalog_qualified_temporal_casts_with_native_metadata() {
             wire::bind_frame(
                 "qualified_temporal_portal",
                 "qualified_temporal_casts",
-                &[
-                    "2001-02-16 20:38:40-05",
-                    "20:38:40-05",
-                    "12.345",
-                ],
+                &["2001-02-16 20:38:40-05", "20:38:40-05", "12.345"],
             ),
             wire::describe_portal_frame("qualified_temporal_portal"),
             wire::execute_frame("qualified_temporal_portal"),
@@ -245,7 +242,9 @@ fn should_read_text_temporal_parameters_as_the_session_does() {
     let sql = "SELECT $1 AS d, $2 AS ts, $3 AS tz, $4 AS ad, $5 AS atz";
     let steps = vec![
         Step::ThroughReady(vec![wire::simple_query_frame("SET DateStyle = 'ISO, DMY'")]),
-        Step::ThroughReady(vec![wire::simple_query_frame("SET TimeZone = 'America/New_York'")]),
+        Step::ThroughReady(vec![wire::simple_query_frame(
+            "SET TimeZone = 'America/New_York'",
+        )]),
         Step::ParseFlush(wire::parse_frame_with_types(
             "session_dates",
             sql,

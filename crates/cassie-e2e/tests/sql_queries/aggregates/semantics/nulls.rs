@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_ignore_null_values_for_basic_aggregates_query() {
     // Arrange
@@ -55,7 +56,7 @@ fn should_ignore_null_values_for_basic_aggregates_query() {
 #[test]
 fn should_return_null_for_empty_or_all_null_boolean_aggregate_inputs() {
     // Arrange
-    let fixture = super::support_sql_fixture::sql_fixture(
+    let fixture = crate::support_sql_fixture::sql_fixture(
         "aggregate_boolean_empty_null",
         &[
             "CREATE TABLE aggregate_boolean_inputs (flag BOOLEAN)",

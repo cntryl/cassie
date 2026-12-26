@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_compare_jsonb_column_with_json_string_literal() {
     // Arrange
@@ -220,7 +221,7 @@ fn should_compare_text_with_array_shaped_string_literal() {
     );
 }
 
-fn typed_literal_probe() -> (cassie::app::Cassie, cassie::app::CassieSession) {
+pub(super) fn typed_literal_probe() -> (cassie::app::Cassie, cassie::app::CassieSession) {
     let cassie = crate::support_sql::new_in_memory_cassie().expect("create Cassie");
     cassie.startup().expect("start Cassie");
     let session = cassie.create_session("tester", None);

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_encode_stored_empty_array_with_zero_dimensions() {
     // Arrange

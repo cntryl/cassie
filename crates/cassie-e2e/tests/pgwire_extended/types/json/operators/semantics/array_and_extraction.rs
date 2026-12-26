@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_count_elements_in_a_jsonb_array() {
     // Arrange
@@ -182,4 +183,3 @@ fn should_extract_nested_jsonb_scalars_as_text_with_the_path_text_operator() {
     fixture::assert_single_column_descriptors(frames, (25, -1, -1), 0, 2);
     assert_eq!(wire::data_rows(frames), vec![vec![Some("7".to_owned())]]);
 }
-

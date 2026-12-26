@@ -1,3 +1,4 @@
+use super::*;
 // PostgreSQL 18.6 types sum(bigint) as numeric, so a total beyond the int8
 // range is an exact result rather than an overflow (oracle-corrections.md).
 #[test]

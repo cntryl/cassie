@@ -976,4 +976,5 @@ fn should_default_vector_metric_to_cosine() {
     });
 }
 
-include!("drop_index.rs");
+#[path = "drop_index.rs"]
+mod drop_index;

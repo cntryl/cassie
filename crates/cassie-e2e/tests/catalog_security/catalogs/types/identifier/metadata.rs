@@ -71,4 +71,5 @@ fn should_preserve_regnamespace_oid_across_rollback_rename_drop() {
     assert_eq!(after_drop.rows(), vec![vec![Value::Bool(true)]]);
 }
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;

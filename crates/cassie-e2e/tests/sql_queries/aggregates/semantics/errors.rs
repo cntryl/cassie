@@ -1,8 +1,9 @@
+use super::*;
 #[test]
 fn should_preserve_vector_extrema_given_empty_and_filtered_inputs_when_other_overloads_are_rejected(
 ) {
     // Arrange
-    let fixture = super::support_sql_fixture::sql_fixture(
+    let fixture = crate::support_sql_fixture::sql_fixture(
         "aggregate_vector_extension_admission",
         &["CREATE TABLE aggregate_extension (v VECTOR(2), body JSON)"],
     );
@@ -97,7 +98,7 @@ fn should_reject_float_avg_that_overflows_to_infinity() {
 #[test]
 fn should_reject_filtered_column_batch_float_sum_overflow() {
     // Arrange
-    let fixture = super::support_sql_fixture::sql_fixture(
+    let fixture = crate::support_sql_fixture::sql_fixture(
         "aggregate_float_direct_overflow",
         &[
             "CREATE TABLE fd (id INT, v FLOAT)",
@@ -128,7 +129,7 @@ fn should_reject_filtered_column_batch_float_sum_overflow() {
 #[test]
 fn should_reject_numeric_aggregates_over_non_numeric_columns() {
     // Arrange
-    let fixture = super::support_sql_fixture::sql_fixture(
+    let fixture = crate::support_sql_fixture::sql_fixture(
         "aggregate_non_numeric_input",
         &[
             "CREATE TABLE agg (label TEXT, flag BOOLEAN)",
@@ -164,11 +165,11 @@ fn should_reject_numeric_aggregates_over_non_numeric_columns() {
 #[test]
 fn should_reject_sum_over_mixed_json_values() {
     // Arrange
-    let fixture = super::support_sql_fixture::sql_fixture(
+    let fixture = crate::support_sql_fixture::sql_fixture(
         "aggregate_mixed_input",
         &["CREATE TABLE mixed (id INT, amount JSON)"],
     );
-    let collection = super::support_sql::canonical_test_collection(&fixture.cassie, "mixed");
+    let collection = crate::support_sql::canonical_test_collection(&fixture.cassie, "mixed");
     fixture
         .cassie
         .midge

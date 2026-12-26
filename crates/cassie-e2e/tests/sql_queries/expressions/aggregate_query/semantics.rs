@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_group_by_a_select_output_alias() {
     // Arrange

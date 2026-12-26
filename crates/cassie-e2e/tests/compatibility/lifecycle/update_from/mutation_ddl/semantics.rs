@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_update_rows_from_a_joined_source() {
     // Arrange

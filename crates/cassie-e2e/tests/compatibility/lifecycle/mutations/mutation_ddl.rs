@@ -7,30 +7,44 @@ mod conflict_opclass_inference;
 #[path = "partial_index_predicate_inference.rs"]
 mod partial_index_predicate_inference;
 
-include!("../conflicts/mutation_ddl/parameters.rs");
+#[path = "../conflicts/mutation_ddl/parameters.rs"]
+mod mutation_ddl_parameters;
 
-include!("../conflicts/mutation_ddl/semantics.rs");
+#[path = "../conflicts/mutation_ddl/semantics.rs"]
+mod mutation_ddl_semantics;
 
-include!("../ctes/mutation_ddl/semantics.rs");
+#[path = "../ctes/mutation_ddl/semantics.rs"]
+mod ctes_mutation_ddl_semantics;
 
-include!("../delete_using/mutation_ddl/semantics.rs");
+#[path = "../delete_using/mutation_ddl/semantics.rs"]
+mod delete_using_mutation_ddl_semantics;
 
-include!("../indexes/mutation_ddl/semantics.rs");
+#[path = "../indexes/mutation_ddl/semantics.rs"]
+mod indexes_mutation_ddl_semantics;
 
-include!("../materialized_views/mutation_ddl/semantics.rs");
+#[path = "../materialized_views/mutation_ddl/semantics.rs"]
+mod materialized_views_mutation_ddl_semantics;
 
-include!("../merge/mutation_ddl/errors.rs");
+#[path = "../merge/mutation_ddl/errors.rs"]
+mod mutation_ddl_errors;
 
-include!("../merge/mutation_ddl/semantics.rs");
+#[path = "../merge/mutation_ddl/semantics.rs"]
+mod merge_mutation_ddl_semantics;
 
-include!("mutation_ddl/nulls.rs");
+#[path = "mutation_ddl/nulls.rs"]
+mod mutation_ddl_nulls;
 
-include!("mutation_ddl/restart.rs");
+#[path = "mutation_ddl/restart.rs"]
+mod mutation_ddl_restart;
 
-include!("../sequences/mutation_ddl/semantics.rs");
+#[path = "../sequences/mutation_ddl/semantics.rs"]
+mod sequences_mutation_ddl_semantics;
 
-include!("../truncate/mutation_ddl/nulls.rs");
+#[path = "../truncate/mutation_ddl/nulls.rs"]
+mod truncate_mutation_ddl_nulls;
 
-include!("../truncate/mutation_ddl/semantics.rs");
+#[path = "../truncate/mutation_ddl/semantics.rs"]
+mod truncate_mutation_ddl_semantics;
 
-include!("../update_from/mutation_ddl/semantics.rs");
+#[path = "../update_from/mutation_ddl/semantics.rs"]
+mod update_from_mutation_ddl_semantics;

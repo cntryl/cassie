@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_match_builtin_regcollation_identity() {
     // Arrange

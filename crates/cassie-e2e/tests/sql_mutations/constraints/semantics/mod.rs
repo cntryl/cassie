@@ -12,10 +12,14 @@ use cntryl_midge::{TransactionMode, WriteOptions};
 use super::support_sql as support;
 use support::*;
 
-include!("parameters.rs");
+#[path = "parameters.rs"]
+mod parameters_cases;
 
-include!("errors.rs");
+#[path = "errors.rs"]
+mod errors_cases;
 
-include!("nulls.rs");
+#[path = "nulls.rs"]
+mod nulls_cases;
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;

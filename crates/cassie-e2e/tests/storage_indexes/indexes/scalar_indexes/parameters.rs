@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_match_full_scan_for_non_finite_range_parameters_on_scalar_index() {
     // Arrange

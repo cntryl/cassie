@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_match_ascii_values_with_ilike_patterns() {
     // Arrange
@@ -83,7 +84,11 @@ fn should_apply_escape_clauses_to_ilike_predicates() {
     // Assert
     assert_eq!(
         result.expect("ILIKE with explicit escape character").rows(),
-        &[vec![Value::Bool(true), Value::Bool(true), Value::Bool(true)]]
+        &[vec![
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::Bool(true)
+        ]]
     );
 }
 
@@ -133,7 +138,9 @@ fn should_match_newlines_with_similar_to_wildcards() {
 
     // Assert
     assert_eq!(
-        result.expect("SIMILAR TO wildcards include newline characters").rows(),
+        result
+            .expect("SIMILAR TO wildcards include newline characters")
+            .rows(),
         &[vec![Value::Bool(true), Value::Bool(true)]]
     );
 }
@@ -150,7 +157,9 @@ fn should_preserve_similar_escape_metacharacter_semantics() {
 
     // Assert
     assert_eq!(
-        result.expect("SIMILAR TO escape and metacharacter semantics").rows(),
+        result
+            .expect("SIMILAR TO escape and metacharacter semantics")
+            .rows(),
         &[vec![
             Value::Bool(true),
             Value::Bool(true),
@@ -166,9 +175,8 @@ fn should_propagate_nulls_for_similar_inputs() {
     let fixture = sql_fixture("issue-799-similar-to-null-pattern", &[]);
 
     // Act
-    let result = fixture.execute(
-        "SELECT NULL SIMILAR TO 'x', 'x' SIMILAR TO NULL, 'x' SIMILAR TO 'x' ESCAPE NULL",
-    );
+    let result = fixture
+        .execute("SELECT NULL SIMILAR TO 'x', 'x' SIMILAR TO NULL, 'x' SIMILAR TO 'x' ESCAPE NULL");
 
     // Assert
     assert_eq!(
@@ -228,4 +236,3 @@ fn should_accept_postgres_like_operator_spellings() {
         ]]
     );
 }
-

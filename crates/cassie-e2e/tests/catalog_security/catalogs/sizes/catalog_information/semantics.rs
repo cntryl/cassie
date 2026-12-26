@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_exact_postgresql_value_sizes() {
     // Arrange

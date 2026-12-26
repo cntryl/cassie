@@ -213,7 +213,8 @@ async fn write_simple_query_and_read_frames(
     read_ready_frames(reader).await
 }
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
 async fn request_copy_from_stdin(reader: &mut PgwireReader<'_>, writer: &mut PgwireWriter<'_>) {
     tokio::io::AsyncWriteExt::write_all(
@@ -314,7 +315,8 @@ fn assert_simple_query_backend_frames(frames: &[WireFrame]) {
     assert_eq!(frames[3].1, vec![b'I']);
 }
 
-include!("nulls.rs");
+#[path = "nulls.rs"]
+mod nulls_cases;
 
 fn seed_copy_export_rows(cassie: &Cassie) {
     let session = cassie.create_session("tester", None);
@@ -374,10 +376,14 @@ fn assert_copy_out_response(frames: &[WireFrame], format: i16, columns: usize) {
     assert_eq!(frames.last().map(|frame| frame.0), Some(b'Z'));
 }
 
-include!("resources.rs");
+#[path = "resources.rs"]
+mod resources_cases;
 
-include!("binary.rs");
+#[path = "binary.rs"]
+mod binary_cases;
 
-include!("errors.rs");
+#[path = "errors.rs"]
+mod errors_cases;
 
-include!("cancellation.rs");
+#[path = "cancellation.rs"]
+mod cancellation;

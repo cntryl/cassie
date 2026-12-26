@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_created_table_default_expression() {
     // Arrange
@@ -114,7 +115,10 @@ fn should_accept_pretty_flag_given_pg_get_expr_when_describing_a_default() {
     // Assert
     assert_eq!(
         selected.rows(),
-        vec![vec![Value::String("7".to_owned()), Value::String("7".to_owned())]]
+        vec![vec![
+            Value::String("7".to_owned()),
+            Value::String("7".to_owned())
+        ]]
     );
 }
 
@@ -159,7 +163,10 @@ fn should_reject_non_boolean_pretty_flag_when_calling_pg_get_expr() {
     let result = fixture.execute("SELECT pg_get_expr('7', 0, 'true')");
 
     // Assert
-    assert_eq!(result.expect_err("reject a text pretty flag").sql_state(), "42883");
+    assert_eq!(
+        result.expect_err("reject a text pretty flag").sql_state(),
+        "42883"
+    );
 }
 
 #[test]
@@ -232,7 +239,12 @@ fn should_reject_incompatible_catalog_comparison_operands() {
     let result = fixture.execute("SELECT oid FROM pg_catalog.pg_class WHERE relname = true");
 
     // Assert
-    assert_eq!(result.expect_err("reject a text and boolean comparison").sql_state(), "42601");
+    assert_eq!(
+        result
+            .expect_err("reject a text and boolean comparison")
+            .sql_state(),
+        "42601"
+    );
 }
 
 #[test]

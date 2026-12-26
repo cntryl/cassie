@@ -1,10 +1,11 @@
+use super::*;
 #[test]
 fn should_drop_metrics_fixture_without_shutdown_timeout() {
     // Arrange
     let owning_fixture = should_report_operator_switch_failure_without_claiming_success;
 
     // Act
-    let captured = super::support_teardown_evidence::capture_warnings(owning_fixture);
+    let captured = crate::support_teardown_evidence::capture_warnings(owning_fixture);
 
     // Assert
     assert!(

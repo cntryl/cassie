@@ -142,11 +142,14 @@ pub(super) fn run_external_probe(
     }
 }
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
-include!("metadata.rs");
+#[path = "metadata.rs"]
+mod metadata_cases;
 
-include!("recovery.rs");
+#[path = "recovery.rs"]
+mod recovery_cases;
 
 #[path = "named_workflow.rs"]
 mod named_workflow;

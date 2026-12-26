@@ -71,6 +71,8 @@ fn should_reject_jsonb_set_lax_null_raise_without_partial_rows() {
     );
 }
 
-include!("nulls.rs");
+#[path = "nulls.rs"]
+mod nulls_cases;
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;

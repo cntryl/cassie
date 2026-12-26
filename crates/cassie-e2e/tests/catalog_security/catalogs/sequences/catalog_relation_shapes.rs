@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_describe_pg_sequence_columns() {
     // Arrange

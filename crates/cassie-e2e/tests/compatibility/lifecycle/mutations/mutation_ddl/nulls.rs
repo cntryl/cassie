@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_enforce_unique_nulls_not_distinct_index_semantics() {
     // Arrange

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_return_postgres_bitwise_aggregate_values() {
     // Arrange

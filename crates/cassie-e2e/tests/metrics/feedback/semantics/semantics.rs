@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_isolate_runtime_feedback_by_offset_shape() {
     // Arrange
@@ -264,7 +265,10 @@ fn should_partition_runtime_feedback_by_schema_epoch() {
         let second = cassie
             .feedback_record_for_diagnostics(&second_key)
             .expect("second schema epoch feedback");
-        assert!(cassie.flush_runtime_feedback().is_ok(), "flush queued feedback");
+        assert!(
+            cassie.flush_runtime_feedback().is_ok(),
+            "flush queued feedback"
+        );
         let persisted = cassie.midge.list_runtime_feedback_records().unwrap();
 
         // Assert

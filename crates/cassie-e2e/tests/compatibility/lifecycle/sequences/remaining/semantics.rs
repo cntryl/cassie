@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_create_sequence_options_when_if_not_exists_matches() {
     // Arrange

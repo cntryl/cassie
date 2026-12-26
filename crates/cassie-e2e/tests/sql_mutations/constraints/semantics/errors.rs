@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_altered_check_constraint_when_existing_row_violates_it() {
     // Arrange

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_apply_alter_sequence_increment_to_catalog_metadata() {
     // Arrange

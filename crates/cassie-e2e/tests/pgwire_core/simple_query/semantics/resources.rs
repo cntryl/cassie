@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_encode_table_csv_delimiter_null_force_quote_options() {
     // Arrange
@@ -158,9 +159,11 @@ fn should_recover_pgwire_after_an_over_budget_ordered_projection() {
     });
 }
 
-const DELETE_QUERY_BUDGET: usize = 256 * 1024;
+pub(super) const DELETE_QUERY_BUDGET: usize = 256 * 1024;
 
-async fn with_delete_query_budget<T>(run: impl AsyncFnOnce(tokio_postgres::Client) -> T) -> T {
+pub(super) async fn with_delete_query_budget<T>(
+    run: impl AsyncFnOnce(tokio_postgres::Client) -> T,
+) -> T {
     let config = CassieRuntimeConfig {
         password: crate::support_sql::test_root_password().to_owned(),
         limits: cassie::config::CassieRuntimeLimits {
@@ -200,7 +203,7 @@ async fn with_delete_query_budget<T>(run: impl AsyncFnOnce(tokio_postgres::Clien
     result
 }
 
-async fn stage_delete_budget_rows(client: &tokio_postgres::Client, table: &str) {
+pub(super) async fn stage_delete_budget_rows(client: &tokio_postgres::Client, table: &str) {
     let payload = "x".repeat(640);
     for first in (0..96).step_by(8) {
         let rows = (first..first + 8)

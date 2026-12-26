@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_missing_regclass_cast_with_undefined_table_sqlstate() {
     // Arrange

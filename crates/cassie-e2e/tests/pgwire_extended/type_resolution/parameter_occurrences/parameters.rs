@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_finalize_unknown_empty_output_as_text_before_describe() {
     // Arrange

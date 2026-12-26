@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_recover_ready_after_simple_query_error() {
     // Arrange

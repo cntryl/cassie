@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_deadline_exceeded_with_query_canceled_sqlstate() {
     // Arrange

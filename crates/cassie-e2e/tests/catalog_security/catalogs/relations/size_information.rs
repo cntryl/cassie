@@ -106,4 +106,5 @@ fn should_expose_pg_views_selected_definition_metadata() {
     );
 }
 
-include!("../sizes/size_information.rs");
+#[path = "../sizes/size_information.rs"]
+mod size_information;

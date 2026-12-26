@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_aggregate_jsonb_object_key_value_pairs() {
     // Arrange

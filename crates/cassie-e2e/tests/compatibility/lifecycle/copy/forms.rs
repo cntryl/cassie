@@ -37,8 +37,11 @@ fn copy_command(frames: &[(u8, Vec<u8>)]) -> Option<String> {
         })
 }
 
-include!("forms/nulls.rs");
+#[path = "forms/nulls.rs"]
+mod forms_nulls;
 
-include!("forms/resources.rs");
+#[path = "forms/resources.rs"]
+mod forms_resources;
 
-include!("forms/semantics.rs");
+#[path = "forms/semantics.rs"]
+mod forms_semantics;

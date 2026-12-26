@@ -3,8 +3,11 @@
 use crate::support_sql_fixture::sql_fixture;
 use cassie::types::Value;
 
-include!("../relations/catalog_lookup.rs");
+#[path = "../relations/catalog_lookup.rs"]
+mod catalog_lookup_cases;
 
-include!("../sizes/catalog_lookup.rs");
+#[path = "../sizes/catalog_lookup.rs"]
+mod sizes_catalog_lookup;
 
-include!("../system_information/catalog_lookup.rs");
+#[path = "../system_information/catalog_lookup.rs"]
+mod system_information_catalog_lookup;

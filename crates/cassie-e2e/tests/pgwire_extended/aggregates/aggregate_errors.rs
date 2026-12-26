@@ -15,7 +15,10 @@ mod boolean_value_semantics;
 #[path = "modifiers/distinct_order_by_argument.rs"]
 mod distinct_order_by_argument;
 
-include!("core/aggregate_errors.rs");
-include!("core/any_value.rs");
+#[path = "core/aggregate_errors.rs"]
+mod aggregate_errors;
+#[path = "core/any_value.rs"]
+mod any_value;
 
-include!("boolean/aggregate_errors.rs");
+#[path = "boolean/aggregate_errors.rs"]
+mod boolean_aggregate_errors;

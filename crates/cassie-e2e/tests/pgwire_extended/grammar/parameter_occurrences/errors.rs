@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_invalid_boolean_literals_during_parse() {
     // Arrange

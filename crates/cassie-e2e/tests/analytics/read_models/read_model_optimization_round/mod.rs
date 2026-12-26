@@ -207,6 +207,8 @@ fn assert_indexed_join_result(
     );
 }
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
-include!("resources.rs");
+#[path = "resources.rs"]
+mod resources_cases;

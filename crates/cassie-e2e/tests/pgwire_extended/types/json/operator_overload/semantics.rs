@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_distinguish_json_scalar_indexing_from_jsonb() {
     // Arrange
@@ -18,16 +19,34 @@ fn should_distinguish_json_scalar_indexing_from_jsonb() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    let description = frames.iter().find(|(tag, _)| *tag == b'T').expect("row description");
+    let description = frames
+        .iter()
+        .find(|(tag, _)| *tag == b'T')
+        .expect("row description");
     assert_eq!(
-        wire::parse_row_description(&description.1).iter().map(|column| column.type_oid).collect::<Vec<_>>(),
+        wire::parse_row_description(&description.1)
+            .iter()
+            .map(|column| column.type_oid)
+            .collect::<Vec<_>>(),
         vec![114, 114, 25, 114, 114, 3802, 3802, 25, 25, 3802, 25, 114]
     );
-    assert_eq!(wire::data_rows(frames), vec![vec![
-        None, None, None, None, None,
-        Some("1".to_owned()), Some("1".to_owned()), Some("1".to_owned()),
-        Some("abc".to_owned()), Some("null".to_owned()), None, Some("1".to_owned()),
-    ]]);
+    assert_eq!(
+        wire::data_rows(frames),
+        vec![vec![
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("1".to_owned()),
+            Some("1".to_owned()),
+            Some("1".to_owned()),
+            Some("abc".to_owned()),
+            Some("null".to_owned()),
+            None,
+            Some("1".to_owned()),
+        ]]
+    );
 }
 
 #[test]

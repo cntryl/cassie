@@ -47,4 +47,5 @@ fn should_aggregate_interval_values() {
     );
 }
 
-include!("../../types/temporal/temporal.rs");
+#[path = "../../types/temporal/temporal.rs"]
+mod temporal;

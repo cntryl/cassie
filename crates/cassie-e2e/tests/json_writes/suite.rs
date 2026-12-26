@@ -36,12 +36,17 @@ fn seed_valid_json_row(cassie: &Cassie, session: &CassieSession, table: &str) {
         .expect("insert valid JSON");
 }
 
-include!("contracts/semantics.rs");
+#[path = "contracts/semantics.rs"]
+mod contracts_semantics;
 
-include!("contracts/errors.rs");
+#[path = "contracts/errors.rs"]
+mod contracts_errors;
 
-include!("contracts/nulls_distinguish_json_document_null_from_sql_null.rs");
+#[path = "contracts/nulls_distinguish_json_document_null_from_sql_null.rs"]
+mod nulls_distinguish_json_document_null_from_sql_null;
 
-include!("contracts/restart.rs");
+#[path = "contracts/restart.rs"]
+mod contracts_restart;
 
-include!("contracts/nulls_apply_check_constraints_to_json_null_values.rs");
+#[path = "contracts/nulls_apply_check_constraints_to_json_null_values.rs"]
+mod nulls_apply_check_constraints_to_json_null_values;

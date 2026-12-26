@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_user_defined_collation_index_grouping_over_pgwire() {
     // Arrange

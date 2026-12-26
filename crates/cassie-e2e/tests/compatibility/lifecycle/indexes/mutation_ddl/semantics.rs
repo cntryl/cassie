@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_query_results_across_index_maintenance() {
     // Arrange

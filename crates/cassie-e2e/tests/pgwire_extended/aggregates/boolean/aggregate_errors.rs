@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_non_boolean_boolean_aggregate_arguments_with_42883() {
     // Arrange
@@ -74,7 +75,10 @@ fn should_reject_invalid_boolean_calls_given_wrong_types_literals_arity_and_star
             "{sql}"
         );
         assert!(!batches[0].iter().any(|(tag, _)| *tag == b'1'));
-        assert_eq!(wire::data_rows(&batches[0]), Vec::<Vec<Option<String>>>::new());
+        assert_eq!(
+            wire::data_rows(&batches[0]),
+            Vec::<Vec<Option<String>>>::new()
+        );
         assert_eq!(batches[1].last().map(|frame| frame.0), Some(b'Z'));
         assert_eq!(wire::error_code(&batches[2]), None);
         assert_eq!(

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_infer_standard_oids_for_array_binary_binds() {
     // Arrange

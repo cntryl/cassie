@@ -207,8 +207,11 @@ fn should_preserve_oid_integer_identity() {
     );
 }
 
-include!("nulls.rs");
+#[path = "nulls.rs"]
+mod nulls_cases;
 
-include!("restart.rs");
+#[path = "restart.rs"]
+mod restart_cases;
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;

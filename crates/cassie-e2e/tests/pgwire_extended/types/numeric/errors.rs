@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_numeric_bind_input_errors_with_postgresql_sqlstates() {
     // Arrange

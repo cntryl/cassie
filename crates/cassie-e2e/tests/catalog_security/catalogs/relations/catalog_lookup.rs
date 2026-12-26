@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_return_null_for_an_uncompressed_text_value() {
     // Arrange

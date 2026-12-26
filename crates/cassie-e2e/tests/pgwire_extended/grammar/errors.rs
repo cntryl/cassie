@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_conflicting_finite_builtin_collations_with_sqlstate_42p21() {
     // Arrange
@@ -175,14 +176,14 @@ fn should_report_mismatched_row_constructor_arity() {
     assert_eq!(wire::error_code(result).as_deref(), Some("42601"));
 }
 
-fn submitted_clause_position(sql: &str, clause: &str) -> String {
+pub(super) fn submitted_clause_position(sql: &str, clause: &str) -> String {
     let byte = sql
         .rfind(clause)
         .expect("expected error token in submitted SQL");
     (sql[..byte].chars().count() + 1).to_string()
 }
 
-fn diagnostic_field(fields: &[(char, String)], code: char) -> Option<&str> {
+pub(super) fn diagnostic_field(fields: &[(char, String)], code: char) -> Option<&str> {
     fields
         .iter()
         .find(|(field, _)| *field == code)

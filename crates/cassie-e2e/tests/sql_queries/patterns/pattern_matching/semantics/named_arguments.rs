@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_accept_named_arguments_for_regexp_like() {
     // Arrange
@@ -60,7 +61,9 @@ fn should_evaluate_pg_catalog_qualified_regex_function_aliases() {
 
     // Assert
     assert_eq!(
-        result.expect("qualified regular-expression function aliases").rows(),
+        result
+            .expect("qualified regular-expression function aliases")
+            .rows(),
         &[vec![
             Value::Bool(true),
             Value::Int64(2),
@@ -145,4 +148,3 @@ fn should_reject_unsupported_positional_regex_function_arities() {
         }
     }
 }
-

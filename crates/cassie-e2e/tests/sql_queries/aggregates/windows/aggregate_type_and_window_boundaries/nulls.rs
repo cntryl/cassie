@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_keep_empty_frames_visible_at_window_partition_boundaries() {
     // Arrange

@@ -1,7 +1,8 @@
-type WireFrames = [(u8, Vec<u8>)];
-type NamedWireStage<'a> = (&'a str, &'a WireFrames);
+use super::*;
+pub(super) type WireFrames = [(u8, Vec<u8>)];
+pub(super) type NamedWireStage<'a> = (&'a str, &'a WireFrames);
 
-fn assert_error_free_stages(context: &str, stages: &[NamedWireStage<'_>]) {
+pub(super) fn assert_error_free_stages(context: &str, stages: &[NamedWireStage<'_>]) {
     for (stage, frames) in stages {
         assert_eq!(
             wire::error_code(frames),
@@ -16,7 +17,7 @@ fn assert_error_free_stages(context: &str, stages: &[NamedWireStage<'_>]) {
     }
 }
 
-fn assert_binary_row_constructor_control(
+pub(super) fn assert_binary_row_constructor_control(
     parsed: &[(u8, Vec<u8>)],
     described: &[(u8, Vec<u8>)],
     executed: &[(u8, Vec<u8>)],
@@ -49,7 +50,7 @@ fn assert_binary_row_constructor_control(
     assert_eq!(&data_row.1[6..], &[1]);
 }
 
-fn assert_binary_row_subquery_result(
+pub(super) fn assert_binary_row_subquery_result(
     parsed: &[(u8, Vec<u8>)],
     described: &[(u8, Vec<u8>)],
     executed: &[(u8, Vec<u8>)],

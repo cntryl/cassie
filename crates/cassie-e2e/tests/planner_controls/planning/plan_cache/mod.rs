@@ -16,12 +16,17 @@ fn adaptive_execution_config() -> CassieRuntimeConfig {
     config
 }
 
-include!("parameters.rs");
+#[path = "parameters.rs"]
+mod parameters_cases;
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
-include!("errors.rs");
+#[path = "errors.rs"]
+mod errors_cases;
 
-include!("restart.rs");
+#[path = "restart.rs"]
+mod restart_cases;
 
-include!("transactions.rs");
+#[path = "transactions.rs"]
+mod transactions_cases;

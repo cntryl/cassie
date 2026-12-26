@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_created_relation_catalog_identities() {
     // Arrange

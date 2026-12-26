@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_builtin_function_result_identity_in_pg_proc() {
     // Arrange

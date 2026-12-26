@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_case_distinct_column_names_across_restart() {
     // Arrange

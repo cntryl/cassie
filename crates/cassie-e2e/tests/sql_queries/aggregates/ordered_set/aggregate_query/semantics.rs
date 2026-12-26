@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_return_multiple_fraction_percentiles_as_arrays() {
     // Arrange

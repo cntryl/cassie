@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_truncate_referencing_rows_with_cascade() {
     // Arrange

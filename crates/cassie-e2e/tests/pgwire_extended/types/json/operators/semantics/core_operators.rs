@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_evaluate_jsonpath_array_accessors_in_both_modes() {
     // Arrange
@@ -234,12 +235,8 @@ fn should_match_any_jsonb_object_key_from_a_text_array() {
         0,
         true,
     );
-    let invalid_operand = fixture::execute_cycle(
-        "SELECT '{\"a\":1}'::JSONB ?| TRUE",
-        None,
-        0,
-        true,
-    );
+    let invalid_operand =
+        fixture::execute_cycle("SELECT '{\"a\":1}'::JSONB ?| TRUE", None, 0, true);
 
     // Act
     let batches = fixture::run_cycles(
@@ -282,8 +279,14 @@ fn should_match_any_jsonb_object_key_from_a_text_array() {
         .iter()
         .find(|(tag, _)| *tag == b't')
         .expect("text-array operator ParameterDescription");
-    assert_eq!(wire::parse_parameter_description(&parameter_types.1), [1009]);
-    assert_eq!(wire::data_rows(parameter_frames), vec![vec![Some("t".to_owned())]]);
+    assert_eq!(
+        wire::parse_parameter_description(&parameter_types.1),
+        [1009]
+    );
+    assert_eq!(
+        wire::data_rows(parameter_frames),
+        vec![vec![Some("t".to_owned())]]
+    );
     assert_eq!(wire::error_code(&batches[2]).as_deref(), Some("42883"));
 }
 
@@ -339,8 +342,14 @@ fn should_require_every_jsonb_object_key_from_a_text_array() {
         .iter()
         .find(|(tag, _)| *tag == b't')
         .expect("text-array operator ParameterDescription");
-    assert_eq!(wire::parse_parameter_description(&parameter_types.1), [1009]);
-    assert_eq!(wire::data_rows(parameter_frames), vec![vec![Some("t".to_owned())]]);
+    assert_eq!(
+        wire::parse_parameter_description(&parameter_types.1),
+        [1009]
+    );
+    assert_eq!(
+        wire::data_rows(parameter_frames),
+        vec![vec![Some("t".to_owned())]]
+    );
 }
 
 #[test]
@@ -390,4 +399,3 @@ fn should_find_reserved_looking_jsonb_keys_by_existence() {
         vec![vec![Some("t".into()), Some("t".into())]]
     );
 }
-

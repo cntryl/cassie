@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_feedback_record_from_stale_schema_epoch() {
     // Arrange

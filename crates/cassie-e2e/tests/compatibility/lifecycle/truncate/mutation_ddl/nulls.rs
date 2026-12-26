@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_truncate_a_relation_to_an_empty_result() {
     // Arrange

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_smallint_sequence_type_limits() {
     // Arrange

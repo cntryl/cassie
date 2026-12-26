@@ -3,6 +3,8 @@ use serde_json::json;
 
 use crate::support_constraint_ingress::Fixture;
 
-include!("contracts/semantics.rs");
+#[path = "contracts/semantics.rs"]
+mod contracts_semantics;
 
-include!("contracts/errors.rs");
+#[path = "contracts/errors.rs"]
+mod contracts_errors;

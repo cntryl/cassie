@@ -2,6 +2,8 @@
 
 use super::{error_fields, run_script, wire, Step};
 
-include!("string/format/semantics.rs");
+#[path = "string/format/semantics.rs"]
+mod format_semantics;
 
-include!("string/format/errors.rs");
+#[path = "string/format/errors.rs"]
+mod format_errors;

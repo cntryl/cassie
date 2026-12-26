@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_recover_expression_rollup_after_restart() {
     // Arrange

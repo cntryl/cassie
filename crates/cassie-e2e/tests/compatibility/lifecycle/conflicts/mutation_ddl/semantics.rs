@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_return_prior_row_for_conflict_update() {
     // Arrange

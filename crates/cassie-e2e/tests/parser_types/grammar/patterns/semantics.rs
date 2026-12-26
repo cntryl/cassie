@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_resolve_unicode_escaped_identifiers() {
     // Arrange

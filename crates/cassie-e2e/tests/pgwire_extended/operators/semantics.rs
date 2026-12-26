@@ -1,4 +1,5 @@
-type QuantifiedCase = (
+use super::*;
+pub(super) type QuantifiedCase = (
     &'static str,
     &'static str,
     &'static str,
@@ -6,7 +7,7 @@ type QuantifiedCase = (
     Option<&'static str>,
 );
 
-fn assert_quantified_results(cases: &[QuantifiedCase], results: &[Vec<(u8, Vec<u8>)>]) {
+pub(super) fn assert_quantified_results(cases: &[QuantifiedCase], results: &[Vec<(u8, Vec<u8>)>]) {
     for ((scenario, quantifier, operator, sql, expected), result) in cases.iter().zip(results) {
         assert_eq!(
             wire::error_code(result),

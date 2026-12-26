@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_discover_scalar_array_families_with_postgresql_identities() {
     // Arrange
@@ -474,11 +475,19 @@ fn should_resolve_regnamespace_only_within_the_active_database() {
     // Assert
     assert_eq!(
         current.rows(),
-        &[vec![Value::Bool(true), Value::Bool(true), Value::Bool(true)]]
+        &[vec![
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::Bool(true)
+        ]]
     );
     assert_eq!(
         other.rows(),
-        &[vec![Value::Bool(true), Value::Bool(true), Value::Bool(true)]]
+        &[vec![
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::Bool(true)
+        ]]
     );
 }
 
@@ -790,9 +799,11 @@ fn should_keep_installed_vector_type_after_materialized_view_drop() {
     fixture
         .execute("DROP MATERIALIZED VIEW mv_type_projection")
         .expect("drop materialized view");
-    let after_drop = fixture.execute(
-        "SELECT oid, typname, typlen, typelem FROM pg_catalog.pg_type WHERE typname = 'vector'",
-    ).expect("type remains while extension is installed");
+    let after_drop = fixture
+        .execute(
+            "SELECT oid, typname, typlen, typelem FROM pg_catalog.pg_type WHERE typname = 'vector'",
+        )
+        .expect("type remains while extension is installed");
 
     // Assert
     assert_eq!(types.rows().len(), 1);
@@ -832,7 +843,8 @@ fn should_scope_unpopulated_materialized_view_vector_types_to_current_database()
         .execute_sql(&tenant, "CREATE TABLE mv_type_source (id INTEGER)", vec![])
         .expect("tenant source");
     fixture.cassie.execute_sql(&tenant, "CREATE MATERIALIZED VIEW mv_type_projection AS SELECT CAST(NULL AS VECTOR(13)) AS embedding FROM mv_type_source WITH NO DATA", vec![]).expect("tenant view");
-    let query = "SELECT oid, typname, typlen, typelem FROM pg_catalog.pg_type WHERE typname = 'vector'";
+    let query =
+        "SELECT oid, typname, typlen, typelem FROM pg_catalog.pg_type WHERE typname = 'vector'";
 
     // Act
     let current = fixture.execute(query).expect("original database registry");
@@ -862,7 +874,8 @@ fn should_retain_installed_vector_type_after_view_creation_rollback() {
     fixture.execute(
         "CREATE MATERIALIZED VIEW mv_rollback_projection AS SELECT CAST(NULL AS VECTOR(17)) AS embedding FROM mv_rollback_source WITH NO DATA",
     ).expect("transaction-owned materialized view");
-    let query = "SELECT oid, typname, typlen, typelem FROM pg_catalog.pg_type WHERE typname = 'vector'";
+    let query =
+        "SELECT oid, typname, typlen, typelem FROM pg_catalog.pg_type WHERE typname = 'vector'";
 
     // Act
     let inside = fixture

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_refresh_read_committed_snapshot_after_other_session_commit() {
     // Arrange
@@ -111,14 +112,14 @@ fn should_map_read_uncommitted_mode_to_read_committed() {
         let _ = writer_connection.await;
     });
 }
-struct UniqueKeyWaitObservation {
+pub(super) struct UniqueKeyWaitObservation {
     request_entered_engine: bool,
     completed_before_commit: bool,
     owner_commit: Result<(), tokio_postgres::Error>,
     contender_result: Result<u64, tokio_postgres::Error>,
 }
 
-async fn observe_unique_key_owner_wait() -> UniqueKeyWaitObservation {
+pub(super) async fn observe_unique_key_owner_wait() -> UniqueKeyWaitObservation {
     let crate::support_unique_conflict::Fixture {
         cassie,
         owner,

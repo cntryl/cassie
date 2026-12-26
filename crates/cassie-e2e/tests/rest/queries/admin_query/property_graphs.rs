@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_list_property_graphs_in_the_admin_catalog() {
     // Arrange

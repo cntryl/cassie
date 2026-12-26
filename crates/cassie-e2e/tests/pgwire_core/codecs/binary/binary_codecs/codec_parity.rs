@@ -1,13 +1,14 @@
+use super::*;
 // PostgreSQL 18.6 parity for bind-parameter codecs (raw wire probes).
 
-const TEXT_ARRAY_OID: i32 = 1_009;
-const INT4_ARRAY_OID: i32 = 1_007;
+pub(super) const TEXT_ARRAY_OID: i32 = 1_009;
+pub(super) const INT4_ARRAY_OID: i32 = 1_007;
 
-fn int4_element(value: i32) -> Vec<u8> {
+pub(super) fn int4_element(value: i32) -> Vec<u8> {
     value.to_be_bytes().to_vec()
 }
 
-fn binary_array(
+pub(super) fn binary_array(
     ndim: i32,
     has_null: i32,
     element_oid: i32,
@@ -25,7 +26,9 @@ fn binary_array(
     for element in elements {
         match element {
             Some(element) => {
-                bytes.extend_from_slice(&i32::try_from(element.len()).expect("length").to_be_bytes());
+                bytes.extend_from_slice(
+                    &i32::try_from(element.len()).expect("length").to_be_bytes(),
+                );
                 bytes.extend_from_slice(element);
             }
             None => bytes.extend_from_slice(&(-1_i32).to_be_bytes()),
@@ -34,7 +37,12 @@ fn binary_array(
     bytes
 }
 
-fn run_single_parameter(sql: &str, oid: i32, format: i16, parameter: &[u8]) -> Vec<WireFrame> {
+pub(super) fn run_single_parameter(
+    sql: &str,
+    oid: i32,
+    format: i16,
+    parameter: &[u8],
+) -> Vec<WireFrame> {
     runtime().block_on(async {
         let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");
         cassie.startup().expect("startup");
@@ -56,14 +64,20 @@ fn run_single_parameter(sql: &str, oid: i32, format: i16, parameter: &[u8]) -> V
     })
 }
 
-fn run_no_parameter(sql: &str) -> Vec<WireFrame> {
+pub(super) fn run_no_parameter(sql: &str) -> Vec<WireFrame> {
     runtime().block_on(async {
         let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");
         cassie.startup().expect("startup");
         let (frames, server) = start_extended_query(
             cassie,
             support::parse_frame("codec_parity_stmt", sql),
-            support::bind_frame_with_formats("codec_parity_portal", "codec_parity_stmt", &[], &[], &[0]),
+            support::bind_frame_with_formats(
+                "codec_parity_portal",
+                "codec_parity_stmt",
+                &[],
+                &[],
+                &[0],
+            ),
             support::execute_frame("codec_parity_portal"),
         )
         .await;
@@ -72,14 +86,14 @@ fn run_no_parameter(sql: &str) -> Vec<WireFrame> {
     })
 }
 
-fn first_cell(frames: &[WireFrame]) -> Option<String> {
+pub(super) fn first_cell(frames: &[WireFrame]) -> Option<String> {
     support::data_rows(frames)
         .into_iter()
         .next()
         .and_then(|row| row.into_iter().next().flatten())
 }
 
-fn assert_cell(frames: &[WireFrame], expected: &str) {
+pub(super) fn assert_cell(frames: &[WireFrame], expected: &str) {
     assert_eq!(
         support::error_code(frames),
         None,
@@ -88,7 +102,7 @@ fn assert_cell(frames: &[WireFrame], expected: &str) {
     assert_eq!(first_cell(frames).as_deref(), Some(expected));
 }
 
-fn assert_sqlstate(frames: &[WireFrame], expected: &str) {
+pub(super) fn assert_sqlstate(frames: &[WireFrame], expected: &str) {
     assert_eq!(support::error_code(frames).as_deref(), Some(expected));
 }
 
@@ -354,7 +368,7 @@ fn should_apply_uuid_input_grammar_to_sql_cast_literals() {
     assert_sqlstate(&spaced, "22P02");
 }
 
-fn error_message(frames: &[WireFrame]) -> Option<String> {
+pub(super) fn error_message(frames: &[WireFrame]) -> Option<String> {
     frames
         .iter()
         .find(|(tag, _)| *tag == b'E')
@@ -433,7 +447,7 @@ fn should_keep_text_array_element_syntax_errors_as_invalid_text_representation()
     }
 }
 
-fn binary_copy_payload(field: &[u8]) -> Vec<u8> {
+pub(super) fn binary_copy_payload(field: &[u8]) -> Vec<u8> {
     let mut payload = b"PGCOPY\n\xff\r\n\0".to_vec();
     payload.extend_from_slice(&0_i32.to_be_bytes());
     payload.extend_from_slice(&0_i32.to_be_bytes());
@@ -444,11 +458,15 @@ fn binary_copy_payload(field: &[u8]) -> Vec<u8> {
     payload
 }
 
-fn run_binary_copy(column_type: &str, field: &[u8]) -> Vec<WireFrame> {
+pub(super) fn run_binary_copy(column_type: &str, field: &[u8]) -> Vec<WireFrame> {
     run_binary_copy_after(&[], column_type, field)
 }
 
-fn run_binary_copy_after(setup: &[&str], column_type: &str, field: &[u8]) -> Vec<WireFrame> {
+pub(super) fn run_binary_copy_after(
+    setup: &[&str],
+    column_type: &str,
+    field: &[u8],
+) -> Vec<WireFrame> {
     runtime().block_on(async {
         let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");
         cassie.startup().expect("startup");
@@ -493,7 +511,7 @@ fn run_binary_copy_after(setup: &[&str], column_type: &str, field: &[u8]) -> Vec
     })
 }
 
-fn assert_copy_utf8_error(frames: &[WireFrame], byte: &str, label: &str) {
+pub(super) fn assert_copy_utf8_error(frames: &[WireFrame], byte: &str, label: &str) {
     assert_eq!(
         support::error_code(frames).as_deref(),
         Some("22021"),

@@ -3,18 +3,26 @@
 use crate::support_parameter_occurrence_wire::{run_script, Step};
 use crate::support_pgwire as wire;
 
-include!("subqueries/query/nulls.rs");
+#[path = "subqueries/query/nulls.rs"]
+mod query_nulls;
 
-include!("subqueries/query/semantics.rs");
+#[path = "subqueries/query/semantics.rs"]
+mod query_semantics;
 
-include!("types/arrays/query/metadata.rs");
+#[path = "types/arrays/query/metadata.rs"]
+mod query_metadata;
 
-include!("grammar/query/semantics.rs");
+#[path = "grammar/query/semantics.rs"]
+mod grammar_query_semantics;
 
-include!("patterns/query/parameters.rs");
+#[path = "patterns/query/parameters.rs"]
+mod query_parameters;
 
-include!("functions/math/query/metadata.rs");
+#[path = "functions/math/query/metadata.rs"]
+mod math_query_metadata;
 
-include!("protocol/query/errors.rs");
+#[path = "protocol/query/errors.rs"]
+mod query_errors;
 
-include!("grammar/query/metadata.rs");
+#[path = "grammar/query/metadata.rs"]
+mod grammar_query_metadata;

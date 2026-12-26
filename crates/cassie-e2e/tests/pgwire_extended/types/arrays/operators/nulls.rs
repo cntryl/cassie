@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_concatenate_arrays_with_postgresql_null_empty_semantics() {
     // Arrange

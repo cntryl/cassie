@@ -1,14 +1,10 @@
-type BinaryDateTimeBoundsCase<'a> = (i32, Vec<(Vec<u8>, Option<&'a str>)>);
+use super::*;
+pub(super) type BinaryDateTimeBoundsCase<'a> = (i32, Vec<(Vec<u8>, Option<&'a str>)>);
 
-fn assert_bind_parameter_error(batch: &[(u8, Vec<u8>)], ordinal: usize) {
+pub(super) fn assert_bind_parameter_error(batch: &[(u8, Vec<u8>)], ordinal: usize) {
     assert_eq!(wire::error_code(batch).as_deref(), Some("22P03"));
-    let fields = wire::parse_error_fields(
-        &batch
-            .iter()
-            .find(|frame| frame.0 == b'E')
-            .expect("error")
-            .1,
-    );
+    let fields =
+        wire::parse_error_fields(&batch.iter().find(|frame| frame.0 == b'E').expect("error").1);
     assert!(fields.iter().any(|(field, message)| *field == 'M'
         && message == &format!("incorrect binary data format in bind parameter {ordinal}")));
 }

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_unlimited_varchar_values_across_restart() {
     // Arrange

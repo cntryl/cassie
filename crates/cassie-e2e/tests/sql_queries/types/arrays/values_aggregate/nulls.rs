@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_any_all_truth_tables_for_null_empty_arrays() {
     // Arrange
@@ -28,26 +29,10 @@ fn should_preserve_any_all_truth_tables_for_null_empty_arrays() {
     assert_eq!(
         truth_table.rows(),
         &[
-            vec![
-                Value::Int64(1),
-                Value::Null,
-                Value::Bool(false),
-            ],
-            vec![
-                Value::Int64(2),
-                Value::Bool(true),
-                Value::Null,
-            ],
-            vec![
-                Value::Int64(3),
-                Value::Bool(false),
-                Value::Bool(true),
-            ],
-            vec![
-                Value::Int64(4),
-                Value::Null,
-                Value::Null,
-            ],
+            vec![Value::Int64(1), Value::Null, Value::Bool(false),],
+            vec![Value::Int64(2), Value::Bool(true), Value::Null,],
+            vec![Value::Int64(3), Value::Bool(false), Value::Bool(true),],
+            vec![Value::Int64(4), Value::Null, Value::Null,],
         ]
     );
     assert_eq!(

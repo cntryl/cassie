@@ -67,4 +67,5 @@ fn should_calculate_cube_roots_for_negative_float8_values() {
     assert_eq!(rows, vec![vec![Value::Bool(true)]]);
 }
 
-include!("../../functions/math/math_functions.rs");
+#[path = "../../functions/math/math_functions.rs"]
+mod math_functions;

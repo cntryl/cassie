@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_list_created_relations_through_pg_tables() {
     // Arrange

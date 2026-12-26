@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_return_connection_backend_pid_without_reusing_another_sessions_result() {
     // Arrange

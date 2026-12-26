@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_export_declared_columns_for_quoted_schema_qualified_table_copy() {
     // Arrange
@@ -29,7 +30,10 @@ fn should_export_declared_columns_for_quoted_schema_qualified_table_copy() {
         // Assert
         drop(client);
         server.shutdown(connection).await;
-        assert_eq!(error_code, None, "quoted table COPY SQLSTATE; frames: {frames:?}");
+        assert_eq!(
+            error_code, None,
+            "quoted table COPY SQLSTATE; frames: {frames:?}"
+        );
         assert_eq!(payload, b"select,value\n\"with,comma\",7\n");
         assert_eq!(command.as_deref(), Some("COPY 1"));
     });

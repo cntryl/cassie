@@ -52,8 +52,11 @@ fn setup_search_path_rollback_tables(cassie: &Cassie, session: &CassieSession) {
         .unwrap();
 }
 
-include!("transactions.rs");
+#[path = "transactions.rs"]
+mod transactions_cases;
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
-include!("errors.rs");
+#[path = "errors.rs"]
+mod errors_cases;

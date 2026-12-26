@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_constrained_numeric_assignment_metadata() {
     // Arrange
@@ -314,7 +315,7 @@ fn should_preserve_numeric_parameter_identity_through_pg_typeof_wire_formats() {
 }
 
 /// `real` and `numeric` parameters keep their declared result types.
-fn numeric_descriptor(oid: i32) -> (i32, i16, i32) {
+pub(super) fn numeric_descriptor(oid: i32) -> (i32, i16, i32) {
     if oid == 700 {
         (700, 4, -1)
     } else {
@@ -322,12 +323,12 @@ fn numeric_descriptor(oid: i32) -> (i32, i16, i32) {
     }
 }
 
-fn null_row() -> Vec<u8> {
+pub(super) fn null_row() -> Vec<u8> {
     vec![0, 1, 255, 255, 255, 255]
 }
 
 /// The PostgreSQL send format of the `2` and `2.5` fixtures.
-fn numeric_binary_row(oid: i32, text: &[u8]) -> Vec<u8> {
+pub(super) fn numeric_binary_row(oid: i32, text: &[u8]) -> Vec<u8> {
     if oid == 700 {
         let value = if text == b"2" { 2.0_f32 } else { 2.5_f32 };
         fixture::one_field_row(&value.to_be_bytes())
@@ -346,7 +347,10 @@ fn should_reject_numeric_parameters_at_implicit_boolean_sinks() {
     // Arrange
     let statements = [
         ("SELECT 1 WHERE COALESCE($1, TRUE)", "42601"),
-        ("WITH c AS (SELECT $1 AS v) SELECT 1 FROM c WHERE v", "42804"),
+        (
+            "WITH c AS (SELECT $1 AS v) SELECT 1 FROM c WHERE v",
+            "42804",
+        ),
         ("SELECT 1 FROM (SELECT $1 AS v) AS c WHERE v", "42804"),
     ];
     let cases = [700, 1700]
@@ -452,7 +456,12 @@ fn should_return_numeric_parameters_with_their_declared_result_types() {
     // Assert
     for ((oid, sql, input, describe), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, numeric_descriptor(oid), 0, 2 * usize::from(describe));
+        fixture::assert_single_column_descriptors(
+            &frames,
+            numeric_descriptor(oid),
+            0,
+            2 * usize::from(describe),
+        );
         let expected = if sql.contains("LIMIT 0") {
             Vec::new()
         } else {
@@ -565,10 +574,16 @@ fn should_type_numeric_parameters_in_value_contributing_branches() {
 #[test]
 fn should_reject_recursive_terms_that_widen_integer_columns_to_numeric() {
     // Arrange
-    let sql = "WITH RECURSIVE x(v) AS (SELECT 1 UNION ALL SELECT $1 FROM x WHERE v < 1) SELECT v FROM x";
+    let sql =
+        "WITH RECURSIVE x(v) AS (SELECT 1 UNION ALL SELECT $1 FROM x WHERE v < 1) SELECT v FROM x";
     let mut cycles = Vec::new();
     for oid in [700, 1700] {
-        cycles.push(fixture::execute_cycle(sql, Some((oid, 0, Some(b"2"))), 0, true));
+        cycles.push(fixture::execute_cycle(
+            sql,
+            Some((oid, 0, Some(b"2"))),
+            0,
+            true,
+        ));
         cycles.push(fixture::execute_cycle("SELECT 1", None, 0, false));
     }
 
@@ -679,7 +694,12 @@ fn should_forward_numeric_parameters_through_normalized_conditionals() {
     // Assert
     for ((oid, sql, input, describe), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, numeric_descriptor(oid), 0, 2 * usize::from(describe));
+        fixture::assert_single_column_descriptors(
+            &frames,
+            numeric_descriptor(oid),
+            0,
+            2 * usize::from(describe),
+        );
         assert_eq!(
             fixture::data_row_payloads(&frames),
             vec![input.map_or_else(null_row, fixture::one_field_row)],
@@ -720,7 +740,12 @@ fn should_forward_real_parameters_through_forwarding_outputs() {
     // Assert
     for ((sql, format, input, describe), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, (700, 4, -1), format, 2 * usize::from(describe));
+        fixture::assert_single_column_descriptors(
+            &frames,
+            (700, 4, -1),
+            format,
+            2 * usize::from(describe),
+        );
         let expected = input.map_or_else(null_row, |text| {
             if format == 0 {
                 fixture::one_field_row(text)
@@ -745,7 +770,12 @@ fn should_reject_recursive_positions_that_rotate_numeric_into_integer_columns() 
     let mut cycles = Vec::new();
     for (oid, name) in [(700, "real"), (1700, "numeric")] {
         for sql in [raw, cast] {
-            cycles.push(fixture::execute_cycle(sql, Some((oid, 0, Some(b"2"))), 0, true));
+            cycles.push(fixture::execute_cycle(
+                sql,
+                Some((oid, 0, Some(b"2"))),
+                0,
+                true,
+            ));
             cycles.push(fixture::execute_cycle("SELECT 1", None, 0, false));
             cases.push(name);
         }

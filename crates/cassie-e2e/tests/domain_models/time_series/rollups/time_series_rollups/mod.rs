@@ -108,13 +108,17 @@ fn create_rollup_publication_fixture() -> (std::sync::Arc<Cassie>, String, Strin
     (cassie, source, rollup, generation)
 }
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
-include!("restart.rs");
+#[path = "restart.rs"]
+mod restart_cases;
 
-include!("errors.rs");
+#[path = "errors.rs"]
+mod errors_cases;
 
-include!("incremental.rs");
+#[path = "incremental.rs"]
+mod incremental;
 
 fn inject_rollup_refresh_failure(
     cassie: &Cassie,

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_replace_at_unicode_character_offset_with_regexp_replace() {
     // Arrange
@@ -8,7 +9,9 @@ fn should_replace_at_unicode_character_offset_with_regexp_replace() {
 
     // Assert
     assert_eq!(
-        result.expect("regexp_replace Unicode character offset").rows(),
+        result
+            .expect("regexp_replace Unicode character offset")
+            .rows(),
         &[vec![Value::String("AéxZ".to_owned())]]
     );
 }
@@ -90,7 +93,9 @@ fn should_choose_the_longest_regexp_replace_capture() {
 
     // Assert
     assert_eq!(
-        result.expect("leftmost-longest regexp_replace captures").rows(),
+        result
+            .expect("leftmost-longest regexp_replace captures")
+            .rows(),
         &[vec![Value::String("<aa><a>".to_owned())]]
     );
 }
@@ -199,8 +204,10 @@ fn should_enforce_regexp_replace_output_memory_limit() {
     );
     assert_eq!(current_accounted_memory_bytes(&fixture), memory_before);
     assert_eq!(
-        fixture.execute("SELECT 1::BIGINT").expect("query after replacement admission").rows(),
+        fixture
+            .execute("SELECT 1::BIGINT")
+            .expect("query after replacement admission")
+            .rows(),
         &[vec![Value::Int64(1)]]
     );
 }
-

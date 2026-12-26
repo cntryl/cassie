@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_apply_postgres_modulo_bitwise_or_operators() {
     // Arrange

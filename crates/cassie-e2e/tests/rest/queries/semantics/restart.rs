@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_noncanonical_rest_collection_names_before_persisting_them() {
     // Arrange

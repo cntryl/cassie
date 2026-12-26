@@ -81,11 +81,16 @@ fn projection_version_rows(
     )
 }
 
-include!("semantics_parse_materialized_projection_lifecycle_commands.rs");
+#[path = "semantics_parse_materialized_projection_lifecycle_commands.rs"]
+mod semantics_parse_materialized_projection_lifecycle_commands;
+use semantics_parse_materialized_projection_lifecycle_commands::*;
 
-include!("metadata.rs");
+#[path = "metadata.rs"]
+mod metadata_cases;
+use metadata_cases::*;
 
-include!("errors.rs");
+#[path = "errors.rs"]
+mod errors_cases;
 
 fn start_projection_version_fixture(
     label: &str,
@@ -140,6 +145,8 @@ fn start_projection_version_fixture_with_storage(
     (runtime, path, cassie, session, projection)
 }
 
-include!("semantics_remove_version_reports_when_dropping_projection_version.rs");
+#[path = "semantics_remove_version_reports_when_dropping_projection_version.rs"]
+mod semantics_remove_version_reports_when_dropping_projection_version;
 
-include!("restart.rs");
+#[path = "restart.rs"]
+mod restart_cases;

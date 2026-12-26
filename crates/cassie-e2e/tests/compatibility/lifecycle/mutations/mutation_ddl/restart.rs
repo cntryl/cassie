@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_publish_sequence_restart_options_through_sql() {
     // Arrange

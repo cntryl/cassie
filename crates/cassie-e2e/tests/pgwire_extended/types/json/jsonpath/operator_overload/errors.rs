@@ -32,10 +32,14 @@ fn should_report_malformed_jsonpath_text_sqlstate() {
     assert_recovered_select(&batches[1]);
 }
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
-include!("../../operator_overload/errors.rs");
+#[path = "../../operator_overload/errors.rs"]
+mod operator_overload_errors;
 
-include!("../../operator_overload/nulls.rs");
+#[path = "../../operator_overload/nulls.rs"]
+mod operator_overload_nulls;
 
-include!("../../operator_overload/semantics.rs");
+#[path = "../../operator_overload/semantics.rs"]
+mod operator_overload_semantics;

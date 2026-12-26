@@ -1,5 +1,7 @@
 use super::*;
 
-include!("storage_maintenance/parameters.rs");
+#[path = "storage_maintenance/parameters.rs"]
+mod storage_maintenance_parameters;
 
-include!("storage_maintenance/semantics.rs");
+#[path = "storage_maintenance/semantics.rs"]
+mod storage_maintenance_semantics;

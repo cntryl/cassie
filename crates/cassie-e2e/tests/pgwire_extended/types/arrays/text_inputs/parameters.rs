@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_infer_integer_array_constructor_type_for_null_elements() {
     // Arrange

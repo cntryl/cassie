@@ -304,6 +304,8 @@ fn should_accept_smallint_parameters_for_numeric_rounding_scales() {
     );
 }
 
-include!("metadata.rs");
+#[path = "metadata.rs"]
+mod metadata_cases;
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;

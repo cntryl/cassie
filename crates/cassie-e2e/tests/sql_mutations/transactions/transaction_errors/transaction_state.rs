@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_ordinary_statements_in_a_failed_transaction_block() {
     // Arrange
@@ -160,7 +161,6 @@ fn should_restore_session_settings_when_commit_rolls_back_a_failed_block() {
     assert_eq!(fixture.session.search_path(), original);
     assert_eq!(fixture.session.transaction_status(), "idle");
 }
-
 
 #[test]
 fn should_end_the_transaction_block_when_commit_fails() {

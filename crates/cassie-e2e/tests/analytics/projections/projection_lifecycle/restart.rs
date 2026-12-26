@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_keep_projection_version_output_when_metadata_persistence_fails() {
     // Arrange

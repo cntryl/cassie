@@ -24,12 +24,17 @@ mod unique_conflict_commit;
 #[path = "../transactions/unique_conflict_rollback.rs"]
 mod unique_conflict_rollback;
 
-include!("session_transaction/semantics.rs");
+#[path = "session_transaction/semantics.rs"]
+mod session_transaction_semantics;
 
-include!("session_transaction/transactions.rs");
+#[path = "session_transaction/transactions.rs"]
+mod session_transaction_transactions;
 
-include!("../transactions/session_transaction/errors.rs");
+#[path = "../transactions/session_transaction/errors.rs"]
+mod session_transaction_errors;
 
-include!("../transactions/session_transaction/semantics.rs");
+#[path = "../transactions/session_transaction/semantics.rs"]
+mod transactions_session_transaction_semantics;
 
-include!("../transactions/session_transaction/transactions.rs");
+#[path = "../transactions/session_transaction/transactions.rs"]
+mod transactions_session_transaction_transactions;

@@ -1,4 +1,5 @@
-fn scheduled_policy_progress(
+use super::*;
+pub(super) fn scheduled_policy_progress(
     cassie: &Cassie,
     session: &CassieSession,
     policy: &str,
@@ -95,7 +96,7 @@ fn should_hydrate_legacy_retention_metadata_as_unscheduled() {
 
 /// Checks a `TIMESTAMPTZ` progress column and its `::TEXT` cast against the
 /// expected UTC instant, both rendered in PostgreSQL text form.
-fn assert_timestamptz_value(
+pub(super) fn assert_timestamptz_value(
     row: &[Value],
     value_column: usize,
     text_column: usize,
@@ -106,12 +107,12 @@ fn assert_timestamptz_value(
     assert_eq!(row[text_column], Value::String(rendered));
 }
 
-fn assert_explicit_ready_policy(row: &[Value]) {
+pub(super) fn assert_explicit_ready_policy(row: &[Value]) {
     assert_eq!(row[12], Value::String("explicit".to_owned()));
     assert_eq!(row[13], Value::String("ready".to_owned()));
 }
 
-fn create_scheduled_effect_source(
+pub(super) fn create_scheduled_effect_source(
     cassie: &Cassie,
     session: &CassieSession,
     table: &str,
@@ -159,7 +160,11 @@ fn create_scheduled_effect_source(
     }
 }
 
-fn retention_source_rows(cassie: &Cassie, session: &CassieSession, table: &str) -> Vec<Vec<Value>> {
+pub(super) fn retention_source_rows(
+    cassie: &Cassie,
+    session: &CassieSession,
+    table: &str,
+) -> Vec<Vec<Value>> {
     let result = cassie
         .execute_sql(
             session,
@@ -170,7 +175,11 @@ fn retention_source_rows(cassie: &Cassie, session: &CassieSession, table: &str) 
     result.rows().to_vec()
 }
 
-fn retention_rollup_rows(cassie: &Cassie, session: &CassieSession, table: &str) -> Vec<Vec<Value>> {
+pub(super) fn retention_rollup_rows(
+    cassie: &Cassie,
+    session: &CassieSession,
+    table: &str,
+) -> Vec<Vec<Value>> {
     let result = cassie
         .execute_sql(
             session,
@@ -183,7 +192,7 @@ fn retention_rollup_rows(cassie: &Cassie, session: &CassieSession, table: &str) 
     result.rows().to_vec()
 }
 
-fn retention_rollup_source_rows(
+pub(super) fn retention_rollup_source_rows(
     cassie: &Cassie,
     session: &CassieSession,
     table: &str,
@@ -219,7 +228,7 @@ fn should_parse_scheduled_retention_commands() {
     }
 }
 
-fn create_scheduled_batch_fixture(
+pub(super) fn create_scheduled_batch_fixture(
     cassie: &Cassie,
     session: &CassieSession,
     table: &str,
@@ -266,7 +275,7 @@ fn create_scheduled_batch_fixture(
     }
 }
 
-fn replace_retention_duration(cassie: &Cassie, policy: &str, duration: &str) {
+pub(super) fn replace_retention_duration(cassie: &Cassie, policy: &str, duration: &str) {
     let mut metadata = cassie
         .catalog
         .get_retention_policy(&canonical_name(policy))
@@ -396,4 +405,5 @@ fn should_deny_scheduled_retention_commands_to_authenticated_non_admin_roles() {
     });
 }
 
-include!("scheduled_recovery.rs");
+#[path = "scheduled_recovery.rs"]
+mod scheduled_recovery;

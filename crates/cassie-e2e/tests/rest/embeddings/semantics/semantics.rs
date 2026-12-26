@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_search_vector_docs_after_ingest() {
     // Arrange
@@ -29,8 +30,7 @@ fn should_search_vector_docs_after_ingest() {
 
     let server_base_url = openai_server.base_url();
     let cassie =
-        Cassie::new_in_memory_with_config(openai_runtime_with_server(server_base_url))
-            .unwrap();
+        Cassie::new_in_memory_with_config(openai_runtime_with_server(server_base_url)).unwrap();
 
     cassie.startup().unwrap();
     create_vector_collection(&cassie, "search_collection", 1536);
@@ -68,9 +68,9 @@ fn should_search_vector_docs_with_tei_provider() {
         },
     ]);
 
-    let cassie = Cassie::new_in_memory_with_config(tei_runtime_with_server(embedding_server.base_url()),
-    )
-    .unwrap();
+    let cassie =
+        Cassie::new_in_memory_with_config(tei_runtime_with_server(embedding_server.base_url()))
+            .unwrap();
 
     cassie.startup().unwrap();
 
@@ -107,9 +107,9 @@ fn should_apply_vector_search_offset_after_distance_ordering() {
         },
     ]);
 
-    let cassie = Cassie::new_in_memory_with_config(tei_runtime_with_server(embedding_server.base_url()),
-    )
-    .unwrap();
+    let cassie =
+        Cassie::new_in_memory_with_config(tei_runtime_with_server(embedding_server.base_url()))
+            .unwrap();
 
     cassie.startup().unwrap();
     create_vector_collection(&cassie, "vector_offset_collection", 3);
@@ -153,9 +153,9 @@ fn should_exclude_documents_without_vectors_from_rest_top_k() {
             }]),
         },
     ]);
-    let cassie = Cassie::new_in_memory_with_config(openai_runtime_with_server(openai_server.base_url()),
-    )
-    .expect("cassie");
+    let cassie =
+        Cassie::new_in_memory_with_config(openai_runtime_with_server(openai_server.base_url()))
+            .expect("cassie");
     cassie.startup().expect("startup");
     let collection = "rest_topk_missing_vector";
     create_vector_collection(&cassie, collection, 1536);
@@ -205,9 +205,9 @@ fn should_fall_back_to_raw_vector_search_when_normalized_sidecars_are_missing() 
         },
     ]);
 
-    let cassie = Cassie::new_in_memory_with_config(tei_runtime_with_server(embedding_server.base_url()),
-    )
-    .unwrap();
+    let cassie =
+        Cassie::new_in_memory_with_config(tei_runtime_with_server(embedding_server.base_url()))
+            .unwrap();
 
     cassie.startup().unwrap();
     create_vector_collection(&cassie, "vector_search_normalized_fallback", 3);
@@ -252,9 +252,9 @@ fn should_create_hnsw_vector_index_with_rest_option_parity() {
     let path = data_dir("rest_hnsw_options");
     let path_for_cleanup = path.clone();
     let embedding_server = MockOpenAiServer::spawn(vec![]);
-    let cassie = Cassie::new_in_memory_with_config(tei_runtime_with_server(embedding_server.base_url()),
-    )
-    .unwrap();
+    let cassie =
+        Cassie::new_in_memory_with_config(tei_runtime_with_server(embedding_server.base_url()))
+            .unwrap();
     cassie.startup().unwrap();
     create_vector_collection(&cassie, "rest_hnsw_options", 3);
 
@@ -307,9 +307,9 @@ fn should_search_rest_hnsw_vector_index_with_graph_execution() {
             body: tei_response_body(&[vec![1.0, 0.0, 0.0]]),
         },
     ]);
-    let cassie = Cassie::new_in_memory_with_config(tei_runtime_with_server(embedding_server.base_url()),
-    )
-    .unwrap();
+    let cassie =
+        Cassie::new_in_memory_with_config(tei_runtime_with_server(embedding_server.base_url()))
+            .unwrap();
     cassie.startup().unwrap();
     create_vector_collection(&cassie, "rest_hnsw_search", 3);
     create_vector_index_with_options(
@@ -362,9 +362,9 @@ fn should_search_rest_ivfflat_vector_index_with_trained_candidates() {
             body: tei_response_body(&[vec![1.0, 0.0, 0.0]]),
         },
     ]);
-    let cassie = Cassie::new_in_memory_with_config(tei_runtime_with_server(embedding_server.base_url()),
-    )
-    .unwrap();
+    let cassie =
+        Cassie::new_in_memory_with_config(tei_runtime_with_server(embedding_server.base_url()))
+            .unwrap();
     cassie.startup().unwrap();
     create_vector_collection(&cassie, "rest_ivfflat_search", 3);
     let created = create_vector_index_with_options(
@@ -421,9 +421,9 @@ fn should_search_vector_docs_with_ollama_provider() {
         },
     ]);
 
-    let cassie = Cassie::new_in_memory_with_config(ollama_runtime_with_server(embedding_server.base_url()),
-    )
-    .unwrap();
+    let cassie =
+        Cassie::new_in_memory_with_config(ollama_runtime_with_server(embedding_server.base_url()))
+            .unwrap();
 
     cassie.startup().unwrap();
 
@@ -442,9 +442,9 @@ fn should_fail_vector_search_when_metric_incompatible_with_index() {
     let path_for_cleanup = path.clone();
 
     let openai_server = MockOpenAiServer::spawn(vec![]);
-    let cassie = Cassie::new_in_memory_with_config(openai_runtime_with_server(openai_server.base_url()),
-    )
-    .unwrap();
+    let cassie =
+        Cassie::new_in_memory_with_config(openai_runtime_with_server(openai_server.base_url()))
+            .unwrap();
 
     cassie.startup().unwrap();
 

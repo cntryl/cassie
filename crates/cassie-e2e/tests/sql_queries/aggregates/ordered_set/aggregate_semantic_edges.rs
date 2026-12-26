@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_choose_the_lowest_ordered_mode_when_frequencies_tie() {
     // Arrange

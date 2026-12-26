@@ -12,10 +12,14 @@ fn current_accounted_memory_bytes(fixture: &SqlFixture) -> u64 {
         .expect("current accounted query memory")
 }
 
-include!("pattern_matching/semantics.rs");
+#[path = "pattern_matching/semantics.rs"]
+mod pattern_matching_semantics;
 
-include!("pattern_matching/nulls.rs");
+#[path = "pattern_matching/nulls.rs"]
+mod pattern_matching_nulls;
 
-include!("pattern_matching/parameters.rs");
+#[path = "pattern_matching/parameters.rs"]
+mod pattern_matching_parameters;
 
-include!("pattern_matching/cancellation.rs");
+#[path = "pattern_matching/cancellation.rs"]
+mod cancellation;

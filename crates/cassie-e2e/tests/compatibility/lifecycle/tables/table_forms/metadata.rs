@@ -1,4 +1,4 @@
-
+use super::*;
 #[test]
 fn should_create_table_as_values_with_result_metadata() {
     // Arrange

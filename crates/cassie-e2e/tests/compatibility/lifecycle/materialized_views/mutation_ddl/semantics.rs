@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_refresh_a_materialized_view_with_no_data() {
     // Arrange

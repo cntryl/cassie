@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_roll_back_an_idle_simple_query_batch_on_error() {
     // Arrange

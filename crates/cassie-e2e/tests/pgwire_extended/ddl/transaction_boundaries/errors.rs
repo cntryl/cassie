@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_mixed_simple_ddl_before_executing_the_prefix() {
     // Arrange

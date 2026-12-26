@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_match_closed_numeric_are_backreferences() {
     // Arrange
@@ -16,15 +17,25 @@ fn should_match_closed_numeric_are_backreferences() {
     ];
 
     // Act
-    let results = cases.map(|(input, pattern, flags, _)| fixture.cassie.execute_sql(
-        &fixture.session, "SELECT regexp_like($1,$2,$3)",
-        vec![Value::String(input.into()), Value::String(pattern.into()), Value::String(flags.into())],
-    ));
+    let results = cases.map(|(input, pattern, flags, _)| {
+        fixture.cassie.execute_sql(
+            &fixture.session,
+            "SELECT regexp_like($1,$2,$3)",
+            vec![
+                Value::String(input.into()),
+                Value::String(pattern.into()),
+                Value::String(flags.into()),
+            ],
+        )
+    });
 
     // Assert
     for ((input, pattern, flags, expected), result) in cases.into_iter().zip(results) {
-        assert_eq!(result.expect("selected backreference control").rows(), &[vec![Value::Bool(expected)]],
-            "input={input:?}, pattern={pattern:?}, flags={flags:?}");
+        assert_eq!(
+            result.expect("selected backreference control").rows(),
+            &[vec![Value::Bool(expected)]],
+            "input={input:?}, pattern={pattern:?}, flags={flags:?}"
+        );
     }
 }
 
@@ -33,28 +44,40 @@ fn should_evaluate_are_lookarounds_in_full_input_context() {
     // Arrange
     let fixture = sql_fixture("issue-799-lookarounds", &[]);
     let cases = [
-        ("ab", "a(?=b)", true), ("ac", "a(?=b)", false),
-        ("ac", "a(?!b)", true), ("ab", "a(?!b)", false),
-        ("ab", "(?<=a)b", true), ("cb", "(?<=a)b", false),
-        ("cb", "(?<!a)b", true), ("ab", "(?<!a)b", false),
-        ("abbc", "(?<=ab*)c", true), ("bbbc", "(?<!ab*)c", true),
+        ("ab", "a(?=b)", true),
+        ("ac", "a(?=b)", false),
+        ("ac", "a(?!b)", true),
+        ("ab", "a(?!b)", false),
+        ("ab", "(?<=a)b", true),
+        ("cb", "(?<=a)b", false),
+        ("cb", "(?<!a)b", true),
+        ("ab", "(?<!a)b", false),
+        ("abbc", "(?<=ab*)c", true),
+        ("bbbc", "(?<!ab*)c", true),
         ("ééδ", "(?<=é+)δ", true),
         ("aaab", "(?<=(?=a{3})a*)b", true),
-        ("abc", "(?<=^ab)c", true), ("xabc", "(?<=^ab)c", false),
+        ("abc", "(?<=^ab)c", true),
+        ("xabc", "(?<=^ab)c", false),
         ("cat!", r"(?<=\mcat)\M!", true),
         ("a\nb", r"(?<=[^x]+)b", true),
     ];
 
     // Act
-    let results = cases.map(|(input, pattern, _)| fixture.cassie.execute_sql(
-        &fixture.session, "SELECT regexp_like($1,$2)",
-        vec![Value::String(input.into()), Value::String(pattern.into())],
-    ));
+    let results = cases.map(|(input, pattern, _)| {
+        fixture.cassie.execute_sql(
+            &fixture.session,
+            "SELECT regexp_like($1,$2)",
+            vec![Value::String(input.into()), Value::String(pattern.into())],
+        )
+    });
 
     // Assert
     for ((input, pattern, expected), result) in cases.into_iter().zip(results) {
-        assert_eq!(result.expect("pinned lookaround control").rows(), &[vec![Value::Bool(expected)]],
-            "input={input:?}, pattern={pattern:?}");
+        assert_eq!(
+            result.expect("pinned lookaround control").rows(),
+            &[vec![Value::Bool(expected)]],
+            "input={input:?}, pattern={pattern:?}"
+        );
     }
 }
 
@@ -84,15 +107,25 @@ fn should_preserve_greedy_are_capture_priorities() {
     ];
 
     // Act
-    let results = cases.map(|(input, pattern, _)| fixture.cassie.execute_sql(
-        &fixture.session, "SELECT regexp_replace($1,$2,$3)",
-        vec![Value::String(input.into()), Value::String(pattern.into()), Value::String(r"\1|\2".into())],
-    ));
+    let results = cases.map(|(input, pattern, _)| {
+        fixture.cassie.execute_sql(
+            &fixture.session,
+            "SELECT regexp_replace($1,$2,$3)",
+            vec![
+                Value::String(input.into()),
+                Value::String(pattern.into()),
+                Value::String(r"\1|\2".into()),
+            ],
+        )
+    });
 
     // Assert
     for ((input, pattern, expected), result) in cases.into_iter().zip(results) {
-        assert_eq!(result.expect("pinned greedy capture control").rows(), &[vec![Value::String(expected.into())]],
-            "input={input:?}, pattern={pattern:?}");
+        assert_eq!(
+            result.expect("pinned greedy capture control").rows(),
+            &[vec![Value::String(expected.into())]],
+            "input={input:?}, pattern={pattern:?}"
+        );
     }
 }
 
@@ -105,9 +138,15 @@ fn should_share_are_constraints_across_pattern_consumers() {
     let result = fixture.execute(r"SELECT regexp_count('abab ab', '(ab)\1'), regexp_replace('abab abab', '(ab)\1', '<\1>', 'g'), 'abab' ~ ANY(ARRAY['x','(ab)\1']), regexp_count('ééδééδ','(?<=é+)δ')");
 
     // Assert
-    assert_eq!(result.expect("shared constraint runtime").rows(), &[vec![
-        Value::Int64(1), Value::String("<ab> <ab>".into()), Value::Bool(true), Value::Int64(2),
-    ]]);
+    assert_eq!(
+        result.expect("shared constraint runtime").rows(),
+        &[vec![
+            Value::Int64(1),
+            Value::String("<ab> <ab>".into()),
+            Value::Bool(true),
+            Value::Int64(2),
+        ]]
+    );
 }
 
 #[test]
@@ -117,13 +156,20 @@ fn should_reject_unclosed_or_constraint_local_are_backreferences() {
     let patterns = [r"\1(a)", r"(a\1)", r"(?=(a)\1)", r"(?<=(a)\1)b", r"(a)\2"];
 
     // Act
-    let results = patterns.map(|pattern| fixture.cassie.execute_sql(
-        &fixture.session, "SELECT regexp_like('aa',$1)", vec![Value::String(pattern.into())],
-    ));
+    let results = patterns.map(|pattern| {
+        fixture.cassie.execute_sql(
+            &fixture.session,
+            "SELECT regexp_like('aa',$1)",
+            vec![Value::String(pattern.into())],
+        )
+    });
 
     // Assert
     for (pattern, result) in patterns.into_iter().zip(results) {
-        assert!(matches!(result, Err(CassieError::Diagnostic(ref diagnostic)) if diagnostic.sql_state == "2201B"), "pattern={pattern:?}");
+        assert!(
+            matches!(result, Err(CassieError::Diagnostic(ref diagnostic)) if diagnostic.sql_state == "2201B"),
+            "pattern={pattern:?}"
+        );
     }
 }
 
@@ -131,16 +177,30 @@ fn should_reject_unclosed_or_constraint_local_are_backreferences() {
 fn should_reject_unselected_ast_erased_constraint_notations() {
     // Arrange
     let fixture = sql_fixture("issue-799-constraint-notation-boundary", &[]);
-    let patterns = [r"(a)\k<1>", r"\h(?=)", r"\N(?=)", r"(?=)[\m]", r"(?=)[[[:<:]]]", r"(?W)\w(?=)"];
+    let patterns = [
+        r"(a)\k<1>",
+        r"\h(?=)",
+        r"\N(?=)",
+        r"(?=)[\m]",
+        r"(?=)[[[:<:]]]",
+        r"(?W)\w(?=)",
+    ];
 
     // Act
-    let results = patterns.map(|pattern| fixture.cassie.execute_sql(
-        &fixture.session, "SELECT regexp_like('aa',$1)", vec![Value::String(pattern.into())],
-    ));
+    let results = patterns.map(|pattern| {
+        fixture.cassie.execute_sql(
+            &fixture.session,
+            "SELECT regexp_like('aa',$1)",
+            vec![Value::String(pattern.into())],
+        )
+    });
 
     // Assert
     for (pattern, result) in patterns.into_iter().zip(results) {
-        assert!(matches!(result, Err(CassieError::Diagnostic(ref diagnostic)) if diagnostic.sql_state == "2201B"), "pattern={pattern:?}");
+        assert!(
+            matches!(result, Err(CassieError::Diagnostic(ref diagnostic)) if diagnostic.sql_state == "2201B"),
+            "pattern={pattern:?}"
+        );
     }
 }
 
@@ -160,14 +220,25 @@ fn should_preserve_contextual_constraint_notation() {
     ];
 
     // Act
-    let results = cases.map(|(input, pattern, flags)| fixture.cassie.execute_sql(
-        &fixture.session, "SELECT regexp_like($1,$2,$3)",
-        vec![Value::String(input.into()), Value::String(pattern.into()), Value::String(flags.into())],
-    ));
+    let results = cases.map(|(input, pattern, flags)| {
+        fixture.cassie.execute_sql(
+            &fixture.session,
+            "SELECT regexp_like($1,$2,$3)",
+            vec![
+                Value::String(input.into()),
+                Value::String(pattern.into()),
+                Value::String(flags.into()),
+            ],
+        )
+    });
 
     // Assert
     for ((input, pattern, _), result) in cases.into_iter().zip(results) {
-        assert_eq!(result.expect("source notation context").rows(), &[vec![Value::Bool(true)]], "input={input:?}, pattern={pattern:?}");
+        assert_eq!(
+            result.expect("source notation context").rows(),
+            &[vec![Value::Bool(true)]],
+            "input={input:?}, pattern={pattern:?}"
+        );
     }
 }
 
@@ -185,12 +256,20 @@ fn should_preserve_pg_empty_progress_backreference_results() {
     ];
 
     // Act
-    let results = cases.map(|(input, pattern, _)| fixture.cassie.execute_sql(
-        &fixture.session, "SELECT regexp_like($1,$2)", vec![Value::String(input.into()), Value::String(pattern.into())],
-    ));
+    let results = cases.map(|(input, pattern, _)| {
+        fixture.cassie.execute_sql(
+            &fixture.session,
+            "SELECT regexp_like($1,$2)",
+            vec![Value::String(input.into()), Value::String(pattern.into())],
+        )
+    });
 
     // Assert
     for ((input, pattern, expected), result) in cases.into_iter().zip(results) {
-        assert_eq!(result.expect("pinned empty-progress result").rows(), &[vec![Value::Bool(expected)]], "input={input:?}, pattern={pattern:?}");
+        assert_eq!(
+            result.expect("pinned empty-progress result").rows(),
+            &[vec![Value::Bool(expected)]],
+            "input={input:?}, pattern={pattern:?}"
+        );
     }
 }

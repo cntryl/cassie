@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_order_json_collection_aggregate_inputs() {
     // Arrange

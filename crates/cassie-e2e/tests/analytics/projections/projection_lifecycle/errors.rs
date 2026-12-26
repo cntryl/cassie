@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_dml_against_materialized_projection_output() {
     // Arrange

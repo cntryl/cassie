@@ -17,16 +17,23 @@ fn assert_float_near(value: &Value, expected: f64) {
     );
 }
 
-include!("boolean/aggregate_semantic_edges.rs");
+#[path = "boolean/aggregate_semantic_edges.rs"]
+mod aggregate_semantic_edges;
 
-include!("statistical/aggregate_semantic_edges.rs");
+#[path = "statistical/aggregate_semantic_edges.rs"]
+mod statistical_aggregate_semantic_edges;
 
-include!("ordered_set/aggregate_semantic_edges.rs");
+#[path = "ordered_set/aggregate_semantic_edges.rs"]
+mod ordered_set_aggregate_semantic_edges;
 
-include!("bit_bytea/aggregate_semantic_edges.rs");
+#[path = "bit_bytea/aggregate_semantic_edges.rs"]
+mod bit_bytea_aggregate_semantic_edges;
 
-include!("windows/aggregate_semantic_edges.rs");
+#[path = "windows/aggregate_semantic_edges.rs"]
+mod windows_aggregate_semantic_edges;
 
-include!("arrays/aggregate_semantic_edges.rs");
+#[path = "arrays/aggregate_semantic_edges.rs"]
+mod arrays_aggregate_semantic_edges;
 
-include!("json/aggregate_semantic_edges.rs");
+#[path = "json/aggregate_semantic_edges.rs"]
+mod json_aggregate_semantic_edges;

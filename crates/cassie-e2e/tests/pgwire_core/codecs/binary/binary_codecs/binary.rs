@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_encode_binary_result_codecs_with_exact_bytes() {
     // Arrange

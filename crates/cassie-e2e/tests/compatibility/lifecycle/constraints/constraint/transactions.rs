@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_rollback_add_check_when_existing_rows_violate() {
     // Arrange

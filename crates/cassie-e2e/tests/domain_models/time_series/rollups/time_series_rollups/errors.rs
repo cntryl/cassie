@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_non_finite_rollup_output_before_publication() {
     // Arrange

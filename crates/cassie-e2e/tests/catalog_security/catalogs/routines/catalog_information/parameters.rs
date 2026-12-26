@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_no_user_parameter_privilege_rows_in_a_fresh_database() {
     // Arrange

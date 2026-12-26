@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_postgresql_math_result_oids_across_function_overloads() {
     // Arrange

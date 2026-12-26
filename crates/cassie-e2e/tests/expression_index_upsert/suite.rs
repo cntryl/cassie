@@ -63,6 +63,8 @@ fn cleanup(cassie: Cassie, path: String) {
     let _ = std::fs::remove_dir_all(path);
 }
 
-include!("contracts/semantics.rs");
+#[path = "contracts/semantics.rs"]
+mod contracts_semantics;
 
-include!("contracts/transactions.rs");
+#[path = "contracts/transactions.rs"]
+mod contracts_transactions;

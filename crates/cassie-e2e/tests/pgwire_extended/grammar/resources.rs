@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_truncate_identifiers_at_the_utf8_safe_postgres_byte_limit() {
     // Arrange

@@ -73,11 +73,14 @@ mod postgresql18_boolean_aggregates;
 #[path = "aggregates/collections.rs"]
 mod postgresql18_collection_aggregate_wave3;
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
-include!("resources.rs");
+#[path = "resources.rs"]
+mod resources_cases;
 
-include!("errors.rs");
+#[path = "errors.rs"]
+mod errors_cases;
 
 /// Runs `sql` over `values` (one row per value, stored in scan order) with
 /// the given aggregation worker limit and returns rows, output OIDs, or error text.

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_detect_jsonb_object_key_presence_without_other_operators() {
     // Arrange
@@ -51,7 +52,9 @@ fn should_detect_jsonb_object_key_presence_without_other_operators() {
         .find(|(tag, _)| *tag == b't')
         .expect("text operator ParameterDescription");
     assert_eq!(wire::parse_parameter_description(&parameter_types.1), [25]);
-    assert_eq!(wire::data_rows(parameter_frames), vec![vec![Some("t".to_owned())]]);
+    assert_eq!(
+        wire::data_rows(parameter_frames),
+        vec![vec![Some("t".to_owned())]]
+    );
     assert_eq!(wire::error_code(&batches[2]).as_deref(), Some("42883"));
 }
-

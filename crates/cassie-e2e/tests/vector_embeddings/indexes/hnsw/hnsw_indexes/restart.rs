@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_hydrate_persisted_hnsw_graph_state_after_restart() {
     // Arrange

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_two_dimensions_for_nested_arrays() {
     // Arrange

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_bind_a_parameter_against_a_quoted_indexed_column() {
     with_users_table("quoted_ident_indexed_param", |cassie, session| {

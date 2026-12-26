@@ -48,36 +48,53 @@ fn grouping_fixture(label: &str) -> support_sql_fixture::SqlFixture {
     )
 }
 
-include!("core/aggregate_query/nulls.rs");
+#[path = "core/aggregate_query/nulls.rs"]
+mod aggregate_query_nulls;
 
-include!("core/aggregate_query/semantics.rs");
+#[path = "core/aggregate_query/semantics.rs"]
+mod aggregate_query_semantics;
 
-include!("boolean/aggregate_query/semantics.rs");
+#[path = "boolean/aggregate_query/semantics.rs"]
+mod boolean_aggregate_query_semantics;
 
-include!("bit_bytea/aggregate_query/semantics.rs");
+#[path = "bit_bytea/aggregate_query/semantics.rs"]
+mod bit_bytea_aggregate_query_semantics;
 
-include!("boolean/aggregate_query/nulls.rs");
+#[path = "boolean/aggregate_query/nulls.rs"]
+mod boolean_aggregate_query_nulls;
 
-include!("ordered_set/aggregate_query/nulls.rs");
+#[path = "ordered_set/aggregate_query/nulls.rs"]
+mod ordered_set_aggregate_query_nulls;
 
-include!("ordered_set/aggregate_query/semantics.rs");
+#[path = "ordered_set/aggregate_query/semantics.rs"]
+mod ordered_set_aggregate_query_semantics;
 
-include!("windows/aggregate_query/semantics.rs");
+#[path = "windows/aggregate_query/semantics.rs"]
+mod windows_aggregate_query_semantics;
 
-include!("../types/numeric/aggregate_query/semantics.rs");
+#[path = "../types/numeric/aggregate_query/semantics.rs"]
+mod numeric_aggregate_query_semantics;
 
-include!("../expressions/aggregate_query/semantics.rs");
+#[path = "../expressions/aggregate_query/semantics.rs"]
+mod expressions_aggregate_query_semantics;
 
-include!("statistical/aggregate_query/semantics.rs");
+#[path = "statistical/aggregate_query/semantics.rs"]
+mod statistical_aggregate_query_semantics;
 
-include!("statistical/aggregate_query/float_variance.rs");
+#[path = "statistical/aggregate_query/float_variance.rs"]
+mod float_variance;
 
-include!("json/aggregate_query/nulls.rs");
+#[path = "json/aggregate_query/nulls.rs"]
+mod json_aggregate_query_nulls;
 
-include!("strings/aggregate_query/resources.rs");
+#[path = "strings/aggregate_query/resources.rs"]
+mod aggregate_query_resources;
 
-include!("strings/aggregate_query/semantics.rs");
+#[path = "strings/aggregate_query/semantics.rs"]
+mod strings_aggregate_query_semantics;
 
-include!("collections/aggregate_query/nulls.rs");
+#[path = "collections/aggregate_query/nulls.rs"]
+mod collections_aggregate_query_nulls;
 
-include!("json/aggregate_query/semantics.rs");
+#[path = "json/aggregate_query/semantics.rs"]
+mod json_aggregate_query_semantics;

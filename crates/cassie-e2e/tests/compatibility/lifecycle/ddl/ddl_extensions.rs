@@ -40,10 +40,14 @@ mod vector_extension;
 #[path = "../extensions/vector_type_identity.rs"]
 mod vector_type_identity;
 
-include!("ddl_extensions/semantics.rs");
+#[path = "ddl_extensions/semantics.rs"]
+mod ddl_extensions_semantics;
 
-include!("ddl_extensions/transactions.rs");
+#[path = "ddl_extensions/transactions.rs"]
+mod ddl_extensions_transactions;
 
-include!("../sequences/ddl_extensions/metadata.rs");
+#[path = "../sequences/ddl_extensions/metadata.rs"]
+mod ddl_extensions_metadata;
 
-include!("../sequences/ddl_extensions/semantics.rs");
+#[path = "../sequences/ddl_extensions/semantics.rs"]
+mod sequences_ddl_extensions_semantics;

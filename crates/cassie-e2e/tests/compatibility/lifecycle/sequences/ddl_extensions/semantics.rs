@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_honor_sequence_state_across_setval_nextval_lastval() {
     // Arrange
@@ -183,7 +184,10 @@ fn should_copy_identity_sequence_independently_with_like_including_identity() {
         assert_eq!(source_id, 5);
         assert_eq!(copy_id, 5, "the clone starts its own identity sequence");
         assert_eq!(source_next_id, 7);
-        assert_eq!(copy_next_id, 7, "the cloned sequence preserves its increment");
+        assert_eq!(
+            copy_next_id, 7,
+            "the cloned sequence preserves its increment"
+        );
         assert_eq!(copied_identity.get::<_, String>(0), "YES");
         assert_eq!(copied_identity.get::<_, String>(1), "BY DEFAULT");
 

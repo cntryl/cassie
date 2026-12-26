@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_keep_sequence_allocation_after_transaction_rollback() {
     // Arrange

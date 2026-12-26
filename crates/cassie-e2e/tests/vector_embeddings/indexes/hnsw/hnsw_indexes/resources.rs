@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_use_hnsw_graph_for_sql_vector_top_k_with_bounded_candidates() {
     // Arrange
@@ -33,7 +34,9 @@ fn should_use_hnsw_graph_for_sql_vector_top_k_with_bounded_candidates() {
         1
     );
     assert_eq!(
-        after["vector"]["hnsw_exact_reranks_total"].as_u64().unwrap()
+        after["vector"]["hnsw_exact_reranks_total"]
+            .as_u64()
+            .unwrap()
             - before["vector"]["hnsw_exact_reranks_total"]
                 .as_u64()
                 .unwrap(),

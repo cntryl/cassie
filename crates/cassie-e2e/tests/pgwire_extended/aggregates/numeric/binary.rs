@@ -107,14 +107,20 @@ fn should_encode_bigint_aggregate_results_as_numeric_in_binary_format() {
     );
 }
 
-include!("metadata.rs");
+#[path = "metadata.rs"]
+mod metadata_cases;
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
-include!("../../protocol/numeric/errors.rs");
+#[path = "../../protocol/numeric/errors.rs"]
+mod numeric_errors;
 
-include!("../../types/numeric/binary.rs");
+#[path = "../../types/numeric/binary.rs"]
+mod numeric_binary;
 
-include!("../../types/numeric/errors.rs");
+#[path = "../../types/numeric/errors.rs"]
+mod types_numeric_errors;
 
-include!("../../types/numeric/resources.rs");
+#[path = "../../types/numeric/resources.rs"]
+mod numeric_resources;

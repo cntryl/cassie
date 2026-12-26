@@ -43,4 +43,5 @@ fn should_sum_bigint_values_beyond_the_int64_range_as_numeric() {
     );
 }
 
-include!("../../types/numeric/numeric.rs");
+#[path = "../../types/numeric/numeric.rs"]
+mod numeric;

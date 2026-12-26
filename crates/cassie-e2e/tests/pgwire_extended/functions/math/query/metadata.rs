@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_power_precedence_with_float8_metadata() {
     // Arrange

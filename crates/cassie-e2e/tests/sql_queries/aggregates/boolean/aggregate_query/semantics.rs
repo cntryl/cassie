@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_apply_filter_before_boolean_aggregate_transitions() {
     // Arrange

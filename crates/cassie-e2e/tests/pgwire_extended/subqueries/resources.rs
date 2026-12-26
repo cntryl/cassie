@@ -1,4 +1,5 @@
-fn assert_scalar_result_limit_contract(
+use super::*;
+pub(super) fn assert_scalar_result_limit_contract(
     setup: &[Vec<(u8, Vec<u8>)>],
     baseline: &[(u8, Vec<u8>)],
     within_limit: &[(u8, Vec<u8>)],

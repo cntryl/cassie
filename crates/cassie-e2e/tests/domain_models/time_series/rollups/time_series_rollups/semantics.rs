@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_rewrite_query_after_rollup_creation() {
     // Arrange
@@ -48,7 +49,6 @@ fn should_rewrite_query_after_rollup_creation() {
             Value::String(plan) if plan.contains(&format!("rollup_rewrite={rollup_name}"))
         ));
         assert!(cassie.catalog.get_rollup(&rollup_name).is_some());
-
     });
 }
 
@@ -186,7 +186,6 @@ fn should_fail_closed_for_pre_0_1_rollup_definition_version() {
             cassie.metrics()["rollups"]["rewrite_hits"].as_u64(),
             Some(0)
         );
-
     });
 }
 
@@ -461,7 +460,6 @@ fn should_fallback_to_source_when_rollup_is_stale() {
         // Assert
         assert_eq!(selected.rows().len(), 2);
         assert_eq!(metrics["rollups"]["stale_fallbacks"].as_u64(), Some(1));
-
     });
 }
 
@@ -598,7 +596,6 @@ fn should_move_rollup_debt_with_collection_rename() {
             .midge
             .has_rollup_maintenance_debt("rollup_renamed_events")
             .unwrap());
-
     });
 }
 
@@ -658,15 +655,19 @@ fn should_order_a_rollup_answer_by_the_values_it_shows_the_session() {
             .to_vec()
     };
     run("CREATE TABLE zoned (id INT PRIMARY KEY, at TIMESTAMP, seen TEXT)");
-    run("INSERT INTO zoned VALUES (1, '2026-01-01T00:10:00', '2026-07-01T02:00:00Z'), \
+    run(
+        "INSERT INTO zoned VALUES (1, '2026-01-01T00:10:00', '2026-07-01T02:00:00Z'), \
          (2, '2026-01-01T00:20:00', '2026-07-01T12:00:00Z'), \
-         (3, '2026-01-01T01:20:00', '2026-07-01T22:00:00Z')");
+         (3, '2026-01-01T01:20:00', '2026-07-01T22:00:00Z')",
+    );
     run("SET TimeZone = 'America/New_York'");
     let query = "SELECT extract(hour FROM seen::timestamptz)::int AS hour, COUNT(*) AS total \
                  FROM zoned GROUP BY time_bucket('1 hour', at), seen ORDER BY hour";
     let from_table = run(query);
-    run("CREATE ROLLUP zoned_hourly ON zoned USING time_bucket('1 hour', at) GROUP BY seen \
-         AGGREGATES COUNT(*) AS total");
+    run(
+        "CREATE ROLLUP zoned_hourly ON zoned USING time_bucket('1 hour', at) GROUP BY seen \
+         AGGREGATES COUNT(*) AS total",
+    );
     run("REFRESH ROLLUP zoned_hourly");
     let hits = cassie.metrics()["rollups"]["rewrite_hits"].as_u64();
 

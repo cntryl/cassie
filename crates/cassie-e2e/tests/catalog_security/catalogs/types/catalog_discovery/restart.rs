@@ -1,8 +1,9 @@
+use super::*;
 #[test]
 fn should_preserve_declared_type_identity_with_typmod_after_restart() {
     // Arrange
-    super::support_sql::use_local_storage();
-    let path = super::support_sql::data_dir("issue-904-type-catalog-restart");
+    crate::support_sql::use_local_storage();
+    let path = crate::support_sql::data_dir("issue-904-type-catalog-restart");
     let _directory = TypeCatalogDirectory(path.clone());
     {
         let cassie = Cassie::new_with_data_dir(&path).expect("first Cassie instance");
@@ -70,11 +71,11 @@ fn should_preserve_unpopulated_materialized_view_vector_type_after_restart() {
             .any(|line| line.trim_end().ends_with(COMPLETE)));
         return;
     }
-    let path = super::support_sql::data_dir("matview-vector-type-restart");
+    let path = crate::support_sql::data_dir("matview-vector-type-restart");
     let _directory = TypeCatalogDirectory(path.clone());
     let original_oid;
     let config =
-        super::support_sql::with_test_root_password(cassie::config::CassieRuntimeConfig::default());
+        crate::support_sql::with_test_root_password(cassie::config::CassieRuntimeConfig::default());
     {
         let cassie =
             Cassie::new_with_data_dir_and_config(&path, config.clone()).expect("initial Cassie");
@@ -104,7 +105,13 @@ fn should_preserve_unpopulated_materialized_view_vector_type_after_restart() {
     let reopened = Cassie::new_with_data_dir_and_config(&path, config).expect("reopened Cassie");
     reopened.startup().expect("restart startup");
     let session = reopened.create_session("tester", None);
-    let selected = reopened.execute_sql(&session, "SELECT oid, typname, typlen, typelem FROM pg_catalog.pg_type WHERE typname = 'vector'", vec![]).expect("recovered vector identity");
+    let selected = reopened
+        .execute_sql(
+            &session,
+            "SELECT oid, typname, typlen, typelem FROM pg_catalog.pg_type WHERE typname = 'vector'",
+            vec![],
+        )
+        .expect("recovered vector identity");
 
     // Assert
     assert_eq!(selected.rows().len(), 1);

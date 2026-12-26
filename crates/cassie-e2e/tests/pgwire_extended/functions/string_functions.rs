@@ -10,8 +10,11 @@ mod strpos_result_identity;
 #[path = "string/text_selection.rs"]
 mod text_selection;
 
-include!("string/parameters.rs");
+#[path = "string/parameters.rs"]
+mod string_parameters;
 
-include!("string/errors.rs");
+#[path = "string/errors.rs"]
+mod string_errors;
 
-include!("string/nulls.rs");
+#[path = "string/nulls.rs"]
+mod string_nulls;

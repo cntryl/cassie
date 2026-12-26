@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_promoted_writes_until_explicit_rollback() {
     // Arrange

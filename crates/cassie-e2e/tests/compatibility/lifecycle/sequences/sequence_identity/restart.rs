@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_restore_sequence_state_after_server_restart() {
     // Arrange

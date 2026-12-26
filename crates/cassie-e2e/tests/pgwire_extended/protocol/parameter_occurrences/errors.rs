@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_declared_text_at_where_without_retagging_it_as_boolean() {
     // Arrange

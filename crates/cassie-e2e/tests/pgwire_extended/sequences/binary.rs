@@ -1,4 +1,5 @@
-fn assert_direct_bigint_control(
+use super::*;
+pub(super) fn assert_direct_bigint_control(
     parsed: &[(u8, Vec<u8>)],
     described: &[(u8, Vec<u8>)],
     executed: &[(u8, Vec<u8>)],
@@ -30,7 +31,7 @@ fn assert_direct_bigint_control(
     assert_eq!(&data_row.1[6..], expected_value);
 }
 
-fn assert_scalar_bigint_binary_result(
+pub(super) fn assert_scalar_bigint_binary_result(
     parsed: &[(u8, Vec<u8>)],
     described: &[(u8, Vec<u8>)],
     executed: &[(u8, Vec<u8>)],

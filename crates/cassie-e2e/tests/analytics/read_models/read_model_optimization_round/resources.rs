@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_stop_vectorized_join_after_unordered_limit_budget() {
     // Arrange

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_incompatible_coalesce_before_sending_rows_over_pgwire() {
     // Arrange

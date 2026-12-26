@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_keep_autocommit_writes_visible_after_success() {
     // Arrange

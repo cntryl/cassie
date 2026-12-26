@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_query_rows_after_creating_ordered_bounded_index() {
     // Arrange

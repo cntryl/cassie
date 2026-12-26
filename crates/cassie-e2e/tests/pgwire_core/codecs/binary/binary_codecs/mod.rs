@@ -159,13 +159,17 @@ fn read_i32(payload: &[u8], cursor: &mut usize) -> i32 {
     i32::from_be_bytes(bytes)
 }
 
-include!("metadata.rs");
+#[path = "metadata.rs"]
+mod metadata_cases;
 
-include!("errors.rs");
+#[path = "errors.rs"]
+mod errors_cases;
 
-include!("binary.rs");
+#[path = "binary.rs"]
+mod binary_cases;
 
-include!("parameters.rs");
+#[path = "parameters.rs"]
+mod parameters_cases;
 
 fn empty_int_array_body() -> Vec<u8> {
     [
@@ -176,8 +180,12 @@ fn empty_int_array_body() -> Vec<u8> {
     .concat()
 }
 
-include!("nulls.rs");
+#[path = "nulls.rs"]
+mod nulls_cases;
 
-include!("codec_parity.rs");
+#[path = "codec_parity.rs"]
+mod codec_parity;
+use codec_parity::*;
 
-include!("bind_parity.rs");
+#[path = "bind_parity.rs"]
+mod bind_parity;

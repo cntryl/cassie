@@ -12,11 +12,15 @@ use cntryl_midge::{TransactionMode, WriteOptions};
 use super::support_sql as support;
 use support::*;
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
+use semantics_cases::*;
 
-include!("restart.rs");
+#[path = "restart.rs"]
+mod restart_cases;
 
-include!("resources.rs");
+#[path = "resources.rs"]
+mod resources_cases;
 
 fn create_indexed_and_plain_tables(
     cassie: &Cassie,
@@ -56,8 +60,12 @@ fn create_indexed_and_plain_tables(
     }
 }
 
-include!("parameters.rs");
+#[path = "parameters.rs"]
+mod parameters_cases;
 
-include!("nulls.rs");
+#[path = "nulls.rs"]
+mod nulls_cases;
 
-include!("suffix_range.rs");
+#[path = "suffix_range.rs"]
+mod suffix_range;
+use suffix_range::*;

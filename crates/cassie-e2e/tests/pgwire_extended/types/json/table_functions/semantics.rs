@@ -1,4 +1,4 @@
-
+use super::*;
 #[test]
 fn should_expand_jsonb_object_keys_as_text_rows() {
     // Arrange

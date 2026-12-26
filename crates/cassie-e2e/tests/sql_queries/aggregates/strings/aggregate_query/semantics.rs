@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_deduplicate_string_aggregate_inputs_before_ordering() {
     // Arrange
@@ -184,7 +185,9 @@ fn should_return_null_for_an_empty_string_aggregate() {
 
     // Assert
     assert_eq!(
-        empty.expect("empty string aggregate returns SQL NULL").rows(),
+        empty
+            .expect("empty string aggregate returns SQL NULL")
+            .rows(),
         &[vec![Value::Null]]
     );
 }

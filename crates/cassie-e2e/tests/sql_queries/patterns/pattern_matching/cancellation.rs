@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_require_finite_regex_execution_before_active_cancellation() {
     // Arrange
@@ -26,7 +27,10 @@ fn should_cancel_active_regex_work_before_output_publication() {
 
     // Assert
     let wire = &result.canceled;
-    assert_eq!(crate::support_pgwire::error_code(wire).as_deref(), Some("57014"));
+    assert_eq!(
+        crate::support_pgwire::error_code(wire).as_deref(),
+        Some("57014")
+    );
     assert_eq!(
         crate::support_pgwire::data_rows(wire),
         Vec::<Vec<Option<String>>>::new()
@@ -59,7 +63,10 @@ fn should_cancel_active_are_constraint_work_before_output_publication() {
 
     // Assert
     let wire = &result.canceled;
-    assert_eq!(crate::support_pgwire::error_code(wire).as_deref(), Some("57014"));
+    assert_eq!(
+        crate::support_pgwire::error_code(wire).as_deref(),
+        Some("57014")
+    );
     assert_eq!(
         crate::support_pgwire::data_rows(wire),
         Vec::<Vec<Option<String>>>::new()
@@ -87,18 +94,29 @@ fn should_apply_pattern_producer_limits_to_rollup_filters_before_publication() {
     // Arrange
     let mut config = CassieRuntimeConfig::from_env().expect("config");
     config.limits.query_memory_budget_bytes = 64 * 1024;
-    let fixture = sql_fixture_with_config("rollup-pattern-producer", &[
-        "CREATE TABLE pattern_source(tenant TEXT,event_at TEXT)",
-        "INSERT INTO pattern_source VALUES('a','2026-01-01T00:05:00Z')",
-    ], config);
+    let fixture = sql_fixture_with_config(
+        "rollup-pattern-producer",
+        &[
+            "CREATE TABLE pattern_source(tenant TEXT,event_at TEXT)",
+            "INSERT INTO pattern_source VALUES('a','2026-01-01T00:05:00Z')",
+        ],
+        config,
+    );
     let prefix = "CREATE ROLLUP pattern_rollup ON pattern_source USING time_bucket('1 hour',event_at) GROUP BY tenant AGGREGATES COUNT(*) AS total WHERE ";
     // Act
     let rejected = fixture.execute(&format!("{prefix}regexp_like(repeat(tenant,65537),'a')"));
-    let absent = fixture.cassie.catalog.get_rollup("pattern_rollup").is_none();
+    let absent = fixture
+        .cassie
+        .catalog
+        .get_rollup("pattern_rollup")
+        .is_none();
     let recovery = fixture.rows("SELECT 1");
     let retry = fixture.execute(&format!("{prefix}regexp_like(tenant,'a')"));
     // Assert
-    assert!(matches!(rejected, Err(CassieError::ResourceLimit(_))), "{rejected:?}");
+    assert!(
+        matches!(rejected, Err(CassieError::ResourceLimit(_))),
+        "{rejected:?}"
+    );
     assert!(absent);
     assert_eq!(recovery, vec![vec![Value::Int64(1)]]);
     retry.expect("bounded retry can reuse the rollup name");

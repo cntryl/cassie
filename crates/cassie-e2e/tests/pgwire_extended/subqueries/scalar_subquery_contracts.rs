@@ -43,14 +43,20 @@ fn assert_subquery_result(
     );
 }
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
-include!("../sequences/binary.rs");
+#[path = "../sequences/binary.rs"]
+mod sequences_binary;
 
-include!("../operators/semantics.rs");
+#[path = "../operators/semantics.rs"]
+mod operators_semantics;
 
-include!("nulls.rs");
+#[path = "nulls.rs"]
+mod nulls_cases;
 
-include!("binary.rs");
+#[path = "binary.rs"]
+mod binary_cases;
 
-include!("resources.rs");
+#[path = "resources.rs"]
+mod resources_cases;

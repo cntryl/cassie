@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_roll_back_a_joined_query_on_error() {
     // Arrange

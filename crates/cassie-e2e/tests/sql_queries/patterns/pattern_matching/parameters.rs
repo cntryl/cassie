@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_bind_text_parameters_in_ilike_patterns() {
     // Arrange
@@ -56,7 +57,9 @@ fn should_bind_regexp_replace_overloaded_parameters() {
 
     // Assert
     assert_eq!(
-        result.expect("bound regexp_replace overload parameters").rows(),
+        result
+            .expect("bound regexp_replace overload parameters")
+            .rows(),
         &[vec![
             Value::String("XbcXbc".to_owned()),
             Value::String("abcXbc".to_owned()),

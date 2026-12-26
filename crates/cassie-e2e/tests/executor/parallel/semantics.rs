@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_score_fulltext_candidates_with_parallel_workers() {
     // Arrange

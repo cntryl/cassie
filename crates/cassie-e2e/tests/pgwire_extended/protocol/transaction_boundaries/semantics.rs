@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_keep_extended_writes_private_until_sync() {
     // Arrange

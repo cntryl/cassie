@@ -22,4 +22,5 @@ fn should_sort_array_elements_with_nulls_last() {
     );
 }
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;

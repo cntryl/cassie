@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_round_trip_multidimensional_integer_array_shape_over_pgwire() {
     // Arrange

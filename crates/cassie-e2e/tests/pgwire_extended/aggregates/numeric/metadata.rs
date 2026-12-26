@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_describe_bigint_aggregate_results_as_numeric() {
     // Arrange
@@ -158,7 +159,7 @@ fn should_preserve_numeric_aggregate_result_oids_over_wire() {
     }
 }
 
-fn expected_numeric_operation_row(
+pub(super) fn expected_numeric_operation_row(
     result_oid: i32,
     result_format: i16,
     is_count: bool,

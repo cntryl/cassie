@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_explain_index_aware_plan_for_scalar_equality_filter() {
     // Arrange
@@ -590,10 +591,7 @@ fn should_use_composite_prefix_index_for_bounded_pages_on_both_storage_modes() {
     let session = cassie.create_session("tester", None);
     for (table, suffix) in [
         ("composite_row_page", ""),
-        (
-            "composite_column_page",
-            " WITH (storage = column_store)",
-        ),
+        ("composite_column_page", " WITH (storage = column_store)"),
     ] {
         // Act
         assert_composite_prefix_page(&cassie, &session, table, suffix);
@@ -608,7 +606,7 @@ fn should_use_composite_prefix_index_for_bounded_pages_on_both_storage_modes() {
     }
 }
 
-fn assert_composite_prefix_page(
+pub(super) fn assert_composite_prefix_page(
     cassie: &cassie::app::Cassie,
     session: &cassie::app::CassieSession,
     table: &str,
@@ -647,7 +645,11 @@ fn assert_composite_prefix_page(
         .collect::<Vec<_>>()
         .join(",");
     cassie
-        .execute_sql(session, &format!("INSERT INTO {table} VALUES {values}"), vec![])
+        .execute_sql(
+            session,
+            &format!("INSERT INTO {table} VALUES {values}"),
+            vec![],
+        )
         .unwrap();
     let before = cassie.metrics()["read_paths"]["last_index_scan_rows"]
         .as_u64()
@@ -656,7 +658,7 @@ fn assert_composite_prefix_page(
     assert_composite_limit_prefix(cassie, session, table);
 }
 
-fn assert_composite_order_page(
+pub(super) fn assert_composite_order_page(
     cassie: &cassie::app::Cassie,
     session: &cassie::app::CassieSession,
     table: &str,
@@ -710,7 +712,7 @@ fn assert_composite_order_page(
     );
 }
 
-fn assert_composite_limit_prefix(
+pub(super) fn assert_composite_limit_prefix(
     cassie: &cassie::app::Cassie,
     session: &cassie::app::CassieSession,
     table: &str,
@@ -728,7 +730,10 @@ fn assert_composite_limit_prefix(
     let Value::String(prefix_plan) = &prefix.rows()[0][0] else {
         panic!("expected textual prefix plan");
     };
-    assert!(prefix_plan.contains("access_path=prefix_scan"), "{prefix_plan}");
+    assert!(
+        prefix_plan.contains("access_path=prefix_scan"),
+        "{prefix_plan}"
+    );
     let result = cassie
         .execute_sql(
             session,

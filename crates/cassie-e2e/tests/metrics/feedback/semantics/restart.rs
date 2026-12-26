@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_persist_runtime_feedback_delta_without_replacing_unrelated_records() {
     // Arrange
@@ -51,7 +52,10 @@ fn should_persist_runtime_feedback_delta_without_replacing_unrelated_records() {
                 vec![cassie::types::Value::String("beta".to_string())],
             )
             .unwrap();
-        assert!(cassie.flush_runtime_feedback().is_ok(), "flush queued feedback");
+        assert!(
+            cassie.flush_runtime_feedback().is_ok(),
+            "flush queued feedback"
+        );
         let persisted = cassie.midge.list_runtime_feedback_records().unwrap();
 
         // Assert
@@ -253,7 +257,10 @@ fn should_hydrate_persisted_operator_feedback_from_storage() {
                 )
                 .unwrap();
         }
-        assert!(cassie.flush_runtime_feedback().is_ok(), "flush queued feedback");
+        assert!(
+            cassie.flush_runtime_feedback().is_ok(),
+            "flush queued feedback"
+        );
         assert!(
             !cassie
                 .midge

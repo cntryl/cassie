@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_return_null_for_boolean_aggregate_without_nonnull_inputs() {
     // Arrange

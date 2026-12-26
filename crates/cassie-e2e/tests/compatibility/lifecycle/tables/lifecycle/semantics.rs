@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_materialize_explicit_with_data_ctas_rows() {
     // Arrange

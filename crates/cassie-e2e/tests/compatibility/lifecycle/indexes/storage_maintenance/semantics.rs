@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_store_btree_deduplicate_items_option() {
     // Arrange
@@ -431,9 +432,7 @@ fn should_reject_gin_pending_list_cleanup_without_a_gin_index() {
         let server = CompatibilityServer::start("gin_pending_list_cleanup_effect").await;
         let (client, connection) = server.connect().await;
         client
-            .batch_execute(
-                "CREATE TABLE compat_gin_pending_rows (id INT, value INT)",
-            )
+            .batch_execute("CREATE TABLE compat_gin_pending_rows (id INT, value INT)")
             .await
             .expect("create a table for the unsupported GIN cleanup");
         client

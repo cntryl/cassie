@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_created_index_definition_in_pg_indexes() {
     // Arrange
@@ -37,7 +38,7 @@ fn should_report_created_index_definition_in_pg_indexes() {
     );
 }
 
-fn assert_legacy_index_rows(rows: &[Vec<Value>], expected: [(&str, &str); 3]) {
+pub(super) fn assert_legacy_index_rows(rows: &[Vec<Value>], expected: [(&str, &str); 3]) {
     assert_eq!(rows.len(), expected.len());
     for (row, (name, key)) in rows.iter().zip(expected) {
         assert_eq!(row[0], Value::String(name.into()));
@@ -48,7 +49,11 @@ fn assert_legacy_index_rows(rows: &[Vec<Value>], expected: [(&str, &str); 3]) {
     assert_ne!(rows[0][2], rows[2][2]);
 }
 
-fn stored_catalog_oid(cassie: &cassie::Cassie, collection: &str, name: &str) -> Option<u32> {
+pub(super) fn stored_catalog_oid(
+    cassie: &cassie::Cassie,
+    collection: &str,
+    name: &str,
+) -> Option<u32> {
     cassie
         .midge
         .get_index(collection, name)
@@ -57,7 +62,7 @@ fn stored_catalog_oid(cassie: &cassie::Cassie, collection: &str, name: &str) -> 
         .catalog_oid()
 }
 
-fn install_legacy_index_collision(
+pub(super) fn install_legacy_index_collision(
     cassie: &cassie::Cassie,
     collection: &str,
     registration_order: [&str; 2],

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_current_catalog_as_the_active_database() {
     // Arrange

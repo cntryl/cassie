@@ -12,9 +12,11 @@ use cntryl_midge::{TransactionMode, WriteOptions};
 use super::support_sql as support;
 use support::*;
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
-include!("nulls.rs");
+#[path = "nulls.rs"]
+mod nulls_cases;
 
 fn float_overflow_fixture(label: &str) -> super::support_sql_fixture::SqlFixture {
     super::support_sql_fixture::sql_fixture(
@@ -27,7 +29,8 @@ fn float_overflow_fixture(label: &str) -> super::support_sql_fixture::SqlFixture
     )
 }
 
-include!("errors.rs");
+#[path = "errors.rs"]
+mod errors_cases;
 
 fn grouping_fixture(label: &str) -> super::support_sql_fixture::SqlFixture {
     super::support_sql_fixture::sql_fixture(

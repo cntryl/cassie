@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_infer_partial_expression_index_for_conflict_updates() {
     // Arrange

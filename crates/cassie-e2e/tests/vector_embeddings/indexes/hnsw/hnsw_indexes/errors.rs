@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_hnsw_sql_top_k_query_dimension_mismatch() {
     // Arrange

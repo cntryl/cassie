@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_frame_binary_query_copy_scalar_null_fields() {
     // Arrange

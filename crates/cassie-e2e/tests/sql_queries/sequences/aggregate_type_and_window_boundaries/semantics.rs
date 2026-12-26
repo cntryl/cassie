@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_mode_result_identity_for_non_int4_inputs() {
     // Arrange

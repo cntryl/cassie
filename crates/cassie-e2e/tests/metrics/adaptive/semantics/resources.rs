@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_adaptive_candidate_budget_in_explain() {
     // Arrange

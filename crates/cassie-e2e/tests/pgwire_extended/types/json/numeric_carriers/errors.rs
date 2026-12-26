@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_non_numeric_aggregate_carriers_with_exact_wire_errors() {
     // Arrange

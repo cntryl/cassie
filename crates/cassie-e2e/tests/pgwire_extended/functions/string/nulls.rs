@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_null_value_not_allowed_for_null_identifier_format() {
     // Arrange

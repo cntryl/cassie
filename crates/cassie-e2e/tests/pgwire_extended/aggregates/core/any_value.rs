@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_any_value_result_oids_for_explicit_types_given_simple_query() {
     // Arrange
@@ -59,7 +60,11 @@ fn should_reject_untyped_any_value_literals_given_simple_query_without_partial_r
 
     // Assert
     for (query, rejected) in sql.iter().zip(&batches) {
-        assert_eq!(wire::error_code(rejected).as_deref(), Some("42804"), "{query}");
+        assert_eq!(
+            wire::error_code(rejected).as_deref(),
+            Some("42804"),
+            "{query}"
+        );
         let fields = rejected
             .iter()
             .find(|(tag, _)| *tag == b'E')
@@ -67,8 +72,7 @@ fn should_reject_untyped_any_value_literals_given_simple_query_without_partial_r
             .expect("polymorphic input ErrorResponse");
         assert!(fields.iter().any(|(kind, message)| {
             *kind == 'M'
-                && message
-                    == "could not determine polymorphic type because input has type unknown"
+                && message == "could not determine polymorphic type because input has type unknown"
         }));
         assert_eq!(wire::data_rows(rejected), Vec::<Vec<Option<String>>>::new());
         assert!(!rejected.iter().any(|(tag, _)| *tag == b'C'));
@@ -167,7 +171,10 @@ fn should_preserve_typed_any_value_parameter_identity() {
         .iter()
         .find(|(tag, _)| *tag == b'T')
         .expect("RowDescription for ANY_VALUE result");
-    assert_eq!(wire::parse_row_description(&row_description.1)[0].type_oid, 23);
+    assert_eq!(
+        wire::parse_row_description(&row_description.1)[0].type_oid,
+        23
+    );
 
     let executed = &batches[2];
     assert_eq!(wire::error_code(executed), None);

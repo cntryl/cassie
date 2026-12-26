@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_resolve_case_distinct_delimited_projection_aliases_exactly() {
     with_users_table("quoted_ident_case_distinct_aliases", |cassie, session| {

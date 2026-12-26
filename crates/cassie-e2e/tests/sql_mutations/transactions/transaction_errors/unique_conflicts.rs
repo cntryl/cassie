@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_wait_for_a_unique_conflict_owner_before_returning_insert() {
     // Arrange
@@ -508,4 +509,3 @@ fn should_release_unique_key_waiters_when_owner_session_drops() {
         vec![vec![Value::Int64(2)]]
     );
 }
-

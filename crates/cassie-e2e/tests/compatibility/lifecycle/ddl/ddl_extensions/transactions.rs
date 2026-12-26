@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_atomically_rollback_table_creation_after_insert() {
     // Arrange
@@ -155,9 +156,7 @@ fn should_rollback_multi_action_alter_to_savepoint_after_constraint_failure() {
             .expect("inspect the relation after savepoint rollback")
             .get(0);
         client
-            .batch_execute(
-                "ALTER TABLE compat_multi_alter_savepoint ADD COLUMN committed INT",
-            )
+            .batch_execute("ALTER TABLE compat_multi_alter_savepoint ADD COLUMN committed INT")
             .await
             .expect("apply another supported ALTER after savepoint recovery");
         client
@@ -200,9 +199,7 @@ fn should_apply_added_literal_default_to_rows_staged_before_alter_commit() {
             .await
             .expect("create the table before the transaction");
         client
-            .batch_execute(
-                "CREATE TABLE compat_alter_staged_other (id INT PRIMARY KEY)",
-            )
+            .batch_execute("CREATE TABLE compat_alter_staged_other (id INT PRIMARY KEY)")
             .await
             .expect("create a second table before the transaction");
         client
@@ -210,10 +207,7 @@ fn should_apply_added_literal_default_to_rows_staged_before_alter_commit() {
             .await
             .expect("seed a committed row");
         let initial_rows = client
-            .query(
-                "SELECT * FROM compat_alter_staged_default ORDER BY id",
-                &[],
-            )
+            .query("SELECT * FROM compat_alter_staged_default ORDER BY id", &[])
             .await
             .expect("warm the plan cache before transactional DDL");
         assert_eq!(initial_rows[0].columns().len(), 2);
@@ -360,7 +354,10 @@ fn should_commit_added_literal_default_backfill_without_other_staged_writes() {
 
         // Act
         let value: String = client
-            .query_one("SELECT label FROM compat_alter_overlay_only WHERE id = 1", &[])
+            .query_one(
+                "SELECT label FROM compat_alter_overlay_only WHERE id = 1",
+                &[],
+            )
             .await
             .expect("read the committed historical default")
             .try_get(0)

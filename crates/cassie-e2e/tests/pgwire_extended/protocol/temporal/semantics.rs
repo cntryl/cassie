@@ -193,14 +193,20 @@ fn parameter_status(payload: &[u8]) -> (&str, &str) {
     )
 }
 
-include!("../../types/temporal/binary.rs");
+#[path = "../../types/temporal/binary.rs"]
+mod temporal_binary;
 
-include!("../../types/temporal/errors.rs");
+#[path = "../../types/temporal/errors.rs"]
+mod temporal_errors;
 
-include!("../../types/temporal/metadata.rs");
+#[path = "../../types/temporal/metadata.rs"]
+mod temporal_metadata;
 
-include!("../../types/temporal/parameters.rs");
+#[path = "../../types/temporal/parameters.rs"]
+mod temporal_parameters;
 
-include!("../../types/temporal/recovery.rs");
+#[path = "../../types/temporal/recovery.rs"]
+mod temporal_recovery;
 
-include!("../../types/temporal/semantics.rs");
+#[path = "../../types/temporal/semantics.rs"]
+mod temporal_semantics;

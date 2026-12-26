@@ -1,4 +1,5 @@
-fn suffix_range_cassie(
+use super::*;
+pub(super) fn suffix_range_cassie(
     table: &str,
     leading_definition: &str,
     leading_values: &[i64],
@@ -6,7 +7,7 @@ fn suffix_range_cassie(
     suffix_range_cassie_with_budget(table, leading_definition, leading_values, None)
 }
 
-fn suffix_range_cassie_with_budget(
+pub(super) fn suffix_range_cassie_with_budget(
     table: &str,
     leading_definition: &str,
     leading_values: &[i64],
@@ -18,7 +19,9 @@ fn suffix_range_cassie_with_budget(
     if let Some(budget) = query_memory_budget_bytes {
         config.limits.query_memory_budget_bytes = budget;
     }
-    let cassie = Cassie::new_in_memory_with_config(crate::support_sql::with_test_root_password(config)).unwrap();
+    let cassie =
+        Cassie::new_in_memory_with_config(crate::support_sql::with_test_root_password(config))
+            .unwrap();
     let session = cassie.create_session("tester", None);
     for name in [table.to_string(), format!("{table}_plain")] {
         cassie
@@ -33,7 +36,11 @@ fn suffix_range_cassie_with_budget(
                 cassie
                     .execute_sql(
                         &session,
-                        &format!("INSERT INTO {name} VALUES ({}, {region}, {day}, {})", id * 100 + day, day * 3),
+                        &format!(
+                            "INSERT INTO {name} VALUES ({}, {region}, {day}, {})",
+                            id * 100 + day,
+                            day * 3
+                        ),
                         vec![],
                     )
                     .unwrap();
@@ -50,7 +57,11 @@ fn suffix_range_cassie_with_budget(
     (cassie, session)
 }
 
-fn suffix_range_plan(cassie: &Cassie, session: &cassie::app::CassieSession, sql: &str) -> String {
+pub(super) fn suffix_range_plan(
+    cassie: &Cassie,
+    session: &cassie::app::CassieSession,
+    sql: &str,
+) -> String {
     let result = cassie
         .execute_sql(session, &format!("EXPLAIN {sql}"), vec![])
         .unwrap();
@@ -139,7 +150,11 @@ fn should_match_collection_scan_when_leading_values_exceed_the_visit_cap() {
     // Act
     let indexed = cassie.execute_sql(&session, sql, vec![]).unwrap();
     let plain = cassie
-        .execute_sql(&session, &sql.replace("suffix_cap", "suffix_cap_plain"), vec![])
+        .execute_sql(
+            &session,
+            &sql.replace("suffix_cap", "suffix_cap_plain"),
+            vec![],
+        )
         .unwrap();
 
     // Assert
@@ -166,11 +181,18 @@ fn should_keep_collection_scan_when_leading_key_can_be_null() {
     let explained = suffix_range_plan(&cassie, &session, sql);
     let indexed = cassie.execute_sql(&session, sql, vec![]).unwrap();
     let plain = cassie
-        .execute_sql(&session, &sql.replace("suffix_nullable", "suffix_nullable_plain"), vec![])
+        .execute_sql(
+            &session,
+            &sql.replace("suffix_nullable", "suffix_nullable_plain"),
+            vec![],
+        )
         .unwrap();
 
     // Assert
-    assert!(!explained.contains("access_path=suffix_range_scan"), "{explained}");
+    assert!(
+        !explained.contains("access_path=suffix_range_scan"),
+        "{explained}"
+    );
     assert_eq!(indexed.rows(), plain.rows());
 }
 
@@ -187,11 +209,14 @@ fn should_keep_windowed_suffix_reads_off_the_suffix_range_path() {
         let plan = suffix_range_plan(&cassie, &session, sql);
 
         // Assert
-        assert!(!plan.contains("access_path=suffix_range_scan"), "{sql}: {plan}");
+        assert!(
+            !plan.contains("access_path=suffix_range_scan"),
+            "{sql}: {plan}"
+        );
     }
 }
 
-const SUFFIX_LOW_SQL: &str =
+pub(super) const SUFFIX_LOW_SQL: &str =
     "SELECT SUM(amount), COUNT(*) FROM suffix_low WHERE day_id BETWEEN 5 AND 15";
 
 #[test]
@@ -229,7 +254,11 @@ fn should_match_collection_scan_for_suffix_ranges_within_a_small_query_memory_bu
         .execute_sql(&session, SUFFIX_LOW_SQL, vec![])
         .unwrap();
     let plain = cassie
-        .execute_sql(&session, &SUFFIX_LOW_SQL.replace("suffix_low", "suffix_low_plain"), vec![])
+        .execute_sql(
+            &session,
+            &SUFFIX_LOW_SQL.replace("suffix_low", "suffix_low_plain"),
+            vec![],
+        )
         .unwrap();
 
     // Assert

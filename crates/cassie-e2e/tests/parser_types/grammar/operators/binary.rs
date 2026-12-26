@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_resolve_schema_qualified_binary_operators() {
     // Arrange
@@ -33,20 +34,31 @@ fn should_preserve_function_named_operator_given_qualified_identifier_when_expre
 }
 
 #[test]
-fn should_preserve_qualified_operator_function_names_given_lexical_variants_when_calls_are_parsed() {
+fn should_preserve_qualified_operator_function_names_given_lexical_variants_when_calls_are_parsed()
+{
     // Arrange
     let calls = [
-        "public.operator(2)", "public.OPERATOR(2)", "\"public\".operator(2)",
-        "public . operator(2)", "public /* schema */ . /* member */ operator /* args */ (2)",
-        "public.\"operator\"(2)", "\"public\".\"operator\"(2)",
+        "public.operator(2)",
+        "public.OPERATOR(2)",
+        "\"public\".operator(2)",
+        "public . operator(2)",
+        "public /* schema */ . /* member */ operator /* args */ (2)",
+        "public.\"operator\"(2)",
+        "\"public\".\"operator\"(2)",
     ];
     // Act
-    let results = calls.map(|call| cassie::sql::parser::parse_statement(&format!("SELECT {call} AS v")));
+    let results =
+        calls.map(|call| cassie::sql::parser::parse_statement(&format!("SELECT {call} AS v")));
     // Assert
     for (call, result) in calls.iter().zip(results) {
         let parsed = result.unwrap_or_else(|error| panic!("{call}: {error}"));
-        let cassie::sql::ast::QueryStatement::Select(select) = parsed.statement else { panic!("SELECT") };
-        let cassie::sql::ast::SelectItem::Function { function, alias } = &select.projection[0] else { panic!("ordinary function: {call}") };
+        let cassie::sql::ast::QueryStatement::Select(select) = parsed.statement else {
+            panic!("SELECT")
+        };
+        let cassie::sql::ast::SelectItem::Function { function, alias } = &select.projection[0]
+        else {
+            panic!("ordinary function: {call}")
+        };
         assert_eq!(function.args.len(), 1);
         assert_eq!(alias.as_deref(), Some("v"));
     }
@@ -71,7 +83,8 @@ fn should_preserve_operator_named_columns_given_arithmetic_when_keyword_lookahea
 }
 
 #[test]
-fn should_preserve_quoted_parentheses_given_column_identifiers_when_function_calls_are_distinguished() {
+fn should_preserve_quoted_parentheses_given_column_identifiers_when_function_calls_are_distinguished(
+) {
     // Arrange
     let fixture = sql_fixture("qualified-operator-quoted-parentheses", &[]);
     let statements = [
@@ -90,16 +103,29 @@ fn should_preserve_quoted_parentheses_given_column_identifiers_when_function_cal
 }
 
 #[test]
-fn should_preserve_operator_named_schema_components_given_function_calls_when_names_are_qualified() {
+fn should_preserve_operator_named_schema_components_given_function_calls_when_names_are_qualified()
+{
     // Arrange
-    let calls = ["operator.f(2)", "\"operator\".f(2)", "operator.operator(2)", "\"operator(2)\".f(2)", "public.\"operator(2)\"(2)"];
+    let calls = [
+        "operator.f(2)",
+        "\"operator\".f(2)",
+        "operator.operator(2)",
+        "\"operator(2)\".f(2)",
+        "public.\"operator(2)\"(2)",
+    ];
     // Act
-    let results = calls.map(|call| cassie::sql::parser::parse_statement(&format!("SELECT {call} AS v")));
+    let results =
+        calls.map(|call| cassie::sql::parser::parse_statement(&format!("SELECT {call} AS v")));
     // Assert
     for (call, result) in calls.iter().zip(results) {
         let parsed = result.unwrap_or_else(|error| panic!("{call}: {error}"));
-        let cassie::sql::ast::QueryStatement::Select(select) = parsed.statement else { panic!("SELECT") };
-        let cassie::sql::ast::SelectItem::Function { function, alias } = &select.projection[0] else { panic!("ordinary function: {call}") };
+        let cassie::sql::ast::QueryStatement::Select(select) = parsed.statement else {
+            panic!("SELECT")
+        };
+        let cassie::sql::ast::SelectItem::Function { function, alias } = &select.projection[0]
+        else {
+            panic!("ordinary function: {call}")
+        };
         assert_eq!(function.args.len(), 1);
         assert_eq!(alias.as_deref(), Some("v"));
     }

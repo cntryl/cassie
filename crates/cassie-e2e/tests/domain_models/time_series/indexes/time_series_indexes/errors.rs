@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_unsupported_time_series_bucket_width() {
     // Arrange

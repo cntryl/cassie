@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_commit_a_joined_query_at_completion() {
     // Arrange

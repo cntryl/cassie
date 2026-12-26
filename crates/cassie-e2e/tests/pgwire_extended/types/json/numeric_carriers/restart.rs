@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_unsigned_json_scalar_documents_across_restart() {
     // Arrange

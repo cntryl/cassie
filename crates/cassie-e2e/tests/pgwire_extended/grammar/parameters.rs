@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_describe_postgres_cast_parameter_oid_through_extended_protocol() {
     // Arrange
@@ -98,7 +99,7 @@ fn should_bind_the_selected_four_type_cast_fixture_through_extended_protocol() {
     assert_selected_cast_null_values(nulls);
 }
 
-fn assert_selected_cast_statement_description(frames: &[(u8, Vec<u8>)]) {
+pub(super) fn assert_selected_cast_statement_description(frames: &[(u8, Vec<u8>)]) {
     assert_eq!(wire::error_code(frames), None);
     let parameters = frames
         .iter()
@@ -128,7 +129,7 @@ fn assert_selected_cast_statement_description(frames: &[(u8, Vec<u8>)]) {
     );
 }
 
-fn assert_selected_cast_bound_values(frames: &[(u8, Vec<u8>)]) {
+pub(super) fn assert_selected_cast_bound_values(frames: &[(u8, Vec<u8>)]) {
     assert_eq!(
         wire::error_code(frames),
         None,
@@ -161,12 +162,9 @@ fn assert_selected_cast_bound_values(frames: &[(u8, Vec<u8>)]) {
     );
 }
 
-fn assert_selected_cast_null_values(frames: &[(u8, Vec<u8>)]) {
+pub(super) fn assert_selected_cast_null_values(frames: &[(u8, Vec<u8>)]) {
     assert_eq!(wire::error_code(frames), None);
-    assert_eq!(
-        wire::data_rows(frames),
-        vec![vec![None, None, None, None]]
-    );
+    assert_eq!(wire::data_rows(frames), vec![vec![None, None, None, None]]);
 }
 
 #[test]

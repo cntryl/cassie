@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_stage_table_copy_until_explicit_commit() {
     // Arrange
@@ -36,7 +37,7 @@ fn should_stage_table_copy_until_explicit_commit() {
     );
 }
 
-fn staged_copy_binary_row() -> Vec<u8> {
+pub(super) fn staged_copy_binary_row() -> Vec<u8> {
     let mut payload = b"PGCOPY\n\xff\r\n\0".to_vec();
     payload.extend_from_slice(&0_i32.to_be_bytes());
     payload.extend_from_slice(&0_i32.to_be_bytes());
@@ -286,8 +287,14 @@ fn should_punt_recreated_published_copy_targets_before_copy_in_under_repeatable_
 
     // Assert
     assert_eq!(wire::error_code(&frames[4]).as_deref(), Some("0A000"));
-    assert_eq!(frames[4].iter().map(|frame| frame.0).collect::<Vec<_>>(), b"EZ");
-    assert_eq!(frames[4].last().map(|frame| frame.1.as_slice()), Some(&b"E"[..]));
+    assert_eq!(
+        frames[4].iter().map(|frame| frame.0).collect::<Vec<_>>(),
+        b"EZ"
+    );
+    assert_eq!(
+        frames[4].last().map(|frame| frame.1.as_slice()),
+        Some(&b"E"[..])
+    );
     assert_eq!(wire::error_code(&frames[5]), None);
     assert_eq!(wire::data_rows(&frames[6]), vec![vec![Some("7".into())]]);
 }
@@ -318,7 +325,9 @@ fn should_rollback_a_staged_copy_error_without_rewinding_its_sequence() {
 
     // Act
     let frames = crate::support_repeatable_read::run_own_script_with_expected_errors(
-        &[], script, &[(3, "22P02")],
+        &[],
+        script,
+        &[(3, "22P02")],
     );
 
     // Assert
@@ -460,7 +469,10 @@ fn should_copy_to_staged_search_path_schema_instead_of_public_collision() {
     // Assert
     assert_eq!(wire::error_code(&frames[5]), None);
     assert_eq!(wire::data_rows(&frames[6]), vec![vec![Some("7".into())]]);
-    assert_eq!(wire::data_rows(&frames[7]), [] as [std::vec::Vec<std::option::Option<std::string::String>>; 0]);
+    assert_eq!(
+        wire::data_rows(&frames[7]),
+        [] as [std::vec::Vec<std::option::Option<std::string::String>>; 0]
+    );
 }
 
 #[test]
@@ -481,7 +493,9 @@ fn should_recover_unknown_quoted_copy_where_column() {
     ];
     // Act
     let frames = crate::support_repeatable_read::run_own_script_with_expected_errors(
-        &[], script, &[(1, "42703")],
+        &[],
+        script,
+        &[(1, "42703")],
     );
     // Assert
     assert_eq!(wire::error_code(&frames[1]).as_deref(), Some("42703"));
@@ -525,7 +539,9 @@ fn should_recover_binary_timestamp_range_errors_across_transaction_modes() {
             // Act
             let setup = format!("CREATE TABLE timestamp_copy_bounds (value {sql_type})");
             let frames = crate::support_repeatable_read::run_own_script_with_expected_errors(
-                &[&setup], script, &[(copy_index, "22008")],
+                &[&setup],
+                script,
+                &[(copy_index, "22008")],
             );
 
             // Assert
@@ -584,7 +600,9 @@ fn should_recover_binary_date_time_range_errors_across_transaction_modes() {
             // Act
             let setup = format!("CREATE TABLE date_time_copy_bounds (value {sql_type})");
             let frames = crate::support_repeatable_read::run_own_script_with_expected_errors(
-                &[&setup], script, &[(copy_index, "22008")],
+                &[&setup],
+                script,
+                &[(copy_index, "22008")],
             );
 
             // Assert
@@ -659,4 +677,3 @@ fn should_recover_binary_interval_framing_errors_across_transaction_modes() {
         }
     }
 }
-

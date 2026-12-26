@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_apply_exclusion_modes_to_grouped_window_aggregates() {
     // Arrange
@@ -115,7 +116,7 @@ fn should_apply_each_exclusion_mode_to_rows_window_aggregates() {
     );
 }
 
-fn grouped_window_fixture(label: &str) -> crate::support_sql_fixture::SqlFixture {
+pub(super) fn grouped_window_fixture(label: &str) -> crate::support_sql_fixture::SqlFixture {
     sql_fixture(
         label,
         &[

@@ -1,3 +1,4 @@
+use super::*;
 use crate::support_wire_sessions::with_wire_fixture;
 
 #[test]
@@ -254,7 +255,7 @@ fn should_reject_json_equality_with_invalid_jsonb_comparands_reported() {
     }
 }
 
-fn json_comparison_error_cases() -> [(&'static str, &'static str, &'static str); 6] {
+pub(super) fn json_comparison_error_cases() -> [(&'static str, &'static str, &'static str); 6] {
     [
         (
             "SELECT '{}'::JSON = '{}'::JSON",

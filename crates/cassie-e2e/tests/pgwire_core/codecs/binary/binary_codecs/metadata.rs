@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_emit_outer_join_rows_matching_pgwire_metadata() {
     // Arrange

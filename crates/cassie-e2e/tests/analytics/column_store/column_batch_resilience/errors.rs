@@ -1,3 +1,4 @@
+use super::*;
 // PostgreSQL 18.6 types sum(bigint) as numeric: a total beyond int8 is exact
 // (oracle-corrections.md); the summary path still declines to publish it.
 #[test]

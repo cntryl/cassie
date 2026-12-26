@@ -3,6 +3,8 @@
 use super::super::support_pgwire as wire;
 use super::super::support_type_metadata_contract as fixture;
 
-include!("null_search.rs");
+#[path = "null_search.rs"]
+mod null_search;
 
-include!("search_positions.rs");
+#[path = "search_positions.rs"]
+mod search_positions;

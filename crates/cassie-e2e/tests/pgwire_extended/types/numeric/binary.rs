@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_numeric_oid_typmod_text_binary_contract() {
     // Arrange

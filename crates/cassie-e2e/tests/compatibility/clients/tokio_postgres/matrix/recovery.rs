@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_recover_after_a_syntax_error_with_tokio_postgres() {
     // Arrange

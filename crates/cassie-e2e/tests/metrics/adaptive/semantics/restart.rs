@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_restore_fixed_plan_after_restart_without_deleting_persisted_feedback() {
     // Arrange

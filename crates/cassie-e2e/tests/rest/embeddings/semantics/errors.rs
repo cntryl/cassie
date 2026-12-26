@@ -1,12 +1,13 @@
+use super::*;
 #[test]
 fn should_reject_invalid_rest_vector_index_options() {
     // Arrange
     let path = data_dir("rest_invalid_hnsw_options");
     let path_for_cleanup = path.clone();
     let embedding_server = MockOpenAiServer::spawn(vec![]);
-    let cassie = Cassie::new_in_memory_with_config(tei_runtime_with_server(embedding_server.base_url()),
-    )
-    .unwrap();
+    let cassie =
+        Cassie::new_in_memory_with_config(tei_runtime_with_server(embedding_server.base_url()))
+            .unwrap();
     cassie.startup().unwrap();
     create_vector_collection(&cassie, "rest_invalid_hnsw_options", 3);
 

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_temporal_range_endpoints_in_wire_results() {
     // Arrange
@@ -188,7 +189,7 @@ fn should_cross_convert_temporal_infinity_result_formats() {
     }
 }
 
-fn assert_temporal_infinity_case(
+pub(super) fn assert_temporal_infinity_case(
     statement: &str,
     oid: i32,
     binary: &[u8],

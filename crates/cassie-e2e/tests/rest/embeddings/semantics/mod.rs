@@ -398,11 +398,14 @@ fn search_self_hosted_vector_docs(cassie: &Cassie, collection: &str) -> Vec<Stri
     returned
 }
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
-include!("errors.rs");
+#[path = "errors.rs"]
+mod errors_cases;
 
-include!("metadata.rs");
+#[path = "metadata.rs"]
+mod metadata_cases;
 
 fn read_http_body(stream: &mut std::net::TcpStream) -> Vec<u8> {
     let mut buffer = Vec::new();

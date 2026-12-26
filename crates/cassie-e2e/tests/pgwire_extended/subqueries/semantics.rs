@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_accept_scalar_subqueries_in_join_conditions() {
     // Arrange

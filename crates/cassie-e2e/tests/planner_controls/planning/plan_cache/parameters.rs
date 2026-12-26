@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reuse_cached_plan_across_sessions_without_sharing_bind_values() {
     // Arrange

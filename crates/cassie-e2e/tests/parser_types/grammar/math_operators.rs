@@ -4,6 +4,8 @@ use cassie::types::Value;
 
 use crate::support_sql_fixture::sql_fixture;
 
-include!("functions/math/math_operators.rs");
+#[path = "functions/math/math_operators.rs"]
+mod math_operators;
 
-include!("functions/math/cube_root.rs");
+#[path = "functions/math/cube_root.rs"]
+mod cube_root;

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_array_dimensions_null_search_positions() {
     // Arrange

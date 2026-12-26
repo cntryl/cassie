@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_skipped_copy_rows_with_log_verbosity_verbose() {
     // Arrange

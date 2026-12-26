@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_encode_binary_copy_with_exact_int4_null_framing() {
     // Arrange

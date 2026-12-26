@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_translate_bound_similar_patterns_with_unicode_escape() {
     // Arrange

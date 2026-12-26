@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_copy_rows_with_column_types_when_creating_table_as_select() {
     // Arrange
@@ -290,7 +291,6 @@ fn should_reject_drop_table_if_exists_for_a_virtual_view() {
     });
 }
 
-
 #[test]
 fn should_drop_an_index_without_an_on_clause() {
     // Arrange
@@ -500,8 +500,8 @@ fn should_rollback_defaulted_column_when_its_later_constraint_fails() {
         // Assert
         drop(client);
         server.shutdown(connection).await;
-        let extended_error = extended_result
-            .expect_err("duplicate backfilled values must fail UNIQUE validation");
+        let extended_error =
+            extended_result.expect_err("duplicate backfilled values must fail UNIQUE validation");
         let simple_error =
             simple_result.expect_err("duplicate backfilled values must fail UNIQUE validation");
         for error in [&extended_error, &simple_error] {
@@ -689,7 +689,10 @@ fn should_preserve_schema_objects_when_drop_schema_restricts_dependents() {
         // Assert
         drop(client);
         server.shutdown(connection).await;
-        assert!(drop_result.is_err(), "RESTRICT must reject a non-empty schema");
+        assert!(
+            drop_result.is_err(),
+            "RESTRICT must reject a non-empty schema"
+        );
         assert_eq!(row_count, 1);
     });
 }

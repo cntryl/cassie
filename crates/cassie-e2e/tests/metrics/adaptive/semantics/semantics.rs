@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_record_adaptive_candidate_expansion() {
     // Arrange
@@ -409,7 +410,7 @@ fn should_switch_vectorized_join_to_merge_when_threshold_exceeded() {
 }
 
 #[test]
-fn should_report_operator_switch_failure_without_claiming_success() {
+pub(super) fn should_report_operator_switch_failure_without_claiming_success() {
     // Arrange
     let mut config = operator_switch_config(true, 0);
     // 4 KiB rejects the query's inputs before the adaptive operator can be

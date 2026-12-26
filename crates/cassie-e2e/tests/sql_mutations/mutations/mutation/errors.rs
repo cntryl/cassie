@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_truncate_restrict_before_changing_any_listed_table() {
     // Arrange

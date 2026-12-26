@@ -1,3 +1,4 @@
+use super::*;
 use uuid::Uuid;
 
 #[test]
@@ -400,14 +401,14 @@ fn should_hide_ungranted_schema_items_from_restricted_rest_sessions() {
     });
 }
 
-struct RestSchemaPrivilegeFixture {
+pub(super) struct RestSchemaPrivilegeFixture {
     reader_password: String,
     connect_only_password: String,
     visible_index: String,
     secret_index: String,
 }
 
-fn setup_rest_schema_privileges(
+pub(super) fn setup_rest_schema_privileges(
     cassie: &Cassie,
     admin: &cassie::app::CassieSession,
 ) -> RestSchemaPrivilegeFixture {
@@ -453,7 +454,11 @@ fn setup_rest_schema_privileges(
     }
 }
 
-async fn request_schema(client: &Client, base_url: &str, cookie: &str) -> serde_json::Value {
+pub(super) async fn request_schema(
+    client: &Client,
+    base_url: &str,
+    cookie: &str,
+) -> serde_json::Value {
     let response = client
         .get(format!(
             "{base_url}/api/v1/admin/query/schema?database=postgres"
@@ -466,7 +471,7 @@ async fn request_schema(client: &Client, base_url: &str, cookie: &str) -> serde_
     response.json().await.expect("schema json")
 }
 
-fn assert_selected_schema_visibility(
+pub(super) fn assert_selected_schema_visibility(
     restricted: &serde_json::Value,
     fixture: &RestSchemaPrivilegeFixture,
 ) {
@@ -505,7 +510,7 @@ fn assert_selected_schema_visibility(
     ));
 }
 
-fn assert_connect_only_schema_visibility(connect_only: &serde_json::Value) {
+pub(super) fn assert_connect_only_schema_visibility(connect_only: &serde_json::Value) {
     for section in ["tables", "views", "indexes"] {
         assert!(
             section_items(connect_only, section).is_empty(),
@@ -518,7 +523,10 @@ fn assert_connect_only_schema_visibility(connect_only: &serde_json::Value) {
         .all(|column| column["name"] != "token"));
 }
 
-fn assert_root_schema_visibility(root: &serde_json::Value, fixture: &RestSchemaPrivilegeFixture) {
+pub(super) fn assert_root_schema_visibility(
+    root: &serde_json::Value,
+    fixture: &RestSchemaPrivilegeFixture,
+) {
     assert!(contains_item(
         section_items(root, "tables"),
         &canonical_relation_name("postgres", "public", "rest_acl_secret")

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_retain_float8_type_when_rounding() {
     // Arrange
@@ -829,7 +830,7 @@ fn should_preserve_width_bucket_error_priority() {
     );
 }
 
-fn assert_undefined_width_bucket<T: std::fmt::Debug>(
+pub(super) fn assert_undefined_width_bucket<T: std::fmt::Debug>(
     result: Result<T, cassie_runtime::CassieError>,
 ) {
     let message = result.expect_err("undefined overload").to_string();
@@ -879,14 +880,19 @@ fn should_preserve_width_bucket_resolution_when_a_distinct_arity_routine_is_visi
 
     // Act
     let user_function = fixture.execute("SELECT WIDTH_BUCKET(7)");
-    let builtin =
-        fixture.execute("SELECT WIDTH_BUCKET(0.5::float8, 0::float8, 1::float8, 1::int)");
+    let builtin = fixture.execute("SELECT WIDTH_BUCKET(0.5::float8, 0::float8, 1::float8, 1::int)");
     let unsupported_count =
         fixture.execute("SELECT WIDTH_BUCKET(0.5::float8, 0::float8, 1::float8, 1::bigint)");
 
     // Assert
-    assert_eq!(user_function.expect("one-argument routine").rows(), &[vec![Value::Int64(7)]]);
-    assert_eq!(builtin.expect("four-argument builtin").rows(), &[vec![Value::Int64(1)]]);
+    assert_eq!(
+        user_function.expect("one-argument routine").rows(),
+        &[vec![Value::Int64(7)]]
+    );
+    assert_eq!(
+        builtin.expect("four-argument builtin").rows(),
+        &[vec![Value::Int64(1)]]
+    );
     assert!(matches!(
         unsupported_count,
         Err(cassie_runtime::CassieError::Execution(message))

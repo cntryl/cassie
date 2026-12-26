@@ -3,9 +3,11 @@ use crate::support_sql_fixture;
 
 use crate::support_sql_fixture::sql_fixture;
 
-include!("contracts/restart.rs");
+#[path = "contracts/restart.rs"]
+mod contracts_restart;
 
-include!("contracts/semantics.rs");
+#[path = "contracts/semantics.rs"]
+mod contracts_semantics;
 
 fn relation_fixture(label: &str, scoped: bool) -> support_sql_fixture::SqlFixture {
     let fixture = sql_fixture(label, &[]);

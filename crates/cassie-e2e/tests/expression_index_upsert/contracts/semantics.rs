@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_resolve_expression_index_conflicts_without_scanning_rows_per_input_row() {
     // Arrange

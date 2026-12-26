@@ -264,12 +264,18 @@ async fn read_wire_frame(
     pgwire_support::read_wire_frame(reader).await
 }
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
+use semantics_cases::should_report_operator_switch_failure_without_claiming_success;
 
-include!("errors.rs");
+#[path = "errors.rs"]
+mod errors_cases;
 
-include!("resources.rs");
+#[path = "resources.rs"]
+mod resources_cases;
 
-include!("restart.rs");
+#[path = "restart.rs"]
+mod restart_cases;
 
-include!("cancellation.rs");
+#[path = "cancellation.rs"]
+mod cancellation;

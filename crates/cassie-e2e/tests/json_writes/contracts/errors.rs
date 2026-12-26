@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_malformed_json_text_insert() {
     // Arrange

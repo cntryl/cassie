@@ -1,3 +1,4 @@
+use super::*;
 // Focused scheduled-retention lifecycle and recovery probes included by scheduled.rs.
 
 #[test]
@@ -30,7 +31,7 @@ fn should_match_manual_enforcement_effects_for_a_due_window() {
     });
 }
 
-struct ScheduledEffectObservation {
+pub(super) struct ScheduledEffectObservation {
     scheduled_command: String,
     manual_command: String,
     scheduled_source: Vec<Vec<Value>>,
@@ -48,7 +49,7 @@ struct ScheduledEffectObservation {
     progress: Vec<Vec<Value>>,
 }
 
-fn observe_scheduled_effects(
+pub(super) fn observe_scheduled_effects(
     cassie: &Cassie,
     session: &CassieSession,
 ) -> ScheduledEffectObservation {
@@ -120,13 +121,17 @@ fn observe_scheduled_effects(
     }
 }
 
-fn scheduled_index_query(kind: &str) -> String {
+pub(super) fn scheduled_index_query(kind: &str) -> String {
     format!(
         "SELECT id FROM {kind}_effect_events WHERE device = 'a' AND event_at >= '2026-01-01T00:00:00Z' AND event_at < '2026-01-02T00:00:00Z' ORDER BY id"
     )
 }
 
-fn sql_rows(cassie: &Cassie, session: &CassieSession, sql: impl AsRef<str>) -> Vec<Vec<Value>> {
+pub(super) fn sql_rows(
+    cassie: &Cassie,
+    session: &CassieSession,
+    sql: impl AsRef<str>,
+) -> Vec<Vec<Value>> {
     cassie
         .execute_sql(session, sql.as_ref(), vec![])
         .unwrap()
@@ -134,7 +139,7 @@ fn sql_rows(cassie: &Cassie, session: &CassieSession, sql: impl AsRef<str>) -> V
         .to_vec()
 }
 
-fn assert_scheduled_effects_match_manual(effects: &ScheduledEffectObservation) {
+pub(super) fn assert_scheduled_effects_match_manual(effects: &ScheduledEffectObservation) {
     assert_eq!(effects.scheduled_command, "ENFORCE RETENTION 1");
     assert_eq!(effects.manual_command, "ENFORCE RETENTION 1");
     assert_eq!(effects.scheduled_source, effects.manual_source);
@@ -153,7 +158,7 @@ fn assert_scheduled_effects_match_manual(effects: &ScheduledEffectObservation) {
     assert_scheduled_effect_progress(&effects.progress);
 }
 
-fn assert_scheduled_effect_progress(progress: &[Vec<Value>]) {
+pub(super) fn assert_scheduled_effect_progress(progress: &[Vec<Value>]) {
     assert_eq!(progress.len(), 1);
     assert_eq!(progress[0][0], Value::String("active".to_owned()));
     assert_explicit_ready_policy(&progress[0]);
@@ -236,7 +241,7 @@ fn should_resume_one_bounded_due_batch_before_later_cutoffs_after_restart() {
     assert_resumed_windows(&replay);
 }
 
-struct FirstResumeBatch {
+pub(super) struct FirstResumeBatch {
     command: String,
     row_count: Vec<Vec<Value>>,
     progress: Vec<Vec<Value>>,
@@ -244,7 +249,7 @@ struct FirstResumeBatch {
     suspended_progress: Vec<Vec<Value>>,
 }
 
-fn record_first_resume_batch(path: &std::path::Path) -> FirstResumeBatch {
+pub(super) fn record_first_resume_batch(path: &std::path::Path) -> FirstResumeBatch {
     let cassie = Cassie::new_with_data_dir(path).unwrap();
     cassie.startup().unwrap();
     let session = cassie.create_session("tester", None);
@@ -299,7 +304,7 @@ fn record_first_resume_batch(path: &std::path::Path) -> FirstResumeBatch {
     }
 }
 
-fn assert_first_resume_batch(first: &FirstResumeBatch) {
+pub(super) fn assert_first_resume_batch(first: &FirstResumeBatch) {
     assert_eq!(first.command, "ENFORCE RETENTION 256");
     assert_eq!(first.row_count, vec![vec![Value::Int64(259)]]);
     assert_explicit_ready_policy(&first.progress[0]);
@@ -322,7 +327,7 @@ fn assert_first_resume_batch(first: &FirstResumeBatch) {
     assert_eq!(first.suspended_progress[0][11], Value::Null);
 }
 
-struct ResumeReplay {
+pub(super) struct ResumeReplay {
     same_time_command: String,
     same_time_rows: Vec<Vec<Value>>,
     same_time_progress: Vec<Vec<Value>>,
@@ -334,7 +339,7 @@ struct ResumeReplay {
     second_window_progress: Vec<Vec<Value>>,
 }
 
-fn resume_after_restart(path: &std::path::Path) -> ResumeReplay {
+pub(super) fn resume_after_restart(path: &std::path::Path) -> ResumeReplay {
     let cassie = Cassie::new_with_data_dir(path).unwrap();
     cassie.startup().unwrap();
     let session = cassie.create_session("tester", None);
@@ -409,7 +414,7 @@ fn resume_after_restart(path: &std::path::Path) -> ResumeReplay {
     }
 }
 
-fn assert_resumed_windows(replay: &ResumeReplay) {
+pub(super) fn assert_resumed_windows(replay: &ResumeReplay) {
     assert_eq!(replay.same_time_command, "ENFORCE RETENTION 256");
     assert_eq!(
         replay.same_time_rows,
@@ -478,7 +483,7 @@ fn should_finish_a_window_in_one_call_when_no_row_is_expired() {
     assert_late_correction_waits_for_next_window(&evidence);
 }
 
-struct CursorCorrectionEvidence {
+pub(super) struct CursorCorrectionEvidence {
     first_command: String,
     completed_first_progress: Vec<Vec<Value>>,
     count_before_next_window: Vec<Vec<Value>>,
@@ -488,7 +493,7 @@ struct CursorCorrectionEvidence {
     corrected_row: Vec<Vec<Value>>,
 }
 
-fn advance_cursor_with_late_correction(
+pub(super) fn advance_cursor_with_late_correction(
     cassie: &Cassie,
     session: &CassieSession,
 ) -> CursorCorrectionEvidence {
@@ -547,7 +552,7 @@ fn advance_cursor_with_late_correction(
     }
 }
 
-fn assert_late_correction_waits_for_next_window(evidence: &CursorCorrectionEvidence) {
+pub(super) fn assert_late_correction_waits_for_next_window(evidence: &CursorCorrectionEvidence) {
     assert_eq!(evidence.first_command, "ENFORCE RETENTION 0");
     assert_explicit_ready_policy(&evidence.completed_first_progress[0]);
     assert_timestamptz_value(
@@ -623,7 +628,7 @@ fn should_complete_an_exactly_full_batch_in_the_deleting_call() {
     assert_eq!(remaining, Vec::<Vec<Value>>::new());
 }
 
-fn assert_exact_batch_completes_in_deleting_call(progress: &[Value]) {
+pub(super) fn assert_exact_batch_completes_in_deleting_call(progress: &[Value]) {
     assert_eq!(progress[2], Value::Null);
     assert_eq!(progress[3], Value::Int64(0));
     assert_eq!(progress[4], Value::Int64(0));
@@ -680,7 +685,7 @@ fn should_keep_older_pending_cutoff_when_newer_due_tick_races_replay() {
     assert_eq!(progress[0][14], Value::Int64(513));
 }
 
-fn run_pending_replay_race(cassie: &std::sync::Arc<Cassie>) -> Vec<String> {
+pub(super) fn run_pending_replay_race(cassie: &std::sync::Arc<Cassie>) -> Vec<String> {
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
     let replay = spawn_due_worker(
         std::sync::Arc::clone(cassie),
@@ -701,7 +706,7 @@ fn run_pending_replay_race(cassie: &std::sync::Arc<Cassie>) -> Vec<String> {
     commands
 }
 
-fn spawn_due_worker(
+pub(super) fn spawn_due_worker(
     cassie: std::sync::Arc<Cassie>,
     barrier: std::sync::Arc<std::sync::Barrier>,
     sql: &'static str,
@@ -834,12 +839,12 @@ fn should_preserve_last_scheduled_failure_across_restart_after_successful_replay
     let _ = std::fs::remove_dir_all(path);
 }
 
-struct RecoveredRetentionPolicy {
+pub(super) struct RecoveredRetentionPolicy {
     cassie: Cassie,
     session: CassieSession,
 }
 
-fn record_failure_then_successful_replay(path: &std::path::Path) -> String {
+pub(super) fn record_failure_then_successful_replay(path: &std::path::Path) -> String {
     let cassie = Cassie::new_with_data_dir(path).unwrap();
     cassie.startup().unwrap();
     let session = cassie.create_session("tester", None);
@@ -888,7 +893,7 @@ fn record_failure_then_successful_replay(path: &std::path::Path) -> String {
     first_failure
 }
 
-fn replace_pending_scanned_rows(cassie: &Cassie, scanned: u64) -> u64 {
+pub(super) fn replace_pending_scanned_rows(cassie: &Cassie, scanned: u64) -> u64 {
     let mut metadata = cassie
         .catalog
         .get_retention_policy(&canonical_name("scheduled_failure_policy"))
@@ -899,7 +904,7 @@ fn replace_pending_scanned_rows(cassie: &Cassie, scanned: u64) -> u64 {
     previous
 }
 
-fn reopen_after_successful_replay(
+pub(super) fn reopen_after_successful_replay(
     path: &std::path::Path,
     expected_failure: &str,
 ) -> RecoveredRetentionPolicy {
@@ -914,7 +919,7 @@ fn reopen_after_successful_replay(
     RecoveredRetentionPolicy { cassie, session }
 }
 
-fn record_new_failure_after_restart(
+pub(super) fn record_new_failure_after_restart(
     recovered: &RecoveredRetentionPolicy,
     previous_failure: &str,
 ) -> String {

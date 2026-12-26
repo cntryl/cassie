@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_create_table_as_prepared_execute_with_typed_parameters() {
     // Arrange

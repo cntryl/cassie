@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_change_sequence_persistence_using_alter_sequence() {
     // Arrange

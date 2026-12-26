@@ -43,6 +43,8 @@ async fn copy_from_stdin_with_frames(
     frames
 }
 
-include!("from_stdin/errors.rs");
+#[path = "from_stdin/errors.rs"]
+mod from_stdin_errors;
 
-include!("from_stdin/semantics.rs");
+#[path = "from_stdin/semantics.rs"]
+mod from_stdin_semantics;

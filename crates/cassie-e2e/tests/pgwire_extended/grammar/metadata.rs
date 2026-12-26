@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_expose_the_builtin_postgres_collation_catalog_rows() {
     // Arrange

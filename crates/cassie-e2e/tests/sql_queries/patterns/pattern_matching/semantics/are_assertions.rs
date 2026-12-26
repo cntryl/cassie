@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_match_selected_are_word_assertions() {
     // Arrange

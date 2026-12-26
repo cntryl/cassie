@@ -4,7 +4,8 @@ use super::support_parameter_occurrence_wire::{run_script, Step};
 use super::support_pgwire as wire;
 use super::support_type_metadata_contract as fixture;
 
-include!("../type_resolution/parameter_occurrences/errors.rs");
+#[path = "../type_resolution/parameter_occurrences/errors.rs"]
+mod parameter_occurrences_errors;
 
 struct PairCase {
     sql: &'static str,
@@ -15,25 +16,35 @@ struct PairCase {
     binary: [&'static [u8]; 2],
 }
 
-include!("../grammar/parameter_occurrences/semantics.rs");
+#[path = "../grammar/parameter_occurrences/semantics.rs"]
+mod parameter_occurrences_semantics;
 
-include!("parameter_occurrences/parameters.rs");
+#[path = "parameter_occurrences/parameters.rs"]
+mod parameter_occurrences_parameters;
 
-include!("../protocol/parameter_occurrences/errors.rs");
+#[path = "../protocol/parameter_occurrences/errors.rs"]
+mod protocol_parameter_occurrences_errors;
 
-include!("../type_resolution/parameter_occurrences/parameters.rs");
+#[path = "../type_resolution/parameter_occurrences/parameters.rs"]
+mod type_resolution_parameter_occurrences_parameters;
 
-include!("../expressions/conditional/parameter_occurrences/errors.rs");
+#[path = "../expressions/conditional/parameter_occurrences/errors.rs"]
+mod conditional_parameter_occurrences_errors;
 
-include!("../grammar/parameter_occurrences/errors.rs");
+#[path = "../grammar/parameter_occurrences/errors.rs"]
+mod grammar_parameter_occurrences_errors;
 
-include!("../grammar/parameter_occurrences/parameters.rs");
+#[path = "../grammar/parameter_occurrences/parameters.rs"]
+mod grammar_parameter_occurrences_parameters;
 
-include!("parameter_occurrences/errors.rs");
+#[path = "parameter_occurrences/errors.rs"]
+mod parameter_occurrences_errors_cases;
 
-include!("../type_resolution/parameter_occurrences/resources.rs");
+#[path = "../type_resolution/parameter_occurrences/resources.rs"]
+mod parameter_occurrences_resources;
 
-include!("../ordering/parameter_occurrences/errors.rs");
+#[path = "../ordering/parameter_occurrences/errors.rs"]
+mod ordering_parameter_occurrences_errors;
 
 fn assert_rebinding_error(frames: &fixture::Frames, state: &str) {
     assert_eq!(wire::error_code(frames).as_deref(), Some(state));

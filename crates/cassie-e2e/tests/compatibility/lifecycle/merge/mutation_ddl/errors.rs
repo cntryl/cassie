@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_merge_that_would_modify_a_target_row_twice() {
     // Arrange

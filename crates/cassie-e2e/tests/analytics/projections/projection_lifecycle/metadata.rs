@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_replay_projection_batch_idempotently_with_checkpoint_metadata() {
     // Arrange
@@ -76,7 +77,9 @@ fn should_replay_projection_batch_idempotently_with_checkpoint_metadata() {
     });
 }
 
-fn initialize_projection_replay_retry_fixture(cassie: Cassie) -> (Cassie, CassieSession, String) {
+pub(super) fn initialize_projection_replay_retry_fixture(
+    cassie: Cassie,
+) -> (Cassie, CassieSession, String) {
     cassie.startup().unwrap();
     let session = cassie.create_session("tester", None);
     cassie
@@ -90,7 +93,7 @@ fn initialize_projection_replay_retry_fixture(cassie: Cassie) -> (Cassie, Cassie
     (cassie, session, projection)
 }
 
-fn start_projection_replay_retry_fixture(
+pub(super) fn start_projection_replay_retry_fixture(
     label: &str,
 ) -> (
     tokio::runtime::Runtime,
@@ -111,7 +114,7 @@ fn start_projection_replay_retry_fixture(
     (runtime, path, cassie, session, projection)
 }
 
-fn start_in_memory_projection_replay_retry_fixture(
+pub(super) fn start_in_memory_projection_replay_retry_fixture(
 ) -> (tokio::runtime::Runtime, Cassie, CassieSession, String) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -125,7 +128,7 @@ fn start_in_memory_projection_replay_retry_fixture(
     (runtime, cassie, session, projection)
 }
 
-fn projection_replay_retry_batch(projection: &str) -> ProjectionReplayBatch {
+pub(super) fn projection_replay_retry_batch(projection: &str) -> ProjectionReplayBatch {
     ProjectionReplayBatch {
         projection: projection.to_string(),
         source_identity: "orders-stream".to_string(),
@@ -373,7 +376,10 @@ fn should_reject_replay_prepared_before_checkpoint_changed() {
     assert_eq!(latest.source_checkpoint.as_deref(), Some("checkpoint-9"));
 }
 
-fn replay_metadata(cassie: &Cassie, projection: &str) -> cassie::catalog::ProjectionMeta {
+pub(super) fn replay_metadata(
+    cassie: &Cassie,
+    projection: &str,
+) -> cassie::catalog::ProjectionMeta {
     cassie
         .midge
         .projection_metadata(projection)
@@ -381,7 +387,7 @@ fn replay_metadata(cassie: &Cassie, projection: &str) -> cassie::catalog::Projec
         .unwrap()
 }
 
-fn assert_replay_recovered(
+pub(super) fn assert_replay_recovered(
     path: &str,
     projection: &str,
     expected_rows: &[Vec<Value>],
@@ -415,7 +421,11 @@ fn assert_replay_recovered(
     recovered.shutdown();
 }
 
-fn assert_replay_not_committed(cassie: &Cassie, session: &CassieSession, projection: &str) {
+pub(super) fn assert_replay_not_committed(
+    cassie: &Cassie,
+    session: &CassieSession,
+    projection: &str,
+) {
     assert_eq!(
         query_rows(
             cassie,

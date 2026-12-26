@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reuse_cf2_cached_plan_after_restart_without_l1_state() {
     // Arrange
@@ -86,7 +87,7 @@ fn should_reuse_cf2_cached_plan_after_restart_without_l1_state() {
 
 /// Plan-cache hits and misses of the first `read` after a restart, once 200
 /// rows were inserted, `after_inserts` ran and the plan was stored.
-fn first_read_after_restart(name: &str, after_inserts: &[&str]) -> (u64, u64) {
+pub(super) fn first_read_after_restart(name: &str, after_inserts: &[&str]) -> (u64, u64) {
     let path = data_dir(name);
     let read = "SELECT title FROM grown_docs WHERE id = 7";
     let open = || {
@@ -118,7 +119,10 @@ fn first_read_after_restart(name: &str, after_inserts: &[&str]) -> (u64, u64) {
     }
     let (restarted, session) = open();
     let result = restarted.execute_sql(&session, read, vec![]).expect("read");
-    assert_eq!(result.rows()[0], [cassie::types::Value::String("doc 7".to_owned())]);
+    assert_eq!(
+        result.rows()[0],
+        [cassie::types::Value::String("doc 7".to_owned())]
+    );
     let plans = restarted.metrics()["plan_cache"].clone();
     let _ = std::fs::remove_dir_all(path);
     let count = |name: &str| plans[name].as_u64().expect("plan cache counter");

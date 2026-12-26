@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_scalar_array_text_elements_outside_the_declared_domain() {
     // Arrange

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_parse_materialized_projection_lifecycle_commands() {
     // Arrange
@@ -284,7 +285,7 @@ fn should_report_failed_freshness_for_out_of_order_replay() {
     });
 }
 
-fn replay_position_event(id: &str, position: Option<u64>) -> ProjectionReplayEvent {
+pub(super) fn replay_position_event(id: &str, position: Option<u64>) -> ProjectionReplayEvent {
     ProjectionReplayEvent {
         event_id: id.to_string(),
         checkpoint: format!("checkpoint-{id}"),
@@ -294,7 +295,7 @@ fn replay_position_event(id: &str, position: Option<u64>) -> ProjectionReplayEve
     }
 }
 
-fn replay_position_batch(
+pub(super) fn replay_position_batch(
     projection: &str,
     batch_id: &str,
     events: Vec<ProjectionReplayEvent>,
@@ -308,12 +309,16 @@ fn replay_position_batch(
     }
 }
 
-fn replay_position_fixture(table: &str) -> (Cassie, String) {
+pub(super) fn replay_position_fixture(table: &str) -> (Cassie, String) {
     let cassie = crate::support_sql::new_in_memory_cassie().unwrap();
     cassie.startup().unwrap();
     let session = cassie.create_session("tester", None);
     cassie
-        .execute_sql(&session, &format!("CREATE TABLE {table} (title TEXT)"), vec![])
+        .execute_sql(
+            &session,
+            &format!("CREATE TABLE {table} (title TEXT)"),
+            vec![],
+        )
         .unwrap();
     let projection = canonical_test_collection(&cassie, table);
     (cassie, projection)

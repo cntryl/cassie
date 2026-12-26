@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_discard_staged_table_copy_on_explicit_rollback() {
     // Arrange

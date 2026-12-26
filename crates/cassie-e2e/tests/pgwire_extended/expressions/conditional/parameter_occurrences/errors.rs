@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_declared_non_boolean_searched_case_conditions_during_parse() {
     // Arrange

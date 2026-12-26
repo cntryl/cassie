@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_destroy_the_unnamed_statement_on_empty_simple_query() {
     // Arrange

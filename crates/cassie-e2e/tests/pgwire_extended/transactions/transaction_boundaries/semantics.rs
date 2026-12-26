@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_the_supported_wire_isolation_boundary() {
     // Arrange

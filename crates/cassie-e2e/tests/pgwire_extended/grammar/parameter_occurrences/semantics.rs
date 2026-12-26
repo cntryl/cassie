@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_mixed_explicit_cast_outputs_after_occurrence_resolution() {
     // Arrange
@@ -156,7 +157,7 @@ fn should_keep_valid_boolean_literals_parseable() {
     }
 }
 
-fn assert_typed_boolean_case_result(sql: &str, expected: &[u8]) {
+pub(super) fn assert_typed_boolean_case_result(sql: &str, expected: &[u8]) {
     // Arrange
     let cycle = fixture::execute_cycle(sql, Some((16, 0, Some(b"false"))), 0, true);
 
@@ -169,7 +170,10 @@ fn assert_typed_boolean_case_result(sql: &str, expected: &[u8]) {
     fixture::assert_success(frames);
     assert_parameter_oids(frames, &[16]);
     assert_descriptors(frames, &[(16, 1)], &["flag"], 0, true);
-    assert_eq!(fixture::data_row_payloads(frames), vec![fixture::one_field_row(expected)]);
+    assert_eq!(
+        fixture::data_row_payloads(frames),
+        vec![fixture::one_field_row(expected)]
+    );
     assert_command(frames, b"SELECT 1\0");
     assert!(frames.iter().any(|(tag, _)| *tag == b'T'), "{sql}");
 }
@@ -179,10 +183,7 @@ fn should_infer_boolean_case_result_when_parameter_branch_is_selected() {
     // Arrange
     // Act
     // Assert
-    assert_typed_boolean_case_result(
-        "SELECT CASE WHEN TRUE THEN $1 ELSE 'yes' END AS flag",
-        b"f",
-    );
+    assert_typed_boolean_case_result("SELECT CASE WHEN TRUE THEN $1 ELSE 'yes' END AS flag", b"f");
 }
 
 #[test]

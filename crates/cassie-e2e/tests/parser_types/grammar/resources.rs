@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_truncate_utf8_quoted_identifiers_at_postgres_byte_limit() {
     // Arrange

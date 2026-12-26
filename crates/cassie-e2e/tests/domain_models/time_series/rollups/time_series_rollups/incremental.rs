@@ -1,4 +1,5 @@
-fn create_daily_incremental_fixture(
+use super::*;
+pub(super) fn create_daily_incremental_fixture(
     cassie: &Cassie,
     session: &cassie::app::CassieSession,
     table: &str,
@@ -15,7 +16,7 @@ fn create_daily_incremental_fixture(
     }
 }
 
-fn create_daily_incremental_rollup(
+pub(super) fn create_daily_incremental_rollup(
     cassie: &Cassie,
     session: &cassie::app::CassieSession,
     table: &str,
@@ -32,13 +33,13 @@ fn create_daily_incremental_rollup(
         .unwrap();
 }
 
-fn daily_incremental_query(table: &str) -> String {
+pub(super) fn daily_incremental_query(table: &str) -> String {
     format!(
         "SELECT time_bucket('1 day', event_at) AS bucket, device, COUNT(*) AS total, SUM(amount) AS amount_sum, MIN(amount) AS amount_min, MAX(amount) AS amount_max FROM {table} GROUP BY time_bucket('1 day', event_at), device ORDER BY bucket, device"
     )
 }
 
-fn assert_daily_incremental_parity(
+pub(super) fn assert_daily_incremental_parity(
     cassie: &Cassie,
     session: &cassie::app::CassieSession,
     table: &str,
@@ -55,7 +56,7 @@ fn assert_daily_incremental_parity(
     ));
 }
 
-fn assert_daily_incremental_rows_match_source(
+pub(super) fn assert_daily_incremental_rows_match_source(
     cassie: &Cassie,
     session: &cassie::app::CassieSession,
     table: &str,
@@ -69,27 +70,27 @@ fn assert_daily_incremental_rows_match_source(
     assert_eq!(rollup.rows(), source.rows());
 }
 
-fn incremental_groups_recomputed(cassie: &Cassie) -> u64 {
+pub(super) fn incremental_groups_recomputed(cassie: &Cassie) -> u64 {
     cassie.metrics()["rollups"]["incremental_groups_recomputed"]
         .as_u64()
         .unwrap_or_default()
 }
 
-fn assert_no_incremental_fallback(cassie: &Cassie) {
+pub(super) fn assert_no_incremental_fallback(cassie: &Cassie) {
     assert_eq!(
         cassie.metrics()["rollups"]["last_incremental_fallback_reason"],
         ""
     );
 }
 
-fn assert_incremental_group_delta(cassie: &Cassie, before: u64, expected: u64) {
+pub(super) fn assert_incremental_group_delta(cassie: &Cassie, before: u64, expected: u64) {
     assert_eq!(
         incremental_groups_recomputed(cassie).saturating_sub(before),
         expected
     );
 }
 
-fn assert_last_incremental_groups(cassie: &Cassie, expected: &[(&str, &str)]) {
+pub(super) fn assert_last_incremental_groups(cassie: &Cassie, expected: &[(&str, &str)]) {
     let metrics = cassie.metrics();
     let actual = metrics["rollups"]["last_incremental_groups"]
         .as_array()
@@ -142,7 +143,7 @@ fn should_recompute_only_changed_daily_groups_after_committed_mutations() {
     });
 }
 
-fn assert_daily_incremental_mutation_contract(
+pub(super) fn assert_daily_incremental_mutation_contract(
     cassie: &Cassie,
     session: &cassie::app::CassieSession,
     baseline: u64,
@@ -151,7 +152,7 @@ fn assert_daily_incremental_mutation_contract(
     assert_move_delete_duplicate_and_rollback_changes(cassie, session);
 }
 
-fn assert_update_and_insert_changes(
+pub(super) fn assert_update_and_insert_changes(
     cassie: &Cassie,
     session: &cassie::app::CassieSession,
     baseline: u64,
@@ -181,7 +182,7 @@ fn assert_update_and_insert_changes(
     assert_daily_incremental_parity(cassie, session, "incremental_events");
 }
 
-fn assert_move_delete_duplicate_and_rollback_changes(
+pub(super) fn assert_move_delete_duplicate_and_rollback_changes(
     cassie: &Cassie,
     session: &cassie::app::CassieSession,
 ) {

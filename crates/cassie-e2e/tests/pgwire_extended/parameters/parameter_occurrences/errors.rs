@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_declared_non_boolean_join_parameters_during_parse() {
     // Arrange

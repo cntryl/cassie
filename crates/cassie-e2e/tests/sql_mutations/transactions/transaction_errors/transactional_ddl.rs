@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_publish_transactional_table_creation_only_after_commit() {
     // Arrange

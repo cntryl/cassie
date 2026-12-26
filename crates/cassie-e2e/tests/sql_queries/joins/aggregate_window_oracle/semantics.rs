@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_project_composite_primary_key_dependencies_through_a_join() {
     // Arrange

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_fallback_parallel_scoring_when_worker_limit_is_one() {
     // Arrange

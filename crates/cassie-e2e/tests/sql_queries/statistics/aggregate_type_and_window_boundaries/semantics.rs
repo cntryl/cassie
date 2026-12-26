@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_define_regression_statistics_for_zero_or_one_pairs() {
     // Arrange

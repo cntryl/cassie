@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_enforce_identity_generation_sequence_options() {
     // Arrange

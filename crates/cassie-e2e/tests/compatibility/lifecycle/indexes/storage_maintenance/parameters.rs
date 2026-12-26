@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_reject_gin_storage_parameters_until_the_method_is_supported() {
     // Arrange

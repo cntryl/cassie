@@ -228,7 +228,8 @@ fn assert_completed(observed: &Observation, strategy: &str, family: &str, left: 
     }
 }
 
-include!("mixed_numeric_joins.rs");
+#[path = "mixed_numeric_joins.rs"]
+mod mixed_numeric_joins_cases;
 
 mod scalar_index_probes {
     use super::{delta, sql_fixture_with_config};

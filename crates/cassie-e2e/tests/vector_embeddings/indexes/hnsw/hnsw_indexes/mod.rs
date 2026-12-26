@@ -12,7 +12,8 @@ use cassie_storage::adapter::{
 use super::support_sql as support;
 use support::*;
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
 fn canonical_hnsw_collection(collection: &str) -> String {
     canonical_relation_name("postgres", "public", collection)
@@ -162,15 +163,20 @@ fn assert_hnsw_fallback_query(
     );
 }
 
-include!("restart.rs");
+#[path = "restart.rs"]
+mod restart_cases;
 
-include!("resources.rs");
+#[path = "resources.rs"]
+mod resources_cases;
 
-include!("nulls.rs");
+#[path = "nulls.rs"]
+mod nulls_cases;
 
-include!("errors.rs");
+#[path = "errors.rs"]
+mod errors_cases;
 
-include!("binary.rs");
+#[path = "binary.rs"]
+mod binary_cases;
 
 fn hnsw_layout_fixture(label: &str) -> (Cassie, String, &'static str) {
     let path = data_dir(label);

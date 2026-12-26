@@ -214,11 +214,15 @@ async fn post_admin_query(
         .expect("admin query request")
 }
 
-include!("semantics.rs");
-include!("property_graphs.rs");
+#[path = "property_graphs.rs"]
+mod property_graphs;
+#[path = "semantics.rs"]
+mod semantics_cases;
 
-include!("errors.rs");
+#[path = "errors.rs"]
+mod errors_cases;
 
-include!("cancellation.rs");
+#[path = "cancellation.rs"]
+mod cancellation;
 
 mod request_admission;

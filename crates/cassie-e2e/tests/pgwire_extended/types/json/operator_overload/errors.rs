@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_malformed_json_text_sqlstate() {
     // Arrange

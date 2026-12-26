@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_preserve_quoted_dotted_relation_identity_after_restart() {
     // Arrange

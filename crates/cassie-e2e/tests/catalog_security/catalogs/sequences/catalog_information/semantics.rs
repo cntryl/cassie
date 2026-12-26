@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_serial_sequence_dependency_on_created_table() {
     // Arrange

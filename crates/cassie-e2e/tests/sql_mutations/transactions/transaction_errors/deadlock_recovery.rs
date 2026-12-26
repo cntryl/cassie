@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_keep_deadlock_victim_keys_until_transaction_resolution() {
     // Arrange
@@ -92,4 +93,3 @@ fn should_keep_deadlock_victim_keys_until_transaction_resolution() {
         vec![vec![Value::Int64(2)]]
     );
 }
-

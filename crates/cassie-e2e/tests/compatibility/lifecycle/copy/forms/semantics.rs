@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_import_postgresql_dump_default_text_copy_data_section() {
     // Arrange

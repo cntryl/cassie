@@ -1,17 +1,27 @@
-include!("semantics/like_similar.rs");
+use super::*;
+#[path = "semantics/like_similar.rs"]
+mod like_similar;
 
-include!("semantics/regex_core.rs");
+#[path = "semantics/regex_core.rs"]
+mod regex_core;
 
-include!("semantics/regex_modes_and_counts.rs");
+#[path = "semantics/regex_modes_and_counts.rs"]
+mod regex_modes_and_counts;
 
-include!("semantics/regex_functions.rs");
+#[path = "semantics/regex_functions.rs"]
+mod regex_functions;
 
-include!("semantics/named_arguments.rs");
+#[path = "semantics/named_arguments.rs"]
+mod named_arguments;
 
-include!("semantics/similar_dynamic.rs");
+#[path = "semantics/similar_dynamic.rs"]
+mod similar_dynamic;
 
-include!("semantics/quantified_patterns.rs");
+#[path = "semantics/quantified_patterns.rs"]
+mod quantified_patterns;
 
-include!("semantics/are_assertions.rs");
+#[path = "semantics/are_assertions.rs"]
+mod are_assertions;
 
-include!("semantics/are_constraints.rs");
+#[path = "semantics/are_constraints.rs"]
+mod are_constraints;

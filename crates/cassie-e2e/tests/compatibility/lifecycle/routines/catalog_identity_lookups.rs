@@ -1,6 +1,7 @@
 use super::*;
 
-include!("../casts/catalog_identity_lookups.rs");
+#[path = "../casts/catalog_identity_lookups.rs"]
+mod catalog_identity_lookups_cases;
 
 async fn read_relation_oid(client: &tokio_postgres::Client, relation: &str) -> i64 {
     client

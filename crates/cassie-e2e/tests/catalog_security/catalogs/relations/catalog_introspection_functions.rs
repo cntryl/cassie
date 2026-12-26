@@ -82,5 +82,7 @@ fn should_render_abs_integer_catalog_signatures() {
     );
 }
 
-include!("../system_information/catalog_introspection_functions.rs");
-include!("../namespaces/namespace_descriptors.rs");
+#[path = "../system_information/catalog_introspection_functions.rs"]
+mod catalog_introspection_functions_cases;
+#[path = "../namespaces/namespace_descriptors.rs"]
+mod namespace_descriptors;

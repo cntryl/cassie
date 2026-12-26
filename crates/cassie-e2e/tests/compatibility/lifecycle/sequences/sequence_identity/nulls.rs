@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_add_an_identity_to_an_existing_not_null_column() {
     // Arrange

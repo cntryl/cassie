@@ -5,10 +5,14 @@ mod remaining_contracts;
 #[path = "session_local_value_history/semantics.rs"]
 mod session_local_value_history;
 
-include!("sequence_identity/nulls.rs");
+#[path = "sequence_identity/nulls.rs"]
+mod sequence_identity_nulls;
 
-include!("sequence_identity/resources.rs");
+#[path = "sequence_identity/resources.rs"]
+mod sequence_identity_resources;
 
-include!("sequence_identity/restart.rs");
+#[path = "sequence_identity/restart.rs"]
+mod sequence_identity_restart;
 
-include!("sequence_identity/semantics.rs");
+#[path = "sequence_identity/semantics.rs"]
+mod sequence_identity_semantics;

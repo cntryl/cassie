@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_validate_collation_support_over_pgwire() {
     // Arrange
@@ -50,10 +51,7 @@ fn should_reject_custom_schema_expression_collation_over_pgwire() {
 
     // Assert
     assert_eq!(wire::error_code(result).as_deref(), Some("0A000"));
-    assert_eq!(
-        wire::data_rows(result),
-        Vec::<Vec<Option<String>>>::new()
-    );
+    assert_eq!(wire::data_rows(result), Vec::<Vec<Option<String>>>::new());
 }
 
 #[test]
@@ -77,9 +75,9 @@ fn should_reject_nested_block_comments_beyond_one_hundred_twenty_eight_levels() 
     // Assert
     assert_eq!(wire::error_code(result).as_deref(), Some("54000"));
     assert!(errors.iter().any(|fields| {
-        fields.iter().any(|(kind, value)| {
-            *kind == 'M' && value == "nested block comment depth exceeds 128"
-        })
+        fields
+            .iter()
+            .any(|(kind, value)| *kind == 'M' && value == "nested block comment depth exceeds 128")
     }));
     assert!(
         !result.iter().any(|frame| frame.0 == b'T'),

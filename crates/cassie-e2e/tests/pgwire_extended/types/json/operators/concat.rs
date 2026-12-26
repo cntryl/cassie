@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_merge_jsonb_objects_with_right_hand_key_precedence() {
     // Arrange

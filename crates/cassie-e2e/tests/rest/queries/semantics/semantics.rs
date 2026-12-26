@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_crud_collection_documents_through_rest() {
     // Arrange

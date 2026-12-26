@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_project_primary_key_functional_dependencies_with_grouped_aggregates() {
     // Arrange
@@ -31,7 +32,7 @@ fn should_project_primary_key_functional_dependencies_with_grouped_aggregates() 
     );
 }
 
-fn grouped_output_fixture(label: &str) -> support_sql_fixture::SqlFixture {
+pub(super) fn grouped_output_fixture(label: &str) -> support_sql_fixture::SqlFixture {
     sql_fixture(
         label,
         &[

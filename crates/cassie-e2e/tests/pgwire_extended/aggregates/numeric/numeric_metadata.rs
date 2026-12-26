@@ -86,4 +86,5 @@ fn should_return_numeric_result_for_avg_numeric_parameter() {
     );
 }
 
-include!("../../types/numeric/numeric_metadata.rs");
+#[path = "../../types/numeric/numeric_metadata.rs"]
+mod numeric_metadata;

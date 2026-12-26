@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_read_catalog_metadata_after_connect() {
     // Arrange

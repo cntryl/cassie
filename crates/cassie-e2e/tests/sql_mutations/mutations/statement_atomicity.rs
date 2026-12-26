@@ -113,8 +113,11 @@ fn db_error(error: &tokio_postgres::Error) -> &tokio_postgres::error::DbError {
     error.as_db_error().expect("PostgreSQL database error")
 }
 
-include!("mutation/errors.rs");
+#[path = "mutation/errors.rs"]
+mod mutation_errors;
 
-include!("../transactions/mutation/semantics.rs");
+#[path = "../transactions/mutation/semantics.rs"]
+mod mutation_semantics;
 
-include!("../conflicts/mutation/transactions.rs");
+#[path = "../conflicts/mutation/transactions.rs"]
+mod mutation_transactions;

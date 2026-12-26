@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_parse_drop_index_statement() {
     // Arrange

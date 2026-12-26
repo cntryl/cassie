@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_current_user_with_postgresql_name_identity() {
     // Arrange
@@ -18,7 +19,11 @@ fn should_report_current_user_with_postgresql_name_identity() {
             .iter()
             .map(|column| (column.name.as_str(), column.type_oid))
             .collect::<Vec<_>>(),
-        vec![("current_name", 19), ("session_name", 19), ("role_name", 19)]
+        vec![
+            ("current_name", 19),
+            ("session_name", 19),
+            ("role_name", 19)
+        ]
     );
     assert_eq!(
         user.rows(),

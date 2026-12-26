@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_assign_ntile_buckets_by_partition_with_null_scores() {
     // Arrange

@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_encode_row_constructor_null_ordering_truth_table_over_pgwire() {
     // Arrange

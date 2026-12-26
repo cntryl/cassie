@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_include_null_trailing_keys_in_composite_index_range_scan() {
     // Arrange

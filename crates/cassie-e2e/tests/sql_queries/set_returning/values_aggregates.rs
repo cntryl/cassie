@@ -4,4 +4,5 @@ use cassie::types::Value;
 
 use crate::support_sql_fixture::sql_fixture;
 
-include!("../types/arrays/values_aggregate/nulls.rs");
+#[path = "../types/arrays/values_aggregate/nulls.rs"]
+mod values_aggregate_nulls;

@@ -15,18 +15,26 @@ mod unsupported_type_lookup;
 #[path = "grammar/values_typed_source_descriptors.rs"]
 mod values_typed_source_descriptors;
 
-include!("grammar/parameters.rs");
+#[path = "grammar/parameters.rs"]
+mod grammar_parameters;
 
-include!("grammar/returning_arithmetic.rs");
+#[path = "grammar/returning_arithmetic.rs"]
+mod returning_arithmetic;
 
-include!("grammar/semantics.rs");
+#[path = "grammar/semantics.rs"]
+mod grammar_semantics;
 
-include!("grammar/resources.rs");
+#[path = "grammar/resources.rs"]
+mod grammar_resources;
 
-include!("grammar/errors.rs");
+#[path = "grammar/errors.rs"]
+mod grammar_errors;
 
-include!("grammar/metadata.rs");
+#[path = "grammar/metadata.rs"]
+mod grammar_metadata;
 
-include!("aggregates/grouping/semantics.rs");
+#[path = "aggregates/grouping/semantics.rs"]
+mod grouping_semantics;
 
-include!("grammar/cancellation.rs");
+#[path = "grammar/cancellation.rs"]
+mod cancellation;

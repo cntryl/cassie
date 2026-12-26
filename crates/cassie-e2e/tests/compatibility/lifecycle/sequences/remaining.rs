@@ -1,5 +1,7 @@
 use super::*;
 
-include!("remaining/restart.rs");
+#[path = "remaining/restart.rs"]
+mod remaining_restart;
 
-include!("remaining/semantics.rs");
+#[path = "remaining/semantics.rs"]
+mod remaining_semantics;

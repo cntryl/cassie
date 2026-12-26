@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_match_loaded_mixed_join_rows() {
     // Arrange

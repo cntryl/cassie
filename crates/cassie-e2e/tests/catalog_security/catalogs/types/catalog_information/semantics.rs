@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_created_table_attribute_type_identities() {
     // Arrange

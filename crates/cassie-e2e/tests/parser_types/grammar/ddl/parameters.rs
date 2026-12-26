@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_bind_schema_qualified_postgres_type_names() {
     // Arrange

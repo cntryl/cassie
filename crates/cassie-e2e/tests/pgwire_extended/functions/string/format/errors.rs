@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_invalid_parameter_value_for_unknown_format_conversion() {
     // Arrange
@@ -61,8 +62,7 @@ fn should_match_postgresql_format_argument_contract_for_zero_position() {
     assert_eq!(wire::error_code(invalid).as_deref(), Some("22023"));
     let fields = format_error_fields(invalid);
     assert!(fields.iter().any(|(field, value)| {
-        *field == 'M'
-            && value == "format specifies argument 0, but arguments are numbered from 1"
+        *field == 'M' && value == "format specifies argument 0, but arguments are numbered from 1"
     }));
 }
 
@@ -174,12 +174,12 @@ fn should_match_postgresql_format_argument_contract_for_unterminated_specifiers(
         assert!(fields.iter().any(|(field, value)| {
             *field == 'M' && value == "unterminated format() type specifier"
         }));
-        assert!(fields.iter().any(|(field, value)| {
-            *field == 'H' && value == "For a single \"%\" use \"%%\"."
-        }));
+        assert!(fields
+            .iter()
+            .any(|(field, value)| { *field == 'H' && value == "For a single \"%\" use \"%%\"." }));
     }
 }
 
-fn format_error_fields(frames: &[(u8, Vec<u8>)]) -> Vec<(char, String)> {
+pub(super) fn format_error_fields(frames: &[(u8, Vec<u8>)]) -> Vec<(char, String)> {
     error_fields(frames).into_iter().flatten().collect()
 }

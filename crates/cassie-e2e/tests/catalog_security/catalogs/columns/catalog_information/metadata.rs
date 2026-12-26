@@ -134,30 +134,44 @@ fn should_preserve_pg_attribute_identity_metadata_after_local_restart() {
     reopened.shutdown();
 }
 
-include!("semantics.rs");
+#[path = "semantics.rs"]
+mod semantics_cases;
 
-include!("../../constraints/catalog_information/semantics.rs");
+#[path = "../../constraints/catalog_information/semantics.rs"]
+mod catalog_information_semantics;
 
-include!("../../identity_privileges/catalog_information/semantics.rs");
+#[path = "../../identity_privileges/catalog_information/semantics.rs"]
+mod identity_privileges_catalog_information_semantics;
 
-include!("../../indexes/catalog_information/semantics.rs");
+#[path = "../../indexes/catalog_information/semantics.rs"]
+mod indexes_catalog_information_semantics;
 
-include!("../../partitions/catalog_information/semantics.rs");
+#[path = "../../partitions/catalog_information/semantics.rs"]
+mod partitions_catalog_information_semantics;
 
-include!("../../policies/catalog_information/semantics.rs");
+#[path = "../../policies/catalog_information/semantics.rs"]
+mod policies_catalog_information_semantics;
 
-include!("../../relations/catalog_information/metadata.rs");
+#[path = "../../relations/catalog_information/metadata.rs"]
+mod catalog_information_metadata;
 
-include!("../../relations/catalog_information/semantics.rs");
+#[path = "../../relations/catalog_information/semantics.rs"]
+mod relations_catalog_information_semantics;
 
-include!("../../routines/catalog_information/parameters.rs");
+#[path = "../../routines/catalog_information/parameters.rs"]
+mod catalog_information_parameters;
 
-include!("../../routines/catalog_information/semantics.rs");
+#[path = "../../routines/catalog_information/semantics.rs"]
+mod routines_catalog_information_semantics;
 
-include!("../../sequences/catalog_information/semantics.rs");
+#[path = "../../sequences/catalog_information/semantics.rs"]
+mod sequences_catalog_information_semantics;
 
-include!("../../sizes/catalog_information/semantics.rs");
+#[path = "../../sizes/catalog_information/semantics.rs"]
+mod sizes_catalog_information_semantics;
 
-include!("../../triggers/catalog_information/semantics.rs");
+#[path = "../../triggers/catalog_information/semantics.rs"]
+mod triggers_catalog_information_semantics;
 
-include!("../../types/catalog_information/semantics.rs");
+#[path = "../../types/catalog_information/semantics.rs"]
+mod types_catalog_information_semantics;

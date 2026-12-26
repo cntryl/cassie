@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_type_jsonpath_literals_with_postgresql_oid() {
     // Arrange

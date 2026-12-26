@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_bind_postgres_character_type_forms() {
     // Arrange
@@ -123,9 +124,7 @@ fn should_bind_selected_bpchar_type_spelling() {
 fn should_reject_unselected_postgres_char_type_spelling() {
     // Arrange
     let fixture = sql_fixture("issue-796-unselected-type-names", &[]);
-    let cases = [
-        "SELECT NULL::\"char\"",
-    ];
+    let cases = ["SELECT NULL::\"char\""];
 
     // Act
     let failures = cases

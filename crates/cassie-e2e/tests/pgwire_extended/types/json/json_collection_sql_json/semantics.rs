@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_build_text_array_json_objects_with_jsonb_identity() {
     // Arrange

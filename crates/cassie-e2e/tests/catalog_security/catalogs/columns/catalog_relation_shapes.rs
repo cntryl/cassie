@@ -441,4 +441,5 @@ fn should_describe_pg_user_mapping_columns() {
     );
 }
 
-include!("../sequences/catalog_relation_shapes.rs");
+#[path = "../sequences/catalog_relation_shapes.rs"]
+mod catalog_relation_shapes;

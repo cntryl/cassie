@@ -1,3 +1,4 @@
+use super::*;
 // REST cancellation contract:
 // - operation IDs remain duplicate IDs while active and for 1,024 completed entries;
 // - an active duplicate is reported as 409 `"query operation ID is already active"`;

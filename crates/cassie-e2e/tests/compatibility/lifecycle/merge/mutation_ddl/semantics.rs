@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_report_merge_action_values_through_tokio_postgres() {
     // Arrange

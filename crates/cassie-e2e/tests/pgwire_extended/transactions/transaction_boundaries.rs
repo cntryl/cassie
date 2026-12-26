@@ -3,21 +3,29 @@
 use super::support_pgwire as wire;
 use super::support_pgwire_transaction_boundary::{run_boundary, run_cycle, run_script, Prefix};
 
-include!("../protocol/transaction_boundaries/semantics.rs");
+#[path = "../protocol/transaction_boundaries/semantics.rs"]
+mod transaction_boundaries_semantics;
 
-include!("../joins/transaction_boundaries/errors.rs");
+#[path = "../joins/transaction_boundaries/errors.rs"]
+mod transaction_boundaries_errors;
 
-include!("../joins/transaction_boundaries/semantics.rs");
+#[path = "../joins/transaction_boundaries/semantics.rs"]
+mod joins_transaction_boundaries_semantics;
 
-include!("../protocol/transaction_boundaries/errors.rs");
+#[path = "../protocol/transaction_boundaries/errors.rs"]
+mod protocol_transaction_boundaries_errors;
 
-include!("../ddl/transaction_boundaries/errors.rs");
+#[path = "../ddl/transaction_boundaries/errors.rs"]
+mod ddl_transaction_boundaries_errors;
 
-include!("../protocol/transaction_boundaries/transactions.rs");
+#[path = "../protocol/transaction_boundaries/transactions.rs"]
+mod transaction_boundaries_transactions;
 
-include!("../portals/transaction_boundaries/semantics.rs");
+#[path = "../portals/transaction_boundaries/semantics.rs"]
+mod portals_transaction_boundaries_semantics;
 
-include!("../protocol/transaction_boundaries/nulls.rs");
+#[path = "../protocol/transaction_boundaries/nulls.rs"]
+mod transaction_boundaries_nulls;
 
 fn copy_cycle() -> Vec<Vec<u8>> {
     vec![
@@ -27,14 +35,20 @@ fn copy_cycle() -> Vec<Vec<u8>> {
     ]
 }
 
-include!("../copy/transaction_boundaries/semantics.rs");
+#[path = "../copy/transaction_boundaries/semantics.rs"]
+mod copy_transaction_boundaries_semantics;
 
-include!("../copy/transaction_boundaries/transactions.rs");
+#[path = "../copy/transaction_boundaries/transactions.rs"]
+mod copy_transaction_boundaries_transactions;
 
-include!("../copy/transaction_boundaries/errors.rs");
+#[path = "../copy/transaction_boundaries/errors.rs"]
+mod copy_transaction_boundaries_errors;
 
-include!("transaction_boundaries/errors.rs");
+#[path = "transaction_boundaries/errors.rs"]
+mod transaction_boundaries_errors_cases;
 
-include!("transaction_boundaries/resources.rs");
+#[path = "transaction_boundaries/resources.rs"]
+mod transaction_boundaries_resources;
 
-include!("transaction_boundaries/semantics.rs");
+#[path = "transaction_boundaries/semantics.rs"]
+mod transaction_boundaries_semantics_cases;

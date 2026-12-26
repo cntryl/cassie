@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_lock_scalar_read_model_hot_path_access_paths() {
     // Arrange

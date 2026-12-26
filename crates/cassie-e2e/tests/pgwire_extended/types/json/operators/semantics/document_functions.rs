@@ -1,3 +1,4 @@
+use super::*;
 #[test]
 fn should_return_the_jsonb_type_name_for_a_stored_document() {
     // Arrange

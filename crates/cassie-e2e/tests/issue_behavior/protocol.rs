@@ -214,35 +214,59 @@ fn should_accept_a_binary_copy_that_ends_after_complete_rows_without_the_trailer
 
 /// Refs #2550.
 #[test]
+fn should_accept_a_binary_copy_with_only_the_header() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE t (id INT PRIMARY KEY)"]);
+    let statement = sql("COPY t FROM STDIN BINARY")
+        .copy_input(binary_copy_of(&[]))
+        .completes("COPY 0");
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2550.
+#[test]
 fn should_refuse_a_binary_copy_that_ends_inside_a_row_without_the_trailer() {
     // Arrange
     let mut client = Client::with(&["CREATE TABLE t (id INT PRIMARY KEY)"]);
     let mut truncated = binary_copy_of(&[2, 3]);
-    truncated.truncate(truncated.len() - 1);
+    truncated.pop();
+    let mut partial_count = binary_copy_of(&[2]);
+    partial_count.push(0);
+    let mut trailing_data = binary_copy_of(&[2]);
+    trailing_data.extend([0xff, 0xff, 0]);
 
     // Act
-    let copy_answer = client.runtime.block_on(async {
-        wire::write_frames(
-            &mut client.writer,
-            vec![wire::simple_query_frame("COPY t FROM STDIN BINARY")],
-        )
-        .await;
-        let (response_tag, _) = wire::read_wire_frame(&mut client.reader).await;
-        assert_eq!(response_tag, b'G', "COPY should request binary input");
-        wire::write_frames(
-            &mut client.writer,
-            vec![
-                wire::copy_data_frame(&truncated),
-                wire::copy_done_frame(),
-            ],
-        )
-        .await;
-        wire::read_frames_until_ready_within(&mut client.reader, HANG_GUARD).await
+    let answers = [truncated, partial_count, trailing_data].map(|payload| {
+        client.runtime.block_on(async {
+            wire::write_frames(
+                &mut client.writer,
+                vec![wire::simple_query_frame("COPY t FROM STDIN BINARY")],
+            )
+            .await;
+            let (response_tag, _) = wire::read_wire_frame(&mut client.reader).await;
+            assert_eq!(response_tag, b'G', "COPY should request binary input");
+            wire::write_frames(
+                &mut client.writer,
+                vec![wire::copy_data_frame(&payload), wire::copy_done_frame()],
+            )
+            .await;
+            wire::read_frames_until_ready_within(&mut client.reader, HANG_GUARD).await
+        })
     });
     let stored_rows = client.send(vec![wire::simple_query_frame("SELECT count(*) FROM t")]);
 
     // Assert
-    assert!(wire::error_code(&copy_answer).is_some(), "truncated row must be refused");
+    for answer in answers {
+        assert!(
+            wire::error_code(&answer).is_some(),
+            "invalid binary stream must be refused"
+        );
+    }
     assert_eq!(wire::error_code(&stored_rows), None);
     assert_eq!(wire::data_rows(&stored_rows), text("0"));
 }

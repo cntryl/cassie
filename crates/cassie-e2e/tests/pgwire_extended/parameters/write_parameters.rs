@@ -2,7 +2,7 @@
 //! row subqueries of the other writes.
 
 use crate::support_pgwire as wire;
-use crate::support_wire_sessions::{with_wire_fixture, Rows};
+use crate::support_wire_sessions::{Rows, with_wire_fixture};
 
 const INT4: i32 = 23;
 const INT8: i32 = 20;
@@ -302,6 +302,17 @@ fn should_reject_wrong_operand_types_in_each_extended_write_context_during_parse
              WHEN NOT MATCHED THEN INSERT (id, n) VALUES (s.id, s.id + $1)",
         ),
         (
+            "typed_merge_row_subquery_error",
+            "MERGE INTO typed_write t USING (VALUES (1)) s(id) ON t.id = s.id \
+             WHEN MATCHED THEN UPDATE SET (n, id) = (SELECT t.n + $1, t.id)",
+        ),
+        (
+            "typed_merge_source_expression_error",
+            "MERGE INTO typed_write t USING \
+             (SELECT n + $1 AS v FROM typed_write WHERE id = 1) s ON t.id = 1 \
+             WHEN MATCHED THEN UPDATE SET n = s.v",
+        ),
+        (
             "typed_returning_error",
             "UPDATE typed_write SET n = n WHERE id = 1 RETURNING n + $1",
         ),
@@ -335,7 +346,7 @@ fn should_reject_wrong_operand_types_in_each_extended_write_context_during_parse
     let (states, held) = found;
 
     // Assert
-    assert_eq!(states, vec![Some("42883".to_owned()); 7]);
+    assert_eq!(states, vec![Some("42883".to_owned()); 9]);
     assert_eq!(held, rows("1:5 2:6"));
 }
 

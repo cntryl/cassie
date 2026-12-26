@@ -32,7 +32,7 @@ const fn kind(
     }
 }
 
-const KINDS: [Kind; 23] = [
+const KINDS: [Kind; 24] = [
     kind(
         "DATE",
         "'2020-01-02'",
@@ -60,6 +60,13 @@ const KINDS: [Kind; 23] = [
         "a.x + INTERVAL '1 hour'",
         "04:04:05.5",
         "03:04:05.5",
+    ),
+    kind(
+        "TIMETZ",
+        "'03:04:05.5+02'",
+        "a.x + INTERVAL '1 hour'",
+        "04:04:05.5+02",
+        "03:04:05.5+02",
     ),
     kind(
         "INTERVAL",

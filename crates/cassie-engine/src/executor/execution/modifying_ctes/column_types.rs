@@ -80,3 +80,7 @@ pub(super) fn carried(value: Expr, data_type: &DataType) -> Expr {
         },
     }
 }
+
+#[cfg(test)]
+#[path = "column_types_tests.rs"]
+mod tests;

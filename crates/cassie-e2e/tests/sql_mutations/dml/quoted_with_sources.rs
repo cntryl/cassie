@@ -6,12 +6,13 @@ use super::starred_sources::text;
 use super::support_sql_fixture::{sql_fixture, SqlFixture};
 
 /// `qi` declares an `id`, `qc` does not.
-const SETUP: [&str; 5] = [
+const SETUP: [&str; 6] = [
     "CREATE TABLE held (id INT PRIMARY KEY, n TEXT)",
     r#"CREATE TABLE qi (id INT PRIMARY KEY, "Num" INT, num INT, "My Col" TEXT)"#,
     "INSERT INTO qi VALUES (7, 1, 3, 'q')",
     r#"CREATE TABLE qc ("My Col" TEXT, "Num" INT, num INT)"#,
     "INSERT INTO qc VALUES ('q', 1, 3)",
+    r#"CREATE VIEW qv AS SELECT "Num", num, "My Col" FROM qi"#,
 ];
 
 const RESET: [&str; 2] = [
@@ -140,6 +141,64 @@ const RETURNED: [(&str, &str); 5] = [
     ),
 ];
 
+/// Direct derived-table, `VALUES`, and view sources in `DELETE`, `UPDATE`, and
+/// matched `MERGE` actions, including their source reads and returned columns.
+const DIRECT_RETURNED: [(&str, &str); 9] = [
+    (
+        r#"DELETE FROM held USING (SELECT "Num", num, "My Col" FROM qi) s WHERE held.id = s."Num" AND s.num = 3 RETURNING s."Num", s.num, s."My Col""#,
+        "1|3|q",
+    ),
+    (
+        r#"DELETE FROM held USING (VALUES (1, 3, 'q')) AS s("Num", num, "My Col") WHERE held.id = s."Num" AND s.num = 3 RETURNING s."Num", s.num, s."My Col""#,
+        "1|3|q",
+    ),
+    (
+        r#"DELETE FROM held USING qv AS s WHERE held.id = s."Num" AND s.num = 3 RETURNING s."Num", s.num, s."My Col""#,
+        "1|3|q",
+    ),
+    (
+        r#"UPDATE held SET id = s."Num" + 8, n = s."My Col" FROM (SELECT "Num", num, "My Col" FROM qi) s WHERE held.id = 2 AND s."Num" = 1 AND s.num = 3 RETURNING held.id, s."Num", s.num, s."My Col""#,
+        "9|1|3|q",
+    ),
+    (
+        r#"UPDATE held SET id = s."Num" + 8, n = s."My Col" FROM (VALUES (1, 3, 'q')) AS s("Num", num, "My Col") WHERE held.id = 2 AND s."Num" = 1 AND s.num = 3 RETURNING held.id, s."Num", s.num, s."My Col""#,
+        "9|1|3|q",
+    ),
+    (
+        r#"UPDATE held SET id = s."Num" + 8, n = s."My Col" FROM qv AS s WHERE held.id = 2 AND s."Num" = 1 AND s.num = 3 RETURNING held.id, s."Num", s.num, s."My Col""#,
+        "9|1|3|q",
+    ),
+    (
+        r#"MERGE INTO held USING (SELECT "Num", num, "My Col" FROM qi) s ON held.id = s."Num" AND s.num = 3 WHEN MATCHED AND s."Num" = 1 THEN UPDATE SET id = s."Num" + 8, n = s."My Col" RETURNING held.id, s."Num", s.num, s."My Col""#,
+        "9|1|3|q",
+    ),
+    (
+        r#"MERGE INTO held USING (VALUES (1, 3, 'q')) AS s("Num", num, "My Col") ON held.id = s."Num" AND s.num = 3 WHEN MATCHED AND s."Num" = 1 THEN UPDATE SET id = s."Num" + 8, n = s."My Col" RETURNING held.id, s."Num", s.num, s."My Col""#,
+        "9|1|3|q",
+    ),
+    (
+        r#"MERGE INTO held USING qv AS s ON held.id = s."Num" AND s.num = 3 WHEN MATCHED AND s."Num" = 1 THEN UPDATE SET id = s."Num" + 8, n = s."My Col" RETURNING held.id, s."Num", s.num, s."My Col""#,
+        "9|1|3|q",
+    ),
+];
+
+/// Direct derived-table, `VALUES`, and view sources inserted by an unmatched
+/// `MERGE` action.
+const DIRECT_MERGE_INSERTS: [(&str, &str); 3] = [
+    (
+        r#"MERGE INTO held USING (SELECT "Num", num FROM qi) AS s ON held.id = s."Num" + 8 WHEN NOT MATCHED AND s."Num" = 1 AND s.num = 3 THEN INSERT VALUES (s."Num" + 8, s.num::text)"#,
+        "1|a,2|b,3|c,9|3",
+    ),
+    (
+        r#"MERGE INTO held USING (VALUES (1, 3)) AS s("Num", num) ON held.id = s."Num" + 8 WHEN NOT MATCHED AND s."Num" = 1 AND s.num = 3 THEN INSERT VALUES (s."Num" + 8, s.num::text)"#,
+        "1|a,2|b,3|c,9|3",
+    ),
+    (
+        r#"MERGE INTO held USING qv AS s ON held.id = s."Num" + 8 WHEN NOT MATCHED AND s."Num" = 1 AND s.num = 3 THEN INSERT VALUES (s."Num" + 8, s.num::text)"#,
+        "1|a,2|b,3|c,9|3",
+    ),
+];
+
 fn held(fixture: &SqlFixture) -> String {
     text(&fixture.rows("SELECT id, n FROM held ORDER BY id"))
 }
@@ -215,6 +274,32 @@ fn should_return_the_quoted_columns_of_a_with_query() {
 
     // Act
     let found = outcomes("quoted-with-returned", &RETURNED, returned);
+
+    // Assert
+    assert_eq!(found, expected);
+}
+
+/// Refs #2343.
+#[test]
+fn should_return_case_distinct_columns_from_each_direct_dml_source() {
+    // Arrange
+    let expected = expected(&DIRECT_RETURNED);
+
+    // Act
+    let found = outcomes("quoted-direct-dml-sources", &DIRECT_RETURNED, returned);
+
+    // Assert
+    assert_eq!(found, expected);
+}
+
+/// Refs #2343.
+#[test]
+fn should_insert_by_case_distinct_columns_from_direct_merge_sources() {
+    // Arrange
+    let expected = expected(&DIRECT_MERGE_INSERTS);
+
+    // Act
+    let found = outcomes("quoted-direct-merge-inserts", &DIRECT_MERGE_INSERTS, left);
 
     // Assert
     assert_eq!(found, expected);

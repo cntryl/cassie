@@ -1,7 +1,8 @@
-//! Columns of two categories, such as `integer` and `text`, have no comparison
-//! operator in PostgreSQL. A literal takes the type of the other side instead.
-use super::{validate_expression, validate_nested_statement, ResultTypes};
+//! Typed values of two categories, such as `integer` and `text`, have no
+//! comparison operator in PostgreSQL. Untyped literals can take the other
+//! operand's type instead.
 use super::{BindingContext, Catalog, DataType, Expr, SelectItem};
+use super::{ResultTypes, validate_expression, validate_nested_statement};
 use crate::sql::ast::{BinaryOp, QueryStatement, SubqueryExpr, SubqueryKind};
 use crate::types::extended::ExtendedType;
 use cassie_runtime::{CassieError, DiagnosticError};
@@ -86,7 +87,16 @@ fn require_operator(
     .into())
 }
 
-/// Checks the comparison `op` of two columns.
+fn operator_type(expr: &Expr, types: &ResultTypes) -> Option<DataType> {
+    if matches!(expr, Expr::StringLiteral(_) | Expr::Null) {
+        return None;
+    }
+    types
+        .expression_type(expr)
+        .filter(|data_type| !matches!(data_type, DataType::Null))
+}
+
+/// Checks the comparison `op` when both operands have known SQL types.
 ///
 /// # Errors
 /// Returns `42883` when PostgreSQL has no such operator.
@@ -96,13 +106,10 @@ pub(super) fn validate_columns(
     right: &Expr,
     types: &ResultTypes,
 ) -> Result<(), CassieError> {
-    if !matches!((left, right), (Expr::Column(_), Expr::Column(_))) {
-        return Ok(());
-    }
     require_operator(
         symbol(op),
-        types.expression_type(left).as_ref(),
-        types.expression_type(right).as_ref(),
+        operator_type(left, types).as_ref(),
+        operator_type(right, types).as_ref(),
     )
 }
 
@@ -192,13 +199,11 @@ pub(super) fn validate_sublink(
         return Ok(());
     }
     for (operand, item) in left.iter().zip(&select.projection) {
-        if matches!(operand, Expr::Column(_)) {
-            require_operator(
-                symbol,
-                types.expression_type(operand).as_ref(),
-                output_type(item, &inner).as_ref(),
-            )?;
-        }
+        require_operator(
+            symbol,
+            operator_type(operand, types).as_ref(),
+            output_type(item, &inner).as_ref(),
+        )?;
     }
     Ok(())
 }

@@ -121,6 +121,17 @@ pub fn to_number(input: &str, template: &str) -> Result<Numeric, TypeInputError>
     if contains_ascii_pair(template, *b"RN") {
         return roman(input).map(Numeric::from_i64);
     }
+    // Quoted text in a template is not a pattern.
+    if template
+        .split('"')
+        .step_by(2)
+        .any(|text| text.to_ascii_uppercase().contains("EEEE"))
+    {
+        return Err(TypeInputError {
+            sqlstate: "0A000",
+            message: "\"EEEE\" is not supported for input".to_owned(),
+        });
+    }
     let decimal = template
         .bytes()
         .any(|byte| matches!(byte, b'.' | b'D' | b'd'));

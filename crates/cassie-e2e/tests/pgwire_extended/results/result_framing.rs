@@ -715,7 +715,7 @@ fn should_preserve_nullable_index_predicate_given_pg_index_text_results() {
             .map(|field| (field.name.as_str(), field.type_oid))
             .collect::<Vec<_>>(),
         vec![
-            ("indexrelid", OID_TEXT),
+            ("indexrelid", OID_NAME),
             ("indisunique", OID_BOOL),
             ("indisprimary", OID_BOOL),
             ("indpred", OID_TEXT),
@@ -768,7 +768,7 @@ fn should_preserve_nullable_index_predicate_given_pg_index_binary_results() {
             .iter()
             .map(|field| (field.type_oid, field.format_code))
             .collect::<Vec<_>>(),
-        vec![(OID_TEXT, 1), (OID_BOOL, 1), (OID_BOOL, 1), (OID_TEXT, 1)]
+        vec![(OID_NAME, 1), (OID_BOOL, 1), (OID_BOOL, 1), (OID_TEXT, 1)]
     );
     let rows = frames
         .iter()

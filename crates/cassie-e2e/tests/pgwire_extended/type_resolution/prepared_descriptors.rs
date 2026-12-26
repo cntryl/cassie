@@ -669,7 +669,7 @@ fn assert_namespace_migration_discovery(
             .iter()
             .map(|column| column.type_oid)
             .collect::<Vec<_>>(),
-        [25, 19]
+        [19, 19]
     );
     assert_eq!(
         wire::error_code(bind_frames),

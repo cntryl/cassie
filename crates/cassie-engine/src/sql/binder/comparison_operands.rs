@@ -88,12 +88,25 @@ fn require_operator(
 }
 
 fn operator_type(expr: &Expr, types: &ResultTypes) -> Option<DataType> {
-    if matches!(expr, Expr::StringLiteral(_) | Expr::Null) {
+    if matches!(expr, Expr::StringLiteral(_) | Expr::Null) || awaits_parameter(expr, types) {
         return None;
     }
     types
         .expression_type(expr)
         .filter(|data_type| !matches!(data_type, DataType::Null))
+}
+
+/// Whether `expr` calculates with a parameter whose type is not known yet, so
+/// that its own type is not known either.
+fn awaits_parameter(expr: &Expr, types: &ResultTypes) -> bool {
+    let Expr::Binary { left, right, .. } = expr else {
+        return false;
+    };
+    [left, right].into_iter().any(|operand| {
+        matches!(operand.as_ref(), Expr::Param(_))
+            && matches!(types.expression_type(operand), None | Some(DataType::Null))
+            || awaits_parameter(operand, types)
+    })
 }
 
 /// Checks the comparison `op` when both operands have known SQL types.

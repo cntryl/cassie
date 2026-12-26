@@ -349,10 +349,6 @@ fn should_refuse_the_reference_clauses_outside_the_contract() {
             "0A000",
         ),
         (
-            "CREATE TABLE c (pid INT REFERENCES p NOT DEFERRABLE)",
-            "0A000",
-        ),
-        (
             "CREATE TABLE c (pid INT, FOREIGN KEY (pid) REFERENCES p DEFERRABLE)",
             "0A000",
         ),

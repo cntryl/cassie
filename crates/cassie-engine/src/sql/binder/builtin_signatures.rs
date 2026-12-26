@@ -19,6 +19,8 @@ pub(super) const SIGNATURES: &[(&str, &str)] = &[
     ("array_position", "anycompatiblearray anycompatible|anycompatiblearray anycompatible int4"),
     ("array_positions", "anycompatiblearray anycompatible"),
     ("array_prepend", "anycompatible anycompatiblearray"),
+    ("array_remove", "anycompatiblearray anycompatible"),
+    ("array_replace", "anycompatiblearray anycompatible anycompatible"),
     ("array_reverse", "anyarray"),
     ("array_sample", "anyarray int4"),
     ("array_shuffle", "anyarray"),

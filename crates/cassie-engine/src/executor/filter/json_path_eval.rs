@@ -18,6 +18,25 @@ pub(in crate::executor) enum Error {
     Query(QueryError),
 }
 
+/// The PostgreSQL SQLSTATE of a jsonpath evaluation error.
+pub(in crate::executor) fn eval_state(error: &EvalError) -> &'static str {
+    use EvalError as E;
+    match error {
+        E::NoKey(_) | E::MemberAccess => "2203A",
+        E::WildcardMemberAccess => "2203C",
+        E::ArrayIndexOutOfBounds | E::ArrayIndexOutOfRange | E::ArrayIndexNotNumeric => "22033",
+        E::NoVariable(_) => "42704",
+        E::DivisionByZero => "22012",
+        E::UnaryOperandNotNumeric(_) => "2203B",
+        E::LeftOperandNotNumeric(_) | E::RightOperandNotNumeric(_) | E::ExpectSingleBoolean => {
+            "22038"
+        }
+        E::MethodNotNumeric(_) => "22036",
+        // ArrayAccess, WildcardArrayAccess and any later variant.
+        _ => "22039",
+    }
+}
+
 impl From<EvalError> for Error {
     fn from(error: EvalError) -> Self {
         Self::Evaluation(error)

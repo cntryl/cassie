@@ -581,13 +581,15 @@ impl Fold<'_, '_> {
             metadata.filter(|value| value.id == functions::FunctionId::PgSizePretty)
         {
             let argument = self.summaries.values[frame.start];
-            if argument.oid == 705 || argument.oid == 0 {
+            // The result of another function has a type, known here or not.
+            let is_unknown = !matches!(function.args.first(), Some(ast::Expr::Function(_)));
+            if matches!(argument.oid, 0 | 705) && is_unknown {
                 self.occurrences.ambiguous_function(metadata.name)?;
                 return Ok(Some(Summary::unqualified()));
             }
             // The NUMERIC overload awaits its actual runtime carrier. Do not
             // coerce that accepted native signature into an integer overload.
-            if argument.oid == 1700 {
+            if matches!(argument.oid, 0 | 705 | 1700) {
                 self.occurrences
                     .unqualify_since(frame.occurrence_start, self.controls)?;
                 return Ok(Some(declared_output(Some(metadata))));

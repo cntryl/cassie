@@ -7,7 +7,7 @@ use serde_json::Value as Json;
 use super::source_json_fragment::{evaluate_argument, Fragment, Kind};
 use super::source_json_record_fields::{convert, fit_length, not_an_object};
 use super::{CteContext, QueryError, SourceExecutionEnv, Value};
-use crate::executor::filter::json_path_eval::{Error, Path, Selection};
+use crate::executor::filter::json_path_eval::{eval_state, Error, Path, Selection};
 use crate::sql::ast::{
     ExistsBehavior, JsonBehavior, JsonQuotes, JsonTableExistsColumn, JsonTableValueColumn,
     JsonWrapper,
@@ -23,25 +23,6 @@ pub(super) fn diagnostic(state: &'static str, message: impl Into<String>) -> Que
 
 /// A recoverable path evaluation error: SQLSTATE and message.
 pub(super) type PathFailure = (&'static str, String);
-
-/// The PostgreSQL SQLSTATE of a jsonpath evaluation error.
-pub(super) fn eval_state(error: &sql_json_path::EvalError) -> &'static str {
-    use sql_json_path::EvalError as E;
-    match error {
-        E::NoKey(_) | E::MemberAccess => "2203A",
-        E::WildcardMemberAccess => "2203C",
-        E::ArrayIndexOutOfBounds | E::ArrayIndexOutOfRange | E::ArrayIndexNotNumeric => "22033",
-        E::NoVariable(_) => "42704",
-        E::DivisionByZero => "22012",
-        E::UnaryOperandNotNumeric(_) => "2203B",
-        E::LeftOperandNotNumeric(_) | E::RightOperandNotNumeric(_) | E::ExpectSingleBoolean => {
-            "22038"
-        }
-        E::MethodNotNumeric(_) => "22036",
-        // ArrayAccess, WildcardArrayAccess and any later variant.
-        _ => "22039",
-    }
-}
 
 /// The outcome of evaluating one column against one item before behaviors apply.
 enum Step {

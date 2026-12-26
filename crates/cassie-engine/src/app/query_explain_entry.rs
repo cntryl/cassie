@@ -32,14 +32,23 @@ impl Cassie {
         &self,
         session: &CassieSession,
         statement: crate::sql::ast::ParsedStatement,
-        params: Vec<crate::types::Value>,
+        mut params: Vec<crate::types::Value>,
         analyze: bool,
         scope: (
             &QueryExecutionControls,
             Option<&crate::app::FailureAuthority>,
         ),
     ) -> Result<QueryExplainOutput, CassieError> {
-        let parameter_type_oids = crate::app::query_parameters::parameter_type_oids(&params);
+        let mut parameter_type_oids = crate::app::query_parameters::parameter_type_oids(&params);
+        // A string is read as what the statement compares it with, as in a run.
+        for (index, oid) in crate::app::query_parameters::canonicalize_string_parameters(
+            &statement,
+            self,
+            session,
+            &mut params,
+        ) {
+            parameter_type_oids[index] = oid;
+        }
         self.explain_statement_output_with_parameter_oids(
             session,
             statement,

@@ -49,11 +49,12 @@ the `ReadyForQuery` of its `COMMIT`. When the connection ends without
 `ReadyForQuery`, the client cannot know the outcome and must check before it
 repeats the write:
 
-- A single `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE` outside a block is rolled
-  back when it uses the extended protocol, as most drivers do. It commits at the
-  `Sync` message, and the server reads no message after the stop. The client can
-  receive the command tag and then `57P01`. As a simple query it commits and is
-  confirmed.
+- A single `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE` outside a block that uses the
+  extended protocol, as most drivers do, commits at its `Sync` message. When the
+  `Sync` arrived before the stop, the write is stored and the client receives
+  `ReadyForQuery` before `57P01`. A later statement that was sent with it does not
+  start. Without a `Sync` the write is rolled back, and the client can receive the
+  command tag and then `57P01`. As a simple query it commits and is confirmed.
 - A `COMMIT`, or a schema change outside a block, that runs at the stop
   takes effect, although the extended protocol then sends no `ReadyForQuery`.
 - A simple query with several statements is rolled back when the stop cancels one

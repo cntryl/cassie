@@ -3,16 +3,16 @@
 
 use std::{iter::Peekable, mem::size_of, str::Chars};
 
-use regex_automata::{Input, Match, MatchKind, Span};
+use regex_automata::{Match, MatchKind, Span};
 
 use cassie_core::types::{SqlArray, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
 use super::{
-    advance_after_match, character_start, check_interruption, compiler,
-    find_leftmost_longest_captures, optional_integer_argument, optional_text_argument,
-    reserve_output, resource_limit, text_argument, Captures, Regex,
+    advance_after_match, character_start, check_interruption, compiler, find_preferred_captures,
+    optional_integer_argument, optional_text_argument, reserve_output, resource_limit,
+    text_argument, Captures, Regex,
 };
 
 /// One pattern, matched as `PostgreSQL`'s preference for it says.
@@ -61,33 +61,14 @@ impl Matcher {
         controls: Option<&QueryExecutionControls>,
     ) -> Result<Option<Match>, CassieError> {
         check_interruption(controls)?;
-        if let Some(longest) = &self.longest {
-            return find_leftmost_longest_captures(
-                &self.leftmost,
-                longest,
-                input,
-                from,
-                captures,
-                controls,
-            );
-        }
-        // Determine the leftmost start before requesting the shortest end.
-        // An unanchored earliest search could otherwise prefer a later start.
-        let Some(first) = self
-            .leftmost
-            .find(Input::new(input).range(from..input.len()), controls)?
-        else {
-            return Ok(None);
-        };
-        self.leftmost.search_captures(
-            &Input::new(input)
-                .range(first.start()..input.len())
-                .anchored(regex_automata::Anchored::Yes)
-                .earliest(true),
+        find_preferred_captures(
+            &self.leftmost,
+            self.longest.as_ref(),
+            input,
+            from,
             captures,
             controls,
-        )?;
-        Ok(captures.get_match())
+        )
     }
 
     /// Finds match number `occurrence` at or after the character `start`, both

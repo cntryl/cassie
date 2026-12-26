@@ -182,18 +182,8 @@ fn quote_nullable(
     if matches!(value, Value::Null) {
         return Ok(Value::String("NULL".to_owned()));
     }
-    let text = value_text(value);
     let mut output = String::new();
-    if text.contains('\\') {
-        output.push('E');
-    }
-    let escaped = text.replace('\\', "\\\\");
-    let body = if text.contains('\\') {
-        escaped.as_str()
-    } else {
-        &text
-    };
-    append_literal(&mut output, body, controls)?;
+    append_literal(&mut output, &value_text(value), controls)?;
     Ok(Value::String(output))
 }
 
@@ -350,17 +340,18 @@ fn literal_lengths(
     value: &str,
     controls: Option<&QueryExecutionControls>,
 ) -> Result<(usize, usize), QueryError> {
-    let (character_length, escaped_quotes) = character_metrics(value, '\'', controls)?;
-    let byte_length = value
-        .len()
-        .checked_add(2)
-        .and_then(|length| length.checked_add(escaped_quotes))
-        .ok_or_else(|| resource_limit("format() output size overflow"))?;
-    let character_length = character_length
-        .checked_add(2)
-        .and_then(|length| length.checked_add(escaped_quotes))
-        .ok_or_else(|| resource_limit("format() output size overflow"))?;
-    Ok((byte_length, character_length))
+    let (character_length, quotes) = character_metrics(value, '\'', controls)?;
+    let (_, backslashes) = character_metrics(value, '\\', controls)?;
+    // The quotes around it, and the `E` that a backslash needs.
+    let added = [quotes, backslashes, 2 + usize::from(backslashes > 0)]
+        .into_iter()
+        .try_fold(0_usize, usize::checked_add);
+    let with_added = |length: usize| {
+        added
+            .and_then(|added| length.checked_add(added))
+            .ok_or_else(|| resource_limit("format() output size overflow"))
+    };
+    Ok((with_added(value.len())?, with_added(character_length)?))
 }
 
 fn append_identifier(
@@ -392,6 +383,9 @@ fn append_literal(
     value: &str,
     controls: Option<&QueryExecutionControls>,
 ) -> Result<(), QueryError> {
+    if value.contains('\\') {
+        output.push('E');
+    }
     output.push('\'');
     let mut next_check = 0;
     for (index, character) in value.chars().enumerate() {
@@ -400,8 +394,8 @@ fn append_literal(
             next_check = index.saturating_add(4096);
         }
         output.push(character);
-        if character == '\'' {
-            output.push('\'');
+        if matches!(character, '\'' | '\\') {
+            output.push(character);
         }
     }
     output.push('\'');

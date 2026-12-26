@@ -50,12 +50,13 @@ string in `'t' = ANY (flags)` when `flags` is a `boolean[]`. Text that is no
 boolean is refused with `22P02`.
 
 Beside an array, an unknown literal in `array_position`, `array_positions`,
-`array_append` or `array_prepend` is a value of the element type, and in
-`array_cat`, `@>`, `<@` or `&&` an array. An undeclared parameter in `NULLIF` or
+`array_append`, `array_prepend`, `array_remove` or `array_replace` is a value of
+the element type, and in `array_cat`, `@>`, `<@` or `&&` an array. An undeclared parameter in `NULLIF` or
 `array_position` takes the type of the other side, as does one in `= ANY ($1)`
 beside a condition such as `(id = 1)`.
 
-A search in a `char(n)[]` with `array_position`, `array_positions`, `= ANY`,
+A search in a `char(n)[]` with `array_position`, `array_positions`,
+`array_remove`, `array_replace`, `= ANY`,
 `ALL`, `@>`, `<@` or `&&` ignores trailing blanks, as a comparison of `char`
 values does. Only a `text` value beside `ANY` or `ALL` is compared with its
 blanks. `varchar(n)[]` and `text[]` elements keep theirs.

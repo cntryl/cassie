@@ -1,8 +1,11 @@
 //! PostgreSQL size units over existing bigint/text carriers.
 //! The parser multiplies decimal digits exactly with constant-size scratch.
 use super::{require_arg_count, QueryError, Value};
+use crate::types::extended::numeric::{pow10, Numeric};
+use crate::types::typed::TypedValue;
 use crate::types::SizeInputError;
 use cassie_runtime::CassieError;
+use num_bigint::BigInt;
 
 const UNITS: [&str; 6] = ["bytes", "kB", "MB", "GB", "TB", "PB"];
 
@@ -16,9 +19,13 @@ pub(super) fn evaluate(name: &str, args: &[Value]) -> Option<Result<Value, Query
             (Value::Null, _) => Ok(Value::Null),
             (Value::String(input), "pg_size_bytes") => parse(input).map(Value::Int64),
             (Value::Int64(value), "pg_size_pretty") => Ok(Value::String(pretty(*value))),
+            (Value::Typed(TypedValue::Numeric(value)), "pg_size_pretty") => {
+                Ok(Value::String(pretty_numeric(value)))
+            }
             _ => Err(CassieError::Unsupported(
-                "size helper requires its selected text/bigint signature; NUMERIC formatting remains pending under #793/#817".into(),
-            ).into()),
+                "size helper requires its text, bigint or numeric signature".into(),
+            )
+            .into()),
         }
     })())
 }
@@ -38,6 +45,27 @@ fn pretty(value: i64) -> String {
         value /= if index == 0 { 512 } else { 1024 };
     }
     unreachable!("final unit always formats")
+}
+
+/// [`pretty`] for a value of any size. Only bytes keep their fraction.
+fn pretty_numeric(value: &Numeric) -> String {
+    let Numeric::Finite { mantissa, scale } = value else {
+        return format!("{value} {}", UNITS[UNITS.len() - 1]);
+    };
+    let within = |value: &BigInt, limit: &BigInt| *value < *limit && *value > -limit;
+    if within(mantissa, &(pow10(*scale) * 10_240)) {
+        return format!("{value} {}", UNITS[0]);
+    }
+    let mut value = mantissa / pow10(*scale) / 512;
+    let limit = BigInt::from(20_479);
+    let last = UNITS.len() - 1;
+    let mut index = 1;
+    while index < last && !within(&value, &limit) {
+        value /= 1024;
+        index += 1;
+    }
+    let away = if value < BigInt::from(0) { -1 } else { 1 };
+    format!("{} {}", (value + away) / 2, UNITS[index])
 }
 
 fn overflow() -> QueryError {

@@ -120,7 +120,7 @@ impl Cassie {
                 user: "",
                 enforce_database_scope: self.database_catalog_enforced(),
             };
-            let Ok(admitted) = crate::sql::checked_parameter_types_in_scope(
+            let Ok(mut admitted) = crate::sql::checked_parameter_types_in_scope(
                 parsed,
                 crate::sql::PrivateParameterTypeInput::Embedded {
                     effective: &effective,
@@ -132,6 +132,14 @@ impl Cassie {
             ) else {
                 return false;
             };
+            for (index, oid) in super::query_parameters::canonicalize_strings_in_scope(
+                parsed,
+                (&self.catalog, &scope),
+                &crate::types::extended::temporal::TemporalSession::default(),
+                &mut params.to_vec(),
+            ) {
+                admitted.set_type(index, oid);
+            }
             Some(admitted)
         };
         let key = self.plan_cache_key_from_fingerprint(

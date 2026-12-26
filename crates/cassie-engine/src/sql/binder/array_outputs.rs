@@ -45,6 +45,8 @@ pub(crate) fn is_array_result(id: FunctionId) -> bool {
         id,
         FunctionId::ArrayCat
             | FunctionId::ArrayAppend
+            | FunctionId::ArrayRemove
+            | FunctionId::ArrayReplace
             | FunctionId::ArrayPrepend
             | FunctionId::ArrayFill
             | FunctionId::ArrayReverse
@@ -65,7 +67,13 @@ pub(crate) fn result_type(id: FunctionId, arguments: &[DataType]) -> Option<Data
     };
     let element = match id {
         FunctionId::ArrayCat => common_case_type(array(first)?, array(arguments.get(1)?)?)?,
-        FunctionId::ArrayAppend => common_case_type(array(first)?, arguments.get(1)?.clone())?,
+        FunctionId::ArrayAppend | FunctionId::ArrayRemove => {
+            common_case_type(array(first)?, arguments.get(1)?.clone())?
+        }
+        FunctionId::ArrayReplace => common_case_type(
+            common_case_type(array(first)?, arguments.get(1)?.clone())?,
+            arguments.get(2)?.clone(),
+        )?,
         FunctionId::ArrayPrepend => common_case_type(first.clone(), array(arguments.get(1)?)?)?,
         FunctionId::ArrayFill | FunctionId::EnumRange => first.clone(),
         FunctionId::ArrayReverse

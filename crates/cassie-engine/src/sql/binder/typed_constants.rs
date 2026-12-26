@@ -83,6 +83,19 @@ pub(super) fn rewrite_arguments(
 ) -> Result<(), CassieError> {
     let name = function.name.rsplit('.').next().unwrap_or(&function.name);
     let name = name.to_ascii_lowercase();
+    if let ("array_remove" | "array_replace", [array, values @ ..]) =
+        (name.as_str(), function.args.as_mut_slice())
+    {
+        if char_arrays::holds_chars(array, types) {
+            // The elements keep their blanks, which the search ignores.
+            function.name = format!("_cassie_char_{name}");
+        } else {
+            for value in values {
+                array_element(value, array, types)?;
+            }
+        }
+        return Ok(());
+    }
     match (name.as_str(), function.args.as_mut_slice()) {
         ("nullif", [left, right]) => pair(left, right, types, catalog)?,
         ("octet_length" | "array_agg", [input]) => {

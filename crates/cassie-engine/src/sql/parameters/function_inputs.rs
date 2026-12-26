@@ -27,7 +27,18 @@ pub(super) fn parameter_signature(
     match metadata.id {
         FunctionId::Upper => Some(FunctionInputSignature::Text),
         FunctionId::Greatest | FunctionId::Least => Some(FunctionInputSignature::CommonArguments),
-        FunctionId::ConcatWs => Some(FunctionInputSignature::Positional(&[25])),
+        FunctionId::CurrentSetting => Some(FunctionInputSignature::Positional(&[25, 16])),
+        FunctionId::SetConfig => Some(FunctionInputSignature::Positional(&[25, 25, 16])),
+        FunctionId::Nextval => Some(FunctionInputSignature::Positional(&[2205])),
+        FunctionId::HasTablePrivilege if arity == 3 => {
+            Some(FunctionInputSignature::Positional(&[19, 25, 25]))
+        }
+        FunctionId::HasTablePrivilege | FunctionId::PgGetSerialSequence => {
+            Some(FunctionInputSignature::Positional(&[25, 25]))
+        }
+        FunctionId::ConcatWs | FunctionId::QuoteIdent => {
+            Some(FunctionInputSignature::Positional(&[25]))
+        }
         FunctionId::ArrayToString => Some(FunctionInputSignature::Positional(&[0, 25, 25])),
         FunctionId::StringToArray => Some(FunctionInputSignature::Positional(&[25, 25, 25])),
         FunctionId::Temporal => Some(FunctionInputSignature::Positional(

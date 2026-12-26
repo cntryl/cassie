@@ -324,7 +324,20 @@ impl Cassie {
             publication.retire();
         }
         self.finish_staged_write_batches(committed, Some(controls));
+        self.mark_truncated_sources_stale(&storage_overlay);
         Ok(())
+    }
+
+    /// The rows are committed here, so a failure cannot fail COMMIT.
+    fn mark_truncated_sources_stale(&self, overlay: &cassie_storage::adapter::StorageOverlay) {
+        for id in overlay.truncated_relations() {
+            let Some(table) = self.publication_catalog.collection_name_by_storage_id(id) else {
+                continue;
+            };
+            if let Err(error) = crate::executor::mark_truncated_source_stale(self, &table) {
+                tracing::error!(%error, table, "could not mark a truncated source stale");
+            }
+        }
     }
 
     fn publish_under_commit_write_gates<T>(

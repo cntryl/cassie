@@ -316,6 +316,27 @@ fn should_read_excluded_enum_arrays_as_well_as_domains_as_their_labels() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2449.
+#[test]
+fn should_write_an_array_of_the_outer_row_as_text_in_a_subquery() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TYPE mood AS ENUM ('sad', 'ok')",
+        "CREATE TABLE a (id INT PRIMARY KEY, many mood[], n INT[], t TEXT)",
+        "INSERT INTO a VALUES (1, '{ok,sad}', '{1,2}')",
+    ]);
+    let script = [
+        sql("SELECT (SELECT a.many::text), (SELECT a.n::text) FROM a").returns(&["{ok,sad}|{1,2}"]),
+        sql("UPDATE a SET t = (SELECT a.n::text) RETURNING t").returns(&["{1,2}"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2449. Domains over enum types are not supported yet, so creating one is
 /// the first thing that fails.
 #[test]

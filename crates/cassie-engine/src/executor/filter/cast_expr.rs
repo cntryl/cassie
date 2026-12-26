@@ -29,6 +29,14 @@ pub(super) fn eval_cast_expr<R: RowAccess + ?Sized>(
     if identity == crate::sql::ast::CastIdentity::Carried {
         return eval_scalar_with_context(row, expr, context);
     }
+    // The binder of a subquery does not know the type of a column of the query
+    // around it. The row does, and an array needs it to be written as text.
+    let source_type = source_type.or_else(|| match expr {
+        Expr::Column(name) if matches!(data_type, DataType::Text | DataType::Varchar { .. }) => row
+            .column_type(name)
+            .filter(|read| matches!(read, DataType::Array(_))),
+        _ => None,
+    });
     super::cast_admission::target(data_type, source_type, context)?;
     if let Some(value) = collection_aggregate_text_cast(row, expr, data_type, source_type, context)?
     {

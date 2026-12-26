@@ -8,8 +8,10 @@ use super::super::commands::SourceRows;
 use super::super::{wildcard, BindingContext, Catalog, Expr, HashMap, QuerySource, SelectItem};
 use super::row_constructor;
 use crate::sql::ast::{
-    CastIdentity, CommonTableExpression, CteQuery, IdentifierPath, MergeMatch, QueryStatement,
+    CastIdentity, CommonTableExpression, CteQuery, FunctionCall, IdentifierPath, MergeMatch,
+    QueryStatement, ROW_CONSTRUCTOR_FUNCTION,
 };
+use crate::sql::ColumnIdentifierPath;
 use crate::types::DataType;
 use cassie_runtime::CassieError;
 
@@ -25,6 +27,7 @@ struct Written<'a> {
 struct TargetRow {
     name: String,
     qualifier: String,
+    columns: Vec<Expr>,
     row: Expr,
 }
 
@@ -34,7 +37,7 @@ pub(super) fn rewrite(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    let (written, returning, filter) = match statement {
+    let (written, returning, mut filter, assignments) = match statement {
         QueryStatement::Explain(explain) => {
             return rewrite(&mut explain.statement.statement, catalog, context);
         }
@@ -48,7 +51,7 @@ pub(super) fn rewrite(
                 alias: insert.alias.as_deref(),
                 source: None,
             };
-            (written, &mut insert.returning, None)
+            (written, &mut insert.returning, None, &mut [][..])
         }
         QueryStatement::Update(update) => {
             rewrite_queries(&mut update.ctes, catalog, context)?;
@@ -62,7 +65,9 @@ pub(super) fn rewrite(
                 alias: update.alias.as_deref(),
                 source,
             };
-            (written, &mut update.returning, update.filter.as_mut())
+            let assignments = update.assignments.as_mut_slice();
+            let filter = update.filter.as_mut();
+            (written, &mut update.returning, filter, assignments)
         }
         QueryStatement::Delete(delete) => {
             rewrite_queries(&mut delete.ctes, catalog, context)?;
@@ -76,7 +81,8 @@ pub(super) fn rewrite(
                 alias: delete.alias.as_deref(),
                 source,
             };
-            (written, &mut delete.returning, delete.filter.as_mut())
+            let filter = delete.filter.as_mut();
+            (written, &mut delete.returning, filter, &mut [][..])
         }
         QueryStatement::Merge(merge) => {
             rewrite_queries(&mut merge.ctes, catalog, context)?;
@@ -93,10 +99,14 @@ pub(super) fn rewrite(
                 alias: merge.alias.as_deref(),
                 source: Some(source),
             };
-            (written, &mut merge.returning, None)
+            (written, &mut merge.returning, None, &mut [][..])
         }
         _ => return Ok(()),
     };
+    let places = assignments.iter_mut().map(|(_, value)| value);
+    expand_places(places.chain(filter.as_deref_mut()), || {
+        written.target_row(catalog, context)
+    });
     let filter = filter.filter(|expr| {
         let name = written.alias.map_or_else(
             || crate::catalog::local_name(written.table.as_ref()),
@@ -117,6 +127,7 @@ pub(super) fn rewrite(
     }
     if let Some(target) = &target {
         expand_target_stars(returning, target);
+        expand_item_stars(returning, target);
     }
     let row = |name: &str| match (&target, &written.source) {
         (Some(target), _) if target.is_named(name) => Ok(Some(target.row.clone())),
@@ -126,6 +137,88 @@ pub(super) fn rewrite(
     returning
         .iter_mut()
         .try_for_each(|item| rewrite_item(item, &row))
+}
+
+/// Expands `ROW(t.*)` in expressions outside `RETURNING`. The target is only
+/// read when one of them needs it.
+fn expand_places<'a>(
+    places: impl Iterator<Item = &'a mut Expr>,
+    target: impl FnOnce() -> Option<TargetRow>,
+) {
+    let mut places = places.filter(|expr| holds_row_star(expr)).peekable();
+    if places.peek().is_none() {
+        return;
+    }
+    if let Some(target) = target() {
+        places.for_each(|expr| expand_row_stars(expr, &target));
+    }
+}
+
+fn expand_item_stars(returning: &mut [SelectItem], target: &TargetRow) {
+    for item in returning {
+        match item {
+            SelectItem::Expr { expr, .. } => expand_row_stars(expr, target),
+            SelectItem::Function { function, .. } => {
+                expand_call_stars(function, target);
+                function
+                    .expressions_mut()
+                    .for_each(|argument| expand_row_stars(argument, target));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether `expr` holds a `ROW(...)` with a star.
+fn holds_row_star(expr: &Expr) -> bool {
+    let starred = |fields: &[Expr]| {
+        fields.iter().any(
+            |field| matches!(field, Expr::Column(name) if ColumnIdentifierPath::is_qualified_wildcard(name)),
+        )
+    };
+    expr.any_descendant_or_self(&mut |node| match node {
+        Expr::Function(call) => call.name == ROW_CONSTRUCTOR_FUNCTION && starred(&call.args),
+        Expr::RowCompare(comparison) => starred(&comparison.left) || starred(&comparison.right),
+        _ => false,
+    })
+}
+
+/// Expands `ROW(t.*)` inside `expr` to the columns of the target `t`.
+fn expand_row_stars(expr: &mut Expr, target: &TargetRow) {
+    match expr {
+        Expr::Function(call) => expand_call_stars(call, target),
+        Expr::RowCompare(comparison) => {
+            expand_fields(&mut comparison.left, target);
+            expand_fields(&mut comparison.right, target);
+        }
+        _ => {}
+    }
+    let _ = expr.try_visit_children_mut::<()>(|child| {
+        expand_row_stars(child, target);
+        Ok(())
+    });
+}
+
+fn expand_call_stars(call: &mut FunctionCall, target: &TargetRow) {
+    if call.name == ROW_CONSTRUCTOR_FUNCTION {
+        expand_fields(&mut call.args, target);
+    }
+}
+
+fn expand_fields(fields: &mut Vec<Expr>, target: &TargetRow) {
+    if !fields.iter().any(|field| target.is_star(field)) {
+        return;
+    }
+    *fields = std::mem::take(fields)
+        .into_iter()
+        .flat_map(|field| {
+            if target.is_star(&field) {
+                target.columns.clone()
+            } else {
+                vec![field]
+            }
+        })
+        .collect();
 }
 
 fn expand_target_stars(returning: &mut [SelectItem], target: &TargetRow) {
@@ -184,7 +277,7 @@ impl Written<'_> {
             return None;
         }
         let qualifier = crate::catalog::canonical_identifier_component(&name);
-        let columns = row_type
+        let columns: Vec<_> = row_type
             .fields
             .iter()
             .map(|field| {
@@ -193,7 +286,7 @@ impl Written<'_> {
             })
             .collect();
         let row = Expr::Cast {
-            expr: Box::new(row_constructor(columns)),
+            expr: Box::new(row_constructor(columns.clone())),
             data_type: DataType::Composite(row_type),
             source_type: None,
             identity: CastIdentity::Scalar,
@@ -201,6 +294,7 @@ impl Written<'_> {
         Some(TargetRow {
             name,
             qualifier,
+            columns,
             row,
         })
     }
@@ -260,6 +354,11 @@ fn relation_names(source: &QuerySource, names: &mut Vec<String>) {
 impl TargetRow {
     fn is_named(&self, written: &str) -> bool {
         written.eq_ignore_ascii_case(&self.name) || written == self.qualifier
+    }
+
+    fn is_star(&self, field: &Expr) -> bool {
+        matches!(field, Expr::Column(name)
+            if name.strip_suffix(".*").is_some_and(|table| self.is_named(table)))
     }
 }
 

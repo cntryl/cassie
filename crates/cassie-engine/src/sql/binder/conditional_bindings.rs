@@ -75,9 +75,47 @@ pub(super) fn coerce_statement(
             }
             coerce_items(&mut insert.returning, &types, catalog, context)?;
         }
+        QueryStatement::Merge(merge) => coerce_merge(merge, catalog, context)?,
         _ => {}
     }
     Ok(())
+}
+
+fn coerce_merge(
+    merge: &mut crate::sql::ast::MergeStatement,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    use crate::sql::ast::MergeAction;
+    let target = (&merge.table, merge.alias.as_deref(), Some(&merge.source));
+    let types = super::boolean_bindings::mutation_types(target, catalog, context, &[])?;
+    coerce_written(&mut merge.on, &types, catalog, context)?;
+    for clause in &mut merge.clauses {
+        if let Some(condition) = &mut clause.condition {
+            coerce_written(condition, &types, catalog, context)?;
+        }
+        match &mut clause.action {
+            MergeAction::Update { assignments, .. } => {
+                for (_, expr) in assignments {
+                    coerce_written(expr, &types, catalog, context)?;
+                }
+            }
+            MergeAction::Insert { values, .. } => {
+                for expr in values.iter_mut().flatten() {
+                    coerce_written(expr, &types, catalog, context)?;
+                }
+            }
+            MergeAction::Delete | MergeAction::DoNothing => {}
+        }
+    }
+    let schema = catalog
+        .get_schema(&merge.table)
+        .ok_or_else(|| CassieError::CollectionNotFound(merge.table.to_string()))?;
+    let images = merge.returning_aliases.as_ref();
+    let types = types.with_extra_fields(super::boolean_bindings::row_image_fields(
+        &schema, images, true,
+    ));
+    coerce_items(&mut merge.returning, &types, catalog, context)
 }
 
 /// An expression of a write, which no query binds. The literals among its CASE

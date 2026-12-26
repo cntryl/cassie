@@ -657,6 +657,29 @@ fn should_type_the_values_that_an_orm_writes_from_a_derived_table() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2486.
+#[test]
+fn should_type_a_values_column_of_only_parameters_as_text() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT p FROM (VALUES ($1), ($2)) v(p)")
+            .bind(&["a", "b"])
+            .parameter_types(&[25, 25])
+            .returns(&["a", "b"]),
+        sql("SELECT p FROM (VALUES ($1), (3)) v(p)")
+            .bind(&["5"])
+            .parameter_types(&[23])
+            .returns(&["5", "3"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2513.
 #[test]
 fn should_describe_the_cast_types_of_a_from_function_of_a_write() {

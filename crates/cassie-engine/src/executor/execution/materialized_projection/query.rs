@@ -202,7 +202,9 @@ pub(super) fn capture_source_generations(
     sources
         .iter()
         .map(|source| {
-            if session.is_some_and(|session| session.has_collection_changes(source)) {
+            if crate::executor::execution::entrypoints::changed_in_transaction(
+                cassie, session, source,
+            ) {
                 return None;
             }
             cassie

@@ -50,14 +50,14 @@ const fn kind(data_type: &DataType) -> Option<Kind> {
 const fn exists(source: Kind, target: Kind) -> bool {
     use Kind::{
         BigInt, Boolean, Bytea, Date, Fraction, Integer, Interval, Json, Jsonb, SmallInt, Time,
-        TimeTz, Timestamp, TimestampTz,
+        TimeTz, Timestamp, TimestampTz, Uuid,
     };
     match source {
         Boolean => matches!(target, Integer),
         SmallInt => matches!(target, Integer | BigInt | Fraction | Bytea),
         Integer => matches!(target, Boolean | SmallInt | BigInt | Fraction | Bytea),
         BigInt => matches!(target, SmallInt | Integer | Fraction | Bytea),
-        Bytea => matches!(target, SmallInt | Integer | BigInt),
+        Bytea => matches!(target, SmallInt | Integer | BigInt | Uuid),
         Fraction => matches!(target, SmallInt | Integer | BigInt | Fraction),
         Date => matches!(target, Timestamp | TimestampTz),
         Time => matches!(target, Interval | TimeTz),
@@ -69,7 +69,7 @@ const fn exists(source: Kind, target: Kind) -> bool {
             target,
             Boolean | SmallInt | Integer | BigInt | Fraction | Json
         ),
-        Kind::Uuid => false,
+        Uuid => matches!(target, Bytea),
     }
 }
 
@@ -83,7 +83,7 @@ pub(super) fn require(source: Option<&DataType>, target: &DataType) -> Result<()
     };
     let known = match (source, target) {
         (DataType::Array(from), DataType::Array(to)) => pair(from, to),
-        (DataType::Array(_), to) => kind(to).is_none() || matches!(target, DataType::Bytea),
+        (DataType::Array(_), to) => kind(to).is_none(),
         (from, DataType::Array(_)) => kind(from).is_none(),
         (from, to) => pair(from, to),
     };

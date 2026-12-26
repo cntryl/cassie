@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use super::{check_timeout, Cassie, CassieSession, QueryError};
 use crate::executor::execution::sequence_default_dependents::same_relation;
-use crate::executor::execution::{command_output, materialized_projection, rollups};
+use crate::executor::execution::{command_output, materialized_projection};
 use crate::sql::ast::TruncateStatement;
 use cassie_mutations::write::truncate::expand_truncated_tables;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -50,9 +50,11 @@ pub(in crate::executor::execution) fn execute_truncate(
             .map_err(QueryError::from)?;
         Ok::<_, QueryError>(())
     })?;
-    for table in &tables {
-        rollups::mark_source_rollups_stale(cassie, table)?;
-        materialized_projection::mark_source_projections_stale(cassie, table)?;
+    // COMMIT marks what is derived from a table that a transaction truncated.
+    if !session.is_some_and(CassieSession::is_transaction_active) {
+        for table in &tables {
+            crate::executor::mark_truncated_source_stale(cassie, table)?;
+        }
     }
     Ok(output)
 }

@@ -490,6 +490,14 @@ impl Cassie {
                 rules.push(rule);
             }
         }
+        // A row that breaks several rules names the primary key, as in PostgreSQL.
+        if let Some(key) = constraints.iter().find(|constraint| constraint.primary_key) {
+            let name = key
+                .primary_key_name
+                .clone()
+                .unwrap_or_else(|| format!("{}_pkey", crate::catalog::local_name(collection)));
+            rules.sort_by_key(|rule| rule.name() != name);
+        }
         Ok(UniqueRules {
             rules,
             without_keys: None,

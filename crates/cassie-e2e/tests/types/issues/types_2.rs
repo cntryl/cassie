@@ -163,8 +163,13 @@ fn should_accept_several_word_array_types_when_a_table_is_altered() {
         sql("ALTER TABLE z ADD COLUMN g DOUBLE PRECISION[]").completes("ALTER TABLE"),
         sql("ALTER TABLE z ADD COLUMN h CHARACTER VARYING[]").completes("ALTER TABLE"),
         sql("ALTER TABLE z ADD COLUMN i TIMESTAMP WITH TIME ZONE[]").completes("ALTER TABLE"),
+        sql("ALTER TABLE z ADD COLUMN j TIME WITHOUT TIME ZONE[]").completes("ALTER TABLE"),
         sql("ALTER TABLE z ALTER COLUMN x TYPE DOUBLE PRECISION[]").completes("ALTER TABLE"),
         sql("ALTER TABLE z ALTER COLUMN y TYPE CHARACTER VARYING(5)[]").completes("ALTER TABLE"),
+        sql("ALTER TABLE z ALTER COLUMN x TYPE TIMESTAMP WITH TIME ZONE[]")
+            .completes("ALTER TABLE"),
+        sql("ALTER TABLE z ALTER COLUMN y TYPE TIME WITHOUT TIME ZONE[]")
+            .completes("ALTER TABLE"),
     ];
 
     // Act
@@ -176,13 +181,19 @@ fn should_accept_several_word_array_types_when_a_table_is_altered() {
 
 /// Refs #2375.
 #[test]
-fn should_accept_double_precision_arrays_as_function_arguments() {
+fn should_accept_several_word_array_types_as_function_arguments() {
     // Arrange
     let mut database = Database::with(&[]);
     let script = [
         sql("CREATE FUNCTION zf(x DOUBLE PRECISION[]) RETURNS DOUBLE PRECISION[] AS 'x'")
             .completes("CREATE FUNCTION"),
+        sql(
+            "CREATE FUNCTION zt(c CHARACTER VARYING(5)[], ts TIMESTAMP WITH TIME ZONE[], \
+             t TIME WITHOUT TIME ZONE[]) RETURNS CHARACTER VARYING(5)[] AS 'c'",
+        )
+        .completes("CREATE FUNCTION"),
         sql("SELECT zf('{1.5}')").returns(&["{1.5}"]),
+        sql("SELECT zt('{abc}', '{2026-01-02 03:00+00}', '{10:00}')").returns(&["{abc}"]),
     ];
 
     // Act

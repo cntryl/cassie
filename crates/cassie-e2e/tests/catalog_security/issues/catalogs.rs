@@ -416,7 +416,10 @@ fn should_accept_the_default_constraint_clauses_in_every_place() {
         // Refused by Cassie on purpose: it has no deferred checks.
         sql("CREATE TABLE c3 (pid INT REFERENCES p(id) DEFERRABLE)")
             .fails("0A000")
-            .with_error_field('M', "DEFERRABLE and INITIALLY on a foreign key are not supported"),
+            .with_error_field(
+                'M',
+                "unsupported feature: DEFERRABLE and INITIALLY on a foreign key are not supported",
+            ),
     ];
 
     // Act

@@ -9,13 +9,14 @@ use cassie_runtime::CatalogObjectKind;
 use cassie_runtime::DiagnosticError;
 
 /// The actions of one statement in the order in which they are bound and run.
-/// A statement that changes a column type and adds a foreign key, or drops a
-/// constraint, follows
-/// PostgreSQL's passes (drops, type changes, other actions, other constraints,
-/// foreign keys), so that the key is checked, and built, on the types and values
-/// that the statement leaves behind. Other statements keep their order, and so
-/// does one that renames, which PostgreSQL takes only alone. In every statement
-/// a type change runs before the action that drops a column its `USING` reads.
+/// As in PostgreSQL, columns are dropped before anything else, so that a
+/// statement can replace a column. A statement that changes a column type and
+/// adds a foreign key, or drops a constraint, follows the other passes too (type
+/// changes, other actions, other constraints, foreign keys), so that the key is
+/// checked, and built, on the types and values that the statement leaves behind.
+/// Other actions keep their order, and so does a statement that renames, which
+/// PostgreSQL takes only alone. In every statement a type change runs before the
+/// action that drops a column its `USING` reads.
 pub(super) fn in_key_order(operations: &[AlterTableOperation]) -> Vec<AlterTableOperation> {
     let mut ordered = operations.to_vec();
     let changes_type = |operation: &AlterTableOperation| {
@@ -27,20 +28,22 @@ pub(super) fn in_key_order(operations: &[AlterTableOperation]) -> Vec<AlterTable
             AlterTableOperation::RenameColumn { .. } | AlterTableOperation::RenameTo { .. }
         )
     };
-    if !ordered.iter().any(renames)
-        && ordered.iter().any(changes_type)
+    let by_passes = ordered.iter().any(changes_type)
         && ordered.iter().any(|operation| {
             adds_foreign_key(operation)
                 || matches!(operation, AlterTableOperation::DropConstraint { .. })
-        })
-    {
+        });
+    if !ordered.iter().any(renames) {
         ordered.sort_by_key(|operation| match operation {
-            AlterTableOperation::DropColumn { .. } | AlterTableOperation::DropConstraint { .. } => {
-                0
+            AlterTableOperation::DropColumn { .. } => 0,
+            AlterTableOperation::DropConstraint { .. } if by_passes => 0,
+            AlterTableOperation::AlterColumnType { .. } if by_passes => 1,
+            AlterTableOperation::AddConstraint { .. }
+                if by_passes && adds_foreign_key(operation) =>
+            {
+                4
             }
-            AlterTableOperation::AlterColumnType { .. } => 1,
-            AlterTableOperation::AddConstraint { .. } if adds_foreign_key(operation) => 4,
-            AlterTableOperation::AddConstraint { .. } => 3,
+            AlterTableOperation::AddConstraint { .. } if by_passes => 3,
             _ => 2,
         });
     }

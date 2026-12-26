@@ -297,6 +297,11 @@ fn should_reject_wrong_operand_types_in_each_extended_write_context_during_parse
              WHEN MATCHED THEN UPDATE SET n = t.n + $1",
         ),
         (
+            "typed_merge_insert_error",
+            "MERGE INTO typed_write t USING (VALUES (3)) s(id) ON t.id = s.id \
+             WHEN NOT MATCHED THEN INSERT (id, n) VALUES (s.id, s.id + $1)",
+        ),
+        (
             "typed_returning_error",
             "UPDATE typed_write SET n = n WHERE id = 1 RETURNING n + $1",
         ),
@@ -330,7 +335,7 @@ fn should_reject_wrong_operand_types_in_each_extended_write_context_during_parse
     let (states, held) = found;
 
     // Assert
-    assert_eq!(states, vec![Some("42883".to_owned()); 6]);
+    assert_eq!(states, vec![Some("42883".to_owned()); 7]);
     assert_eq!(held, rows("1:5 2:6"));
 }
 

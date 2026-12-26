@@ -26,9 +26,11 @@ fn should_filter_integer_gte_parameter_rows() {
 
     // Assert
     assert_eq!(filtered.len(), 16);
-    assert!(filtered
-        .iter()
-        .all(|row| { matches!(row.get("score"), Some(Value::Int64(score)) if *score >= 16) }));
+    assert!(
+        filtered
+            .iter()
+            .all(|row| { matches!(row.get("score"), Some(Value::Int64(score)) if *score >= 16) })
+    );
 }
 
 #[test]
@@ -547,5 +549,49 @@ fn should_preserve_canonical_local_argument_precedence_at_value_boundaries() {
     assert!(matches!(
         scalar.expect("scalar local argument"),
         ScalarValue::Bool(true)
+    ));
+}
+
+#[test]
+fn should_preserve_sql_null_in_generic_arithmetic() {
+    // Arrange
+    let left = ScalarValue::Null;
+    let right = ScalarValue::Int(1);
+
+    // Act
+    let result = super::binary::binary_scalar(&left, &BinaryOp::Add, &right, None)
+        .expect("NULL arithmetic result");
+
+    // Assert
+    assert!(matches!(result, ScalarValue::Null));
+}
+
+#[test]
+fn should_keep_mixed_numeric_generic_arithmetic() {
+    // Arrange
+    let left = ScalarValue::Int(2);
+    let right = ScalarValue::Float(0.5);
+
+    // Act
+    let result = super::binary::binary_scalar(&left, &BinaryOp::Add, &right, None)
+        .expect("mixed numeric arithmetic result");
+
+    // Assert
+    assert!(matches!(result, ScalarValue::Float(value) if value == 2.5));
+}
+
+#[test]
+fn should_reject_text_in_generic_arithmetic_with_42883() {
+    // Arrange
+    let left = ScalarValue::Str("not numeric".to_string());
+    let right = ScalarValue::Int(1);
+
+    // Act
+    let result = super::binary::binary_scalar(&left, &BinaryOp::Add, &right, None);
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(QueryError::Cassie(error)) if error.sql_state() == "42883"
     ));
 }

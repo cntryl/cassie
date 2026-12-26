@@ -190,8 +190,8 @@
     ],
     "files": 2312,
     "rust_files": 2280,
-    "rust_test_declarations": 14770,
-    "registered_rust_instances": 14807,
+    "rust_test_declarations": 14814,
+    "registered_rust_instances": 14851,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -97439,8 +97439,8 @@
       "id": "tests/issue_behavior/dropped_function.rs::should_refuse_a_waiting_write_whose_function_was_dropped_with_its_rights",
       "name": "should_refuse_a_waiting_write_whose_function_was_dropped_with_its_rights",
       "current_file": "tests/issue_behavior/dropped_function.rs",
-      "line": 63,
-      "end_line": 84,
+      "line": 67,
+      "end_line": 88,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -97449,6 +97449,37 @@
         {
           "suite": "pgwire_types",
           "name": "issue_behavior_dropped_function::should_refuse_a_waiting_write_whose_function_was_dropped_with_its_rights"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "routines",
+        "directory": "tests/pgwire_types/routines",
+        "file": "tests/pgwire_types/routines/dropped_function.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/issue_behavior/dropped_function.rs::should_keep_builtin_and_existing_function_results_after_a_wait",
+      "name": "should_keep_builtin_and_existing_function_results_after_a_wait",
+      "current_file": "tests/issue_behavior/dropped_function.rs",
+      "line": 92,
+      "end_line": 109,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_behavior_dropped_function::should_keep_builtin_and_existing_function_results_after_a_wait"
         }
       ],
       "attributes": [
@@ -97749,8 +97780,8 @@
       "id": "tests/issue_behavior/old_array_values.rs::should_refuse_a_time_that_a_unique_array_already_holds_as_text",
       "name": "should_refuse_a_time_that_a_unique_array_already_holds_as_text",
       "current_file": "tests/issue_behavior/old_array_values.rs",
-      "line": 10,
-      "end_line": 53,
+      "line": 14,
+      "end_line": 57,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -97759,6 +97790,37 @@
         {
           "suite": "pgwire_types",
           "name": "issue_behavior_old_array_values::should_refuse_a_time_that_a_unique_array_already_holds_as_text"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "types/arrays",
+        "directory": "tests/pgwire_types/types/arrays",
+        "file": "tests/pgwire_types/types/arrays/old_array_values.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/issue_behavior/old_array_values.rs::should_not_read_old_array_rows_without_a_unique_array_index_at_startup",
+      "name": "should_not_read_old_array_rows_without_a_unique_array_index_at_startup",
+      "current_file": "tests/issue_behavior/old_array_values.rs",
+      "line": 61,
+      "end_line": 115,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_behavior_old_array_values::should_not_read_old_array_rows_without_a_unique_array_index_at_startup"
         }
       ],
       "attributes": [
@@ -97932,8 +97994,8 @@
       }
     },
     {
-      "id": "tests/issue_behavior/protocol.rs::should_refuse_a_binary_copy_that_ends_without_the_trailer",
-      "name": "should_refuse_a_binary_copy_that_ends_without_the_trailer",
+      "id": "tests/issue_behavior/protocol.rs::should_accept_a_binary_copy_that_ends_after_complete_rows_without_the_trailer",
+      "name": "should_accept_a_binary_copy_that_ends_after_complete_rows_without_the_trailer",
       "current_file": "tests/issue_behavior/protocol.rs",
       "line": 198,
       "end_line": 213,
@@ -97944,7 +98006,69 @@
       "instances": [
         {
           "suite": "pgwire_types",
-          "name": "issue_behavior_protocol::should_refuse_a_binary_copy_that_ends_without_the_trailer"
+          "name": "issue_behavior_protocol::should_accept_a_binary_copy_that_ends_after_complete_rows_without_the_trailer"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "semantics",
+        "directory": "tests/pgwire_types/semantics",
+        "file": "tests/pgwire_types/semantics/protocol.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/issue_behavior/protocol.rs::should_accept_a_binary_copy_with_only_the_header",
+      "name": "should_accept_a_binary_copy_with_only_the_header",
+      "current_file": "tests/issue_behavior/protocol.rs",
+      "line": 217,
+      "end_line": 229,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_behavior_protocol::should_accept_a_binary_copy_with_only_the_header"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "semantics",
+        "directory": "tests/pgwire_types/semantics",
+        "file": "tests/pgwire_types/semantics/protocol.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/issue_behavior/protocol.rs::should_refuse_a_binary_copy_that_ends_inside_a_row_without_the_trailer",
+      "name": "should_refuse_a_binary_copy_that_ends_inside_a_row_without_the_trailer",
+      "current_file": "tests/issue_behavior/protocol.rs",
+      "line": 233,
+      "end_line": 272,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_behavior_protocol::should_refuse_a_binary_copy_that_ends_inside_a_row_without_the_trailer"
         }
       ],
       "attributes": [
@@ -97966,8 +98090,8 @@
       "id": "tests/issue_behavior/protocol.rs::should_load_a_binary_copy_of_an_array_with_two_dimensions",
       "name": "should_load_a_binary_copy_of_an_array_with_two_dimensions",
       "current_file": "tests/issue_behavior/protocol.rs",
-      "line": 217,
-      "end_line": 245,
+      "line": 276,
+      "end_line": 304,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -100416,7 +100540,7 @@
       "name": "should_write_an_array_element_by_a_quoted_number",
       "current_file": "tests/issue_regressions/arrays.rs",
       "line": 347,
-      "end_line": 364,
+      "end_line": 366,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -100425,6 +100549,37 @@
         {
           "suite": "pgwire_types",
           "name": "issue_regressions::arrays::should_write_an_array_element_by_a_quoted_number"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "types/arrays",
+        "directory": "tests/pgwire_types/types/arrays",
+        "file": "tests/pgwire_types/types/arrays/arrays.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/issue_regressions/arrays.rs::should_compare_literal_arrays_across_where_update_delete",
+      "name": "should_compare_literal_arrays_across_where_update_delete",
+      "current_file": "tests/issue_regressions/arrays.rs",
+      "line": 370,
+      "end_line": 395,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::arrays::should_compare_literal_arrays_across_where_update_delete"
         }
       ],
       "attributes": [
@@ -102617,7 +102772,7 @@
       "name": "should_refuse_arithmetic_on_wrong_operand_types_in_writes",
       "current_file": "tests/issue_regressions/errors.rs",
       "line": 92,
-      "end_line": 114,
+      "end_line": 138,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -102647,8 +102802,8 @@
       "id": "tests/issue_regressions/errors.rs::should_report_a_missing_table_before_the_type_of_a_parameter",
       "name": "should_report_a_missing_table_before_the_type_of_a_parameter",
       "current_file": "tests/issue_regressions/errors.rs",
-      "line": 118,
-      "end_line": 139,
+      "line": 142,
+      "end_line": 163,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -102678,8 +102833,8 @@
       "id": "tests/issue_regressions/errors.rs::should_report_a_restricted_delete_with_its_own_code",
       "name": "should_report_a_restricted_delete_with_its_own_code",
       "current_file": "tests/issue_regressions/errors.rs",
-      "line": 143,
-      "end_line": 158,
+      "line": 167,
+      "end_line": 182,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -102709,8 +102864,8 @@
       "id": "tests/issue_regressions/errors.rs::should_report_the_drop_of_a_referenced_table_with_its_own_code",
       "name": "should_report_the_drop_of_a_referenced_table_with_its_own_code",
       "current_file": "tests/issue_regressions/errors.rs",
-      "line": 162,
-      "end_line": 175,
+      "line": 186,
+      "end_line": 199,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -102740,8 +102895,8 @@
       "id": "tests/issue_regressions/errors.rs::should_refuse_an_aggregate_in_where_before_the_query_runs",
       "name": "should_refuse_an_aggregate_in_where_before_the_query_runs",
       "current_file": "tests/issue_regressions/errors.rs",
-      "line": 179,
-      "end_line": 199,
+      "line": 203,
+      "end_line": 223,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -104132,11 +104287,73 @@
       }
     },
     {
+      "id": "tests/issue_regressions/indexes.rs::should_name_every_expression_in_a_duplicate_key_error",
+      "name": "should_name_every_expression_in_a_duplicate_key_error",
+      "current_file": "tests/issue_regressions/indexes.rs",
+      "line": 58,
+      "end_line": 83,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::indexes::should_name_every_expression_in_a_duplicate_key_error"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "indexes",
+        "directory": "tests/pgwire_types/indexes",
+        "file": "tests/pgwire_types/indexes/indexes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/issue_regressions/indexes.rs::should_name_a_column_and_expression_in_a_duplicate_key_error",
+      "name": "should_name_a_column_and_expression_in_a_duplicate_key_error",
+      "current_file": "tests/issue_regressions/indexes.rs",
+      "line": 87,
+      "end_line": 112,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::indexes::should_name_a_column_and_expression_in_a_duplicate_key_error"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "indexes",
+        "directory": "tests/pgwire_types/indexes",
+        "file": "tests/pgwire_types/indexes/indexes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/issue_regressions/indexes.rs::should_name_the_key_in_a_unique_violation_of_an_expression_index",
       "name": "should_name_the_key_in_a_unique_violation_of_an_expression_index",
       "current_file": "tests/issue_regressions/indexes.rs",
-      "line": 58,
-      "end_line": 79,
+      "line": 116,
+      "end_line": 137,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -104166,8 +104383,8 @@
       "id": "tests/issue_regressions/indexes.rs::should_allow_unique_using_index_to_keep_its_backing_name",
       "name": "should_allow_unique_using_index_to_keep_its_backing_name",
       "current_file": "tests/issue_regressions/indexes.rs",
-      "line": 83,
-      "end_line": 106,
+      "line": 141,
+      "end_line": 164,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -104197,8 +104414,8 @@
       "id": "tests/issue_regressions/indexes.rs::should_reject_unique_using_index_name_that_belongs_to_another_object",
       "name": "should_reject_unique_using_index_name_that_belongs_to_another_object",
       "current_file": "tests/issue_regressions/indexes.rs",
-      "line": 110,
-      "end_line": 126,
+      "line": 168,
+      "end_line": 184,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -104814,11 +105031,73 @@
       }
     },
     {
+      "id": "tests/issue_regressions/json.rs::should_keep_nested_json_operators_across_derived_view_materialized_tables",
+      "name": "should_keep_nested_json_operators_across_derived_view_materialized_tables",
+      "current_file": "tests/issue_regressions/json.rs",
+      "line": 219,
+      "end_line": 310,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::json::should_keep_nested_json_operators_across_derived_view_materialized_tables"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "types/json",
+        "directory": "tests/pgwire_types/types/json",
+        "file": "tests/pgwire_types/types/json/json.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/issue_regressions/json.rs::should_keep_to_json_output_as_json_through_derived_with_queries",
+      "name": "should_keep_to_json_output_as_json_through_derived_with_queries",
+      "current_file": "tests/issue_regressions/json.rs",
+      "line": 314,
+      "end_line": 335,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::json::should_keep_to_json_output_as_json_through_derived_with_queries"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "types/json",
+        "directory": "tests/pgwire_types/types/json",
+        "file": "tests/pgwire_types/types/json/json.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/issue_regressions/json.rs::should_keep_json_agg_a_json_value_inside_other_functions",
       "name": "should_keep_json_agg_a_json_value_inside_other_functions",
       "current_file": "tests/issue_regressions/json.rs",
-      "line": 219,
-      "end_line": 249,
+      "line": 339,
+      "end_line": 400,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -104845,11 +105124,42 @@
       }
     },
     {
+      "id": "tests/issue_regressions/json.rs::should_keep_jsonb_aggregates_inside_builders_having_ctas",
+      "name": "should_keep_jsonb_aggregates_inside_builders_having_ctas",
+      "current_file": "tests/issue_regressions/json.rs",
+      "line": 404,
+      "end_line": 464,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::json::should_keep_jsonb_aggregates_inside_builders_having_ctas"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "aggregates/json",
+        "directory": "tests/pgwire_types/aggregates/json",
+        "file": "tests/pgwire_types/aggregates/json/json.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/issue_regressions/json.rs::should_store_json_agg_as_a_json_value",
       "name": "should_store_json_agg_as_a_json_value",
       "current_file": "tests/issue_regressions/json.rs",
-      "line": 253,
-      "end_line": 271,
+      "line": 468,
+      "end_line": 486,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -104876,11 +105186,42 @@
       }
     },
     {
+      "id": "tests/issue_regressions/json.rs::should_cover_missing_json_aggregate_contexts",
+      "name": "should_cover_missing_json_aggregate_contexts",
+      "current_file": "tests/issue_regressions/json.rs",
+      "line": 490,
+      "end_line": 527,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::json::should_cover_missing_json_aggregate_contexts"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "aggregates/json",
+        "directory": "tests/pgwire_types/aggregates/json",
+        "file": "tests/pgwire_types/aggregates/json/json.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/issue_regressions/json.rs::should_read_a_jsonb_value_by_subscript",
       "name": "should_read_a_jsonb_value_by_subscript",
       "current_file": "tests/issue_regressions/json.rs",
-      "line": 275,
-      "end_line": 299,
+      "line": 531,
+      "end_line": 559,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -104910,8 +105251,8 @@
       "id": "tests/issue_regressions/json.rs::should_store_a_jsonb_value_by_subscript",
       "name": "should_store_a_jsonb_value_by_subscript",
       "current_file": "tests/issue_regressions/json.rs",
-      "line": 303,
-      "end_line": 322,
+      "line": 563,
+      "end_line": 582,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -104941,8 +105282,8 @@
       "id": "tests/issue_regressions/json.rs::should_refuse_a_subscript_on_a_value_without_elements",
       "name": "should_refuse_a_subscript_on_a_value_without_elements",
       "current_file": "tests/issue_regressions/json.rs",
-      "line": 326,
-      "end_line": 344,
+      "line": 586,
+      "end_line": 605,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -104972,8 +105313,8 @@
       "id": "tests/issue_regressions/json.rs::should_leave_null_out_of_json_array",
       "name": "should_leave_null_out_of_json_array",
       "current_file": "tests/issue_regressions/json.rs",
-      "line": 348,
-      "end_line": 364,
+      "line": 609,
+      "end_line": 625,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105003,8 +105344,8 @@
       "id": "tests/issue_regressions/json.rs::should_accept_the_null_clause_of_json_array",
       "name": "should_accept_the_null_clause_of_json_array",
       "current_file": "tests/issue_regressions/json.rs",
-      "line": 368,
-      "end_line": 396,
+      "line": 629,
+      "end_line": 657,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105034,8 +105375,8 @@
       "id": "tests/issue_regressions/json.rs::should_take_a_key_from_the_result_of_a_json_function",
       "name": "should_take_a_key_from_the_result_of_a_json_function",
       "current_file": "tests/issue_regressions/json.rs",
-      "line": 400,
-      "end_line": 430,
+      "line": 661,
+      "end_line": 691,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105065,8 +105406,8 @@
       "id": "tests/issue_regressions/json.rs::should_cast_a_json_null_to_null",
       "name": "should_cast_a_json_null_to_null",
       "current_file": "tests/issue_regressions/json.rs",
-      "line": 434,
-      "end_line": 457,
+      "line": 695,
+      "end_line": 718,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105096,8 +105437,8 @@
       "id": "tests/issue_regressions/json.rs::should_round_a_json_number_that_is_cast_to_an_integer",
       "name": "should_round_a_json_number_that_is_cast_to_an_integer",
       "current_file": "tests/issue_regressions/json.rs",
-      "line": 461,
-      "end_line": 474,
+      "line": 722,
+      "end_line": 735,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105127,8 +105468,8 @@
       "id": "tests/issue_regressions/json.rs::should_store_sql_null_for_a_jsonb_column_with_default_null",
       "name": "should_store_sql_null_for_a_jsonb_column_with_default_null",
       "current_file": "tests/issue_regressions/json.rs",
-      "line": 478,
-      "end_line": 508,
+      "line": 739,
+      "end_line": 769,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105158,8 +105499,8 @@
       "id": "tests/issue_regressions/json.rs::should_distinguish_a_json_document_null_default_from_a_sql_null_default",
       "name": "should_distinguish_a_json_document_null_default_from_a_sql_null_default",
       "current_file": "tests/issue_regressions/json.rs",
-      "line": 512,
-      "end_line": 530,
+      "line": 773,
+      "end_line": 791,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105189,8 +105530,8 @@
       "id": "tests/issue_regressions/json.rs::should_refuse_default_null_in_a_required_jsonb_column",
       "name": "should_refuse_default_null_in_a_required_jsonb_column",
       "current_file": "tests/issue_regressions/json.rs",
-      "line": 534,
-      "end_line": 548,
+      "line": 795,
+      "end_line": 809,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105220,8 +105561,8 @@
       "id": "tests/issue_regressions/json.rs::should_read_the_text_of_a_json_column_as_a_document",
       "name": "should_read_the_text_of_a_json_column_as_a_document",
       "current_file": "tests/issue_regressions/json.rs",
-      "line": 555,
-      "end_line": 584,
+      "line": 816,
+      "end_line": 845,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105251,8 +105592,8 @@
       "id": "tests/issue_regressions/json.rs::should_read_a_json_column_of_an_outer_row_as_a_document",
       "name": "should_read_a_json_column_of_an_outer_row_as_a_document",
       "current_file": "tests/issue_regressions/json.rs",
-      "line": 590,
-      "end_line": 609,
+      "line": 851,
+      "end_line": 870,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105282,8 +105623,8 @@
       "id": "tests/issue_regressions/json.rs::should_type_a_quoted_literal_beside_jsonb",
       "name": "should_type_a_quoted_literal_beside_jsonb",
       "current_file": "tests/issue_regressions/json.rs",
-      "line": 613,
-      "end_line": 626,
+      "line": 874,
+      "end_line": 887,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105313,8 +105654,8 @@
       "id": "tests/issue_regressions/json.rs::should_convert_jsonb_scalars_as_their_types_allow",
       "name": "should_convert_jsonb_scalars_as_their_types_allow",
       "current_file": "tests/issue_regressions/json.rs",
-      "line": 630,
-      "end_line": 640,
+      "line": 891,
+      "end_line": 901,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105372,11 +105713,73 @@
       }
     },
     {
+      "id": "tests/issue_regressions/json_paths.rs::should_match_postgresql_examples_for_mixed_jsonpath_elements",
+      "name": "should_match_postgresql_examples_for_mixed_jsonpath_elements",
+      "current_file": "tests/issue_regressions/json_paths.rs",
+      "line": 48,
+      "end_line": 104,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::json_paths::should_match_postgresql_examples_for_mixed_jsonpath_elements"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "types/json",
+        "directory": "tests/pgwire_types/types/json",
+        "file": "tests/pgwire_types/types/json/json_paths.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/issue_regressions/json_paths.rs::should_generate_jsonpath_array_examples_from_explicit_expectations",
+      "name": "should_generate_jsonpath_array_examples_from_explicit_expectations",
+      "current_file": "tests/issue_regressions/json_paths.rs",
+      "line": 108,
+      "end_line": 145,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::json_paths::should_generate_jsonpath_array_examples_from_explicit_expectations"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "types/json",
+        "directory": "tests/pgwire_types/types/json",
+        "file": "tests/pgwire_types/types/json/json_paths.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/issue_regressions/json_paths.rs::should_accept_the_last_subscript_on_a_value_that_is_not_an_array",
       "name": "should_accept_the_last_subscript_on_a_value_that_is_not_an_array",
       "current_file": "tests/issue_regressions/json_paths.rs",
-      "line": 48,
-      "end_line": 77,
+      "line": 149,
+      "end_line": 178,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105406,8 +105809,8 @@
       "id": "tests/issue_regressions/json_paths.rs::should_return_null_when_a_strict_path_fails",
       "name": "should_return_null_when_a_strict_path_fails",
       "current_file": "tests/issue_regressions/json_paths.rs",
-      "line": 81,
-      "end_line": 102,
+      "line": 182,
+      "end_line": 203,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105620,11 +106023,42 @@
       }
     },
     {
+      "id": "tests/issue_regressions/literals.rs::should_use_each_numeric_column_type_for_quoted_arithmetic_writes",
+      "name": "should_use_each_numeric_column_type_for_quoted_arithmetic_writes",
+      "current_file": "tests/issue_regressions/literals.rs",
+      "line": 156,
+      "end_line": 203,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::literals::should_use_each_numeric_column_type_for_quoted_arithmetic_writes"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "grammar",
+        "directory": "tests/pgwire_types/grammar",
+        "file": "tests/pgwire_types/grammar/literals.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/issue_regressions/literals.rs::should_compare_the_result_of_power_with_a_quoted_number",
       "name": "should_compare_the_result_of_power_with_a_quoted_number",
       "current_file": "tests/issue_regressions/literals.rs",
-      "line": 156,
-      "end_line": 180,
+      "line": 207,
+      "end_line": 231,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105654,8 +106088,8 @@
       "id": "tests/issue_regressions/literals.rs::should_accept_the_short_name_of_power",
       "name": "should_accept_the_short_name_of_power",
       "current_file": "tests/issue_regressions/literals.rs",
-      "line": 184,
-      "end_line": 194,
+      "line": 235,
+      "end_line": 245,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105685,8 +106119,8 @@
       "id": "tests/issue_regressions/literals.rs::should_accept_a_quoted_number_in_limit",
       "name": "should_accept_a_quoted_number_in_limit",
       "current_file": "tests/issue_regressions/literals.rs",
-      "line": 198,
-      "end_line": 218,
+      "line": 249,
+      "end_line": 269,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105716,8 +106150,8 @@
       "id": "tests/issue_regressions/literals.rs::should_accept_a_quoted_number_as_the_count_of_a_text_function",
       "name": "should_accept_a_quoted_number_as_the_count_of_a_text_function",
       "current_file": "tests/issue_regressions/literals.rs",
-      "line": 222,
-      "end_line": 244,
+      "line": 273,
+      "end_line": 295,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105747,8 +106181,8 @@
       "id": "tests/issue_regressions/literals.rs::should_accept_a_quoted_number_as_the_count_of_a_window_function",
       "name": "should_accept_a_quoted_number_as_the_count_of_a_window_function",
       "current_file": "tests/issue_regressions/literals.rs",
-      "line": 248,
-      "end_line": 269,
+      "line": 299,
+      "end_line": 320,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105778,8 +106212,8 @@
       "id": "tests/issue_regressions/materialized_views.rs::should_store_json_values_as_json_in_a_materialized_view",
       "name": "should_store_json_values_as_json_in_a_materialized_view",
       "current_file": "tests/issue_regressions/materialized_views.rs",
-      "line": 7,
-      "end_line": 27,
+      "line": 8,
+      "end_line": 28,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105809,8 +106243,8 @@
       "id": "tests/issue_regressions/materialized_views.rs::should_find_a_table_through_the_search_path_in_a_materialized_view",
       "name": "should_find_a_table_through_the_search_path_in_a_materialized_view",
       "current_file": "tests/issue_regressions/materialized_views.rs",
-      "line": 31,
-      "end_line": 57,
+      "line": 32,
+      "end_line": 58,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105840,8 +106274,8 @@
       "id": "tests/issue_regressions/materialized_views.rs::should_keep_the_schema_of_a_qualified_view_source_after_search_path_changes",
       "name": "should_keep_the_schema_of_a_qualified_view_source_after_search_path_changes",
       "current_file": "tests/issue_regressions/materialized_views.rs",
-      "line": 61,
-      "end_line": 84,
+      "line": 62,
+      "end_line": 85,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105871,8 +106305,8 @@
       "id": "tests/issue_regressions/materialized_views.rs::should_refresh_a_materialized_view_over_star_after_a_new_column",
       "name": "should_refresh_a_materialized_view_over_star_after_a_new_column",
       "current_file": "tests/issue_regressions/materialized_views.rs",
-      "line": 88,
-      "end_line": 110,
+      "line": 89,
+      "end_line": 111,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105902,8 +106336,8 @@
       "id": "tests/issue_regressions/materialized_views.rs::should_group_a_materialized_view_by_the_type_of_each_column",
       "name": "should_group_a_materialized_view_by_the_type_of_each_column",
       "current_file": "tests/issue_regressions/materialized_views.rs",
-      "line": 114,
-      "end_line": 129,
+      "line": 115,
+      "end_line": 130,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105933,8 +106367,8 @@
       "id": "tests/issue_regressions/materialized_views.rs::should_keep_the_declared_column_types_across_projection_refresh",
       "name": "should_keep_the_declared_column_types_across_projection_refresh",
       "current_file": "tests/issue_regressions/materialized_views.rs",
-      "line": 133,
-      "end_line": 156,
+      "line": 134,
+      "end_line": 157,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105961,11 +106395,42 @@
       }
     },
     {
+      "id": "tests/issue_regressions/materialized_views.rs::should_keep_each_materialized_column_type_across_operators_refresh",
+      "name": "should_keep_each_materialized_column_type_across_operators_refresh",
+      "current_file": "tests/issue_regressions/materialized_views.rs",
+      "line": 161,
+      "end_line": 225,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::materialized_views::should_keep_each_materialized_column_type_across_operators_refresh"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "ddl/materialized_views",
+        "directory": "tests/pgwire_types/ddl/materialized_views",
+        "file": "tests/pgwire_types/ddl/materialized_views/materialized_views.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/issue_regressions/materialized_views.rs::should_sort_a_materialized_view_by_the_type_of_each_column",
       "name": "should_sort_a_materialized_view_by_the_type_of_each_column",
       "current_file": "tests/issue_regressions/materialized_views.rs",
-      "line": 160,
-      "end_line": 183,
+      "line": 229,
+      "end_line": 252,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -105995,8 +106460,8 @@
       "id": "tests/issue_regressions/materialized_views.rs::should_distinguish_json_documents_from_sql_null_after_refresh",
       "name": "should_distinguish_json_documents_from_sql_null_after_refresh",
       "current_file": "tests/issue_regressions/materialized_views.rs",
-      "line": 187,
-      "end_line": 210,
+      "line": 256,
+      "end_line": 279,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -106026,8 +106491,8 @@
       "id": "tests/issue_regressions/materialized_views.rs::should_keep_sql_null_of_a_json_column_in_a_materialized_view",
       "name": "should_keep_sql_null_of_a_json_column_in_a_materialized_view",
       "current_file": "tests/issue_regressions/materialized_views.rs",
-      "line": 214,
-      "end_line": 231,
+      "line": 283,
+      "end_line": 300,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -106054,11 +106519,42 @@
       }
     },
     {
+      "id": "tests/issue_regressions/materialized_views.rs::should_preserve_sql_json_null_after_materialized_refresh_restart",
+      "name": "should_preserve_sql_json_null_after_materialized_refresh_restart",
+      "current_file": "tests/issue_regressions/materialized_views.rs",
+      "line": 581,
+      "end_line": 621,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::materialized_views::should_preserve_sql_json_null_after_materialized_refresh_restart"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "ddl/materialized_views",
+        "directory": "tests/pgwire_types/ddl/materialized_views",
+        "file": "tests/pgwire_types/ddl/materialized_views/materialized_views.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/issue_regressions/materialized_views.rs::should_keep_a_materialized_view_bound_to_a_renamed_column",
       "name": "should_keep_a_materialized_view_bound_to_a_renamed_column",
       "current_file": "tests/issue_regressions/materialized_views.rs",
-      "line": 235,
-      "end_line": 255,
+      "line": 625,
+      "end_line": 645,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -106088,8 +106584,8 @@
       "id": "tests/issue_regressions/materialized_views.rs::should_keep_a_materialized_view_bound_to_a_renamed_table",
       "name": "should_keep_a_materialized_view_bound_to_a_renamed_table",
       "current_file": "tests/issue_regressions/materialized_views.rs",
-      "line": 259,
-      "end_line": 278,
+      "line": 649,
+      "end_line": 668,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -106119,8 +106615,8 @@
       "id": "tests/issue_regressions/materialized_views.rs::should_refuse_to_drop_what_a_materialized_view_uses",
       "name": "should_refuse_to_drop_what_a_materialized_view_uses",
       "current_file": "tests/issue_regressions/materialized_views.rs",
-      "line": 282,
-      "end_line": 300,
+      "line": 672,
+      "end_line": 690,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -106150,8 +106646,8 @@
       "id": "tests/issue_regressions/materialized_views.rs::should_follow_a_renamed_column_in_a_materialized_scalar_subquery",
       "name": "should_follow_a_renamed_column_in_a_materialized_scalar_subquery",
       "current_file": "tests/issue_regressions/materialized_views.rs",
-      "line": 304,
-      "end_line": 323,
+      "line": 694,
+      "end_line": 713,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -106181,8 +106677,8 @@
       "id": "tests/issue_regressions/materialized_views.rs::should_drop_a_materialized_view_reached_through_a_plain_view",
       "name": "should_drop_a_materialized_view_reached_through_a_plain_view",
       "current_file": "tests/issue_regressions/materialized_views.rs",
-      "line": 327,
-      "end_line": 350,
+      "line": 717,
+      "end_line": 740,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -106212,8 +106708,8 @@
       "id": "tests/issue_regressions/materialized_views.rs::should_keep_columns_apart_that_differ_only_in_case",
       "name": "should_keep_columns_apart_that_differ_only_in_case",
       "current_file": "tests/issue_regressions/materialized_views.rs",
-      "line": 354,
-      "end_line": 381,
+      "line": 744,
+      "end_line": 771,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -106243,8 +106739,8 @@
       "id": "tests/issue_regressions/materialized_views.rs::should_keep_columns_apart_in_a_with_query_with_a_short_column_list",
       "name": "should_keep_columns_apart_in_a_with_query_with_a_short_column_list",
       "current_file": "tests/issue_regressions/materialized_views.rs",
-      "line": 385,
-      "end_line": 401,
+      "line": 775,
+      "end_line": 791,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -108011,7 +108507,7 @@
       "name": "should_return_the_values_of_star_with_a_fetch_size",
       "current_file": "tests/issue_regressions/protocol.rs",
       "line": 42,
-      "end_line": 62,
+      "end_line": 63,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -108038,11 +108534,42 @@
       }
     },
     {
+      "id": "tests/issue_regressions/protocol.rs::should_page_case_distinct_spaced_columns_in_each_star_projection_order",
+      "name": "should_page_case_distinct_spaced_columns_in_each_star_projection_order",
+      "current_file": "tests/issue_regressions/protocol.rs",
+      "line": 67,
+      "end_line": 94,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::protocol::should_page_case_distinct_spaced_columns_in_each_star_projection_order"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "semantics",
+        "directory": "tests/pgwire_types/semantics",
+        "file": "tests/pgwire_types/semantics/protocol.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/issue_regressions/protocol.rs::should_answer_small_protocol_cases_as_postgresql_does",
       "name": "should_answer_small_protocol_cases_as_postgresql_does",
       "current_file": "tests/issue_regressions/protocol.rs",
-      "line": 66,
-      "end_line": 88,
+      "line": 98,
+      "end_line": 120,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -109402,11 +109929,42 @@
       }
     },
     {
+      "id": "tests/issue_regressions/routines.rs::should_convert_quoted_boolean_date_timestamp_numeric_call_arguments",
+      "name": "should_convert_quoted_boolean_date_timestamp_numeric_call_arguments",
+      "current_file": "tests/issue_regressions/routines.rs",
+      "line": 271,
+      "end_line": 299,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::routines::should_convert_quoted_boolean_date_timestamp_numeric_call_arguments"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "routines",
+        "directory": "tests/pgwire_types/routines",
+        "file": "tests/pgwire_types/routines/routines.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/issue_regressions/routines.rs::should_keep_built_in_functions_beside_a_user_function",
       "name": "should_keep_built_in_functions_beside_a_user_function",
       "current_file": "tests/issue_regressions/routines.rs",
-      "line": 271,
-      "end_line": 286,
+      "line": 303,
+      "end_line": 318,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -109436,8 +109994,8 @@
       "id": "tests/issue_regressions/routines.rs::should_refuse_a_function_call_whose_argument_types_do_not_match",
       "name": "should_refuse_a_function_call_whose_argument_types_do_not_match",
       "current_file": "tests/issue_regressions/routines.rs",
-      "line": 290,
-      "end_line": 308,
+      "line": 322,
+      "end_line": 340,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -109839,8 +110397,8 @@
       "id": "tests/issue_regressions/search.rs::should_return_a_row_without_a_vector_from_hybrid_search",
       "name": "should_return_a_row_without_a_vector_from_hybrid_search",
       "current_file": "tests/issue_regressions/search.rs",
-      "line": 7,
-      "end_line": 52,
+      "line": 9,
+      "end_line": 54,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -109870,8 +110428,8 @@
       "id": "tests/issue_regressions/search.rs::should_use_the_index_settings_for_a_search_on_an_outer_column",
       "name": "should_use_the_index_settings_for_a_search_on_an_outer_column",
       "current_file": "tests/issue_regressions/search.rs",
-      "line": 56,
-      "end_line": 113,
+      "line": 58,
+      "end_line": 115,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -109901,8 +110459,8 @@
       "id": "tests/issue_regressions/search.rs::should_score_a_joined_derived_table_in_a_write_as_in_a_select",
       "name": "should_score_a_joined_derived_table_in_a_write_as_in_a_select",
       "current_file": "tests/issue_regressions/search.rs",
-      "line": 117,
-      "end_line": 155,
+      "line": 119,
+      "end_line": 157,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -109932,8 +110490,8 @@
       "id": "tests/issue_regressions/search.rs::should_score_a_derived_write_without_running_its_volatile_projection_twice",
       "name": "should_score_a_derived_write_without_running_its_volatile_projection_twice",
       "current_file": "tests/issue_regressions/search.rs",
-      "line": 159,
-      "end_line": 188,
+      "line": 161,
+      "end_line": 190,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -109963,8 +110521,8 @@
       "id": "tests/issue_regressions/search.rs::should_use_the_index_settings_for_a_search_through_a_view_of_a_join",
       "name": "should_use_the_index_settings_for_a_search_through_a_view_of_a_join",
       "current_file": "tests/issue_regressions/search.rs",
-      "line": 192,
-      "end_line": 228,
+      "line": 194,
+      "end_line": 230,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -109994,8 +110552,8 @@
       "id": "tests/issue_regressions/search.rs::should_return_a_snippet_under_its_own_name",
       "name": "should_return_a_snippet_under_its_own_name",
       "current_file": "tests/issue_regressions/search.rs",
-      "line": 232,
-      "end_line": 273,
+      "line": 234,
+      "end_line": 275,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -110022,11 +110580,73 @@
       }
     },
     {
+      "id": "tests/issue_regressions/search.rs::should_return_snippets_beside_star_across_derived_write_sources",
+      "name": "should_return_snippets_beside_star_across_derived_write_sources",
+      "current_file": "tests/issue_regressions/search.rs",
+      "line": 279,
+      "end_line": 347,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::search::should_return_snippets_beside_star_across_derived_write_sources"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "semantics",
+        "directory": "tests/pgwire_types/semantics",
+        "file": "tests/pgwire_types/semantics/search.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/issue_regressions/search.rs::should_report_the_installed_vector_oid_in_a_snippet_star_row",
+      "name": "should_report_the_installed_vector_oid_in_a_snippet_star_row",
+      "current_file": "tests/issue_regressions/search.rs",
+      "line": 351,
+      "end_line": 405,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::search::should_report_the_installed_vector_oid_in_a_snippet_star_row"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "semantics",
+        "directory": "tests/pgwire_types/semantics",
+        "file": "tests/pgwire_types/semantics/search.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/issue_regressions/search.rs::should_run_a_ranked_search_whose_condition_has_a_subquery",
       "name": "should_run_a_ranked_search_whose_condition_has_a_subquery",
       "current_file": "tests/issue_regressions/search.rs",
-      "line": 277,
-      "end_line": 326,
+      "line": 409,
+      "end_line": 458,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -110549,11 +111169,73 @@
       }
     },
     {
+      "id": "tests/issue_regressions/set_functions.rs::should_keep_json_set_function_values_across_aggregate_write_contexts",
+      "name": "should_keep_json_set_function_values_across_aggregate_write_contexts",
+      "current_file": "tests/issue_regressions/set_functions.rs",
+      "line": 93,
+      "end_line": 143,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::set_functions::should_keep_json_set_function_values_across_aggregate_write_contexts"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "aggregates/json",
+        "directory": "tests/pgwire_types/aggregates/json",
+        "file": "tests/pgwire_types/aggregates/json/set_functions.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/issue_regressions/set_functions.rs::should_store_aliased_json_object_key_sources",
+      "name": "should_store_aliased_json_object_key_sources",
+      "current_file": "tests/issue_regressions/set_functions.rs",
+      "line": 147,
+      "end_line": 172,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::set_functions::should_store_aliased_json_object_key_sources"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "routines",
+        "directory": "tests/pgwire_types/routines",
+        "file": "tests/pgwire_types/routines/set_functions.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/issue_regressions/set_functions.rs::should_accept_jsonb_object_keys_as_a_source",
       "name": "should_accept_jsonb_object_keys_as_a_source",
       "current_file": "tests/issue_regressions/set_functions.rs",
-      "line": 93,
-      "end_line": 107,
+      "line": 176,
+      "end_line": 190,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -110583,8 +111265,8 @@
       "id": "tests/issue_regressions/set_functions.rs::should_accept_a_function_of_one_value_as_a_source",
       "name": "should_accept_a_function_of_one_value_as_a_source",
       "current_file": "tests/issue_regressions/set_functions.rs",
-      "line": 111,
-      "end_line": 143,
+      "line": 194,
+      "end_line": 226,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -110614,8 +111296,8 @@
       "id": "tests/issue_regressions/set_functions.rs::should_return_every_match_of_jsonb_path_query",
       "name": "should_return_every_match_of_jsonb_path_query",
       "current_file": "tests/issue_regressions/set_functions.rs",
-      "line": 147,
-      "end_line": 168,
+      "line": 230,
+      "end_line": 251,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -110645,8 +111327,8 @@
       "id": "tests/issue_regressions/set_functions.rs::should_refuse_jsonb_path_query_in_a_condition",
       "name": "should_refuse_jsonb_path_query_in_a_condition",
       "current_file": "tests/issue_regressions/set_functions.rs",
-      "line": 172,
-      "end_line": 186,
+      "line": 255,
+      "end_line": 269,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -110676,8 +111358,8 @@
       "id": "tests/issue_regressions/set_functions.rs::should_type_json_srfs_with_ordinality_as_bigint",
       "name": "should_type_json_srfs_with_ordinality_as_bigint",
       "current_file": "tests/issue_regressions/set_functions.rs",
-      "line": 190,
-      "end_line": 209,
+      "line": 273,
+      "end_line": 292,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -110707,8 +111389,8 @@
       "id": "tests/issue_regressions/set_functions.rs::should_evaluate_set_functions_in_the_select_list",
       "name": "should_evaluate_set_functions_in_the_select_list",
       "current_file": "tests/issue_regressions/set_functions.rs",
-      "line": 213,
-      "end_line": 249,
+      "line": 296,
+      "end_line": 332,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -110738,8 +111420,8 @@
       "id": "tests/issue_regressions/set_functions.rs::should_run_generate_series_with_declared_parameters",
       "name": "should_run_generate_series_with_declared_parameters",
       "current_file": "tests/issue_regressions/set_functions.rs",
-      "line": 253,
-      "end_line": 275,
+      "line": 336,
+      "end_line": 358,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -111200,11 +111882,104 @@
       }
     },
     {
+      "id": "tests/issue_regressions/subqueries.rs::should_refuse_incompatible_subquery_comparisons_before_writes",
+      "name": "should_refuse_incompatible_subquery_comparisons_before_writes",
+      "current_file": "tests/issue_regressions/subqueries.rs",
+      "line": 254,
+      "end_line": 289,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::subqueries::should_refuse_incompatible_subquery_comparisons_before_writes"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "subqueries",
+        "directory": "tests/pgwire_types/subqueries",
+        "file": "tests/pgwire_types/subqueries/subqueries.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/issue_regressions/subqueries.rs::should_preserve_outer_null_with_different_middle_name_through_any_all",
+      "name": "should_preserve_outer_null_with_different_middle_name_through_any_all",
+      "current_file": "tests/issue_regressions/subqueries.rs",
+      "line": 293,
+      "end_line": 337,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::subqueries::should_preserve_outer_null_with_different_middle_name_through_any_all"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "subqueries",
+        "directory": "tests/pgwire_types/subqueries",
+        "file": "tests/pgwire_types/subqueries/subqueries.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/issue_regressions/subqueries.rs::should_cross_nested_correlation_forms_by_middle_name",
+      "name": "should_cross_nested_correlation_forms_by_middle_name",
+      "current_file": "tests/issue_regressions/subqueries.rs",
+      "line": 341,
+      "end_line": 415,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::subqueries::should_cross_nested_correlation_forms_by_middle_name"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "subqueries",
+        "directory": "tests/pgwire_types/subqueries",
+        "file": "tests/pgwire_types/subqueries/subqueries.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/issue_regressions/subqueries.rs::should_find_an_outer_column_named_by_a_values_alias_by_its_bare_name",
       "name": "should_find_an_outer_column_named_by_a_values_alias_by_its_bare_name",
       "current_file": "tests/issue_regressions/subqueries.rs",
-      "line": 254,
-      "end_line": 285,
+      "line": 419,
+      "end_line": 450,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -111234,8 +112009,8 @@
       "id": "tests/issue_regressions/subqueries.rs::should_find_an_outer_column_named_by_a_function_by_its_bare_name",
       "name": "should_find_an_outer_column_named_by_a_function_by_its_bare_name",
       "current_file": "tests/issue_regressions/subqueries.rs",
-      "line": 289,
-      "end_line": 310,
+      "line": 454,
+      "end_line": 475,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -111265,8 +112040,8 @@
       "id": "tests/issue_regressions/subqueries.rs::should_find_an_outer_column_named_by_a_table_alias_by_its_bare_name",
       "name": "should_find_an_outer_column_named_by_a_table_alias_by_its_bare_name",
       "current_file": "tests/issue_regressions/subqueries.rs",
-      "line": 314,
-      "end_line": 331,
+      "line": 479,
+      "end_line": 496,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -111296,8 +112071,8 @@
       "id": "tests/issue_regressions/subqueries.rs::should_read_a_qualified_outer_column_two_subquery_levels_down",
       "name": "should_read_a_qualified_outer_column_two_subquery_levels_down",
       "current_file": "tests/issue_regressions/subqueries.rs",
-      "line": 335,
-      "end_line": 387,
+      "line": 500,
+      "end_line": 552,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -111324,11 +112099,42 @@
       }
     },
     {
+      "id": "tests/issue_regressions/subqueries.rs::should_resolve_nested_any_all_to_nearest_same_named_column",
+      "name": "should_resolve_nested_any_all_to_nearest_same_named_column",
+      "current_file": "tests/issue_regressions/subqueries.rs",
+      "line": 556,
+      "end_line": 580,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "issue_regressions::subqueries::should_resolve_nested_any_all_to_nearest_same_named_column"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "subqueries",
+        "directory": "tests/pgwire_types/subqueries",
+        "file": "tests/pgwire_types/subqueries/subqueries.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/issue_regressions/subqueries.rs::should_accept_an_output_alias_in_a_sorted_subquery_of_set",
       "name": "should_accept_an_output_alias_in_a_sorted_subquery_of_set",
       "current_file": "tests/issue_regressions/subqueries.rs",
-      "line": 391,
-      "end_line": 418,
+      "line": 584,
+      "end_line": 611,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -111358,8 +112164,8 @@
       "id": "tests/issue_regressions/subqueries.rs::should_read_a_bare_column_from_two_queries_out",
       "name": "should_read_a_bare_column_from_two_queries_out",
       "current_file": "tests/issue_regressions/subqueries.rs",
-      "line": 421,
-      "end_line": 436,
+      "line": 614,
+      "end_line": 629,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -111389,8 +112195,8 @@
       "id": "tests/issue_regressions/subqueries.rs::should_refuse_an_ambiguous_name_two_queries_deep",
       "name": "should_refuse_an_ambiguous_name_two_queries_deep",
       "current_file": "tests/issue_regressions/subqueries.rs",
-      "line": 440,
-      "end_line": 459,
+      "line": 633,
+      "end_line": 652,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -211736,8 +212542,8 @@
       "id": "tests/pgwire_extended/parameters/aliased_returning_parameters.rs::should_return_a_correlated_subquery_for_a_parameter",
       "name": "should_return_a_correlated_subquery_for_a_parameter",
       "current_file": "tests/pgwire_extended/parameters/aliased_returning_parameters.rs",
-      "line": 27,
-      "end_line": 60,
+      "line": 93,
+      "end_line": 126,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -211746,6 +212552,68 @@
         {
           "suite": "pgwire_extended",
           "name": "aliased_returning_parameters::should_return_a_correlated_subquery_for_a_parameter"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "returning",
+        "directory": "tests/pgwire_extended/returning",
+        "file": "tests/pgwire_extended/returning/aliased_returning_parameters.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/parameters/aliased_returning_parameters.rs::should_describe_prepared_update_delete_returning_aliases",
+      "name": "should_describe_prepared_update_delete_returning_aliases",
+      "current_file": "tests/pgwire_extended/parameters/aliased_returning_parameters.rs",
+      "line": 130,
+      "end_line": 195,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "aliased_returning_parameters::should_describe_prepared_update_delete_returning_aliases"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "returning",
+        "directory": "tests/pgwire_extended/returning",
+        "file": "tests/pgwire_extended/returning/aliased_returning_parameters.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/parameters/aliased_returning_parameters.rs::should_describe_prepared_write_returning_id_alias_beside_star",
+      "name": "should_describe_prepared_write_returning_id_alias_beside_star",
+      "current_file": "tests/pgwire_extended/parameters/aliased_returning_parameters.rs",
+      "line": 199,
+      "end_line": 232,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "aliased_returning_parameters::should_describe_prepared_write_returning_id_alias_beside_star"
         }
       ],
       "attributes": [
@@ -217130,8 +217998,8 @@
       "id": "tests/pgwire_extended/parameters/write_parameters.rs::should_type_an_undeclared_parameter_in_every_clause_of_merge",
       "name": "should_type_an_undeclared_parameter_in_every_clause_of_merge",
       "current_file": "tests/pgwire_extended/parameters/write_parameters.rs",
-      "line": 70,
-      "end_line": 131,
+      "line": 71,
+      "end_line": 132,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -217161,8 +218029,8 @@
       "id": "tests/pgwire_extended/parameters/write_parameters.rs::should_type_an_undeclared_parameter_in_returning_of_merge",
       "name": "should_type_an_undeclared_parameter_in_returning_of_merge",
       "current_file": "tests/pgwire_extended/parameters/write_parameters.rs",
-      "line": 134,
-      "end_line": 151,
+      "line": 135,
+      "end_line": 152,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -217192,8 +218060,8 @@
       "id": "tests/pgwire_extended/parameters/write_parameters.rs::should_run_merge_with_declared_parameter_types",
       "name": "should_run_merge_with_declared_parameter_types",
       "current_file": "tests/pgwire_extended/parameters/write_parameters.rs",
-      "line": 154,
-      "end_line": 165,
+      "line": 155,
+      "end_line": 166,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -217223,8 +218091,8 @@
       "id": "tests/pgwire_extended/parameters/write_parameters.rs::should_type_a_parameter_in_the_sources_of_other_writes",
       "name": "should_type_a_parameter_in_the_sources_of_other_writes",
       "current_file": "tests/pgwire_extended/parameters/write_parameters.rs",
-      "line": 168,
-      "end_line": 231,
+      "line": 169,
+      "end_line": 232,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -217251,11 +218119,73 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/parameters/write_parameters.rs::should_reject_a_text_parameter_in_integer_write_arithmetic_during_parse",
+      "name": "should_reject_a_text_parameter_in_integer_write_arithmetic_during_parse",
+      "current_file": "tests/pgwire_extended/parameters/write_parameters.rs",
+      "line": 236,
+      "end_line": 270,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "write_parameters::should_reject_a_text_parameter_in_integer_write_arithmetic_during_parse"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "parameters",
+        "directory": "tests/pgwire_extended/parameters",
+        "file": "tests/pgwire_extended/parameters/write_parameters.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/parameters/write_parameters.rs::should_reject_wrong_operand_types_in_each_extended_write_context_during_parse",
+      "name": "should_reject_wrong_operand_types_in_each_extended_write_context_during_parse",
+      "current_file": "tests/pgwire_extended/parameters/write_parameters.rs",
+      "line": 274,
+      "end_line": 351,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "write_parameters::should_reject_wrong_operand_types_in_each_extended_write_context_during_parse"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "parameters",
+        "directory": "tests/pgwire_extended/parameters",
+        "file": "tests/pgwire_extended/parameters/write_parameters.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/parameters/write_parameters.rs::should_prepare_merge_as_a_session_statement",
       "name": "should_prepare_merge_as_a_session_statement",
       "current_file": "tests/pgwire_extended/parameters/write_parameters.rs",
-      "line": 234,
-      "end_line": 255,
+      "line": 354,
+      "end_line": 375,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -217285,8 +218215,8 @@
       "id": "tests/pgwire_extended/parameters/write_parameters.rs::should_type_a_parameter_in_the_select_list_of_an_insert",
       "name": "should_type_a_parameter_in_the_select_list_of_an_insert",
       "current_file": "tests/pgwire_extended/parameters/write_parameters.rs",
-      "line": 258,
-      "end_line": 326,
+      "line": 378,
+      "end_line": 446,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -223919,8 +224849,8 @@
       "id": "tests/pgwire_extended/protocol/exact_numeric_literals.rs::should_report_numeric_range_errors_given_live_casts_when_statements_execute",
       "name": "should_report_numeric_range_errors_given_live_casts_when_statements_execute",
       "current_file": "tests/pgwire_extended/protocol/exact_numeric_literals.rs",
-      "line": 7,
-      "end_line": 26,
+      "line": 46,
+      "end_line": 65,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -223950,8 +224880,8 @@
       "id": "tests/pgwire_extended/protocol/exact_numeric_literals.rs::should_preserve_text_oid_given_exact_integer_casts_when_result_formats_vary",
       "name": "should_preserve_text_oid_given_exact_integer_casts_when_result_formats_vary",
       "current_file": "tests/pgwire_extended/protocol/exact_numeric_literals.rs",
-      "line": 29,
-      "end_line": 47,
+      "line": 68,
+      "end_line": 86,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -223981,8 +224911,8 @@
       "id": "tests/pgwire_extended/protocol/exact_numeric_literals.rs::should_preserve_float8_oid_given_exact_integer_casts_when_result_formats_vary",
       "name": "should_preserve_float8_oid_given_exact_integer_casts_when_result_formats_vary",
       "current_file": "tests/pgwire_extended/protocol/exact_numeric_literals.rs",
-      "line": 50,
-      "end_line": 74,
+      "line": 89,
+      "end_line": 113,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -224012,8 +224942,8 @@
       "id": "tests/pgwire_extended/protocol/exact_numeric_literals.rs::should_recover_after_numeric_range_errors_given_sync_when_the_connection_is_reused",
       "name": "should_recover_after_numeric_range_errors_given_sync_when_the_connection_is_reused",
       "current_file": "tests/pgwire_extended/protocol/exact_numeric_literals.rs",
-      "line": 77,
-      "end_line": 96,
+      "line": 116,
+      "end_line": 135,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -224043,8 +224973,8 @@
       "id": "tests/pgwire_extended/protocol/exact_numeric_literals.rs::should_enforce_numeric_digit_limits_given_dead_integer_conversions_when_statements_are_parsed",
       "name": "should_enforce_numeric_digit_limits_given_dead_integer_conversions_when_statements_are_parsed",
       "current_file": "tests/pgwire_extended/protocol/exact_numeric_literals.rs",
-      "line": 99,
-      "end_line": 123,
+      "line": 138,
+      "end_line": 162,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -224071,11 +225001,104 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/protocol/exact_numeric_literals.rs::should_infer_a_quoted_arithmetic_parameter_for_a_prepared_bigint_write",
+      "name": "should_infer_a_quoted_arithmetic_parameter_for_a_prepared_bigint_write",
+      "current_file": "tests/pgwire_extended/protocol/exact_numeric_literals.rs",
+      "line": 166,
+      "end_line": 189,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::exact_numeric_literals::should_infer_a_quoted_arithmetic_parameter_for_a_prepared_bigint_write"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "types/numeric",
+        "directory": "tests/pgwire_extended/types/numeric",
+        "file": "tests/pgwire_extended/types/numeric/exact_numeric_literals.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/protocol/exact_numeric_literals.rs::should_execute_prepared_quoted_numeric_literals_with_overflow_checks",
+      "name": "should_execute_prepared_quoted_numeric_literals_with_overflow_checks",
+      "current_file": "tests/pgwire_extended/protocol/exact_numeric_literals.rs",
+      "line": 193,
+      "end_line": 279,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::exact_numeric_literals::should_execute_prepared_quoted_numeric_literals_with_overflow_checks"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "types/numeric",
+        "directory": "tests/pgwire_extended/types/numeric",
+        "file": "tests/pgwire_extended/types/numeric/exact_numeric_literals.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/protocol/exact_numeric_literals.rs::should_execute_quoted_arithmetic_examples_over_extended_protocol",
+      "name": "should_execute_quoted_arithmetic_examples_over_extended_protocol",
+      "current_file": "tests/pgwire_extended/protocol/exact_numeric_literals.rs",
+      "line": 283,
+      "end_line": 353,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::exact_numeric_literals::should_execute_quoted_arithmetic_examples_over_extended_protocol"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "types/numeric",
+        "directory": "tests/pgwire_extended/types/numeric",
+        "file": "tests/pgwire_extended/types/numeric/exact_numeric_literals.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/protocol/exact_numeric_literals.rs::should_preserve_varchar_typmods_given_exact_numeric_casts_when_result_formats_vary",
       "name": "should_preserve_varchar_typmods_given_exact_numeric_casts_when_result_formats_vary",
       "current_file": "tests/pgwire_extended/protocol/exact_numeric_literals.rs",
-      "line": 126,
-      "end_line": 144,
+      "line": 356,
+      "end_line": 374,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -224105,8 +225128,8 @@
       "id": "tests/pgwire_extended/protocol/exact_numeric_literals.rs::should_preserve_supplied_parameter_slots_given_exact_numeric_casts_when_statements_are_described",
       "name": "should_preserve_supplied_parameter_slots_given_exact_numeric_casts_when_statements_are_described",
       "current_file": "tests/pgwire_extended/protocol/exact_numeric_literals.rs",
-      "line": 147,
-      "end_line": 192,
+      "line": 377,
+      "end_line": 422,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -235668,8 +236691,8 @@
       "id": "tests/pgwire_extended/results/search_result_types.rs::should_send_the_columns_of_a_ranked_search_with_their_types",
       "name": "should_send_the_columns_of_a_ranked_search_with_their_types",
       "current_file": "tests/pgwire_extended/results/search_result_types.rs",
-      "line": 17,
-      "end_line": 42,
+      "line": 18,
+      "end_line": 43,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -235678,6 +236701,37 @@
         {
           "suite": "pgwire_extended",
           "name": "search_result_types::should_send_the_columns_of_a_ranked_search_with_their_types"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "protocol",
+        "directory": "tests/pgwire_extended/protocol",
+        "file": "tests/pgwire_extended/protocol/search_result_types.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/results/search_result_types.rs::should_describe_a_prepared_snippet_as_text",
+      "name": "should_describe_a_prepared_snippet_as_text",
+      "current_file": "tests/pgwire_extended/results/search_result_types.rs",
+      "line": 47,
+      "end_line": 107,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "search_result_types::should_describe_a_prepared_snippet_as_text"
         }
       ],
       "attributes": [
@@ -268831,8 +269885,8 @@
       "id": "tests/pgwire_extended/types/json/operators/errors.rs::should_distinguish_lax_singleton_wrap_from_strict_jsonpath_error",
       "name": "should_distinguish_lax_singleton_wrap_from_strict_jsonpath_error",
       "current_file": "tests/pgwire_extended/types/json/operators/errors.rs",
-      "line": 2,
-      "end_line": 55,
+      "line": 4,
+      "end_line": 57,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -268859,11 +269913,42 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/types/json/operators/errors.rs::should_reject_prepared_subscripts_on_json_text_int_before_mutating_rows",
+      "name": "should_reject_prepared_subscripts_on_json_text_int_before_mutating_rows",
+      "current_file": "tests/pgwire_extended/types/json/operators/errors.rs",
+      "line": 61,
+      "end_line": 105,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "pgwire_type_json_scalar_documents::should_reject_prepared_subscripts_on_json_text_int_before_mutating_rows"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "types/json/operators",
+        "directory": "tests/pgwire_extended/types/json/operators",
+        "file": "tests/pgwire_extended/types/json/operators/errors.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/types/json/operators/errors.rs::should_suppress_jsonpath_structural_errors_only_for_silent_forms",
       "name": "should_suppress_jsonpath_structural_errors_only_for_silent_forms",
       "current_file": "tests/pgwire_extended/types/json/operators/errors.rs",
-      "line": 58,
-      "end_line": 119,
+      "line": 108,
+      "end_line": 169,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -268893,8 +269978,8 @@
       "id": "tests/pgwire_extended/types/json/operators/errors.rs::should_reject_json_equality_with_invalid_jsonb_comparands_reported",
       "name": "should_reject_json_equality_with_invalid_jsonb_comparands_reported",
       "current_file": "tests/pgwire_extended/types/json/operators/errors.rs",
-      "line": 122,
-      "end_line": 205,
+      "line": 172,
+      "end_line": 255,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -272114,11 +273199,42 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs::should_preserve_a_declared_jsonb_parameter_for_array_elements",
+      "name": "should_preserve_a_declared_jsonb_parameter_for_array_elements",
+      "current_file": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs",
+      "line": 12,
+      "end_line": 34,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "pgwire_type_json_scalar_documents::json_elements_values::should_preserve_a_declared_jsonb_parameter_for_array_elements"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "types/json/table_functions",
+        "directory": "tests/pgwire_extended/types/json/table_functions",
+        "file": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs",
+        "basis": "canonical_domain_path",
+        "review": "recommended",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs::should_expand_jsonb_array_elements_as_jsonb_rows_given_mixed_elements",
       "name": "should_expand_jsonb_array_elements_as_jsonb_rows_given_mixed_elements",
       "current_file": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs",
-      "line": 10,
-      "end_line": 22,
+      "line": 37,
+      "end_line": 49,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -272148,8 +273264,8 @@
       "id": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs::should_preserve_json_text_given_json_array_elements_when_expanding_json_input",
       "name": "should_preserve_json_text_given_json_array_elements_when_expanding_json_input",
       "current_file": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs",
-      "line": 25,
-      "end_line": 37,
+      "line": 52,
+      "end_line": 64,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -272179,8 +273295,8 @@
       "id": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs::should_return_text_given_jsonb_array_elements_text_with_json_null_as_sql_null",
       "name": "should_return_text_given_jsonb_array_elements_text_with_json_null_as_sql_null",
       "current_file": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs",
-      "line": 40,
-      "end_line": 59,
+      "line": 67,
+      "end_line": 86,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -272210,8 +273326,8 @@
       "id": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs::should_unescape_strings_given_json_array_elements_text_when_preserving_other_tokens",
       "name": "should_unescape_strings_given_json_array_elements_text_when_preserving_other_tokens",
       "current_file": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs",
-      "line": 62,
-      "end_line": 81,
+      "line": 89,
+      "end_line": 108,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -272241,8 +273357,8 @@
       "id": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs::should_order_keys_canonically_given_jsonb_each_when_object_has_duplicate_keys",
       "name": "should_order_keys_canonically_given_jsonb_each_when_object_has_duplicate_keys",
       "current_file": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs",
-      "line": 84,
-      "end_line": 101,
+      "line": 111,
+      "end_line": 128,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -272272,8 +273388,8 @@
       "id": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs::should_preserve_input_order_with_duplicate_keys_given_json_each_input",
       "name": "should_preserve_input_order_with_duplicate_keys_given_json_each_input",
       "current_file": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs",
-      "line": 104,
-      "end_line": 121,
+      "line": 131,
+      "end_line": 148,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -272303,8 +273419,8 @@
       "id": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs::should_return_text_values_given_each_text_functions_with_json_null_as_sql_null",
       "name": "should_return_text_values_given_each_text_functions_with_json_null_as_sql_null",
       "current_file": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs",
-      "line": 124,
-      "end_line": 154,
+      "line": 151,
+      "end_line": 181,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -272334,8 +273450,8 @@
       "id": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs::should_name_columns_after_postgresql_given_unaliased_sources",
       "name": "should_name_columns_after_postgresql_given_unaliased_sources",
       "current_file": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs",
-      "line": 157,
-      "end_line": 170,
+      "line": 184,
+      "end_line": 197,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -272365,8 +273481,8 @@
       "id": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs::should_return_no_rows_given_sql_null_input_for_every_selected_function",
       "name": "should_return_no_rows_given_sql_null_input_for_every_selected_function",
       "current_file": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs",
-      "line": 173,
-      "end_line": 197,
+      "line": 200,
+      "end_line": 224,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -272396,8 +273512,8 @@
       "id": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs::should_return_no_rows_given_empty_containers_with_one_row_for_a_json_null_element",
       "name": "should_return_no_rows_given_empty_containers_with_one_row_for_a_json_null_element",
       "current_file": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs",
-      "line": 200,
-      "end_line": 213,
+      "line": 227,
+      "end_line": 240,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -272427,8 +273543,8 @@
       "id": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs::should_apply_limit_given_array_elements_source_when_more_elements_exist",
       "name": "should_apply_limit_given_array_elements_source_when_more_elements_exist",
       "current_file": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs",
-      "line": 216,
-      "end_line": 224,
+      "line": 243,
+      "end_line": 251,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -272458,8 +273574,8 @@
       "id": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs::should_normalize_numbers_given_jsonb_text_expansion",
       "name": "should_normalize_numbers_given_jsonb_text_expansion",
       "current_file": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs",
-      "line": 227,
-      "end_line": 235,
+      "line": 254,
+      "end_line": 262,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -272489,8 +273605,8 @@
       "id": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs::should_order_nested_keys_canonically_given_jsonb_text_expansion",
       "name": "should_order_nested_keys_canonically_given_jsonb_text_expansion",
       "current_file": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs",
-      "line": 238,
-      "end_line": 249,
+      "line": 265,
+      "end_line": 276,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -334985,8 +336101,8 @@
       "id": "tests/sql_mutations/dml/quoted_with_sources.rs::should_write_by_a_quoted_column_of_each_with_query",
       "name": "should_write_by_a_quoted_column_of_each_with_query",
       "current_file": "tests/sql_mutations/dml/quoted_with_sources.rs",
-      "line": 188,
-      "end_line": 197,
+      "line": 247,
+      "end_line": 256,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -335016,8 +336132,8 @@
       "id": "tests/sql_mutations/dml/quoted_with_sources.rs::should_read_a_quoted_column_of_a_with_query_in_each_clause",
       "name": "should_read_a_quoted_column_of_a_with_query_in_each_clause",
       "current_file": "tests/sql_mutations/dml/quoted_with_sources.rs",
-      "line": 200,
-      "end_line": 209,
+      "line": 259,
+      "end_line": 268,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -335047,8 +336163,8 @@
       "id": "tests/sql_mutations/dml/quoted_with_sources.rs::should_return_the_quoted_columns_of_a_with_query",
       "name": "should_return_the_quoted_columns_of_a_with_query",
       "current_file": "tests/sql_mutations/dml/quoted_with_sources.rs",
-      "line": 212,
-      "end_line": 221,
+      "line": 271,
+      "end_line": 280,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -335057,6 +336173,68 @@
         {
           "suite": "sql_mutations",
           "name": "quoted_with_sources::should_return_the_quoted_columns_of_a_with_query"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "mutations",
+        "directory": "tests/sql_mutations/mutations",
+        "file": "tests/sql_mutations/mutations/quoted_with_sources.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/dml/quoted_with_sources.rs::should_return_case_distinct_columns_from_each_direct_dml_source",
+      "name": "should_return_case_distinct_columns_from_each_direct_dml_source",
+      "current_file": "tests/sql_mutations/dml/quoted_with_sources.rs",
+      "line": 284,
+      "end_line": 293,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "quoted_with_sources::should_return_case_distinct_columns_from_each_direct_dml_source"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "mutations",
+        "directory": "tests/sql_mutations/mutations",
+        "file": "tests/sql_mutations/mutations/quoted_with_sources.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/dml/quoted_with_sources.rs::should_insert_by_case_distinct_columns_from_direct_merge_sources",
+      "name": "should_insert_by_case_distinct_columns_from_direct_merge_sources",
+      "current_file": "tests/sql_mutations/dml/quoted_with_sources.rs",
+      "line": 297,
+      "end_line": 306,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "quoted_with_sources::should_insert_by_case_distinct_columns_from_direct_merge_sources"
         }
       ],
       "attributes": [
@@ -336907,8 +338085,8 @@
       "id": "tests/sql_mutations/dml/with_query_column_types.rs::should_calculate_with_the_column_types_of_a_volatile_with_query",
       "name": "should_calculate_with_the_column_types_of_a_volatile_with_query",
       "current_file": "tests/sql_mutations/dml/with_query_column_types.rs",
-      "line": 202,
-      "end_line": 212,
+      "line": 209,
+      "end_line": 219,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -336938,8 +338116,8 @@
       "id": "tests/sql_mutations/dml/with_query_column_types.rs::should_calculate_with_the_column_types_of_a_data_changing_with_query",
       "name": "should_calculate_with_the_column_types_of_a_data_changing_with_query",
       "current_file": "tests/sql_mutations/dml/with_query_column_types.rs",
-      "line": 215,
-      "end_line": 225,
+      "line": 222,
+      "end_line": 232,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -336969,8 +338147,8 @@
       "id": "tests/sql_mutations/dml/with_query_column_types.rs::should_calculate_with_a_null_of_every_column_type_of_a_with_query",
       "name": "should_calculate_with_a_null_of_every_column_type_of_a_with_query",
       "current_file": "tests/sql_mutations/dml/with_query_column_types.rs",
-      "line": 228,
-      "end_line": 238,
+      "line": 235,
+      "end_line": 245,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -337000,8 +338178,8 @@
       "id": "tests/sql_mutations/dml/with_query_column_types.rs::should_calculate_with_the_column_types_of_a_with_query_without_rows",
       "name": "should_calculate_with_the_column_types_of_a_with_query_without_rows",
       "current_file": "tests/sql_mutations/dml/with_query_column_types.rs",
-      "line": 241,
-      "end_line": 269,
+      "line": 248,
+      "end_line": 276,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -337031,8 +338209,8 @@
       "id": "tests/sql_mutations/dml/with_query_column_types.rs::should_calculate_with_every_row_that_a_with_query_passes_on",
       "name": "should_calculate_with_every_row_that_a_with_query_passes_on",
       "current_file": "tests/sql_mutations/dml/with_query_column_types.rs",
-      "line": 272,
-      "end_line": 294,
+      "line": 279,
+      "end_line": 301,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -337062,8 +338240,8 @@
       "id": "tests/sql_mutations/dml/with_query_column_types.rs::should_store_a_value_of_every_type_that_a_with_query_passes_on",
       "name": "should_store_a_value_of_every_type_that_a_with_query_passes_on",
       "current_file": "tests/sql_mutations/dml/with_query_column_types.rs",
-      "line": 297,
-      "end_line": 321,
+      "line": 304,
+      "end_line": 328,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -337093,8 +338271,8 @@
       "id": "tests/sql_mutations/dml/with_query_column_types.rs::should_read_the_rows_of_a_data_changing_with_query_by_their_types",
       "name": "should_read_the_rows_of_a_data_changing_with_query_by_their_types",
       "current_file": "tests/sql_mutations/dml/with_query_column_types.rs",
-      "line": 324,
-      "end_line": 348,
+      "line": 331,
+      "end_line": 355,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -351105,8 +352283,8 @@
       "id": "tests/sql_mutations/types/array_common_types.rs::should_keep_a_literal_whole_beside_a_column_with_a_length",
       "name": "should_keep_a_literal_whole_beside_a_column_with_a_length",
       "current_file": "tests/sql_mutations/types/array_common_types.rs",
-      "line": 39,
-      "end_line": 84,
+      "line": 153,
+      "end_line": 208,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -351133,11 +352311,166 @@
       }
     },
     {
+      "id": "tests/sql_mutations/types/array_common_types.rs::should_keep_literals_whole_beside_domains_over_sized_types",
+      "name": "should_keep_literals_whole_beside_domains_over_sized_types",
+      "current_file": "tests/sql_mutations/types/array_common_types.rs",
+      "line": 211,
+      "end_line": 226,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "type_array_common_types::should_keep_literals_whole_beside_domains_over_sized_types"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "types",
+        "directory": "tests/sql_mutations/types",
+        "file": "tests/sql_mutations/types/array_common_types.rs",
+        "basis": "canonical_domain_path",
+        "review": "recommended",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/types/array_common_types.rs::should_insert_select_domain_arrays_with_whole_literals",
+      "name": "should_insert_select_domain_arrays_with_whole_literals",
+      "current_file": "tests/sql_mutations/types/array_common_types.rs",
+      "line": 229,
+      "end_line": 238,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "type_array_common_types::should_insert_select_domain_arrays_with_whole_literals"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "types",
+        "directory": "tests/sql_mutations/types",
+        "file": "tests/sql_mutations/types/array_common_types.rs",
+        "basis": "canonical_domain_path",
+        "review": "recommended",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/types/array_common_types.rs::should_update_domain_arrays_with_whole_literals",
+      "name": "should_update_domain_arrays_with_whole_literals",
+      "current_file": "tests/sql_mutations/types/array_common_types.rs",
+      "line": 241,
+      "end_line": 250,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "type_array_common_types::should_update_domain_arrays_with_whole_literals"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "types",
+        "directory": "tests/sql_mutations/types",
+        "file": "tests/sql_mutations/types/array_common_types.rs",
+        "basis": "canonical_domain_path",
+        "review": "recommended",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/types/array_common_types.rs::should_merge_domain_arrays_with_whole_literals",
+      "name": "should_merge_domain_arrays_with_whole_literals",
+      "current_file": "tests/sql_mutations/types/array_common_types.rs",
+      "line": 253,
+      "end_line": 262,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "type_array_common_types::should_merge_domain_arrays_with_whole_literals"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "types",
+        "directory": "tests/sql_mutations/types",
+        "file": "tests/sql_mutations/types/array_common_types.rs",
+        "basis": "canonical_domain_path",
+        "review": "recommended",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/types/array_common_types.rs::should_keep_domain_array_literals_whole_in_delete_predicates",
+      "name": "should_keep_domain_array_literals_whole_in_delete_predicates",
+      "current_file": "tests/sql_mutations/types/array_common_types.rs",
+      "line": 265,
+      "end_line": 284,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "type_array_common_types::should_keep_domain_array_literals_whole_in_delete_predicates"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "types",
+        "directory": "tests/sql_mutations/types",
+        "file": "tests/sql_mutations/types/array_common_types.rs",
+        "basis": "canonical_domain_path",
+        "review": "recommended",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_mutations/types/array_common_types.rs::should_find_a_whole_literal_in_an_array",
       "name": "should_find_a_whole_literal_in_an_array",
       "current_file": "tests/sql_mutations/types/array_common_types.rs",
-      "line": 87,
-      "end_line": 110,
+      "line": 287,
+      "end_line": 342,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -351167,8 +352500,8 @@
       "id": "tests/sql_mutations/types/array_common_types.rs::should_give_two_lengths_of_one_type_a_common_type",
       "name": "should_give_two_lengths_of_one_type_a_common_type",
       "current_file": "tests/sql_mutations/types/array_common_types.rs",
-      "line": 113,
-      "end_line": 151,
+      "line": 345,
+      "end_line": 383,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -351195,11 +352528,42 @@
       }
     },
     {
+      "id": "tests/sql_mutations/types/array_common_types.rs::should_keep_two_numeric_precisions_in_one_array",
+      "name": "should_keep_two_numeric_precisions_in_one_array",
+      "current_file": "tests/sql_mutations/types/array_common_types.rs",
+      "line": 386,
+      "end_line": 404,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "type_array_common_types::should_keep_two_numeric_precisions_in_one_array"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "types",
+        "directory": "tests/sql_mutations/types",
+        "file": "tests/sql_mutations/types/array_common_types.rs",
+        "basis": "canonical_domain_path",
+        "review": "recommended",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_mutations/types/array_common_types.rs::should_compare_the_char_elements_of_an_array_without_their_blanks",
       "name": "should_compare_the_char_elements_of_an_array_without_their_blanks",
       "current_file": "tests/sql_mutations/types/array_common_types.rs",
-      "line": 154,
-      "end_line": 187,
+      "line": 407,
+      "end_line": 440,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -351229,8 +352593,8 @@
       "id": "tests/sql_mutations/types/array_common_types.rs::should_give_bit_strings_or_networks_a_common_type",
       "name": "should_give_bit_strings_or_networks_a_common_type",
       "current_file": "tests/sql_mutations/types/array_common_types.rs",
-      "line": 190,
-      "end_line": 223,
+      "line": 443,
+      "end_line": 476,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -351260,8 +352624,8 @@
       "id": "tests/sql_mutations/types/array_common_types.rs::should_keep_the_length_of_an_array_beside_a_null",
       "name": "should_keep_the_length_of_an_array_beside_a_null",
       "current_file": "tests/sql_mutations/types/array_common_types.rs",
-      "line": 226,
-      "end_line": 270,
+      "line": 479,
+      "end_line": 523,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -351291,8 +352655,8 @@
       "id": "tests/sql_mutations/types/array_common_types.rs::should_refresh_a_materialized_view_of_char_arrays",
       "name": "should_refresh_a_materialized_view_of_char_arrays",
       "current_file": "tests/sql_mutations/types/array_common_types.rs",
-      "line": 273,
-      "end_line": 295,
+      "line": 526,
+      "end_line": 548,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -351322,8 +352686,8 @@
       "id": "tests/sql_mutations/types/array_common_types.rs::should_search_an_array_of_char_for_a_text_without_its_blanks",
       "name": "should_search_an_array_of_char_for_a_text_without_its_blanks",
       "current_file": "tests/sql_mutations/types/array_common_types.rs",
-      "line": 298,
-      "end_line": 341,
+      "line": 551,
+      "end_line": 594,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -351353,8 +352717,8 @@
       "id": "tests/sql_mutations/types/array_common_types.rs::should_not_pad_the_elements_of_an_array_literal",
       "name": "should_not_pad_the_elements_of_an_array_literal",
       "current_file": "tests/sql_mutations/types/array_common_types.rs",
-      "line": 344,
-      "end_line": 365,
+      "line": 597,
+      "end_line": 618,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -351384,8 +352748,8 @@
       "id": "tests/sql_mutations/types/array_common_types.rs::should_create_a_table_of_char_or_bit_values_without_a_length",
       "name": "should_create_a_table_of_char_or_bit_values_without_a_length",
       "current_file": "tests/sql_mutations/types/array_common_types.rs",
-      "line": 368,
-      "end_line": 399,
+      "line": 621,
+      "end_line": 652,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -351415,8 +352779,8 @@
       "id": "tests/sql_mutations/types/array_common_types.rs::should_keep_the_length_of_a_char_column_in_a_created_table",
       "name": "should_keep_the_length_of_a_char_column_in_a_created_table",
       "current_file": "tests/sql_mutations/types/array_common_types.rs",
-      "line": 402,
-      "end_line": 426,
+      "line": 655,
+      "end_line": 679,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -351446,8 +352810,8 @@
       "id": "tests/sql_mutations/types/array_common_types.rs::should_refresh_a_materialized_view_of_char_arrays_with_a_short_literal",
       "name": "should_refresh_a_materialized_view_of_char_arrays_with_a_short_literal",
       "current_file": "tests/sql_mutations/types/array_common_types.rs",
-      "line": 429,
-      "end_line": 450,
+      "line": 682,
+      "end_line": 703,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -351477,8 +352841,8 @@
       "id": "tests/sql_mutations/types/array_common_types.rs::should_find_a_char_value_of_a_created_table_or_view_without_its_blanks",
       "name": "should_find_a_char_value_of_a_created_table_or_view_without_its_blanks",
       "current_file": "tests/sql_mutations/types/array_common_types.rs",
-      "line": 453,
-      "end_line": 491,
+      "line": 706,
+      "end_line": 744,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -467176,9 +468540,9 @@
       "current_file": "tests/issue_behavior/dropped_function.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 84,
-      "sha256": "8ab6716c21dc60c03cbe0ba472e56d7f0b45567d9e827e69141f93d00a162e00",
-      "test_declarations": 1,
+      "lines": 109,
+      "sha256": "003eed4920fed52abba01b65459e1e2c5290d0d07ad4648de513b77f63d7892f",
+      "test_declarations": 2,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -467237,9 +468601,9 @@
       "current_file": "tests/issue_behavior/old_array_values.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 53,
-      "sha256": "0f10e9d0ff03ba4851f19d80bdbc5d06e8a0e0cbf3dc863491ca681a69ce7158",
-      "test_declarations": 1,
+      "lines": 115,
+      "sha256": "8ef27cfeabeb1436a225de92f0dc722e407a9c0d5b99c72d8b08119df994d710",
+      "test_declarations": 2,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -467267,9 +468631,9 @@
       "current_file": "tests/issue_behavior/protocol.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 245,
-      "sha256": "e24b7109ac3f279b211675b37a059d49bf7cfd029c93eb6e17a7f72d1391887a",
-      "test_declarations": 6,
+      "lines": 304,
+      "sha256": "970692776699b466dd7a6256d69d48b51e909076a2c15a6a925dc245b925be4f",
+      "test_declarations": 8,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -467493,9 +468857,9 @@
       "current_file": "tests/issue_regressions/arrays.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 364,
-      "sha256": "0b21fade44408366b7d3e7818c1f72d820d3068f4cea8a6b10a27a072f81f040",
-      "test_declarations": 17,
+      "lines": 395,
+      "sha256": "f61e61b11e4853746fda0468994e1a28b1d83b44b157a34effb3dd5839f33114",
+      "test_declarations": 18,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -467644,8 +469008,8 @@
       "current_file": "tests/issue_regressions/errors.rs",
       "role": "test_module",
       "action": "split_by_contract",
-      "lines": 199,
-      "sha256": "f625727b67d94d2dfa9ad1e812a0cfe9ce2c24c283f50eb05f54cc821170eb1f",
+      "lines": 223,
+      "sha256": "c071494917593be4e843afe8c4249ed21458e676134d85d5f6e19f1d80675afa",
       "test_declarations": 9,
       "registered_suites": [
         "pgwire_types"
@@ -467705,9 +469069,9 @@
       "current_file": "tests/issue_regressions/indexes.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 126,
-      "sha256": "dbcfae7a691a2489e41bd9b3568afe670505e6eddd7275577f7c3be8dac682f0",
-      "test_declarations": 5,
+      "lines": 184,
+      "sha256": "e909acdbe0542539d7dcfafed2332ed3845f8f7c64f27b5332437db47bed73c9",
+      "test_declarations": 7,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -467735,9 +469099,9 @@
       "current_file": "tests/issue_regressions/json.rs",
       "role": "test_module",
       "action": "split_by_contract",
-      "lines": 640,
-      "sha256": "5866c22aad9f8af4a93c5e118c988c23ce9c15c6cecb3ff41ef786bd3888c940",
-      "test_declarations": 26,
+      "lines": 901,
+      "sha256": "8457cbc5dc34580f47c82aa2adea712900ce72c8f1bae66c10bffc43519c3bf4",
+      "test_declarations": 30,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -467751,9 +469115,9 @@
       "current_file": "tests/issue_regressions/json_paths.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 102,
-      "sha256": "6d27e0fd8605272b24fe11708c614dc040a8157cfe9226184d632aea44492816",
-      "test_declarations": 3,
+      "lines": 203,
+      "sha256": "27cb7b4af765d5388f855e6dfe7ec05e0de9f994514139403a3bb19b513d206e",
+      "test_declarations": 5,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -467766,9 +469130,9 @@
       "current_file": "tests/issue_regressions/literals.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 269,
-      "sha256": "2e1d237bc7909fcfcce600c04d2ae65a7fc3b5d3ed82880e8046374d58e9dc4b",
-      "test_declarations": 11,
+      "lines": 320,
+      "sha256": "b039015197f4c0065af04c36277dc58a2f27ccbed03bb2c3529be0a1e4cc35be",
+      "test_declarations": 12,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -467781,9 +469145,9 @@
       "current_file": "tests/issue_regressions/materialized_views.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 401,
-      "sha256": "bf9af0e104bc7e44794b998564e7a5d9b0eb6a7170dc2552a7b71e35a79ea469",
-      "test_declarations": 16,
+      "lines": 791,
+      "sha256": "e4ba64b1fa0ac25744ad9c7ed98a15256a169370eb10f47bb3ecab300c9fa5e3",
+      "test_declarations": 18,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -467903,9 +469267,9 @@
       "current_file": "tests/issue_regressions/protocol.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 88,
-      "sha256": "8e55b0395b971d8e545d4ee431471f62027eb317d5794de6159548f060b3e3e3",
-      "test_declarations": 4,
+      "lines": 120,
+      "sha256": "ba14256bb37f3ad7388bbaf86c687dbcf64ff8a5b8b7d0ec992ebcb887352c03",
+      "test_declarations": 5,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -467993,9 +469357,9 @@
       "current_file": "tests/issue_regressions/routines.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 308,
-      "sha256": "86697521f7905e73251636b4f7130b6a340abfa17f004881a06b36e0fc65fda9",
-      "test_declarations": 14,
+      "lines": 340,
+      "sha256": "9d4d44608bb9bf2e3534ae5129ea08b6e3df0eda85256b33e27401c0a247c298",
+      "test_declarations": 15,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -468038,9 +469402,9 @@
       "current_file": "tests/issue_regressions/search.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 326,
-      "sha256": "8565cad75f42e44c02e2c489a9fcef3e5ddcf1ba18e3a31498e0c1a5943844a1",
-      "test_declarations": 7,
+      "lines": 458,
+      "sha256": "19992b6d96df5d96078b8f569eeba4ed96f63b12f705ce113217a224cbc9b4fc",
+      "test_declarations": 9,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -468067,14 +469431,15 @@
     {
       "current_file": "tests/issue_regressions/set_functions.rs",
       "role": "test_module",
-      "action": "move_with_module_alias",
-      "lines": 275,
-      "sha256": "66fc9846aa6829ae1c033889b8d658a46855fa36aa94fa218e62c4752703f2b6",
-      "test_declarations": 10,
+      "action": "split_by_contract",
+      "lines": 358,
+      "sha256": "561270cc0966ebd3a49a7878d33a98664f33ced6c92ced25a907e17b10895966",
+      "test_declarations": 12,
       "registered_suites": [
         "pgwire_types"
       ],
       "destinations": [
+        "tests/pgwire_types/aggregates/json/set_functions.rs",
         "tests/pgwire_types/routines/set_functions.rs"
       ],
       "line_limit": 1000
@@ -468113,9 +469478,9 @@
       "current_file": "tests/issue_regressions/subqueries.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 459,
-      "sha256": "9ac9761041a5b539ca43c60ae6b45a682775a187cad5066e3936f69a30bb57b4",
-      "test_declarations": 13,
+      "lines": 652,
+      "sha256": "3ebb5e91a5bda75a666d5c504ee47989911b1c62d73db963e8a4858ab72cb9c7",
+      "test_declarations": 17,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -474420,9 +475785,9 @@
       "current_file": "tests/pgwire_extended/parameters/aliased_returning_parameters.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 60,
-      "sha256": "b466ee39d0ef9257ed733d4e34657666b87360f0fad18ff7313930acbc367f3a",
-      "test_declarations": 1,
+      "lines": 232,
+      "sha256": "3d0e92ea6a72647fd5cc6be0b87bf8465c63e969ff7decb4098fa260a1a0f8c0",
+      "test_declarations": 3,
       "registered_suites": [
         "pgwire_extended"
       ],
@@ -474886,9 +476251,9 @@
       "current_file": "tests/pgwire_extended/parameters/write_parameters.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 326,
-      "sha256": "03af8b5dacd1a2e55952f8a3b0c1853932e09b67963d02b4ee059a5b0f7fb111",
-      "test_declarations": 6,
+      "lines": 446,
+      "sha256": "3a8ea9a849d48e379577d23e297c0d970153ec23e861d0cf824a030e2ec9cb22",
+      "test_declarations": 8,
       "registered_suites": [
         "pgwire_extended"
       ],
@@ -475336,9 +476701,9 @@
       "current_file": "tests/pgwire_extended/protocol/exact_numeric_literals.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 192,
-      "sha256": "ee9ac87ed6a97c9a9199774aad4b2330dcd47f3a8d1730bdfdb3d8d2e53896c4",
-      "test_declarations": 7,
+      "lines": 422,
+      "sha256": "e4937d975c2650b6255b4f6de2a93049c75bf9c740b7a7643e84100554adeaa9",
+      "test_declarations": 10,
       "registered_suites": [
         "pgwire_extended"
       ],
@@ -475833,9 +477198,9 @@
       "current_file": "tests/pgwire_extended/results/search_result_types.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 42,
-      "sha256": "646d45bf9bbe5b7f2dbcfdf0ba6717b8571f9883ebaf2cdd08ec3b2f1b5448b3",
-      "test_declarations": 1,
+      "lines": 107,
+      "sha256": "8efef16e52e8db436d81bce1509c3fb7b76e17fd20bb580f640dcb1923dabbe3",
+      "test_declarations": 2,
       "registered_suites": [
         "pgwire_extended"
       ],
@@ -478760,9 +480125,9 @@
       "current_file": "tests/pgwire_extended/types/json/operators/errors.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 240,
-      "sha256": "f9e74ffd29813d7f800b5af2c0bc38d95b68a02038e4b34df46f79dea58e731f",
-      "test_declarations": 3,
+      "lines": 290,
+      "sha256": "9b870b78521ede584d991ea43ed45e06bd67ccbe336c9a832d9c6df16c23373b",
+      "test_declarations": 4,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -479043,9 +480408,9 @@
       "current_file": "tests/pgwire_extended/types/json/table_functions/json_elements_values.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 249,
-      "sha256": "85445642ab901f9e506b89ededaf0c3a1835ae36c43d85d90395babb1ef7f304",
-      "test_declarations": 13,
+      "lines": 276,
+      "sha256": "fe014f6c19c8b010e771079d80c6a4ffadb4272da834273b4b7e729b09ba1139",
+      "test_declarations": 14,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -483644,9 +485009,9 @@
       "current_file": "tests/sql_mutations/dml/quoted_with_sources.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 221,
-      "sha256": "88dae24df40d92663dc168a7580b2c1587738d1312cac66540c282e23e0ea96c",
-      "test_declarations": 3,
+      "lines": 306,
+      "sha256": "3151845ebbb8f7b28f1b0f310adce93a0be8ac55d32a59954a4c68b8bae14ad1",
+      "test_declarations": 5,
       "registered_suites": [
         "sql_mutations"
       ],
@@ -483794,8 +485159,8 @@
       "current_file": "tests/sql_mutations/dml/with_query_column_types.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 348,
-      "sha256": "5fbba78294abdee25bdd09c83ff7fa418d1e3e4801d48a138925dbb14d4eaff4",
+      "lines": 355,
+      "sha256": "9fa651dbae2936248be1b372598486a255090a141fa03b190cfc36a826a343bd",
       "test_declarations": 7,
       "registered_suites": [
         "sql_mutations"
@@ -484785,9 +486150,9 @@
       "current_file": "tests/sql_mutations/types/array_common_types.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 491,
-      "sha256": "a285bba4daed177a0ddb9047cfd2529dc34d2b24c0c22909017da2c683aeb4fd",
-      "test_declarations": 13,
+      "lines": 744,
+      "sha256": "4956285ba9db442be12be2e6d3d1df777179ad64452c598df4060839d2170dd7",
+      "test_declarations": 19,
       "registered_suites": [
         "sql_mutations"
       ],

@@ -6,8 +6,8 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 | --- | ---: |
 | Files under `tests/` | 2312 |
 | Rust files | 2280 |
-| Rust test declarations | 14770 |
-| Static Rust registration instances | 14807 |
+| Rust test declarations | 14814 |
+| Static Rust registration instances | 14851 |
 | Cargo test targets | 46 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -52,9 +52,9 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [parser_types](inventory/parser_types.md) | 406 | 0 |
 | [pgwire_catalogs](inventory/pgwire_catalogs.md) | 605 | 0 |
 | [pgwire_core](inventory/pgwire_core.md) | 207 | 0 |
-| [pgwire_extended](inventory/pgwire_extended.md) | 1487 | 0 |
+| [pgwire_extended](inventory/pgwire_extended.md) | 1495 | 0 |
 | [pgwire_grammar](inventory/pgwire_grammar.md) | 1252 | 8 |
-| [pgwire_types](inventory/pgwire_types.md) | 1857 | 0 |
+| [pgwire_types](inventory/pgwire_types.md) | 1885 | 0 |
 | [planner_controls](inventory/planner_controls.md) | 145 | 0 |
 | [query_scan_controls](inventory/query_scan_controls.md) | 63 | 3 |
 | [relational_qualification](inventory/relational_qualification.md) | 78 | 0 |
@@ -63,7 +63,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [sql_contextual_literals](inventory/sql_contextual_literals.md) | 7 | 0 |
 | [sql_derived_sources](inventory/sql_derived_sources.md) | 18 | 0 |
 | [sql_exists_subqueries](inventory/sql_exists_subqueries.md) | 87 | 0 |
-| [sql_mutations](inventory/sql_mutations.md) | 1601 | 0 |
+| [sql_mutations](inventory/sql_mutations.md) | 1609 | 0 |
 | [sql_queries](inventory/sql_queries.md) | 2519 | 0 |
 | [sql_relation_identifiers](inventory/sql_relation_identifiers.md) | 8 | 0 |
 | [sql_set_operations](inventory/sql_set_operations.md) | 15 | 0 |

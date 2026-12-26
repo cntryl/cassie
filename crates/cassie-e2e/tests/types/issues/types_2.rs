@@ -295,7 +295,7 @@ fn should_use_the_type_of_the_whole_expression_for_every_branch_type() {
 
 /// Refs #2408.
 #[test]
-fn should_use_the_decimal_type_of_a_mixed_expression_in_writes_as_well_as_checks() {
+fn should_use_the_decimal_type_of_a_mixed_expression_in_writes() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE t (id INT PRIMARY KEY, n INT, m NUMERIC)",
@@ -314,6 +314,21 @@ fn should_use_the_decimal_type_of_a_mixed_expression_in_writes_as_well_as_checks
         )
         .completes("MERGE 1"),
         sql("SELECT m = 3.5 FROM t").returns(&["t"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2516 for the check and #2007 for the defaults.
+#[test]
+fn should_use_the_decimal_type_of_a_mixed_expression_in_checks_as_well_as_defaults() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
         sql("CREATE TABLE ck (n INT CHECK (greatest(n, 1.5) / 2 = 3.5))").completes("CREATE TABLE"),
         sql("INSERT INTO ck VALUES (7)").completes("INSERT 0 1"),
         sql(

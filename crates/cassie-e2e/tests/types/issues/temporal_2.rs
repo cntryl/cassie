@@ -111,7 +111,37 @@ fn should_join_every_pair_of_temporal_types_of_derived_tables_with_using() {
 
 /// Refs #2429.
 #[test]
-fn should_keep_the_rows_of_natural_or_outer_joins_of_both_timestamp_types() {
+fn should_keep_the_rows_of_a_left_join_of_both_timestamp_types_in_each_zone() {
+    // Arrange
+    let mut database = Database::with(&[
+        "SET TIME ZONE 'UTC'",
+        "CREATE TABLE k1 (k TIMESTAMP, a INT)",
+        "CREATE TABLE k2 (k TIMESTAMPTZ, b INT)",
+        "INSERT INTO k1 VALUES ('2026-01-02 00:00', 1), ('2026-01-05 00:00', 3)",
+        "INSERT INTO k2 VALUES ('2026-01-02 00:00', 2), ('2026-01-07 00:00', 4)",
+    ]);
+    let script = [
+        sql("SELECT a, b, k FROM k1 LEFT JOIN k2 USING (k) ORDER BY a").returns(&[
+            "1|2|2026-01-02 00:00:00+00",
+            "3|NULL|2026-01-05 00:00:00+00",
+        ]),
+        sql("SET TIME ZONE 'Asia/Tokyo'").completes("SET"),
+        sql("SELECT a, b, k FROM k1 LEFT JOIN k2 USING (k) ORDER BY a").returns(&[
+            "1|NULL|2026-01-02 00:00:00+09",
+            "3|NULL|2026-01-05 00:00:00+09",
+        ]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2207 for the natural join and #2254 for the full join.
+#[test]
+fn should_keep_the_rows_of_natural_or_full_joins_of_both_timestamp_types() {
     // Arrange
     let mut database = Database::with(&[
         "SET TIME ZONE 'UTC'",
@@ -122,10 +152,6 @@ fn should_keep_the_rows_of_natural_or_outer_joins_of_both_timestamp_types() {
     ]);
     let script = [
         sql("SELECT a, b FROM k1 NATURAL JOIN k2").returns(&["1|2"]),
-        sql("SELECT a, b, k FROM k1 LEFT JOIN k2 USING (k) ORDER BY a").returns(&[
-            "1|2|2026-01-02 00:00:00+00",
-            "3|NULL|2026-01-05 00:00:00+00",
-        ]),
         sql("SELECT a, b, k FROM k1 FULL JOIN k2 USING (k) ORDER BY k").returns(&[
             "1|2|2026-01-02 00:00:00+00",
             "3|NULL|2026-01-05 00:00:00+00",

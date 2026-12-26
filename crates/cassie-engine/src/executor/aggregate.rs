@@ -248,7 +248,7 @@ pub(crate) fn internal_char_columns(
     } else if query_source_is_relation(source, "pg_catalog.pg_constraint") {
         &["contype"]
     } else if query_source_is_relation(source, "pg_catalog.pg_proc") {
-        &["prokind"]
+        &["prokind", "provolatile", "proparallel"]
     } else {
         &[]
     }

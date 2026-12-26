@@ -104,9 +104,11 @@ impl Walk<'_> {
             let owner = self
                 .level_of(name, local)
                 .and_then(|depth| self.enclosing.get(depth));
-            if let Some(data_type) =
-                owner.and_then(|level| columns::type_of(name, &self.relations(level)))
-            {
+            let data_type = owner.and_then(|level| {
+                columns::type_of(name, &self.relations(level))
+                    .or_else(|| self.inferred_type(name, level))
+            });
+            if let Some(data_type) = data_type {
                 *expr = Expr::Cast {
                     expr: Box::new(Expr::Column(std::mem::take(name))),
                     data_type,
@@ -117,6 +119,24 @@ impl Walk<'_> {
             return Ok(());
         }
         expr.try_visit_children_mut(|child| self.carry_value_columns(child, local))
+    }
+
+    /// The type of the column `name` of a derived table or `WITH` query of
+    /// `level`, which only its expressions tell.
+    fn inferred_type(&self, name: &str, level: &Level) -> Option<DataType> {
+        let column = Expr::Column(name.to_owned());
+        let ctes = self.sources(level.ctes).ctes;
+        level.sources.iter().find_map(|source| {
+            super::super::coalesce_results::ResultTypes::for_scope(
+                source,
+                ctes,
+                self.catalog,
+                self.context,
+                &std::collections::HashMap::new(),
+            )
+            .ok()?
+            .expression_type(&column)
+        })
     }
 
     /// The row that `name` stands for in a subquery, by the name of the one

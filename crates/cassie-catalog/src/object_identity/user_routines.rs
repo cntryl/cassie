@@ -10,6 +10,7 @@ use crate::catalog::{parse_name, ParsedName, DEFAULT_SCHEMA};
 use crate::object_identity::{builtin_type_oid, quote_identifier, signature};
 use cassie_core::catalog::identifier::qualified_name;
 use cassie_core::types::{DataType, ObjectIdKind, ObjectIdentifierError};
+use cassie_sql::routine_declarations::Volatility;
 
 const PG_CATALOG: &str = "pg_catalog";
 const FUNCTION_KIND: char = 'f';
@@ -30,6 +31,10 @@ pub struct RoutineDescription {
     pub return_type: u32,
     /// `pg_get_function_result`; `None` for a procedure.
     pub result: Option<String>,
+    /// `pg_proc.provolatile`; a procedure is volatile.
+    pub volatility: char,
+    /// `pg_proc.prosrc`: the text of the body.
+    pub body: String,
 }
 
 /// One routine a name can denote.
@@ -127,17 +132,22 @@ impl ObjectScope<'_> {
     #[must_use]
     pub fn described_routines(&self) -> Vec<RoutineDescription> {
         let functions = self.catalog.list_functions().into_iter().map(|function| {
-            let result = Some(function.return_type);
-            (function.name, function.args, function.object_id, result)
+            let volatility = match function.volatility {
+                Volatility::Immutable => 'i',
+                Volatility::Stable => 's',
+                Volatility::Volatile => 'v',
+            };
+            let about = (Some(function.return_type), volatility, function.body);
+            (function.name, function.args, function.object_id, about)
         });
-        let procedures = self
-            .catalog
-            .list_procedures()
-            .into_iter()
-            .map(|procedure| (procedure.name, procedure.args, procedure.object_id, None));
+        let procedures = self.catalog.list_procedures().into_iter().map(|procedure| {
+            let about = (None, 'v', procedure.body);
+            (procedure.name, procedure.args, procedure.object_id, about)
+        });
         functions
             .chain(procedures)
-            .filter_map(|(canonical, arguments, object_id, result)| {
+            .filter_map(|(canonical, arguments, object_id, about)| {
+                let (result, volatility, body) = about;
                 let (schema, name) = self.routine_location(&canonical)?;
                 let arguments = arguments
                     .iter()
@@ -165,6 +175,8 @@ impl ObjectScope<'_> {
                         .as_ref()
                         .map_or(VOID_TYPE_OID, |result| self.data_type_oid(result)),
                     result: result.as_ref().map(|result| self.type_label(result)),
+                    volatility,
+                    body,
                 })
             })
             .collect()

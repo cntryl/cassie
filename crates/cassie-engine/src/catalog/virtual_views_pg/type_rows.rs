@@ -78,6 +78,13 @@ pub(super) fn type_row_with_oid(
         int_value("typrelid", 0),
         int_value("typcollation", super::collation::type_oid(data_type)),
         ("typdefault".into(), crate::types::Value::Null),
+        int_value(
+            "typowner",
+            cassie_catalog::virtual_views::pg::postgres_role_oid(),
+        ),
+        ("typacl".into(), crate::types::Value::Null),
+        // `pg_type` itself, for the joins of clients with `pg_description`.
+        int_value("tableoid", 1247),
     ]
 }
 

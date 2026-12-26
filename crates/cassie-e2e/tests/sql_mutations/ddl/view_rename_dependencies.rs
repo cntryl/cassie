@@ -613,6 +613,34 @@ fn should_restore_renamed_relation_view_state_after_local_restart() {
     reopened.shutdown();
 }
 
+/// Refs #2415.
+#[test]
+fn should_rename_a_column_under_a_wildcard_view_with_a_subquery() {
+    // Arrange
+    let fixture = sql_fixture(
+        "rename-column-wildcard-subquery",
+        &[
+            "CREATE TABLE rename_source (id INT, n INT)",
+            "CREATE TABLE join_source (other_id INT)",
+            "INSERT INTO rename_source VALUES (1, 5)",
+            "INSERT INTO join_source VALUES (1)",
+            "CREATE VIEW rv AS SELECT * FROM rename_source AS r \
+             WHERE EXISTS (SELECT 1 FROM join_source j WHERE j.other_id = r.id)",
+        ],
+    );
+
+    // Act
+    fixture
+        .execute("ALTER TABLE rename_source RENAME COLUMN n TO renamed_n")
+        .expect("the view names its columns");
+
+    // Assert
+    assert_eq!(
+        fixture.rows("SELECT n FROM rv"),
+        vec![vec![Value::Int64(5)]]
+    );
+}
+
 #[test]
 fn should_reject_a_column_rename_atomically_for_an_unsafe_wildcard_view() {
     // Arrange
@@ -623,8 +651,8 @@ fn should_reject_a_column_rename_atomically_for_an_unsafe_wildcard_view() {
             "CREATE TABLE join_source (other_id INT)",
             "INSERT INTO rename_source VALUES (1, 5)",
             "INSERT INTO join_source VALUES (1)",
-            "CREATE VIEW rv AS SELECT * FROM rename_source AS r \
-             WHERE EXISTS (SELECT 1 FROM join_source j WHERE j.other_id = r.id)",
+            "CREATE VIEW rv AS SELECT * FROM (SELECT * FROM rename_source) AS r \
+             JOIN join_source j ON j.other_id = r.id",
             "CREATE VIEW rv_safe AS SELECT n FROM rename_source",
         ],
     );

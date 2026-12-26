@@ -319,6 +319,11 @@ run against these additions:
 - `pg_conversion` is empty. `pg_available_extensions()` returns name, default
   version and comment.
 - `pg_table_size` returns NULL: relation sizes are not tracked.
+- For the list commands with `+`, `pg_proc` also has `proowner`, `provolatile`,
+  `proparallel`, `prosecdef`, `proleakproof`, `prosrc` and `proacl`, and
+  `pg_type` has `typowner`, `typacl` and `tableoid`. `provolatile` and
+  `proparallel` are NULL for built-in functions, whose values are not
+  recorded. `tableoid` is an ordinary column here, so `SELECT *` lists it.
 
 ### One column number (#2083)
 

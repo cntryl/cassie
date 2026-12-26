@@ -172,14 +172,21 @@ fn apply_single_window(
     let function_name = validated_window_function_name(function)?;
     let mut partitions = partition_window_rows(rows, function, context)?;
     let linear = linear_fold::select(rows, function, source, context)?;
-    let (values, mut values_memory) = evaluate_window_values(
-        rows,
-        function,
-        &function_name,
-        &mut partitions,
-        linear,
-        context,
-    )?;
+    let mut evaluate = |context: &WindowExecutionContext<'_>| {
+        evaluate_window_values(
+            rows,
+            function,
+            &function_name,
+            &mut partitions,
+            linear,
+            context,
+        )
+    };
+    let (values, mut values_memory) = if linear.is_some() {
+        evaluate(context)?
+    } else {
+        aggregate::with_inputs_once(function, context, evaluate)?
+    };
     drop(partitions);
     values_memory.try_grow(
         values.len().saturating_mul(

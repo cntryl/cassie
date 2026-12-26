@@ -108,7 +108,7 @@ fn all_columns(
     alias_semantics::ordered_fields(fields, aliases).map_err(alias_resolution_error)
 }
 
-fn namespaces(
+pub(super) fn namespaces(
     source: &QuerySource,
     catalog: &Catalog,
     scope: &CteScope<'_>,
@@ -659,7 +659,7 @@ fn needs_namespace_lowering(select: &SelectStatement, _catalog: &Catalog) -> boo
     has_alias(&select.source) || has_qualified_wildcard || generated_wildcard || carried_wildcard
 }
 
-fn qualified_wildcard_namespace<'a>(
+pub(super) fn qualified_wildcard_namespace<'a>(
     name: &str,
     spaces: &'a [Namespace],
 ) -> Result<&'a Namespace, CassieError> {

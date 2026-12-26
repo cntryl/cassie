@@ -91,7 +91,7 @@ pub(super) fn bind_create_view(
         ));
     };
 
-    let select_list = select.projection.clone();
+    let written = select.clone();
     let bound = bind_select(*select, catalog, &super::CteScope::default(), context)?;
     if select_contains_parameters(&bound) {
         return Err(CassieError::Planner(
@@ -102,10 +102,12 @@ pub(super) fn bind_create_view(
     let mut schema = super::output_names::relation_schema(&bound, catalog, context)?;
     super::column_list::name_view_query_columns(
         &mut statement.column_names,
-        (&select_list, &bound),
+        (&written.projection, &bound),
         &schema,
         catalog,
     );
+    let body =
+        super::view_stars::written_out(&body, &written, &schema, catalog, context).unwrap_or(body);
     validate_and_rename_view_schema(&mut schema, &statement.column_names)?;
 
     statement.name = name;

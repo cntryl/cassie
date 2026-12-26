@@ -209,6 +209,23 @@ const TARGET_ONLY: [Write; 4] = [
     ),
 ];
 
+const MIXED_TARGETS: [Write; 2] = [
+    (
+        "UPDATE t SET f = ARRAY[1.5, $1]",
+        &["2.25"],
+        &[NUMERIC],
+        F,
+        "{1.5,2.25}",
+    ),
+    (
+        "INSERT INTO t (id, f) VALUES (2, ARRAY[1.5, $1])",
+        &["2.25"],
+        &[NUMERIC],
+        "SELECT f FROM t WHERE id = 2",
+        "{1.5,2.25}",
+    ),
+];
+
 /// Text elements, and those that another context has typed already.
 const TEXTS: [Write; 6] = [
     (
@@ -284,6 +301,19 @@ fn should_type_a_parameter_in_an_array_of_an_insert() {
 fn should_type_a_lone_array_parameter_from_its_write_target() {
     // Arrange
     let writes = &TARGET_ONLY;
+
+    // Act
+    let outcomes = write(writes);
+
+    // Assert
+    assert_eq!(outcomes, expected(writes));
+}
+
+/// Refs #2346.
+#[test]
+fn should_keep_the_common_array_element_type_before_write_target_coercion() {
+    // Arrange
+    let writes = &MIXED_TARGETS;
 
     // Act
     let outcomes = write(writes);

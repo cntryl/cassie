@@ -439,9 +439,9 @@ fn should_give_each_offered_catalog_column_the_type_of_postgresql() {
             .returns(&[r#"name|smallint|"char"|"char"|"char"|"char""#]),
         sql("SELECT pg_typeof(amname), pg_typeof(amtype) FROM pg_am LIMIT 1")
             .returns(&[r#"name|"char""#]),
-        sql("SELECT pg_typeof(indnatts), pg_typeof(indnkeyatts), pg_typeof(indkey), \
-             pg_typeof(indoption) FROM pg_index WHERE indrelid = 'typed'::regclass")
-            .returns(&["smallint|smallint|int2vector|int2vector"]),
+        sql("SELECT pg_typeof(indnatts), pg_typeof(indnkeyatts) FROM pg_index \
+             WHERE indrelid = 'typed'::regclass")
+            .returns(&["smallint|smallint"]),
         sql("SELECT pg_typeof(adnum) FROM pg_attrdef WHERE adrelid = 'typed'::regclass")
             .returns(&["smallint"]),
         sql("SELECT pg_typeof(conname), pg_typeof(contype), pg_typeof(conkey) FROM \
@@ -451,6 +451,22 @@ fn should_give_each_offered_catalog_column_the_type_of_postgresql() {
 
     // Act
     let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2283.
+#[test]
+fn should_keep_pg_index_vectors_as_text() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE typed (id INT PRIMARY KEY)"]);
+    let statement = sql("SELECT pg_typeof(indkey), pg_typeof(indoption) FROM pg_index \
+                         WHERE indrelid = 'typed'::regclass")
+        .returns(&["text|text"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");

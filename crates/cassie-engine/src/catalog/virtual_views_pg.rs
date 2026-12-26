@@ -3,7 +3,7 @@ use crate::catalog::{
     local_name, relation_belongs_to_database, relation_schema_name, schema_belongs_to_database,
     Catalog, FieldConstraint, IndexMeta,
 };
-use crate::types::{DataType, Value};
+use crate::types::{DataType, ExtendedType, TypedValue, Value};
 use cassie_storage::adapter::Midge;
 
 use super::VirtualRow;
@@ -44,7 +44,7 @@ pub(super) fn namespace_schema() -> Vec<(String, DataType)> {
     vec![
         oid("oid"),
         ("nspname".to_owned(), DataType::Name),
-        int("nspowner"),
+        oid("nspowner"),
         text_array("nspacl"),
     ]
 }
@@ -52,17 +52,20 @@ pub(super) fn namespace_schema() -> Vec<(String, DataType)> {
 pub(super) fn class_schema() -> Vec<(String, DataType)> {
     vec![
         oid("oid"),
-        text("relname"),
+        ("relname".to_owned(), DataType::Name),
         ("relkind".to_owned(), DataType::Char { length: Some(1) }),
         oid("relam"),
         oid("relnamespace"),
         int("relnamespace_oid"),
         oid("reltoastrelid"),
         oid("reltype"),
-        int("relowner"),
+        oid("relowner"),
         bool("relhasindex"),
         text("relpersistence"),
-        int("reltuples"),
+        (
+            "reltuples".to_owned(),
+            DataType::Extended(ExtendedType::Real),
+        ),
         text_array("relacl"),
         text("reloptions"),
         ("relchecks".to_owned(), DataType::SmallInt),
@@ -79,14 +82,18 @@ pub(super) fn class_schema() -> Vec<(String, DataType)> {
 }
 
 pub(super) fn access_method_schema() -> Vec<(String, DataType)> {
-    vec![oid("oid"), text("amname"), text("amtype")]
+    vec![
+        oid("oid"),
+        ("amname".to_owned(), DataType::Name),
+        ("amtype".to_owned(), DataType::Char { length: Some(1) }),
+    ]
 }
 
 pub(super) fn attribute_schema() -> Vec<(String, DataType)> {
     vec![
         oid("attrelid"),
         int("attrelid_oid"),
-        text("attname"),
+        ("attname".to_owned(), DataType::Name),
         ("attnum".to_owned(), DataType::SmallInt),
         oid("atttypid"),
         bool("attnotnull"),
@@ -98,7 +105,7 @@ pub(super) fn attribute_schema() -> Vec<(String, DataType)> {
         text("attstorage"),
         text("attcompression"),
         oid("attcollation"),
-        int("attstattarget"),
+        ("attstattarget".to_owned(), DataType::SmallInt),
         text_array("attacl"),
     ]
 }
@@ -122,8 +129,8 @@ pub(super) fn index_schema() -> Vec<(String, DataType)> {
         bool("indisprimary"),
         bool("indnullsnotdistinct"),
         text("indkey"),
-        int("indnatts"),
-        int("indnkeyatts"),
+        ("indnatts".to_owned(), DataType::SmallInt),
+        ("indnkeyatts".to_owned(), DataType::SmallInt),
         text("indoption"),
         bool("indisvalid"),
         bool("indisready"),
@@ -138,7 +145,7 @@ pub(super) fn attrdef_schema() -> Vec<(String, DataType)> {
     vec![
         oid("adrelid"),
         int("adrelid_oid"),
-        int("adnum"),
+        ("adnum".to_owned(), DataType::SmallInt),
         text("adbin"),
         text("adsrc"),
     ]
@@ -147,9 +154,9 @@ pub(super) fn attrdef_schema() -> Vec<(String, DataType)> {
 pub(super) fn type_schema() -> Vec<(String, DataType)> {
     vec![
         oid("oid"),
-        text("typname"),
+        ("typname".to_owned(), DataType::Name),
         oid("typnamespace"),
-        int("typlen"),
+        ("typlen".to_owned(), DataType::SmallInt),
         bool("typbyval"),
         text("typtype"),
         text("typcategory"),
@@ -574,7 +581,10 @@ fn class_row(
                 "p"
             },
         ),
-        int_value("reltuples", 0),
+        (
+            "reltuples".into(),
+            Value::Typed(TypedValue::Real(0.0)),
+        ),
         (
             "relacl".into(),
             acl::table_acl(catalog, current_database, name, kind),

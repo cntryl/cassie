@@ -69,10 +69,10 @@ pub(super) fn referential_constraints_schema() -> Vec<(String, DataType)> {
 pub(super) fn pg_constraint_schema() -> Vec<(String, DataType)> {
     vec![
         int("oid"),
-        text("conname"),
+        ("conname".to_owned(), DataType::Name),
         super::virtual_views_pg::oid("conrelid"),
         int("conrelid_oid"),
-        text("contype"),
+        ("contype".to_owned(), DataType::Char { length: Some(1) }),
         super::virtual_views_pg::oid("conindid"),
         int("conindid_oid"),
         super::virtual_views_pg::oid("connamespace"),

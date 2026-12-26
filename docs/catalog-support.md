@@ -322,6 +322,10 @@ session has dropped or renamed since. Its stored row layout is gone then, so
 its columns are numbered by position, which differs from the numbers above when
 the table had lost a column before (#2281).
 
+`pg_index.indkey` and `indoption` remain `text` in Cassie; PostgreSQL 18.6
+defines both as `int2vector`. Cassie does not provide generic `int2vector`
+support (#2283).
+
 ### Constraint rows (#2084)
 
 `pg_constraint` has one row for each constraint; `conkey` of a primary key or

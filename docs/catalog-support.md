@@ -274,10 +274,19 @@ kinds are ineligible. An unknown numeric relation OID or SQL NULL returns
 SQL NULL. These lookups use the session's database and relation identities.
 
 For this workflow `pg_class.relreplident` exposes the one-character replica
-identity code as `text` (OID 25). PostgreSQL declares its internal `"char"`
-type (OID 18). Cassie exposes the absent `relpartbound` as nullable `text`
-(OID 25); PostgreSQL uses `pg_node_tree` (OID 194). The psql client receives
-the replica identity code and a SQL NULL partition bound for a plain table.
+identity code with direct result metadata and `pg_typeof` identity `"char"`
+(OID 18), while a parameter compared with it is inferred as `text` (OID 25).
+Cassie has no separate SQL type for PostgreSQL's internal `"char"`. The
+offered `pg_class.relkind`, `pg_constraint.contype`, and `pg_am.amtype` fields
+use Cassie's existing `bpchar` type (OID 1042) for parameter inference, while
+direct result metadata and `pg_typeof` preserve internal `"char"` (OID 18).
+The other offered internal-char fields (`pg_class.relpersistence`, the
+`pg_attribute` identity/generated/storage/compression fields, the `pg_type`
+kind/category/delimiter/alignment fields, and `pg_proc.prokind`) use `text`
+(OID 25) for parameter inference while direct results preserve OID 18.
+Cassie exposes the absent `relpartbound` as nullable `text` (OID 25);
+PostgreSQL uses `pg_node_tree` (OID 194). The psql client receives the replica
+identity code and a SQL NULL partition bound for a plain table.
 
 ### psql 18 list commands (#2135)
 
@@ -321,6 +330,10 @@ In a `REPEATABLE READ` transaction the views keep listing a table that another
 session has dropped or renamed since. Its stored row layout is gone then, so
 its columns are numbered by position, which differs from the numbers above when
 the table had lost a column before (#2281).
+
+`pg_index.indkey` and `indoption` remain `text` in Cassie; PostgreSQL 18.6
+defines both as `int2vector`. Cassie does not provide generic `int2vector`
+support (#2283).
 
 ### Constraint rows (#2084)
 

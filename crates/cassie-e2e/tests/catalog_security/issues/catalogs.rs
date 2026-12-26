@@ -441,12 +441,54 @@ fn should_give_each_offered_catalog_column_the_type_of_postgresql() {
             .returns(&[r#"name|"char""#]),
         sql("SELECT pg_typeof(indnatts), pg_typeof(indnkeyatts), pg_typeof(indkey), \
              pg_typeof(indoption) FROM pg_index WHERE indrelid = 'typed'::regclass")
-            .returns(&["smallint|smallint|int2vector|int2vector"]),
+            .returns(&["smallint|smallint|text|text"]),
         sql("SELECT pg_typeof(adnum) FROM pg_attrdef WHERE adrelid = 'typed'::regclass")
             .returns(&["smallint"]),
         sql("SELECT pg_typeof(conname), pg_typeof(contype), pg_typeof(conkey) FROM \
              pg_constraint WHERE conrelid = 'typed'::regclass AND contype = 'p'")
             .returns(&[r#"name|"char"|smallint[]"#]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2283.
+#[test]
+fn should_keep_pg_index_vectors_as_text() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE typed (id INT PRIMARY KEY)"]);
+    let statement = sql("SELECT pg_typeof(indkey), pg_typeof(indoption) FROM pg_index \
+                         WHERE indrelid = 'typed'::regclass")
+        .returns(&["text|text"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2283.
+#[test]
+fn should_keep_parameter_inference_distinct_from_catalog_pg_typeof() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE typed (id INT PRIMARY KEY)"]);
+    let script = [
+        sql("SELECT 1 FROM pg_class WHERE relkind = $1")
+            .parameter_types(&[1042])
+            .bind(&["r"])
+            .returns(&["1"]),
+        sql("SELECT 1 FROM pg_attribute WHERE attrelid = 'typed'::regclass AND attidentity = $1")
+            .parameter_types(&[25])
+            .bind(&[""])
+            .returns(&["1"]),
+        sql("SELECT amtype FROM pg_am LIMIT 1")
+            .types(&[18])
+            .returns(&["t"]),
     ];
 
     // Act

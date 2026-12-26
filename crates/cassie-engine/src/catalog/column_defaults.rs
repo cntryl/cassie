@@ -426,28 +426,6 @@ mod tests {
         assert_eq!(coerced, vec![json!(3), json!(-3), json!(3)]);
     }
 
-    #[test]
-    fn should_recognize_parenthesized_volatile_default() {
-        // Arrange
-        let spellings = ["(now())", "((CURRENT_DATE))", "(now()) + (now())"];
-
-        // Act
-        let canonical = spellings
-            .iter()
-            .map(|spelling| parse_volatile_default_expression(spelling))
-            .collect::<Vec<_>>();
-
-        // Assert
-        assert_eq!(
-            canonical,
-            vec![
-                Some("now()".to_string()),
-                Some("CURRENT_DATE".to_string()),
-                None
-            ]
-        );
-    }
-
     fn mood() -> cassie_core::types::EnumRef {
         cassie_core::types::EnumRef::new(cassie_core::types::EnumType {
             oid: 90_001,

@@ -145,3 +145,42 @@ fn should_refuse_a_type_change_of_a_column_that_the_same_statement_adds() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2329.
+#[test]
+fn should_leave_the_table_unchanged_when_an_added_column_is_also_dropped() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE w (a INT)", "INSERT INTO w VALUES (1)"]);
+    let script = [
+        sql("ALTER TABLE w ADD COLUMN c INT, DROP COLUMN c").fails("42703"),
+        sql("SELECT column_name FROM information_schema.columns WHERE table_name = 'w'")
+            .returns(&["a"]),
+        sql("SELECT * FROM w").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2329.
+#[test]
+fn should_replace_a_column_that_one_statement_drops_as_well_as_adds() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE w (a INT, c INT)",
+        "INSERT INTO w VALUES (1, 2)",
+    ]);
+    let script = [
+        sql("ALTER TABLE w ADD COLUMN c TEXT, DROP COLUMN c").completes("ALTER TABLE"),
+        sql("SELECT a, c, pg_typeof(c) FROM w").returns(&["1|NULL|text"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

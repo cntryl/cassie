@@ -107,3 +107,33 @@ fn should_keep_builtin_and_existing_function_results_after_a_wait() {
     let expected = CONTROL_WRITES.map(|write| (write, (false, expected_value.clone())));
     assert_eq!(outcomes, expected, "(write, (refused, values of t))");
 }
+
+/// Refs #2126. Control: a function that is still there keeps its result, also
+/// when another function was dropped during the wait.
+#[test]
+fn should_store_a_waiting_write_whose_function_still_exists() {
+    // Arrange
+    let meanwhile = [
+        "CREATE FUNCTION unrelated() RETURNS INT AS \"abs(-1)\"",
+        "DROP FUNCTION unrelated",
+    ];
+
+    // Act
+    let outcomes = with_wire_fixture(|fixture| async move {
+        prepare(&fixture).await;
+        let mut outcomes = Vec::new();
+        for write in WRITES {
+            outcomes.push((write, outcome(&fixture, write, &meanwhile).await));
+        }
+        outcomes
+    });
+
+    // Assert
+    let stored: Rows = vec![vec![Some("9".to_owned())]];
+    let expected = [
+        (WRITES[0], (false, stored.clone())),
+        (WRITES[1], (false, stored)),
+        (WRITES[2], (false, Rows::new())),
+    ];
+    assert_eq!(outcomes, expected, "(write, (refused, values of t))");
+}

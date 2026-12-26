@@ -252,3 +252,108 @@ mod issue_behavior_vector_clusters;
 mod issue_behavior_vector_reach;
 #[path = "issue_behavior/vector_rebuild.rs"]
 mod issue_behavior_vector_rebuild;
+
+#[path = "issue_behavior/activity_views.rs"]
+mod issue_behavior_activity_views;
+
+#[path = "issue_behavior/advisory_locks.rs"]
+mod issue_behavior_advisory_locks;
+
+#[path = "issue_behavior/binary_floats.rs"]
+mod issue_behavior_binary_floats;
+
+#[path = "issue_behavior/bounded_reads.rs"]
+mod issue_behavior_bounded_reads;
+
+#[path = "issue_behavior/bounded_work.rs"]
+mod issue_behavior_bounded_work;
+
+#[path = "issue_behavior/client_sessions.rs"]
+mod issue_behavior_client_sessions;
+
+#[path = "issue_behavior/column_vector_shapes.rs"]
+mod issue_behavior_column_vector_shapes;
+
+#[path = "issue_behavior/copy_batches.rs"]
+mod issue_behavior_copy_batches;
+
+#[path = "issue_behavior/copy_export.rs"]
+mod issue_behavior_copy_export;
+
+#[path = "issue_behavior/dml_reads.rs"]
+mod issue_behavior_dml_reads;
+
+#[path = "issue_behavior/documentation_claims.rs"]
+mod issue_behavior_documentation_claims;
+
+#[path = "issue_behavior/embedding_batches.rs"]
+mod issue_behavior_embedding_batches;
+
+#[path = "issue_behavior/index_write_cost.rs"]
+mod issue_behavior_index_write_cost;
+
+#[path = "issue_behavior/json_storage.rs"]
+mod issue_behavior_json_storage;
+
+#[path = "issue_behavior/maintenance_batches.rs"]
+mod issue_behavior_maintenance_batches;
+
+#[path = "issue_behavior/name_restarts.rs"]
+mod issue_behavior_name_restarts;
+
+#[path = "issue_behavior/online_backup.rs"]
+mod issue_behavior_online_backup;
+
+#[path = "issue_behavior/parameter_coverage.rs"]
+mod issue_behavior_parameter_coverage;
+
+#[path = "issue_behavior/psql_commands.rs"]
+mod issue_behavior_psql_commands;
+
+#[path = "issue_behavior/read_model_restarts.rs"]
+mod issue_behavior_read_model_restarts;
+
+#[path = "issue_behavior/rest_delete_waits.rs"]
+mod issue_behavior_rest_delete_waits;
+
+#[path = "issue_behavior/schema_change_work.rs"]
+mod issue_behavior_schema_change_work;
+
+#[path = "issue_behavior/sequence_blocks.rs"]
+mod issue_behavior_sequence_blocks;
+
+#[path = "issue_behavior/storage_cost.rs"]
+mod issue_behavior_storage_cost;
+
+#[path = "issue_behavior/stored_constraints.rs"]
+mod issue_behavior_stored_constraints;
+
+#[path = "issue_behavior/stored_values_restart.rs"]
+mod issue_behavior_stored_values_restart;
+
+#[path = "issue_behavior/table_swaps.rs"]
+mod issue_behavior_table_swaps;
+
+#[path = "issue_behavior/type_changes.rs"]
+mod issue_behavior_type_changes;
+
+#[path = "issue_behavior/typed_defaults.rs"]
+mod issue_behavior_typed_defaults;
+
+#[path = "issue_behavior/write_checks.rs"]
+mod issue_behavior_write_checks;
+
+#[path = "issue_behavior/write_concurrency.rs"]
+mod issue_behavior_write_concurrency;
+
+#[path = "issue_behavior/read_memory.rs"]
+mod issue_behavior_read_memory;
+
+#[path = "issue_behavior/read_model_paths.rs"]
+mod issue_behavior_read_model_paths;
+
+#[path = "issue_behavior/scan_work.rs"]
+mod issue_behavior_scan_work;
+
+#[path = "issue_behavior/read_answers.rs"]
+mod issue_behavior_read_answers;

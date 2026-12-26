@@ -789,3 +789,157 @@ fn should_keep_columns_apart_in_a_with_query_with_a_short_column_list() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2400. `EXISTS`, a scalar subquery and a `WITH` query, in materialized and in
+/// plain views.
+#[test]
+fn should_bind_every_kind_of_subquery_of_a_view_when_it_is_created() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE g (x INT)",
+        "CREATE SCHEMA s2",
+        "CREATE TABLE s2.kk (x INT)",
+        "INSERT INTO g VALUES (1), (2)",
+        "INSERT INTO s2.kk VALUES (2)",
+        "SET search_path = s2, public",
+    ]);
+    let views = [
+        (
+            "by_exists",
+            "SELECT g.x FROM g WHERE EXISTS (SELECT 1 FROM kk WHERE kk.x = g.x)",
+        ),
+        ("by_scalar", "SELECT (SELECT max(x) FROM kk) AS x"),
+        ("by_with", "WITH w AS (SELECT x FROM kk) SELECT x FROM w"),
+    ];
+    let mut script = Vec::new();
+    for (name, query) in views {
+        script.push(
+            sql(&format!(
+                "CREATE MATERIALIZED VIEW public.m_{name} AS {query}"
+            ))
+            .completes("SELECT 1"),
+        );
+        script.push(sql(&format!("CREATE VIEW public.p_{name} AS {query}")).succeeds());
+    }
+    script.push(sql("SET search_path = public").completes("SET"));
+    for (name, _) in views {
+        script.push(
+            sql(&format!("REFRESH MATERIALIZED VIEW m_{name}"))
+                .completes("REFRESH MATERIALIZED VIEW"),
+        );
+        script.push(sql(&format!("SELECT x FROM m_{name}")).returns(&["2"]));
+        script.push(sql(&format!("SELECT x FROM p_{name}")).returns(&["2"]));
+    }
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2395. Expected types are `PostgreSQL` 19's.
+#[test]
+fn should_store_calculated_json_values_as_json_after_a_refresh() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE js (d JSON, b JSONB)",
+        r#"INSERT INTO js VALUES ('{"a": 1}', '{"a": [1, 2]}')"#,
+    ]);
+    let query = || {
+        sql("SELECT json_typeof(e), jsonb_typeof(f), jsonb_typeof(w) FROM m")
+            .returns(&["number|array|object"])
+    };
+    let script = [
+        sql(
+            "CREATE MATERIALIZED VIEW m AS SELECT d -> 'a' AS e, b -> 'a' AS f, \
+             to_jsonb(js) AS w FROM js",
+        )
+        .completes("SELECT 1"),
+        query(),
+        sql("REFRESH MATERIALIZED VIEW m").completes("REFRESH MATERIALIZED VIEW"),
+        query(),
+        sql("SELECT f FROM m").types(&[3802]).returns(&["[1, 2]"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2395. Other calculated types are stored as `CREATE TABLE AS` stores them.
+#[test]
+fn should_store_calculated_values_in_a_materialized_view_as_in_a_table() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE g (x INT)", "INSERT INTO g VALUES (1)"]);
+    let query = "SELECT ARRAY[x, 2] AS arr, DATE '2026-01-01' + x AS dt, x * 1.50 AS n, \
+                 decode('01ff', 'hex') AS by FROM g";
+    let stored = |relation: &str| {
+        sql(&format!("SELECT arr, dt, n, by FROM {relation}"))
+            .types(&[1007, 1082, 1700, 17])
+            .returns(&["{1,2}|2026-01-02|1.50|\\x01ff"])
+    };
+    let script = [
+        sql(&format!("CREATE TABLE copied AS {query}")).succeeds(),
+        sql(&format!("CREATE MATERIALIZED VIEW viewed AS {query}")).completes("SELECT 1"),
+        stored("copied"),
+        stored("viewed"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2508. The old table of a swap cannot be dropped while the view reads it.
+#[test]
+fn should_refuse_to_drop_a_renamed_table_that_a_materialized_view_reads() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE src (id INT PRIMARY KEY, v INT)",
+        "CREATE MATERIALIZED VIEW mv AS SELECT id, v FROM src",
+        "ALTER TABLE src RENAME TO src_old",
+        "CREATE TABLE src (id INT PRIMARY KEY, v INT)",
+    ]);
+    let script = [
+        sql("DROP TABLE src_old").fails("2BP01"),
+        sql("DROP TABLE src").completes("DROP TABLE"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2613. A full or partial column list of a `WITH` query as the source of a write.
+#[test]
+fn should_write_from_a_with_query_over_columns_that_differ_only_in_case() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE qc ("My Col" TEXT, "Num" INT, num INT)"#,
+        "INSERT INTO qc VALUES ('x', 1, 3)",
+        "CREATE TABLE target (a TEXT, b INT, c INT)",
+    ]);
+    let script = [
+        sql(r#"INSERT INTO target WITH p(c0) AS (SELECT * FROM qc) SELECT c0, "Num", num FROM p"#)
+            .completes("INSERT 0 1"),
+        sql(
+            "INSERT INTO target WITH p(c0, c1, c2) AS (SELECT * FROM qc) SELECT c0, c1, c2 \
+             FROM p",
+        )
+        .completes("INSERT 0 1"),
+        sql("SELECT a, b, c FROM target").returns(&["x|1|3", "x|1|3"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

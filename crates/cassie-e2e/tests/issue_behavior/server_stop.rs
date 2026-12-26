@@ -141,3 +141,29 @@ fn should_report_one_error_when_the_server_stops_before_a_later_statement() {
     assert_eq!(messages, ["C", "57014", "Z", "57P01"]);
     assert_eq!(stored, [] as [Vec<Value>; 0], "rows of the message");
 }
+
+/// Refs #2446. A control: without a `Sync` nothing is committed.
+#[test]
+fn should_roll_back_a_write_without_a_sync_when_the_server_stops() {
+    // Arrange
+    let prepared = vec![
+        wire::parse_frame("", SLOW_INSERT),
+        wire::bind_frame("", "", &[]),
+    ];
+    let frames = vec![wire::execute_frame("")];
+
+    // Act
+    let (messages, stored) = stop_while_running(prepared, frames);
+
+    // Assert
+    assert_eq!(
+        messages.last().map(String::as_str),
+        Some("57P01"),
+        "{messages:?}"
+    );
+    assert!(
+        !messages.iter().any(|message| message == "Z"),
+        "{messages:?}"
+    );
+    assert_eq!(stored, [] as [Vec<Value>; 0]);
+}

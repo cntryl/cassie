@@ -96,6 +96,30 @@ fn should_refuse_a_write_that_finds_the_memory_store_full() {
         !matches!(error, CassieError::DeadlineExceeded),
         "the write waited until the query timeout: {error}"
     );
+    assert!(
+        error.to_string().to_lowercase().contains("memory"),
+        "the error does not name the memory limit: {error}"
+    );
+}
+
+/// Refs #2094.
+#[test]
+fn should_keep_reading_after_the_memory_store_is_full() {
+    // Arrange
+    let store = SmallStore::new();
+    let _refused = store.fill();
+
+    // Act
+    let row = store
+        .cassie
+        .execute_sql(&store.session, "SELECT id FROM filled WHERE id = 1", vec![])
+        .map(|result| result.rows().to_vec());
+
+    // Assert
+    assert_eq!(
+        row.map_err(|error| error.to_string()),
+        Ok(vec![vec![cassie::types::Value::Int64(1)]])
+    );
 }
 
 /// Memory storage has no flush to wait for, but the restore tries again for more than a minute.

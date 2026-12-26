@@ -56,6 +56,12 @@ fn should_name_the_column_of_a_whole_row_after_its_alias() {
     // Arrange
     let mut database = Database::with(&[]);
     let script = [
+        sql("SELECT x FROM (SELECT 1) x(a)")
+            .names(&["x"])
+            .returns(&["(1)"]),
+        sql("SELECT x FROM (SELECT 1, 2) x(a, b)")
+            .names(&["x"])
+            .returns(&["(1,2)"]),
         sql("SELECT row_to_json(q) FROM (SELECT x FROM (SELECT 1) x(a)) q")
             .returns(&[r#"{"x":{"a":1}}"#]),
         sql("SELECT row_to_json(q) FROM (SELECT x FROM (SELECT 1, 2) x(a, b)) q")
@@ -117,6 +123,29 @@ fn should_name_unaliased_expressions_as_postgresql_does() {
             .types(&[25])
             .returns(&["A"]),
         sql("SELECT upper(g) FROM t ORDER BY upper").returns(&["A"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2380.
+#[test]
+fn should_name_unaliased_expressions_in_views_as_well_as_new_tables() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT, n INT, g TEXT)",
+        "INSERT INTO t VALUES (1, 5, 'a')",
+    ]);
+    let script = [
+        sql("CREATE VIEW uv AS SELECT Upper(g), CASE WHEN n > 5 THEN 1 ELSE n END, ARRAY[1] FROM t").completes("CREATE VIEW"),
+        sql("SELECT * FROM uv").names(&["upper", "n", "array"]).returns(&["A|5|{1}"]),
+        sql("CREATE TABLE ut AS SELECT Upper(g), CASE WHEN n > 5 THEN 1 ELSE n END, ARRAY[1] FROM t").completes("SELECT 1"),
+        sql("SELECT * FROM ut").names(&["upper", "n", "array"]).returns(&["A|5|{1}"]),
+        sql("UPDATE t SET n = n RETURNING ARRAY[$1::int]").bind(&["7"]).names(&["array"]).returns(&["{7}"]),
     ];
 
     // Act

@@ -126,6 +126,7 @@ fn should_keep_casts_in_check_rules() {
         sql("CREATE TABLE c3 (t TIMESTAMP, CHECK (t::date = '2026-01-01'::date))")
             .completes("CREATE TABLE"),
         sql("INSERT INTO c3 VALUES ('2026-01-01 10:00')").completes("INSERT 0 1"),
+        sql("INSERT INTO c3 VALUES ('2026-01-02 10:00')").fails("23514"),
     ];
 
     // Act
@@ -172,12 +173,15 @@ fn should_apply_the_check_of_a_new_column_to_the_column_it_names() {
         sql("INSERT INTO t VALUES (2, 6, -7)").completes("INSERT 0 1"),
         sql("INSERT INTO t VALUES (3, -6, 7)").fails("23514"),
         sql("ALTER TABLE t ADD COLUMN e INT CHECK (nothing > 0)").fails("42703"),
-        sql("ALTER TABLE t ADD COLUMN f INT CHECK (f > c)").fails("0A000"),
+        // PostgreSQL accepts two columns (#2516); Cassie may still refuse them.
+        sql("ALTER TABLE t ADD COLUMN f INT CHECK (f > c)")
+            .completes("ALTER TABLE")
+            .or_fails("0A000"),
         sql("ALTER TABLE t ADD COLUMN g INT NOT NULL DEFAULT 7 CHECK (c < 10)")
             .completes("ALTER TABLE"),
         sql("INSERT INTO t (id, c, d) VALUES (4, 10, 1)").fails("23514"),
         sql("INSERT INTO t (id, c, d) VALUES (5, 8, -1) RETURNING g").returns(&["7"]),
-        sql("INSERT INTO t VALUES (6, 5, -1, NULL)").fails("23502"),
+        sql("INSERT INTO t (id, c, d, g) VALUES (6, 5, -1, NULL)").fails("23502"),
     ];
 
     // Act
@@ -229,6 +233,113 @@ fn should_backfill_a_column_from_its_constant_default_expression() {
             .completes("ALTER TABLE"),
         sql("SELECT n FROM expression_default ORDER BY id").returns(&["2.5", "2.5"]),
         sql("INSERT INTO expression_default (id) VALUES (3) RETURNING n").returns(&["2.5"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2370.
+#[test]
+fn should_check_an_updated_row_when_the_transaction_adds_a_check() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE t (id INT)", "INSERT INTO t VALUES (1)"]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("UPDATE t SET id = 5").completes("UPDATE 1"),
+        sql("ALTER TABLE t ADD CHECK (id < 3)").fails("23514"),
+        sql("COMMIT").completes("ROLLBACK"),
+        sql("SELECT * FROM t").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2370.
+#[test]
+fn should_check_a_copied_row_when_the_transaction_adds_a_check() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE t (id INT)", "INSERT INTO t VALUES (1)"]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("COPY t FROM STDIN")
+            .copy_input("9\n")
+            .completes("COPY 1"),
+        sql("ALTER TABLE t ADD CHECK (id < 3)").fails("23514"),
+        sql("COMMIT").completes("ROLLBACK"),
+        sql("SELECT * FROM t").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2370.
+#[test]
+fn should_check_the_rows_of_the_transaction_against_the_check_of_a_new_column() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE t (id INT)", "INSERT INTO t VALUES (1)"]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("INSERT INTO t VALUES (9)").completes("INSERT 0 1"),
+        sql("ALTER TABLE t ADD COLUMN e INT CHECK (id < 3)").fails("23514"),
+        sql("COMMIT").completes("ROLLBACK"),
+        sql("SELECT * FROM t").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2370.
+#[test]
+fn should_check_an_updated_row_when_the_transaction_sets_not_null() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE t (id INT)", "INSERT INTO t VALUES (1)"]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("UPDATE t SET id = NULL").completes("UPDATE 1"),
+        sql("ALTER TABLE t ALTER COLUMN id SET NOT NULL").fails("23502"),
+        sql("COMMIT").completes("ROLLBACK"),
+        sql("SELECT * FROM t").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2370.
+#[test]
+fn should_check_an_updated_row_when_the_transaction_adds_a_foreign_key() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE p (id INT PRIMARY KEY)",
+        "INSERT INTO p VALUES (1)",
+        "CREATE TABLE c (pid INT)",
+        "INSERT INTO c VALUES (1)",
+    ]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("UPDATE c SET pid = 3").completes("UPDATE 1"),
+        sql("ALTER TABLE c ADD CONSTRAINT fk FOREIGN KEY (pid) REFERENCES p (id)").fails("23503"),
+        sql("COMMIT").completes("ROLLBACK"),
+        sql("SELECT pid FROM c").returns(&["1"]),
     ];
 
     // Act

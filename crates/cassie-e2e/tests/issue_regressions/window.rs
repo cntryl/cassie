@@ -116,3 +116,88 @@ fn should_compute_a_running_sum_of_non_integer_values() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2339.
+#[test]
+fn should_refuse_a_window_function_in_returning() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO t VALUES (1, 3)",
+    ]);
+    let script = [
+        sql("UPDATE t SET n = n RETURNING row_number() OVER ()").fails("42P20"),
+        sql("DELETE FROM t RETURNING 1 + count(*) OVER ()").fails("42P20"),
+        sql("SELECT id, n FROM t").returns(&["1|3"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2536.
+#[test]
+fn should_accept_a_short_alias_after_a_filter_in_views_as_well_as_with_queries() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE w1 (id INT PRIMARY KEY, g INT, t TEXT)",
+        "INSERT INTO w1 VALUES (1, 1, 'a'), (2, 1, 'b')",
+    ]);
+    let script = [
+        sql("CREATE VIEW wv AS SELECT id, row_number() OVER (ORDER BY id) rn FROM w1")
+            .completes("CREATE VIEW"),
+        sql("SELECT * FROM wv ORDER BY id")
+            .returns(&["1|1", "2|2"])
+            .names(&["id", "rn"]),
+        sql(
+            "WITH q AS (SELECT id, rank() OVER w r FROM w1 WINDOW w AS (ORDER BY id)) \
+             SELECT * FROM q ORDER BY id",
+        )
+        .returns(&["1|1", "2|2"])
+        .names(&["id", "r"]),
+        sql("SELECT count(*) FILTER (WHERE id > 1) OVER () n FROM w1")
+            .returns(&["1", "1"])
+            .names(&["n"]),
+        sql("SELECT rank() OVER nope r FROM w1")
+            .fails("42704")
+            .with_error_field('M', "window \"nope\" does not exist"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2582.
+#[test]
+fn should_give_rows_with_equal_sort_keys_the_value_at_the_end_of_their_group() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE big (id INT PRIMARY KEY, g INT, n INT)",
+        "INSERT INTO big VALUES (1, 1, 4), (2, 1, 6), (3, 2, 1), (4, 3, 9)",
+    ]);
+    let script = [
+        sql(
+            "SELECT id, sum(n) OVER (ORDER BY g), count(*) OVER (ORDER BY g), bool_and(n \
+             > 3) OVER (ORDER BY g), bool_or(n > 8) OVER (ORDER BY g) FROM big ORDER BY \
+             id",
+        )
+        .returns(&["1|10|2|t|f", "2|10|2|t|f", "3|11|3|f|f", "4|20|4|f|t"]),
+        sql(
+            "SELECT id, sum(n) FILTER (WHERE n > 3) OVER (ORDER BY g), sum(n * 2) OVER \
+             (ORDER BY g) FROM big ORDER BY id",
+        )
+        .returns(&["1|10|20", "2|10|20", "3|10|22", "4|19|40"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

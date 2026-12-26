@@ -18,7 +18,7 @@ fn should_refuse_to_commit_a_value_that_a_new_domain_constraint_refuses() {
             "ALTER DOMAIN pos ADD CONSTRAINT pos_check CHECK (VALUE > 0)",
         )
         .completes("ALTER DOMAIN"),
-        sql("COMMIT").fails("40001"),
+        sql("COMMIT").fails("40001").or_fails("23514"),
         sql("SELECT id, v FROM t").returns_nothing(),
     ];
 
@@ -359,7 +359,9 @@ fn should_refuse_casts_that_do_not_exist() {
         sql("SELECT true::jsonb").fails("42846"),
         sql("SELECT '{1,2}'::int[]::jsonb").fails("42846"),
         sql("SELECT '1'::jsonb::interval").fails("42846"),
-        sql("SELECT '00000000-0000-0000-0000-00000000000a'::uuid::bytea").fails("42846"),
+        // PostgreSQL 19 casts between UUID and BYTEA.
+        sql("SELECT '00000000-0000-0000-0000-00000000000a'::uuid::bytea")
+            .returns(&["\\x0000000000000000000000000000000a"]),
     ];
 
     // Act

@@ -57,7 +57,7 @@ struct Prepared {
 }
 
 /// A part of the answer that is read only when the step expects it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Detail {
     ParameterTypes,
     ColumnNames,
@@ -191,24 +191,21 @@ impl Step {
 
     /// Expects these column names in the row description.
     #[must_use]
-    pub fn names(mut self, names: &[&str]) -> Self {
-        self.details.push(Detail::ColumnNames);
-        self.expect(format!("columns {}", names.join(", ")))
+    pub fn names(self, names: &[&str]) -> Self {
+        self.header(Detail::ColumnNames, format!("columns {}", names.join(", ")))
     }
 
     /// Expects these type OIDs in the row description.
     #[must_use]
-    pub fn types(mut self, oids: &[i32]) -> Self {
-        self.details.push(Detail::ColumnTypes);
-        self.expect(format!("column types {oids:?}"))
+    pub fn types(self, oids: &[i32]) -> Self {
+        self.header(Detail::ColumnTypes, format!("column types {oids:?}"))
     }
 
     /// Expects these type OIDs for the parameters of the prepared statement.
     #[must_use]
     pub fn parameter_types(mut self, oids: &[i32]) -> Self {
         self.prepared();
-        self.details.push(Detail::ParameterTypes);
-        self.expect(format!("parameter types {oids:?}"))
+        self.header(Detail::ParameterTypes, format!("parameter types {oids:?}"))
     }
 
     /// Sends the statement through `Parse` and `Bind` with these text values.
@@ -248,6 +245,18 @@ impl Step {
     #[must_use]
     pub fn copy_input(mut self, input: impl Into<Vec<u8>>) -> Self {
         self.copy_input = input.into();
+        self
+    }
+
+    /// Puts a line that describes the result where the server sends it, before
+    /// the rows, whatever the order of the calls that build the step.
+    fn header(mut self, detail: Detail, line: String) -> Self {
+        let position = self.details.iter().filter(|other| **other < detail).count();
+        self.details.push(detail);
+        match &mut self.expected {
+            Expected::Lines(lines) => lines.insert(position.min(lines.len()), line),
+            Expected::AnythingButAnError => self.expected = Expected::Lines(vec![line]),
+        }
         self
     }
 

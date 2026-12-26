@@ -371,7 +371,7 @@ fn should_convert_quoted_defaults_from_the_first_type() {
     assert!(differences.is_empty(), "{differences}");
 }
 
-/// Refs #2372.
+/// Refs #2615.
 #[test]
 fn should_keep_a_default_that_does_not_fit_the_new_type() {
     // Arrange
@@ -392,7 +392,7 @@ fn should_keep_a_default_that_does_not_fit_the_new_type() {
     assert!(differences.is_empty(), "{differences}");
 }
 
-/// Refs #2372.
+/// Refs #2383.
 #[test]
 fn should_drop_a_foreign_key_before_the_type_of_its_column_changes() {
     // Arrange
@@ -413,7 +413,7 @@ fn should_drop_a_foreign_key_before_the_type_of_its_column_changes() {
     assert!(differences.is_empty(), "{differences}");
 }
 
-/// Refs #2372.
+/// Refs #2383.
 #[test]
 fn should_not_look_up_the_keys_that_a_type_change_leaves_alone() {
     // Arrange
@@ -425,6 +425,117 @@ fn should_not_look_up_the_keys_that_a_type_change_leaves_alone() {
         sql("INSERT INTO c VALUES (1, 'b', 0)").fails("23514"),
         sql("INSERT INTO c VALUES (2, 'b', 7)").fails("23503"),
         sql("SELECT * FROM c ORDER BY n").returns(&["1|a|5", "1|b|7"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2176.
+#[test]
+fn should_change_a_column_of_another_type_to_a_domain() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE DOMAIN short AS TEXT CHECK (length(VALUE) < 2)",
+        "CREATE TABLE fits (x INT)",
+        "INSERT INTO fits VALUES (7)",
+        "CREATE TABLE breaks (x INT)",
+        "INSERT INTO breaks VALUES (77)",
+    ]);
+    let script = [
+        sql("ALTER TABLE fits ALTER COLUMN x TYPE short").completes("ALTER TABLE"),
+        sql("SELECT x, pg_typeof(x) FROM fits").returns(&["7|short"]),
+        sql("INSERT INTO fits VALUES ('88')").fails("23514"),
+        sql("ALTER TABLE breaks ALTER COLUMN x TYPE short").fails("23514"),
+        sql("SELECT x, pg_typeof(x) FROM breaks").returns(&["77|integer"]),
+        sql("INSERT INTO breaks VALUES (100)").completes("INSERT 0 1"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2412.
+#[test]
+fn should_write_a_time_stamp_default_that_became_text_in_the_inserting_zone() {
+    // Arrange
+    let mut database = Database::with(&[
+        "SET TIME ZONE 'Asia/Tokyo'",
+        "CREATE TABLE d (i INT, c TIMESTAMPTZ DEFAULT '2026-01-01 00:00+00')",
+    ]);
+    let script = [
+        sql("ALTER TABLE d ALTER COLUMN c TYPE TEXT").completes("ALTER TABLE"),
+        sql("SET TIME ZONE 'UTC'").completes("SET"),
+        sql("INSERT INTO d (i) VALUES (1)").completes("INSERT 0 1"),
+        sql("SELECT c FROM d").returns(&["2026-01-01 00:00:00+00"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2457.
+#[test]
+fn should_rotate_three_columns_with_the_values_from_before_the_statement() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (a TEXT, b TEXT, c TEXT)",
+        "INSERT INTO t VALUES ('a', 'b', 'c')",
+    ]);
+    let script = [
+        sql("ALTER TABLE t ALTER COLUMN a TYPE TEXT USING b, ALTER COLUMN b TYPE TEXT USING c, ALTER COLUMN c TYPE TEXT USING a").completes("ALTER TABLE"),
+        sql("SELECT a, b, c FROM t").returns(&["b|c|a"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2457.
+#[test]
+fn should_exchange_two_columns_that_change_their_types() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (a INT, b TEXT)",
+        "INSERT INTO t VALUES (1, '2')",
+    ]);
+    let script = [
+        sql("ALTER TABLE t ALTER COLUMN a TYPE TEXT USING b, ALTER COLUMN b TYPE INT USING a")
+            .completes("ALTER TABLE"),
+        sql("SELECT a, b, pg_typeof(a), pg_typeof(b) FROM t").returns(&["2|1|text|integer"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2457.
+#[test]
+fn should_leave_the_table_when_one_conversion_of_the_statement_fails() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (a TEXT, b TEXT)",
+        "INSERT INTO t VALUES ('1', 'x')",
+    ]);
+    let script = [
+        sql("ALTER TABLE t ALTER COLUMN a TYPE TEXT USING b, ALTER COLUMN b TYPE INT USING b::int")
+            .fails("22P02"),
+        sql("SELECT a, b, pg_typeof(b) FROM t").returns(&["1|x|text"]),
     ];
 
     // Act

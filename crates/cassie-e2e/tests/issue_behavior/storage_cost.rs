@@ -1,0 +1,317 @@
+//! What a statement, a restart or a cleanup does to storage, counted rather than timed.
+
+use cassie::app::{Cassie, CassieSession};
+use cassie::config::CassieRuntimeConfig;
+use cassie::types::Value;
+use cassie_storage::adapter::StorageFamily;
+use cntryl_midge::{TransactionMode, WriteOptions};
+use std::path::{Path, PathBuf};
+
+struct Store {
+    cassie: Cassie,
+    session: CassieSession,
+}
+
+fn config() -> CassieRuntimeConfig {
+    crate::support_sql::with_test_root_password(CassieRuntimeConfig::default())
+}
+
+impl Store {
+    fn opened(cassie: Cassie) -> Self {
+        cassie.startup().expect("start Cassie");
+        let session = cassie.create_session("root", None);
+        Self { cassie, session }
+    }
+
+    fn in_memory() -> Self {
+        Self::opened(Cassie::new_in_memory_with_config(config()).expect("open Cassie"))
+    }
+
+    fn local(path: &Path) -> Self {
+        Self::opened(Cassie::new_with_data_dir_and_config(path, config()).expect("open Cassie"))
+    }
+
+    fn run(&self, sql: &str) -> Vec<Vec<Value>> {
+        self.cassie
+            .execute_sql(&self.session, sql, vec![])
+            .unwrap_or_else(|error| panic!("statement failed: {sql}: {error}"))
+            .rows()
+            .to_vec()
+    }
+
+    #[cfg(feature = "replay-benchmark-observation")]
+    /// Operations written to storage so far. Every operation of a transaction takes one
+    /// sequence number, and each transaction two more.
+    fn sequence(&self) -> u64 {
+        self.cassie
+            .midge
+            .native_durability_metrics()
+            .expect("storage metrics")
+            .current_sequence
+    }
+
+    #[cfg(feature = "replay-benchmark-observation")]
+    /// Write-ahead log appends so far, one for each commit of a single session.
+    fn appends(&self) -> u64 {
+        self.cassie
+            .midge
+            .native_durability_metrics()
+            .expect("storage metrics")
+            .wal_append_count
+    }
+
+    fn data_entries(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
+        self.cassie
+            .midge
+            .raw_scan_prefix(StorageFamily::Data, b"")
+            .expect("scan the data family")
+    }
+}
+
+fn data_path(label: &str) -> PathBuf {
+    crate::support_sql::use_local_storage();
+    PathBuf::from(crate::support_sql::data_dir(label))
+}
+
+#[cfg(feature = "replay-benchmark-observation")]
+/// Refs #1630. The row and its debt records take one commit and the maintenance that
+/// is published before the answer at most one more.
+#[test]
+fn should_commit_a_single_row_write_at_most_twice() {
+    // Arrange
+    let path = data_path("commits-per-write");
+    let store = Store::local(&path);
+    store.run("CREATE TABLE plain (id INT PRIMARY KEY, v INT)");
+    store.run("INSERT INTO plain VALUES (1, 1), (2, 2)");
+    let writes = [
+        "INSERT INTO plain VALUES (3, 3)",
+        "UPDATE plain SET v = 4 WHERE id = 1",
+        "DELETE FROM plain WHERE id = 2",
+    ];
+
+    // Act
+    let commits = writes.map(|sql| {
+        let before = store.appends();
+        store.run(sql);
+        store.appends() - before
+    });
+
+    // Assert
+    assert!(
+        commits.iter().all(|count| (1..=2).contains(count)),
+        "commits of {writes:?}: {commits:?}"
+    );
+    drop(store);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[cfg(feature = "replay-benchmark-observation")]
+/// Storage operations of swapping a rebuilt table of `rows` rows in by name.
+fn swap_operations(rows: u64) -> u64 {
+    let store = Store::in_memory();
+    for table in ["live", "stage"] {
+        store.run(&format!(
+            "CREATE TABLE {table} (id INT PRIMARY KEY, a INT, b TEXT)"
+        ));
+        store.run(&format!("CREATE INDEX {table}_a ON {table} (a)"));
+        store.run(&format!("CREATE INDEX {table}_b ON {table} (b)"));
+        store.run(&format!(
+            "INSERT INTO {table} SELECT x, x, 'v' FROM generate_series(1, {rows}) AS s(x)"
+        ));
+    }
+    let before = store.sequence();
+    for sql in [
+        "BEGIN",
+        "ALTER TABLE live RENAME TO old",
+        "ALTER TABLE stage RENAME TO live",
+        "COMMIT",
+    ] {
+        store.run(sql);
+    }
+    store.sequence() - before
+}
+
+#[cfg(feature = "replay-benchmark-observation")]
+/// Records that are stored by name may move, at most a few for each row. Rows and index
+/// entries stay where they are. Refs #2036.
+#[test]
+fn should_rename_a_table_without_rewriting_its_rows_as_well_as_index_entries() {
+    // Arrange
+    let (small, large) = (10, 110);
+    let added_rows = 2 * (large - small);
+
+    // Act
+    let operations = [small, large].map(swap_operations);
+
+    // Assert
+    assert!(
+        operations[1].saturating_sub(operations[0]) <= 3 * added_rows,
+        "storage operations for {small} and {large} rows in each table: {operations:?}"
+    );
+}
+
+/// Refs #2036.
+#[test]
+fn should_keep_the_answers_of_swapped_tables_after_a_restart() {
+    // Arrange
+    let path = data_path("table-swap");
+    let store = Store::local(&path);
+    store.run("CREATE TABLE live (id INT PRIMARY KEY, code TEXT UNIQUE)");
+    store.run("CREATE TABLE stage (id INT PRIMARY KEY, code TEXT UNIQUE)");
+    store.run("INSERT INTO live VALUES (1, 'a'), (2, 'b')");
+    store.run("INSERT INTO stage VALUES (3, 'c'), (4, 'd')");
+    for sql in [
+        "BEGIN",
+        "ALTER TABLE live RENAME TO old",
+        "ALTER TABLE stage RENAME TO live",
+        "COMMIT",
+    ] {
+        store.run(sql);
+    }
+    drop(store);
+
+    // Act
+    let reopened = Store::local(&path);
+    let live = reopened.run("SELECT id FROM live WHERE code = 'd'");
+    let old = reopened.run("SELECT id FROM old WHERE code = 'b'");
+    let duplicate = reopened
+        .cassie
+        .execute_sql(
+            &reopened.session,
+            "INSERT INTO live VALUES (5, 'c')",
+            vec![],
+        )
+        .map_err(|error| error.sql_state().to_owned());
+
+    // Assert
+    assert_eq!(live, [[Value::Int64(4)]]);
+    assert_eq!(old, [[Value::Int64(2)]]);
+    assert_eq!(duplicate.err().as_deref(), Some("23505"));
+    drop(reopened);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+/// Entries left in the data family after a table of `rows` rows was dropped.
+fn entries_after_drop(rows: u64) -> usize {
+    let store = Store::in_memory();
+    store.run("CREATE TABLE dropped (id INT PRIMARY KEY, doc JSONB UNIQUE, v INT)");
+    store.run("CREATE INDEX dropped_v ON dropped (v)");
+    for id in 1..=rows {
+        store.run(&format!(
+            "INSERT INTO dropped VALUES ({id}, '{{\"n\": {id}}}', {id})"
+        ));
+    }
+    store.run("DROP TABLE dropped");
+    store.data_entries().len()
+}
+
+/// Refs #2037.
+#[test]
+fn should_leave_no_entry_of_a_dropped_table_with_a_unique_json_column() {
+    // Arrange
+    let rows = [1, 20];
+
+    // Act
+    let entries = rows.map(entries_after_drop);
+
+    // Assert
+    assert_eq!(
+        entries[1], entries[0],
+        "entries left after dropping {rows:?} rows: {entries:?}"
+    );
+}
+
+fn segments(store: &Store) -> usize {
+    store
+        .data_entries()
+        .iter()
+        .filter(|(_, value)| value.starts_with(b"CBC1"))
+        .count()
+}
+
+/// Refs #2050.
+#[test]
+fn should_remove_the_column_segments_that_an_update_replaced() {
+    // Arrange
+    let store = Store::in_memory();
+    store.run("CREATE TABLE measured (id INT PRIMARY KEY, v INT)");
+    store.run("INSERT INTO measured SELECT x, x FROM generate_series(1, 8) AS s(x)");
+    store.run("CREATE INDEX measured_v ON measured USING column (v) WITH (segment_size = 2)");
+    let built = segments(&store);
+
+    // Act
+    for value in 0..10 {
+        store.run(&format!("UPDATE measured SET v = {value} WHERE id = 3"));
+    }
+    let updated = segments(&store);
+
+    // Assert
+    assert!(built > 0, "the index has column segments");
+    assert_eq!(updated, built);
+}
+
+/// Refs #2041.
+#[test]
+fn should_rebuild_a_damaged_column_index_at_startup() {
+    // Arrange
+    let path = data_path("damaged-column-index");
+    let store = Store::local(&path);
+    store.run("CREATE TABLE measured (id INT PRIMARY KEY, v INT)");
+    store.run("INSERT INTO measured VALUES (1, 10), (2, 20)");
+    store.run("CREATE INDEX measured_v ON measured USING column (v) WITH (segment_size = 1)");
+    let segment = store
+        .data_entries()
+        .into_iter()
+        .find_map(|(key, value)| value.starts_with(b"CBC1").then_some(key))
+        .expect("a column segment");
+    let mut tx = store
+        .cassie
+        .midge
+        .data_tx(TransactionMode::ReadWrite)
+        .expect("open a transaction");
+    tx.put(segment, b"damaged".to_vec(), None)
+        .expect("damage the segment");
+    tx.commit(WriteOptions::sync()).expect("store the damage");
+    drop(store);
+
+    // Act
+    let reopened = Store::local(&path);
+    let rows = reopened.run("SELECT v FROM measured WHERE v = 20");
+    let metrics = reopened.cassie.metrics();
+
+    // Assert
+    assert_eq!(rows, [[Value::Int64(20)]]);
+    assert_eq!(metrics["column_batches"]["scans"], 1);
+    assert_eq!(
+        metrics["column_batches"]["decode_fallbacks"], 0,
+        "the index was not rebuilt"
+    );
+    drop(reopened);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+/// Refs #2008.
+#[test]
+fn should_have_the_row_count_of_a_table_after_a_restart() {
+    // Arrange
+    let path = data_path("reopened-cardinality");
+    let store = Store::local(&path);
+    store.run("CREATE TABLE counted (id INT PRIMARY KEY, v INT)");
+    store.run("CREATE INDEX counted_v ON counted (v)");
+    store.run("INSERT INTO counted SELECT x, x % 7 FROM generate_series(1, 2500) AS s(x)");
+    store.cassie.shutdown();
+    drop(store);
+
+    // Act
+    let reopened = Store::local(&path);
+    let rows = reopened
+        .cassie
+        .catalog
+        .get_cardinality_stats("postgres.public.counted")
+        .map(|stats| stats.row_count);
+
+    // Assert
+    assert_eq!(rows, Some(2_500));
+    drop(reopened);
+    let _ = std::fs::remove_dir_all(path);
+}

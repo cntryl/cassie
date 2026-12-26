@@ -201,3 +201,62 @@ fn should_return_null_when_a_strict_path_fails() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2490.
+#[test]
+fn should_keep_the_errors_as_well_as_answers_of_strict_json_paths() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql(r#"SELECT jsonb_path_query_array('[{"a":1},{}]', 'strict $.a')"#).fails("2203A"),
+        sql(r#"SELECT jsonb_path_query_array('[{"a":1},3]', 'strict $[*].a')"#).fails("2203A"),
+        sql(r#"SELECT jsonb_path_query_array('[{"a":1},{}]', 'strict $[*] ? (@.a == 1)')"#)
+            .returns(&[r#"[{"a": 1}]"#]),
+        sql(r#"SELECT '[{"a":1},{}]'::jsonb @@ 'strict $[*].a == 1'"#).returns(&["NULL"]),
+        sql(r#"SELECT jsonb_path_query_array('[{"a":1},3,null,{"a":2}]', 'lax $[*].a')"#)
+            .returns(&["[1, 2]"]),
+        sql(r#"SELECT jsonb_path_query_array('{"a":[1,"x",null]}', '$.a.type()')"#)
+            .returns(&[r#"["array"]"#]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2493.
+#[test]
+fn should_answer_the_last_subscript_on_scalars_as_well_as_in_strict_mode() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT jsonb_path_query_array('1', '$[last]')").returns(&["[1]"]),
+        sql(r#"SELECT jsonb_path_exists('"x"', '$[last]')"#).returns(&["t"]),
+        sql(r#"SELECT jsonb_path_query_array('{"a":1}', 'strict $[last]')"#).fails("22039"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2567.
+#[test]
+fn should_return_false_when_a_lax_path_has_no_match() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql(r#"SELECT jsonb '{"a":1}' @? '$.b', jsonb '{"a":1}' @@ 'strict $.b == 1'"#)
+            .returns(&["f|NULL"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

@@ -184,3 +184,125 @@ fn should_not_bind_a_table_to_the_source_of_a_refused_batch() {
     assert!(refused.is_err(), "qty = 0 violates the CHECK constraint");
     assert_eq!(applied, Ok(1), "no event of the first source was applied");
 }
+
+/// Refs #2542.
+#[test]
+fn should_count_the_rows_that_an_event_replay_removed() {
+    // Arrange
+    let orders = Orders::new(&[FIRST_ORDER]);
+    let added = orders.replay(&orders.table, "orders-stream", 2, 7);
+    let removal = ProjectionReplayBatch {
+        projection: orders.table.clone(),
+        source_identity: "orders-stream".to_owned(),
+        batch_id: "batch-removal".to_owned(),
+        lag: 0,
+        events: vec![ProjectionReplayEvent {
+            event_id: "event-removal".to_owned(),
+            checkpoint: "checkpoint-removal".to_owned(),
+            position: None,
+            document_id: "order-2".to_owned(),
+            payload: None,
+        }],
+    };
+
+    // Act
+    let removed = orders.cassie.replay_projection_batch(removal);
+
+    // Assert
+    assert_eq!(added, Ok(1));
+    assert!(removed.is_ok(), "{:?}", removed.err());
+    assert_eq!(
+        orders.row_count(),
+        Some(1),
+        "rows of the table in the catalog"
+    );
+}
+
+/// Refs #2542.
+#[test]
+fn should_refresh_a_rollup_when_a_replay_names_the_table_with_its_schema_only() {
+    // Arrange
+    let orders = Orders::new(&[
+        FIRST_ORDER,
+        "CREATE ROLLUP daily ON orders USING time_bucket('1 day', at) \
+         GROUP BY g AGGREGATES SUM(qty) AS total",
+    ]);
+    let before = orders.rollup_refreshes();
+
+    // Act
+    let applied = orders.replay("public.orders", "orders-stream", 2, 7);
+
+    // Assert
+    assert_eq!(applied, Ok(1));
+    assert_eq!(
+        orders.rollup_refreshes() - before,
+        1,
+        "refreshes of the rollup by the replay"
+    );
+    assert_eq!(
+        orders.rows(
+            "SELECT count(*) FROM pg_catalog.pg_projection_checkpoints \
+             WHERE collection LIKE '%orders'"
+        ),
+        [[Value::Int64(1)]],
+        "records of the table"
+    );
+}
+
+/// Refs #2542.
+#[test]
+fn should_keep_a_projection_stale_after_a_replay_across_a_restart() {
+    // Arrange
+    let path = crate::support_sql::data_dir("replay-stale-restart");
+    let open = || {
+        let cassie = crate::support_sql::new_local_cassie(&path).expect("local fixture");
+        cassie.startup().expect("fixture startup");
+        let session = cassie.create_session("tester", None);
+        Orders {
+            table: "postgres.public.orders".to_owned(),
+            session,
+            cassie,
+        }
+    };
+    let orders = open();
+    orders.rows(ORDERS);
+    orders.rows(FIRST_ORDER);
+    orders.rows("CREATE MATERIALIZED PROJECTION totals AS SELECT g, qty FROM orders");
+    let applied = orders.replay(&orders.table, "orders-stream", 2, 7);
+    drop(orders);
+
+    // Act
+    let restarted = open();
+    let state = restarted.rows("SELECT state FROM pg_catalog.pg_materialized_projections");
+
+    // Assert
+    assert_eq!(applied, Ok(1));
+    assert_eq!(state, [[Value::String("stale".to_owned())]]);
+    drop(restarted);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+/// Refs #2543. The refused batch stays visible.
+#[test]
+fn should_list_a_refused_first_batch_as_failed() {
+    // Arrange
+    let orders = Orders::new(&[]);
+
+    // Act
+    let refused = orders.replay(&orders.table, "orders-tset", 1, 0);
+    let listed = orders.rows(
+        "SELECT freshness, replay_batch_id, last_error <> '' \
+         FROM pg_catalog.pg_projection_checkpoints WHERE collection LIKE '%orders'",
+    );
+
+    // Assert
+    assert!(refused.is_err(), "qty = 0 violates the CHECK constraint");
+    assert_eq!(
+        listed,
+        [[
+            Value::String("failed".to_owned()),
+            Value::String("batch-1".to_owned()),
+            Value::Bool(true),
+        ]]
+    );
+}

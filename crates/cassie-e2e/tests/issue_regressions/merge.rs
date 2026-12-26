@@ -121,3 +121,113 @@ fn should_refuse_a_merge_clause_that_can_never_apply() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2162.
+#[test]
+fn should_keep_refusing_a_merge_that_leaves_a_duplicate_key() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE held (id INT PRIMARY KEY, v BIGINT)",
+        "CREATE TABLE src (id INT PRIMARY KEY, v BIGINT)",
+        "INSERT INTO held VALUES (1, 10), (2, 20)",
+        "INSERT INTO src VALUES (2, 200)",
+    ]);
+    let script = [
+        sql(
+            "MERGE INTO held USING src ON false WHEN NOT MATCHED THEN INSERT (id, v) VALUES \
+             (src.id, src.v) WHEN NOT MATCHED BY SOURCE AND held.id = 1 THEN DELETE",
+        )
+        .fails("23505"),
+        sql("SELECT * FROM held ORDER BY id").returns(&["1|10", "2|20"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2273.
+#[test]
+fn should_keep_the_order_of_named_stars_as_well_as_of_update_from() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE n (id INT PRIMARY KEY, r INT)",
+        "CREATE TABLE t (tid INT PRIMARY KEY, a INT)",
+        "INSERT INTO n VALUES (1, 0)",
+        "INSERT INTO t VALUES (1, 7)",
+    ]);
+    let script = [
+        sql(
+            "MERGE INTO n USING t ON n.id = t.tid WHEN MATCHED THEN UPDATE SET r = 5 RETURNING n.*",
+        )
+        .names(&["id", "r"])
+        .returns(&["1|5"]),
+        sql(
+            "MERGE INTO n USING t ON n.id = t.tid WHEN MATCHED THEN UPDATE SET r = 6 RETURNING t.*",
+        )
+        .names(&["tid", "a"])
+        .returns(&["1|7"]),
+        sql("UPDATE n SET r = 7 FROM t WHERE n.id = t.tid RETURNING *")
+            .names(&["id", "r", "tid", "a"])
+            .returns(&["1|7|1|7"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2349.
+#[test]
+fn should_call_a_name_ambiguous_two_queries_deep_in_a_row_assignment() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE held (c1 INT, c2 TEXT)",
+        "INSERT INTO held VALUES (1, 'm')",
+        "CREATE TABLE src (x INT)",
+        "INSERT INTO src VALUES (5)",
+    ]);
+    let script = [
+        sql(
+            "UPDATE held SET (c1, c2) = (SELECT (SELECT c1 FROM src q), 'n' FROM (SELECT x AS \
+             c1 FROM src) z, (SELECT x AS c1 FROM src) w)",
+        )
+        .fails("42702"),
+        sql("SELECT * FROM held").returns(&["1|m"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2437.
+#[test]
+fn should_keep_conditional_merge_clauses_as_well_as_clauses_of_other_kinds() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE m (id INT PRIMARY KEY, v INT)",
+        "INSERT INTO m VALUES (1, 1)",
+    ]);
+    let script = [
+        sql(
+            "MERGE INTO m USING (VALUES (1)) s (id) ON m.id = s.id WHEN MATCHED AND false THEN \
+             UPDATE SET v = 3 WHEN MATCHED THEN UPDATE SET v = 2 WHEN NOT MATCHED THEN DO \
+             NOTHING WHEN NOT MATCHED BY SOURCE THEN DO NOTHING",
+        )
+        .completes("MERGE 1"),
+        sql("SELECT v FROM m").returns(&["2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

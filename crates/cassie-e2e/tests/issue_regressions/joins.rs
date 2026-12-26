@@ -300,3 +300,168 @@ fn should_rename_the_columns_of_a_joined_table_with_an_alias_list() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2527.
+#[test]
+fn should_join_other_functions_over_an_outer_column_with_on() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE c (id INT PRIMARY KEY, arr INT[], j JSONB)",
+        "INSERT INTO c VALUES (1, '{2,1}', '[1,2]'), (2, '{3}', '[3]')",
+        "CREATE TABLE t2 (id INT PRIMARY KEY, n TEXT)",
+        "INSERT INTO t2 VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+    ]);
+    let script = [
+        sql(
+            "SELECT (SELECT count(*) FROM unnest(c.arr) AS cols(colid) LEFT JOIN t2 ON \
+             cols.colid = t2.id) FROM c ORDER BY id",
+        )
+        .returns(&["2", "1"]),
+        sql(
+            "SELECT (SELECT count(*) FROM t2 LEFT JOIN generate_series(1, c.id) AS g(v) \
+             ON g.v = t2.id) FROM c ORDER BY id",
+        )
+        .returns(&["3", "3"]),
+        sql(
+            "SELECT (SELECT count(*) FROM jsonb_array_elements(c.j) AS e(v) JOIN t2 ON \
+             (e.v)::int = t2.id) FROM c ORDER BY id",
+        )
+        .returns(&["2", "1"]),
+        sql(
+            "SELECT (SELECT count(*) FROM generate_series(1, c.id) AS g(v) JOIN t2 ON \
+             g.v = t2.id) FROM c ORDER BY id",
+        )
+        .returns(&["1", "2"]),
+        sql(
+            "SELECT (SELECT (SELECT count(*) FROM unnest(c.arr) AS u(v) JOIN t2 ON u.v = \
+             t2.id)) FROM c ORDER BY id",
+        )
+        .returns(&["2", "1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2527.
+#[test]
+fn should_read_the_columns_of_a_constraint_as_django_does() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE par (code TEXT PRIMARY KEY)",
+        "CREATE TABLE kid (id INT PRIMARY KEY, a INT, b INT, u TEXT REFERENCES par (code), \
+             UNIQUE (a, b))",
+    ]);
+    let script = [sql(
+        "SELECT array(SELECT attname FROM unnest(con.conkey) WITH ORDINALITY \
+             cols(colid, arridx) JOIN pg_attribute AS ca ON cols.colid = ca.attnum WHERE \
+             ca.attrelid = con.conrelid ORDER BY cols.arridx) FROM pg_constraint AS con \
+             JOIN pg_class AS cl ON con.conrelid = cl.oid WHERE cl.relname = 'kid' AND \
+             con.contype IN ('p', 'u', 'f') ORDER BY con.contype",
+    )
+    .returns(&["{u}", "{id}", "{a,b}"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2619.
+#[test]
+fn should_keep_each_column_type_in_on_lateral_as_well_as_three_sources() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE orders (id INT PRIMARY KEY, total INT)",
+        "INSERT INTO orders VALUES (1, 10), (2, 20)",
+        "CREATE TABLE names (id INT PRIMARY KEY, label TEXT)",
+        "INSERT INTO names VALUES (1, 'a'), (2, 'b')",
+        "CREATE TABLE plain (id INT PRIMARY KEY, v TEXT)",
+        "INSERT INTO plain VALUES (1, 'a'), (2, 'b')",
+    ]);
+    let script = [
+        sql(
+            "SELECT a.v FROM (SELECT id, total AS v FROM orders) a JOIN (SELECT id, \
+             label AS v FROM names) b ON b.id = a.id AND a.v > 15",
+        )
+        .returns(&["20"]),
+        sql(
+            "SELECT a.v, x.w FROM (SELECT id, total AS v FROM orders) a JOIN (SELECT id, \
+             label AS v FROM names) b ON b.id = a.id CROSS JOIN LATERAL (SELECT a.v + 1 \
+             AS w) x ORDER BY 1",
+        )
+        .returns(&["10|11", "20|21"]),
+        sql(
+            "SELECT a.v FROM (SELECT id, total AS v FROM orders) a JOIN (SELECT id, \
+             label AS v FROM names) b ON b.id = a.id JOIN plain c ON c.id = a.id WHERE \
+             a.v BETWEEN 15 AND 30",
+        )
+        .returns(&["20"]),
+        sql(
+            "SELECT CASE WHEN a.v > 15 THEN a.v ELSE 0 END FROM (SELECT id, total AS v \
+             FROM orders) a JOIN plain b ON b.id = a.id ORDER BY a.id",
+        )
+        .returns(&["0", "20"]),
+        sql(
+            "SELECT a.v FROM plain p JOIN (SELECT id, total AS v FROM orders) a ON a.id \
+             = p.id WHERE a.v > 5 ORDER BY 1",
+        )
+        .returns(&["10", "20"]),
+        sql(
+            "SELECT a.v FROM (SELECT id, total AS v FROM orders) a JOIN (SELECT id, \
+             label AS v FROM names) b ON b.id = a.id WHERE a.v = b.v",
+        )
+        .fails("42883")
+        .or_fails("42601"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2621.
+#[test]
+fn should_type_outer_columns_of_every_kind_that_lateral_returns() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE o (id INT PRIMARY KEY, total INT, s TEXT, n NUMERIC, ts \
+             TIMESTAMP, b BOOLEAN)",
+        "INSERT INTO o VALUES (1, 10, 'a', 1.5, '2024-01-01', true), (2, 20, 'b', \
+             2.5, '2024-01-02', false)",
+        "CREATE TABLE li (oid INT)",
+        "INSERT INTO li VALUES (1), (2)",
+    ]);
+    let script = [
+        sql(
+            "SELECT o.id, x.t FROM o CROSS JOIN LATERAL (SELECT o.total AS t FROM li \
+             WHERE li.oid = o.id) x WHERE x.t > 15",
+        )
+        .returns(&["2|20"]),
+        sql(
+            "SELECT o.id, x.t FROM o LEFT JOIN LATERAL (SELECT o.total AS t) x ON true \
+             WHERE x.t > 15",
+        )
+        .returns(&["2|20"]),
+        sql(
+            "SELECT o.id, x.s || '!', x.n * 2, x.ts + interval '1 day', x.b AND true \
+             FROM o CROSS JOIN LATERAL (SELECT o.s, o.n, o.ts, o.b) x ORDER BY 1",
+        )
+        .returns(&[
+            "1|a!|3.0|2024-01-02 00:00:00|t",
+            "2|b!|5.0|2024-01-03 00:00:00|f",
+        ]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

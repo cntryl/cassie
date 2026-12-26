@@ -393,3 +393,410 @@ fn should_compare_literal_arrays_across_where_update_delete() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2169.
+#[test]
+fn should_remove_as_well_as_replace_array_elements() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT array_remove(ARRAY[1, 2, 3], 2), \
+             array_replace(ARRAY[1, 2, 3], 2, 9)")
+        .returns(&["{1,3}|{1,9,3}"]),
+        sql(
+            "SELECT array_remove(ARRAY[1, NULL, 2, NULL], NULL), array_replace(ARRAY[1, \
+             NULL, 2], NULL, 0)",
+        )
+        .returns(&["{1,2}|{1,0,2}"]),
+        sql("SELECT array_replace(ARRAY[1, 2, 2], 2, NULL), \
+             array_remove(NULL::int[], 1)")
+        .returns(&["{1,NULL,NULL}|NULL"]),
+        sql("SELECT array_remove(ARRAY['a', 'b c', 'a'], 'a'), \
+             array_replace(ARRAY[1.5, 2.0], 2, 3)")
+        .returns(&[r#"{"b c"}|{1.5,3}"#]),
+        sql(
+            "SELECT array_remove(ARRAY['2024-01-01'::date, '2024-01-02'], '2024-01-01'), \
+             array_replace(ARRAY[true, false], false, true)",
+        )
+        .returns(&["{2024-01-02}|{t,t}"]),
+        sql(
+            "SELECT array_remove(array_agg(x), NULL) FROM (VALUES ('a'), (NULL), ('b')) \
+             t(x)",
+        )
+        .returns(&["{a,b}"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2169.
+#[test]
+fn should_append_to_a_jsonb_array() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT ARRAY['1'::jsonb] || '2'::jsonb").returns(&["{1,2}"]),
+        sql("SELECT '2'::jsonb || ARRAY['1'::jsonb]").returns(&["{2,1}"]),
+        sql(r#"SELECT ARRAY['1'::jsonb] || ARRAY['{"a":1}'::jsonb]"#)
+            .returns(&[r#"{1,"{\"a\": 1}"}"#]),
+        sql("SELECT array_append(ARRAY['1'::jsonb], '2')").returns(&["{1,2}"]),
+        sql("SELECT array_remove(ARRAY['1'::jsonb, '2'::jsonb], '1'::jsonb)").returns(&["{2}"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2185.
+#[test]
+fn should_load_as_well_as_bind_text_nan_with_infinity_into_float_arrays() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE f (id INT PRIMARY KEY, a FLOAT[])"]);
+    let script = [
+        sql("COPY f (id, a) FROM STDIN")
+            .copy_input("1\t{NaN,-Infinity}\n")
+            .completes("COPY 1"),
+        sql("INSERT INTO f (id, a) VALUES (2, $1)")
+            .bind(&["{NaN,Infinity}"])
+            .completes("INSERT 0 1"),
+        sql("SELECT a FROM f ORDER BY id").returns(&["{NaN,-Infinity}", "{NaN,Infinity}"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2185.
+#[test]
+fn should_bind_binary_nan_with_infinity_into_float_arrays() {
+    // Arrange
+    let mut database =
+        Database::with(&["CREATE TABLE f (id INT PRIMARY KEY, a FLOAT[], r REAL[])"]);
+    // {NaN,Infinity,1} as float8[] and {-Infinity} as real[].
+    let doubles: &[u8] = &[
+        0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0x02, 0xbd, 0, 0, 0, 3, 0, 0, 0, 1, //
+        0, 0, 0, 8, 0x7f, 0xf8, 0, 0, 0, 0, 0, 0, //
+        0, 0, 0, 8, 0x7f, 0xf0, 0, 0, 0, 0, 0, 0, //
+        0, 0, 0, 8, 0x3f, 0xf0, 0, 0, 0, 0, 0, 0,
+    ];
+    let reals: &[u8] = &[
+        0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0x02, 0xbc, 0, 0, 0, 1, 0, 0, 0, 1, //
+        0, 0, 0, 4, 0xff, 0x80, 0, 0,
+    ];
+    let script = [
+        sql("INSERT INTO f (id, a) VALUES (1, $1)")
+            .declare(&[1022])
+            .bind_binary(&[doubles])
+            .completes("INSERT 0 1"),
+        sql("INSERT INTO f (id, r) VALUES (2, $1)")
+            .declare(&[1021])
+            .bind_binary(&[reals])
+            .completes("INSERT 0 1"),
+        sql("SELECT a, r FROM f ORDER BY id")
+            .returns(&["{NaN,Infinity,1}|NULL", "NULL|{-Infinity}"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2185.
+#[test]
+fn should_compare_sort_as_well_as_unnest_float_arrays_with_nan() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE f (id INT PRIMARY KEY, a FLOAT[])"]);
+    let script = [
+        sql("INSERT INTO f VALUES (1, '{NaN,Infinity,1}'), (3, '{NaN}')").completes("INSERT 0 2"),
+        sql("SELECT id FROM f WHERE a = '{NaN,Infinity,1}'").returns(&["1"]),
+        sql("SELECT id FROM f WHERE 'NaN'::float8 = ANY(a) ORDER BY id").returns(&["1", "3"]),
+        sql("SELECT id FROM f ORDER BY a").returns(&["3", "1"]),
+        sql("SELECT x FROM f, unnest(f.a) x WHERE f.id = 1").returns(&["NaN", "Infinity", "1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2276.
+#[test]
+fn should_read_the_timestamp_of_a_mixed_array_in_the_session_time_zone() {
+    // Arrange
+    let mut database = Database::with(&["SET TIME ZONE 'Asia/Tokyo'"]);
+    let script = [
+        sql("SELECT ARRAY[TIMESTAMP '2024-01-01', TIMESTAMPTZ '2024-01-01 00:00+00']")
+            .returns(&[r#"{"2024-01-01 00:00:00+09","2024-01-01 09:00:00+09"}"#]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2285.
+#[test]
+fn should_refuse_array_positions_with_a_value_of_another_type() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT array_positions(ARRAY[2.0, 3.0], '2.000'::text)").fails("42883"),
+        sql("SELECT array_position(ARRAY['a'], 1)").fails("42883"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2285.
+#[test]
+fn should_search_an_array_for_an_untyped_literal() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [sql(
+        "SELECT array_position(ARRAY[2.0, 3.0], '2.000'), array_positions(ARRAY[2.0, \
+             3.0], '2.000')",
+    )
+    .returns(&["1|{1}"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2450.
+#[test]
+fn should_compare_arrays_with_in_as_with_equality() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE e (id INT PRIMARY KEY, a INT[])",
+        "INSERT INTO e VALUES (1, '{1,2}'), (2, '{1,NULL}'), (3, '{1}'), (4, NULL), (5, '{}')",
+    ]);
+    let script = [
+        sql(
+            "SELECT id, a IN (ARRAY[1,2], ARRAY[1,NULL]), a NOT IN (ARRAY[1,2]), a IN \
+             ('{1}', '{}') FROM e ORDER BY id",
+        )
+        .returns(&[
+            "1|t|f|f",
+            "2|t|t|f",
+            "3|f|t|t",
+            "4|NULL|NULL|NULL",
+            "5|f|t|t",
+        ]),
+        sql("SELECT id FROM e WHERE a IN ($1)")
+            .bind(&["{1,NULL}"])
+            .returns(&["2"]),
+        sql("SELECT id FROM e WHERE a IN ($1, $2) ORDER BY id")
+            .bind(&["{1}", "{}"])
+            .returns(&["3", "5"]),
+        sql("SELECT x.id FROM e x JOIN e y ON x.a IN (y.a) WHERE y.id IN (1, 3) ORDER BY 1")
+            .returns(&["1", "3"]),
+        sql("UPDATE e SET id = id + 10 WHERE a IN ('{1}')").completes("UPDATE 1"),
+        sql("DELETE FROM e WHERE a IN (ARRAY[1,2]) RETURNING id").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2458.
+#[test]
+fn should_order_arrays_of_distant_times_by_their_value() {
+    // Arrange
+    let mut database = Database::with(&[
+        "SET TIME ZONE 'UTC'",
+        "CREATE TABLE t (id INT PRIMARY KEY, d DATE[], ts TIMESTAMP[], tz \
+             TIMESTAMPTZ[])",
+        "INSERT INTO t VALUES (1, '{2020-01-01}', '{2020-01-01 00:00}', '{2020-01-01 \
+             00:00+00}'), (2, '{10001-01-01}', '{10001-01-01 00:00}', '{10001-01-01 \
+             00:00+00}')",
+    ]);
+    let script = [
+        sql(
+            "SELECT id, ts > '{2020-01-01 00:00}', tz > '{2020-01-01 00:00+00}' FROM t ORDER BY id",
+        )
+        .returns(&["1|f|f", "2|t|t"]),
+        sql("SELECT id FROM t WHERE '2020-01-01'::timestamp < ANY(ts)").returns(&["2"]),
+        sql("SELECT id FROM t ORDER BY d").returns(&["1", "2"]),
+        sql("SELECT id FROM t ORDER BY ts DESC").returns(&["2", "1"]),
+        sql("SELECT id FROM t ORDER BY tz").returns(&["1", "2"]),
+        sql("SELECT max(d), max(ts) FROM t")
+            .returns(&[r#"{10001-01-01}|{"10001-01-01 00:00:00"}"#]),
+        sql("SELECT array_position(array_agg(d[1] ORDER BY d), '10001-01-01'::date) FROM t")
+            .returns(&["2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2458.
+#[test]
+fn should_compare_dates_before_the_year_one_inside_arrays() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, d DATE[])",
+        r#"INSERT INTO t VALUES (1, '{2020-01-01}'), (2, '{"0044-03-15 BC"}')"#,
+    ]);
+    let script = [
+        sql("SELECT id, d < '{2020-01-01}' FROM t ORDER BY id").returns(&["1|f", "2|t"]),
+        sql("SELECT id FROM t ORDER BY d").returns(&["2", "1"]),
+        sql("SELECT max(d), min(d) FROM t").returns(&[r#"{2020-01-01}|{"0044-03-15 BC"}"#]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2480.
+#[test]
+fn should_write_each_temporal_element_in_array_to_string_as_text() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql(
+            "SELECT array_to_string(ARRAY['2026-01-02 03:04:05.123456'::timestamp(2), \
+             NULL], ',', 'none')",
+        )
+        .returns(&["2026-01-02 03:04:05.12,none"]),
+        sql("SELECT array_to_string(ARRAY['03:04:05.5'::time, NULL], ';', '-')")
+            .returns(&["03:04:05.5;-"]),
+        sql("SELECT array_to_string(ARRAY['1 day 02:00'::interval, '-1 mon'], ',')")
+            .returns(&["1 day 02:00:00,-1 mons"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2480.
+#[test]
+fn should_write_bytea_elements_in_array_to_string_as_text() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE cb (b BYTEA[])"]);
+    let script = [
+        sql(r#"INSERT INTO cb VALUES ('{"\\x0102",NULL}')"#).completes("INSERT 0 1"),
+        sql("SELECT array_to_string(b, ',', 'x') FROM cb").returns(&[r"\x0102,x"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2494.
+#[test]
+fn should_match_arrays_with_null_elements_in_a_simple_case() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE c (id INT PRIMARY KEY, a INT[])",
+        "INSERT INTO c VALUES (1, '{1,NULL}'), (2, '{1,2,3}'), (3, '{}'), (4, NULL)",
+    ]);
+    let script = [sql(
+        "SELECT id, CASE a WHEN ARRAY[1,NULL] THEN 'null element' WHEN ARRAY[1,2] THEN \
+             'shorter' WHEN '{}' THEN 'empty' ELSE 'none' END FROM c ORDER BY id",
+    )
+    .returns(&["1|null element", "2|none", "3|empty", "4|none"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2579.
+#[test]
+fn should_read_a_quoted_array_of_each_element_type_on_either_side() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE ev (id INT PRIMARY KEY, tags TEXT[], n INT[], nu NUMERIC[], u \
+             UUID[], ts TIMESTAMP[])",
+        "INSERT INTO ev VALUES (1, '{p,q}', '{1,2}', '{1.50}', \
+             '{00000000-0000-0000-0000-000000000001}', '{2024-01-01 10:00}'), (2, '{}', \
+             '{}', '{}', '{}', '{}')",
+    ]);
+    let script = [
+        sql("SELECT id FROM ev WHERE '{q}' <@ tags").returns(&["1"]),
+        sql("SELECT id FROM ev WHERE '{p,q,r}' @> tags ORDER BY id").returns(&["1", "2"]),
+        sql("SELECT id FROM ev WHERE '{2}' && n").returns(&["1"]),
+        sql("SELECT id FROM ev WHERE nu @> '{1.5}'").returns(&["1"]),
+        sql("SELECT id FROM ev WHERE u && '{00000000-0000-0000-0000-000000000001}'")
+            .returns(&["1"]),
+        sql("SELECT id FROM ev WHERE ts @> '{2024-01-01 10:00:00}'").returns(&["1"]),
+        sql("SELECT id FROM ev WHERE n @> '{x}'").fails("22P02"),
+        sql("SELECT id FROM ev WHERE u @> '{zz}'").fails("22P02"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2579.
+#[test]
+fn should_type_a_parameter_of_the_other_array_functions() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE ev (id INT PRIMARY KEY, tags TEXT[])",
+        "INSERT INTO ev VALUES (1, '{p,q}')",
+    ]);
+    let script = [
+        sql("SELECT array_position(tags, $1) FROM ev")
+            .bind(&["q"])
+            .parameter_types(&[25])
+            .returns(&["2"]),
+        sql("SELECT array_positions(tags, $1) FROM ev")
+            .bind(&["p"])
+            .parameter_types(&[25])
+            .returns(&["{1}"]),
+        sql("SELECT array_cat(tags, $1) FROM ev")
+            .bind(&["{z}"])
+            .parameter_types(&[1009])
+            .returns(&["{p,q,z}"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

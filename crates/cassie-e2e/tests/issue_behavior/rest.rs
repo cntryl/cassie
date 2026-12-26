@@ -323,3 +323,19 @@ fn should_return_the_sqlstate_of_a_failed_statement() {
     // Assert
     assert!(answers.iter().all(|(found, _)| *found), "{answers:#?}");
 }
+
+/// Refs #2539.
+#[test]
+fn should_return_a_number_taken_out_of_a_json_value_as_a_number() {
+    // Arrange
+    let rest = Rest::start(&[
+        "CREATE TABLE js (id INT PRIMARY KEY, j JSONB)",
+        r#"INSERT INTO js VALUES (1, '{"n": 2.50}')"#,
+    ]);
+
+    // Act
+    let values = rest.column("SELECT j->'n' FROM js");
+
+    // Assert
+    assert!(values[0].is_number(), "{values:?}");
+}

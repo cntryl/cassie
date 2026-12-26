@@ -322,6 +322,7 @@ fn should_show_constraints_only_for_tables_the_role_may_read() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2499.
 #[test]
 fn should_filter_each_constraint_view_by_its_required_table_privileges() {
     // Arrange
@@ -335,7 +336,8 @@ fn should_filter_each_constraint_view_by_its_required_table_privileges() {
         sql("GRANT SELECT ON c TO reader").completes("GRANT"),
         on(
             "reader",
-            "SELECT table_name FROM information_schema.key_column_usage ORDER BY 1",
+            "SELECT table_name FROM information_schema.key_column_usage WHERE table_schema = \
+             'public' ORDER BY 1",
         )
         .logged_in_as("reader")
         .returns(&["c"]),
@@ -364,7 +366,7 @@ fn should_filter_each_constraint_view_by_its_required_table_privileges() {
         )
         .logged_in_as("reader")
         .returns(&["1"]),
-        sql("SELECT table_name FROM information_schema.key_column_usage ORDER BY 1")
+        sql("SELECT table_name FROM information_schema.key_column_usage WHERE table_schema = 'public' ORDER BY 1")
             .returns(&["c", "p"]),
     ];
 
@@ -380,6 +382,123 @@ fn should_show_the_namespace_of_a_constraint() {
     // Arrange
     let mut database = Database::with(&["CREATE TABLE n (id INT CONSTRAINT n_key PRIMARY KEY)"]);
     let script = [sql("SELECT c.conname, c.connamespace = r.relnamespace FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid WHERE r.oid = 'n'::regclass AND c.contype = 'p'").returns(&["n_key|t"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2178.
+#[test]
+fn should_accept_the_default_constraint_clauses_in_every_place() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE p (id INT PRIMARY KEY)",
+        "CREATE TABLE late (pid INT)",
+    ]);
+    let script = [
+        sql("CREATE TABLE c1 (id INT PRIMARY KEY NOT DEFERRABLE, pid INT REFERENCES p(id) NOT DEFERRABLE)")
+            .completes("CREATE TABLE"),
+        sql("CREATE TABLE c2 (u INT UNIQUE NOT DEFERRABLE INITIALLY IMMEDIATE, v INT, UNIQUE (v) INITIALLY IMMEDIATE)")
+            .completes("CREATE TABLE"),
+        sql("ALTER TABLE late ADD CONSTRAINT late_fk FOREIGN KEY (pid) REFERENCES p(id) NOT DEFERRABLE INITIALLY IMMEDIATE")
+            .completes("ALTER TABLE"),
+        sql("INSERT INTO late VALUES (9)").fails("23503"),
+        // Refused by Cassie on purpose: it has no deferred checks.
+        sql("CREATE TABLE c3 (pid INT REFERENCES p(id) DEFERRABLE)").fails("0A000"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2283.
+#[test]
+fn should_give_each_offered_catalog_column_the_type_of_postgresql() {
+    // Arrange
+    let mut database =
+        Database::with(&["CREATE TABLE typed (id INT DEFAULT 1 CONSTRAINT typed_key PRIMARY KEY)"]);
+    let script = [
+        sql("SELECT pg_typeof(relname), pg_typeof(relowner), pg_typeof(relreplident), \
+             pg_typeof(reltuples), pg_typeof(relchecks) FROM pg_class WHERE relname = 'typed'")
+            .returns(&[r#"name|oid|"char"|real|smallint"#]),
+        sql("SELECT pg_typeof(nspname), pg_typeof(nspowner) FROM pg_namespace WHERE nspname = 'public'")
+            .returns(&["name|oid"]),
+        sql("SELECT pg_typeof(attname), pg_typeof(attidentity), pg_typeof(attgenerated), \
+             pg_typeof(attstorage), pg_typeof(attcompression), pg_typeof(attstattarget) \
+             FROM pg_attribute WHERE attrelid = 'typed'::regclass AND attname = 'id'")
+            .returns(&[r#"name|"char"|"char"|"char"|"char"|smallint"#]),
+        sql("SELECT pg_typeof(typname), pg_typeof(typlen), pg_typeof(typtype), \
+             pg_typeof(typcategory), pg_typeof(typdelim), pg_typeof(typalign) FROM pg_type \
+             WHERE typname = 'int4'")
+            .returns(&[r#"name|smallint|"char"|"char"|"char"|"char""#]),
+        sql("SELECT pg_typeof(amname), pg_typeof(amtype) FROM pg_am LIMIT 1")
+            .returns(&[r#"name|"char""#]),
+        sql("SELECT pg_typeof(indnatts), pg_typeof(indnkeyatts), pg_typeof(indkey), \
+             pg_typeof(indoption) FROM pg_index WHERE indrelid = 'typed'::regclass")
+            .returns(&["smallint|smallint|int2vector|int2vector"]),
+        sql("SELECT pg_typeof(adnum) FROM pg_attrdef WHERE adrelid = 'typed'::regclass")
+            .returns(&["smallint"]),
+        sql("SELECT pg_typeof(conname), pg_typeof(contype), pg_typeof(conkey) FROM \
+             pg_constraint WHERE conrelid = 'typed'::regclass AND contype = 'p'")
+            .returns(&[r#"name|"char"|smallint[]"#]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2353.
+#[test]
+fn should_keep_apart_constraints_whose_names_differ_in_case() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE nm (id INT, a INT CONSTRAINT kk CHECK (a > 0), b INT CONSTRAINT "KK" CHECK (b > 5))"#,
+    ]);
+    let script = [
+        sql(
+            "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = \
+             'nm'::regclass AND contype = 'c' ORDER BY conname",
+        )
+        .returns(&["KK|CHECK ((b > 5))", "kk|CHECK ((a > 0))"]),
+        sql(
+            "SELECT count(DISTINCT oid) FROM pg_constraint WHERE conrelid = 'nm'::regclass \
+             AND contype = 'c'",
+        )
+        .returns(&["2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2469.
+#[test]
+fn should_return_type_names_with_their_modifiers_from_format_type() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT format_type(1083,3), format_type(1266,2), format_type(1185,3), \
+             format_type(1042,14), format_type(1043,14)")
+            .returns(&["time(3) without time zone|time(2) with time zone|timestamp(3) with time zone[]|character(10)|character varying(10)"]),
+        sql("SELECT format_type(1560,5), format_type(1562,5), format_type(1700,-1), \
+             format_type(1231,655366), format_type(1015,14), format_type(1014,14)")
+            .returns(&["bit(5)|bit varying(5)|numeric|numeric(10,2)[]|character varying(10)[]|character(10)[]"]),
+        sql("SELECT format_type(3807,-1), format_type(1041,-1), format_type(2951,-1), \
+             format_type(1001,-1), format_type(1185,-1)")
+            .returns(&["jsonb[]|inet[]|uuid[]|bytea[]|timestamp with time zone[]"]),
+    ];
 
     // Act
     let differences = database.differences(&script);

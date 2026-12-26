@@ -142,6 +142,8 @@ fn should_return_the_types_of_postgresql_from_date_arithmetic() {
             .names(&["n", "r"])
             .types(&[1700, 700])
             .returns(&["1.50|2.5"]),
+        sql("SELECT pg_typeof(t * 2.0::float8), pg_typeof(-(t + interval '1 hour')) FROM a")
+            .returns(&["interval|interval"]),
         sql("SELECT d - ts FROM a").returns(&["12:00:00"]),
         sql("SELECT t * 2.0::float8 FROM a").returns(&["20:00:00"]),
         sql("SELECT -(t + interval '1 hour') FROM a").returns(&["-11:00:00"]),

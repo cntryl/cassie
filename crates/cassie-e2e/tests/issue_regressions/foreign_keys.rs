@@ -376,3 +376,179 @@ fn should_validate_fk_preview_against_rewritten_rows_not_old_parent_rows() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2244.
+#[test]
+fn should_add_a_key_as_well_as_the_reference_to_it_in_either_order() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE u (a INT, c INT)",
+        "CREATE TABLE k (a INT, c INT)",
+    ]);
+    let script = [
+        sql("ALTER TABLE u ADD CONSTRAINT u_a UNIQUE (a), ADD CONSTRAINT u_f FOREIGN KEY (c) REFERENCES u (a)").completes("ALTER TABLE"),
+        sql("INSERT INTO u VALUES (1, 2)").fails("23503"),
+        sql("ALTER TABLE k ADD CONSTRAINT k_f FOREIGN KEY (c) REFERENCES k, ADD PRIMARY KEY (a)").completes("ALTER TABLE"),
+        sql("INSERT INTO k VALUES (1, 2)").fails("23503"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2383.
+#[test]
+fn should_check_the_references_when_a_type_change_rewrites_the_parent_key() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE p (id INT PRIMARY KEY)",
+        "INSERT INTO p VALUES (1), (2)",
+        "CREATE TABLE c (id INT PRIMARY KEY, x INT REFERENCES p(id))",
+        "INSERT INTO c VALUES (1, 2)",
+    ]);
+    let script = [
+        sql("ALTER TABLE p ALTER COLUMN id TYPE BIGINT USING id + 10").fails("23503"),
+        sql("SELECT id FROM p ORDER BY id").returns(&["1", "2"]),
+        sql("ALTER TABLE p ALTER COLUMN id TYPE BIGINT USING id").completes("ALTER TABLE"),
+        sql("ALTER TABLE c ALTER COLUMN x TYPE BIGINT USING x - 1").completes("ALTER TABLE"),
+        sql("SELECT x FROM c").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2384.
+#[test]
+fn should_set_null_before_checking_the_other_keys_of_the_row() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE q (id INT PRIMARY KEY)",
+        "INSERT INTO q VALUES (1)",
+        "CREATE TABLE e (a INT REFERENCES q(id) ON DELETE SET NULL, b INT REFERENCES q(id))",
+        "INSERT INTO e VALUES (1, NULL)",
+        "CREATE TABLE d (x INT DEFAULT 2, FOREIGN KEY (x) REFERENCES q(id) ON DELETE SET DEFAULT, FOREIGN KEY (x) REFERENCES q(id))",
+        "INSERT INTO q VALUES (2), (3)",
+        "INSERT INTO d VALUES (3)",
+    ]);
+    let script = [
+        sql("DELETE FROM q WHERE id = 1").completes("DELETE 1"),
+        sql("SELECT a, b FROM e").returns(&["NULL|NULL"]),
+        sql("DELETE FROM q WHERE id = 3").completes("DELETE 1"),
+        sql("SELECT x FROM d").returns(&["2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2407.
+#[test]
+fn should_follow_references_whose_names_need_quotes_through_two_levels() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE "Org Unit" ("Unit Id" TEXT PRIMARY KEY)"#,
+        r#"CREATE TABLE "Member" ("Id" UUID PRIMARY KEY, "a ""b"" unit" TEXT REFERENCES "Org Unit" ("Unit Id") ON DELETE CASCADE ON UPDATE CASCADE)"#,
+        r#"CREATE TABLE "Badge" ("Id" INT PRIMARY KEY, "member.Id" UUID REFERENCES "Member" ("Id") ON DELETE CASCADE)"#,
+        r#"INSERT INTO "Org Unit" VALUES ('a'), ('b')"#,
+        r#"INSERT INTO "Member" VALUES ('00000000-0000-0000-0000-000000000001', 'a'), ('00000000-0000-0000-0000-000000000002', 'b')"#,
+        r#"INSERT INTO "Badge" VALUES (1, '00000000-0000-0000-0000-000000000001'), (2, '00000000-0000-0000-0000-000000000002')"#,
+    ]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql(r#"DELETE FROM "Org Unit" WHERE "Unit Id" = 'a'"#).completes("DELETE 1"),
+        sql(r#"UPDATE "Org Unit" SET "Unit Id" = 'c' WHERE "Unit Id" = 'b'"#).completes("UPDATE 1"),
+        sql("COMMIT").completes("COMMIT"),
+        sql(r#"SELECT "a ""b"" unit" FROM "Member""#).returns(&["c"]),
+        sql(r#"SELECT "Id" FROM "Badge""#).returns(&["2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2407.
+#[test]
+fn should_cascade_through_a_quoted_reference_of_a_table_to_itself() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE "Node" ("Id" INT PRIMARY KEY, "parentId" INT REFERENCES "Node" ("Id") ON DELETE CASCADE)"#,
+        r#"INSERT INTO "Node" VALUES (1, NULL), (2, 1), (3, 2), (4, NULL)"#,
+    ]);
+    let script = [
+        sql(r#"DELETE FROM "Node" WHERE "Id" = 1"#).completes("DELETE 1"),
+        sql(r#"SELECT "Id" FROM "Node""#).returns(&["4"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #1872.
+#[test]
+fn should_check_every_row_of_a_multi_row_insert_against_its_parents() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE p (id INT PRIMARY KEY)",
+        "INSERT INTO p VALUES (1)",
+        "CREATE TABLE c (id INT PRIMARY KEY, p INT REFERENCES p(id))",
+    ]);
+    let script = [
+        sql("INSERT INTO c VALUES (1, 9), (2, 1), (2, 1)").fails("23505"),
+        sql("INSERT INTO c VALUES (1, 9) RETURNING id").fails("23503"),
+        sql("INSERT INTO c VALUES (1, 1), (2, 9), (3, 9)").fails("23503"),
+        sql("SELECT * FROM c").returns_nothing(),
+        sql("INSERT INTO c VALUES (3, NULL), (4, 1), (5, 1) RETURNING id, p")
+            .returns(&["3|NULL", "4|1", "5|1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #1872.
+#[test]
+fn should_see_staged_parents_until_a_savepoint_or_a_delete_takes_them() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE p (id INT PRIMARY KEY)",
+        "CREATE TABLE c (id INT PRIMARY KEY, p INT REFERENCES p(id))",
+    ]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("INSERT INTO p VALUES (5)").completes("INSERT 0 1"),
+        sql("SAVEPOINT s").completes("SAVEPOINT"),
+        sql("INSERT INTO c VALUES (10, 5), (11, 6)").fails("23503"),
+        sql("ROLLBACK TO s").completes("ROLLBACK"),
+        sql("INSERT INTO c VALUES (10, 5) RETURNING id").returns(&["10"]),
+        sql("ROLLBACK TO s").completes("ROLLBACK"),
+        sql("DELETE FROM p WHERE id = 5").completes("DELETE 1"),
+        sql("INSERT INTO c VALUES (12, 5)").fails("23503"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("SELECT * FROM c").returns_nothing(),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

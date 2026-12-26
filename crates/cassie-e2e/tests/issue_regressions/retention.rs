@@ -34,11 +34,13 @@ fn should_accept_a_timestamptz_column_in_a_retention_policy() {
     let mut database = Database::with(&[
         "CREATE TABLE tz (id INT PRIMARY KEY, at TIMESTAMPTZ)",
         "INSERT INTO tz VALUES (1, '2020-01-01 00:00+00'), (2, '2026-01-01 00:00+00')",
+        // Half an hour before the cutoff instant, written with a later wall clock time.
+        "INSERT INTO tz VALUES (3, '2025-12-03 00:30+01')",
     ]);
     let script = [
         sql("CREATE RETENTION POLICY p ON tz USING at RETAIN FOR '30 days'").succeeds(),
         sql("ENFORCE RETENTION POLICY p AT '2026-01-02T00:00:00Z'")
-            .completes("ENFORCE RETENTION 1"),
+            .completes("ENFORCE RETENTION 2"),
         sql("SELECT id FROM tz").returns(&["2"]),
     ];
 
@@ -83,6 +85,8 @@ fn should_keep_a_retention_policy_on_its_renamed_column() {
         "ALTER TABLE e RENAME COLUMN created_at TO expires_at",
     ]);
     let script = [
+        sql("SELECT timestamp_field FROM pg_catalog.pg_retention_policies")
+            .returns(&["keep_until"]),
         sql("ENFORCE RETENTION POLICY kp AT '2026-01-01T00:00:00Z'")
             .completes("ENFORCE RETENTION 1"),
         sql("SELECT id FROM e").returns(&["1"]),

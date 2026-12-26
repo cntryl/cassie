@@ -174,3 +174,112 @@ fn should_refresh_a_rollup_after_a_type_change() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2445. A NULL group key of each type that a rollup groups by stays NULL.
+#[test]
+fn should_keep_a_null_group_key_of_each_type_in_a_rollup() {
+    // Arrange
+    let columns = [
+        ("i", "INT", "7"),
+        ("b", "BOOLEAN", "true"),
+        ("n", "NUMERIC(10,2)", "1.50"),
+        ("f", "DOUBLE PRECISION", "1.5"),
+        ("d", "DATE", "'2026-01-02'"),
+        ("s", "TIMESTAMP", "'2026-01-02 03:00:00'"),
+        ("u", "UUID", "'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'"),
+    ];
+    let mut database = Database::with(&[]);
+    let mut script = Vec::new();
+    for (name, data_type, value) in columns {
+        let query = || {
+            sql(&format!(
+                "SELECT {name} IS NULL, count(*) AS total FROM t_{name} GROUP BY \
+                 time_bucket('1 hour', at), {name} ORDER BY {name}"
+            ))
+            .returns(&["f|1", "t|1"])
+        };
+        script.extend([
+            sql(&format!(
+                "CREATE TABLE t_{name} (id INT PRIMARY KEY, at TIMESTAMP, {name} {data_type})"
+            ))
+            .succeeds(),
+            sql(&format!(
+                "INSERT INTO t_{name} VALUES (1, '2026-01-01', {value}), (2, '2026-01-01', NULL)"
+            ))
+            .completes("INSERT 0 2"),
+            query(),
+            sql(&format!(
+                "CREATE ROLLUP r_{name} ON t_{name} USING time_bucket('1 hour', at) GROUP BY \
+                 {name} AGGREGATES COUNT(*) AS total"
+            ))
+            .succeeds(),
+            sql(&format!("REFRESH ROLLUP r_{name}")).succeeds(),
+            query(),
+        ]);
+    }
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2504. A fresh rollup answers with the rows and column types of its table.
+#[test]
+fn should_answer_each_aggregate_from_a_rollup_as_from_its_table() {
+    // Arrange
+    let aggregates = [
+        "AVG(i)",
+        "SUM(n)",
+        "AVG(n)",
+        "SUM(re)",
+        "SUM(iv)",
+        "SUM(i + 0.5)",
+        "MIN(n)",
+        "MAX(iv)",
+        "MIN(re)",
+        "MAX(at)",
+        "bool_and(b)",
+        "bool_or(b)",
+    ];
+    let fixture = crate::support_sql_fixture::sql_fixture(
+        "rollup-aggregate-types",
+        &[
+            "CREATE TABLE a (id INT PRIMARY KEY, g TEXT, i INT, n NUMERIC(10,2), re REAL, iv \
+             INTERVAL, b BOOLEAN, at TIMESTAMPTZ)",
+            "INSERT INTO a VALUES (1, 'a', 1, 1.5, 1.5, '1 day', true, '2024-01-01'), (2, 'a', \
+             2, 2.25, 2.25, '2 hours', false, '2024-01-01')",
+        ],
+    );
+
+    // Act
+    let mut differences = Vec::new();
+    for (position, aggregate) in aggregates.iter().enumerate() {
+        let query =
+            format!("SELECT g, {aggregate} AS s FROM a GROUP BY time_bucket('1 day', at), g");
+        let read = || {
+            fixture
+                .execute(&query)
+                .map(|result| (result.columns().to_vec(), result.rows().to_vec()))
+                .map_err(|error| error.to_string())
+        };
+        let table = read();
+        let created = fixture.execute(&format!(
+            "CREATE ROLLUP r{position} ON a USING time_bucket('1 day', at) GROUP BY g \
+             AGGREGATES {aggregate} AS s"
+        ));
+        if let Err(error) = created {
+            differences.push(format!("{aggregate}: {error}"));
+            continue;
+        }
+        let rolled = read();
+        if rolled != table || table.is_err() {
+            differences.push(format!("{aggregate}: {rolled:?} instead of {table:?}"));
+        }
+        let _ = fixture.execute(&format!("DROP ROLLUP r{position}"));
+    }
+
+    // Assert
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}

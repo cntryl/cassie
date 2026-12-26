@@ -209,6 +209,11 @@ fn should_use_the_index_settings_for_a_search_through_a_view_of_a_join() {
         sql("SELECT id FROM docs WHERE search(body, 'the')").returns(&["1"]),
         sql("SELECT id FROM v1 WHERE search(body, 'the')").returns(&["1"]),
         sql(
+            "SELECT id, search_score(body, 'the') > 0, snippet(body, 'the') FROM v1 \
+             WHERE search(body, 'the')",
+        )
+        .returns(&["1|t|<mark>the</mark> running dogs"]),
+        sql(
             "SELECT id, search_score(content, 'the') > 0, snippet(content, 'the') FROM v2 \
              WHERE search(content, 'the')",
         )
@@ -455,4 +460,38 @@ fn should_run_a_ranked_search_whose_condition_has_a_subquery() {
 
     // Assert
     assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2183. A scalar `hybrid_score` does not filter its input rows
+/// (`docs/vector-filtered-search-contract.md`), so `LIMIT` must not either.
+#[test]
+fn should_return_the_same_rows_from_unfiltered_hybrid_search_with_or_without_limit() {
+    // Arrange
+    let fixture = crate::support_sql_fixture::sql_fixture(
+        "hybrid-limit-forms",
+        &[
+            "CREATE EXTENSION IF NOT EXISTS vector",
+            "CREATE TABLE d (id INT PRIMARY KEY, body TEXT, e VECTOR(2))",
+            "INSERT INTO d VALUES (1, 'red fox', '[1,0]'), (2, 'red red', NULL), (3, 'blue', \
+             '[1,0]'), (4, 'red', '[0,1]')",
+            "CREATE INDEX d_b ON d USING fulltext (body)",
+        ],
+    );
+    let query = "SELECT id, hybrid_score(search_score(body, 'red'), vector_score(e, '[1,0]')) \
+                 AS s FROM d ORDER BY s DESC";
+    let ids = |sql: &str| {
+        fixture
+            .rows(sql)
+            .into_iter()
+            .map(|row| row[0].clone())
+            .collect::<Vec<_>>()
+    };
+
+    // Act
+    let unlimited = ids(query);
+    let limited = ids(&format!("{query} LIMIT 10"));
+
+    // Assert
+    assert_eq!(unlimited.len(), 4, "every row is scored");
+    assert_eq!(limited, unlimited);
 }

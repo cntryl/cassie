@@ -122,3 +122,45 @@ fn should_roll_a_message_back_when_its_later_statement_is_canceled() {
     assert_eq!(status, b"I", "transaction status after the message");
     assert_eq!(stored, [[Some("0".to_owned())]], "rows of the message");
 }
+
+/// A waiting statement that is canceled or times out takes no worker with it, and the
+/// ones behind it still run. Refs #1874.
+#[test]
+fn should_keep_the_worker_available_when_waiting_statements_give_up() {
+    // Arrange
+    let scenario = async {
+        let cassie = limited_cassie(1);
+        let addr = wire::spawn_server(cassie.clone()).await.addr;
+        let mut busy = WaitingSession::connect(addr).await;
+        let mut canceled = WaitingSession::connect(addr).await;
+        let mut expiring = WaitingSession::connect(addr).await;
+        let mut waiting = WaitingSession::connect(addr).await;
+        expiring.run("SET statement_timeout = '500ms'").await;
+        let resume = hold_the_worker(&mut busy, "SELECT pg_sleep(0)").await;
+        for session in [&mut canceled, &mut expiring, &mut waiting] {
+            session
+                .send(vec![wire::simple_query_frame("SELECT 1")])
+                .await;
+        }
+        assert!(reaches(|| cassie.runtime().queued_statement_count() == 3).await);
+
+        let canceled = errors(&canceled.cancel().await);
+        let expired = errors(&expiring.answer().await);
+        resume.send(()).expect("resume the busy session");
+        busy.answer().await;
+        let served = wire::data_rows(&waiting.answer().await);
+        let later = wire::data_rows(&busy.run("SELECT 2").await);
+        let queued = cassie.runtime().queued_statement_count();
+        (canceled, expired, served, later, queued)
+    };
+
+    // Act
+    let (canceled, expired, served, later, queued) = run(scenario);
+
+    // Assert
+    assert_eq!(canceled, ["57014"]);
+    assert_eq!(expired, ["57014"]);
+    assert_eq!(served, [[Some("1".to_owned())]]);
+    assert_eq!(later, [[Some("2".to_owned())]]);
+    assert_eq!(queued, 0);
+}

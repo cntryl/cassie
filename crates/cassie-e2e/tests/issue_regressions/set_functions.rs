@@ -1,6 +1,8 @@
 //! Open issues about set functions: each test shows the right answers.
 
+use crate::support_sql_fixture::sql_fixture_with_config;
 use crate::support_sql_script::{sql, Database};
+use cassie::config::CassieRuntimeConfig;
 
 /// Refs #2369.
 #[test]
@@ -348,6 +350,149 @@ fn should_run_generate_series_with_declared_parameters() {
         sql("PREPARE g4(numeric, numeric) AS SELECT * FROM generate_series($1, $2)")
             .completes("PREPARE"),
         sql("EXECUTE g4(1.5, 2.5)").returns(&["1.5", "2.5"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2369.
+#[test]
+fn should_return_a_row_for_a_function_with_several_columns() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [sql(r#"SELECT j FROM jsonb_each('{"a":1}') j"#)
+        .types(&[2249])
+        .returns(&["(a,1)"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2373.
+#[test]
+fn should_fill_as_well_as_drop_rows_of_set_functions_in_the_select_list() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT generate_series(1, 3) AS a, unnest(ARRAY['x']) AS b")
+            .returns(&["1|x", "2|NULL", "3|NULL"]),
+        sql("SELECT 1 AS a, unnest('{}'::int[])").returns_nothing(),
+        sql("SELECT 1 AS a, generate_series(1, 0), generate_series(1, 2)")
+            .returns(&["1|NULL|1", "1|NULL|2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2373.
+#[test]
+fn should_bound_the_rows_of_a_set_function_by_query_memory() {
+    // Arrange
+    let statement = "SELECT 1 AS a, generate_series(1, 20000)";
+    let mut config = crate::support_sql::with_test_root_password(CassieRuntimeConfig::default());
+    let ample = sql_fixture_with_config("set-function-ample", &[], config.clone());
+    config.limits.query_memory_budget_bytes = 64 * 1024;
+    let bounded = sql_fixture_with_config("set-function-bounded", &[], config);
+
+    // Act
+    let rows = ample.rows(statement).len();
+    let refused = bounded.error(statement).to_string();
+
+    // Assert
+    assert_eq!(rows, 20_000);
+    assert!(refused.contains("memory"), "{refused}");
+}
+
+/// Refs #2523.
+#[test]
+fn should_read_object_keys_as_a_source_in_every_form() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE d (j JSONB, js JSON, t TEXT)",
+        r#"INSERT INTO d VALUES ('{"q":1,"r":2}', '{"q":1,"r":2}', 't')"#,
+    ]);
+    let script = [
+        sql(r#"SELECT x FROM json_object_keys('{"q":1,"r":2}') x"#).returns(&["q", "r"]),
+        sql(r#"SELECT * FROM jsonb_object_keys('{"q":1}')"#).returns(&["q"]),
+        sql(r#"SELECT * FROM json_object_keys('{"q":1}')"#).returns(&["q"]),
+        sql(r#"SELECT name FROM jsonb_object_keys('{"q":1}') AS k(name)"#).returns(&["q"]),
+        sql("SELECT d.t, x FROM d, jsonb_object_keys(d.j) x ORDER BY 2").returns(&["t|q", "t|r"]),
+        sql("SELECT d.t, k.name FROM d, json_object_keys(d.js) k(name) ORDER BY 2")
+            .returns(&["t|q", "t|r"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2530.
+#[test]
+fn should_join_a_function_of_one_value_beside_a_table() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE one (n INT)",
+        "INSERT INTO one VALUES (1), (2)",
+    ]);
+    let script = [
+        sql("SELECT one.n, s FROM one, current_schema() s ORDER BY 1").returns(&["1|public", "2|public"]),
+        sql("SELECT one.n, x FROM one, abs(-one.n) x ORDER BY 1").returns(&["1|1", "2|2"]),
+        sql("SELECT one.n, u.v FROM one LEFT JOIN LATERAL upper(one.n::text) u(v) ON true ORDER BY 1").returns(&["1|1", "2|2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2563.
+#[test]
+fn should_refuse_jsonb_path_query_tz_in_a_condition() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, jb JSONB)",
+        r#"INSERT INTO t VALUES (1, '{"a":[1,2,3]}')"#,
+    ]);
+    let script =
+        [sql("SELECT id FROM t WHERE jsonb_path_query_tz(jb, '$.a[*]') = '1'").fails("0A000")];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2590.
+#[test]
+fn should_run_generate_series_with_parameter_types_from_parse() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE one (n INT)",
+        "INSERT INTO one VALUES (1), (2)",
+    ]);
+    let script = [
+        sql("SELECT * FROM generate_series($1, $2)").declare(&[23, 23]).bind(&["1", "3"]).returns(&["1", "2", "3"]),
+        sql("SELECT count(*) FROM generate_series($1, $2, $3) AS g(x)").declare(&[20, 20, 20]).bind(&["1", "10", "2"]).returns(&["5"]),
+        sql("SELECT g.x, o.n FROM generate_series($1, $2) AS g(x) JOIN one o ON o.n = g.x ORDER BY 1").declare(&[23, 23]).bind(&["1", "3"]).returns(&["1|1", "2|2"]),
+        sql("PREPARE g5(int, int) AS SELECT g.x FROM generate_series($1, $2) AS g(x) JOIN one o ON o.n = g.x ORDER BY 1").completes("PREPARE"),
+        sql("EXECUTE g5(1, 3)").returns(&["1", "2"]),
+        sql("SELECT * FROM generate_series($1, $2)").bind(&["1", "3"]).fails("42725"),
     ];
 
     // Act

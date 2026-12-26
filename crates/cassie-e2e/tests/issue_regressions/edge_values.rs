@@ -158,6 +158,7 @@ fn should_restore_the_access_mode_when_a_savepoint_is_released() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2609.
 #[test]
 fn should_index_special_double_precision_values() {
     // Arrange
@@ -199,6 +200,7 @@ fn should_index_special_double_precision_values() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2609.
 #[test]
 fn should_store_special_double_precision_values_in_defaults() {
     // Arrange
@@ -222,6 +224,7 @@ fn should_store_special_double_precision_values_in_defaults() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2308.
 #[test]
 fn should_write_the_netmask_of_an_address_as_text() {
     // Arrange
@@ -233,6 +236,26 @@ fn should_write_the_netmask_of_an_address_as_text() {
         sql("SELECT a, a::text, a || '!' FROM h ORDER BY a").fails("42702"),
         sql("UPDATE h SET t = a").completes("UPDATE 2"),
         sql("SELECT t FROM h ORDER BY t").returns(&["10.0.0.0/8", "10.0.0.1/32"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2575.
+#[test]
+fn should_write_constants_with_an_exponent_or_long_results_as_postgresql_does() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT (1e3)::text, 1.50e2::text, 1e-3::text").returns(&["1000|150|0.001"]),
+        sql("SELECT extract(julian FROM timestamp '2023-12-31')")
+            .returns(&["2460310.0000000000000000000000000000"]),
+        sql("SELECT exp(least(1e3, 5))").returns(&["148.41315910257660"]),
+        sql(r"SELECT format('%L', 'a\b')").returns(&[r"E'a\\b'"]),
     ];
 
     // Act

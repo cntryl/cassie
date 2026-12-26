@@ -1,6 +1,6 @@
 //! Open issues about with queries: each test shows the right answers.
 
-use crate::support_sql_script::{sql, Database};
+use crate::support_sql_script::{answer_of, on, sql, Database};
 
 /// Refs #2131.
 #[test]
@@ -145,6 +145,11 @@ fn should_correlate_a_subquery_over_a_with_query_that_is_read_twice() {
         )
         .completes("UPDATE 2"),
         sql("SELECT id, v FROM held ORDER BY id").returns(&["1|100", "2|200"]),
+        sql(
+            "WITH c AS (SELECT * FROM src) SELECT held.id, (SELECT c.v FROM c WHERE c.id = \
+             (SELECT max(d.id) FROM c d WHERE d.id = held.id)) FROM held ORDER BY 1",
+        )
+        .returns(&["1|100", "2|200"]),
     ];
 
     // Act
@@ -356,6 +361,228 @@ fn should_read_the_updated_row_two_queries_deep_beside_a_with_query() {
         "INSERT INTO held VALUES (1, 0), (2, 0)",
     ]);
     let script = [sql("UPDATE held SET v = (WITH c AS (SELECT * FROM src) SELECT max(c.v) FROM c WHERE c.id = (SELECT max(d.id) FROM c d WHERE d.id = held.id))").completes("UPDATE 2"), sql("SELECT id, v FROM held ORDER BY id").returns(&["1|100", "2|200"]), sql("UPDATE held SET v = (WITH c AS MATERIALIZED (SELECT id AS k, v FROM src) SELECT sum(c.v) FROM c WHERE c.k <> (SELECT max(d.k) FROM c d WHERE d.k = held.id))").completes("UPDATE 2"), sql("SELECT id, v FROM held ORDER BY id").returns(&["1|500", "2|400"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2155.
+#[test]
+fn should_read_a_later_with_query_in_front_of_a_table_of_its_name() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE src (id INT PRIMARY KEY)",
+        "INSERT INTO src VALUES (1), (2), (3)",
+        "CREATE TABLE b (id INT)",
+    ]);
+    let script = [sql(
+        "WITH RECURSIVE a AS (SELECT id FROM b), b AS (SELECT id FROM src) SELECT \
+             count(*) FROM a",
+    )
+    .returns(&["3"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2398.
+#[test]
+fn should_run_a_write_without_returning_below_a_write_in_merge_as_well_as_with_parameters() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE g (x INT, y INT)",
+        "INSERT INTO g VALUES (5, 0), (7, 8)",
+    ]);
+    let script = [
+        sql(
+            "WITH n AS (MERGE INTO g USING (VALUES (7)) v(x) ON g.x = v.x WHEN MATCHED \
+             THEN UPDATE SET y = 9) SELECT 1",
+        )
+        .returns(&["1"]),
+        sql("WITH n AS (INSERT INTO g VALUES (1, 1)) INSERT INTO g VALUES (2, 2)")
+            .completes("INSERT 0 1"),
+        sql("WITH n AS (DELETE FROM g WHERE x = 1) UPDATE g SET y = 3 WHERE x = 2")
+            .completes("UPDATE 1"),
+        sql("SELECT x, y FROM g ORDER BY x").returns(&["2|3", "5|0", "7|9"]),
+        sql("WITH n AS (INSERT INTO g VALUES ($1, $2)) SELECT $1::int")
+            .returns(&["40"])
+            .bind(&["40", "41"]),
+        sql("SELECT x, y FROM g WHERE x = 40").returns(&["40|41"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2398.
+#[test]
+fn should_check_the_privileges_of_a_write_without_returning_in_a_with_query() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE g (x INT)", "INSERT INTO g VALUES (1)"]);
+    database.add_login("reader");
+    let script = [
+        sql("GRANT CONNECT ON DATABASE postgres TO reader").succeeds(),
+        sql("GRANT USAGE ON SCHEMA public TO reader").succeeds(),
+        sql("GRANT SELECT ON g TO reader").succeeds(),
+        on("r", "WITH n AS (INSERT INTO g VALUES (2)) SELECT 1")
+            .logged_in_as("reader")
+            .fails("42501"),
+        on("r", "WITH n AS (DELETE FROM g) SELECT 1")
+            .logged_in_as("reader")
+            .fails("42501"),
+        sql("SELECT x FROM g").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2131.
+#[test]
+fn should_run_a_with_write_once_when_the_statement_waits_for_a_row() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE held (id INT PRIMARY KEY, v INT)",
+        "CREATE TABLE log (id INT)",
+        "INSERT INTO held VALUES (1, 10)",
+    ]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("UPDATE held SET v = 100 WHERE id = 1").completes("UPDATE 1"),
+        on(
+            "b",
+            "WITH w AS (INSERT INTO log VALUES (1) RETURNING id) UPDATE held SET v = v + \
+             (SELECT id FROM w) WHERE id = 1",
+        )
+        .waits(),
+        sql("COMMIT").completes("COMMIT"),
+        answer_of("b").completes("UPDATE 1"),
+        sql("SELECT v FROM held").returns(&["101"]),
+        sql("SELECT id FROM log").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2131.
+#[test]
+fn should_refuse_a_with_write_whose_privilege_was_revoked_during_the_wait() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE held (id INT PRIMARY KEY, v INT)",
+        "CREATE TABLE log (id INT)",
+        "INSERT INTO held VALUES (1, 10)",
+    ]);
+    database.add_login("writer");
+    let script = [
+        sql("GRANT CONNECT ON DATABASE postgres TO writer").succeeds(),
+        sql("GRANT USAGE ON SCHEMA public TO writer").succeeds(),
+        sql("GRANT SELECT, UPDATE ON held TO writer").succeeds(),
+        sql("GRANT SELECT, INSERT ON log TO writer").succeeds(),
+        sql("BEGIN").completes("BEGIN"),
+        sql("UPDATE held SET v = 100 WHERE id = 1").completes("UPDATE 1"),
+        on(
+            "b",
+            "WITH w AS (INSERT INTO log VALUES (1) RETURNING id) UPDATE held SET v = v + (SELECT \
+             id FROM w) WHERE id = 1",
+        )
+        .logged_in_as("writer")
+        .waits(),
+        on("admin", "REVOKE UPDATE ON held FROM writer").succeeds(),
+        sql("COMMIT").completes("COMMIT"),
+        answer_of("b").fails("42501"),
+        sql("SELECT v FROM held").returns(&["100"]),
+        sql("SELECT count(*) FROM log").returns(&["0"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2571.
+#[test]
+fn should_keep_the_type_of_a_text_or_date_outer_column_in_a_recursive_query() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, s TEXT, d DATE)",
+        "INSERT INTO t VALUES (1, 'a', '2026-01-01'), (2, 'b', '2026-02-01')",
+    ]);
+    let script = [
+        sql(
+            "SELECT id, (WITH RECURSIVE r(x, n) AS (SELECT t.s, 1 UNION ALL SELECT x || \
+             '+', n + 1 FROM r WHERE n < 3) SELECT max(x) FROM r) FROM t ORDER BY id",
+        )
+        .returns(&["1|a++", "2|b++"]),
+        sql(
+            "SELECT t.id, k.x FROM t, LATERAL (WITH RECURSIVE r(x, n) AS (SELECT t.d, 1 \
+             UNION ALL SELECT x + 1, n + 1 FROM r WHERE n < 2) SELECT x FROM r) k ORDER \
+             BY 1, 2",
+        )
+        .returns(&[
+            "1|2026-01-01",
+            "1|2026-01-02",
+            "2|2026-02-01",
+            "2|2026-02-02",
+        ]),
+        sql(
+            "SELECT t.id, k.x FROM t, LATERAL (WITH RECURSIVE r(x, n) AS (SELECT t.s, 1 \
+             UNION ALL SELECT x || '+', n + 1 FROM r WHERE n < 2) SELECT x FROM r) k \
+             ORDER BY 1, 2",
+        )
+        .returns(&["1|a", "1|a+", "2|b", "2|b+"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2623.
+#[test]
+fn should_accept_not_materialized_on_a_with_query_with_a_subquery() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE s (k INT PRIMARY KEY, v INT)",
+        "INSERT INTO s VALUES (1, 9), (2, 10), (3, 100)",
+    ]);
+    let script = [
+        sql(
+            "WITH c AS NOT MATERIALIZED (SELECT k, v FROM s WHERE EXISTS (SELECT 1 FROM \
+             s b WHERE b.k = s.k)) SELECT * FROM c ORDER BY k",
+        )
+        .returns(&["1|9", "2|10", "3|100"]),
+        sql(
+            "WITH c AS NOT MATERIALIZED (SELECT k, (SELECT max(v) FROM s) AS m FROM s) \
+             SELECT * FROM c ORDER BY k",
+        )
+        .returns(&["1|100", "2|100", "3|100"]),
+        sql(
+            "WITH c AS NOT MATERIALIZED (SELECT k FROM s WHERE k IN (SELECT k FROM s \
+             WHERE v > 9)) SELECT * FROM c ORDER BY k",
+        )
+        .returns(&["2", "3"]),
+    ];
 
     // Act
     let differences = database.differences(&script);

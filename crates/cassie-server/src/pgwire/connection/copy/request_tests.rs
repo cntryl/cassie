@@ -92,21 +92,15 @@ fn should_default_escape_to_the_quote_character() {
     assert_eq!((request.quote, request.escape), ('\'', '\''));
 }
 
+/// Refs #2597. `PostgreSQL` takes either standard stream name in each direction.
 #[test]
-fn should_require_stdout_for_copy_to_and_stdin_for_copy_from() {
+fn should_accept_stdin_as_well_as_stdout_in_both_copy_directions() {
     // Arrange
-    let malformed = [
-        ("COPY t TO STDIN", "COPY TO requires STDOUT"),
-        ("COPY t FROM STDOUT", "COPY FROM requires STDIN"),
-    ];
+    let statements = ["COPY t TO STDIN", "COPY t FROM STDOUT"];
 
     // Act
-    let errors = malformed.map(|(sql, _)| parse_copy_request(sql).expect_err("malformed COPY"));
+    let accepted = statements.map(|sql| matches!(parse_copy_request(sql), Ok(Some(_))));
 
     // Assert
-    for (error, (_, expected)) in errors.into_iter().zip(malformed) {
-        assert!(
-            matches!(error, cassie_runtime::CassieError::Parse(message) if message == expected)
-        );
-    }
+    assert_eq!(accepted, [true, true], "{statements:?}");
 }

@@ -60,13 +60,79 @@ fn should_load_arrays_with_more_than_one_dimension() {
 
 /// Refs #2597.
 #[test]
-fn should_refuse_copy_to_stdin() {
+fn should_accept_copy_to_stdin_as_well_as_from_stdout() {
     // Arrange
-    let mut database = Database::with(&["CREATE TABLE t (id INT PRIMARY KEY, a INT)"]);
-    let statement = sql("COPY t TO STDIN").fails("42601");
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, a INT)",
+        "INSERT INTO t VALUES (1, 1), (2, 2)",
+    ]);
+    let script = [
+        sql("COPY t TO STDIN").returns(&["1\t1", "2\t2"]),
+        sql("COPY t FROM STDOUT")
+            .copy_input("3\t3\n")
+            .completes("COPY 1"),
+        sql("SELECT id, a FROM t ORDER BY id").returns(&["1|1", "2|2", "3|3"]),
+    ];
 
     // Act
-    let differences = database.differences(&[statement]);
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2472.
+#[test]
+fn should_write_the_header_with_a_delimiter_as_well_as_a_column_list() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE h (id INT PRIMARY KEY, t TEXT, "Mixed Case" INT)"#,
+        "INSERT INTO h VALUES (1, 'a', NULL), (2, 'b', 3)",
+    ]);
+    let script = [
+        sql("COPY h TO STDOUT WITH (HEADER, DELIMITER '|')").returns(&[
+            "id|t|Mixed Case",
+            "1|a|\\N",
+            "2|b|3",
+        ]),
+        sql(r#"COPY h ("Mixed Case", id) TO STDOUT WITH (HEADER)"#).returns(&[
+            "Mixed Case\tid",
+            "\\N\t1",
+            "3\t2",
+        ]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2540.
+#[test]
+fn should_load_three_dimensions_as_well_as_quoted_elements_as_well_as_refuse_a_ragged_array() {
+    // Arrange
+    let mut database =
+        Database::with(&["CREATE TABLE ar (id INT PRIMARY KEY, v INT[], w TEXT[], n NUMERIC[])"]);
+    let script = [
+        sql("COPY ar (id, v) FROM STDIN")
+            .copy_input("1\t{{1,2},{3}}\n")
+            .fails("22P02"),
+        sql("COPY ar (id, v) FROM STDIN")
+            .copy_input("2\t{{{1,NULL},{3,4}},{{5,6},{7,8}}}\n")
+            .completes("COPY 1"),
+        sql("COPY ar (id, w, n) FROM STDIN WITH (FORMAT csv)")
+            .copy_input("3,\"{{a,NULL},{\"\"b,c\"\",d}}\",\"{{1.50,2},{NULL,4}}\"\n")
+            .completes("COPY 1"),
+        sql("SELECT id, v, w, n FROM ar ORDER BY id").returns(&[
+            "2|{{{1,NULL},{3,4}},{{5,6},{7,8}}}|NULL|NULL",
+            r#"3|NULL|{{a,NULL},{"b,c",d}}|{{1.50,2},{NULL,4}}"#,
+        ]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");

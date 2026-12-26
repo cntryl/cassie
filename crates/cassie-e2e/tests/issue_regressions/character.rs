@@ -109,3 +109,150 @@ fn should_drop_the_padding_of_a_char_value_stored_as_text() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2172.
+#[test]
+fn should_pad_only_the_char_value_in_an_array_constructor() {
+    // Arrange
+    let mut database =
+        Database::with(&["CREATE TABLE c (x CHAR(5))", "INSERT INTO c VALUES ('ab')"]);
+    let statement = sql("SELECT ARRAY['x', x] FROM c").returns(&[r#"{x,"ab   "}"#]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2197.
+#[test]
+fn should_refuse_other_characters_beyond_the_length_of_an_element() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE va (a VARCHAR(3)[])",
+        "INSERT INTO va VALUES (ARRAY['x'])",
+    ]);
+    let script = [
+        sql("INSERT INTO va VALUES (ARRAY['abcd'])").fails("22001"),
+        sql("UPDATE va SET a = ARRAY['abcd']").fails("22001"),
+        sql(r#"UPDATE va SET a = '{"de   "}'"#).completes("UPDATE 1"),
+        sql("SELECT a FROM va").returns(&[r#"{"de "}"#]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2479.
+#[test]
+fn should_compare_the_elements_of_a_char_array_in_every_condition() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE ca (id INT, c CHAR(3), a CHAR(3)[])",
+        "INSERT INTO ca VALUES (1, 'a', '{a,b}'), (2, 'z', '{c,d}')",
+    ]);
+    let script = [
+        sql("SELECT id FROM ca WHERE 'b' < ANY(a) ORDER BY id").returns(&["2"]),
+        sql("SELECT id FROM ca WHERE c IN (SELECT unnest(a) FROM ca) ORDER BY id").returns(&["1"]),
+        sql("SELECT x.id, y.id FROM ca x JOIN ca y ON x.c = ANY(y.a) ORDER BY 1, 2")
+            .returns(&["1|1"]),
+        sql(
+            "SELECT array_positions(a, 'b'), array_remove(a, 'a'), array_replace(a, 'b', 'e') \
+             FROM ca WHERE id = 1",
+        )
+        .returns(&[r#"{2}|{"b  "}|{"a  ",e}"#]),
+        sql("SELECT id FROM ca WHERE $1 <> ALL(a)")
+            .bind(&["a"])
+            .returns(&["2"]),
+        sql("SELECT id FROM ca WHERE c = ANY($1)")
+            .bind(&["{a,q}"])
+            .returns(&["1"]),
+        sql("UPDATE ca SET id = id WHERE 'a' <> ALL(a) RETURNING id").returns(&["2"]),
+        sql("DELETE FROM ca WHERE 'a' <> ALL(a) RETURNING id").returns(&["2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2479.
+#[test]
+fn should_compare_a_char_array_as_a_whole_without_trailing_blanks() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE k (n INT, c3 CHAR(3), ca CHAR(3)[])",
+        "INSERT INTO k VALUES (1, 'a', '{a,b}'), (2, 'b', '{b,c}')",
+    ]);
+    let script = [
+        sql("SELECT n FROM k WHERE ca @> '{a}'").returns(&["1"]),
+        sql(r#"SELECT CASE ca WHEN '{"a  ","b  "}' THEN 'y' ELSE 'n' END FROM k ORDER BY n"#)
+            .returns(&["y", "n"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2610.
+#[test]
+fn should_drop_the_padding_when_merge_or_upsert_stores_a_char_value() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, s TEXT, v VARCHAR(9))",
+        "INSERT INTO t (id) VALUES (2), (3)",
+    ]);
+    let script =
+        [
+            sql(
+                "MERGE INTO t USING (VALUES (1)) x(i) ON t.id = x.i WHEN NOT MATCHED THEN INSERT \
+             (id, s, v) VALUES (x.i, 'ab'::char(4), 'ab'::char(4))",
+            )
+            .completes("MERGE 1"),
+            sql(
+                "MERGE INTO t USING (VALUES (2)) x(i) ON t.id = x.i WHEN MATCHED THEN UPDATE SET \
+             s = 'ab'::char(4), v = 'ab'::char(4)",
+            )
+            .completes("MERGE 1"),
+            sql(
+                "INSERT INTO t (id) VALUES (3) ON CONFLICT (id) DO UPDATE SET s = 'ab'::char(4), \
+             v = 'ab'::char(4)",
+            )
+            .completes("INSERT 0 1"),
+            sql("SELECT id, length(s), length(v), s = 'ab', v = 'ab' FROM t ORDER BY id")
+                .returns(&["1|2|2|t|t", "2|2|2|t|t", "3|2|2|t|t"]),
+        ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2610.
+#[test]
+fn should_drop_the_padding_when_create_table_as_stores_text() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("CREATE TABLE g AS SELECT 'ab'::char(4)::text AS s, 'ab'::char(4)::varchar(9) AS v")
+            .completes("SELECT 1"),
+        sql("SELECT length(s), length(v), s = 'ab' FROM g").returns(&["2|2|t"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

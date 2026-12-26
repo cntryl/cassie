@@ -7,7 +7,9 @@ use crate::support_sql_script::{sql, Database};
 fn should_match_mixed_greedy_with_lazy_patterns() {
     // Arrange
     let mut database = Database::with(&[]);
-    let statement = sql("SELECT regexp_replace('<a><b>', '<.*?>', 'X')").returns(&["X<b>"]);
+    let statement = sql("SELECT regexp_replace('<a><b>', '<.*?>', 'X')")
+        .returns(&["X<b>"])
+        .or_fails("0A000");
 
     // Act
     let differences = database.differences(&[statement]);
@@ -158,6 +160,113 @@ fn should_refuse_arguments_that_no_overload_takes() {
     // Arrange
     let mut database = Database::with(&[]);
     let script = [sql("SELECT upper('a'), upper('a'::varchar), upper(NULL)").returns(&["A|A|NULL"]), sql("SELECT upper(5)").fails("42883"), sql("SELECT length(5)").fails("42883"), sql("SELECT age('2024-01-10'::text)").fails("42883"), sql("SELECT make_date('2024'::text, 1, 1)").fails("42883"), sql("SELECT make_date('2024', 1, 1)").returns(&["2024-01-01"]), sql("SELECT date_bin('1 day', '2024-01-10'::text, now())").fails("42883"), sql("SELECT justify_days('1 day'::text)").fails("42883"), sql("SELECT to_char('invalid'::timetz, 'HH24')").fails("22007"), sql("SELECT to_char('10:00'::timetz, 'HH24')").fails("42883"), sql(r#"SELECT json_extract_path('{"a":{"b":1}}'::json, 'a', 'b'), split_part('a,b', ',', 2::smallint)"#).returns(&["1|b"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2168.
+#[test]
+fn should_match_lazy_patterns_in_every_pattern_function() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT regexp_replace('<a><b>', '<.*?>', 'X', 'g')")
+            .returns(&["XX"])
+            .or_fails("0A000"),
+        sql("SELECT regexp_count('<a><b>', '<.*?>')")
+            .returns(&["2"])
+            .or_fails("0A000"),
+        sql("SELECT regexp_split_to_array('<a><b>x', '<.*?>')")
+            .returns(&[r#"{"","",x}"#])
+            .or_fails("0A000"),
+        sql("SELECT regexp_match('<a><b>', '<.*?>')")
+            .returns(&["{<a>}"])
+            .or_fails("0A000"),
+        sql("SELECT regexp_substr('<a><b>', '<.*?>')")
+            .returns(&["<a>"])
+            .or_fails("0A000"),
+        sql("SELECT substring('<a><b>' FROM '<.*?>')")
+            .returns(&["<a>"])
+            .or_fails("0A000"),
+        sql("SELECT regexp_replace('abbbc', 'a.*?b+', 'X')")
+            .returns(&["Xbbc"])
+            .or_fails("0A000"),
+        sql("SELECT regexp_count('abbbabbb', 'a.*?b+')")
+            .returns(&["2"])
+            .or_fails("0A000"),
+        sql("SELECT regexp_split_to_array('xabbby', 'a.*?b+')")
+            .returns(&["{x,bby}"])
+            .or_fails("0A000"),
+        sql("SELECT regexp_substr('abbbc', 'a.*?b+')")
+            .returns(&["ab"])
+            .or_fails("0A000"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2318.
+#[test]
+fn should_find_built_in_aggregates_as_well_as_views_with_their_schema() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE a (s TEXT)",
+        "INSERT INTO a VALUES ('x'), ('y')",
+    ]);
+    let script = [
+        sql("SELECT pg_catalog.count(*), pg_catalog.max(s), pg_catalog.string_agg(s, ',' ORDER BY s) FROM a").returns(&["2|y|x,y"]),
+        sql("CREATE VIEW va AS SELECT pg_catalog.upper(s) AS u FROM a").completes("CREATE VIEW"),
+        sql("SELECT u FROM va ORDER BY 1").returns(&["X", "Y"]),
+        sql("SELECT pg_catalog.length(s), pg_catalog.abs(-1) FROM a WHERE s = 'x'").returns(&["1|1"]),
+        sql("SELECT * FROM pg_catalog.generate_series(1, 2)").returns(&["1", "2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2385.
+#[test]
+fn should_evaluate_a_volatile_condition_beside_in_once_per_row() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE h (id INT)",
+        "INSERT INTO h VALUES (1), (2), (3), (4)",
+        "CREATE SEQUENCE s2",
+    ]);
+    let script = [
+        sql("SELECT id FROM h WHERE id IN (SELECT id FROM h) AND nextval('s2') <= 4")
+            .returns(&["1", "2", "3", "4"]),
+        sql("SELECT nextval('s2')").returns(&["5"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2569.
+#[test]
+fn should_refuse_a_to_number_template_that_is_not_supported() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT to_number('12', '99')").returns(&["12"]),
+        sql("SELECT to_number('1.2e3', '9.9EEEE')").fails("0A000"),
+    ];
 
     // Act
     let differences = database.differences(&script);

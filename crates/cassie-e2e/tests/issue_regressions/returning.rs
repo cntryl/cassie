@@ -224,3 +224,224 @@ fn should_calculate_with_the_old_or_new_values_of_decimal_columns() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2154.
+#[test]
+fn should_keep_the_changes_of_other_writes_out_of_returning_subqueries() {
+    // Arrange
+    let setup = [
+        "CREATE TABLE held (id INT PRIMARY KEY, v BIGINT)",
+        "INSERT INTO held VALUES (1, 10), (2, 20), (5, 50)",
+    ];
+    let writes = [
+        "UPDATE held SET v = v + 1 WHERE id < 3 RETURNING id, (SELECT sum(v) FROM held)",
+        "DELETE FROM held WHERE id < 3 RETURNING id, (SELECT sum(v) FROM held)",
+        "MERGE INTO held USING (VALUES (1, 11), (2, 21)) s (id, v) ON held.id = s.id WHEN \
+         MATCHED THEN UPDATE SET v = s.v RETURNING held.id, (SELECT sum(v) FROM held)",
+    ];
+
+    // Act
+    let differences: String = writes
+        .iter()
+        .map(|write| Database::with(&setup).differences(&[sql(write).returns(&["1|80", "2|80"])]))
+        .collect();
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2187.
+#[test]
+fn should_return_the_old_as_well_as_new_rows_of_an_update() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE docs (id INT PRIMARY KEY, flag INT)",
+        "INSERT INTO docs VALUES (1, 0), (2, 0)",
+    ]);
+    let script = [
+        sql("UPDATE docs SET flag = 2 WHERE id = 1 RETURNING old.flag, new.flag").returns(&["0|2"]),
+        sql("UPDATE docs SET flag = 3 WHERE id = 1 RETURNING old.*, new.*").returns(&["1|2|1|3"]),
+        sql(
+            "UPDATE docs SET flag = 4 WHERE id = 1 RETURNING WITH (OLD AS o, NEW AS n) o.*, \
+             n.flag",
+        )
+        .returns(&["1|3|4"]),
+        sql(
+            "UPDATE docs SET flag = s.f FROM (VALUES (1, 11)) s (id, f) WHERE docs.id = s.id \
+             RETURNING old.flag, new.flag, s.f",
+        )
+        .returns(&["4|11|11"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2187.
+#[test]
+fn should_return_a_null_new_row_from_a_delete() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE docs (id INT PRIMARY KEY, flag INT)",
+        "INSERT INTO docs VALUES (2, 0), (3, 0)",
+    ]);
+    let script = [
+        sql("DELETE FROM docs WHERE id = 2 RETURNING old.id, new.id").returns(&["2|NULL"]),
+        sql(
+            "DELETE FROM docs USING (VALUES (3)) s (id) WHERE docs.id = s.id RETURNING old.id, \
+             new.id, old.*",
+        )
+        .returns(&["3|NULL|3|0"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2187.
+#[test]
+fn should_return_the_old_as_well_as_new_rows_of_an_upsert_as_well_as_a_merge() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE docs (id INT PRIMARY KEY, flag INT)",
+        "INSERT INTO docs VALUES (1, 4)",
+    ]);
+    let script = [
+        sql(
+            "INSERT INTO docs VALUES (1, 9) ON CONFLICT (id) DO UPDATE SET flag = excluded.flag \
+             RETURNING old.flag, new.flag",
+        )
+        .returns(&["4|9"]),
+        sql(
+            "MERGE INTO docs USING (VALUES (1), (4)) s (id) ON docs.id = s.id WHEN MATCHED THEN \
+             UPDATE SET flag = 12 WHEN NOT MATCHED THEN INSERT VALUES (s.id, 0) RETURNING WITH \
+             (OLD AS o, NEW AS n) o.flag, n.flag, n.id",
+        )
+        .returns(&["9|12|1", "NULL|0|4"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2187.
+#[test]
+fn should_keep_the_meaning_of_a_table_or_alias_called_old_or_new() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE old (id INT, n INT)",
+        "INSERT INTO old VALUES (1, 1)",
+        "CREATE TABLE plain (n INT)",
+        "INSERT INTO plain VALUES (1)",
+    ]);
+    let script = [
+        sql("UPDATE old SET n = 2 RETURNING old.n").returns(&["2"]),
+        sql("UPDATE old AS new SET n = 3 RETURNING new.n").returns(&["3"]),
+        sql("UPDATE plain AS old SET n = 2 RETURNING old.n, new.n").returns(&["2|2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2344.
+#[test]
+fn should_refuse_a_window_function_in_returning_of_every_write() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO t VALUES (1, 3)",
+    ]);
+    let script = [
+        sql("INSERT INTO t VALUES (9, 0) RETURNING sum(n) OVER ()").fails("42P20"),
+        sql("DELETE FROM t WHERE id = 1 RETURNING row_number() OVER ()").fails("42P20"),
+        sql(
+            "MERGE INTO t USING (VALUES (1)) s (id) ON t.id = s.id WHEN MATCHED THEN UPDATE SET \
+             n = 0 RETURNING count(*) OVER ()",
+        )
+        .fails("42P20"),
+        sql("SELECT id, n FROM t").returns(&["1|3"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2365.
+#[test]
+fn should_name_a_quoted_target_in_an_insert_as_well_as_as_a_whole_row() {
+    // Arrange
+    let mut database = Database::with(&[r#"CREATE TABLE "Src" (id INT, n INT)"#]);
+    let script = [
+        sql(r#"INSERT INTO "Src" VALUES (1, 4) RETURNING "Src".n + 1"#).returns(&["5"]),
+        sql(r#"UPDATE "Src" SET n = 0 RETURNING "Src", "Src".n + 1"#).returns(&["(1,0)|1"]),
+        sql(r#"DELETE FROM "Src" RETURNING "Src""#).returns(&["(1,0)"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2365.
+#[test]
+fn should_keep_apart_tables_whose_names_differ_only_in_case() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE "Tw" (id INT, n INT)"#,
+        "CREATE TABLE tw (id INT, n INT)",
+        r#"INSERT INTO "Tw" VALUES (1, 4)"#,
+        "INSERT INTO tw VALUES (1, 40)",
+    ]);
+    let statement = sql(
+        r#"UPDATE "Tw" SET n = "Tw".n + tw.n FROM tw WHERE "Tw".id = tw.id
+           RETURNING "Tw".n + 1, tw.n + 1"#,
+    )
+    .returns(&["45|41"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2368.
+#[test]
+fn should_read_a_row_constructor_of_every_target_column() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, c INT)",
+        "INSERT INTO t VALUES (1, 7)",
+    ]);
+    let script = [
+        sql("UPDATE t SET c = length(ROW(t.*)::text) RETURNING *").returns(&["1|5"]),
+        sql("UPDATE t SET c = 7").completes("UPDATE 1"),
+        sql("UPDATE t SET c = 8 WHERE ROW(t.*) = ROW(1, 7)").completes("UPDATE 1"),
+        sql("DELETE FROM t WHERE ROW(t.*) = ROW(1, 8) RETURNING ROW(t.*)::text")
+            .returns(&["(1,8)"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

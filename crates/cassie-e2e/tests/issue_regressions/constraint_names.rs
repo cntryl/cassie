@@ -270,3 +270,127 @@ fn should_number_an_added_key_whose_name_is_taken() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2358.
+#[test]
+fn should_refuse_a_constraint_under_the_name_of_another_kind() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE p (id INT PRIMARY KEY)",
+        "CREATE TABLE n (a INT CONSTRAINT ck CHECK (a > 0), b INT CONSTRAINT pk PRIMARY KEY, r INT CONSTRAINT fk REFERENCES p (id))",
+        "CREATE INDEX idx ON n (r)",
+    ]);
+    let script = [
+        sql("ALTER TABLE n ADD CONSTRAINT ck UNIQUE (a)").fails("42710"),
+        sql("ALTER TABLE n ADD CONSTRAINT pk UNIQUE (a)").fails("42P07"),
+        sql("ALTER TABLE n ADD CONSTRAINT fk UNIQUE (a)").fails("42710"),
+        sql("ALTER TABLE n ADD CONSTRAINT idx UNIQUE (a)").fails("42P07"),
+        sql("INSERT INTO n VALUES (-1, 1, NULL)").fails("23514"),
+        sql("INSERT INTO n VALUES (1, 1, 9)").fails("23503"),
+        sql("INSERT INTO n VALUES (1, 1, NULL)").completes("INSERT 0 1"),
+        sql("INSERT INTO n VALUES (1, 2, NULL)").completes("INSERT 0 1"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2358.
+#[test]
+fn should_keep_two_unique_constraints_whose_names_differ_in_case() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE uq (x INT CONSTRAINT "U" UNIQUE, y INT CONSTRAINT "u" UNIQUE)"#,
+        "CREATE TABLE added (a INT, b INT)",
+        r#"ALTER TABLE added ADD CONSTRAINT "Zz" UNIQUE (a)"#,
+        "ALTER TABLE added ADD CONSTRAINT zz UNIQUE (b)",
+        "INSERT INTO uq VALUES (1, 1)",
+        "INSERT INTO added VALUES (1, 1)",
+    ]);
+    let script = [
+        sql("INSERT INTO uq VALUES (1, 2)")
+            .fails("23505")
+            .with_error_field('n', "U"),
+        sql("INSERT INTO uq VALUES (2, 1)")
+            .fails("23505")
+            .with_error_field('n', "u"),
+        sql("INSERT INTO added VALUES (1, 2)")
+            .fails("23505")
+            .with_error_field('n', "Zz"),
+        sql("INSERT INTO added VALUES (2, 1)")
+            .fails("23505")
+            .with_error_field('n', "zz"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2376.
+#[test]
+fn should_drop_the_index_of_a_unique_constraint_after_table_as_well_as_column_renames() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE u (a INT UNIQUE, b INT)",
+        "ALTER TABLE u RENAME COLUMN a TO z",
+        "ALTER TABLE u RENAME TO moved",
+    ]);
+    let script = [
+        sql("ALTER TABLE moved DROP CONSTRAINT u_a_key").completes("ALTER TABLE"),
+        sql("INSERT INTO moved VALUES (1, 1), (1, 2)").completes("INSERT 0 2"),
+        sql("SELECT indexname FROM pg_indexes WHERE tablename = 'moved'").returns_nothing(),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2376.
+#[test]
+fn should_keep_both_rules_when_a_foreign_key_takes_the_name_of_a_check() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE np (id INT PRIMARY KEY)",
+        "CREATE TABLE nc (id INT PRIMARY KEY, x INT CONSTRAINT k CHECK (x > 0), y INT)",
+    ]);
+    let script = [
+        sql("ALTER TABLE nc ADD CONSTRAINT k FOREIGN KEY (y) REFERENCES np(id)").fails("42710"),
+        sql("INSERT INTO nc VALUES (1, -1, NULL)").fails("23514"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2376.
+#[test]
+fn should_keep_the_new_rule_when_one_statement_drops_and_adds_its_name() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE p (id INT PRIMARY KEY)",
+        "CREATE TABLE ch (id INT PRIMARY KEY, x INT, CONSTRAINT k FOREIGN KEY (x) REFERENCES p(id))",
+    ]);
+    let script = [
+        sql("ALTER TABLE ch ADD CONSTRAINT k FOREIGN KEY (x) REFERENCES p(id), DROP CONSTRAINT k")
+            .completes("ALTER TABLE"),
+        sql("INSERT INTO ch VALUES (1, 77)").fails("23503"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

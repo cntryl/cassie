@@ -302,3 +302,78 @@ fn should_load_a_binary_copy_of_an_array_with_two_dimensions() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2550. A control: a stream that ends inside a row stays refused.
+#[test]
+fn should_refuse_a_binary_copy_that_ends_inside_a_row() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE t (id INT PRIMARY KEY)"]);
+    let mut stream = binary_copy_of(&[2, 3]);
+    stream.truncate(stream.len() - 2);
+    let script = [
+        sql("COPY t FROM STDIN BINARY")
+            .copy_input(stream)
+            .fails("22P04"),
+        sql("SELECT count(*) FROM t").returns(&["0"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2520.
+#[test]
+fn should_divide_a_binary_copy_of_no_row_as_well_as_one_row_as_postgresql_does() {
+    // Arrange
+    let mut client = Client::with(&[]);
+
+    // Act
+    let sizes = [0, 1].map(|last| {
+        let copy =
+            format!("COPY (SELECT g FROM generate_series(1, {last}) g) TO STDOUT (FORMAT BINARY)");
+        client
+            .send(vec![wire::simple_query_frame(&copy)])
+            .iter()
+            .filter(|(tag, _)| *tag == b'd')
+            .map(|(_, payload)| payload.len())
+            .collect::<Vec<_>>()
+    });
+
+    // Assert
+    assert_eq!(sizes, [vec![21], vec![29, 2]]);
+}
+
+/// Refs #2282. A refusal of the cursor is the other accepted answer.
+#[test]
+fn should_mark_the_columns_of_a_binary_cursor_as_binary() {
+    // Arrange
+    let mut client = Client::with(&["BEGIN"]);
+    let declared = client.send(vec![wire::simple_query_frame(
+        "DECLARE c BINARY CURSOR FOR SELECT 1",
+    )]);
+
+    // Act
+    let fetched = client.send(vec![wire::simple_query_frame("FETCH 1 FROM c")]);
+
+    // Assert
+    if let Some(code) = wire::error_code(&declared) {
+        assert_eq!(code, "0A000");
+    } else {
+        let formats = fetched
+            .iter()
+            .filter(|(tag, _)| *tag == b'T')
+            .flat_map(|(_, payload)| wire::parse_row_description(payload))
+            .map(|column| column.format_code)
+            .collect::<Vec<_>>();
+        let values = fetched
+            .iter()
+            .filter(|(tag, _)| *tag == b'D')
+            .map(|(_, payload)| payload.as_slice())
+            .collect::<Vec<_>>();
+        assert_eq!(formats, [1]);
+        assert_eq!(values, [[0, 1, 0, 0, 0, 4, 0, 0, 0, 1].as_slice()]);
+    }
+}

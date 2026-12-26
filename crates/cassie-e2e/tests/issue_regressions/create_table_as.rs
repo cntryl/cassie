@@ -71,3 +71,28 @@ fn should_create_a_table_from_array_agg_of_a_char_column() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2290.
+#[test]
+fn should_answer_create_table_as_with_the_tags_of_postgresql_in_the_extended_protocol() {
+    // Arrange
+    let mut database =
+        Database::with(&["CREATE TABLE a (id INT)", "INSERT INTO a VALUES (1), (2)"]);
+    let script = [
+        sql("CREATE TABLE b AS SELECT * FROM a WITH NO DATA")
+            .bind(&[])
+            .completes("CREATE TABLE AS"),
+        sql("CREATE MATERIALIZED VIEW m AS SELECT * FROM a")
+            .bind(&[])
+            .completes("SELECT 2"),
+        sql("CREATE MATERIALIZED VIEW n AS SELECT * FROM a WITH NO DATA")
+            .bind(&[])
+            .completes("CREATE MATERIALIZED VIEW"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

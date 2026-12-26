@@ -1,0 +1,577 @@
+//! Rows that a read touches, and what `EXPLAIN ANALYZE` says about it. Work is
+//! counted by the runtime counters, never by time.
+
+use crate::support_sql_fixture::{sql_fixture, SqlFixture};
+use cassie::types::Value;
+
+fn counter(fixture: &SqlFixture, group: &str, name: &str) -> u64 {
+    fixture.cassie.metrics()[group][name]
+        .as_u64()
+        .unwrap_or_else(|| panic!("counter {group}.{name}"))
+}
+
+/// Rows of `sql`, and how far `sql` moved each of the counters.
+fn measured<const N: usize>(
+    fixture: &SqlFixture,
+    counters: [(&str, &str); N],
+    sql: &str,
+) -> (Vec<Vec<Value>>, [u64; N]) {
+    let before = counters.map(|(group, name)| counter(fixture, group, name));
+    let rows = fixture.rows(sql);
+    let after = counters.map(|(group, name)| counter(fixture, group, name));
+    (
+        rows,
+        std::array::from_fn(|index| after[index] - before[index]),
+    )
+}
+
+const SCANNED: (&str, &str) = ("read_paths", "collection_scan_rows");
+const NAMED: (&str, &str) = ("read_paths", "index_candidate_rows");
+const ORDERED: (&str, &str) = ("read_paths", "ordered_rows");
+const SCAN_OPENS: (&str, &str) = ("parallel_scans", "fallback_scans");
+
+fn integers(values: &[i64]) -> Vec<Vec<Value>> {
+    values
+        .iter()
+        .map(|value| vec![Value::Int64(*value)])
+        .collect()
+}
+
+fn text_of(rows: &[Vec<Value>]) -> String {
+    rows.iter()
+        .flatten()
+        .map(|value| match value {
+            Value::String(line) => line.clone(),
+            other => format!("{other:?}"),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn outer_and_inner(label: &str) -> SqlFixture {
+    sql_fixture(
+        label,
+        &[
+            "CREATE TABLE w (id INTEGER PRIMARY KEY)",
+            "CREATE TABLE k (id INTEGER PRIMARY KEY, w_id INTEGER, n INTEGER)",
+            "INSERT INTO w SELECT x FROM generate_series(1, 20) s(x)",
+            "INSERT INTO k SELECT x, x % 20 + 1, x FROM generate_series(1, 200) s(x)",
+        ],
+    )
+}
+
+/// Refs #2006.
+#[test]
+fn should_read_the_inner_table_of_a_lateral_subquery_once_for_all_outer_rows() {
+    // Arrange
+    let fixture = outer_and_inner("lateral-read-once");
+    let queries = [
+        "SELECT w.id, x.n FROM w, LATERAL (SELECT k.n FROM k WHERE k.w_id = w.id \
+         ORDER BY k.n LIMIT 1) x WHERE w.id < 4 ORDER BY w.id",
+        "SELECT w.id, x.n FROM w LEFT JOIN LATERAL (SELECT k.n FROM k WHERE k.w_id = w.id \
+         ORDER BY k.n LIMIT 1) x ON true WHERE w.id < 4 ORDER BY w.id",
+    ];
+
+    // Act
+    let results = queries.map(|query| measured(&fixture, [SCANNED, NAMED], query));
+
+    // Assert
+    let expected = [[1, 20], [2, 1], [3, 2]].map(|row| row.map(Value::Int64).to_vec());
+    for (query, (rows, [scanned, named])) in queries.iter().zip(results) {
+        assert_eq!(rows, expected, "{query}");
+        assert!(scanned + named <= 220, "{scanned} + {named} rows: {query}");
+    }
+}
+
+/// Refs #2006. `ARRAY` subqueries read their source once; this keeps it so.
+#[test]
+fn should_read_the_inner_table_of_an_array_subquery_once_for_all_outer_rows() {
+    // Arrange
+    let fixture = outer_and_inner("array-read-once");
+
+    // Act
+    let (rows, [scanned, named]) = measured(
+        &fixture,
+        [SCANNED, NAMED],
+        "SELECT w.id, ARRAY(SELECT k.n FROM k WHERE k.w_id = w.id ORDER BY k.n LIMIT 2) \
+         FROM w WHERE w.id < 4 ORDER BY w.id",
+    );
+
+    // Assert
+    assert_eq!(rows.len(), 3);
+    assert!(scanned + named <= 220, "{scanned} + {named} rows");
+}
+
+fn filtered_relations(label: &str) -> SqlFixture {
+    sql_fixture(
+        label,
+        &[
+            "CREATE TABLE a (id INTEGER PRIMARY KEY, active BOOLEAN)",
+            "CREATE TABLE b (id INTEGER PRIMARY KEY)",
+            "INSERT INTO a SELECT x, true FROM generate_series(1, 1000) s(x)",
+            "INSERT INTO b SELECT x FROM generate_series(1, 1000) s(x)",
+            "CREATE VIEW active_rows AS SELECT * FROM a WHERE active",
+        ],
+    )
+}
+
+/// Refs #2034.
+#[test]
+fn should_read_one_row_for_a_key_filter_over_a_view_a_derived_table_as_well_as_a_cte() {
+    // Arrange
+    let fixture = filtered_relations("pushed-key-filter");
+    let queries = [
+        "SELECT id FROM active_rows WHERE id = 42",
+        "SELECT id FROM (SELECT * FROM a WHERE active) d WHERE id = 43",
+        "WITH c AS (SELECT * FROM a WHERE active) SELECT id FROM c WHERE id = 44",
+    ];
+
+    // Act
+    let results = queries.map(|query| measured(&fixture, [SCANNED, NAMED], query));
+
+    // Assert
+    for ((query, key), (rows, [scanned, named])) in queries.iter().zip([42, 43, 44]).zip(results) {
+        assert_eq!(rows, integers(&[key]), "{query}");
+        assert!(scanned + named <= 1, "{scanned} + {named} rows: {query}");
+    }
+}
+
+/// Refs #2034.
+#[test]
+fn should_stop_reading_a_simple_view_once_its_limit_is_reached() {
+    // Arrange
+    let fixture = filtered_relations("view-limit");
+
+    // Act
+    let (rows, [scanned]) = measured(&fixture, [SCANNED], "SELECT id FROM active_rows LIMIT 10");
+
+    // Assert
+    assert_eq!(rows.len(), 10);
+    assert!(scanned <= 10, "{scanned} rows");
+}
+
+/// Refs #2099.
+#[test]
+fn should_not_read_the_second_side_of_union_all_when_the_first_fills_the_limit() {
+    // Arrange
+    let fixture = filtered_relations("union-limit");
+
+    // Act
+    let (rows, [scanned, openings]) = measured(
+        &fixture,
+        [SCANNED, ("read_paths", "collection_scans")],
+        "SELECT id FROM a UNION ALL SELECT id FROM b LIMIT 10",
+    );
+
+    // Assert
+    assert_eq!(rows.len(), 10);
+    assert_eq!(openings, 1, "tables scanned");
+    assert!(scanned < 1000, "{scanned} rows");
+}
+
+/// Refs #2039.
+#[test]
+fn should_join_on_expressions_without_a_nested_loop() {
+    // Arrange
+    let fixture = sql_fixture(
+        "expression-join",
+        &[
+            "CREATE TABLE a (id INTEGER PRIMARY KEY, email TEXT)",
+            "CREATE TABLE b (id INTEGER PRIMARY KEY, email TEXT)",
+            "CREATE TABLE days (day DATE)",
+            "CREATE TABLE e (id INTEGER PRIMARY KEY, created_at TIMESTAMP)",
+            "INSERT INTO a VALUES (1, 'Ann'), (2, 'BOB'), (3, NULL)",
+            "INSERT INTO b VALUES (1, 'ann'), (2, 'bob'), (3, NULL), (4, 'ANN')",
+            "INSERT INTO days VALUES ('2026-01-01'), ('2026-01-02')",
+            "INSERT INTO e VALUES (1, '2026-01-01 10:00'), (2, '2026-01-01 23:00')",
+        ],
+    );
+    let queries = [
+        "SELECT a.id, b.id FROM a JOIN b ON lower(a.email) = lower(b.email) ORDER BY 1, 2",
+        "SELECT d.day::text, e.id FROM days d LEFT JOIN e ON e.created_at::date = d.day \
+         ORDER BY 1, 2",
+    ];
+
+    // Act
+    let results = queries.map(|query| {
+        let rows = fixture.rows(query);
+        (
+            rows,
+            fixture.cassie.metrics()["joins"]["last_strategy"].clone(),
+        )
+    });
+
+    // Assert
+    let text = |value: &str| Value::String(value.to_owned());
+    assert_eq!(
+        results[0].0,
+        [[1, 1], [1, 4], [2, 2]].map(|row| row.map(Value::Int64).to_vec())
+    );
+    assert_eq!(
+        results[1].0,
+        [
+            vec![text("2026-01-01"), Value::Int64(1)],
+            vec![text("2026-01-01"), Value::Int64(2)],
+            vec![text("2026-01-02"), Value::Null],
+        ]
+    );
+    for (query, (_, strategy)) in queries.iter().zip(results) {
+        assert_ne!(strategy, "nested_loop", "{query}");
+    }
+}
+
+/// Refs #2042. A scan open is counted once for each time a table is read from
+/// its start, so one hash join counts one and key lookups count none.
+#[test]
+fn should_not_reopen_the_table_for_each_element_of_an_unnested_list() {
+    // Arrange
+    let fixture = sql_fixture(
+        "unnest-join",
+        &[
+            "CREATE TABLE keyed (id INTEGER PRIMARY KEY)",
+            "CREATE TABLE plain (id INTEGER)",
+            "INSERT INTO keyed SELECT x FROM generate_series(1, 100) s(x)",
+            "INSERT INTO plain SELECT x FROM generate_series(1, 100) s(x)",
+        ],
+    );
+    let queries = ["keyed", "plain"].map(|table| {
+        format!(
+            "SELECT t.id FROM unnest(ARRAY[4, 7, 9, 11, 13, 15]) k(id) \
+             JOIN {table} t ON t.id = k.id ORDER BY t.id"
+        )
+    });
+
+    // Act
+    let results = queries
+        .each_ref()
+        .map(|query| measured(&fixture, [SCAN_OPENS], query));
+
+    // Assert
+    for (query, (rows, [opens])) in queries.iter().zip(results) {
+        assert_eq!(rows, integers(&[4, 7, 9, 11, 13, 15]), "{query}");
+        assert!(opens <= 1, "{opens} table openings: {query}");
+    }
+}
+
+/// Refs #2057. Regions times products is 10,000 rows; each connected join keeps
+/// the 2,000 orders.
+#[test]
+fn should_join_orders_before_it_combines_unconnected_small_tables() {
+    // Arrange
+    let fixture = sql_fixture(
+        "stale-statistics-order",
+        &[
+            "CREATE TABLE orders (id INTEGER PRIMARY KEY, region_id INTEGER, product_id INTEGER)",
+            "CREATE TABLE products (id INTEGER PRIMARY KEY)",
+            "CREATE TABLE regions (id INTEGER PRIMARY KEY)",
+            "INSERT INTO regions SELECT x FROM generate_series(1, 50) s(x)",
+            "INSERT INTO products SELECT x FROM generate_series(1, 200) s(x)",
+            "INSERT INTO orders SELECT x, x % 50 + 1, x % 200 + 1 FROM generate_series(1, 2000) s(x)",
+        ],
+    );
+
+    // Act
+    let (rows, [matched]) = measured(
+        &fixture,
+        [("joins", "matched_rows_total")],
+        "SELECT count(*) FROM orders \
+         JOIN regions ON regions.id = orders.region_id \
+         JOIN products ON products.id = orders.product_id",
+    );
+
+    // Assert
+    assert_eq!(rows, integers(&[2000]));
+    assert!(matched <= 4000, "{matched} matched rows");
+}
+
+fn orders(label: &str) -> SqlFixture {
+    sql_fixture(
+        label,
+        &[
+            "CREATE TABLE o (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, status TEXT NOT NULL)",
+            "INSERT INTO o SELECT x, 99, 'open' FROM generate_series(1, 1000) s(x)",
+        ],
+    )
+}
+
+/// Refs #1859.
+#[test]
+fn should_report_a_bounded_read_for_a_primary_key_lookup_with_further_conditions() {
+    // Arrange
+    let fixture = orders("key-lookup-explain");
+
+    // Act
+    let plan = text_of(&fixture.rows(
+        "EXPLAIN ANALYZE SELECT id FROM o WHERE tenant_id = 99 AND id = 470 AND status = 'open'",
+    ));
+    let (rows, [scanned, named]) = measured(
+        &fixture,
+        [SCANNED, NAMED],
+        "SELECT id FROM o WHERE tenant_id = 99 AND id = 471 AND status = 'open'",
+    );
+
+    // Assert
+    assert_eq!(rows, integers(&[471]));
+    assert!(scanned + named <= 1, "{scanned} + {named} rows");
+    assert!(!plan.contains("access_path=collection_scan"), "{plan}");
+    assert!(!plan.contains("index-bounds-unavailable"), "{plan}");
+}
+
+/// Refs #1869.
+#[test]
+fn should_name_the_access_path_that_ran_in_explain_analyze() {
+    // Arrange
+    let fixture = sql_fixture(
+        "observed-access-path",
+        &[
+            "CREATE TABLE ix (id INTEGER PRIMARY KEY, owner INTEGER, note TEXT)",
+            "INSERT INTO ix SELECT x, x % 100, 'n' FROM generate_series(1, 2000) s(x)",
+            "CREATE INDEX ix_owner ON ix(owner)",
+        ],
+    );
+
+    // Act
+    let plan = text_of(
+        &fixture.rows("EXPLAIN ANALYZE SELECT id FROM ix WHERE owner = 14 AND note <> 'x'"),
+    );
+
+    // Assert
+    assert!(plan.contains("index_candidate_rows=20"), "{plan}");
+    assert!(!plan.contains("access_path=collection_scan"), "{plan}");
+    assert!(!plan.contains("index-bounds-unavailable"), "{plan}");
+}
+
+/// Refs #1869.
+#[test]
+fn should_not_read_rows_for_a_plain_explain() {
+    // Arrange
+    let fixture = orders("plain-explain");
+
+    // Act
+    let (_, read) = measured(
+        &fixture,
+        [SCANNED, NAMED, ORDERED, SCAN_OPENS],
+        "EXPLAIN SELECT sum(id) FROM o WHERE tenant_id = 99",
+    );
+
+    // Assert
+    assert_eq!(read, [0; 4]);
+}
+
+/// Tenant 99 has 500 open orders in each of four seconds.
+fn ordered_orders(label: &str) -> SqlFixture {
+    sql_fixture(
+        label,
+        &[
+            "CREATE TABLE d (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, status TEXT NOT NULL, \
+             created_at TIMESTAMP NOT NULL)",
+            "INSERT INTO d SELECT 100000 + x, 99, 'open', \
+             TIMESTAMP '2026-01-01 00:02:00' + ((x / 500) * INTERVAL '1 second') \
+             FROM generate_series(0, 1999) s(x)",
+            "INSERT INTO d SELECT 200000 + x, x % 7, 'open', TIMESTAMP '2026-01-01 00:00:00' \
+             FROM generate_series(1, 1000) s(x)",
+            "CREATE INDEX d_feed ON d(tenant_id, created_at DESC, id DESC) WHERE status = 'open'",
+        ],
+    )
+}
+
+const DEEP_PAGE: &str = "SELECT id FROM d WHERE tenant_id = 99 AND status = 'open' \
+     AND (created_at < TIMESTAMP '2026-01-01 00:02:02' \
+     OR (created_at = TIMESTAMP '2026-01-01 00:02:02' AND id < 101015)) \
+     ORDER BY created_at DESC, id DESC LIMIT 25";
+
+/// Refs #1860. The page crosses a timestamp boundary after 15 rows.
+#[test]
+fn should_read_in_proportion_to_the_page_for_a_deep_cursor_over_tied_timestamps() {
+    // Arrange
+    let fixture = ordered_orders("deep-cursor-work");
+
+    // Act
+    let (rows, [scanned, named, ordered]) =
+        measured(&fixture, [SCANNED, NAMED, ORDERED], DEEP_PAGE);
+
+    // Assert
+    let expected = (100_990..101_015).rev().collect::<Vec<_>>();
+    assert_eq!(rows, integers(&expected));
+    assert!(
+        scanned + named + ordered <= 200,
+        "{scanned} scanned, {named} named, {ordered} ordered"
+    );
+}
+
+/// Refs #1860.
+#[test]
+fn should_report_the_ordered_access_path_of_a_deep_cursor() {
+    // Arrange
+    let fixture = ordered_orders("deep-cursor-explain");
+
+    // Act
+    let plan = text_of(&fixture.rows(&format!("EXPLAIN ANALYZE {DEEP_PAGE}")));
+
+    // Assert
+    assert!(!plan.contains("access_path=collection_scan"), "{plan}");
+}
+
+/// Refs #1861.
+#[test]
+fn should_probe_at_most_one_order_for_a_checkpoint_left_join() {
+    // Arrange
+    let fixture = orders("checkpoint-probe");
+    for sql in [
+        "CREATE TABLE checkpoint (tenant_id INTEGER PRIMARY KEY, last_event INTEGER NOT NULL)",
+        "INSERT INTO checkpoint VALUES (99, 0)",
+    ] {
+        fixture.execute(sql).expect("checkpoint setup");
+    }
+    let queries = [200_001, 700].map(|id| {
+        format!(
+            "SELECT c.last_event, o.id FROM checkpoint AS c LEFT JOIN o \
+             ON c.tenant_id = o.tenant_id AND o.id = {id} WHERE c.tenant_id = 99"
+        )
+    });
+
+    // Act
+    let results = queries
+        .each_ref()
+        .map(|query| measured(&fixture, [SCANNED, NAMED], query));
+
+    // Assert
+    let expected = [
+        vec![vec![Value::Int64(0), Value::Null]],
+        vec![vec![Value::Int64(0), Value::Int64(700)]],
+    ];
+    for ((query, expected), (rows, [scanned, named])) in queries.iter().zip(expected).zip(results) {
+        assert_eq!(rows, expected, "{query}");
+        assert!(scanned + named <= 2, "{scanned} + {named} rows: {query}");
+    }
+}
+
+/// A table of 600 rows whose column `v` has the given type and values.
+fn typed_table(fixture: &SqlFixture, name: &str, data_type: &str, value: &str) {
+    for sql in [
+        format!("CREATE TABLE {name} (grp INTEGER, v {data_type}, other INTEGER)"),
+        format!("INSERT INTO {name} SELECT x % 3, {value}, x FROM generate_series(1, 600) s(x)"),
+    ] {
+        fixture.execute(&sql).expect("typed table");
+    }
+}
+
+/// How many decoded columns five scans of `name` leave in the lane cache, which
+/// only holds values that were decoded into typed lanes.
+fn lane_fills(fixture: &SqlFixture, name: &str) -> u64 {
+    let fills = || {
+        fixture.cassie.metrics()["storage"]["lane_cache"]["fills"]
+            .as_u64()
+            .expect("lane cache fills")
+    };
+    let before = fills();
+    for bound in 0..5 {
+        let rows = fixture.rows(&format!(
+            "SELECT grp, count(v) FROM {name} WHERE grp >= -{bound} GROUP BY grp ORDER BY grp"
+        ));
+        assert_eq!(
+            rows,
+            [0, 1, 2].map(|group| vec![Value::Int64(group), Value::Int64(200)]),
+            "{name}"
+        );
+    }
+    fills() - before
+}
+
+/// Refs #1870.
+#[test]
+fn should_decode_each_scalar_column_type_into_typed_lanes() {
+    // Arrange
+    let fixture = sql_fixture("typed-lane-types", &[]);
+    let types = [
+        ("INTEGER", "x"),
+        ("DOUBLE PRECISION", "x"),
+        ("REAL", "x"),
+        ("NUMERIC(12,2)", "x"),
+        ("VARCHAR(10)", "'v' || x"),
+        ("CHAR(6)", "'v' || x"),
+        (
+            "UUID",
+            "('00000000-0000-0000-0000-' || lpad(x::text, 12, '0'))::uuid",
+        ),
+        ("TIME", "TIME '00:00' + x * INTERVAL '1 second'"),
+        (
+            "TIMESTAMP",
+            "TIMESTAMP '2026-01-01' + x * INTERVAL '1 second'",
+        ),
+        (
+            "TIMESTAMPTZ",
+            "TIMESTAMPTZ '2026-01-01 00:00+00' + x * INTERVAL '1 second'",
+        ),
+    ];
+    let names = (0..types.len())
+        .map(|index| format!("typed_{index}"))
+        .collect::<Vec<_>>();
+    for (name, (data_type, value)) in names.iter().zip(types) {
+        typed_table(&fixture, name, data_type, value);
+    }
+
+    // Act
+    let fills = names
+        .iter()
+        .map(|name| lane_fills(&fixture, name))
+        .collect::<Vec<_>>();
+
+    // Assert
+    let declined = types
+        .iter()
+        .zip(fills)
+        .filter(|(_, fills)| *fills == 0)
+        .map(|((data_type, _), _)| *data_type)
+        .collect::<Vec<_>>();
+    assert!(declined.is_empty(), "read as documents: {declined:?}");
+}
+
+/// Refs #1870.
+#[test]
+fn should_keep_typed_lanes_after_schema_changes_as_well_as_for_omitted_columns() {
+    // Arrange
+    let fixture = sql_fixture("typed-lane-history", &[]);
+    let histories = [
+        (
+            "dropped_column",
+            "ALTER TABLE dropped_column DROP COLUMN other",
+        ),
+        (
+            "renamed_column",
+            "ALTER TABLE renamed_column RENAME COLUMN other TO renamed",
+        ),
+        (
+            "added_column",
+            "ALTER TABLE added_column ADD COLUMN later INTEGER",
+        ),
+    ];
+    for (name, change) in histories {
+        typed_table(&fixture, name, "INTEGER", "x");
+        fixture.execute(change).expect("schema change");
+    }
+    for sql in [
+        "CREATE TABLE omitted_column (grp INTEGER, v INTEGER, other INTEGER)",
+        "INSERT INTO omitted_column (grp, v) SELECT x % 3, x FROM generate_series(1, 600) s(x)",
+    ] {
+        fixture.execute(sql).expect("sparse rows");
+    }
+    let names = [
+        "dropped_column",
+        "renamed_column",
+        "added_column",
+        "omitted_column",
+    ];
+
+    // Act
+    let fills = names.map(|name| lane_fills(&fixture, name));
+
+    // Assert
+    let declined = names
+        .iter()
+        .zip(fills)
+        .filter(|(_, fills)| *fills == 0)
+        .map(|(name, _)| *name)
+        .collect::<Vec<_>>();
+    assert!(declined.is_empty(), "read as documents: {declined:?}");
+}

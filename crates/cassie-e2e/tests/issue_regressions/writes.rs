@@ -1,6 +1,6 @@
 //! Open issues about writes: each test shows the right answers.
 
-use crate::support_sql_script::{sql, Database};
+use crate::support_sql_script::{on, sql, Database};
 
 /// Refs #2194.
 #[test]
@@ -392,6 +392,271 @@ fn should_refuse_to_store_other_types_in_a_jsonb_column() {
         sql("INSERT INTO t VALUES (4, ARRAY[1,2])").fails("42804"),
         sql("INSERT INTO t VALUES (5, time '10:00')").fails("42804"),
         sql("SELECT count(*) FROM t").returns(&["0"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2194.
+#[test]
+fn should_read_the_updated_row_two_levels_down_for_two_columns_as_well_as_an_upsert() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE held (id INT PRIMARY KEY, v INT, w INT)",
+        "CREATE TABLE src (id INT PRIMARY KEY, v INT)",
+        "INSERT INTO held VALUES (1, 10, 0), (2, 20, 0)",
+        "INSERT INTO src VALUES (1, 100), (2, 200)",
+    ]);
+    let script = [
+        sql(
+            "UPDATE held SET (v, w) = (SELECT s.v, s.v + 1 FROM src s WHERE s.id = (SELECT \
+             max(x.id) FROM src x WHERE x.id = held.id))",
+        )
+        .completes("UPDATE 2"),
+        sql("SELECT * FROM held ORDER BY id").returns(&["1|100|101", "2|200|201"]),
+        sql("UPDATE held SET v = 0, w = 0").completes("UPDATE 2"),
+        sql(
+            "INSERT INTO held VALUES (1, 0, 0), (2, 0, 0) ON CONFLICT (id) DO UPDATE SET (v) = \
+             (SELECT s.v FROM src s WHERE s.id = (SELECT max(x.id) FROM src x WHERE x.id = \
+             held.id))",
+        )
+        .completes("INSERT 0 2"),
+        sql("SELECT * FROM held ORDER BY id").returns(&["1|100|0", "2|200|0"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2364.
+#[test]
+fn should_refuse_a_text_value_for_a_number_column_in_merge_as_well_as_with_a_parameter() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT, n INT, x TEXT)",
+        "INSERT INTO t VALUES (1, 1, NULL), (2, 2, '7')",
+    ]);
+    let script = [
+        sql(
+            "MERGE INTO t USING (SELECT 1 AS id) s ON t.id = s.id WHEN MATCHED THEN UPDATE SET \
+             n = t.x",
+        )
+        .fails("42804"),
+        sql(
+            "MERGE INTO t USING (SELECT 9 AS id, NULL::text AS x) s ON t.id = s.id WHEN NOT \
+             MATCHED THEN INSERT (id, n) VALUES (s.id, s.x)",
+        )
+        .fails("42804"),
+        sql("UPDATE t SET n = $1 WHERE id = 1")
+            .declare(&[25])
+            .bind(&["5"])
+            .fails("42804"),
+        sql("UPDATE t SET n = NULL::text WHERE id = 1").fails("42804"),
+        sql("SELECT id, n FROM t ORDER BY id").returns(&["1|1", "2|2"]),
+        sql("UPDATE t SET n = NULL WHERE id = 1").completes("UPDATE 1"),
+        sql("UPDATE t SET n = NULL::int WHERE id = 2").completes("UPDATE 1"),
+        sql("SELECT id, n FROM t ORDER BY id").returns(&["1|NULL", "2|NULL"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2366.
+#[test]
+fn should_read_a_source_of_constants_in_a_delete_as_well_as_a_merge() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE held (id INT, n INT)",
+        "INSERT INTO held VALUES (1, 1), (2, 2), (3, 3)",
+    ]);
+    let script = [
+        sql(
+            r#"DELETE FROM held USING (SELECT 1 AS a, 'x' AS "B") q WHERE held.id = q.a
+               RETURNING q.a, q."B""#,
+        )
+        .returns(&["1|x"]),
+        sql(
+            r#"MERGE INTO held USING (SELECT 2 AS a, 'x' AS "B") q ON held.id = q.a
+               WHEN MATCHED THEN UPDATE SET n = 8 RETURNING q.a, q."B", held.n"#,
+        )
+        .returns(&["2|x|8"]),
+        sql("DELETE FROM held USING (SELECT 1), (SELECT 2) WHERE held.id = 3")
+            .completes("DELETE 1"),
+        sql("SELECT id, n FROM held").returns(&["2|8"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2423.
+#[test]
+fn should_store_text_as_postgresql_writes_it_through_every_form_of_write() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE s (ts TIMESTAMP, d DATE, ip INET, ats TIMESTAMP[], j JSON)",
+        "INSERT INTO s VALUES ('2026-01-02 03:04:05', '2026-01-02', '10.0.0.1', \
+         ARRAY['2026-01-02 03:04:05'::timestamp], '{\"b\": 1, \"a\":2}')",
+        "CREATE TABLE w (id INT PRIMARY KEY, a TEXT, i TEXT, c VARCHAR, j TEXT)",
+        "INSERT INTO w (id) VALUES (1), (2), (3)",
+    ]);
+    let stored = |id: u8| {
+        format!(r#"{id}|2026-01-02 03:04:05|10.0.0.1/32|2026-01-02 00:00:00|{{"b": 1, "a":2}}"#)
+    };
+    let rows = [stored(1), stored(2), stored(3)];
+    let script = [
+        sql("UPDATE w SET a = ats[1], i = ip, c = coalesce(d, ts), j = s.j FROM s WHERE id = 1")
+            .completes("UPDATE 1"),
+        sql(
+            "MERGE INTO w USING s ON w.id = 2 WHEN MATCHED THEN UPDATE SET a = ats[1], i = ip, \
+             c = coalesce(d, ts), j = s.j",
+        )
+        .completes("MERGE 1"),
+        sql(
+            "INSERT INTO w (id) VALUES (3) ON CONFLICT (id) DO UPDATE SET a = (SELECT ats[1] \
+             FROM s), i = (SELECT ip FROM s), c = (SELECT coalesce(d, ts) FROM s), j = (SELECT \
+             j FROM s)",
+        )
+        .completes("INSERT 0 1"),
+        sql("SELECT * FROM w ORDER BY id").returns(&rows.each_ref().map(String::as_str)),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2611. Each pair here is an assignment or implicit cast of `pg_cast`, or
+/// the text form that every type may be assigned to.
+#[test]
+fn should_keep_storing_values_that_have_an_assignment_cast() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE c (id INT, si SMALLINT, i INT, bi BIGINT, r REAL, f DOUBLE PRECISION, n \
+         NUMERIC, t TEXT, vc VARCHAR(40), d DATE, ti TIME, ts TIMESTAMP, tz TIMESTAMPTZ, iv \
+         INTERVAL, js JSON, jb JSONB)",
+    ]);
+    let script = [
+        sql(
+            "INSERT INTO c (id, i, bi, n, r, f, si) VALUES (1, 7::smallint, 7::int, \
+             7::bigint, 7::numeric, 7::real, 7::bigint)",
+        )
+        .completes("INSERT 0 1"),
+        sql("INSERT INTO c (id, t, vc) VALUES (2, 'a'::varchar, 'b'::text)")
+            .completes("INSERT 0 1"),
+        sql(
+            "INSERT INTO c (id, ts, tz, iv, ti) VALUES (3, date '2024-01-02', timestamp \
+             '2024-01-02 03:04:05', time '01:02:03', timestamp '2024-01-02 03:04:05')",
+        )
+        .completes("INSERT 0 1"),
+        sql("INSERT INTO c (id, d, t) VALUES (4, timestamp '2024-01-02 03:04:05', 7)")
+            .completes("INSERT 0 1"),
+        sql("INSERT INTO c (id, t, vc) VALUES (5, date '2024-01-02', true)")
+            .completes("INSERT 0 1"),
+        sql(
+            "INSERT INTO c (id, js, jb, ti) VALUES (6, '{\"a\": 1}'::jsonb, '[1]'::json, \
+             interval '01:00:00')",
+        )
+        .completes("INSERT 0 1"),
+        sql("SELECT i, bi, n, si FROM c WHERE id = 1").returns(&["7|7|7|7"]),
+        sql("SELECT t, vc FROM c WHERE id IN (2, 4, 5) ORDER BY id").returns(&[
+            "a|b",
+            "7|NULL",
+            "2024-01-02|true",
+        ]),
+        sql("SELECT ti, iv FROM c WHERE id = 3").returns(&["03:04:05|01:02:03"]),
+        sql("SELECT ti FROM c WHERE id = 6").returns(&["01:00:00"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2611.
+#[test]
+fn should_read_untyped_literals_as_well_as_parameters_as_the_column_type() {
+    // Arrange
+    let mut database =
+        Database::with(&["CREATE TABLE c (id INT, ti TIME, iv INTERVAL, jb JSONB, n NUMERIC)"]);
+    let script = [
+        sql("INSERT INTO c VALUES (1, '10:00', '90', '7', '12')").completes("INSERT 0 1"),
+        sql("INSERT INTO c VALUES (2, $1, $2, $3, $4)")
+            .bind(&["10:00", "90", "7", "12"])
+            .completes("INSERT 0 1"),
+        sql("SELECT * FROM c ORDER BY id")
+            .returns(&["1|10:00:00|00:01:30|7|12", "2|10:00:00|00:01:30|7|12"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+const PROCEDURE: [&str; 2] = [
+    "CREATE TABLE a (id INT, v NUMERIC)",
+    r#"CREATE PROCEDURE z1 (n NUMERIC) AS "INSERT INTO a VALUES (1, $1)""#,
+];
+
+/// Refs #2362.
+#[test]
+fn should_commit_a_call_with_its_transaction() {
+    // Arrange
+    let mut database = Database::with(&PROCEDURE);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("CALL z1(6.25)").completes("CALL"),
+        on("b", "SELECT v FROM a").returns_nothing(),
+        sql("COMMIT").completes("COMMIT"),
+        sql("SELECT v FROM a").returns(&["6.25"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2362.
+#[test]
+fn should_roll_a_call_back_with_its_transaction_as_well_as_savepoints() {
+    // Arrange
+    let mut database = Database::with(&PROCEDURE);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("INSERT INTO a VALUES (0, 0)").completes("INSERT 0 1"),
+        sql("CALL z1(1)").completes("CALL"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("SELECT count(*) FROM a").returns(&["0"]),
+        sql("BEGIN").completes("BEGIN"),
+        sql("CALL z1(1)").completes("CALL"),
+        sql("SAVEPOINT s").completes("SAVEPOINT"),
+        sql("CALL z1(2)").completes("CALL"),
+        sql("ROLLBACK TO s").completes("ROLLBACK"),
+        sql("CALL z1(3)").completes("CALL"),
+        sql("COMMIT").completes("COMMIT"),
+        sql("SELECT v FROM a ORDER BY v").returns(&["1", "3"]),
     ];
 
     // Act

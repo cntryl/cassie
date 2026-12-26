@@ -218,7 +218,7 @@ fn should_match_savepoint_names_exactly() {
 
 /// Refs #2477.
 #[test]
-fn should_release_the_named_savepoint_and_its_nested_quoted_name() {
+fn should_release_the_named_savepoint_as_well_as_its_nested_quoted_name() {
     // Arrange
     let mut database = Database::with(&[]);
     let script = [
@@ -347,6 +347,56 @@ fn should_update_a_truncated_table_in_repeatable_read() {
         sql("COMMIT").completes("COMMIT"),
         sql("SELECT * FROM t ORDER BY id").returns(&["1|1", "2|2", "3|3"]),
     ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2377.
+#[test]
+fn should_undo_a_new_sequence_as_well_as_a_replaced_index_on_rollback() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE w (a INT)", "CREATE INDEX wa ON w (a)"]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("CREATE SEQUENCE sq").completes("CREATE SEQUENCE"),
+        sql("DROP INDEX wa").completes("DROP INDEX"),
+        sql("CREATE INDEX wa ON w (a)").completes("CREATE INDEX"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("SELECT nextval('sq')").fails("42P01"),
+        sql("SELECT count(*) FROM pg_class WHERE relname = 'wa'").returns(&["1"]),
+        sql("INSERT INTO w VALUES (7)").completes("INSERT 0 1"),
+        sql("SELECT a FROM w WHERE a = 7").returns(&["7"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2593.
+#[test]
+fn should_accept_savepoint_names_with_punctuation() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE t (id INT PRIMARY KEY)"]);
+    let mut script = vec![sql("BEGIN").completes("BEGIN")];
+    for name in [r#""a, b""#, r#""a""b""#, r#""a;b""#] {
+        script.extend([
+            sql(&format!("SAVEPOINT {name}")).completes("SAVEPOINT"),
+            sql("INSERT INTO t VALUES (1)").completes("INSERT 0 1"),
+            sql(&format!("ROLLBACK TO SAVEPOINT {name}")).completes("ROLLBACK"),
+            sql(&format!("RELEASE SAVEPOINT {name}")).completes("RELEASE"),
+        ]);
+    }
+    script.extend([
+        sql("COMMIT").completes("COMMIT"),
+        sql("SELECT count(*) FROM t").returns(&["0"]),
+    ]);
 
     // Act
     let differences = database.differences(&script);

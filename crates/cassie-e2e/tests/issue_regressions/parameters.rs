@@ -546,3 +546,164 @@ fn should_accept_a_parameter_in_a_join_that_selects_a_quoted_column() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2149.
+#[test]
+fn should_type_a_parameter_beside_a_volatile_call_in_a_write() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE x (id INT)", "INSERT INTO x VALUES (5)"]);
+    let script = [
+        sql("UPDATE x SET id = 1 WHERE random() <= $1")
+            .bind(&["-1"])
+            .parameter_types(&[701])
+            .completes("UPDATE 0"),
+        sql("SELECT id FROM x").returns(&["5"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2203.
+#[test]
+fn should_type_a_parameter_beside_a_column_of_a_quoted_schema() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE SCHEMA "Sch""#,
+        r#"CREATE TABLE "Sch".tw (k INT PRIMARY KEY, v INT)"#,
+        r#"INSERT INTO "Sch".tw VALUES (2, 5), (3, 6)"#,
+    ]);
+    let script = [
+        sql(r#"SELECT v FROM "Sch".tw WHERE "Sch".tw.k = $1"#)
+            .bind(&["2"])
+            .parameter_types(&[23])
+            .returns(&["5"]),
+        sql(r#"UPDATE "Sch".tw SET v = 9 WHERE "Sch".tw.k = $1"#)
+            .bind(&["2"])
+            .parameter_types(&[23])
+            .completes("UPDATE 1"),
+        sql(r#"DELETE FROM "Sch".tw WHERE "Sch".tw.k = $1"#)
+            .bind(&["3"])
+            .parameter_types(&[23])
+            .completes("DELETE 1"),
+        sql(r#"SELECT k, v FROM "Sch".tw"#).returns(&["2|9"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2470.
+#[test]
+fn should_type_a_parameter_of_date_part_to_timestamp_as_well_as_having() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE u (id INT PRIMARY KEY, n INT, ts TIMESTAMP)",
+        "INSERT INTO u VALUES (1, 7, '2024-01-02 10:00')",
+    ]);
+    let script = [
+        sql("SELECT date_part($1, ts) FROM u")
+            .bind(&["year"])
+            .parameter_types(&[25])
+            .returns(&["2024"]),
+        sql("SELECT to_timestamp($1) = TIMESTAMPTZ '1970-01-01 00:00:00+00' FROM u")
+            .bind(&["0"])
+            .parameter_types(&[701])
+            .returns(&["t"]),
+        sql("SELECT n, count(*) FROM u GROUP BY n HAVING count(id) > $1")
+            .bind(&["0"])
+            .parameter_types(&[20])
+            .returns(&["7|1"]),
+        sql("SELECT n, count(*) FROM u GROUP BY n HAVING sum(id) > $1")
+            .bind(&["0"])
+            .parameter_types(&[20])
+            .returns(&["7|1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2486.
+#[test]
+fn should_type_the_values_that_an_orm_writes_from_a_derived_table() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (a VARCHAR, b INT, id SERIAL)",
+        "CREATE TABLE pj (id INT PRIMARY KEY, t TEXT)",
+        "INSERT INTO pj VALUES (1, 'a'), (2, 'b')",
+    ]);
+    let script = [
+        sql("INSERT INTO t (a, b) SELECT p0::VARCHAR, p1::INTEGER FROM (VALUES ($1, $2, 0), ($3, $4, 1)) AS imp_sen(p0, p1, sen_counter) ORDER BY sen_counter RETURNING t.id").bind(&["x", "1", "y", "2"]).parameter_types(&[25, 25, 25, 25]).returns(&["1", "2"]),
+        sql("SELECT a, b FROM t ORDER BY id").returns(&["x|1", "y|2"]),
+        sql("UPDATE pj SET t = u.t FROM (VALUES ($1, $2), ($3, $4)) AS u(id, t) WHERE pj.id = u.id::int").bind(&["1", "p", "2", "q"]).parameter_types(&[25, 25, 25, 25]).completes("UPDATE 2"),
+        sql("SELECT id, t FROM pj ORDER BY id").returns(&["1|p", "2|q"]),
+        sql("SELECT p::int FROM (VALUES ($1, 0)) v(p, c)").bind(&["5"]).parameter_types(&[25]).returns(&["5"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2513.
+#[test]
+fn should_describe_the_cast_types_of_a_from_function_of_a_write() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE q (id INT PRIMARY KEY, t TEXT)",
+        "INSERT INTO q VALUES (1, 'a')",
+    ]);
+    let script = [
+        sql("INSERT INTO q SELECT * FROM unnest($1::int[], $2::text[]) AS u(i, t) ON CONFLICT (id) DO UPDATE SET t = excluded.t").bind(&["{1}", "{z}"]).parameter_types(&[1007, 1009]).completes("INSERT 0 1"),
+        sql("INSERT INTO q SELECT x.i, x.t FROM jsonb_to_recordset($1::jsonb) AS x(i int, t text)").bind(&[r#"[{"i":2,"t":"r"}]"#]).parameter_types(&[3802]).completes("INSERT 0 1"),
+        sql("UPDATE q SET t = u.b FROM unnest($1::int[], $2::text[]) AS u(a, b) WHERE q.id = u.a").bind(&["{2}", "{s}"]).parameter_types(&[1007, 1009]).completes("UPDATE 1"),
+        sql("SELECT id, t FROM q ORDER BY id").returns(&["1|z", "2|s"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2557.
+#[test]
+fn should_accept_a_parameter_in_on_as_well_as_set_beside_a_quoted_column() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE p (id INT PRIMARY KEY, "Id" INT)"#,
+        r#"CREATE TABLE "J" ("A" INT, "B" INT)"#,
+        "INSERT INTO p VALUES (1, 1)",
+        r#"INSERT INTO "J" VALUES (1, 1)"#,
+    ]);
+    let script = [
+        sql(r#"SELECT q."Id" FROM p q JOIN p r ON r.id = q.id AND r.id = $1"#)
+            .bind(&["1"])
+            .returns(&["1"]),
+        sql(r#"UPDATE "J" SET "A" = $1 FROM p r WHERE r.id = "J"."B""#)
+            .bind(&["4"])
+            .completes("UPDATE 1"),
+        sql(r#"SELECT j."A" FROM "J" j JOIN p r ON r.id = j."B" WHERE j."A" = $1"#)
+            .bind(&["4"])
+            .returns(&["4"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

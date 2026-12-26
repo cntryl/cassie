@@ -117,3 +117,132 @@ fn should_verify_a_projection_with_array_columns() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2599. A pending `TRUNCATE` empties the table for its own transaction, and a
+/// rolled back one leaves the projection ready.
+#[test]
+fn should_answer_from_the_table_while_a_truncate_is_pending() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE ev (id INT PRIMARY KEY, amount INT)",
+        "INSERT INTO ev VALUES (1, 10), (2, 20)",
+        "CREATE MATERIALIZED PROJECTION ev_p WITH (analytical = true) AS SELECT id, amount \
+         FROM ev",
+    ]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("TRUNCATE ev").completes("TRUNCATE TABLE"),
+        sql("SELECT id, amount FROM ev ORDER BY id").returns_nothing(),
+        sql("SELECT sum(amount) FROM ev").returns(&["NULL"]),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("SELECT id FROM ev ORDER BY id").returns(&["1", "2"]),
+        sql("SELECT state FROM pg_catalog.pg_materialized_projections").returns(&["ready"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2599.
+#[test]
+fn should_mark_the_projections_of_truncated_tables_stale() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE parent (id INT PRIMARY KEY)",
+        "CREATE TABLE child (id INT PRIMARY KEY, parent_id INT REFERENCES parent (id))",
+        "INSERT INTO parent VALUES (1)",
+        "INSERT INTO child VALUES (1, 1)",
+        "CREATE MATERIALIZED PROJECTION child_p WITH (analytical = true) AS SELECT id, \
+         parent_id FROM child",
+    ]);
+    let state = "SELECT state FROM pg_catalog.pg_materialized_projections";
+    let script = [
+        sql("TRUNCATE parent CASCADE").completes("TRUNCATE TABLE"),
+        sql("SELECT id, parent_id FROM child").returns_nothing(),
+        sql(state).returns(&["stale"]),
+        sql("REFRESH MATERIALIZED PROJECTION child_p").completes("REFRESH MATERIALIZED PROJECTION"),
+        sql(state).returns(&["ready"]),
+        sql("SELECT id, parent_id FROM child").returns_nothing(),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2600. A column of every type that the issue lists, with a value and with NULL,
+/// after `CREATE`, `REFRESH` and `BUILD VERSION`.
+#[test]
+fn should_verify_a_projection_of_every_column_type() {
+    // Arrange
+    let types = [
+        ("INT", "1"),
+        ("BIGINT", "1"),
+        ("SMALLINT", "1"),
+        ("NUMERIC", "1.5"),
+        ("NUMERIC(10,2)", "1.5"),
+        ("FLOAT", "1.5"),
+        ("REAL", "1.5"),
+        ("TEXT", "'a'"),
+        ("VARCHAR(5)", "'a'"),
+        ("CHAR(3)", "'a'"),
+        ("BOOLEAN", "true"),
+        ("DATE", "'2026-01-01'"),
+        ("TIMESTAMP", "'2026-01-01 05:00:00.125'"),
+        ("TIMESTAMPTZ", "'2026-01-01 05:00:00+01'"),
+        ("TIME", "'05:00:00'"),
+        ("INTERVAL", "'1 day'"),
+        ("UUID", "'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'"),
+        ("JSON", "'{\"a\":1}'"),
+        ("JSONB", "'{\"a\":1}'"),
+        ("BYTEA", "'\\x01ff'"),
+        ("INET", "'10.0.0.1'"),
+        ("INT[]", "'{1,2}'"),
+        ("TEXT[]", "'{a,b}'"),
+        ("NUMERIC(8,2)[]", "'{1.50}'"),
+    ];
+    let mut database = Database::with(&[]);
+    let mut script = Vec::new();
+    for (position, (data_type, value)) in types.iter().enumerate() {
+        let name = format!("p{position}");
+        let verified = |version: &str, clause: &str| {
+            sql(&format!("VERIFY PROJECTION {name}{clause} MODE full")).returns(&[&format!(
+                "verified|postgres.public.__cassie_projection_{name}_{version}|full|0|0|0|f|\
+                 metadata,hashes,indexes|index_entries|"
+            )])
+        };
+        script.extend([
+            sql(&format!(
+                "CREATE TABLE t{position} (id INT PRIMARY KEY, c {data_type})"
+            ))
+            .succeeds(),
+            sql(&format!(
+                "INSERT INTO t{position} VALUES (1, {value}), (2, NULL)"
+            ))
+            .completes("INSERT 0 2"),
+            sql(&format!(
+                "CREATE MATERIALIZED PROJECTION {name} AS SELECT id, c FROM t{position}"
+            ))
+            .succeeds(),
+            verified("v1", ""),
+            sql(&format!("REFRESH MATERIALIZED PROJECTION {name}")).succeeds(),
+            verified("v1", ""),
+            sql(&format!(
+                "ALTER MATERIALIZED PROJECTION {name} BUILD VERSION"
+            ))
+            .succeeds(),
+            verified("v2", " VERSION v2"),
+        ]);
+    }
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

@@ -297,7 +297,10 @@ fn should_keep_an_array_insert_target_after_identity_removal() {
 fn should_refuse_an_insert_array_slice_before_execution() {
     // Arrange
     let mut database = Database::with(&["CREATE TABLE ia (id INT PRIMARY KEY, a INT[])"]);
-    let statement = sql("INSERT INTO ia (id, a[1:2]) VALUES (1, 4)").fails("0A000");
+    // PostgreSQL refuses the scalar with 42804; Cassie refuses every slice.
+    let statement = sql("INSERT INTO ia (id, a[1:2]) VALUES (1, 4)")
+        .fails("42804")
+        .or_fails("0A000");
 
     // Act
     let differences = database.differences(&[statement]);
@@ -317,6 +320,111 @@ fn should_keep_cross_joins_left_associative() {
 
     // Act
     let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2275.
+#[test]
+fn should_read_keywords_in_the_clauses_of_a_write() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE u1 (id INT, "user" TEXT, schema_name TEXT)"#,
+        "INSERT INTO u1 VALUES (1, 'col', 'none')",
+    ]);
+    let script = [
+        sql(r#"SELECT "user", user = "user" FROM u1"#).returns(&["col|f"]),
+        sql("UPDATE u1 SET schema_name = current_schema WHERE user IS NOT NULL")
+            .completes("UPDATE 1"),
+        sql(r#"UPDATE u1 SET "user" = user WHERE schema_name = current_schema"#)
+            .completes("UPDATE 1"),
+        sql(r#"SELECT "user", schema_name FROM u1"#).returns(&["root|public"]),
+        sql("INSERT INTO u1 VALUES (2, user, normalize('a', NFC))").completes("INSERT 0 1"),
+        sql(r#"DELETE FROM u1 WHERE "user" = user AND normalize(schema_name, NFC) = 'a'"#)
+            .completes("DELETE 1"),
+        sql("SELECT id FROM u1").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2402.
+#[test]
+fn should_accept_star_beside_group_by_of_the_primary_key() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE d (id INT PRIMARY KEY, x TEXT, n INT)",
+        "INSERT INTO d VALUES (1, 'b', 10), (2, 'a', 20)",
+    ]);
+    let script = [
+        sql("SELECT * FROM d GROUP BY id ORDER BY id").returns(&["1|b|10", "2|a|20"]),
+        sql("SELECT n, * FROM d GROUP BY id ORDER BY id").returns(&["10|1|b|10", "20|2|a|20"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2402.
+#[test]
+fn should_refuse_a_row_assignment_from_a_subquery_with_another_column_count() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE f (id INT, a INT)",
+        "CREATE TABLE h (a INT, b INT, c INT)",
+    ]);
+    let statement = sql("UPDATE f SET (id, a) = (SELECT * FROM h WHERE false)").fails("42601");
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2574.
+#[test]
+fn should_not_count_the_empty_side_of_an_outer_join_through_its_star() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY)",
+        "CREATE TABLE u (id INT PRIMARY KEY)",
+        "INSERT INTO t VALUES (1), (2)",
+        "INSERT INTO u VALUES (1)",
+    ]);
+    let statement =
+        sql("SELECT count(u.*), count(*) FROM t LEFT JOIN u ON u.id = t.id").returns(&["1|2"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2574.
+#[test]
+fn should_drop_no_index_of_a_list_when_one_is_missing() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY, n INT)",
+        "CREATE INDEX i1 ON t (n)",
+    ]);
+    let script = [
+        sql("DROP INDEX i1, nope").fails("42704"),
+        sql("SELECT count(*) FROM pg_indexes WHERE indexname = 'i1'").returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");

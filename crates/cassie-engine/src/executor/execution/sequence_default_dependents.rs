@@ -113,13 +113,43 @@ fn dependent_error(kind: &str, name: &str, dependents: &[DefaultDependent]) -> Q
     )
 }
 
-/// Refuses `DROP SEQUENCE` while a table other than the sequence's owner has a
-/// default that calls it. The owner's own default is not checked here.
+/// Refuses `DROP SEQUENCE` of the sequence of an identity column, also with
+/// `CASCADE`: the column cannot do without it.
+fn require_no_identity(cassie: &Cassie, sequence: &str) -> Result<(), QueryError> {
+    for collection in cassie.catalog.list_collections_canonical() {
+        let constraints = cassie.catalog.get_constraints(&collection.name);
+        let identity = constraints.iter().find(|constraint| {
+            constraint.identity.is_some()
+                && constraint
+                    .default_sequence
+                    .as_deref()
+                    .is_some_and(|used| same_relation(cassie, used, sequence))
+        });
+        if let Some(constraint) = identity {
+            let table = crate::catalog::local_name(&collection.name);
+            return Err(QueryError::Cassie(
+                DiagnosticError::new(
+                    "2BP01",
+                    format!(
+                        "cannot drop sequence {sequence} because column {} of table {table} requires it",
+                        constraint.field
+                    ),
+                )
+                .into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses `DROP SEQUENCE` while a column default calls the sequence, and always
+/// for an identity column. `CASCADE` removes the other defaults.
 pub(super) fn resolve_for_sequence(
     cassie: &Cassie,
     sequence: &str,
     cascade: bool,
 ) -> Result<(), QueryError> {
+    require_no_identity(cassie, sequence)?;
     let found = dependents(cassie, &[sequence.to_owned()], &[]);
     if found.is_empty() {
         Ok(())

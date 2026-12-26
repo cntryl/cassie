@@ -116,7 +116,14 @@ pub(in crate::sql::binder) fn read_output_names(
         .projection
         .iter()
         .any(|item| alias_of(item).is_some_and(is_order_name));
-    if !sorts_join && !holds_names && !select.distinct_on.iter().any(|key| bare(key).is_some()) {
+    let sorts_star = !set
+        && select.projection.iter().any(is_star)
+        && select.order.iter().any(|order| bare(&order.expr).is_some());
+    if !sorts_join
+        && !sorts_star
+        && !holds_names
+        && !select.distinct_on.iter().any(|key| bare(key).is_some())
+    {
         return Ok(());
     }
     let mut source = Source {
@@ -127,6 +134,9 @@ pub(in crate::sql::binder) fn read_output_names(
     if namespaces(&select.source, catalog, scope, &mut source.spaces).is_err() {
         source.spaces.clear();
     }
+    if sorts_star {
+        refuse_names_shared_with_star(select, &source)?;
+    }
     if sorts_join {
         read_shared_order_names(select, &source)?;
     }
@@ -134,6 +144,27 @@ pub(in crate::sql::binder) fn read_output_names(
         read_held_order_names(&mut select.projection, &source)?;
     }
     read_distinct_names(select, &source)
+}
+
+/// A name that a selected item gives and a `*` also returns must read the same
+/// value in both.
+fn refuse_names_shared_with_star(
+    select: &SelectStatement,
+    source: &Source<'_>,
+) -> Result<(), CassieError> {
+    for order in &select.order {
+        let Some(name) = bare(&order.expr).filter(|_| order.position.is_none()) else {
+            continue;
+        };
+        let key = ColumnIdentifierPath::reference_field_key(name);
+        let selected = select.projection.iter().any(|item| {
+            !is_star(item) && ColumnIdentifierPath::stored_field_key(&item.output_name()) == key
+        });
+        if selected {
+            output_reading(&select.projection, source, name)?;
+        }
+    }
+    Ok(())
 }
 
 /// The same for a query with window functions in expressions, whose derived

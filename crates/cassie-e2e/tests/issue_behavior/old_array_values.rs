@@ -153,11 +153,7 @@ fn should_not_read_old_array_rows_without_a_unique_array_index_at_startup() {
         cassie.startup().expect("first startup");
         let session = cassie.create_session("root", None);
         cassie
-            .execute_sql(
-                &session,
-                "CREATE TABLE t (id INT, a TIMESTAMPTZ[])",
-                vec![],
-            )
+            .execute_sql(&session, "CREATE TABLE t (id INT, a TIMESTAMPTZ[])", vec![])
             .expect("create table without a unique array index");
         let old_row = serde_json::json!({
             "id": 1,
@@ -186,7 +182,10 @@ fn should_not_read_old_array_rows_without_a_unique_array_index_at_startup() {
     let row_reads = restarted.midge.query_scan_entries_for_diagnostics() - before;
 
     // Assert
-    assert_eq!(row_reads, 0, "startup must skip rows without the unique array index");
+    assert_eq!(
+        row_reads, 0,
+        "startup must skip rows without the unique array index"
+    );
     assert!(restarted
         .midge
         .get_document("t", "old")

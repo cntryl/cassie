@@ -5,6 +5,7 @@ use crate::sql::{ast, functions};
 use crate::types::DataType;
 use cassie_runtime::CassieError;
 
+use super::super::diagnostics::ArgumentTypes;
 use super::super::function_inputs::{hashing_inputs, parameter_signature};
 use super::check_controls;
 use super::expressions::{common, oid};
@@ -637,6 +638,7 @@ impl Fold<'_, '_> {
         if let Some(summary) = self.bytea_overload(function, metadata, frame)? {
             return Ok(summary);
         }
+        let arguments = ArgumentTypes::new(&self.summaries.values[frame.start..]);
         for (summary, oid) in self.summaries.values[frame.start..].iter_mut().zip(oids) {
             check_controls(self.controls)?;
             if oid == 0 {
@@ -677,11 +679,7 @@ impl Fold<'_, '_> {
                 expected => matches!(summary.oid, 0 | 705) || summary.oid == expected,
             };
             if !accepted && summary.qualified {
-                self.occurrences.undefined_function(
-                    metadata.name,
-                    function.args.len(),
-                    Some(summary.oid),
-                )?;
+                self.occurrences.undefined_call(metadata.name, arguments)?;
             }
             self.occurrences.coerce(summary, oid, true)?;
         }
@@ -739,11 +737,8 @@ impl Fold<'_, '_> {
                 continue;
             };
             if !functions::aggregate_accepts_input(metadata.id, &data_type) {
-                self.occurrences.undefined_function(
-                    metadata.name,
-                    function.args.len(),
-                    Some(summary.oid),
-                )?;
+                let arguments = ArgumentTypes::new(&self.summaries.values[frame.start..]);
+                self.occurrences.undefined_call(metadata.name, arguments)?;
             }
             if function.is_distinct() && !functions::has_distinct_equality(&data_type) {
                 self.occurrences.missing_equality(summary.oid)?;

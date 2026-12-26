@@ -22,7 +22,7 @@ mod comparisons;
 #[path = "fold_enum_quantified.rs"]
 mod enum_quantified;
 #[path = "fold_expressions.rs"]
-mod expressions;
+pub(super) mod expressions;
 #[path = "fold_functions.rs"]
 mod functions;
 #[path = "fold_graph_functions.rs"]

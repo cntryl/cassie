@@ -173,6 +173,17 @@ fn should_not_read_old_array_rows_without_a_unique_array_index_at_startup() {
         );
         cassie.shutdown();
     }
+    {
+        // Counts the rows, which the seeded document did not.
+        let cassie = Cassie::new_local_with_data_dir_and_config(directory.path(), config.clone())
+            .expect("reopen local fixture");
+        cassie.startup().expect("startup that counts the rows");
+        assert_eq!(
+            cassie.midge.storage_layout_version().expect("layout"),
+            LEGACY_TYPED_INDEX_LAYOUT
+        );
+        cassie.shutdown();
+    }
     let restarted = Cassie::new_local_with_data_dir_and_config(directory.path(), config)
         .expect("reopen local fixture");
     let before = restarted.midge.query_scan_entries_for_diagnostics();

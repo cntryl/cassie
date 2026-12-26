@@ -102,8 +102,10 @@ statement exits before waiting on the former blocker, while retained keys remain
 owned by the restored transaction. Wait registrations are individually fenced so
 cleanup from that retired statement cannot clear a newer wait, including one for
 the same owner and blocker. Waits honor query cancellation and deadlines.
-Detected wait cycles return `40P01`; the victim's previously staged keys remain
-owned until transaction resolution.
+Detected wait cycles return `40P01`. A statement error, this one included, releases
+the row and key claims of an explicit transaction at once, so that waiting sessions
+continue before its `ROLLBACK`. Claims made before the last open savepoint stay,
+because `ROLLBACK TO` can still return to it.
 
 The next bounded increment extends this ownership protocol to explicit
 single-column PRIMARY KEY/UNIQUE `ON CONFLICT (field)` targets with stable

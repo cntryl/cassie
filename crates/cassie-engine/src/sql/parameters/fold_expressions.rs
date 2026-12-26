@@ -766,7 +766,7 @@ impl Fold<'_, '_> {
     }
 }
 
-pub(super) fn oid(data_type: &crate::types::DataType) -> i32 {
+pub(in crate::sql::parameters) fn oid(data_type: &crate::types::DataType) -> i32 {
     i32::try_from(data_type.type_oid()).unwrap_or(i32::MAX)
 }
 

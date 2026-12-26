@@ -4,7 +4,7 @@ use crate::types::Value;
 use cassie_runtime::controls::QueryExecutionControls;
 
 use super::admission::{check_controls, reserve_vector, ReservedVector};
-use super::diagnostics::{BooleanConstruct, ParameterSemanticDiagnostic};
+use super::diagnostics::{ArgumentTypes, BooleanConstruct, ParameterSemanticDiagnostic};
 use super::{ParameterAdmissionError, UNKNOWN_PARAMETER_TYPE_OID};
 
 // Low bits retain the original Boolean/numeric demand projection. This bit
@@ -227,6 +227,17 @@ impl<'a> Occurrences<'a> {
             function,
             argument_count,
             actual,
+        })
+    }
+
+    pub(super) fn undefined_call(
+        &mut self,
+        function: &'static str,
+        arguments: ArgumentTypes,
+    ) -> Result<(), ParameterAdmissionError> {
+        self.report(ParameterSemanticDiagnostic::UndefinedCall {
+            function,
+            arguments,
         })
     }
 

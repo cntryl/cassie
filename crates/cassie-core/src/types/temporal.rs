@@ -209,6 +209,10 @@ fn parse_iso_date(value: &str) -> Result<Date, String> {
         .ok_or_else(|| invalid("date"))?
         .parse::<i32>()
         .map_err(|_| invalid("date"))?;
+    // PostgreSQL has no year zero: the year before 1 is 1 BC.
+    if year == 0 {
+        return Err(invalid("date"));
+    }
     let month = parts
         .next()
         .ok_or_else(|| invalid("date"))?

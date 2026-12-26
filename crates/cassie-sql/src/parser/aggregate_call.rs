@@ -15,6 +15,15 @@ pub(super) fn parse_function_for_window(raw: &str) -> Result<Option<FunctionCall
     parse_function_with_ordered_set_validation(raw, false)
 }
 
+/// Aggregates are recognised by their bare name, so `pg_catalog.count` is `count`.
+fn without_aggregate_schema(name: &str) -> &str {
+    name.get(..11)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("pg_catalog."))
+        .map(|_| &name[11..])
+        .filter(|local| crate::registry::functions::is_aggregate_function(local))
+        .unwrap_or(name)
+}
+
 fn parse_function_with_ordered_set_validation(
     raw: &str,
     validate_ordered_set: bool,
@@ -22,7 +31,7 @@ fn parse_function_with_ordered_set_validation(
     let Some((open, _)) = super::clauses::find_top_level_keyword_span(raw, 0, "(") else {
         return Ok(None);
     };
-    let name = lexical::trim_separators(&raw[..open]);
+    let name = without_aggregate_schema(lexical::trim_separators(&raw[..open]));
     if name.is_empty() {
         return Ok(None);
     }

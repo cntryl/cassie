@@ -171,6 +171,7 @@ async fn observe(fixture: &SqlFixture, scenario: Scenario) -> Transcript {
         for sql in [
             "REVOKE SELECT ON TABLE public.wire_copy_denied FROM boundary_reader",
             "REVOKE USAGE ON SCHEMA public FROM boundary_reader",
+            "REVOKE CONNECT ON DATABASE postgres FROM boundary_reader",
         ] {
             fixture
                 .cassie

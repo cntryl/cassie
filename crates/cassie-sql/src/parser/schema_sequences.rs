@@ -219,18 +219,10 @@ pub(super) fn parse_drop_sequence_statement(sql: &str) -> Result<ParsedStatement
     };
     let mut names = super::split_csv(rest)
         .iter()
-        .map(|name| parse_relation_path(name.trim()).map(crate::ast::IdentifierPath::into_string))
+        .map(|name| super::schema_identifiers::parse_relation_name(name))
         .collect::<Result<Vec<_>, _>>()?;
-    if names.is_empty() {
+    if names.is_empty() || names.iter().any(String::is_empty) {
         return Err(SqlError::new("DROP SEQUENCE requires a name".into()));
-    }
-    if names
-        .iter()
-        .any(|name| name.split_whitespace().count() != 1)
-    {
-        return Err(SqlError::new(
-            "DROP SEQUENCE CASCADE and RESTRICT are not supported".into(),
-        ));
     }
     let name = names.remove(0);
 

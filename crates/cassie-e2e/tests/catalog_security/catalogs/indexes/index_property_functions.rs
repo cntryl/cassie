@@ -35,7 +35,7 @@ fn should_report_access_method_oid_for_a_created_index() {
             .iter()
             .map(|column| column.type_oid)
             .collect::<Vec<_>>(),
-        vec![25, 26]
+        vec![19, 26]
     );
     assert_eq!(
         selected.rows(),

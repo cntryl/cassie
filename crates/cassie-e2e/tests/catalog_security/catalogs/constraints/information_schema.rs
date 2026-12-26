@@ -51,7 +51,7 @@ fn should_describe_pg_constraint_catalog_columns_with_postgresql_types() {
         &selected,
         &[
             ("oid", 23, 4, -1, true),
-            ("conname", 25, -1, -1, true),
+            ("conname", 19, 64, -1, true),
             ("contype", 18, 1, -1, true),
             ("conenforced", 16, 1, -1, true),
             ("convalidated", 16, 1, -1, true),

@@ -227,7 +227,7 @@ fn should_preserve_copy_boolean_array_rejection_atomicity() {
     );
 
     // Assert
-    assert!(matches!(copied, Err(CassieError::Parse(_))));
+    assert!(matches!(copied, Err(CassieError::ArrayInput(_))));
     assert_eq!(
         fixture.rows("SELECT id FROM bool_array_rejected"),
         Vec::<Vec<Value>>::new()

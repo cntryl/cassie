@@ -486,7 +486,7 @@ pub(super) fn lower_select(
     }
     let mut spaces = Vec::new();
     namespaces(&select.source, catalog, scope, &mut spaces)?;
-    let has_rows = relation_row::select_from(select, &spaces, lateral_fields);
+    let has_rows = relation_row::select_from(select, &spaces, lateral_fields)?;
     if !needs_lowering && !has_rows {
         return star::expand(select, catalog, scope);
     }

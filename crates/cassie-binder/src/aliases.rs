@@ -79,6 +79,16 @@ pub fn is_relation_row(
         })
 }
 
+/// The relation of `namespaces` that `name` names as `relation.*`.
+#[must_use]
+pub fn relation_star<'a>(name: &'a str, namespaces: &[Namespace]) -> Option<&'a str> {
+    name.strip_suffix(".*").filter(|relation| {
+        namespaces
+            .iter()
+            .any(|namespace| namespace.is_called(relation))
+    })
+}
+
 /// A failed alias mapping or relation reference, before engine error translation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AliasResolutionError {

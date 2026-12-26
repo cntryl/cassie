@@ -117,9 +117,18 @@ fn transition(cassie: &Cassie, admin: &CassieSession, token: &str, change: Trans
                 )
                 .expect("rotate reader password");
         }
-        Transition::DeleteRole => cassie
-            .drop_role("entry_reader", false)
-            .expect("delete reader role"),
+        Transition::DeleteRole => {
+            cassie
+                .execute_sql(
+                    admin,
+                    "REVOKE CONNECT ON DATABASE postgres FROM entry_reader",
+                    Vec::new(),
+                )
+                .expect("revoke the right that protects the role");
+            cassie
+                .drop_role("entry_reader", false)
+                .expect("delete reader role");
+        }
         Transition::NoLogin => {
             cassie
                 .execute_sql(admin, "ALTER ROLE entry_reader NOLOGIN", Vec::new())

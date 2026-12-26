@@ -113,7 +113,8 @@ survey labels are narrower historical observations, not whole-family parity.
 | ALTER TABLE ADD COLUMN IF NOT EXISTS | Supported for the selected single-action form; an existing field is preserved, and literal defaults are applied to historical rows with rollback/restart coverage | #839 |
 | CREATE OR REPLACE VIEW, ALTER VIEW, updatable views | Absent | #839 |
 | Multi-name DROP, CASCADE/RESTRICT, IF EXISTS everywhere | Partial | #839 |
-| CREATE TABLE AS, LIKE, SELECT INTO, UNLOGGED | Absent | #826 |
+| CREATE TABLE AS, SELECT INTO | Supported; SELECT INTO is read as CREATE TABLE AS | #826, #2160 |
+| CREATE TABLE LIKE, UNLOGGED | Absent | #826 |
 | Materialized views | Partial: selected CREATE/REFRESH/DROP forms, WITH DATA/NO DATA state, `pg_matviews`, transaction rollback, restart, and versioned ordinary/concurrent refresh that rebuilds existing scalar indexes before activation; concurrent refresh requires a populated view and qualifying full-row unique scalar index. Catalog relation identity, incremental refresh, rename/access-method behavior, and dependent metadata remain pending | #826, #839, #842, #843, #845, #846 |
 | Generated and identity columns, OVERRIDING | Absent | #826, #841 |
 | PK, UNIQUE, FK actions, NOT NULL, DEFAULT | Supported | — |

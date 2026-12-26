@@ -253,14 +253,22 @@ fn join_field_type_map(
     fields
 }
 
-/// Whether the only `id` of `source` is the hidden identity of an aliased
-/// table that declares none.
+/// Whether the only `id` of `source` is the hidden identity of a table that
+/// declares none.
 fn holds_identity_alone(
     source: &ast::QuerySource,
     ctes: &[ast::CommonTableExpression],
     catalog: &crate::catalog::Catalog,
 ) -> bool {
+    let is_undeclared = |name: &str| {
+        catalog
+            .get_schema(name)
+            .is_some_and(|schema| !schema.declares_id())
+    };
     match source {
+        ast::QuerySource::Collection(name) => {
+            with_query(source, ctes).is_none() && is_undeclared(name)
+        }
         ast::QuerySource::Aliased { source, .. } if with_query(source, ctes).is_some() => false,
         // A list that names a column `id` declares one.
         ast::QuerySource::Aliased { column_aliases, .. }
@@ -270,8 +278,7 @@ fn holds_identity_alone(
         }
         ast::QuerySource::Aliased { source, .. } => matches!(
             source.as_ref(),
-            ast::QuerySource::Collection(name)
-                if catalog.get_schema(name).is_some_and(|schema| !schema.declares_id())
+            ast::QuerySource::Collection(name) if is_undeclared(name)
         ),
         ast::QuerySource::TableSample { source, .. } => holds_identity_alone(source, ctes, catalog),
         ast::QuerySource::Join { left, right, .. } => {

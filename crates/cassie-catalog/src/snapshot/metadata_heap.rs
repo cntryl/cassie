@@ -644,6 +644,7 @@ metadata_heap!(cassie_core::catalog::role::RoleMeta {
     is_admin,
     password_hash,
     database_grants,
+    explicit_database_grants,
     object_id,
 });
 

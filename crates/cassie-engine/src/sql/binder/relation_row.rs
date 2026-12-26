@@ -22,9 +22,10 @@ pub(super) fn may_be_in(select: &SelectStatement) -> bool {
 }
 
 fn names_one(expr: &Expr, names: &[String]) -> bool {
-    expr.any_descendant_or_self(
-        &mut |node| matches!(node, Expr::Column(name) if names.contains(name)),
-    )
+    expr.any_descendant_or_self(&mut |node| {
+        matches!(node, Expr::Column(name)
+            if names.iter().any(|known| name.strip_suffix(".*").unwrap_or(name) == known))
+    })
 }
 
 fn join_conditions(source: &QuerySource) -> Vec<&Expr> {
@@ -94,16 +95,51 @@ pub(super) fn refuse_missing_rows(
     Ok(())
 }
 
+/// Refuses `ROW(relation.*)`, which spreads the columns of the relation.
+fn refuse_spread_rows(select: &SelectStatement, spaces: &[Namespace]) -> Result<(), CassieError> {
+    let spreads = |function: &crate::sql::ast::FunctionCall| {
+        function
+            .name
+            .eq_ignore_ascii_case(crate::sql::ast::ROW_CONSTRUCTOR_FUNCTION)
+            && function.args.iter().any(|argument| {
+                matches!(argument, Expr::Column(name)
+                    if cassie_binder::aliases::relation_star(name, spaces).is_some())
+            })
+    };
+    let in_items = select
+        .projection
+        .iter()
+        .any(|item| matches!(item, SelectItem::Function { function, .. } if spreads(function)));
+    let in_expressions = expressions(select).any(|expr| {
+        expr.any_descendant_or_self(
+            &mut |node| matches!(node, Expr::Function(function) if spreads(function)),
+        )
+    });
+    if in_items || in_expressions {
+        return Err(CassieError::Unsupported(
+            "ROW(relation.*) over more than one relation".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Makes expressions of the items of `select` that are rows of `spaces`.
 /// False when no value of `select` is such a row.
+///
+/// # Errors
+/// Refuses a row constructor over all columns of a relation.
 pub(super) fn select_from(
     select: &mut SelectStatement,
     spaces: &[Namespace],
     outer_fields: &HashSet<String>,
-) -> bool {
+) -> Result<bool, CassieError> {
+    refuse_spread_rows(select, spaces)?;
     let is_row = |name: &str| cassie_binder::aliases::is_relation_row(name, spaces, outer_fields);
     let mut found = expressions(select).any(|expr| {
-        expr.any_descendant_or_self(&mut |node| matches!(node, Expr::Column(name) if is_row(name)))
+        expr.any_descendant_or_self(&mut |node| {
+            matches!(node, Expr::Column(name) if is_row(name)
+                || cassie_binder::aliases::relation_star(name, spaces).is_some())
+        })
     });
     for item in &mut select.projection {
         if let SelectItem::Column { name, alias } = item {
@@ -117,7 +153,7 @@ pub(super) fn select_from(
             }
         }
     }
-    found
+    Ok(found)
 }
 
 /// Puts the output expression in the place of a grouped name that is both an

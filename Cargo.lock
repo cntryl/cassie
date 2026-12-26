@@ -1115,6 +1115,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "cassie-bench-support",
+ "cassie-catalog",
  "cassie-core",
  "cassie-runtime",
  "cassie-search",

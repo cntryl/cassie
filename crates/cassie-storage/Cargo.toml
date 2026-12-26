@@ -41,6 +41,7 @@ uuid.workspace = true
 workspace = true
 
 [dev-dependencies]
+cassie-catalog.workspace = true
 cassie-bench-support.workspace = true
 
 [[bench]]

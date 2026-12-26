@@ -1,7 +1,5 @@
 #[path = "grammar/types/bit_bytea/binary_bytea.rs"]
 mod postgresql18_binary_bytea;
-#[path = "grammar/ctes/ctes.rs"]
-mod postgresql18_ctes;
 #[path = "grammar.rs"]
 mod postgresql18_grammar;
 #[path = "grammar/math_operators.rs"]

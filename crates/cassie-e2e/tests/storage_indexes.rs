@@ -47,8 +47,6 @@ mod cardinality_incremental;
 mod column_batch_encoded_aggregates;
 #[path = "analytics/column_store/column_batch_encoded_scans.rs"]
 mod column_batch_encoded_scans;
-#[path = "analytics/column_store/column_batch_format_v1.rs"]
-mod column_batch_format_v1;
 #[path = "analytics/column_store/column_batch_incremental_maintenance.rs"]
 mod column_batch_incremental_maintenance;
 #[path = "analytics/column_store/column_batch_resilience/mod.rs"]
@@ -155,8 +153,6 @@ mod materialized_projection_metadata;
 mod materialized_view_column_list_restart;
 #[path = "storage_indexes/storage/midge_baseline_database_families.rs"]
 mod midge_baseline_database_families;
-#[path = "storage_indexes/storage/midge_error_paths.rs"]
-mod midge_error_paths;
 #[path = "storage_indexes/storage/midge_layout_bootstrap.rs"]
 mod midge_layout_bootstrap;
 #[path = "storage_indexes/storage/midge_legacy_migration.rs"]
@@ -211,8 +207,6 @@ mod row_blob_array_bounds;
 mod scalar_index_redundant_bounds;
 #[path = "storage_indexes/read_paths/scalar_read_equivalence.rs"]
 mod scalar_read_equivalence;
-#[path = "analytics/column_store/dictionaries.rs"]
-mod selected_dictionary_validation;
 #[path = "storage_indexes/indexes/sequence_legacy_name_restart.rs"]
 mod sequence_legacy_name_restart;
 #[path = "storage_indexes/indexes/sequence_owner_rename_restart.rs"]

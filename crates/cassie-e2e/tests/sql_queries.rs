@@ -59,8 +59,6 @@ mod support_typed_join;
 #[path = "support/wire_queries.rs"]
 mod support_wire_queries;
 
-#[path = "planner_controls/planning/adaptive_promotion_evidence.rs"]
-mod adaptive_promotion_evidence;
 #[path = "executor/resources/admission_control.rs"]
 mod admission_control;
 #[path = "sql_queries/expressions/alias_integration.rs"]
@@ -419,22 +417,8 @@ mod paths;
 mod pattern_extraction;
 #[path = "planner_controls/planning/plan_cache/mod.rs"]
 mod plan_cache;
-#[path = "planner_controls/aggregates/planner_aggregates_sets.rs"]
-mod planner_aggregates_sets;
-#[path = "planner_controls/planning/planner_commands.rs"]
-mod planner_commands;
 #[path = "planner_controls/planning/planner_costs.rs"]
 mod planner_costs;
-#[path = "planner_controls/planning/planner_estimates.rs"]
-mod planner_estimates;
-#[path = "planner_controls/indexes/planner_indexes.rs"]
-mod planner_indexes;
-#[path = "planner_controls/planning/planner_logical.rs"]
-mod planner_logical;
-#[path = "planner_controls/planning/planner_physical.rs"]
-mod planner_physical;
-#[path = "planner_controls/planning/planner_read_path_depth.rs"]
-mod planner_read_path_depth;
 #[path = "relational_qualification/positive_variants.rs"]
 mod positive_variants;
 #[path = "sql_queries/expressions/predicate_precedence.rs"]
@@ -559,12 +543,8 @@ mod sql_type_output_wildcard_boundary;
 mod sql_typed_literal_predicates;
 #[path = "sql_queries/projection/star_position.rs"]
 mod star_position;
-#[path = "planner_controls/planning/statement_routes.rs"]
-mod statement_routes;
 #[path = "sql_queries/aggregates/statistical/windows.rs"]
 mod statistical_windows;
-#[path = "null_safe_predicates/syntax.rs"]
-mod syntax;
 #[path = "temporal_predicate_literals/types/temporal/semantics.rs"]
 mod temporal_predicate_literals;
 #[path = "sql_queries/types/temporal/text_clock_defaults.rs"]

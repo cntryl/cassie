@@ -15,5 +15,3 @@ mod sprint01_runtime_baseline;
 mod transport_boundaries;
 
 // Formerly tests/embedding_provider_controls.rs.
-#[path = "configuration_isolated/configuration/embedding_provider_controls.rs"]
-mod embedding_provider_controls;

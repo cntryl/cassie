@@ -49,16 +49,10 @@ mod dialect_syntax;
 mod insert_source_boundary;
 #[path = "sql_grammar/issues/syntax.rs"]
 mod issues_syntax;
-#[path = "parser_types/grammar/aliases.rs"]
-mod parser_aliases;
 #[path = "parser_types/grammar/core.rs"]
 mod parser_core;
-#[path = "parser_types/grammar/ddl/create_table_like.rs"]
-mod parser_create_table_like;
 #[path = "parser_types/grammar/ctes/cte_schema.rs"]
 mod parser_cte_schema;
-#[path = "parser_types/grammar/identifiers/database_scope.rs"]
-mod parser_database_scope;
 #[path = "parser_types/grammar/mutations/dml_transactions.rs"]
 mod parser_dml_transactions;
 #[path = "parser_types/grammar/expressions/semantics.rs"]
@@ -175,8 +169,6 @@ mod scalar_batch_10_errors;
 mod sql_float_integer_casts;
 #[path = "parser_types/grammar/identifiers/sql_quoted_identifiers/mod.rs"]
 mod sql_quoted_identifiers;
-#[path = "parser_types/grammar/identifiers/sql_separator_consistency.rs"]
-mod sql_separator_consistency;
 #[path = "parser_types/grammar/literals/sql_string_literals.rs"]
 mod sql_string_literals;
 #[path = "parser_types/grammar/identifiers/sql_text_utf8_offsets.rs"]

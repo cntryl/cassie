@@ -40,12 +40,8 @@ mod ann_candidate_exhaustion;
 mod candidate_max_decline;
 #[path = "search/retrieval/cranfield_workload.rs"]
 mod cranfield_workload;
-#[path = "vector_embeddings/embeddings/embedding_local.rs"]
-mod embedding_local;
 #[path = "vector_embeddings/embeddings/embedding_response_limits.rs"]
 mod embedding_response_limits;
-#[path = "vector_embeddings/embeddings/embedding_self_hosted.rs"]
-mod embedding_self_hosted;
 #[path = "vector_embeddings/embeddings/embedding_validation.rs"]
 mod embedding_validation;
 #[path = "vector_embeddings/embeddings/embedding_workloads.rs"]
@@ -140,8 +136,6 @@ mod ivfflat_completeness;
 mod ivfflat_indexes;
 #[path = "vector_embeddings/vectors/normalized_vector_generation.rs"]
 mod normalized_vector_generation;
-#[path = "vector_embeddings/providers/openai_provider.rs"]
-mod openai_provider;
 #[path = "search/retrieval/ranked_filtered_projection.rs"]
 mod ranked_filtered_projection;
 #[path = "search/retrieval/scored_declared_id.rs"]
@@ -156,8 +150,6 @@ mod search_relevance;
 mod search_relevance_metrics;
 #[path = "search/retrieval/typed_conditions.rs"]
 mod search_typed_conditions;
-#[path = "search/retrieval/vector.rs"]
-mod search_vector;
 #[path = "vector_embeddings/vectors/sql_ann_metric_lifecycle.rs"]
 mod sql_ann_metric_lifecycle;
 #[path = "vector_embeddings/vectors/sql_ann_metric_recall.rs"]

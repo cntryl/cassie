@@ -283,7 +283,11 @@ pub(super) fn regexp_instr(
     let Some(span) = matcher.group(&captures, subexpression) else {
         return Ok(Value::Int64(0));
     };
-    let offset = if end_option == 0 { span.start } else { span.end };
+    let offset = if end_option == 0 {
+        span.start
+    } else {
+        span.end
+    };
     let position = input[..offset].chars().count().saturating_add(1);
     i32::try_from(position)
         .map(|position| Value::Int64(i64::from(position)))

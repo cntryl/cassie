@@ -354,6 +354,37 @@ fn should_write_an_array_element_by_a_quoted_number() {
         sql("UPDATE q SET ar['1'] = 99 WHERE id = 1").completes("UPDATE 1"),
         sql("DELETE FROM q WHERE ar['1'] IS NULL").completes("DELETE 0"),
         sql("SELECT id, ar FROM q ORDER BY id").returns(&["1|{99,20,30}", "2|{40}"]),
+        sql("DELETE FROM q WHERE ar['1'] = 99").completes("DELETE 1"),
+        sql("SELECT id, ar FROM q ORDER BY id").returns(&["2|{40}"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2587.
+#[test]
+fn should_compare_literal_arrays_across_where_update_delete() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE literals (id INT PRIMARY KEY, a INT[])",
+        "INSERT INTO literals VALUES (1, ARRAY[1, 2]), (2, ARRAY[3, 4])",
+    ]);
+    let script = [
+        sql("SELECT id FROM literals WHERE a['1'] = (ARRAY[1, 2])['1']").returns(&["1"]),
+        sql(
+            "UPDATE literals SET a = ARRAY[(ARRAY[5, 6])['1'], (ARRAY[5, 6])['2']] \
+           WHERE a = ARRAY[1, 2]",
+        )
+        .completes("UPDATE 1"),
+        sql("DELETE FROM literals WHERE a = ARRAY[(ARRAY[5, 6])['1'], (ARRAY[5, 6])['2']]")
+            .completes("DELETE 1"),
+        sql("SELECT id, a FROM literals ORDER BY id").returns(&["2|{3,4}"]),
+        sql("UPDATE literals SET a = ARRAY[(ARRAY[5, 6])['x']] WHERE id = 2").fails("22P02"),
+        sql("SELECT id, a FROM literals ORDER BY id").returns(&["2|{3,4}"]),
     ];
 
     // Act

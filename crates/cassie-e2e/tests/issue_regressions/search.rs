@@ -1,6 +1,8 @@
 //! Open issues about search: each test shows the right answers.
 
+use crate::support_pgwire as wire;
 use crate::support_sql_script::{sql, Database};
+use crate::support_wire_sessions::with_wire_fixture;
 
 /// Refs #2183.
 #[test]
@@ -270,6 +272,136 @@ fn should_return_a_snippet_under_its_own_name() {
 
     // Assert
     assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2487.
+#[test]
+fn should_return_snippets_beside_star_across_derived_write_sources() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE EXTENSION IF NOT EXISTS vector",
+        "CREATE TABLE plain_docs (k INT PRIMARY KEY, n INT, body TEXT, v VECTOR(2))",
+        "INSERT INTO plain_docs VALUES (1, 5, 'a fox', '[1,0]'), (2, 6, 'fox fox', '[1,0]'), \
+         (3, 7, 'dog', '[0,1]')",
+        "CREATE INDEX plain_docs_body ON plain_docs USING fulltext (body)",
+        "CREATE INDEX plain_docs_v ON plain_docs USING hnsw (v vector_l2_ops)",
+        "CREATE TABLE saved_snippets (body TEXT, k INT)",
+    ]);
+    let script = [
+        sql(
+            "SELECT p.*, snippet(p.body, 'fox') AS sn FROM plain_docs p \
+           WHERE search(p.body, 'fox') ORDER BY p.k LIMIT 1",
+        )
+        .names(&["k", "n", "body", "v", "sn"])
+        .returns(&["1|5|a fox|[1,0]|a <mark>fox</mark>"]),
+        sql(
+            "SELECT snippet(p.body, 'fox') AS sn, p.* FROM plain_docs p \
+           WHERE search(p.body, 'fox') ORDER BY p.k LIMIT 1",
+        )
+        .names(&["sn", "k", "n", "body", "v"])
+        .returns(&["a <mark>fox</mark>|1|5|a fox|[1,0]"]),
+        sql(
+            "SELECT q.k, q.sn FROM (SELECT k, snippet(body, 'fox') AS sn, \
+           search_score(body, 'fox') AS score FROM plain_docs WHERE search(body, 'fox') \
+           ORDER BY score DESC LIMIT 1) q",
+        )
+        .names(&["k", "sn"])
+        .types(&[23, 25])
+        .returns(&["2|<mark>fox</mark> <mark>fox</mark>"]),
+        sql(
+            "INSERT INTO saved_snippets (body, k) SELECT snippet(body, 'fox'), k FROM plain_docs \
+           WHERE search(body, 'fox') ORDER BY search_score(body, 'fox') DESC LIMIT 1 \
+           RETURNING k, body",
+        )
+        .names(&["k", "body"])
+        .types(&[23, 25])
+        .returns(&["2|<mark>fox</mark> <mark>fox</mark>"]),
+        sql("SELECT body FROM saved_snippets ORDER BY body")
+            .returns(&["<mark>fox</mark> <mark>fox</mark>"]),
+        sql(
+            "SELECT snippet(p.body, 'fox') AS sn, p.k FROM plain_docs p \
+           WHERE search(p.body, 'fox') ORDER BY p.v <-> '[1,0]', p.k LIMIT 1",
+        )
+        .names(&["sn", "k"])
+        .types(&[25, 23])
+        .returns(&["a <mark>fox</mark>|1"]),
+        sql(
+            "SELECT snippet(p.body, 'fox') AS sn, p.k FROM plain_docs p \
+           WHERE search(p.body, 'fox') AND p.n IN (5, 6) \
+           ORDER BY hybrid_score(search_score(p.body, 'fox'), \
+           vector_score(p.v, '[1,0]')) DESC, p.k LIMIT 2",
+        )
+        .names(&["sn", "k"])
+        .types(&[25, 23])
+        .returns(&[
+            "<mark>fox</mark> <mark>fox</mark>|2",
+            "a <mark>fox</mark>|1",
+        ]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2487.
+#[test]
+fn should_report_the_installed_vector_oid_in_a_snippet_star_row() {
+    // Arrange
+    // Act
+    let observed = with_wire_fixture(|fixture| async move {
+        let mut session = fixture.connect().await;
+        for statement in [
+            "CREATE EXTENSION IF NOT EXISTS vector",
+            "CREATE TABLE plain_docs (k INT PRIMARY KEY, n INT, body TEXT, v VECTOR(2))",
+            "INSERT INTO plain_docs VALUES (1, 5, 'a fox', '[1,0]')",
+            "CREATE INDEX plain_docs_body ON plain_docs USING fulltext (body)",
+        ] {
+            session.rows(statement).await;
+        }
+        let vector_oid = crate::support_sql::installed_vector_oid(&fixture.cassie);
+        let frames = session
+            .frames(
+                "SELECT p.*, snippet(p.body, 'fox') AS sn FROM plain_docs p \
+                     WHERE search(p.body, 'fox')",
+            )
+            .await;
+        let description = frames
+            .iter()
+            .find(|(tag, _)| *tag == b'T')
+            .map(|(_, payload)| wire::parse_row_description(payload))
+            .expect("RowDescription for the complete star row");
+        (vector_oid, description, wire::data_rows(&frames))
+    });
+
+    // Assert
+    let (vector_oid, description, rows) = observed;
+    assert_eq!(
+        description
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        ["k", "n", "body", "v", "sn"]
+    );
+    assert_eq!(
+        description
+            .iter()
+            .map(|field| field.type_oid)
+            .collect::<Vec<_>>(),
+        [23, 23, 25, vector_oid, 25]
+    );
+    assert_eq!(
+        rows,
+        vec![vec![
+            Some("1".to_owned()),
+            Some("5".to_owned()),
+            Some("a fox".to_owned()),
+            Some("[1,0]".to_owned()),
+            Some("a <mark>fox</mark>".to_owned()),
+        ]]
+    );
 }
 
 /// Refs #2488.

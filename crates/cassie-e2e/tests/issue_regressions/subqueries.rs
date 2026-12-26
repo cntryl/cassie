@@ -1,6 +1,6 @@
 //! Open issues about subqueries: each test shows the right answers.
 
-use crate::support_sql_script::{Database, on, sql};
+use crate::support_sql_script::{on, sql, Database};
 
 /// Refs #2202.
 #[test]
@@ -288,6 +288,132 @@ fn should_refuse_incompatible_subquery_comparisons_before_writes() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2616.
+#[test]
+fn should_preserve_outer_null_with_different_middle_name_through_any_all() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE outer_rows (id INT PRIMARY KEY, num INT)",
+        "INSERT INTO outer_rows VALUES (1, NULL), (2, 5)",
+        "CREATE TABLE middle_rows (outer_id INT, alternate INT, candidate INT)",
+        "INSERT INTO middle_rows VALUES (1, 7, 9), (1, 8, 9), (2, 7, 5), (2, 8, 5)",
+        "CREATE TABLE leaf_rows (id INT)",
+        "INSERT INTO leaf_rows VALUES (1)",
+    ]);
+    // The fixed cases pair NULL and non-NULL outer values with both
+    // quantifiers. They are not the separate generated PostgreSQL comparison.
+    // For the NULL outer row, alternate values 7 and 8 make each correlated
+    // `<> ALL` subquery non-empty, so the result is NULL rather than vacuously
+    // true. PostgreSQL 18 §9.24.5 defines ALL over an empty subquery as true.
+    let predicates = [
+        "o.num = ANY (SELECT x.candidate FROM middle_rows x WHERE x.outer_id = o.id)",
+        "o.num <> ALL (SELECT y.alternate FROM middle_rows y WHERE \
+         y.outer_id = o.id AND y.alternate <> m.alternate)",
+    ];
+    let mut script = predicates
+        .map(|predicate| {
+            sql(&format!(
+                "SELECT o.id FROM outer_rows o WHERE EXISTS (SELECT 1 FROM middle_rows m \
+                 WHERE m.outer_id = o.id AND EXISTS (SELECT 1 FROM leaf_rows l WHERE {predicate})) \
+                 ORDER BY o.id"
+            ))
+            .returns(&["2"])
+        })
+        .to_vec();
+    script.push(
+        sql(
+            "SELECT o.id FROM outer_rows o WHERE o.num IS NULL AND EXISTS (SELECT 1 \
+           FROM middle_rows m WHERE m.outer_id = o.id AND EXISTS (SELECT 1 FROM leaf_rows l \
+           WHERE o.num = ANY (SELECT x.candidate FROM middle_rows x WHERE x.outer_id = o.id)))",
+        )
+        .returns(&[]),
+    );
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2616.
+#[test]
+fn should_cross_nested_correlation_forms_by_middle_name() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE customers (id INT PRIMARY KEY, region_id INT)",
+        "INSERT INTO customers VALUES (1, NULL), (2, 10), (3, 20)",
+        "CREATE TABLE stores_same (id INT, region_id INT)",
+        "INSERT INTO stores_same VALUES (1, 20)",
+        "CREATE TABLE stores_other (id INT, market_region INT)",
+        "INSERT INTO stores_other VALUES (1, 20)",
+        "CREATE TABLE regions (id INT PRIMARY KEY, open BOOLEAN)",
+        "INSERT INTO regions VALUES (10, true), (20, false)",
+    ]);
+    let cases: [(&str, &[&str], &[&str]); 6] = [
+        (
+            "EXISTS (SELECT 1 FROM {middle} s WHERE EXISTS (SELECT 1 FROM regions r \
+             WHERE r.id = region_id AND r.open))",
+            &[],
+            &["2"],
+        ),
+        (
+            "NOT EXISTS (SELECT 1 FROM {middle} s WHERE EXISTS (SELECT 1 FROM regions r \
+             WHERE r.id = region_id AND r.open))",
+            &["1", "2", "3"],
+            &["1", "3"],
+        ),
+        (
+            "c.region_id IN (SELECT r.id FROM regions r WHERE EXISTS (SELECT 1 FROM {middle} s \
+             WHERE r.id = region_id AND r.open))",
+            &[],
+            &["2"],
+        ),
+        (
+            "c.region_id = (SELECT max(r.id) FROM regions r WHERE EXISTS (SELECT 1 FROM {middle} s \
+             WHERE r.id = region_id AND r.open))",
+            &[],
+            &["2"],
+        ),
+        (
+            "c.region_id = ANY (SELECT r.id FROM regions r WHERE EXISTS (SELECT 1 FROM {middle} s \
+             WHERE r.id = region_id AND r.open))",
+            &[],
+            &["2"],
+        ),
+        (
+            "EXISTS (SELECT 1 FROM {middle} s WHERE c.region_id <> ALL (SELECT r.id FROM regions r \
+             WHERE r.id = region_id AND r.open))",
+            &["1", "2", "3"],
+            &["1", "3"],
+        ),
+    ];
+    let mut script = Vec::new();
+    for (middle, same_name) in [("stores_same", true), ("stores_other", false)] {
+        for (predicate, same_expected, other_expected) in cases {
+            let expected = if same_name {
+                same_expected
+            } else {
+                other_expected
+            };
+            let predicate = predicate.replace("{middle}", middle);
+            let query = format!("SELECT c.id FROM customers c WHERE {predicate} ORDER BY c.id");
+            script.push(sql(&query).returns(expected));
+        }
+    }
+    // The unqualified inner `region_id` resolves to the same-named middle
+    // column for `stores_same`, and to the outer customer column for
+    // `stores_other`. This generated matrix does not satisfy the separate
+    // PostgreSQL 18.6 comparison criterion because no 18.6 oracle or comparison
+    // API is available in this worktree.
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2562.
 #[test]
 fn should_find_an_outer_column_named_by_a_values_alias_by_its_bare_name() {
@@ -420,6 +546,34 @@ fn should_read_a_qualified_outer_column_two_subquery_levels_down() {
 
     // Act
     let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2616.
+#[test]
+fn should_resolve_nested_any_all_to_nearest_same_named_column() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE outer_rows (id INT PRIMARY KEY, num INT)",
+        "INSERT INTO outer_rows VALUES (1, NULL), (2, 5)",
+        "CREATE TABLE middle_rows (outer_id INT, num INT)",
+        "INSERT INTO middle_rows VALUES (1, 7), (1, 8), (2, 5)",
+        "CREATE TABLE leaf_rows (id INT)",
+        "INSERT INTO leaf_rows VALUES (1)",
+    ]);
+    let statement = sql(
+        "SELECT o.id FROM outer_rows o WHERE EXISTS (SELECT 1 FROM middle_rows m \
+         WHERE m.outer_id = o.id AND EXISTS (SELECT 1 FROM leaf_rows l WHERE \
+         num = ANY (SELECT x.num FROM middle_rows x WHERE x.outer_id = o.id AND x.num = m.num) \
+         AND num <> ALL (SELECT x.num FROM middle_rows x WHERE x.outer_id = o.id AND x.num <> m.num))) \
+         ORDER BY o.id",
+    )
+    .returns(&["1", "2"]);
+
+    // Act
+    let differences = database.differences(&[statement]);
 
     // Assert
     assert!(differences.is_empty(), "{differences}");

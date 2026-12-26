@@ -1,3 +1,5 @@
+use crate::support_wire_sessions::with_wire_fixture;
+
 #[test]
 fn should_distinguish_lax_singleton_wrap_from_strict_jsonpath_error() {
     // Arrange
@@ -51,6 +53,54 @@ fn should_distinguish_lax_singleton_wrap_from_strict_jsonpath_error() {
     assert_eq!(
         wire::data_rows(&batches[2]),
         vec![vec![Some("42".to_owned())]]
+    );
+}
+
+/// Refs #2565.
+#[test]
+fn should_reject_prepared_subscripts_on_json_text_int_before_mutating_rows() {
+    // Arrange
+    let found = with_wire_fixture(|fixture| async move {
+        let mut session = fixture.connect().await;
+        session
+            .rows(
+                "CREATE TABLE text_subscript (id INT PRIMARY KEY, json_value JSON, \
+                   text_value TEXT, int_value INT)",
+            )
+            .await;
+        session
+            .rows("INSERT INTO text_subscript VALUES (1, '{\"a\":1}', 'unchanged', 7)")
+            .await;
+        let states = [
+            "UPDATE text_subscript SET json_value = json_value[1] WHERE id = $1",
+            "UPDATE text_subscript SET text_value = text_value[1] WHERE id = $1",
+            "UPDATE text_subscript SET int_value = int_value[1] WHERE id = $1",
+        ];
+        let mut errors = Vec::new();
+        for statement in states {
+            errors.push(session.prepare_error(statement).await);
+        }
+        let rows = session
+            .rows(
+                "SELECT json_value::text, text_value, int_value::text \
+                  FROM text_subscript WHERE id = 1",
+            )
+            .await;
+        (errors, rows)
+    });
+
+    // Act
+    let (errors, rows) = found;
+
+    // Assert
+    assert_eq!(errors, vec![Some("42804".to_owned()); 3]);
+    assert_eq!(
+        rows,
+        vec![vec![
+            Some("{\"a\":1}".to_owned()),
+            Some("unchanged".to_owned()),
+            Some("7".to_owned())
+        ]]
     );
 }
 

@@ -43,6 +43,107 @@ fn should_evaluate_lax_json_paths_as_postgresql_does() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2490.
+#[test]
+fn should_match_postgresql_examples_for_mixed_jsonpath_elements() {
+    // Arrange
+    // These static cases exercise mixed JSONPath element types and method
+    // examples. They are not a generated PostgreSQL differential oracle.
+    let path_cases = [
+        (r#"{"a":[1,2]}"#, "$.a[*]", "[1, 2]"),
+        (r#"{"a":{"b":1}}"#, "$.a.b", "[1]"),
+        (r#"{"a":[{"b":1},{"b":2}]}"#, "$.a.b", "[1, 2]"),
+        (r#"{"a":[{"b":[1,2]},{"b":[3]}]}"#, "$.a.b[*]", "[1, 2, 3]"),
+        (r#"{"a":[1,2,3]}"#, "$.a[*] ? (@ >= 2)", "[2, 3]"),
+        (r#"{"a":[1,2]}"#, "$.**{1 to 2}", "[[1, 2], 1, 2]"),
+        (r#"[{"a":1},{}]"#, "$.a", "[1]"),
+        (r#"[null,{"a":1},{},{"a":2},3]"#, "$.a", "[1, 2]"),
+        (r#"{"a":[1,2]}"#, "$.**", r#"[{"a": [1, 2]}, [1, 2], 1, 2]"#),
+        (
+            r#"[1,"2",{}]"#,
+            "strict $[*].type()",
+            r#"["number", "string", "object"]"#,
+        ),
+        (
+            r#"[{"a":1},3,{"a":2}]"#,
+            r#"strict $[*] ? (@.type() == "object")"#,
+            r#"[{"a": 1}, {"a": 2}]"#,
+        ),
+    ];
+    let mut script = path_cases
+        .into_iter()
+        .map(|(document, path, expected)| {
+            let query = format!("SELECT jsonb_path_query_array('{document}', '{path}')");
+            sql(&query).returns(&[expected])
+        })
+        .collect::<Vec<_>>();
+    let predicate_cases = [
+        (
+            r#"{"items":[{"qty":1},{"sku":"a"}]}"#,
+            "@?",
+            r#"$.items.sku ? (@ == "a")"#,
+            "t",
+        ),
+        (r#"{"a":[1,2]}"#, "@@", "$.a == 1", "t"),
+    ];
+    script.extend(
+        predicate_cases
+            .into_iter()
+            .map(|(document, operator, path, expected)| {
+                let query = format!("SELECT '{document}'::jsonb {operator} '{path}'");
+                sql(&query).returns(&[expected])
+            }),
+    );
+    let mut database = Database::with(&[]);
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2490.
+#[test]
+fn should_generate_jsonpath_array_examples_from_explicit_expectations() {
+    // Arrange
+    // The generated values add array and recursive-descent examples. Exact
+    // PostgreSQL 18.6 comparison remains blocked: this worktree has no 18.6
+    // binary or committed oracle receipt, and 18.7 is not a valid substitute.
+    let mut script = Vec::new();
+    for (first, second) in [(1, 2), (3, 4), (5, 6)] {
+        let document = format!(r#"{{"a":[{first},{second}]}}"#);
+        let array_result = format!("[{first}, {second}]");
+        let recursive_result =
+            format!(r#"[{{"a": [{first}, {second}]}}, [{first}, {second}], {first}, {second}]"#);
+        for (path, expected) in [
+            ("lax $.a[*]", array_result.clone()),
+            ("strict $.a[*]", array_result),
+            ("$.**", recursive_result),
+        ] {
+            let query = format!("SELECT jsonb_path_query_array('{document}', '{path}')");
+            script.push(sql(&query).returns(&[&expected]));
+        }
+    }
+    for (document, expected) in [
+        (r#"[1,"two",null]"#, r#"["number", "string", "null"]"#),
+        (r"[true,{},[]]", r#"["boolean", "object", "array"]"#),
+    ] {
+        for mode in ["lax", "strict"] {
+            let path = format!("{mode} $[*].type()");
+            let query = format!("SELECT jsonb_path_query_array('{document}', '{path}')");
+            script.push(sql(&query).returns(&[expected]));
+        }
+    }
+    let mut database = Database::with(&[]);
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2493.
 #[test]
 fn should_accept_the_last_subscript_on_a_value_that_is_not_an_array() {

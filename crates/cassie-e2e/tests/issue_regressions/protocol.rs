@@ -42,16 +42,48 @@ fn should_return_binary_values_from_a_binary_cursor() {
 fn should_return_the_values_of_star_with_a_fetch_size() {
     // Arrange
     let mut database = Database::with(&[
-        r#"CREATE TABLE r (id INT PRIMARY KEY, "firstName" TEXT, "Last" TEXT, plain INT)"#,
-        "INSERT INTO r VALUES (1, 'Ann', 'Lee', 5), (2, 'Bob', 'Ray', 6), (3, 'Cy', 'Fox', 7)",
+        r#"CREATE TABLE r (id INT PRIMARY KEY, "firstName" TEXT, "Last" TEXT, plain INT, "a.b" TEXT)"#,
+        "INSERT INTO r VALUES (1, 'Ann', 'Lee', 5, 'one.dot'), \
+         (2, 'Bob', 'Ray', 6, 'two.dot'), (3, 'Cy', 'Fox', 7, 'three.dot')",
     ]);
     let script = [
         sql("SELECT * FROM r")
             .first_page(2)
-            .returns(&["1|Ann|Lee|5", "2|Bob|Ray|6"]),
+            .returns(&["1|Ann|Lee|5|one.dot", "2|Bob|Ray|6|two.dot"]),
         sql("SELECT r.* FROM r")
             .first_page(2)
-            .returns(&["1|Ann|Lee|5", "2|Bob|Ray|6"]),
+            .returns(&["1|Ann|Lee|5|one.dot", "2|Bob|Ray|6|two.dot"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2466.
+#[test]
+fn should_page_case_distinct_spaced_columns_in_each_star_projection_order() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE public.page_rows (\"My Col\" TEXT, \"a.b\" TEXT, n INT, \"N\" TEXT, x INT)",
+        "INSERT INTO public.page_rows VALUES ('a', 'one.dot', 1, 'A', 10), \
+         ('b', 'two.dot', 2, 'B', 20), ('c', 'three.dot', 3, 'C', 30)",
+    ]);
+    let script = [
+        sql("SELECT t.*, x FROM public.page_rows t ORDER BY t.n")
+            .first_page(2)
+            .names(&["My Col", "a.b", "n", "N", "x", "x"])
+            .returns(&["a|one.dot|1|A|10|10", "b|two.dot|2|B|20|20"]),
+        sql("SELECT x, t.* FROM public.page_rows t ORDER BY t.n")
+            .first_page(2)
+            .names(&["x", "My Col", "a.b", "n", "N", "x"])
+            .returns(&["10|a|one.dot|1|A|10", "20|b|two.dot|2|B|20"]),
+        sql("SELECT public.page_rows.* FROM public.page_rows ORDER BY n")
+            .first_page(2)
+            .names(&["My Col", "a.b", "n", "N", "x"])
+            .returns(&["a|one.dot|1|A|10", "b|two.dot|2|B|20"]),
     ];
 
     // Act

@@ -214,6 +214,126 @@ fn should_store_the_json_value_of_a_derived_table_in_a_new_table() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2529.
+#[test]
+fn should_keep_nested_json_operators_across_derived_view_materialized_tables() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE source (id INT PRIMARY KEY)",
+        "INSERT INTO source VALUES (1), (2)",
+        "CREATE TABLE nested_insert (j JSONB)",
+        "CREATE TABLE nested_json_insert (j JSON)",
+    ]);
+    let script = [
+        sql("SELECT json_array_length('[1,2]'::json)").returns(&["2"]),
+        sql("SELECT d.length FROM (SELECT json_array_length(to_json(ARRAY[id])) AS length \
+           FROM source) d ORDER BY d.length")
+            .returns(&["1", "1"]),
+        sql("SELECT q.length FROM (SELECT d.length FROM (SELECT \
+           json_array_length(to_json(ARRAY[id])) AS length, id FROM source) d) q \
+           ORDER BY q.length")
+            .returns(&["1", "1"]),
+        sql("WITH sized AS (SELECT json_array_length(to_json(ARRAY[id])) AS length \
+           FROM source) SELECT length FROM sized ORDER BY length")
+            .returns(&["1", "1"]),
+        sql("SELECT d.j #> '{a,b}' FROM (SELECT id, jsonb_build_object('a', \
+           jsonb_build_object('b', id)) AS j FROM source) d ORDER BY d.id")
+            .returns(&["1", "2"]),
+        sql("SELECT q.j->'a'->>'b' FROM (SELECT d.j FROM (SELECT \
+           jsonb_build_object('a', jsonb_build_object('b', id)) AS j FROM source) d) q \
+           ORDER BY q.j->'a'->>'b'")
+            .returns(&["1", "2"]),
+        sql("SELECT to_json(d.j)->'a' FROM (SELECT jsonb_build_object('a', id) AS j \
+           FROM source) d ORDER BY d.j->'a'")
+            .returns(&["1", "2"]),
+        sql("SELECT q.j #> '{a,b}' FROM (SELECT d.j FROM (SELECT id, \
+           json_build_object('a', json_build_object('b', id, 'items', ARRAY[id, id + 1]))::JSON \
+           AS j FROM source) d) q ORDER BY q.j #> '{a,b}'")
+            .returns(&["1", "2"]),
+        sql("SELECT q.j->'a'->>'b' FROM (SELECT d.j FROM (SELECT id, \
+           json_build_object('a', json_build_object('b', id, 'items', ARRAY[id, id + 1]))::JSON \
+           AS j FROM source) d) q ORDER BY q.j #> '{a,b}'")
+            .returns(&["1", "2"]),
+        sql("SELECT json_array_length(q.j->'a'->'items') FROM (SELECT d.j FROM \
+           (SELECT json_build_object('a', json_build_object('b', id, \
+           'items', ARRAY[id, id + 1]))::JSON AS j FROM source) d) q \
+           ORDER BY q.j #> '{a,b}'")
+            .returns(&["2", "2"]),
+        sql("CREATE VIEW json_doc_view AS SELECT id, \
+           jsonb_build_object('a', jsonb_build_object('b', id)) AS j, \
+           json_array_length(to_json(ARRAY[id])) AS length FROM source")
+            .completes("CREATE VIEW"),
+        sql("SELECT j #> '{a,b}' FROM json_doc_view ORDER BY id").returns(&["1", "2"]),
+        sql("SELECT length FROM json_doc_view ORDER BY id").returns(&["1", "1"]),
+        sql("CREATE VIEW json_only_view AS SELECT id, \
+           json_build_object('a', json_build_object('b', id, 'items', ARRAY[id, id + 1]))::JSON AS j \
+           FROM source")
+            .completes("CREATE VIEW"),
+        sql("SELECT j #> '{a,b}', json_array_length(j->'a'->'items') \
+           FROM json_only_view ORDER BY id")
+            .returns(&["1|2", "2|2"]),
+        sql("SELECT j->'a'->>'b' FROM json_only_view ORDER BY id").returns(&["1", "2"]),
+        sql("CREATE MATERIALIZED VIEW json_docs AS SELECT \
+           jsonb_build_object('a', jsonb_build_object('b', id)) AS j, \
+           json_array_length(to_json(ARRAY[id])) AS length FROM source")
+            .completes("SELECT 2"),
+        sql("SELECT j->'a'->>'b' FROM json_docs ORDER BY j #> '{a,b}'")
+            .returns(&["1", "2"]),
+        sql("SELECT length FROM json_docs ORDER BY length").returns(&["1", "1"]),
+        sql("CREATE MATERIALIZED VIEW json_only_docs AS SELECT id, \
+           json_build_object('a', json_build_object('b', id, 'items', ARRAY[id, id + 1]))::JSON AS j \
+           FROM source")
+            .completes("SELECT 2"),
+        sql("SELECT j #> '{a,b}', json_array_length(j->'a'->'items') \
+           FROM json_only_docs ORDER BY id")
+            .returns(&["1|2", "2|2"]),
+        sql("SELECT j->'a'->>'b' FROM json_only_docs ORDER BY id").returns(&["1", "2"]),
+        sql("INSERT INTO nested_insert SELECT d.j FROM (SELECT id, \
+           jsonb_build_object('a', jsonb_build_object('b', id)) AS j FROM source) d \
+           WHERE d.id = 2 RETURNING j")
+            .returns(&["{\"a\": {\"b\": 2}}"]),
+        sql("SELECT j->'a'->>'b' FROM nested_insert").returns(&["2"]),
+        sql("INSERT INTO nested_json_insert SELECT d.j FROM (SELECT id, \
+           json_build_object('a', json_build_object('b', id, 'items', ARRAY[id, id + 1]))::JSON AS j \
+           FROM source) d WHERE d.id = 2 RETURNING j")
+            .returns(&["{\"a\" : {\"b\" : 2, \"items\" : [2,3]}}"]),
+        sql("SELECT j #> '{a,b}', json_array_length(j->'a'->'items') \
+           FROM nested_json_insert")
+            .returns(&["2|2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2529.
+#[test]
+fn should_keep_to_json_output_as_json_through_derived_with_queries() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE source (id INT PRIMARY KEY)",
+        "INSERT INTO source VALUES (1), (2)",
+    ]);
+    let script = [
+        sql("SELECT q.j->>0 FROM (SELECT id, to_json(ARRAY[id]) AS j FROM source) q ORDER BY id")
+            .returns(&["1", "2"]),
+        sql(
+            "WITH typed AS (SELECT q.id, q.j FROM (SELECT id, to_json(ARRAY[id]) AS j FROM source) q) \
+             SELECT json_agg(j ORDER BY id)->0->>0 FROM typed",
+        )
+        .returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2561.
 #[test]
 fn should_keep_json_agg_a_json_value_inside_other_functions() {
@@ -237,8 +357,103 @@ fn should_keep_json_agg_a_json_value_inside_other_functions() {
         sql("SELECT jsonb_build_object('a', json_agg(n)) FROM t").returns(&[r#"{"a": [10, 20]}"#]),
         sql("SELECT json_build_object('a', json_agg(n) FILTER (WHERE n > 10)) FROM t")
             .returns(&[r#"{"a" : [20]}"#]),
+        sql(
+            "SELECT json_build_object('rows', json_agg(n ORDER BY id)) FROM t \
+           HAVING count(*) = 2",
+        )
+        .returns(&[r#"{"rows" : [10, 20]}"#]),
+        sql("SELECT json_agg(n ORDER BY id) FROM t HAVING count(*) = 2").returns(&["[10, 20]"]),
+        sql(
+            "SELECT json_build_array(json_object_agg(id, n ORDER BY id) \
+           FILTER (WHERE id = 1)) FROM t HAVING count(*) = 2",
+        )
+        .returns(&[r#"[{"1" : 10}]"#]),
+        sql(
+            "SELECT json_build_object('rows', json_object_agg(id, n ORDER BY id) \
+           FILTER (WHERE n > 10)) FROM t HAVING count(*) = 2",
+        )
+        .returns(&[r#"{"rows" : {"2" : 20}}"#]),
         sql("SELECT id, json_build_object('a', json_agg(n)) FROM t GROUP BY id ORDER BY id")
             .returns(&[r#"1|{"a" : [10]}"#, r#"2|{"a" : [20]}"#]),
+        sql(
+            "SELECT id, json_build_object('rows', json_object_agg(id, n ORDER BY id)) \
+           FROM t GROUP BY id ORDER BY id",
+        )
+        .returns(&[r#"1|{"rows" : {"1" : 10}}"#, r#"2|{"rows" : {"2" : 20}}"#]),
+        sql(
+            "SELECT jsonb_build_array(json_agg(n ORDER BY id) FILTER (WHERE n > 10)) \
+           FROM t HAVING count(*) = 2",
+        )
+        .returns(&["[[20]]"]),
+        sql(
+            "SELECT jsonb_build_object('rows', json_object_agg(id, n ORDER BY id) \
+           FILTER (WHERE id = 1)) FROM t HAVING count(*) = 2",
+        )
+        .returns(&["{\"rows\": {\"1\": 10}}"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2561.
+#[test]
+fn should_keep_jsonb_aggregates_inside_builders_having_ctas() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE source (id INT PRIMARY KEY, doc JSON)",
+        r#"INSERT INTO source VALUES (1, '{"a":1}'), (2, '{"a":2}')"#,
+    ]);
+    let script = [
+        sql("SELECT jsonb_build_array(jsonb_agg(doc ORDER BY id)) FROM source")
+            .returns(&["[[{\"a\": 1}, {\"a\": 2}]]"]),
+        sql(
+            "SELECT jsonb_build_object('rows', jsonb_agg(doc ORDER BY id)) FROM source \
+           HAVING count(*) = 2",
+        )
+        .returns(&["{\"rows\": [{\"a\": 1}, {\"a\": 2}]}"]),
+        sql("SELECT jsonb_object_agg(id, doc ORDER BY id) FROM source")
+            .returns(&["{\"1\": {\"a\": 1}, \"2\": {\"a\": 2}}"]),
+        sql(
+            "SELECT jsonb_build_object('nested', jsonb_build_object('rows', \
+           jsonb_object_agg(id, doc ORDER BY id))) FROM source",
+        )
+        .returns(&["{\"nested\": {\"rows\": {\"1\": {\"a\": 1}, \
+               \"2\": {\"a\": 2}}}}"]),
+        sql(
+            "SELECT jsonb_build_object('rows', jsonb_agg(doc ORDER BY id) \
+           FILTER (WHERE id = 1)) FROM source HAVING count(*) = 2",
+        )
+        .returns(&["{\"rows\": [{\"a\": 1}]}"]),
+        sql(
+            "SELECT jsonb_build_array(jsonb_object_agg(id, doc ORDER BY id) \
+           FILTER (WHERE id = 1)) FROM source HAVING count(*) = 2",
+        )
+        .returns(&["[{\"1\": {\"a\": 1}}]"]),
+        sql(
+            "SELECT jsonb_build_object('rows', jsonb_object_agg(id, doc ORDER BY id) \
+           FILTER (WHERE id = 2)) FROM source HAVING count(*) = 2",
+        )
+        .returns(&["{\"rows\": {\"2\": {\"a\": 2}}}"]),
+        sql(
+            "SELECT id, jsonb_build_object('rows', jsonb_object_agg(id, doc ORDER BY id)) \
+           FROM source GROUP BY id ORDER BY id",
+        )
+        .returns(&[
+            "1|{\"rows\": {\"1\": {\"a\": 1}}}",
+            "2|{\"rows\": {\"2\": {\"a\": 2}}}",
+        ]),
+        sql("SELECT row_to_json(r)::jsonb->'doc' FROM (SELECT doc FROM source WHERE id = 1) r")
+            .returns(&["{\"a\": 1}"]),
+        sql(
+            "CREATE TABLE nested_docs AS SELECT jsonb_build_object('rows', \
+           jsonb_agg(doc ORDER BY id)) AS body FROM source",
+        )
+        .completes("SELECT 1"),
+        sql("SELECT body FROM nested_docs").returns(&["{\"rows\": [{\"a\": 1}, {\"a\": 2}]}"]),
     ];
 
     // Act
@@ -270,6 +485,47 @@ fn should_store_json_agg_as_a_json_value() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2561.
+#[test]
+fn should_cover_missing_json_aggregate_contexts() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE aggregate_source (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO aggregate_source VALUES (1, 10), (2, 20)",
+    ]);
+    let script = [
+        sql("SELECT json_build_array(json_agg(n ORDER BY id))->0->>1 FROM aggregate_source")
+            .returns(&["20"]),
+        sql(
+            "SELECT jsonb_build_array(json_object_agg(id, n ORDER BY id))->0->>'1' \
+             FROM aggregate_source",
+        )
+        .returns(&["10"]),
+        sql("SELECT json_agg(n ORDER BY id)->>0 FROM aggregate_source").returns(&["10"]),
+        sql("SELECT (json_object_agg(id, n ORDER BY id)::jsonb)->'1' FROM aggregate_source")
+            .returns(&["10"]),
+        sql(
+            "SELECT id, json_build_array(json_agg(n ORDER BY n) FILTER (WHERE n >= 10))->0->>0 \
+             FROM aggregate_source GROUP BY id HAVING count(*) = 1 ORDER BY id",
+        )
+        .returns(&["1|10", "2|20"]),
+        sql(
+            "CREATE TABLE nested_aggregate AS SELECT json_build_object( \
+             'rows', json_agg(n ORDER BY id), 'by_id', json_object_agg(id, n ORDER BY id)) AS body \
+             FROM aggregate_source",
+        )
+        .completes("SELECT 1"),
+        sql("SELECT body->'rows'->>0, body->'by_id'->>'1' FROM nested_aggregate")
+            .returns(&["10|10"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2565.
 #[test]
 fn should_read_a_jsonb_value_by_subscript() {
@@ -278,6 +534,7 @@ fn should_read_a_jsonb_value_by_subscript() {
         "CREATE TABLE t (id INT PRIMARY KEY, jb JSONB, s TEXT)",
         "INSERT INTO t VALUES (1, '{\"a\":1,\"b\":{\"c\":\"x\"},\"d\":[1,2]}', 'abc'), (2, \
          '{\"a\":2}', NULL)",
+        "CREATE TABLE inserted (value JSONB)",
     ]);
     let script = [
         sql("SELECT id, jb['a'], jb->'a' FROM t ORDER BY id").returns(&["1|1|1", "2|2|2"]),
@@ -287,6 +544,9 @@ fn should_read_a_jsonb_value_by_subscript() {
         sql(r#"SELECT ('{"a": 1}'::jsonb)['a']"#).returns(&["1"]),
         sql("SELECT (SELECT jb FROM t WHERE id = 1)['a']").returns(&["1"]),
         sql("SELECT id FROM t WHERE jb['a'] = '1'").returns(&["1"]),
+        sql("SELECT id FROM t ORDER BY jb['a']").returns(&["1", "2"]),
+        sql("INSERT INTO inserted SELECT jb['a'] FROM t WHERE id = 1 RETURNING value")
+            .returns(&["1"]),
         sql("DELETE FROM t WHERE id = 2 AND jb['a'] IS NULL").completes("DELETE 0"),
         sql("UPDATE t SET jb = jb['b'] WHERE id = 1 RETURNING jb").returns(&[r#"{"c": "x"}"#]),
     ];
@@ -334,6 +594,7 @@ fn should_refuse_a_subscript_on_a_value_without_elements() {
         sql("SELECT id FROM t WHERE s[1] IS NULL").fails("42804"),
         sql("SELECT id[1] FROM t").fails("42804"),
         sql("SELECT j['a'] FROM t").fails("42804"),
+        sql("SELECT s FROM t WHERE id = 1").returns(&["abc"]),
     ];
 
     // Act

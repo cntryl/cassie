@@ -2,7 +2,7 @@
 //! row subqueries of the other writes.
 
 use crate::support_pgwire as wire;
-use crate::support_wire_sessions::{Rows, with_wire_fixture};
+use crate::support_wire_sessions::{with_wire_fixture, Rows};
 
 const INT4: i32 = 23;
 const INT8: i32 = 20;

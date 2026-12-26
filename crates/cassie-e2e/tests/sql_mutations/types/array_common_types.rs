@@ -35,6 +35,120 @@ fn text(fixture: &SqlFixture, query: &str) -> String {
     }
 }
 
+const DOMAIN_ARRAYS: [(&str, &str, &str, &str); 5] = [
+    (
+        "char",
+        "ARRAY[c, 'xyz123']",
+        "ARRAY[s.c, 'xyz123']",
+        "{\"ab  \",xyz123}",
+    ),
+    (
+        "bit",
+        "ARRAY[b, B'10110']",
+        "ARRAY[s.b, B'10110']",
+        "{101,10110}",
+    ),
+    (
+        "time",
+        "ARRAY[tm, '01:02:03.456']",
+        "ARRAY[s.tm, '01:02:03.456']",
+        "{03:04:05,01:02:03.456}",
+    ),
+    (
+        "timestamp",
+        "ARRAY[ts, '2026-01-02 03:04:05.654321']",
+        "ARRAY[s.ts, '2026-01-02 03:04:05.654321']",
+        "{\"2026-01-02 03:04:05.123\",\"2026-01-02 03:04:05.654321\"}",
+    ),
+    (
+        "timestamptz",
+        "ARRAY[tz, '2026-01-02 03:04:05.654321+00']",
+        "ARRAY[s.tz, '2026-01-02 03:04:05.654321+00']",
+        "{\"2026-01-02 03:04:05+00\",\"2026-01-02 03:04:05.654321+00\"}",
+    ),
+];
+
+fn domain_array_fixture(label: &str) -> SqlFixture {
+    let fixture = sql_fixture(
+        label,
+        &[
+            "CREATE DOMAIN char_domain AS CHAR(4)",
+            "CREATE DOMAIN bit_domain AS BIT(3)",
+            "CREATE DOMAIN time_domain AS TIME(0)",
+            "CREATE DOMAIN timestamp_domain AS TIMESTAMP(3)",
+            "CREATE DOMAIN timestamptz_domain AS TIMESTAMPTZ(0)",
+            "CREATE TABLE domain_values (id INT PRIMARY KEY, c char_domain, b bit_domain, \
+             tm time_domain, ts timestamp_domain, tz timestamptz_domain, target_c CHAR(8), \
+             target_bits BIT VARYING(8), target_time TIME(6), target_timestamp TIMESTAMP(6), \
+             target_timestamptz TIMESTAMPTZ(6))",
+            "INSERT INTO domain_values VALUES (1, 'ab', B'101', '03:04:05', \
+             '2026-01-02 03:04:05.123', '2026-01-02 03:04:05+00', 'xyz123', B'10110', \
+             '01:02:03.456', '2026-01-02 03:04:05.654321', \
+             '2026-01-02 03:04:05.654321+00')",
+            "CREATE TABLE inserted_arrays (kind TEXT PRIMARY KEY, stored TEXT)",
+            "CREATE TABLE write_targets (kind TEXT PRIMARY KEY, updated TEXT, merged TEXT)",
+            "INSERT INTO write_targets VALUES ('char', 'initial', 'initial'), \
+             ('bit', 'initial', 'initial'), ('time', 'initial', 'initial'), \
+             ('timestamp', 'initial', 'initial'), ('timestamptz', 'initial', 'initial')",
+        ],
+    );
+    fixture
+        .execute("SET timezone = 'UTC'")
+        .expect("set the time zone");
+    fixture
+}
+
+fn insert_domain_arrays(fixture: &SqlFixture) {
+    for (kind, _, source_array, _) in DOMAIN_ARRAYS {
+        let statement = format!(
+            "INSERT INTO inserted_arrays SELECT '{kind}', {source_array}::text \
+             FROM domain_values s WHERE s.id = 1"
+        );
+        fixture
+            .execute(&statement)
+            .expect("insert the domain array");
+    }
+}
+
+fn update_domain_arrays(fixture: &SqlFixture) {
+    for (kind, _, source_array, _) in DOMAIN_ARRAYS {
+        let statement = format!(
+            "UPDATE write_targets SET updated = {source_array}::text FROM domain_values s \
+             WHERE write_targets.kind = '{kind}' AND s.id = 1"
+        );
+        fixture
+            .execute(&statement)
+            .expect("update with the domain array");
+    }
+}
+
+fn merge_domain_arrays(fixture: &SqlFixture) {
+    for (kind, _, source_array, _) in DOMAIN_ARRAYS {
+        let statement = format!(
+            "MERGE INTO write_targets AS target USING domain_values AS s \
+             ON target.kind = '{kind}' AND s.id = 1 \
+             WHEN MATCHED THEN UPDATE SET merged = {source_array}::text"
+        );
+        fixture
+            .execute(&statement)
+            .expect("merge with the domain array");
+    }
+}
+
+fn assert_stored_domain_arrays(fixture: &SqlFixture, table: &str, column: &str) {
+    let found = DOMAIN_ARRAYS.map(|(kind, _, _, _)| {
+        (
+            kind,
+            text(
+                fixture,
+                &format!("SELECT {column} FROM {table} WHERE kind = '{kind}'"),
+            ),
+        )
+    });
+    let expected = DOMAIN_ARRAYS.map(|(kind, _, _, value)| (kind, value.to_owned()));
+    assert_eq!(found, expected);
+}
+
 #[test]
 fn should_keep_a_literal_whole_beside_a_column_with_a_length() {
     // Arrange
@@ -65,11 +179,16 @@ fn should_keep_a_literal_whole_beside_a_column_with_a_length() {
         let selected = text(&fixture, &format!("SELECT {array}::text FROM s"));
         let writes = [
             format!("INSERT INTO w SELECT 1, {array} FROM s"),
+            format!("UPDATE w SET c = {array} FROM s WHERE w.id = s.id"),
             format!("MERGE INTO w USING s ON s.id = w.id WHEN MATCHED THEN UPDATE SET c = {array}"),
         ];
         let stored = writes.map(|write| {
             if write.starts_with("INSERT") {
                 fixture.execute("DELETE FROM w").expect("empty the target");
+            } else {
+                fixture
+                    .execute("UPDATE w SET c = 'o'")
+                    .expect("reset the target");
             }
             fixture.execute(&write).expect("store the array");
             text(&fixture, "SELECT c FROM w")
@@ -78,15 +197,110 @@ fn should_keep_a_literal_whole_beside_a_column_with_a_length() {
     });
 
     // Assert
-    let expected =
-        arrays.map(|(array, text)| (array, text.to_owned(), [text.to_owned(), text.to_owned()]));
+    let expected = arrays.map(|(array, text)| {
+        (
+            array,
+            text.to_owned(),
+            [text.to_owned(), text.to_owned(), text.to_owned()],
+        )
+    });
     assert_eq!(found, expected);
+}
+
+#[test]
+fn should_keep_literals_whole_beside_domains_over_sized_types() {
+    // Arrange
+    let fixture = domain_array_fixture("array-domain-common-types");
+
+    // Act
+    let found = DOMAIN_ARRAYS.map(|(_, array, _, _)| {
+        text(
+            &fixture,
+            &format!("SELECT {array}::text FROM domain_values"),
+        )
+    });
+    let expected = DOMAIN_ARRAYS.map(|(_, _, _, expected)| expected.to_owned());
+
+    // Assert
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn should_insert_select_domain_arrays_with_whole_literals() {
+    // Arrange
+    let fixture = domain_array_fixture("array-domain-insert-select");
+
+    // Act
+    insert_domain_arrays(&fixture);
+
+    // Assert
+    assert_stored_domain_arrays(&fixture, "inserted_arrays", "stored");
+}
+
+#[test]
+fn should_update_domain_arrays_with_whole_literals() {
+    // Arrange
+    let fixture = domain_array_fixture("array-domain-update");
+
+    // Act
+    update_domain_arrays(&fixture);
+
+    // Assert
+    assert_stored_domain_arrays(&fixture, "write_targets", "updated");
+}
+
+#[test]
+fn should_merge_domain_arrays_with_whole_literals() {
+    // Arrange
+    let fixture = domain_array_fixture("array-domain-merge");
+
+    // Act
+    merge_domain_arrays(&fixture);
+
+    // Assert
+    assert_stored_domain_arrays(&fixture, "write_targets", "merged");
+}
+
+#[test]
+fn should_keep_domain_array_literals_whole_in_delete_predicates() {
+    // Arrange
+    let fixture = domain_array_fixture("array-domain-delete");
+
+    // Act
+    let deleted = fixture.rows(
+        "DELETE FROM domain_values WHERE \
+         target_c <> ALL(ARRAY[c, 'xyz123']) OR \
+         target_bits <> ALL(ARRAY[b, B'10110']) OR \
+         target_time <> ALL(ARRAY[tm, '01:02:03.456']) OR \
+         target_timestamp <> ALL(ARRAY[ts, '2026-01-02 03:04:05.654321']) OR \
+         target_timestamptz <> ALL(ARRAY[tz, '2026-01-02 03:04:05.654321+00']) \
+         RETURNING id",
+    );
+    let remaining = text(&fixture, "SELECT count(*)::text FROM domain_values");
+
+    // Assert
+    assert!(deleted.is_empty(), "whole literals must prevent deletion");
+    assert_eq!(remaining, "1");
 }
 
 #[test]
 fn should_find_a_whole_literal_in_an_array() {
     // Arrange
     let fixture = lengths("array-literal-search");
+    fixture
+        .execute(
+            "CREATE TABLE sized_delete (id INT PRIMARY KEY, code TEXT, p NUMERIC, \
+                  ch TEXT, tm TIME, ts TIMESTAMP, tz TIMESTAMPTZ, bits VARBIT, \
+                  dv TEXT, dn NUMERIC)",
+        )
+        .expect("create the sized type delete matrix");
+    fixture
+        .execute(
+            "INSERT INTO sized_delete VALUES (1, 'long text', 1.23456, 'xyz123', \
+                  '01:02:03.456', '2026-01-02 03:04:05.654321', \
+                  '2026-01-02 03:04:05.654321+00', B'10110', 'long text', 1.23456)",
+        )
+        .expect("populate distinct whole literal targets");
 
     // Act
     let selected = text(
@@ -102,11 +316,29 @@ fn should_find_a_whole_literal_in_an_array() {
     ] {
         fixture.execute(write).expect("a valid write");
     }
+    fixture
+        .execute(
+            "DELETE FROM sized_delete d USING s WHERE d.id = s.id \
+                  AND d.code = ANY(ARRAY[s.code, 'long text']) \
+                  AND d.p = ANY(ARRAY[s.p, '1.23456']) \
+                  AND d.ch = ANY(ARRAY[s.ch, 'xyz123']) \
+                  AND d.tm = ANY(ARRAY[s.tm0, '01:02:03.456']) \
+                  AND d.ts = ANY(ARRAY[s.ts3, '2026-01-02 03:04:05.654321']) \
+                  AND d.tz = ANY(ARRAY[s.tz0, '2026-01-02 03:04:05.654321+00']) \
+                  AND d.bits = ANY(ARRAY[s.bits, '10110']) \
+                  AND d.dv = ANY(ARRAY[s.dv, 'long text']) \
+                  AND d.dn = ANY(ARRAY[s.dn, '1.23456'])",
+        )
+        .expect("delete only when each whole literal remains in its array");
 
     // Assert
     assert_eq!(selected, "1");
     assert_eq!(text(&fixture, "SELECT count(*)::text FROM s"), "1");
     assert_eq!(text(&fixture, "SELECT c FROM w"), "keep");
+    assert_eq!(
+        text(&fixture, "SELECT count(*)::text FROM sized_delete"),
+        "0"
+    );
 }
 
 #[test]
@@ -148,6 +380,27 @@ fn should_give_two_lengths_of_one_type_a_common_type() {
     // Assert
     let expected = pairs.map(|(value, _, array)| (value.to_owned(), format!("{array}true")));
     assert_eq!(found, expected);
+}
+
+#[test]
+fn should_keep_two_numeric_precisions_in_one_array() {
+    // Arrange
+    let fixture = lengths("array-two-numeric-precisions");
+
+    // Act
+    let array = text(
+        &fixture,
+        "SELECT ARRAY[1.23::NUMERIC(4,2), 1.23456::NUMERIC(8,5)]::text",
+    );
+    let contains_full_literal = text(
+        &fixture,
+        "SELECT (1.23456::NUMERIC(8,5) = ANY(ARRAY[1.23::NUMERIC(4,2), \
+         1.23456::NUMERIC(8,5)]))::text",
+    );
+
+    // Assert
+    assert_eq!(array, "{1.23,1.23456}");
+    assert_eq!(contains_full_literal, "true");
 }
 
 #[test]

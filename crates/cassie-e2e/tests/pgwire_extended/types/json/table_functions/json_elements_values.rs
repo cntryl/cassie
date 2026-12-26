@@ -3,8 +3,35 @@
 
 use super::json_elements_support::{column_names, column_oids, query, row, text_rows};
 use super::{fixture, wire};
+use crate::support_wire_sessions::with_wire_fixture;
 
 const MIXED_ELEMENTS: &str = r#"[1, "a", null, {"x":  1}, [2 , 3], 1.50]"#;
+
+/// Refs #2512.
+#[test]
+fn should_preserve_a_declared_jsonb_parameter_for_array_elements() {
+    // Arrange
+    let result = with_wire_fixture(|fixture| async move {
+        let mut session = fixture.connect().await;
+        session
+            .described_rows(
+                "SELECT x FROM jsonb_array_elements($1) AS x",
+                &[3802],
+                &["[3,4]"],
+            )
+            .await
+    });
+
+    // Act
+    let (parameter_types, rows) = result;
+
+    // Assert
+    assert_eq!(parameter_types, vec![3802]);
+    assert_eq!(
+        rows,
+        vec![vec![Some("3".to_owned())], vec![Some("4".to_owned())]]
+    );
+}
 
 #[test]
 fn should_expand_jsonb_array_elements_as_jsonb_rows_given_mixed_elements() {

@@ -266,6 +266,38 @@ fn should_convert_call_arguments_to_the_declared_types() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2498.
+#[test]
+fn should_convert_quoted_boolean_date_timestamp_numeric_call_arguments() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE typed_args (id INT PRIMARY KEY, b BOOLEAN, d DATE, ts TIMESTAMP, \
+         n NUMERIC(8,2))",
+        "INSERT INTO typed_args (id) VALUES (1)",
+        r#"CREATE PROCEDURE set_bool(v BOOLEAN) AS "UPDATE typed_args SET b = $1 WHERE id = 1""#,
+        r#"CREATE PROCEDURE set_date(v DATE) AS "UPDATE typed_args SET d = $1 WHERE id = 1""#,
+        r#"CREATE PROCEDURE set_timestamp(v TIMESTAMP) AS "UPDATE typed_args SET ts = $1 WHERE id = 1""#,
+        r#"CREATE PROCEDURE set_numeric(v NUMERIC) AS "UPDATE typed_args SET n = $1 WHERE id = 1""#,
+    ]);
+    let script = [
+        sql("CALL set_bool('true')").completes("CALL"),
+        sql("CALL set_date('2024-02-03')").completes("CALL"),
+        sql("CALL set_timestamp('2024-02-03 04:05:06')").completes("CALL"),
+        sql("CALL set_numeric('12.34')").completes("CALL"),
+        sql("SELECT b, d, ts, n FROM typed_args WHERE id = 1")
+            .returns(&["t|2024-02-03|2024-02-03 04:05:06|12.34"]),
+        sql("CALL set_bool('not-a-bool')").fails("22P02"),
+        sql("SELECT b, d, ts, n FROM typed_args WHERE id = 1")
+            .returns(&["t|2024-02-03|2024-02-03 04:05:06|12.34"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2500.
 #[test]
 fn should_keep_built_in_functions_beside_a_user_function() {

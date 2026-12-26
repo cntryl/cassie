@@ -88,6 +88,89 @@ fn should_store_the_value_of_a_set_function() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2512.
+#[test]
+fn should_keep_json_set_function_values_across_aggregate_write_contexts() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE held (id INT PRIMARY KEY, doc JSONB, text_value TEXT)",
+        "INSERT INTO held VALUES (0, NULL, NULL)",
+    ]);
+    let script = [
+        sql("SELECT x FROM jsonb_array_elements('[1]') AS x")
+            .names(&["x"])
+            .types(&[3802])
+            .returns(&["1"]),
+        sql("SELECT x FROM json_array_elements('[1]') AS x")
+            .names(&["x"])
+            .types(&[114])
+            .returns(&["1"]),
+        sql("SELECT x FROM jsonb_array_elements_text('[\"a\"]') AS x")
+            .names(&["x"])
+            .types(&[25])
+            .returns(&["a"]),
+        sql("SELECT x FROM json_array_elements_text('[\"json-text\"]') AS x")
+            .names(&["x"])
+            .types(&[25])
+            .returns(&["json-text"]),
+        sql("SELECT jsonb_agg(x) FROM jsonb_array_elements('[1,2]') AS x").returns(&["[1, 2]"]),
+        sql("INSERT INTO held (id, doc) SELECT 1, x FROM \
+           jsonb_array_elements('[{\"v\":\"inserted\"}]') AS x RETURNING doc")
+        .returns(&["{\"v\": \"inserted\"}"]),
+        sql("UPDATE held SET text_value = x->>'v' FROM \
+           jsonb_array_elements('[{\"v\":\"updated\"}]') AS x WHERE id = 0 \
+           RETURNING text_value")
+        .returns(&["updated"]),
+        sql("INSERT INTO held (id, text_value) SELECT 3, x FROM \
+           json_array_elements_text('[\"json-text\"]') AS x RETURNING text_value")
+        .names(&["text_value"])
+        .types(&[25])
+        .returns(&["json-text"]),
+        sql("INSERT INTO held (id, text_value) SELECT 4, x FROM \
+           jsonb_array_elements_text('[\"jsonb-text\"]') AS x RETURNING text_value")
+        .names(&["text_value"])
+        .types(&[25])
+        .returns(&["jsonb-text"]),
+        sql("INSERT INTO held (id, doc) SELECT 2, jsonb_each('{\"a\":1}')").fails("0A000"),
+        sql("SELECT count(*) FROM held").returns(&["4"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2512.
+#[test]
+fn should_store_aliased_json_object_key_sources() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE stored_keys (source TEXT, key TEXT)"]);
+    let script = [
+        sql("SELECT x FROM json_object_keys('{\"plain\":1}') x")
+            .names(&["x"])
+            .types(&[25])
+            .returns(&["plain"]),
+        sql("SELECT x FROM jsonb_object_keys('{\"binary\":1}'::jsonb) x")
+            .names(&["x"])
+            .types(&[25])
+            .returns(&["binary"]),
+        sql("INSERT INTO stored_keys SELECT 'json', x FROM json_object_keys('{\"plain\":1}') x")
+            .completes("INSERT 0 1"),
+        sql("INSERT INTO stored_keys SELECT 'jsonb', x FROM jsonb_object_keys('{\"binary\":1}'::jsonb) x")
+            .completes("INSERT 0 1"),
+        sql("SELECT source, key FROM stored_keys ORDER BY source")
+            .returns(&["json|plain", "jsonb|binary"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2523.
 #[test]
 fn should_accept_jsonb_object_keys_as_a_source() {

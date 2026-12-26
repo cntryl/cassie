@@ -151,6 +151,57 @@ fn should_read_a_quoted_literal_in_arithmetic_as_a_number() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2549.
+#[test]
+fn should_use_each_numeric_column_type_for_quoted_arithmetic_writes() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE numeric_writes (id INT PRIMARY KEY, b BIGINT, n NUMERIC(8,2), \
+         r REAL, d DOUBLE PRECISION)",
+        "INSERT INTO numeric_writes VALUES (1, 4, 4.25, 4.5, 4.5)",
+    ]);
+    let script = [
+        sql("SELECT b + '1' = 5, n + '0.75' = 5.00, r + '0.5' = 5.0, \
+           d + '0.5' = 5.0 FROM numeric_writes")
+        .returns(&["t|t|t|t"]),
+        sql("UPDATE numeric_writes SET b = b + '2' WHERE id = 1 RETURNING b").returns(&["6"]),
+        sql("UPDATE numeric_writes SET n = n + '0.75', r = r + '0.5', \
+           d = d + '0.5' WHERE id = 1 RETURNING n, r, d")
+        .returns(&["5.00|5|5"]),
+        sql("INSERT INTO numeric_writes VALUES (2, 1 + '2', 1 + '2', 1 + '2', 1 + '2')")
+            .completes("INSERT 0 1"),
+        sql(
+            "INSERT INTO numeric_writes (id, b) VALUES (1, 1) ON CONFLICT (id) \
+           DO UPDATE SET b = numeric_writes.b + '1', n = numeric_writes.n + '1', \
+           r = numeric_writes.r + '1', d = numeric_writes.d + '1'",
+        )
+        .completes("INSERT 0 1"),
+        sql("UPDATE numeric_writes SET b = numeric_writes.b + '1', \
+           n = numeric_writes.n + '1', r = numeric_writes.r + '1', \
+           d = numeric_writes.d + '1' FROM (VALUES (1)) s(id) \
+           WHERE numeric_writes.id = s.id")
+        .completes("UPDATE 1"),
+        sql(
+            "MERGE INTO numeric_writes n USING (VALUES (1)) s(id) ON n.id = s.id \
+           WHEN MATCHED THEN UPDATE SET b = n.b + '1', n = n.n + '1', \
+           r = n.r + '1', d = n.d + '1'",
+        )
+        .completes("MERGE 1"),
+        sql("UPDATE numeric_writes SET b = b + 'not-a-number' WHERE id = 1").fails("22P02"),
+        sql("UPDATE numeric_writes SET b = b + '9223372036854775808' WHERE id = 1").fails("22003"),
+        sql("UPDATE numeric_writes SET n = n + '1000000' WHERE id = 1").fails("22003"),
+        sql("UPDATE numeric_writes SET r = r + '3.5e38' WHERE id = 1").fails("22003"),
+        sql("UPDATE numeric_writes SET d = d + '1.8e308' WHERE id = 1").fails("22003"),
+        sql("SELECT b, n, r, d FROM numeric_writes WHERE id = 1").returns(&["9|8.00|8|8"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2564.
 #[test]
 fn should_compare_the_result_of_power_with_a_quoted_number() {

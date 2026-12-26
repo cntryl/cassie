@@ -1,6 +1,7 @@
 //! Open issues about materialized views: each test shows the right answers.
 
 use crate::support_sql_script::{sql, Database};
+use cassie::types::Value;
 
 /// Refs #2395.
 #[test]
@@ -157,6 +158,74 @@ fn should_keep_the_declared_column_types_across_projection_refresh() {
 
 /// Refs #2502.
 #[test]
+fn should_keep_each_materialized_column_type_across_operators_refresh() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE source (id INT PRIMARY KEY, n INT, t TEXT, c CHAR(2), d DATE, \
+         ts TIMESTAMP, amount NUMERIC(6,2), doc JSONB)",
+        "INSERT INTO source VALUES (1, 2, '10', 'a', '2024-01-02', \
+         '2024-01-02 03:04:05', 1.50, '{\"a\":1}'), (2, 10, '2', 'a', \
+         '2024-01-01', '2024-01-01 03:04:05', 2.50, '{\"a\":2}')",
+        "CREATE MATERIALIZED VIEW typed_rows AS SELECT * FROM source",
+    ]);
+    let script = [
+        sql("SELECT n FROM typed_rows ORDER BY n").returns(&["2", "10"]),
+        sql("SELECT t FROM typed_rows ORDER BY t").returns(&["10", "2"]),
+        sql(
+            "SELECT min(n) = 2, max(n) = 10, min(t) = '10', max(t) = '2', \
+           min(d) = DATE '2024-01-01', max(d) = DATE '2024-01-02', \
+           min(ts) = TIMESTAMP '2024-01-01 03:04:05', \
+           max(ts) = TIMESTAMP '2024-01-02 03:04:05', min(amount) = 1.50, \
+           max(amount) = 2.50, min(id) = 1, max(id) = 2, min(c) = 'a', max(c) = 'a' \
+           FROM typed_rows",
+        )
+        .returns(&["t|t|t|t|t|t|t|t|t|t|t|t|t|t"]),
+        sql("SELECT count(DISTINCT id), count(DISTINCT c), count(DISTINCT doc) FROM typed_rows")
+            .returns(&["2|1|2"]),
+        sql(
+            "SELECT count(DISTINCT n), count(DISTINCT t), count(DISTINCT c), \
+           count(DISTINCT d), count(DISTINCT ts), count(DISTINCT amount), \
+           count(DISTINCT doc), count(DISTINCT id) FROM typed_rows",
+        )
+        .returns(&["2|2|1|2|2|2|2|2"]),
+        sql("SELECT n, count(*) FROM typed_rows GROUP BY n ORDER BY n").returns(&["2|1", "10|1"]),
+        sql("SELECT id, count(*) FROM typed_rows GROUP BY id ORDER BY id").returns(&["1|1", "2|1"]),
+        sql("SELECT t, count(*) FROM typed_rows GROUP BY t ORDER BY t").returns(&["10|1", "2|1"]),
+        sql("SELECT c, count(*) FROM typed_rows GROUP BY c ORDER BY c").returns(&["a |2"]),
+        sql("SELECT d, count(*) FROM typed_rows GROUP BY d ORDER BY d")
+            .returns(&["2024-01-01|1", "2024-01-02|1"]),
+        sql("SELECT ts, count(*) FROM typed_rows GROUP BY ts ORDER BY ts")
+            .returns(&["2024-01-01 03:04:05|1", "2024-01-02 03:04:05|1"]),
+        sql("SELECT amount, count(*) FROM typed_rows GROUP BY amount ORDER BY amount")
+            .returns(&["1.50|1", "2.50|1"]),
+        sql("SELECT doc, count(*) FROM typed_rows GROUP BY doc ORDER BY doc")
+            .returns(&["{\"a\": 1}|1", "{\"a\": 2}|1"]),
+        sql("SELECT t, row_number() OVER (ORDER BY t) FROM typed_rows ORDER BY t")
+            .returns(&["10|1", "2|2"]),
+        sql(
+            "SELECT row_number() OVER (ORDER BY n), row_number() OVER (ORDER BY t), \
+           row_number() OVER (ORDER BY d), row_number() OVER (ORDER BY ts), \
+           row_number() OVER (ORDER BY amount), row_number() OVER (ORDER BY id), \
+           row_number() OVER (ORDER BY c, id), row_number() OVER (ORDER BY doc) \
+           FROM typed_rows ORDER BY id",
+        )
+        .returns(&["1|1|2|2|1|1|1|1", "2|2|1|1|2|2|2|2"]),
+        sql("SELECT id, doc->>'a' FROM typed_rows ORDER BY id").returns(&["1|1", "2|2"]),
+        sql("UPDATE source SET n = 3, t = '1', amount = 3.50, doc = '{\"a\":3}' WHERE id = 1")
+            .completes("UPDATE 1"),
+        sql("REFRESH MATERIALIZED VIEW typed_rows").completes("REFRESH MATERIALIZED VIEW"),
+        sql("SELECT n, t, amount, doc->>'a' FROM typed_rows WHERE id = 1").returns(&["3|1|3.50|3"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2502.
+#[test]
 fn should_sort_a_materialized_view_by_the_type_of_each_column() {
     // Arrange
     let mut database = Database::with(&[
@@ -182,7 +251,7 @@ fn should_sort_a_materialized_view_by_the_type_of_each_column() {
     assert!(differences.is_empty(), "{differences}");
 }
 
-/// Refs #2503.
+/// Refs #2502 and #2503.
 #[test]
 fn should_distinguish_json_documents_from_sql_null_after_refresh() {
     // Arrange
@@ -228,6 +297,327 @@ fn should_keep_sql_null_of_a_json_column_in_a_materialized_view() {
 
     // Assert
     assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2502 and #2503.
+type SnapshotRows = Vec<Vec<Value>>;
+
+struct MaterializedViewSnapshot {
+    rows: SnapshotRows,
+    counts: SnapshotRows,
+    type_checks: SnapshotRows,
+    distinct_counts: SnapshotRows,
+    window_order: SnapshotRows,
+}
+
+struct ProjectionSnapshot {
+    rows: SnapshotRows,
+    counts: SnapshotRows,
+    type_checks: SnapshotRows,
+    distinct_counts: SnapshotRows,
+    window_order: SnapshotRows,
+    sort_order: SnapshotRows,
+    grouped_counts: [(&'static str, SnapshotRows); 8],
+    distinct_type_counts: SnapshotRows,
+}
+
+fn materialized_rows(
+    cassie: &cassie::app::Cassie,
+    session: &cassie::app::CassieSession,
+    query: &str,
+    purpose: &str,
+) -> SnapshotRows {
+    cassie
+        .execute_sql(session, query, vec![])
+        .unwrap_or_else(|error| panic!("{purpose}: {error}"))
+        .rows()
+        .to_vec()
+}
+
+fn read_materialized_view_snapshot(
+    cassie: &cassie::app::Cassie,
+    session: &cassie::app::CassieSession,
+) -> MaterializedViewSnapshot {
+    MaterializedViewSnapshot {
+        rows: materialized_rows(
+            cassie,
+            session,
+            "SELECT id, doc IS NULL, COALESCE(doc = 'null'::jsonb, false), j IS NULL, \
+             COALESCE(json_typeof(j) = 'null', false) FROM null_view ORDER BY id",
+            "read JSON null distinctions after restart",
+        ),
+        counts: materialized_rows(
+            cassie,
+            session,
+            "SELECT count(doc), count(j), count(*) FROM null_view",
+            "count JSON and JSONB values after restart",
+        ),
+        type_checks: materialized_rows(
+            cassie,
+            session,
+            "SELECT min(n) = 2, max(n) = 10, min(t) = '10', max(t) = '2', \
+             min(c) = 'a', max(c) = 'b', min(d) = DATE '2024-01-01', \
+             max(d) = DATE '2024-01-02', min(ts) = TIMESTAMP '2024-01-01 03:04:05', \
+             max(ts) = TIMESTAMP '2024-01-02 03:04:05', min(amount) = 1.50, \
+             max(amount) = 2.50, min(id) = 1, max(id) = 2 FROM null_view",
+            "read materialized column type operators after restart",
+        ),
+        distinct_counts: materialized_rows(
+            cassie,
+            session,
+            "SELECT count(DISTINCT c), count(DISTINCT doc), count(DISTINCT id) FROM null_view",
+            "read distinct materialized values after restart",
+        ),
+        window_order: materialized_rows(
+            cassie,
+            session,
+            "SELECT row_number() OVER (ORDER BY n), row_number() OVER (ORDER BY t), \
+             row_number() OVER (ORDER BY d), row_number() OVER (ORDER BY ts), \
+             row_number() OVER (ORDER BY amount), row_number() OVER (ORDER BY id), \
+             row_number() OVER (ORDER BY c, id), row_number() OVER (ORDER BY doc) \
+             FROM null_view ORDER BY id",
+            "read materialized window ordering after restart",
+        ),
+    }
+}
+
+fn read_projection_snapshot(
+    cassie: &cassie::app::Cassie,
+    session: &cassie::app::CassieSession,
+) -> ProjectionSnapshot {
+    // JSON has no PostgreSQL equality operator, so `j` is not groupable;
+    // JSONB `doc` remains part of the supported grouping matrix.
+    let grouped_counts = ["id", "n", "t", "c", "d", "ts", "amount", "doc"].map(|column| {
+        let query =
+            format!("SELECT count(*) FROM null_projection GROUP BY {column} ORDER BY {column}");
+        (
+            column,
+            materialized_rows(
+                cassie,
+                session,
+                &query,
+                "group projection rows by a typed field after restart",
+            ),
+        )
+    });
+    ProjectionSnapshot {
+        rows: materialized_rows(
+            cassie,
+            session,
+            "SELECT id, doc IS NULL, COALESCE(doc = 'null'::jsonb, false), j IS NULL, \
+             COALESCE(json_typeof(j) = 'null', false) FROM null_projection ORDER BY id",
+            "read JSON null distinctions from projection after restart",
+        ),
+        counts: materialized_rows(
+            cassie,
+            session,
+            "SELECT count(doc), count(j), count(*) FROM null_projection",
+            "count JSON and JSONB projection values after restart",
+        ),
+        type_checks: materialized_rows(
+            cassie,
+            session,
+            "SELECT min(n) = 2, max(n) = 10, min(t) = '10', max(t) = '2', \
+             min(c) = 'a', max(c) = 'b', min(d) = DATE '2024-01-01', \
+             max(d) = DATE '2024-01-02', min(ts) = TIMESTAMP '2024-01-01 03:04:05', \
+             max(ts) = TIMESTAMP '2024-01-02 03:04:05', min(amount) = 1.50, \
+             max(amount) = 2.50, min(id) = 1, max(id) = 2 FROM null_projection",
+            "read projection type operators after restart",
+        ),
+        distinct_counts: materialized_rows(
+            cassie,
+            session,
+            "SELECT count(DISTINCT c), count(DISTINCT doc), count(DISTINCT id) \
+             FROM null_projection",
+            "read distinct projection values after restart",
+        ),
+        window_order: materialized_rows(
+            cassie,
+            session,
+            "SELECT row_number() OVER (ORDER BY n), row_number() OVER (ORDER BY t), \
+             row_number() OVER (ORDER BY d), row_number() OVER (ORDER BY ts), \
+             row_number() OVER (ORDER BY amount), row_number() OVER (ORDER BY id), \
+             row_number() OVER (ORDER BY c, id), row_number() OVER (ORDER BY doc) \
+             FROM null_projection ORDER BY id",
+            "read projection window ordering after restart",
+        ),
+        sort_order: materialized_rows(
+            cassie,
+            session,
+            "SELECT row_number() OVER (ORDER BY id), row_number() OVER (ORDER BY n), \
+             row_number() OVER (ORDER BY t), row_number() OVER (ORDER BY c, id), \
+             row_number() OVER (ORDER BY d), row_number() OVER (ORDER BY ts), \
+             row_number() OVER (ORDER BY amount), row_number() OVER (ORDER BY doc) \
+             FROM null_projection ORDER BY id",
+            "read projection sort type ordering after restart",
+        ),
+        grouped_counts,
+        distinct_type_counts: materialized_rows(
+            cassie,
+            session,
+            "SELECT count(DISTINCT n), count(DISTINCT t), count(DISTINCT c), \
+             count(DISTINCT d), count(DISTINCT ts), count(DISTINCT amount), \
+             count(DISTINCT doc), count(DISTINCT id) FROM null_projection",
+            "read projection distinct type matrix after restart",
+        ),
+    }
+}
+
+fn assert_null_snapshots(view: &MaterializedViewSnapshot, projection: &ProjectionSnapshot) {
+    assert_eq!(
+        view.rows,
+        [
+            [
+                Value::Int64(1),
+                Value::Bool(false),
+                Value::Bool(true),
+                Value::Bool(false),
+                Value::Bool(true),
+            ],
+            [
+                Value::Int64(2),
+                Value::Bool(true),
+                Value::Bool(false),
+                Value::Bool(true),
+                Value::Bool(false),
+            ],
+        ]
+    );
+    assert_eq!(projection.rows, view.rows);
+    assert_eq!(
+        view.counts,
+        [[Value::Int64(1), Value::Int64(1), Value::Int64(2)]]
+    );
+    assert_eq!(projection.counts, view.counts);
+}
+
+fn assert_materialized_type_operations(
+    view: &MaterializedViewSnapshot,
+    projection: &ProjectionSnapshot,
+) {
+    let all_true = vec![vec![Value::Bool(true); 14]];
+    assert_eq!(view.type_checks, all_true);
+    assert_eq!(projection.type_checks, view.type_checks);
+    assert_eq!(
+        view.distinct_counts,
+        [[Value::Int64(2), Value::Int64(1), Value::Int64(2)]]
+    );
+    assert_eq!(projection.distinct_counts, view.distinct_counts);
+    assert_eq!(
+        view.window_order,
+        [
+            [
+                Value::Int64(1),
+                Value::Int64(1),
+                Value::Int64(2),
+                Value::Int64(2),
+                Value::Int64(1),
+                Value::Int64(1),
+                Value::Int64(1),
+                Value::Int64(1),
+            ],
+            [
+                Value::Int64(2),
+                Value::Int64(2),
+                Value::Int64(1),
+                Value::Int64(1),
+                Value::Int64(2),
+                Value::Int64(2),
+                Value::Int64(2),
+                Value::Int64(2),
+            ],
+        ]
+    );
+    assert_eq!(projection.window_order, view.window_order);
+}
+
+fn assert_projection_type_matrix(projection: &ProjectionSnapshot) {
+    assert_eq!(
+        projection.sort_order,
+        [
+            [
+                Value::Int64(1),
+                Value::Int64(1),
+                Value::Int64(1),
+                Value::Int64(1),
+                Value::Int64(2),
+                Value::Int64(2),
+                Value::Int64(1),
+                Value::Int64(1),
+            ],
+            [
+                Value::Int64(2),
+                Value::Int64(2),
+                Value::Int64(2),
+                Value::Int64(2),
+                Value::Int64(1),
+                Value::Int64(1),
+                Value::Int64(2),
+                Value::Int64(2),
+            ],
+        ]
+    );
+    let one_per_value = vec![vec![Value::Int64(1)], vec![Value::Int64(1)]];
+    for (column, groups) in &projection.grouped_counts {
+        assert_eq!(groups, &one_per_value, "GROUP BY {column}");
+    }
+    assert_eq!(
+        projection.distinct_type_counts,
+        [[
+            Value::Int64(2),
+            Value::Int64(2),
+            Value::Int64(2),
+            Value::Int64(2),
+            Value::Int64(2),
+            Value::Int64(2),
+            Value::Int64(1),
+            Value::Int64(2),
+        ]]
+    );
+}
+
+/// Refs #2502 and #2503.
+#[test]
+fn should_preserve_sql_json_null_after_materialized_refresh_restart() {
+    // Arrange
+    let path = crate::support_sql::data_dir("materialized-json-null-restart");
+    let cassie = crate::support_sql::new_local_cassie(&path).expect("open local Cassie");
+    cassie.startup().expect("start local Cassie");
+    let session = cassie.create_session("tester", None);
+    for statement in [
+        "CREATE TABLE null_source (id INT PRIMARY KEY, n INT, t TEXT, c CHAR(2), d DATE, \
+         ts TIMESTAMP, amount NUMERIC(6,2), doc JSONB, j JSON)",
+        "INSERT INTO null_source VALUES (1, 2, '10', 'a', '2024-01-02', \
+         '2024-01-02 03:04:05', 1.50, NULL, NULL), (2, 10, '2', 'b', '2024-01-01', \
+         '2024-01-01 03:04:05', 2.50, 'null'::jsonb, 'null'::json)",
+        "CREATE MATERIALIZED VIEW null_view AS SELECT * FROM null_source",
+        "CREATE MATERIALIZED PROJECTION null_projection AS SELECT * FROM null_source",
+        "UPDATE null_source SET doc = 'null'::jsonb, j = 'null'::json WHERE id = 1",
+        "UPDATE null_source SET doc = NULL, j = NULL WHERE id = 2",
+        "REFRESH MATERIALIZED VIEW null_view",
+        "REFRESH MATERIALIZED PROJECTION null_projection",
+    ] {
+        cassie
+            .execute_sql(&session, statement, vec![])
+            .unwrap_or_else(|error| panic!("{statement}: {error}"));
+    }
+    drop(session);
+    drop(cassie);
+
+    // Act
+    let restarted = crate::support_sql::new_local_cassie(&path).expect("reopen local Cassie");
+    restarted.startup().expect("recover materialized view");
+    let session = restarted.create_session("tester", None);
+    let view = read_materialized_view_snapshot(&restarted, &session);
+    let projection = read_projection_snapshot(&restarted, &session);
+
+    // Assert
+    assert_null_snapshots(&view, &projection);
+    assert_materialized_type_operations(&view, &projection);
+    assert_projection_type_matrix(&projection);
+    drop(session);
+    drop(restarted);
+    let _ = std::fs::remove_dir_all(path);
 }
 
 /// Refs #2508.

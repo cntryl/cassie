@@ -53,6 +53,64 @@ fn should_name_the_expression_in_a_duplicate_key_error() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2105.
+#[test]
+fn should_name_every_expression_in_a_duplicate_key_error() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE multi (email TEXT, display_name TEXT)",
+        "CREATE UNIQUE INDEX multi_u ON multi (lower(email), lower(display_name))",
+        "INSERT INTO multi VALUES ('A@x', 'Ada')",
+    ]);
+    let statement = sql("INSERT INTO multi VALUES ('a@X', 'ADA')")
+        .fails("23505")
+        .with_error_field(
+            'M',
+            r#"duplicate key value violates unique constraint "multi_u""#,
+        )
+        .with_error_field(
+            'D',
+            "Key (lower(email), lower(display_name))=(a@x, ada) already exists.",
+        )
+        .with_error_field('n', "multi_u")
+        .with_error_field('c', "none");
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2105.
+#[test]
+fn should_name_a_column_and_expression_in_a_duplicate_key_error() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE mixed (account_id INT, email TEXT)",
+        "CREATE UNIQUE INDEX mixed_u ON mixed (account_id, lower(email))",
+        "INSERT INTO mixed VALUES (7, 'A@x')",
+    ]);
+    let statement = sql("INSERT INTO mixed VALUES (7, 'a@X')")
+        .fails("23505")
+        .with_error_field(
+            'M',
+            r#"duplicate key value violates unique constraint "mixed_u""#,
+        )
+        .with_error_field(
+            'D',
+            "Key (account_id, lower(email))=(7, a@x) already exists.",
+        )
+        .with_error_field('n', "mixed_u")
+        .with_error_field('c', "none");
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2171.
 #[test]
 fn should_name_the_key_in_a_unique_violation_of_an_expression_index() {

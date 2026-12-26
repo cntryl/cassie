@@ -176,6 +176,39 @@ const OTHER_WRITES: [Write; 3] = [
     ),
 ];
 
+const MIXED_TARGETS: [Write; 4] = [
+    (
+        "UPDATE t SET f = ARRAY[1.5, $1]",
+        &["2.25"],
+        &[NUMERIC],
+        F,
+        "{1.5,2.25}",
+    ),
+    (
+        "INSERT INTO t (id, f) VALUES (2, ARRAY[1.5, $1])",
+        &["2.25"],
+        &[NUMERIC],
+        "SELECT f FROM t WHERE id = 2",
+        "{1.5,2.25}",
+    ),
+    (
+        "MERGE INTO t USING (SELECT 1 AS id) q ON q.id = t.id \
+         WHEN MATCHED THEN UPDATE SET f = ARRAY[1.5, $1]",
+        &["2.25"],
+        &[NUMERIC],
+        F,
+        "{1.5,2.25}",
+    ),
+    (
+        "MERGE INTO t USING (SELECT 2 AS id) q ON q.id = t.id \
+         WHEN NOT MATCHED THEN INSERT (id, f) VALUES (q.id, ARRAY[1.5, $1])",
+        &["2.25"],
+        &[NUMERIC],
+        "SELECT f FROM t WHERE id = 2",
+        "{1.5,2.25}",
+    ),
+];
+
 /// Text elements, and those that another context has typed already.
 const TEXTS: [Write; 6] = [
     (
@@ -244,6 +277,38 @@ fn should_type_a_parameter_in_an_array_of_an_insert() {
 
     // Assert
     assert_eq!(outcomes, expected(writes));
+}
+
+/// Refs #2346.
+#[test]
+fn should_keep_the_common_array_element_type_before_write_target_coercion() {
+    // Arrange
+    let writes = &MIXED_TARGETS;
+
+    // Act
+    let outcomes = write(writes);
+
+    // Assert
+    assert_eq!(outcomes, expected(writes));
+}
+
+/// Refs #2346.
+#[test]
+fn should_type_a_parameter_in_a_query_array_from_its_concrete_sibling() {
+    // Arrange
+    let sql = "SELECT ARRAY[1.5, $1]";
+
+    // Act
+    let (described, rows) = with_wire_fixture(move |fixture| async move {
+        let mut session = fixture.connect().await;
+        session.described_rows(sql, &[], &["2.25"]).await
+    });
+
+    // Assert
+    assert_eq!(
+        (described, render(rows)),
+        (vec![NUMERIC], "{1.5,2.25}".to_owned())
+    );
 }
 
 #[test]

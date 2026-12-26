@@ -22,6 +22,9 @@ use cassie_runtime::{CassieError, DiagnosticError};
 #[derive(Default)]
 pub(super) struct DefaultChange {
     literal: Option<serde_json::Value>,
+    /// The text of `written` depends on the time zone of the session that
+    /// inserts a row, so each insert computes it.
+    is_computed: bool,
     /// The default as it was first written. The next type change starts from
     /// it again, so that no conversion in between loses a part of it.
     written: Option<String>,
@@ -68,6 +71,24 @@ impl Context<'_> {
                 Err(refused(field, data_type))
             };
         }
+        let computed = constraint.default_expression.as_ref().filter(|written| {
+            constraint.default_value.is_none()
+                && crate::catalog::parse_volatile_default_expression(written).is_none()
+        });
+        if let Some(written) = computed {
+            let (own, literal) = self
+                .folded(field, schema, data_type, written)?
+                .ok_or_else(|| refused(field, data_type))?;
+            return if is_zoned(&own, data_type) {
+                Ok(unchanged)
+            } else {
+                Ok(DefaultChange {
+                    literal: Some(literal),
+                    written: Some(written.clone()),
+                    ..unchanged
+                })
+            };
+        }
         match (&constraint.default_value, &constraint.default_expression) {
             (Some(value), expression) if !value.is_null() => {
                 let written = expression.clone().or_else(|| written(value, source));
@@ -77,8 +98,12 @@ impl Context<'_> {
                     .transpose()
                     .map(Option::flatten)
                     .map_err(CassieError::from);
+                let mut is_computed = false;
                 let literal = match folded {
-                    Ok(Some(literal)) => literal,
+                    Ok(Some((own, literal))) => {
+                        is_computed = is_zoned(&own, data_type);
+                        literal
+                    }
                     Ok(None) if assignable(source, data_type) => {
                         self.converted(field, schema, data_type, value)?
                     }
@@ -88,8 +113,9 @@ impl Context<'_> {
                     Err(error) => return Err(error.into()),
                 };
                 Ok(DefaultChange {
-                    literal: Some(literal),
+                    literal: (!is_computed).then_some(literal),
                     written,
+                    is_computed,
                     ..unchanged
                 })
             }
@@ -100,15 +126,15 @@ impl Context<'_> {
         }
     }
 
-    /// The value that the default `written` has in a column of the type
-    /// `target`, or `None` when its own type is not known.
+    /// The own type of the default `written`, and its value in a column of the
+    /// type `target`. `None` when its own type is not known.
     fn folded(
         &self,
         field: &str,
         schema: &CollectionSchema,
         target: &DataType,
         written: &str,
-    ) -> Result<Option<serde_json::Value>, QueryError> {
+    ) -> Result<Option<(DataType, serde_json::Value)>, QueryError> {
         let context = self.cassie.binding_context_for_session(self.session);
         let catalog = &self.cassie.catalog;
         let Some((source, expression)) =
@@ -121,7 +147,7 @@ impl Context<'_> {
         }
         let (value, _memory) = self.evaluated(&expression, &BatchRow::new(Vec::new()))?;
         let session = self.session;
-        value_to_json_for_field(field, &value, target, session).map(Some)
+        value_to_json_for_field(field, &value, target, session).map(|value| Some((source, value)))
     }
 
     /// Converts the literal default through the same assignment cast used for
@@ -162,14 +188,14 @@ impl Context<'_> {
                 .map_err(QueryError::from)?;
             self.cassie.catalog.register_sequence(updated);
         }
-        if let Some(value) = change.literal {
-            let written = change.written;
+        if change.literal.is_some() || change.is_computed {
+            let (value, written) = (change.literal, change.written);
             crate::executor::execution::sequence_command::mutate_field_constraint(
                 self.cassie,
                 table,
                 field,
                 |constraint: &mut FieldConstraint| {
-                    constraint.default_value = Some(value);
+                    constraint.default_value = value;
                     constraint.default_expression = written;
                 },
             )?;
@@ -220,6 +246,15 @@ impl Context<'_> {
         SequenceParameters::resolve(Some(&current), &options, &current.data_type)
             .map_err(|error| QueryError::Cassie(error.into()))
     }
+}
+
+/// Whether the text of a `source` value in a `target` column depends on the
+/// time zone of the session.
+fn is_zoned(source: &DataType, target: &DataType) -> bool {
+    matches!(
+        target.flattened(),
+        DataType::Text | DataType::Varchar { .. } | DataType::Char { .. } | DataType::Name
+    ) && matches!(family(source.flattened()), Some(Family::TimestampTz))
 }
 
 /// The stored default `value` of a `source` column as SQL with its type.

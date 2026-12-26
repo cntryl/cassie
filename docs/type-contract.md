@@ -732,7 +732,8 @@ Authored, not yet executed (compilation is deferred to the assembled batch):
   rewrites rows; enforcement looks the live descriptor up by OID.
 - Catalog: `pg_type` rows with `typtype = 'd'`, `typbasetype`, `typtypmod`,
   `typnotnull` and a `_name` array row; `pg_attribute.atttypid` of a domain column is
-  the domain OID; `'d'::regtype` resolves and prints. `typdefault` and
+  the domain OID; `'d'::regtype` resolves and prints. `pg_typeof` answers the domain for
+  a column of a table and for a cast, and the base type for a column of a subquery or CTE. `typdefault` and
   `pg_constraint` rows for domain checks are not published.
 - CRB1 tag `0x10`: version u8 = 1, type OID u32, descriptor revision u64, one framed
   base value. Decoding yields the base value; a NULL base inside a payload is corrupt.

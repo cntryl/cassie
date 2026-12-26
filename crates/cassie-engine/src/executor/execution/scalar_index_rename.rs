@@ -64,6 +64,9 @@ fn rename_gated(
         let mut constraints = cassie.catalog.get_constraints(&collection);
         follow_index(&mut constraints, &index, &collection, new_name)?;
         controls.check_interruption()?;
+        cassie
+            .midge
+            .release_staged_index_name(&collection, new_name)?;
         store(cassie, &collection, &index.name, new_name, constraints)
     })
 }

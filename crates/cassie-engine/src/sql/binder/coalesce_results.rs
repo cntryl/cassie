@@ -33,6 +33,7 @@ pub(super) struct ResultTypes {
     controls: Option<cassie_runtime::controls::QueryExecutionControls>,
     pub(super) temporal: Option<std::sync::Arc<crate::types::extended::temporal::TemporalSession>>,
     schema: Schema,
+    domain_columns: super::domain_columns::DomainColumns,
     comparison_types: super::numeric_outputs::ComparisonTypes,
     cte_schemas: std::collections::HashMap<String, Schema>,
     percentile_array_functions:
@@ -90,6 +91,16 @@ impl ResultTypes {
 
     pub(super) fn resolved_coalesce_domains(&self) -> bool {
         self.resolved_coalesce_domains
+    }
+
+    /// The domain that a column or a cast is declared with. Other expressions
+    /// have the type under it.
+    pub(super) fn declared_domain(&self, expr: &Expr) -> Option<crate::types::DomainRef> {
+        match expr {
+            Expr::Column(name) => self.domain_columns.get(name).cloned(),
+            Expr::Cast { data_type, .. } => data_type.domain().cloned(),
+            _ => None,
+        }
     }
 
     pub(super) fn expression_type(&self, expr: &Expr) -> Option<DataType> {
@@ -432,6 +443,7 @@ impl ResultTypes {
             joined_char_references: crate::executor::aggregate::joined_char_references(source),
             temporal: context.temporal.clone(),
             schema,
+            domain_columns: super::domain_columns::DomainColumns::of(source, catalog),
             comparison_types,
             origin: ColumnOrigin::of(reads_relations),
             untyped: super::source_bindings::Untyped::default(),

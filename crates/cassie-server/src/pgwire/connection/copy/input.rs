@@ -510,9 +510,12 @@ fn copy_column_types_for_database(
             }
         }
         let field = matched.ok_or_else(|| {
-            CassieError::Planner(format!(
-                "COPY target column '{column}' does not exist in '{}'",
-                statement.table
+            CassieError::from(cassie_runtime::DiagnosticError::new(
+                "42703",
+                format!(
+                    "COPY target column '{column}' does not exist in '{}'",
+                    statement.table
+                ),
             ))
         })?;
         types.push(copy_column_type(&field.data_type, vector_context)?);

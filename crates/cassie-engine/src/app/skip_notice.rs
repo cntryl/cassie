@@ -3,7 +3,11 @@
 
 use super::{Cassie, CassieSession};
 use crate::catalog::local_name;
-use crate::sql::ast::{IdentifierPath, ParsedStatement, QueryStatement};
+use crate::catalog::Catalog;
+use crate::sql::ast::{
+    AlterTableOperation, DomainAction, IdentifierPath, ParsedStatement, QueryStatement, TypeAction,
+};
+use crate::sql::ColumnIdentifierPath;
 
 /// A skipped-creation NOTICE: PostgreSQL's SQLSTATE and message text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +46,57 @@ impl SkipNotice {
             message: format!("{kind} \"{written}\" does not exist, skipping"),
         })
     }
+}
+
+/// The NOTICE for the first column or constraint of `table` that `operation`
+/// drops with `IF EXISTS` and that the table does not have.
+fn missing_member(
+    catalog: &Catalog,
+    table: &str,
+    operation: &AlterTableOperation,
+) -> Option<SkipNotice> {
+    let (kind, name) = match operation {
+        AlterTableOperation::Multiple { operations } => {
+            return operations
+                .iter()
+                .find_map(|operation| missing_member(catalog, table, operation));
+        }
+        AlterTableOperation::DropColumn {
+            field,
+            if_exists: true,
+            ..
+        } => {
+            let schema = catalog.get_schema(table)?;
+            let exists = schema
+                .fields
+                .iter()
+                .any(|held| ColumnIdentifierPath::reference_matches_stored(field, &held.name));
+            ("column", (!exists).then_some(field)?)
+        }
+        AlterTableOperation::DropConstraint {
+            name,
+            if_exists: true,
+        } => {
+            catalog.get_schema(table)?;
+            let planned = cassie_ddl::constraint_lifecycle::plan_constraint_drop(
+                table,
+                catalog.get_constraints(table),
+                name,
+                false,
+            );
+            ("constraint", planned.is_err().then_some(name)?)
+        }
+        _ => return None,
+    };
+    let written = ColumnIdentifierPath::parse(name)
+        .map_or_else(|_| name.clone(), |path| path.declared_name());
+    Some(SkipNotice {
+        code: "00000",
+        message: format!(
+            "{kind} \"{written}\" of relation \"{}\" does not exist, skipping",
+            local_name(table)
+        ),
+    })
 }
 
 impl Cassie {
@@ -99,7 +154,7 @@ impl Cassie {
         parsed: &ParsedStatement,
     ) -> Option<SkipNotice> {
         let context = self.binding_context_for_session(Some(session));
-        let overlay = session.transaction_catalog_overlay();
+        let overlay = session.notice_catalog_overlay();
         let catalog = overlay.as_ref().unwrap_or(&self.catalog);
         let is_relation = |name: &str| {
             crate::sql::binder::normalize_relation_name(name, &context)
@@ -129,6 +184,36 @@ impl Cassie {
                     crate::sql::binder::finds_dropped_index(statement, catalog, &context)
                 })
             }
+            QueryStatement::Type(statement) => {
+                let (TypeAction::Drop {
+                    names,
+                    if_exists: true,
+                    ..
+                }
+                | TypeAction::Domain(DomainAction::Drop {
+                    names,
+                    if_exists: true,
+                    ..
+                })) = &statement.action
+                else {
+                    return None;
+                };
+                let database = &context.database;
+                let order = context.relation_search_order();
+                SkipNotice::missing("type", names, |name| {
+                    catalog.resolve_enum_type(database, &order, name).is_some()
+                        || catalog
+                            .resolve_domain_type(database, &order, name)
+                            .is_some()
+                        || catalog
+                            .resolve_composite_type(database, &order, name)
+                            .is_some()
+                })
+            }
+            QueryStatement::AlterTable(statement) => {
+                let table = crate::sql::binder::normalize_relation_name(&statement.table, &context);
+                missing_member(catalog, &table.ok()?, &statement.operation)
+            }
             _ => self.drop_routine_skip_notice(session, parsed),
         }
     }
@@ -149,7 +234,7 @@ impl Cassie {
             _ => return None,
         };
         let context = self.binding_context_for_session(Some(session));
-        let overlay = session.transaction_catalog_overlay();
+        let overlay = session.notice_catalog_overlay();
         let catalog = overlay.as_ref().unwrap_or(&self.catalog);
         let missing = routines.iter().find(|routine| {
             let Ok(name) = crate::sql::binder::normalize_relation_name(&routine.name, &context)

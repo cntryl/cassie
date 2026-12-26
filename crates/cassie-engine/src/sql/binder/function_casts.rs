@@ -112,7 +112,9 @@ fn lower_type_of(function: &FunctionCall, types: &ResultTypes) -> Option<Expr> {
                 .map(i64::from),
             _ => None,
         };
-        if internal_char {
+        if let Some(domain) = types.declared_domain(argument) {
+            i64::from(domain.oid)
+        } else if internal_char {
             18
         } else {
             percentile_array_oid.unwrap_or_else(|| data_type.type_oid())

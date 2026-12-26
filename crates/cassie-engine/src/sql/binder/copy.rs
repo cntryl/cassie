@@ -35,9 +35,12 @@ pub(super) fn bind_copy(
             column.clone_from(&field.name);
             continue;
         }
-        return Err(CassieError::Planner(format!(
-            "COPY target column '{column}' does not exist in '{}'",
-            statement.table
+        return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
+            "42703",
+            format!(
+                "COPY target column '{column}' does not exist in '{}'",
+                statement.table
+            ),
         )));
     }
 

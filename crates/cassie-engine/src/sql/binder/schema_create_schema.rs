@@ -23,8 +23,9 @@ pub(in crate::sql::binder) fn bind_create_schema(
         )));
     }
     if !statement.if_not_exists && catalog.namespace_exists(&schema) {
-        return Err(CassieError::Planner(format!(
-            "namespace '{schema}' already exists"
+        return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
+            "42P06",
+            format!("namespace '{schema}' already exists"),
         )));
     }
     statement.schema = schema;

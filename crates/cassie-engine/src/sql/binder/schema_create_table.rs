@@ -184,9 +184,9 @@ fn validate_and_bind_table_fields(
                 let ordinal = constraint.primary_key_ordinal;
                 if let Some(previous) = &primary_key_field {
                     if ordinal.is_none_or(|ordinal| !primary_key_ordinals.insert(ordinal)) {
-                        return Err(CassieError::Planner(format!(
+                        return Err(CassieError::from(cassie_runtime::DiagnosticError::new("42P16", format!(
                             "multiple primary keys defined on '{name}': '{previous}' and '{field_name}'"
-                        )));
+                        ))));
                     }
                 } else if ordinal.is_none_or(|ordinal| !primary_key_ordinals.insert(ordinal)) {
                     return Err(CassieError::Planner(format!(
@@ -271,9 +271,9 @@ fn bind_self_foreign_key_reference(
     let Some((declared, referenced)) = own_unique_fields.iter().find(|(field, _)| {
         crate::sql::ColumnIdentifierPath::reference_matches_stored(referenced_field, field)
     }) else {
-        return Err(CassieError::Planner(format!(
+        return Err(CassieError::from(cassie_runtime::DiagnosticError::new("42830", format!(
             "foreign key on '{field_label}' must reference a primary or unique key on '{table}.{referenced_field}'"
-        )));
+        ))));
     };
     let key = (declared.as_str(), referenced);
     schema_alter_constraints::require_comparable_key(constraint, table, referencing, key)?;

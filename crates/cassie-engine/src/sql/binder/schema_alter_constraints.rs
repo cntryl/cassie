@@ -414,18 +414,18 @@ pub(super) fn bind_foreign_key_reference(
     let Some(referenced) = referenced_schema.fields.iter().find(|entry| {
         crate::sql::ColumnIdentifierPath::reference_matches_stored(&reference_field, &entry.name)
     }) else {
-        return Err(CassieError::Planner(format!(
+        return Err(CassieError::from(cassie_runtime::DiagnosticError::new("42703", format!(
             "foreign key on '{field_label}' references missing field '{reference_field}' on '{table}'"
-        )));
+        ))));
     };
     let reference_field = referenced.name.clone();
 
     let references_supported = catalog.has_unique_key_on(&table, &reference_field, None);
 
     if !references_supported {
-        return Err(CassieError::Planner(format!(
+        return Err(CassieError::from(cassie_runtime::DiagnosticError::new("42830", format!(
             "foreign key on '{field_label}' must reference a primary or unique key on '{table}.{reference_field}'"
-        )));
+        ))));
     }
 
     if let Some(referencing) = referencing {

@@ -203,6 +203,11 @@ resolution applies to all registered index kinds, including Cassie FullText
 and Vector indexes. The legacy `DROP INDEX name ON table` form remains an
 accepted extension. `DROP INDEX CONCURRENTLY` is unsupported.
 
+A transaction that drops a scalar index may give its name to another index at
+once, with `CREATE INDEX` or `ALTER INDEX ... RENAME TO`. Rolling back, also to
+a savepoint, restores the dropped index. After a committed drop the name stays
+reserved until the queries that still read the old index have ended.
+
 `REINDEX INDEX name` and `REINDEX TABLE name` rebuild selected scalar btree
 indexes from stored rows outside active transactions. Table rebuild is
 rejected if the table contains a non-scalar index. The only accepted explicit

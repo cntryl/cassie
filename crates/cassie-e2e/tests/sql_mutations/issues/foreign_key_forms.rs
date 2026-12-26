@@ -300,3 +300,32 @@ fn should_protect_parents_for_every_pair_of_key_types_a_foreign_key_accepts() {
     );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Refs #2432.
+#[test]
+fn should_match_a_time_stamp_to_a_date_key_only_at_midnight() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE p (d DATE PRIMARY KEY)",
+        "INSERT INTO p VALUES ('infinity'), ('0044-03-15 BC'), ('2026-01-01')",
+        "CREATE TABLE c (t TIMESTAMP REFERENCES p(d) ON UPDATE CASCADE)",
+    ]);
+    let script = [
+        sql("INSERT INTO c VALUES ('2026-01-01 05:00')").fails("23503"),
+        sql("INSERT INTO c VALUES ('2026-01-01 00:00'), ('infinity'), ('0044-03-15 00:00 BC')")
+            .completes("INSERT 0 3"),
+        sql("DELETE FROM p WHERE d = 'infinity'").fails("23503"),
+        sql("UPDATE p SET d = '0045-03-15 BC' WHERE d = '0044-03-15 BC'").completes("UPDATE 1"),
+        sql("SELECT t FROM c ORDER BY t").returns(&[
+            "0045-03-15 00:00:00 BC",
+            "2026-01-01 00:00:00",
+            "infinity",
+        ]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

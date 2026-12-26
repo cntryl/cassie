@@ -1,5 +1,12 @@
 # Scalar index pending-cleanup guard
 
+**Update 2026-12-26 (#2377):** the guard now applies only to the cleanup of a
+committed drop. A drop that the same transaction has staged is completed inside
+that transaction when `CREATE INDEX` or `ALTER INDEX ... RENAME TO` takes the
+name, so COMMIT publishes the removal of the old entries and the new index
+together, and a rollback restores the old index. The text below describes the
+guard as it was first selected.
+
 This source-only increment addresses the unsafe interval between a scalar index
 DROP and its deferred name-only cleanup. It does not implement same-name
 replacement in that interval. A CREATE for the exact table/index name must fail

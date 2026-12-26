@@ -106,8 +106,8 @@ fn should_preserve_scalar_entries_when_index_is_renamed() {
         .unwrap();
 }
 
-// Same-name replacement while the old index's name-only cleanup is pending is
-// unsupported (docs/scalar-index-pending-cleanup-guard-2026-11-08.md): cleanup
+// Same-name replacement while the name-only cleanup of a committed drop is
+// pending is unsupported (docs/scalar-index-pending-cleanup-guard-2026-11-08.md): cleanup
 // resolves the then-current index by name and would delete the replacement.
 // The name is reusable once the cleanup has drained.
 
@@ -165,8 +165,9 @@ fn should_reject_recreating_an_index_until_old_cleanup_drains() {
         .expect("old unique index retired");
 }
 
+/// Refs #2377.
 #[test]
-fn should_restore_original_index_after_rejected_replacement_savepoint_rollback() {
+fn should_restore_original_index_after_replacement_savepoint_rollback() {
     // Arrange
     let fixture = sql_fixture(
         "index-recreate-savepoint",
@@ -180,7 +181,7 @@ fn should_restore_original_index_after_rejected_replacement_savepoint_rollback()
     );
     // Act
     fixture.execute("DROP INDEX index_savepoint_key").unwrap();
-    let rejected =
+    let replaced =
         fixture.execute("CREATE UNIQUE INDEX index_savepoint_key ON index_savepoint_rows(payload)");
     fixture.execute("ROLLBACK TO before_replacement").unwrap();
     fixture.execute("COMMIT").unwrap();
@@ -189,10 +190,7 @@ fn should_restore_original_index_after_rejected_replacement_savepoint_rollback()
         .run_deferred_schema_cleanup_for_diagnostics()
         .unwrap();
     // Assert
-    let message = rejected
-        .expect_err("pending cleanup owns the name")
-        .to_string();
-    assert!(message.contains("pending index cleanup"), "{message}");
+    replaced.expect("the name of the dropped index is free");
     let metadata = fixture
         .cassie
         .catalog
@@ -207,8 +205,9 @@ fn should_restore_original_index_after_rejected_replacement_savepoint_rollback()
         .expect("replacement rolled back");
 }
 
+/// Refs #2377.
 #[test]
-fn should_restore_original_index_after_rejected_replacement_transaction_rollback() {
+fn should_restore_original_index_after_replacement_transaction_rollback() {
     // Arrange
     let fixture = sql_fixture(
         "index-recreate-rollback",
@@ -221,7 +220,7 @@ fn should_restore_original_index_after_rejected_replacement_transaction_rollback
     );
     // Act
     fixture.execute("DROP INDEX index_rollback_key").unwrap();
-    let rejected =
+    let replaced =
         fixture.execute("CREATE UNIQUE INDEX index_rollback_key ON index_rollback_rows(payload)");
     fixture.execute("ROLLBACK").unwrap();
     fixture
@@ -229,10 +228,7 @@ fn should_restore_original_index_after_rejected_replacement_transaction_rollback
         .run_deferred_schema_cleanup_for_diagnostics()
         .unwrap();
     // Assert
-    let message = rejected
-        .expect_err("pending cleanup owns the name")
-        .to_string();
-    assert!(message.contains("pending index cleanup"), "{message}");
+    replaced.expect("the name of the dropped index is free");
     let metadata = fixture
         .cassie
         .catalog

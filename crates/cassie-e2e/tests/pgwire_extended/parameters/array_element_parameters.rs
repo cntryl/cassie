@@ -176,7 +176,7 @@ const OTHER_WRITES: [Write; 3] = [
     ),
 ];
 
-const TARGET_ONLY: [Write; 2] = [
+const TARGET_ONLY: [Write; 4] = [
     (
         "UPDATE t SET n = ARRAY[$1]",
         &["2.25"],
@@ -186,6 +186,22 @@ const TARGET_ONLY: [Write; 2] = [
     ),
     (
         "INSERT INTO t (id, n) VALUES (2, ARRAY[$1])",
+        &["2.25"],
+        &[NUMERIC],
+        "SELECT n FROM t WHERE id = 2",
+        "{2.25}",
+    ),
+    (
+        "MERGE INTO t USING (SELECT 1 AS id) q ON q.id = t.id \
+         WHEN MATCHED THEN UPDATE SET n = ARRAY[$1]",
+        &["2.25"],
+        &[NUMERIC],
+        N,
+        "{2.25}",
+    ),
+    (
+        "MERGE INTO t USING (SELECT 2 AS id) q ON q.id = t.id \
+         WHEN NOT MATCHED THEN INSERT (id, n) VALUES (q.id, ARRAY[$1])",
         &["2.25"],
         &[NUMERIC],
         "SELECT n FROM t WHERE id = 2",

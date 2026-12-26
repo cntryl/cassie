@@ -83,6 +83,8 @@ pub(crate) fn infer_expr_type(
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
     parameter_types: &[i32],
 ) -> Option<DataType> {
+    #[cfg(test)]
+    tests::count_visit();
     match expr {
         Expr::Column(name) => schema_field_type(source_schema, name),
         Expr::Case {
@@ -388,4 +390,47 @@ fn scalar_data_type_for_parameter_oid(oid: i32) -> Option<DataType> {
     }
     crate::types::schema::vector_dimensions_for_oid(i64::from(oid))
         .map(|dimensions| DataType::Vector(Some(dimensions)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    thread_local! {
+        static VISITS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn count_visit() {
+        VISITS.with(|visits| visits.set(visits.get() + 1));
+    }
+
+    /// Refs #2443.
+    #[test]
+    fn should_type_the_operands_of_a_chain_a_bounded_number_of_times() {
+        // Arrange
+        let schema = crate::types::Schema {
+            fields: vec![crate::types::FieldSchema {
+                name: "f".to_owned(),
+                data_type: crate::types::DataType::Float,
+                nullable: true,
+            }],
+        };
+        let functions = std::collections::HashMap::new();
+        let mut visits = Vec::new();
+
+        // Act
+        for terms in [8, 16, 100] {
+            let chain = crate::sql::parser::parse_expression(&vec!["f"; terms].join(" + "))
+                .expect("parse the chain");
+            VISITS.with(|visits| visits.set(0));
+            let inferred = super::infer_expr_type(&chain, &schema, &functions, &[]);
+            assert_eq!(inferred, Some(crate::types::DataType::Float));
+            visits.push((terms, VISITS.with(Cell::get)));
+        }
+
+        // Assert
+        for (terms, visited) in &visits {
+            assert!(visited / terms <= 4, "visits by terms: {visits:?}");
+        }
+    }
 }

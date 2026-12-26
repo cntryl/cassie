@@ -24,6 +24,10 @@ Mutation staging and commit checks retain their existing live state.
 Empty inputs obey the same acquisition law. A subsequent
 statement captures a fresh view and can observe later committed state.
 
+A `WITH` list whose items write runs its writing items one after another, in the
+order in which they are written. Two items that update the same row follow PostgreSQL:
+the first one changes the row, and the second one neither changes nor counts it.
+
 Existing embedded executor entrypoints use the same acquisition law when called
 directly. An internally supplied matching owner must be installed for that
 execution; an ordinary direct call captures a fresh local owner before its first

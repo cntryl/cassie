@@ -98,3 +98,34 @@ fn should_keep_special_double_precision_values_after_a_restart() {
         Ok(vec![text("NaN"), text("Infinity"), text("-Infinity")])
     );
 }
+
+/// Refs #2357. The accepted spellings of the refused statements.
+#[test]
+fn should_open_stored_views_and_functions_over_ambiguous_names_after_a_restart() {
+    // Arrange
+    let setup = [
+        "CREATE TABLE u (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO u VALUES (1, 10), (2, 5)",
+        "CREATE VIEW named AS SELECT n AS id, u.id AS k FROM u ORDER BY u.id",
+        "CREATE VIEW unioned AS SELECT id AS a FROM u UNION SELECT n FROM u ORDER BY a",
+        "CREATE FUNCTION add_n(n INT) RETURNS INT AS 'n + 1'",
+    ];
+
+    // Act
+    let stored = across_a_restart(
+        "ambiguous-names-restart",
+        &setup,
+        &["INSERT INTO u VALUES (3, 7)"],
+        "SELECT (SELECT sum(id) FROM named)::int, (SELECT count(*) FROM unioned)::int, add_n(9)",
+    );
+
+    // Assert
+    assert_eq!(
+        stored,
+        Ok(vec![vec![
+            Value::Int64(22),
+            Value::Int64(6),
+            Value::Int64(10)
+        ]])
+    );
+}

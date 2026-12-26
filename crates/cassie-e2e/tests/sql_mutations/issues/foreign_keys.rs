@@ -552,3 +552,32 @@ fn should_see_staged_parents_until_a_savepoint_or_a_delete_takes_them() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2407.
+#[test]
+fn should_run_foreign_key_actions_of_quoted_uuid_and_text_columns_in_a_transaction() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE "Acc ount" ("Id.x" UUID PRIMARY KEY, "Na""me" TEXT UNIQUE)"#,
+        r#"CREATE TABLE "Li nk" (n INT, "Acc.Id" UUID REFERENCES "Acc ount"("Id.x") ON DELETE CASCADE, "By ""name""" TEXT REFERENCES "Acc ount"("Na""me") ON UPDATE CASCADE ON DELETE SET NULL)"#,
+        r#"CREATE TABLE "Ke ep" ("Acc Id" UUID REFERENCES "Acc ount"("Id.x") ON DELETE RESTRICT)"#,
+        r#"INSERT INTO "Acc ount" VALUES ('00000000-0000-0000-0000-000000000001', 'a'), ('00000000-0000-0000-0000-000000000002', 'b'), ('00000000-0000-0000-0000-000000000003', 'c')"#,
+        r#"INSERT INTO "Li nk" VALUES (1, '00000000-0000-0000-0000-000000000001', 'b'), (2, NULL, 'a'), (3, NULL, 'b')"#,
+        r#"INSERT INTO "Ke ep" VALUES ('00000000-0000-0000-0000-000000000003')"#,
+    ]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql(r#"UPDATE "Acc ount" SET "Na""me" = 'z' WHERE "Na""me" = 'b'"#).completes("UPDATE 1"),
+        sql(r#"DELETE FROM "Acc ount" WHERE "Na""me" = 'a'"#).completes("DELETE 1"),
+        sql("COMMIT").completes("COMMIT"),
+        sql(r#"SELECT n, "By ""name""" FROM "Li nk" ORDER BY n"#).returns(&["2|NULL", "3|z"]),
+        sql(r#"DELETE FROM "Acc ount" WHERE "Na""me" = 'c'"#).fails("23001"),
+        sql(r#"SELECT "Na""me" FROM "Acc ount" ORDER BY 1"#).returns(&["c", "z"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

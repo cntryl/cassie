@@ -440,7 +440,9 @@ fn indexed_documents(
 }
 
 /// Why the rows are read after the index could not be.
-fn index_error_reason(error: cassie_runtime::CassieError) -> Result<&'static str, QueryError> {
+pub(super) fn index_error_reason(
+    error: cassie_runtime::CassieError,
+) -> Result<&'static str, QueryError> {
     match error {
         cassie_runtime::CassieError::QueryCanceled
         | cassie_runtime::CassieError::DeadlineExceeded

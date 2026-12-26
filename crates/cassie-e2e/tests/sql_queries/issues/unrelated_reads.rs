@@ -3,6 +3,7 @@
 use crate::support_pgwire as wire;
 use crate::support_waiting_sessions::{limited_cassie, reaches, Frames, WaitingSession};
 use cassie::app::Cassie;
+use cassie::types::Value;
 use cassie_storage::adapter::Midge;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -329,4 +330,67 @@ fn should_end_a_canceled_bind_that_meets_an_index_build() {
         format!("{:?}", [[Some("b".to_owned())]]),
     ];
     assert!(expected.contains(&answer), "{answer}");
+}
+
+/// Refs #2001. A table and the log row that names it are published in turn, so
+/// a snapshot may see the newest table without its row but never the reverse.
+#[test]
+fn should_capture_data_and_catalog_at_one_boundary_beside_overlapping_readers() {
+    // Arrange
+    const TABLES: i64 = 20;
+    let cassie = limited_cassie(8);
+    let execute = |session: &cassie::app::CassieSession, sql: &str| {
+        cassie
+            .execute_sql(session, sql, vec![])
+            .unwrap_or_else(|error| panic!("{sql}: {error}"))
+            .rows()
+            .to_vec()
+    };
+    let session = cassie.create_session("root", None);
+    execute(&session, "CREATE TABLE made (n INT PRIMARY KEY)");
+    let done = AtomicBool::new(false);
+
+    // Act
+    let snapshots = std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| {
+                let session = cassie.create_session("root", None);
+                while !done.load(Ordering::Relaxed) {
+                    execute(&session, "SELECT pg_sleep(0.02)");
+                }
+            });
+        }
+        let snapshots = scope.spawn(|| {
+            let session = cassie.create_session("root", None);
+            let mut seen = Vec::new();
+            while !done.load(Ordering::Relaxed) {
+                execute(&session, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+                let rows = execute(&session, "SELECT count(*) FROM made");
+                let tables = execute(
+                    &session,
+                    "SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relname LIKE 'made\\_%'",
+                );
+                execute(&session, "COMMIT");
+                seen.push((rows[0][0].clone(), tables[0][0].clone()));
+            }
+            seen
+        });
+        for n in 0..TABLES {
+            execute(&session, &format!("CREATE TABLE made_{n} (id INT)"));
+            execute(&session, &format!("INSERT INTO made VALUES ({n})"));
+        }
+        done.store(true, Ordering::Relaxed);
+        snapshots.join().expect("captures finish")
+    });
+
+    // Assert
+    assert!(!snapshots.is_empty(), "a capture finished");
+    let torn = snapshots
+        .iter()
+        .filter(|(rows, tables)| match (rows, tables) {
+            (Value::Int64(rows), Value::Int64(tables)) => tables - rows != 0 && tables - rows != 1,
+            _ => true,
+        })
+        .collect::<Vec<_>>();
+    assert!(torn.is_empty(), "{torn:?}");
 }

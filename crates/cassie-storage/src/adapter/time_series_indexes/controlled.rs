@@ -11,7 +11,7 @@ use super::{
 use crate::adapter::column_store::validation as column_validation;
 use crate::adapter::{DocumentRef, QueryMemoryReservation, StorageRequestContext};
 
-const CONTROLLED_PAGE_ENTRIES: usize = 128;
+pub(super) const CONTROLLED_PAGE_ENTRIES: usize = 128;
 
 #[derive(Debug)]
 #[doc(hidden)]
@@ -43,12 +43,12 @@ pub enum ControlledTimeSeriesDocumentScanOutcome {
     Fallback(&'static str),
 }
 
-struct ControlledIntegrity {
+pub(super) struct ControlledIntegrity {
     generation: u64,
-    manifest_total: u64,
-    expected_total: u64,
-    expected_counts: BTreeMap<BucketIdentity, u64>,
-    memory: QueryMemoryReservation,
+    pub(super) manifest_total: u64,
+    pub(super) expected_total: u64,
+    pub(super) expected_counts: BTreeMap<BucketIdentity, u64>,
+    pub(super) memory: QueryMemoryReservation,
 }
 
 struct ControlledIndexRequest<'a> {
@@ -66,7 +66,7 @@ struct ControlledHits {
     memory: QueryMemoryReservation,
 }
 
-enum ControlledIntegrityOutcome {
+pub(super) enum ControlledIntegrityOutcome {
     Valid(ControlledIntegrity),
     Fallback(&'static str),
 }
@@ -155,7 +155,7 @@ impl Midge {
         ))
     }
 
-    fn load_controlled_integrity(
+    pub(super) fn load_controlled_integrity(
         &self,
         tx: &crate::adapter::AdapterTransaction,
         collection: &str,
@@ -628,7 +628,7 @@ fn controlled_scan_pages(
     }
 }
 
-fn check_controls(controls: &StorageRequestContext<'_>) -> Result<(), CassieError> {
+pub(super) fn check_controls(controls: &StorageRequestContext<'_>) -> Result<(), CassieError> {
     if controls.is_canceled() {
         return Err(CassieError::QueryCanceled);
     }
@@ -638,7 +638,7 @@ fn check_controls(controls: &StorageRequestContext<'_>) -> Result<(), CassieErro
     Ok(())
 }
 
-fn check_controlled_entry(
+pub(super) fn check_controlled_entry(
     midge: &Midge,
     controls: &StorageRequestContext<'_>,
 ) -> Result<(), CassieError> {

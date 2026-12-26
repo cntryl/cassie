@@ -60,3 +60,17 @@ own records and pass restart, recovery and image round-trip checks. Unknown or
 malformed records that the current build encounters still fail deterministically.
 Midge database and SST formats remain owned by Midge, and PostgreSQL wire
 protocol behavior remains governed by its separate contract.
+
+## Statements that earlier builds accepted
+
+These statements were accepted by earlier builds and are now refused, as in PostgreSQL
+([#2357](https://github.com/cntryl/cassie/issues/2357)):
+
+| Statement | SQLSTATE | Write instead |
+|---|---|---|
+| `INSERT ... ON CONFLICT ... DO UPDATE SET n = n + 1` | `42702` | `SET n = t.n + 1` or `SET n = excluded.n + 1` |
+| Any write that uses a bare column name which two of its relations have | `42702` | The name with its table or alias |
+| `SELECT x AS n, * FROM d ORDER BY n`, where `d` has a column `n` | `42702` | `ORDER BY x` or `ORDER BY d.n` |
+| `SELECT ... UNION SELECT ... ORDER BY` a name that is not an output, or an output in another letter case | `42703` | The output name as it is declared |
+| `SELECT ... UNION SELECT ... ORDER BY t.id` | `42P01` | The output name without a table |
+| `SELECT tw.v FROM "TW"` | `42P01` | `SELECT "TW".v FROM "TW"` |

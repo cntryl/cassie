@@ -213,16 +213,20 @@ fn should_keep_conditional_merge_clauses_as_well_as_clauses_of_other_kinds() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE m (id INT PRIMARY KEY, v INT)",
-        "INSERT INTO m VALUES (1, 1)",
+        "INSERT INTO m VALUES (1, 1), (3, 3)",
     ]);
     let script = [
         sql(
-            "MERGE INTO m USING (VALUES (1)) s (id) ON m.id = s.id WHEN MATCHED AND false THEN \
-             UPDATE SET v = 3 WHEN MATCHED THEN UPDATE SET v = 2 WHEN NOT MATCHED THEN DO \
-             NOTHING WHEN NOT MATCHED BY SOURCE THEN DO NOTHING",
+            "MERGE INTO m USING (VALUES (1), (2)) s (id) ON m.id = s.id \
+             WHEN MATCHED AND false THEN UPDATE SET v = 3 \
+             WHEN MATCHED THEN UPDATE SET v = 2 \
+             WHEN NOT MATCHED AND false THEN INSERT (id, v) VALUES (s.id, 5) \
+             WHEN NOT MATCHED THEN INSERT (id, v) VALUES (s.id, 0) \
+             WHEN NOT MATCHED BY SOURCE AND false THEN DELETE \
+             WHEN NOT MATCHED BY SOURCE THEN UPDATE SET v = 4",
         )
-        .completes("MERGE 1"),
-        sql("SELECT v FROM m").returns(&["2"]),
+        .completes("MERGE 3"),
+        sql("SELECT id, v FROM m ORDER BY id").returns(&["1|2", "2|0", "3|4"]),
     ];
 
     // Act

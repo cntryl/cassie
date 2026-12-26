@@ -274,3 +274,36 @@ fn should_refuse_a_to_number_template_that_is_not_supported() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2643.
+#[test]
+fn should_name_every_argument_type_of_a_function_call_that_no_signature_takes() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT set_config('application_name', 'n', 1)")
+            .fails("42883")
+            .with_error_field(
+                'M',
+                "function set_config(unknown, unknown, integer) does not exist",
+            ),
+        sql("SELECT string_to_array('a', 1)")
+            .fails("42883")
+            .with_error_field(
+                'M',
+                "function string_to_array(unknown, integer) does not exist",
+            ),
+        sql("SELECT array_to_string(ARRAY[1], 5)")
+            .fails("42883")
+            .with_error_field(
+                'M',
+                "function array_to_string(integer[], integer) does not exist",
+            ),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

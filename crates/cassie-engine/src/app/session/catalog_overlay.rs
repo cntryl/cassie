@@ -95,6 +95,12 @@ impl CassieSession {
         transaction.catalog_overlay.clone()
     }
 
+    /// The catalog with the changes of the open transaction, for a NOTICE that
+    /// is decided before the statement's operation has joined the transaction.
+    pub(crate) fn notice_catalog_overlay(&self) -> Option<Catalog> {
+        self.transaction.lock().catalog_overlay.clone()
+    }
+
     #[doc(hidden)]
     pub fn transaction_catalog_version(&self) -> Option<u64> {
         self.transaction

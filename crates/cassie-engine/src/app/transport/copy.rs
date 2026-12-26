@@ -430,9 +430,12 @@ impl CopyFromOperation {
                         })
                     })
                     .ok_or_else(|| {
-                        CassieError::Planner(format!(
-                            "COPY target column '{column}' does not exist in '{}'",
-                            self.statement.table
+                        CassieError::from(cassie_runtime::DiagnosticError::new(
+                            "42703",
+                            format!(
+                                "COPY target column '{column}' does not exist in '{}'",
+                                self.statement.table
+                            ),
                         ))
                     })?;
                 metadata.push(self.binary_column(&field.data_type)?);

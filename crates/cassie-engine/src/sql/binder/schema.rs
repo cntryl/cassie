@@ -66,8 +66,9 @@ pub(super) fn bind_create_view(
     if !statement.if_not_exists
         && (catalog.relation_exists(&name) || virtual_views::schema(&name).is_some())
     {
-        return Err(CassieError::Planner(format!(
-            "relation '{name}' already exists"
+        return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
+            "42P07",
+            format!("relation '{name}' already exists"),
         )));
     }
 
@@ -482,8 +483,9 @@ pub(super) fn bind_alter_schema(
                 ));
             }
             if catalog.namespace_exists(&next) {
-                return Err(CassieError::Planner(format!(
-                    "namespace '{next}' already exists"
+                return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
+                    "42P06",
+                    format!("namespace '{next}' already exists"),
                 )));
             }
             *target = next;
@@ -609,8 +611,13 @@ fn bind_alter_table_with_schema(
         for mut operation in in_key_order(operations) {
             schema_using::check_names(&mut operation, &table, &found_schema, context)?;
             // An action finds no column that another one of the statement adds.
-            let is_drop = matches!(operation, AlterTableOperation::DropColumn { .. });
-            let visible = if is_drop {
+            // `USING` reads the types from before the statement, as it reads the rows.
+            let reads_found = matches!(
+                operation,
+                AlterTableOperation::DropColumn { .. }
+                    | AlterTableOperation::AlterColumnType { .. }
+            );
+            let visible = if reads_found {
                 &found_schema
             } else {
                 &working_schema
@@ -626,7 +633,10 @@ fn bind_alter_table_with_schema(
                 Some(visible),
             )?;
             apply_bound_alter_to_schema(&mut working_schema, &bound.operation);
-            if !matches!(bound.operation, AlterTableOperation::AddColumn { .. }) {
+            if !matches!(
+                bound.operation,
+                AlterTableOperation::AddColumn { .. } | AlterTableOperation::AlterColumnType { .. }
+            ) {
                 apply_bound_alter_to_schema(&mut found_schema, &bound.operation);
             }
             bound_operations.push(bound.operation);

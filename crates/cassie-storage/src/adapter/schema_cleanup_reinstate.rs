@@ -50,8 +50,7 @@ impl Midge {
     }
 
     /// Completes the drop of the index `name` that this DDL overlay has staged, so
-    /// that a constraint of the same statement or transaction can build another
-    /// index with that name. COMMIT publishes the removal of the old entries and
+    /// that the same statement or transaction can give that name to another index. COMMIT publishes the removal of the old entries and
     /// the new index together. Before it, storage keeps the original index, so
     /// recovery after a crash has nothing to complete.
     ///

@@ -507,3 +507,24 @@ fn should_keep_an_outer_aggregate_inside_a_subquery_of_having() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2381.
+#[test]
+fn should_send_the_drop_notice_for_what_the_transaction_has_changed() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE t (a INT, b INT)"]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("ALTER TABLE t DROP COLUMN IF EXISTS b").completes("ALTER TABLE"),
+        sql("ALTER TABLE t DROP COLUMN IF EXISTS b")
+            .notifies(r#"NOTICE 00000: column "b" of relation "t" does not exist, skipping"#)
+            .completes("ALTER TABLE"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

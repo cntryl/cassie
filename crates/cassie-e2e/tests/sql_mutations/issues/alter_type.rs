@@ -544,3 +544,28 @@ fn should_leave_the_table_when_one_conversion_of_the_statement_fails() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2176.
+#[test]
+fn should_answer_the_domain_only_for_a_column_that_is_declared_with_it() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE DOMAIN dm AS INT",
+        "CREATE TABLE a (k INT, v dm)",
+        "CREATE TABLE b (k INT, v INT)",
+        "INSERT INTO a VALUES (1, 1)",
+        "INSERT INTO b VALUES (1, 1)",
+    ]);
+    let script = [
+        sql("SELECT pg_typeof(a.v), pg_typeof(b.v), pg_typeof(a.v + 1) FROM a JOIN b ON a.k = b.k")
+            .returns(&["dm|integer|integer"]),
+        sql("SELECT pg_typeof(x.v) FROM a x").returns(&["dm"]),
+        sql("WITH a AS (SELECT 1 AS v) SELECT pg_typeof(v) FROM a").returns(&["integer"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

@@ -55,9 +55,9 @@ impl ForeignKeyReferences {
             }
             let value_key = column_value_key(schema, &constraint.field, value);
             if crate::catalog::name_matches(table, collection)
-                && object
-                    .get(field)
-                    .is_some_and(|own| column_value_key(schema, field, own) == value_key)
+                && object.get(field).is_some_and(|own| {
+                    column_value_key(schema, field, own) == column_value_key(schema, field, value)
+                })
             {
                 continue;
             }
@@ -145,31 +145,29 @@ impl Cassie {
 
     /// The child's value in the stored form of the referenced column, so it
     /// compares equal to parent keys the row encoder canonicalized on write
-    /// (for example TIMESTAMP text or a whole-number FLOAT).
-    fn canonical_referenced_value(&self, reference: &ForeignKeyReference) -> serde_json::Value {
-        Self::canonical_referenced_value_in(
-            reference,
-            self.catalog
-                .get_schema(&reference.referenced_table)
-                .as_ref(),
-        )
-    }
-
+    /// (for example TIMESTAMP text or a whole-number FLOAT). `None` when no
+    /// value of the referenced column equals it.
     fn canonical_referenced_value_in(
         reference: &ForeignKeyReference,
         schema: Option<&cassie_catalog::CollectionSchema>,
-    ) -> serde_json::Value {
-        schema
-            .and_then(|schema| {
-                schema
-                    .fields
-                    .iter()
-                    .find(|field| field.name == reference.referenced_column)
-            })
-            .and_then(|field| {
+    ) -> Option<serde_json::Value> {
+        let field = schema.and_then(|schema| {
+            schema
+                .fields
+                .iter()
+                .find(|field| field.name == reference.referenced_column)
+        });
+        let Some(field) = field else {
+            return Some(reference.value.clone());
+        };
+        match referenced_form(&field.data_type, &reference.value) {
+            Referenced::Value(value) => Some(value),
+            Referenced::NoKey => None,
+            Referenced::Unchanged => Some(
                 cassie_storage::adapter::canonical_field_value(&field.data_type, &reference.value)
-            })
-            .unwrap_or_else(|| reference.value.clone())
+                    .unwrap_or_else(|| reference.value.clone()),
+            ),
+        }
     }
 
     /// Checks that every collected reference has a matching referenced row.
@@ -211,10 +209,16 @@ impl Cassie {
             let latest_schema = extra_schema.filter(|(schema, _)| {
                 crate::catalog::name_matches(&schema.collection, &reference.referenced_table)
             });
-            let value = latest_schema.map_or_else(
-                || self.canonical_referenced_value(reference),
-                |(schema, _)| Self::canonical_referenced_value_in(reference, Some(schema)),
-            );
+            let stored_schema = latest_schema
+                .is_none()
+                .then(|| self.catalog.get_schema(&reference.referenced_table))
+                .flatten();
+            let schema = latest_schema
+                .map(|(schema, _)| schema)
+                .or(stored_schema.as_ref());
+            let Some(value) = Self::canonical_referenced_value_in(reference, schema) else {
+                continue;
+            };
             if self.extra_rows_hold_reference(reference, &value, extra_rows, latest_schema)? {
                 found[index] = true;
                 continue;
@@ -374,6 +378,53 @@ pub(crate) fn stored_field_type(
         .map(|entry| entry.data_type)
 }
 
+/// What a child's value is in the type of the column it refers to.
+enum Referenced {
+    Value(serde_json::Value),
+    /// The general conversion applies.
+    Unchanged,
+    /// No value of that type equals it.
+    NoKey,
+}
+
+/// The child's `value` for a `DOUBLE PRECISION` or `DATE` key, when its own
+/// type stores another form. A time stamp with a time zone counts in UTC.
+fn referenced_form(parent: &crate::types::DataType, value: &serde_json::Value) -> Referenced {
+    use crate::types::extended::ExtendedType;
+    match parent.flattened() {
+        crate::types::DataType::Float => {
+            let number = match value {
+                serde_json::Value::Number(number) => number.as_f64(),
+                serde_json::Value::String(text) => crate::types::float_input::parse(text).ok(),
+                _ => None,
+            };
+            // Zero has one key, whatever its sign.
+            number.map_or(Referenced::Unchanged, |number| {
+                Referenced::Value(crate::types::float_input::to_json(number + 0.0))
+            })
+        }
+        crate::types::DataType::Date | crate::types::DataType::Extended(ExtendedType::Date) => {
+            let Some((date, time)) = value
+                .as_str()
+                .and_then(|text| text.split_once([' ', 'T']))
+                .filter(|(_, time)| time.contains(':'))
+            else {
+                return Referenced::Unchanged;
+            };
+            let (time, era) = time
+                .strip_suffix(" BC")
+                .map_or((time, ""), |time| (time, " BC"));
+            let time = time.trim_end_matches("+00").trim_end_matches('Z');
+            if time.chars().all(|c| matches!(c, '0' | ':' | '.')) {
+                Referenced::Value(serde_json::Value::String(format!("{date}{era}")))
+            } else {
+                Referenced::NoKey
+            }
+        }
+        _ => Referenced::Unchanged,
+    }
+}
+
 /// Child values must be compared in the referenced column's representation:
 /// an integer can name a numeric key and a date can name a midnight timestamp.
 pub(crate) fn key_for_type(
@@ -394,7 +445,13 @@ pub(crate) fn key_for_type(
         crate::types::DataType::Extended(ExtendedType::Real) => {
             index_key::real_stored_index_carrier(value)
         }
-        _ => None,
+        crate::types::DataType::Extended(kind) if *kind != ExtendedType::Date => {
+            cassie_storage::adapter::canonical_field_value(data_type, value)
+        }
+        _ => match referenced_form(data_type, value) {
+            Referenced::Value(value) => Some(value),
+            Referenced::Unchanged | Referenced::NoKey => None,
+        },
     });
     foreign_key_value_key(carrier.as_ref().unwrap_or(value))
 }

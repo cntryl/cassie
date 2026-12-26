@@ -82,8 +82,9 @@ fn should_restore_the_original_scalar_index_on_rollback_after_reinstatement() {
     );
 }
 
+/// Refs #2377.
 #[test]
-fn should_reject_replacement_while_drop_is_pending_in_savepoint() {
+fn should_replace_a_staged_drop_by_another_definition_until_the_savepoint_rolls_back() {
     // Arrange
     let fixture = sql_fixture(
         "index-replacement-guard-savepoint",
@@ -97,15 +98,12 @@ fn should_reject_replacement_while_drop_is_pending_in_savepoint() {
     );
 
     // Act
-    let rejected = fixture.execute("CREATE UNIQUE INDEX guarded_idx ON guarded_rows (payload)");
+    let replaced = fixture.execute("CREATE UNIQUE INDEX guarded_idx ON guarded_rows (payload)");
     fixture.execute("ROLLBACK TO before_drop").unwrap();
     fixture.execute("COMMIT").unwrap();
 
     // Assert
-    let message = rejected
-        .expect_err("same-name replacement must be rejected")
-        .to_string();
-    assert!(message.contains("pending index cleanup"), "{message}");
+    replaced.expect("the name of the dropped index is free");
     fixture
         .execute("INSERT INTO guarded_rows VALUES (1, 10)")
         .unwrap();
@@ -115,6 +113,42 @@ fn should_reject_replacement_while_drop_is_pending_in_savepoint() {
     fixture
         .execute("INSERT INTO guarded_rows VALUES (2, 10)")
         .unwrap();
+}
+
+/// Refs #2377.
+#[test]
+fn should_enforce_only_the_replacement_definition_after_commit() {
+    // Arrange
+    let fixture = sql_fixture(
+        "index-replacement-guard-commit",
+        &[
+            "CREATE TABLE guarded_rows (id INT, payload INT)",
+            "CREATE UNIQUE INDEX guarded_idx ON guarded_rows (id)",
+            "INSERT INTO guarded_rows VALUES (1, 10)",
+        ],
+    );
+
+    // Act
+    for sql in [
+        "BEGIN",
+        "DROP INDEX guarded_idx",
+        "CREATE UNIQUE INDEX guarded_idx ON guarded_rows (payload)",
+        "COMMIT",
+    ] {
+        fixture.execute(sql).unwrap();
+    }
+    fixture
+        .cassie
+        .run_deferred_schema_cleanup_for_diagnostics()
+        .unwrap();
+
+    // Assert
+    fixture
+        .execute("INSERT INTO guarded_rows VALUES (1, 11)")
+        .expect("the old unique column is free");
+    assert!(fixture
+        .execute("INSERT INTO guarded_rows VALUES (2, 10)")
+        .is_err());
 }
 
 #[test]
@@ -150,8 +184,9 @@ fn should_reject_committed_pending_cleanup_but_allow_other_names() {
         .unwrap();
 }
 
+/// Refs #2377.
 #[test]
-fn should_reject_renaming_another_index_into_a_pending_name() {
+fn should_rename_another_index_to_the_name_of_a_staged_drop() {
     // Arrange
     let fixture = sql_fixture(
         "index-replacement-guard-rename",
@@ -166,15 +201,12 @@ fn should_reject_renaming_another_index_into_a_pending_name() {
     );
 
     // Act
-    let rejected = fixture.execute("ALTER INDEX other_idx RENAME TO guarded_idx");
+    let renamed = fixture.execute("ALTER INDEX other_idx RENAME TO guarded_idx");
     fixture.execute("ROLLBACK TO before_rename").unwrap();
     fixture.execute("ROLLBACK").unwrap();
 
     // Assert
-    let message = rejected
-        .expect_err("pending cleanup owns destination")
-        .to_string();
-    assert!(message.contains("pending index cleanup"), "{message}");
+    renamed.expect("the name of the dropped index is free");
     fixture
         .execute("ALTER INDEX other_idx RENAME TO another_idx")
         .unwrap();

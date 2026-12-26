@@ -29,8 +29,9 @@ pub(super) fn bind_on_conflict(
                 crate::sql::ColumnIdentifierPath::parse(field_name)
                     .is_ok_and(|reference| reference.matches_field_name(&candidate.name))
             }) else {
-                return Err(CassieError::Planner(format!(
-                    "ON CONFLICT target column '{field_name}' does not exist in '{table}'"
+                return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
+                    "42703",
+                    format!("ON CONFLICT target column '{field_name}' does not exist in '{table}'"),
                 )));
             };
             normalized_target.push(declared.name.clone());

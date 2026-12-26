@@ -409,8 +409,11 @@ pub(crate) fn alter_schema(
     }
 
     if cassie.catalog.namespace_exists(&next_schema) {
-        return Err(QueryError::General(format!(
-            "namespace '{next_schema}' already exists"
+        return Err(QueryError::Cassie(cassie_runtime::CassieError::from(
+            cassie_runtime::DiagnosticError::new(
+                "42P06",
+                format!("namespace '{next_schema}' already exists"),
+            ),
         )));
     }
 

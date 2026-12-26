@@ -939,10 +939,14 @@ pub(super) fn create_index(
     // it never collides with another object and survives rename and restart.
     if let Some(existing) = cassie.midge.reinstate_staged_scalar_index(&metadata)? {
         metadata = existing;
-    } else if let Some(oid) =
-        catalog::object_identity::normal_oid(cassie.midge.allocate_object_id()?)
-    {
-        metadata.set_catalog_oid_if_missing(oid);
+    } else {
+        cassie
+            .midge
+            .release_staged_index_name(&storage_table, &metadata.name)?;
+        let oid = catalog::object_identity::normal_oid(cassie.midge.allocate_object_id()?);
+        if let Some(oid) = oid {
+            metadata.set_catalog_oid_if_missing(oid);
+        }
     }
     let output = super::command_output::empty("CREATE INDEX", controls)?;
     if matches!(statement.kind, catalog::IndexKind::Vector) {

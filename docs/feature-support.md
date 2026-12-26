@@ -429,7 +429,10 @@ with `42804`. Rows that the transaction has inserted or updated are converted an
 checked with the stored ones. The type of a `USING`
 expression is proven only for a column, a cast and a literal other than a string;
 other expressions are converted where their inferred type allows it and are not
-refused for their type. Evidence:
+refused for their type. Every `USING` expression of one `ALTER TABLE` reads the
+columns with the types and values from before the statement. A `TIMESTAMPTZ`
+default of a column that becomes text is written in the time zone of the session
+that inserts the row. Evidence:
 [`column_type_without_using.rs`](../crates/cassie-e2e/tests/sql_mutations/ddl/column_type_without_using.rs).
 
 ### Defaults of an added column

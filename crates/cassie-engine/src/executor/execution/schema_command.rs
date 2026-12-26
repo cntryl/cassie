@@ -648,8 +648,11 @@ fn alter_table_add_constraint(
             if additions.iter().any(|constraint| constraint.primary_key)
                 && existing.iter().any(|constraint| constraint.primary_key)
             {
-                return Err(QueryError::General(format!(
-                    "multiple primary keys defined on '{table}'"
+                return Err(QueryError::Cassie(CassieError::from(
+                    cassie_runtime::DiagnosticError::new(
+                        "42P16",
+                        format!("multiple primary keys defined on '{table}'"),
+                    ),
                 )));
             }
             constraint_names::name_added_constraint(cassie, table, &mut additions)?;

@@ -287,7 +287,32 @@ fn replays(cassie: &Cassie, table: &str, id: &str, payload: serde_json::Value) -
     cassie.replay_projection_batch(batch).is_ok()
 }
 
-/// Refs #2516 and #2371.
+/// Refs #2371.
+#[test]
+fn should_check_replayed_events_against_cast_rules() {
+    // Arrange
+    let path = data_dir("replayed-cast-rules");
+    let (cassie, session) = open(&path);
+    let made = outcomes(
+        &cassie,
+        &session,
+        &["CREATE TABLE r (s TEXT, CHECK (s::int > 5))"],
+    );
+    assert_eq!(made, [OK]);
+
+    // Act
+    let applied = [
+        ("row-1", serde_json::json!({"s": "4"})),
+        ("row-2", serde_json::json!({"s": "10"})),
+    ]
+    .map(|(id, payload)| replays(&cassie, "r", id, payload));
+
+    // Assert
+    assert_eq!(applied, [false, true]);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+/// Refs #2516.
 #[test]
 fn should_check_replayed_events_against_expression_as_well_as_cast_rules() {
     // Arrange

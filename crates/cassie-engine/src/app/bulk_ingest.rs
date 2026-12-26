@@ -602,9 +602,12 @@ pub fn copy_columns(
                 })
             })
             .ok_or_else(|| {
-                CassieError::Planner(format!(
-                    "COPY target column '{column}' does not exist in '{}'",
-                    statement.table
+                CassieError::from(cassie_runtime::DiagnosticError::new(
+                    "42703",
+                    format!(
+                        "COPY target column '{column}' does not exist in '{}'",
+                        statement.table
+                    ),
                 ))
             })?;
         if !names.insert(field.name.clone()) {

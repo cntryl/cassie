@@ -12,6 +12,7 @@ use cassie_sql::composite_unique::{
 };
 use cassie_sql::declarations::{generated_constraint_name, FieldConstraint, NotNullOwnership};
 
+mod legacy_names;
 mod rename;
 pub use rename::{
     constraint_index_name, rename_constraint, rename_constraint_of_index, ConstraintRenameError,
@@ -181,7 +182,9 @@ pub fn plan_constraint_drop<A>(
             "constraint '{name}' does not exist on collection '{table}'"
         ))
     };
-    let Some(names) = ConstraintNameMatcher::of_existing(table, &constraints, name) else {
+    let stored_key = legacy_names::primary_key_stored_as(table, &constraints, name);
+    let requested = stored_key.as_deref().unwrap_or(name);
+    let Some(names) = ConstraintNameMatcher::of_existing(table, &constraints, requested) else {
         return missing();
     };
     let dropped_index = constraint_index_to_drop(&constraints, &names);

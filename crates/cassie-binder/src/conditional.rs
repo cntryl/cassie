@@ -120,6 +120,10 @@ pub fn result_type(name: &str, arguments: &[DataType]) -> Result<DataType, Condi
         common = common_case_type(common.clone(), argument.clone())
             .ok_or_else(|| incompatible_types(name, &common, argument))?;
     }
+    // `json` has no equality operator, which `NULLIF` needs.
+    if name.eq_ignore_ascii_case("nullif") && common == DataType::Json {
+        return Err(incompatible_types(name, &common, &common));
+    }
     let result = if name.eq_ignore_ascii_case("nullif")
         && common != DataType::Float
         && !matches!(common, DataType::Extended(ExtendedType::Numeric(_)))

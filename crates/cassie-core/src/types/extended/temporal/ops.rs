@@ -222,27 +222,6 @@ fn interval_factor(
         .map_err(|_| interval_range())
 }
 
-fn time_factor(op: ArithmeticOp, time: i64, factor: f64) -> Result<TypedValue, TypeInputError> {
-    let time = crate::types::numeric::i64_to_f64(time);
-    let scaled = if op == ArithmeticOp::Mul {
-        time * factor
-    } else if factor == 0.0 {
-        return Err(TypeInputError {
-            sqlstate: "22012",
-            message: "division by zero".to_string(),
-        });
-    } else {
-        time / factor
-    };
-    if !scaled.is_finite() || scaled.abs() > crate::types::numeric::i64_to_f64(i64::MAX) {
-        return Err(timestamp_range());
-    }
-    Ok(TypedValue::Time(time_plus(
-        0,
-        super::tokens::round_half_even(scaled),
-    )))
-}
-
 fn date_plus_time(date: i32, time: i64) -> Result<i64, TypeInputError> {
     let value = date_to_timestamp(date)?;
     if is_infinite_timestamp(value) {
@@ -392,8 +371,13 @@ fn clock_arithmetic(
         (T(I(left)), Sub, T(I(right))) => left.sub(right).map(I).map_err(|_| interval_range()),
         (T(I(span)), Mul | Div, N(number)) => interval_factor(op, span, number.as_f64()),
         (N(number), Mul, T(I(span))) => interval_factor(Mul, span, number.as_f64()),
-        (T(Time(time)), Mul | Div, N(number)) => time_factor(op, *time, number.as_f64()),
-        (N(number), Mul, T(Time(time))) => time_factor(Mul, *time, number.as_f64()),
+        // PostgreSQL scales a `time` as the interval since midnight.
+        (T(Time(time)), Mul | Div, N(number)) => {
+            interval_factor(op, &Interval::new(0, 0, *time), number.as_f64())
+        }
+        (N(number), Mul, T(Time(time))) => {
+            interval_factor(Mul, &Interval::new(0, 0, *time), number.as_f64())
+        }
         _ => return None,
     })
 }

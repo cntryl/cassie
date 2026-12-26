@@ -1,7 +1,8 @@
 //! `UNION`, `INTERSECT` and `EXCEPT` compare the rows of their inputs. A column
 //! that is a date in one input and a `timestamp` or `timestamptz` in another
 //! becomes the later of these types in every input, in the time zone of the
-//! session, as in `PostgreSQL`.
+//! session, as in `PostgreSQL`. A string, `NULL` or parameter without a type
+//! takes the type of the column beside it.
 
 use crate::sql::ast::{CastIdentity, Expr, SelectItem, SelectStatement};
 use crate::types::extended::ExtendedType;
@@ -58,13 +59,16 @@ pub(in crate::sql::binder) fn convert(
     let targets = left
         .iter()
         .zip(&right)
-        .map(|(left, right)| (instant(&left.data_type), instant(&right.data_type)))
         .enumerate()
-        .filter_map(|(column, kinds)| match kinds {
-            (Some(left), Some(right)) if left != right => Some((column, left.max(right))),
-            (Some(kind), None) if is_untyped(&set.right, &right, column) => Some((column, kind)),
-            (None, Some(kind)) if is_untyped(&first, &left, column) => Some((column, kind)),
-            _ => None,
+        .filter_map(|(column, (own, other))| {
+            let kinds = (instant(&own.data_type), instant(&other.data_type));
+            let target = match kinds {
+                (Some(left), Some(right)) if left != right => Some(left.max(right).data_type()),
+                _ if is_untyped(&set.right, &right, column) => literal_target(&own.data_type),
+                _ if is_untyped(&first, &left, column) => literal_target(&other.data_type),
+                _ => None,
+            };
+            target.map(|target| (column, target))
         })
         .collect::<Vec<_>>();
     if targets.is_empty() {
@@ -76,7 +80,7 @@ pub(in crate::sql::binder) fn convert(
 /// Converts the named columns of `operand` and of every input after it.
 fn convert_chain(
     operand: &mut SelectStatement,
-    targets: &[(usize, Instant)],
+    targets: &[(usize, DataType)],
     inputs: Inputs<'_, '_>,
 ) -> Result<(), CassieError> {
     let rest = operand.set.take();
@@ -91,7 +95,7 @@ fn convert_chain(
 
 fn convert_operand(
     operand: &mut SelectStatement,
-    targets: &[(usize, Instant)],
+    targets: &[(usize, DataType)],
     inputs: Inputs<'_, '_>,
 ) -> Result<(), CassieError> {
     let Ok(fields) = operand_fields(operand, inputs.catalog, inputs.context, inputs.scope) else {
@@ -103,9 +107,9 @@ fn convert_operand(
             let own = fields
                 .get(*column)
                 .and_then(|field| instant(&field.data_type));
-            own.map_or_else(
+            own.zip(instant(target)).map_or_else(
                 || is_untyped(operand, &fields, *column),
-                |own| own < *target,
+                |(own, target)| own < target,
             )
         })
         .collect::<Vec<_>>();
@@ -117,7 +121,7 @@ fn convert_operand(
         return Ok(());
     }
     for (column, target) in earlier {
-        cast_item(&mut operand.projection[*column], &fields[*column], *target);
+        cast_item(&mut operand.projection[*column], &fields[*column], target);
     }
     Ok(())
 }
@@ -158,7 +162,7 @@ fn is_untyped(operand: &SelectStatement, fields: &[FieldSchema], column: usize) 
     )
 }
 
-fn cast_item(item: &mut SelectItem, field: &FieldSchema, target: Instant) {
+fn cast_item(item: &mut SelectItem, field: &FieldSchema, target: &DataType) {
     let expression = match std::mem::replace(item, SelectItem::Wildcard) {
         SelectItem::Column { name, .. } => Expr::Column(name),
         SelectItem::Expr { expr, .. } => expr,
@@ -168,20 +172,48 @@ fn cast_item(item: &mut SelectItem, field: &FieldSchema, target: Instant) {
             return;
         }
     };
-    let data_type = match target {
-        Instant::Date => DataType::Date,
-        Instant::Timestamp => DataType::Timestamp,
-        Instant::TimestampTz => DataType::Extended(ExtendedType::TimestampTz { precision: None }),
-    };
     *item = SelectItem::Expr {
         expr: Expr::Cast {
             expr: Box::new(expression),
-            data_type,
+            data_type: target.clone(),
             source_type: Some(field.data_type.clone()),
             identity: CastIdentity::Scalar,
         },
         alias: Some(field.name.clone()),
     };
+}
+
+impl Instant {
+    fn data_type(self) -> DataType {
+        match self {
+            Self::Date => DataType::Date,
+            Self::Timestamp => DataType::Timestamp,
+            Self::TimestampTz => DataType::Extended(ExtendedType::TimestampTz { precision: None }),
+        }
+    }
+}
+
+/// The type that an input without one takes from the column beside it, for the
+/// types that read their text differently from a string.
+fn literal_target(data_type: &DataType) -> Option<DataType> {
+    if let Some(instant) = instant(data_type) {
+        return Some(instant.data_type());
+    }
+    match data_type.flattened() {
+        DataType::Extended(ExtendedType::Numeric(_)) => {
+            Some(DataType::Extended(ExtendedType::Numeric(None)))
+        }
+        DataType::Extended(ExtendedType::Interval { .. }) => {
+            Some(DataType::Extended(ExtendedType::Interval { typmod: -1 }))
+        }
+        kind @ (DataType::Boolean
+        | DataType::SmallInt
+        | DataType::Int
+        | DataType::BigInt
+        | DataType::Float
+        | DataType::Uuid) => Some(kind.clone()),
+        _ => None,
+    }
 }
 
 fn instant(data_type: &DataType) -> Option<Instant> {

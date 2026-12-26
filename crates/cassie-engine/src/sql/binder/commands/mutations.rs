@@ -762,7 +762,7 @@ pub(in crate::sql::binder) fn bind_merge(
     Ok(statement)
 }
 
-pub(super) fn bind_merge_insert(
+pub(in crate::sql::binder) fn bind_merge_insert(
     columns: &mut [String],
     values: Option<&mut Vec<Expr>>,
     (schema, table): (&CollectionSchema, &str),

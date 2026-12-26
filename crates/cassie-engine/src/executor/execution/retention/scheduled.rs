@@ -1,3 +1,6 @@
+#[path = "scheduled/indexed.rs"]
+mod indexed;
+
 use super::super::{Cassie, QueryError};
 use super::ownership::RetentionOwner;
 use super::Attempt;
@@ -166,6 +169,22 @@ struct StagedRetentionRows {
     has_more: bool,
 }
 
+impl StagedRetentionRows {
+    fn new(cassie: &Cassie, last_row_id: Option<String>) -> Result<Self, QueryError> {
+        Ok(Self {
+            batch: cassie.new_statement_batch(None).map_err(QueryError::from)?,
+            children: super::super::dml_referential_actions::ChildRows::default(),
+            scanned: 0,
+            deleted: 0,
+            skipped: 0,
+            deleted_ids: Vec::new(),
+            expired: 0,
+            last_row_id,
+            has_more: false,
+        })
+    }
+}
+
 fn stage_and_publish_batch(
     cassie: &Cassie,
     mut metadata: RetentionPolicyMeta,
@@ -182,7 +201,10 @@ fn stage_and_publish_batch(
             "scheduled retention requires row storage".to_owned(),
         ));
     }
-    let staged = stage_retention_rows(cassie, &metadata, window.delete_before, controls)?;
+    let staged = match indexed::stage_rows(cassie, &metadata, window.delete_before, controls)? {
+        Some(staged) => staged,
+        None => stage_retention_rows(cassie, &metadata, window.delete_before, controls)?,
+    };
     let ids = staged.deleted_ids.iter().map(String::as_str);
     if let Some(rows) = cassie.blocked_rows(claim, &metadata.collection, ids, controls)? {
         return Ok(Attempt::Blocked(rows));
@@ -263,7 +285,6 @@ fn stage_retention_rows(
     delete_before: time::OffsetDateTime,
     controls: &QueryExecutionControls,
 ) -> Result<StagedRetentionRows, QueryError> {
-    let batch = cassie.new_statement_batch(None).map_err(QueryError::from)?;
     let start = metadata
         .pending_last_row_id
         .as_ref()
@@ -285,17 +306,7 @@ fn stage_retention_rows(
             &controls.storage_request(),
         )
         .map_err(QueryError::from)?;
-    let mut staged = StagedRetentionRows {
-        batch,
-        children: super::super::dml_referential_actions::ChildRows::default(),
-        scanned: 0,
-        deleted: 0,
-        skipped: 0,
-        deleted_ids: Vec::new(),
-        expired: 0,
-        last_row_id: metadata.pending_last_row_id.clone(),
-        has_more: false,
-    };
+    let mut staged = StagedRetentionRows::new(cassie, metadata.pending_last_row_id.clone())?;
     while staged.expired < BATCH_ROWS {
         let Some(accounted) = cursor
             .next_accounted_document(&cassie.midge, &controls.storage_request())

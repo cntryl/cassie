@@ -20,10 +20,13 @@ mod restart;
 use metadata::{BucketIdentity, TimeSeriesManifest};
 #[path = "time_series_indexes/controlled.rs"]
 mod controlled;
+#[path = "time_series_indexes/oldest.rs"]
+mod oldest;
 pub use controlled::{
     ControlledTimeSeriesDocumentScanOutcome, ControlledTimeSeriesDocumentScanReport,
     ControlledTimeSeriesIndexScanOutcome, ControlledTimeSeriesIndexScanReport,
 };
+pub use oldest::{OldestTimeSeriesEntries, OldestTimeSeriesEntriesOutcome};
 
 pub(crate) const INCOMPLETE_BUCKET_MEMBERSHIP: &str = "incomplete-bucket-membership";
 pub(crate) const DANGLING_BUCKET_MEMBERSHIP: &str = "dangling-bucket-membership";

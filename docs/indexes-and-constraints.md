@@ -540,6 +540,7 @@ Supported behavior:
 - Policy metadata persists and hydrates after restart.
 - `ALTER RETENTION POLICY ... RETAIN FOR ...` updates the retained duration.
 - Enforcement deletes rows older than `AT - duration` and skips missing or invalid timestamps with diagnostics.
+- A scheduled run (`DUE AT`) finds the expired rows through a time-series index on the policy's timestamp column when there is one, and reads no other rows. Rows without a timestamp are not in the index, so such a run does not count them as skipped. Without a usable index, and after a batch in which foreign keys keep most of the rows, the run scans the table.
 - Row blobs remain authoritative; deletion uses the normal document cleanup path so dependent index/vector/column state is refreshed.
 - `pg_catalog.pg_retention_policies` and runtime metrics expose state, deletes, skips, and errors.
 
@@ -575,7 +576,8 @@ Multi-column UNIQUE constraints:
 - `UNIQUE (a, b)` and `CONSTRAINT name UNIQUE (a, b)` reject a row only when the whole tuple `(a, b)` already exists. A row that shares only one of the columns is accepted, and a tuple that contains a NULL never conflicts. An unnamed constraint is named `<table>_<a>_<b>_key`, as in PostgreSQL.
 - The constraint is enforced through a unique scalar index with the constraint's name, created by `CREATE TABLE` or `ALTER TABLE ... ADD CONSTRAINT`. Adding the constraint fails if existing rows repeat a tuple. `DROP CONSTRAINT` drops the index. `DROP INDEX` on the backing index is refused. `DROP COLUMN` on one of its columns, or on a column in its `INCLUDE` list, drops the whole constraint.
 - `ON CONFLICT (a, b)` uses the constraint as its arbiter, with the target columns in any order.
-- A column can belong to only one UNIQUE constraint when either of the constraints spans several columns (for example `a INT UNIQUE` together with `UNIQUE (a, b)`, or `UNIQUE (a, b)` together with `UNIQUE (b, c)`). Such DDL is rejected rather than applied partially. A multi-column `PRIMARY KEY` is not supported.
+- A column can belong to several UNIQUE constraints and to the primary key, for example `a INT UNIQUE` together with `UNIQUE (a, b)`. Each constraint is enforced and listed in `pg_constraint`.
+- Builds before the fix of [#2417](https://github.com/cntryl/cassie/issues/2417) dropped the constraint of a single quoted column when a multi-column UNIQUE named it too, so such a table can hold duplicates. `SELECT "Code", count(*) FROM t GROUP BY "Code" HAVING count(*) > 1` finds them. Delete or change the extra rows, for example with `DELETE FROM t WHERE id NOT IN (SELECT min(id) FROM t GROUP BY "Code")`, and then add the constraint: `ALTER TABLE t ADD CONSTRAINT t_code UNIQUE ("Code")`. The last statement fails with `23505` while duplicates are left.
 
 Foreign key DDL lifecycle:
 

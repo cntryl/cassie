@@ -495,3 +495,63 @@ fn should_return_the_same_rows_from_unfiltered_hybrid_search_with_or_without_lim
     assert_eq!(unlimited.len(), 4, "every row is scored");
     assert_eq!(limited, unlimited);
 }
+
+/// Refs #2488. Each query runs without an index, with HNSW and with `IVFFlat`.
+#[test]
+fn should_run_ranked_vector_and_hybrid_reads_whose_condition_has_a_subquery() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE EXTENSION IF NOT EXISTS vector",
+        "CREATE TABLE d (k INT PRIMARY KEY, n INT, body TEXT, v VECTOR(2) NOT NULL)",
+        "INSERT INTO d VALUES (1, 5, 'a fox', '[1,0]'), (2, 6, 'fox fox', '[0.9,0]'), (3, 7, \
+         'fox dog', '[0,1]')",
+        "CREATE TABLE marks (mark INT)",
+        "INSERT INTO marks VALUES (1), (3)",
+        "CREATE INDEX d_b ON d USING fulltext (body)",
+    ]);
+    let conditions = [
+        ("k IN (SELECT mark FROM marks)", vec!["3", "1"]),
+        (
+            "EXISTS (SELECT 1 FROM marks m WHERE m.mark = d.n - 4)",
+            vec!["3", "1"],
+        ),
+        ("k = (SELECT max(mark) FROM marks)", vec!["3"]),
+        (
+            "k = (SELECT mark FROM marks m WHERE m.mark = d.n - 4)",
+            vec!["3", "1"],
+        ),
+    ];
+    let mut script = Vec::new();
+    for (change, tag) in [
+        ("SET search_path = public", "SET"),
+        (
+            "CREATE INDEX d_h ON d USING hnsw (v vector_l2_ops)",
+            "CREATE INDEX",
+        ),
+        ("DROP INDEX d_h", "DROP INDEX"),
+        (
+            "CREATE INDEX d_i ON d USING ivfflat (v vector_l2_ops) WITH (lists = 1)",
+            "CREATE INDEX",
+        ),
+    ] {
+        script.push(sql(change).completes(tag));
+        for (condition, rows) in &conditions {
+            let ranked = format!("SELECT k FROM d WHERE {condition} ORDER BY v <-> '[0,1]'");
+            script.push(sql(&format!("{ranked} LIMIT 5")).returns(rows));
+            script.push(sql(&format!("{ranked} LIMIT 1")).returns(&rows[..1]));
+            script.push(sql(&format!("{ranked} LIMIT 0")).returns_nothing());
+            let hybrid = format!(
+                "SELECT k FROM d WHERE search(body, 'fox') AND {condition} ORDER BY \
+                 hybrid_score(search_score(body, 'fox'), vector_score(v, '[0,1]')) DESC"
+            );
+            script.push(sql(&format!("{hybrid} LIMIT 5")).returns(rows));
+            script.push(sql(&format!("{hybrid} LIMIT 0")).returns_nothing());
+        }
+    }
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

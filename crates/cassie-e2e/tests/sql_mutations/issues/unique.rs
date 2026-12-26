@@ -264,3 +264,50 @@ fn should_refuse_an_update_that_duplicates_a_expression_index_key() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2417.
+#[test]
+fn should_list_a_unique_column_beside_a_composite_unique_over_it() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE q ("A" INT UNIQUE, b INT, UNIQUE ("A", b))"#,
+        "CREATE TABLE p (a INT UNIQUE, b INT, UNIQUE (a, b))",
+    ]);
+    let script = [
+        sql("SELECT count(*) FROM pg_constraint WHERE contype = 'u' AND conrelid = 'q'::regclass")
+            .returns(&["2"]),
+        sql("SELECT count(*) FROM pg_constraint WHERE contype = 'u' AND conrelid = 'p'::regclass")
+            .returns(&["2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2417. The steps of `docs/indexes-and-constraints.md`.
+#[test]
+fn should_repair_duplicates_before_a_unique_constraint_is_added() {
+    // Arrange
+    let mut database = Database::with(&[
+        r#"CREATE TABLE t (id INT PRIMARY KEY, "Code" INT, b INT, UNIQUE ("Code", b))"#,
+        "INSERT INTO t VALUES (1, 1, 1), (2, 1, 2), (3, 2, 1)",
+    ]);
+    let script = [
+        sql(r#"ALTER TABLE t ADD CONSTRAINT t_code UNIQUE ("Code")"#).fails("23505"),
+        sql(r#"SELECT "Code", count(*) FROM t GROUP BY "Code" HAVING count(*) > 1"#)
+            .returns(&["1|2"]),
+        sql(r#"DELETE FROM t WHERE id NOT IN (SELECT min(id) FROM t GROUP BY "Code")"#)
+            .completes("DELETE 1"),
+        sql(r#"ALTER TABLE t ADD CONSTRAINT t_code UNIQUE ("Code")"#).completes("ALTER TABLE"),
+        sql("INSERT INTO t VALUES (4, 2, 9)").fails("23505"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

@@ -1,7 +1,8 @@
 //! Source-local OID lookup without adopting another namespace's leaf type.
 
+use super::expressions::common;
 use super::expressions::oid;
-use super::{Fold, Summary};
+use super::{check_controls, Fold, Frame, ParameterAdmissionError, Summary};
 use crate::sql::{ast, binder, ColumnIdentifierPath};
 use crate::types::DataType;
 
@@ -54,6 +55,55 @@ impl Fold<'_, '_> {
             return None;
         }
         self.column_oid(context, &format!("{name}_oid")).map(|_| 26)
+    }
+
+    pub(super) fn values_columns(
+        &mut self,
+        rows: &[Vec<ast::Expr>],
+        frame: &Frame<'_>,
+    ) -> Result<(), ParameterAdmissionError> {
+        let width = rows.first().map_or(0, Vec::len);
+        // Transform every row before selecting common column types. In
+        // particular, repeated unknown parameters retain their creation OID
+        // until column coercion reports a conflicting demand as 42P08.
+        for column in 0..width {
+            let mut result = Summary::literal();
+            let mut typed = true;
+            for row in 0..rows.len() {
+                check_controls(self.controls)?;
+                let summary = self.summaries.values[frame.start + row * width + column];
+                if !summary.qualified {
+                    typed = false;
+                    break;
+                }
+                let next = if matches!(result.oid, 25 | 1042 | 1043)
+                    && matches!(summary.oid, 25 | 1042 | 1043)
+                {
+                    Some(result.oid)
+                } else {
+                    common(result, summary)
+                };
+                let Some(next) = next else {
+                    self.occurrences.values_types(result.oid, summary.oid)?;
+                    typed = false;
+                    break;
+                };
+                result = Summary::known(next);
+            }
+            if !typed {
+                continue;
+            }
+            // A column of unknown values only is `text`, as in PostgreSQL.
+            if matches!(result.oid, 0 | 705) {
+                result = Summary::known(25);
+            }
+            for row in 0..rows.len() {
+                check_controls(self.controls)?;
+                let summary = &mut self.summaries.values[frame.start + row * width + column];
+                self.occurrences.coerce(summary, result.oid, true)?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn column_oid(&self, context: usize, name: &str) -> Option<i32> {

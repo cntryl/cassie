@@ -71,11 +71,41 @@ pub(super) fn prepare(
     let projection_aliases = super::collect_projection_aliases(select);
     resolve_group_by_output_references(select, known_fields)?;
     super::grouping_indicator::validate(select)?;
+    read_grouped_order_outputs(select);
     group_qualified_order_keys(&mut select.group_by, &select.order);
     if !select.grouping_subtotal {
         expand_primary_key_dependent_columns(select, &projection_aliases, catalog, scope)?;
     }
     Ok(projection_aliases)
+}
+
+/// `ORDER BY v` names the output of `t.v AS v` or of a selected `t.v`. When the
+/// groups are keyed by `t.v`, a sorted group row is read by that spelling.
+fn read_grouped_order_outputs(select: &mut SelectStatement) {
+    for order in &mut select.order {
+        let Expr::Column(name) = &order.expr else {
+            continue;
+        };
+        if order.position.is_some()
+            || !ColumnIdentifierPath::parse(name).is_ok_and(|path| !path.is_qualified())
+        {
+            continue;
+        }
+        let key = ColumnIdentifierPath::reference_field_key(name);
+        let mut outputs = select
+            .projection
+            .iter()
+            .filter(|item| ColumnIdentifierPath::stored_field_key(&item.output_name()) == key);
+        let (Some(SelectItem::Column { name, alias: None }), None) =
+            (outputs.next(), outputs.next())
+        else {
+            continue;
+        };
+        let read = Expr::Column(name.clone());
+        if select.group_by.iter().any(|key| key.structurally_eq(&read)) {
+            order.expr = read;
+        }
+    }
 }
 
 /// `ORDER BY t.v` can name a column that `GROUP BY v` groups. A sorted group row

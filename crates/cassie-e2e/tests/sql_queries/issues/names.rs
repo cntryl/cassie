@@ -870,7 +870,9 @@ fn should_read_calculated_quoted_names_in_every_clause_as_well_as_in_writes() {
     let script = [
         sql(r#"SELECT s."My.Total" FROM (SELECT n * 2 AS "My.Total" FROM t) s ORDER BY s."My.Total""#).returns(&["14", "16"]),
         sql(r#"SELECT s."a total", count(*) FROM (SELECT n * 2 AS "a total" FROM t) s GROUP BY s."a total" ORDER BY "a total""#).returns(&["14|1", "16|1"]),
+        sql(r#"SELECT s."K.1", count(*) FROM (SELECT n * 2 AS "K.1" FROM t) s GROUP BY s."K.1" ORDER BY "K.1""#).returns(&["14|1", "16|1"]),
         sql(r#"SELECT a."Key" FROM (SELECT n + 1 AS "Key" FROM t) a JOIN (SELECT n + 1 AS "Key" FROM t) b ON a."Key" = b."Key" ORDER BY 1"#).returns(&["8", "9"]),
+        sql(r#"SELECT a."K.1", b."New V" FROM (SELECT n * 2 AS "K.1" FROM t) a JOIN (SELECT n * 2 AS "New V" FROM t) b ON a."K.1" = b."New V" ORDER BY a."K.1""#).returns(&["14|14", "16|16"]),
         sql(r#"SELECT s."Total", s.total FROM (SELECT n * 2 AS "Total", n * 3 AS total FROM t WHERE n = 7) s"#).names(&["Total", "total"]).returns(&["14|21"]),
         sql(r#"UPDATE w SET v = s."New V" FROM (SELECT n * 2 AS "K.1", n + 100 AS "New V" FROM t) s WHERE w.id = s."K.1""#).completes("UPDATE 2"),
         sql(r#"INSERT INTO w SELECT s."K.1", s."K.1" FROM (SELECT n * 2 AS "K.1" FROM t) s"#).completes("INSERT 0 2"),

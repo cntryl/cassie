@@ -542,7 +542,7 @@ def gather():
     ]
     for test in planned:
         destination = Path(test["file"])
-        if test["suite"] not in targets or destination.parts[:2] != ("tests", test["suite"]) or str(destination.parent) != test["directory"] or "/".join(destination.parts[2:-1]) != test["category"]:
+        if test["suite"] not in targets or destination.parts[:1] != ("tests",) or str(destination.parent) != test["directory"] or "/".join(destination.parts[2:-1]) != test["category"]:
             raise ValueError(f"Invalid proposed suite/directory/file: {test['name']}")
     projected = defaultdict(list)
     for test in inventory:

@@ -3,7 +3,7 @@
     "issue": 762,
     "name": "should_return_21000_given_a_multirow_scalar_subquery_when_its_value_is_requested",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/subqueries",
     "file": "tests/pgwire_extended/subqueries/cardinality.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -11,8 +11,8 @@
     "actual_test": "should_return_21000_given_a_multirow_scalar_subquery_when_its_value_is_requested",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::subqueries_cardinality::should_return_21000_given_a_multirow_scalar_subquery_when_its_value_is_requested"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::subqueries_cardinality::should_return_21000_given_a_multirow_scalar_subquery_when_its_value_is_requested"
       }
     ],
     "asserted_contract": "Table setup produces two rows; the multirow scalar expression expects SQLSTATE 21000 and the exact PostgreSQL cardinality message.",
@@ -37,7 +37,7 @@
     "issue": 762,
     "name": "should_return_42601_given_a_multicolumn_scalar_subquery_when_it_is_parsed",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/subqueries",
     "file": "tests/pgwire_extended/subqueries/width.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -45,8 +45,8 @@
     "actual_test": "should_return_42601_given_a_multicolumn_scalar_subquery_when_it_is_parsed",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::subqueries_width::should_return_42601_given_a_multicolumn_scalar_subquery_when_it_is_parsed"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::subqueries_width::should_return_42601_given_a_multicolumn_scalar_subquery_when_it_is_parsed"
       }
     ],
     "asserted_contract": "The table control returns one two-column row; the multi-column scalar expression expects SQLSTATE 42601 and the exact PostgreSQL width diagnostic.",
@@ -71,7 +71,7 @@
     "issue": 762,
     "name": "should_return_unknown_given_null_row_candidates_when_any_has_no_match",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/subqueries",
     "file": "tests/pgwire_extended/subqueries/quantified_rows.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -79,8 +79,8 @@
     "actual_test": "should_return_unknown_given_null_row_candidates_when_any_has_no_match",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::subqueries_quantified_rows::should_return_unknown_given_null_row_candidates_when_any_has_no_match"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::subqueries_quantified_rows::should_return_unknown_given_null_row_candidates_when_any_has_no_match"
       }
     ],
     "asserted_contract": "Row-valued ANY yields NULL when one candidate compares UNKNOWN and none compares true; Boolean OID 16.",
@@ -105,7 +105,7 @@
     "issue": 762,
     "name": "should_return_false_given_an_empty_row_subquery_when_any_is_evaluated",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/subqueries",
     "file": "tests/pgwire_extended/subqueries/quantified_rows.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -113,8 +113,8 @@
     "actual_test": "should_return_false_given_an_empty_row_subquery_when_any_is_evaluated",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::subqueries_quantified_rows::should_return_false_given_an_empty_row_subquery_when_any_is_evaluated"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::subqueries_quantified_rows::should_return_false_given_an_empty_row_subquery_when_any_is_evaluated"
       }
     ],
     "asserted_contract": "Row-valued ANY over an empty set yields false; Boolean OID 16.",
@@ -139,7 +139,7 @@
     "issue": 762,
     "name": "should_return_unknown_given_null_row_candidates_when_all_has_no_false_result",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/subqueries",
     "file": "tests/pgwire_extended/subqueries/quantified_rows.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -147,8 +147,8 @@
     "actual_test": "should_return_unknown_given_null_row_candidates_when_all_has_no_false_result",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::subqueries_quantified_rows::should_return_unknown_given_null_row_candidates_when_all_has_no_false_result"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::subqueries_quantified_rows::should_return_unknown_given_null_row_candidates_when_all_has_no_false_result"
       }
     ],
     "asserted_contract": "Row-valued ALL yields NULL when a candidate compares UNKNOWN and none compares false; Boolean OID 16.",
@@ -173,7 +173,7 @@
     "issue": 762,
     "name": "should_return_true_given_an_empty_row_subquery_when_all_is_evaluated",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/subqueries",
     "file": "tests/pgwire_extended/subqueries/quantified_rows.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -181,8 +181,8 @@
     "actual_test": "should_return_true_given_an_empty_row_subquery_when_all_is_evaluated",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::subqueries_quantified_rows::should_return_true_given_an_empty_row_subquery_when_all_is_evaluated"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::subqueries_quantified_rows::should_return_true_given_an_empty_row_subquery_when_all_is_evaluated"
       }
     ],
     "asserted_contract": "Row-valued ALL over an empty set yields true; Boolean OID 16.",
@@ -207,7 +207,7 @@
     "issue": 762,
     "name": "should_evaluate_once_given_an_uncorrelated_volatile_subquery_when_multiple_outer_rows_are_projected",
     "status": "existing_equivalent",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/subqueries",
     "file": "tests/pgwire_extended/subqueries/scalar_subqueries.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -215,8 +215,8 @@
     "actual_test": "should_evaluate_an_uncorrelated_volatile_scalar_subquery_once",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::scalar_subqueries::should_evaluate_an_uncorrelated_volatile_scalar_subquery_once"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::scalar_subqueries::should_evaluate_an_uncorrelated_volatile_scalar_subquery_once"
       }
     ],
     "asserted_contract": "Existing sequence assertions prove one nextval for all projected outer rows, then the next value is 2.",
@@ -241,7 +241,7 @@
     "issue": 762,
     "name": "should_evaluate_per_required_row_given_a_correlated_subquery_when_outer_rows_are_projected",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/subqueries",
     "file": "tests/pgwire_extended/subqueries/evaluation_count.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -249,8 +249,8 @@
     "actual_test": "should_evaluate_per_required_row_given_a_correlated_subquery_when_outer_rows_are_projected",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::subqueries_evaluation_count::should_evaluate_per_required_row_given_a_correlated_subquery_when_outer_rows_are_projected"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::subqueries_evaluation_count::should_evaluate_per_required_row_given_a_correlated_subquery_when_outer_rows_are_projected"
       }
     ],
     "asserted_contract": "Correlated nextval values are 2,3,4 for outer rows; next call is 5; result OIDs [23,20].",
@@ -275,7 +275,7 @@
     "issue": 762,
     "name": "should_release_resources_given_an_over_budget_subquery_when_execution_is_rejected",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/subqueries",
     "file": "tests/pgwire_extended/subqueries/resource_limits.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -283,8 +283,8 @@
     "actual_test": "should_release_resources_given_an_over_budget_subquery_when_execution_is_rejected",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::subqueries_resource_limits::should_release_resources_given_an_over_budget_subquery_when_execution_is_rejected"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::subqueries_resource_limits::should_release_resources_given_an_over_budget_subquery_when_execution_is_rejected"
       }
     ],
     "asserted_contract": "Two scalar-subquery rows fit configured cap; three rows reject without partial output; recovery query succeeds.",
@@ -309,7 +309,7 @@
     "issue": 762,
     "name": "should_cancel_without_partial_rows_given_a_running_subquery_when_cancel_request_arrives",
     "status": "existing_equivalent",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/subqueries",
     "file": "tests/pgwire_extended/subqueries/scalar_subqueries.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -317,8 +317,8 @@
     "actual_test": "should_accept_a_sleeping_scalar_subquery_before_canceling_without_partial_results",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::scalar_subqueries::should_accept_a_sleeping_scalar_subquery_before_canceling_without_partial_results"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::scalar_subqueries::should_accept_a_sleeping_scalar_subquery_before_canceling_without_partial_results"
       }
     ],
     "asserted_contract": "Existing test expects 57014, no partial rows, and same-session recovery; it is blocked because baseline is 42601.",
@@ -344,7 +344,7 @@
     "issue": 796,
     "name": "should_preserve_cast_chain_identity_given_binary_parameters_when_binary_results_are_requested",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "sql_grammar",
     "directory": "tests/pgwire_extended/grammar",
     "file": "tests/pgwire_extended/grammar/chained_cast_binary.rs",
     "execution_status": "passed_observed",
@@ -352,7 +352,7 @@
     "actual_test": "should_preserve_cast_chain_identity_given_binary_parameters_when_binary_results_are_requested",
     "instances": [
       {
-        "suite": "pgwire_extended",
+        "suite": "sql_grammar",
         "name": "pgwire_extended::grammar_chained_cast_binary::should_preserve_cast_chain_identity_given_binary_parameters_when_binary_results_are_requested"
       }
     ],
@@ -377,7 +377,7 @@
     "issue": 799,
     "name": "should_return_22025_given_a_valid_like_control_when_escape_contains_multiple_characters",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/patterns",
     "file": "tests/pgwire_extended/patterns/escape_errors.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -385,8 +385,8 @@
     "actual_test": "should_return_22025_given_a_valid_like_control_when_escape_contains_multiple_characters",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::patterns_escape_errors::should_return_22025_given_a_valid_like_control_when_escape_contains_multiple_characters"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::patterns_escape_errors::should_return_22025_given_a_valid_like_control_when_escape_contains_multiple_characters"
       }
     ],
     "asserted_contract": "Valid LIKE control is true; invalid multi-character escape expects SQLSTATE 22025, exact message and hint.",
@@ -411,7 +411,7 @@
     "issue": 799,
     "name": "should_return_22025_given_a_valid_similar_control_when_escape_contains_multiple_characters",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/patterns",
     "file": "tests/pgwire_extended/patterns/escape_errors.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -419,8 +419,8 @@
     "actual_test": "should_return_22025_given_a_valid_similar_control_when_escape_contains_multiple_characters",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::patterns_escape_errors::should_return_22025_given_a_valid_similar_control_when_escape_contains_multiple_characters"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::patterns_escape_errors::should_return_22025_given_a_valid_similar_control_when_escape_contains_multiple_characters"
       }
     ],
     "asserted_contract": "Valid SIMILAR TO control is true; invalid multi-character escape expects SQLSTATE 22025, exact message and hint.",
@@ -511,7 +511,7 @@
     "issue": 801,
     "name": "should_return_57014_given_cycle_recursion_has_started_when_cancel_request_arrives",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/ctes",
     "file": "tests/pgwire_extended/ctes/cancellation.rs",
     "execution_status": "failed_observed",
@@ -545,7 +545,7 @@
     "issue": 801,
     "name": "should_release_cycle_state_given_canceled_recursion_when_the_session_is_reused",
     "status": "existing_equivalent",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/ctes",
     "file": "tests/pgwire_extended/ctes/cancellation.rs",
     "execution_status": "failed_observed",
@@ -579,7 +579,7 @@
     "issue": 806,
     "name": "should_reject_retained_state_growth_given_an_ordered_set_aggregate_when_its_memory_budget_is_exceeded",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/aggregates/ordered_set",
     "file": "tests/pgwire_extended/aggregates/ordered_set/resources.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -587,8 +587,8 @@
     "actual_test": "should_reject_retained_state_growth_given_an_ordered_set_aggregate_when_its_memory_budget_is_exceeded",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::aggregates_ordered_set_resources::should_reject_retained_state_growth_given_an_ordered_set_aggregate_when_its_memory_budget_is_exceeded"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::aggregates_ordered_set_resources::should_reject_retained_state_growth_given_an_ordered_set_aggregate_when_its_memory_budget_is_exceeded"
       }
     ],
     "asserted_contract": "Small percentile_cont control succeeds; 50,000-row ordered-set input exceeds 4 KiB limit without partial results; recovery succeeds.",
@@ -613,7 +613,7 @@
     "issue": 806,
     "name": "should_cancel_without_partial_rows_given_an_ordered_set_aggregate_when_cancel_request_arrives",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/aggregates/ordered_set",
     "file": "tests/pgwire_extended/aggregates/ordered_set/resources.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -621,8 +621,8 @@
     "actual_test": "should_cancel_without_partial_rows_given_an_ordered_set_aggregate_when_cancel_request_arrives",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::aggregates_ordered_set_resources::should_cancel_without_partial_rows_given_an_ordered_set_aggregate_when_cancel_request_arrives"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::aggregates_ordered_set_resources::should_cancel_without_partial_rows_given_an_ordered_set_aggregate_when_cancel_request_arrives"
       }
     ],
     "asserted_contract": "Ordered-set cancellation expects 57014, no partial rows, and recovery after a valid small control.",
@@ -648,9 +648,9 @@
     "issue": 809,
     "name": "should_cancel_without_partial_rows_given_jsonpath_expansion_when_cancel_request_arrives",
     "status": "authored",
-    "suite": "pgwire_extended",
-    "directory": "tests/pgwire_extended/types/json/jsonpath",
-    "file": "tests/pgwire_extended/types/json/jsonpath/cancellation.rs",
+    "suite": "pgwire",
+    "directory": "tests/pgwire/types/json/jsonpath",
+    "file": "tests/pgwire/types/json/jsonpath/cancellation.rs",
     "execution_status": "not_run_after_test_refinement",
     "category": "types/json/jsonpath",
     "actual_test": "should_cancel_without_partial_rows_given_jsonpath_expansion_when_cancel_request_arrives",
@@ -683,7 +683,7 @@
     "issue": 810,
     "name": "should_return_jsonb_identity_given_a_timezone_sensitive_path_when_query_first_tz_matches",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/types/json",
     "file": "tests/pgwire_extended/types/json/jsonpath_timezone.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -691,8 +691,8 @@
     "actual_test": "should_return_jsonb_identity_given_a_timezone_sensitive_path_when_query_first_tz_matches",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::types_json_jsonpath_timezone::should_return_jsonb_identity_given_a_timezone_sensitive_path_when_query_first_tz_matches"
+        "suite": "pgwire",
+        "name": "pgwire_types_pgwire_extended::types_json_jsonpath_timezone::should_return_jsonb_identity_given_a_timezone_sensitive_path_when_query_first_tz_matches"
       }
     ],
     "asserted_contract": "PG18.6: jsonb_path_query_first_tz returns JSONB text `\"2024-11-03T01:30:00-04:00\"` for the matching datetime predicate.",
@@ -717,7 +717,7 @@
     "issue": 810,
     "name": "should_return_null_given_a_timezone_sensitive_path_when_query_first_tz_has_no_match",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/types/json",
     "file": "tests/pgwire_extended/types/json/jsonpath_timezone.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -725,8 +725,8 @@
     "actual_test": "should_return_null_given_a_timezone_sensitive_path_when_query_first_tz_has_no_match",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::types_json_jsonpath_timezone::should_return_null_given_a_timezone_sensitive_path_when_query_first_tz_has_no_match"
+        "suite": "pgwire",
+        "name": "pgwire_types_pgwire_extended::types_json_jsonpath_timezone::should_return_null_given_a_timezone_sensitive_path_when_query_first_tz_has_no_match"
       }
     ],
     "asserted_contract": "PG18.6: jsonb_path_query_first_tz returns SQL NULL when the timezone-aware predicate has no match.",
@@ -751,7 +751,7 @@
     "issue": 811,
     "name": "should_reject_string_agg_growth_given_a_memory_budget_when_more_values_arrive",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/aggregates/string_agg",
     "file": "tests/pgwire_extended/aggregates/string_agg/resources.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -759,8 +759,8 @@
     "actual_test": "should_reject_string_agg_growth_given_a_memory_budget_when_more_values_arrive",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::aggregates_string_agg_resources::should_reject_string_agg_growth_given_a_memory_budget_when_more_values_arrive"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::aggregates_string_agg_resources::should_reject_string_agg_growth_given_a_memory_budget_when_more_values_arrive"
       }
     ],
     "asserted_contract": "PG18.6 control length(string_agg(repeat(x,2),))=6 on three rows; target expects SQLSTATE 54000 when 50,000 retained 512-byte values exceed the 4,096-byte engine budget.",
@@ -785,7 +785,7 @@
     "issue": 811,
     "name": "should_cancel_string_agg_without_partial_output_given_retained_values_when_cancel_request_arrives",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/aggregates/string_agg",
     "file": "tests/pgwire_extended/aggregates/string_agg/resources.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -793,8 +793,8 @@
     "actual_test": "should_cancel_string_agg_without_partial_output_given_retained_values_when_cancel_request_arrives",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::aggregates_string_agg_resources::should_cancel_string_agg_without_partial_output_given_retained_values_when_cancel_request_arrives"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::aggregates_string_agg_resources::should_cancel_string_agg_without_partial_output_given_retained_values_when_cancel_request_arrives"
       }
     ],
     "asserted_contract": "PG18.6 control length(string_agg(repeat(x,2),))=6; same 50,000-row 512-byte aggregate input becomes observable as active before CancelRequest; expected 57014, no partial rows, then recovery value 47.",
@@ -820,7 +820,7 @@
     "issue": 811,
     "name": "should_reject_array_agg_growth_given_a_memory_budget_when_more_values_arrive",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/aggregates/array_agg",
     "file": "tests/pgwire_extended/aggregates/array_agg/resources.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -854,7 +854,7 @@
     "issue": 811,
     "name": "should_cancel_array_agg_without_partial_output_given_retained_values_when_cancel_request_arrives",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/aggregates/array_agg",
     "file": "tests/pgwire_extended/aggregates/array_agg/resources.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -862,8 +862,8 @@
     "actual_test": "should_cancel_array_agg_without_partial_output_given_retained_values_when_cancel_request_arrives",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::aggregates_array_agg_resources::should_cancel_array_agg_without_partial_output_given_retained_values_when_cancel_request_arrives"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::aggregates_array_agg_resources::should_cancel_array_agg_without_partial_output_given_retained_values_when_cancel_request_arrives"
       }
     ],
     "asserted_contract": "PG18.6 control cardinality(array_agg(repeat(x,2)))=3; the same 50,000-row 512-byte aggregate becomes active before CancelRequest; expected 57014 with no partial rows.",
@@ -889,7 +889,7 @@
     "issue": 811,
     "name": "should_reject_json_agg_growth_given_a_memory_budget_when_more_values_arrive",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/aggregates/json_agg",
     "file": "tests/pgwire_extended/aggregates/json_agg/resources.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -923,7 +923,7 @@
     "issue": 811,
     "name": "should_cancel_json_agg_without_partial_output_given_retained_values_when_cancel_request_arrives",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/aggregates/json_agg",
     "file": "tests/pgwire_extended/aggregates/json_agg/resources.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -931,8 +931,8 @@
     "actual_test": "should_cancel_json_agg_without_partial_output_given_retained_values_when_cancel_request_arrives",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::aggregates_json_agg_resources::should_cancel_json_agg_without_partial_output_given_retained_values_when_cancel_request_arrives"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::aggregates_json_agg_resources::should_cancel_json_agg_without_partial_output_given_retained_values_when_cancel_request_arrives"
       }
     ],
     "asserted_contract": "PG18.6 control length(json_agg(repeat(x,2))::text)=18; the same 50,000-row 512-byte aggregate is observed active before CancelRequest; expected 57014 with no partial rows.",
@@ -958,7 +958,7 @@
     "issue": 811,
     "name": "should_reject_jsonb_agg_growth_given_a_memory_budget_when_more_values_arrive",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/aggregates/jsonb_agg",
     "file": "tests/pgwire_extended/aggregates/jsonb_agg/resources.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -992,7 +992,7 @@
     "issue": 811,
     "name": "should_cancel_jsonb_agg_without_partial_output_given_retained_values_when_cancel_request_arrives",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/aggregates/jsonb_agg",
     "file": "tests/pgwire_extended/aggregates/jsonb_agg/resources.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -1000,8 +1000,8 @@
     "actual_test": "should_cancel_jsonb_agg_without_partial_output_given_retained_values_when_cancel_request_arrives",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::aggregates_jsonb_agg_resources::should_cancel_jsonb_agg_without_partial_output_given_retained_values_when_cancel_request_arrives"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::aggregates_jsonb_agg_resources::should_cancel_jsonb_agg_without_partial_output_given_retained_values_when_cancel_request_arrives"
       }
     ],
     "asserted_contract": "PG18.6 control length(jsonb_agg(repeat(x,2))::text)=18; the same 50,000-row 512-byte aggregate is observed active before CancelRequest; expected 57014 with no partial rows.",
@@ -1027,7 +1027,7 @@
     "issue": 811,
     "name": "should_reject_json_object_agg_growth_given_a_memory_budget_when_more_entries_arrive",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/aggregates/json_object_agg",
     "file": "tests/pgwire_extended/aggregates/json_object_agg/resources.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -1061,7 +1061,7 @@
     "issue": 811,
     "name": "should_cancel_json_object_agg_without_partial_output_given_retained_entries_when_cancel_request_arrives",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/aggregates/json_object_agg",
     "file": "tests/pgwire_extended/aggregates/json_object_agg/resources.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -1069,8 +1069,8 @@
     "actual_test": "should_cancel_json_object_agg_without_partial_output_given_retained_entries_when_cancel_request_arrives",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::aggregates_json_object_agg_resources::should_cancel_json_object_agg_without_partial_output_given_retained_entries_when_cancel_request_arrives"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::aggregates_json_object_agg_resources::should_cancel_json_object_agg_without_partial_output_given_retained_entries_when_cancel_request_arrives"
       }
     ],
     "asserted_contract": "PG18.6 control length(json_object_agg(key,repeat(x,2))::text)=38; the same 50,000 unique-key 512-byte aggregate is observed active before CancelRequest; expected 57014 with no partial rows.",
@@ -1096,7 +1096,7 @@
     "issue": 811,
     "name": "should_reject_jsonb_object_agg_growth_given_a_memory_budget_when_more_entries_arrive",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/aggregates/jsonb_object_agg",
     "file": "tests/pgwire_extended/aggregates/jsonb_object_agg/resources.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -1130,7 +1130,7 @@
     "issue": 811,
     "name": "should_cancel_jsonb_object_agg_without_partial_output_given_retained_entries_when_cancel_request_arrives",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/aggregates/jsonb_object_agg",
     "file": "tests/pgwire_extended/aggregates/jsonb_object_agg/resources.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -1138,8 +1138,8 @@
     "actual_test": "should_cancel_jsonb_object_agg_without_partial_output_given_retained_entries_when_cancel_request_arrives",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::aggregates_jsonb_object_agg_resources::should_cancel_jsonb_object_agg_without_partial_output_given_retained_entries_when_cancel_request_arrives"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::aggregates_jsonb_object_agg_resources::should_cancel_jsonb_object_agg_without_partial_output_given_retained_entries_when_cancel_request_arrives"
       }
     ],
     "asserted_contract": "PG18.6 control length(jsonb_object_agg(key,repeat(x,2))::text)=33; the same 50,000 unique-key 512-byte aggregate is observed active before CancelRequest; expected 57014 with no partial rows.",
@@ -1299,7 +1299,7 @@
     "issue": 816,
     "name": "should_preserve_uuid_binary_identity_given_inserted_and_updated_rows_when_storage_restarts",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/types/uuid_lsn",
     "file": "tests/pgwire_extended/types/uuid_lsn/restart.rs",
     "execution_status": "passed_observed",
@@ -1307,8 +1307,8 @@
     "actual_test": "should_preserve_uuid_binary_identity_given_inserted_and_updated_rows_when_storage_restarts",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::types_uuid_lsn_restart::should_preserve_uuid_binary_identity_given_inserted_and_updated_rows_when_storage_restarts"
+        "suite": "pgwire",
+        "name": "pgwire_types_pgwire_extended::types_uuid_lsn_restart::should_preserve_uuid_binary_identity_given_inserted_and_updated_rows_when_storage_restarts"
       }
     ],
     "asserted_contract": "See the linked test assertion references; no separate Cassie result is inferred.",
@@ -1332,7 +1332,7 @@
     "issue": 816,
     "name": "should_preserve_pg_lsn_binary_identity_given_inserted_and_updated_rows_when_storage_restarts",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/types/uuid_lsn",
     "file": "tests/pgwire_extended/types/uuid_lsn/restart.rs",
     "execution_status": "failed_observed",
@@ -1340,8 +1340,8 @@
     "actual_test": "should_preserve_pg_lsn_binary_identity_given_inserted_and_updated_rows_when_storage_restarts",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::types_uuid_lsn_restart::should_preserve_pg_lsn_binary_identity_given_inserted_and_updated_rows_when_storage_restarts"
+        "suite": "pgwire",
+        "name": "pgwire_types_pgwire_extended::types_uuid_lsn_restart::should_preserve_pg_lsn_binary_identity_given_inserted_and_updated_rows_when_storage_restarts"
       }
     ],
     "asserted_contract": "See the linked test assertion references; no separate Cassie result is inferred.",
@@ -1365,9 +1365,9 @@
     "issue": 904,
     "name": "should_preserve_polymorphic_identity_given_matching_anyelement_and_anyarray_arguments_when_a_statement_is_prepared",
     "status": "authored",
-    "suite": "pgwire_extended",
-    "directory": "tests/pgwire_extended/type_resolution",
-    "file": "tests/pgwire_extended/type_resolution/polymorphic.rs",
+    "suite": "pgwire",
+    "directory": "tests/pgwire/type_resolution",
+    "file": "tests/pgwire/type_resolution/polymorphic.rs",
     "execution_status": "failed_observed",
     "category": "type_resolution",
     "actual_test": "should_preserve_polymorphic_identity_given_matching_anyelement_and_anyarray_arguments_when_a_statement_is_prepared",
@@ -1398,9 +1398,9 @@
     "issue": 904,
     "name": "should_infer_polymorphic_identity_given_unknown_arguments_and_typed_siblings_when_a_statement_is_prepared",
     "status": "authored",
-    "suite": "pgwire_extended",
-    "directory": "tests/pgwire_extended/type_resolution",
-    "file": "tests/pgwire_extended/type_resolution/polymorphic.rs",
+    "suite": "pgwire",
+    "directory": "tests/pgwire/type_resolution",
+    "file": "tests/pgwire/type_resolution/polymorphic.rs",
     "execution_status": "failed_observed",
     "category": "type_resolution",
     "actual_test": "should_infer_polymorphic_identity_given_unknown_arguments_and_typed_siblings_when_a_statement_is_prepared",
@@ -1431,9 +1431,9 @@
     "issue": 904,
     "name": "should_reject_unresolved_polymorphic_identity_given_only_unknown_arguments_when_a_statement_is_prepared",
     "status": "authored",
-    "suite": "pgwire_extended",
-    "directory": "tests/pgwire_extended/type_resolution",
-    "file": "tests/pgwire_extended/type_resolution/polymorphic.rs",
+    "suite": "pgwire",
+    "directory": "tests/pgwire/type_resolution",
+    "file": "tests/pgwire/type_resolution/polymorphic.rs",
     "execution_status": "failed_observed",
     "category": "type_resolution",
     "actual_test": "should_reject_unresolved_polymorphic_identity_given_only_unknown_arguments_when_a_statement_is_prepared",
@@ -1464,9 +1464,9 @@
     "issue": 904,
     "name": "should_reject_conflicting_polymorphic_identity_given_incompatible_arguments_when_a_statement_is_prepared",
     "status": "authored",
-    "suite": "pgwire_extended",
-    "directory": "tests/pgwire_extended/type_resolution",
-    "file": "tests/pgwire_extended/type_resolution/polymorphic.rs",
+    "suite": "pgwire",
+    "directory": "tests/pgwire/type_resolution",
+    "file": "tests/pgwire/type_resolution/polymorphic.rs",
     "execution_status": "failed_observed",
     "category": "type_resolution",
     "actual_test": "should_reject_conflicting_polymorphic_identity_given_incompatible_arguments_when_a_statement_is_prepared",
@@ -1497,7 +1497,7 @@
     "issue": 904,
     "name": "should_reject_changed_result_types_given_a_prepared_statement_when_ddl_changes_its_output_type",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/type_resolution",
     "file": "tests/pgwire_extended/type_resolution/prepared_descriptors.rs",
     "execution_status": "failed_observed",
@@ -1505,8 +1505,8 @@
     "actual_test": "should_reject_changed_result_types_given_a_prepared_statement_when_ddl_changes_its_output_type",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::type_resolution_prepared_descriptors::should_reject_changed_result_types_given_a_prepared_statement_when_ddl_changes_its_output_type"
+        "suite": "pgwire",
+        "name": "pgwire_types_pgwire_extended::type_resolution_prepared_descriptors::should_reject_changed_result_types_given_a_prepared_statement_when_ddl_changes_its_output_type"
       }
     ],
     "asserted_contract": "See the linked test assertion references; no separate Cassie result is inferred.",
@@ -1530,7 +1530,7 @@
     "issue": 904,
     "name": "should_restore_prepared_resolution_given_rolled_back_catalog_ddl_when_a_statement_is_reused",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/type_resolution",
     "file": "tests/pgwire_extended/type_resolution/prepared_descriptors.rs",
     "execution_status": "failed_observed",
@@ -1538,8 +1538,8 @@
     "actual_test": "should_restore_prepared_resolution_given_rolled_back_catalog_ddl_when_a_statement_is_reused",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::type_resolution_prepared_descriptors::should_restore_prepared_resolution_given_rolled_back_catalog_ddl_when_a_statement_is_reused"
+        "suite": "pgwire",
+        "name": "pgwire_types_pgwire_extended::type_resolution_prepared_descriptors::should_restore_prepared_resolution_given_rolled_back_catalog_ddl_when_a_statement_is_reused"
       }
     ],
     "asserted_contract": "See the linked test assertion references; no separate Cassie result is inferred.",
@@ -1563,9 +1563,9 @@
     "issue": 908,
     "name": "should_preserve_money_binary_identity_given_inserted_and_updated_rows_when_storage_restarts",
     "status": "authored",
-    "suite": "pgwire_extended",
-    "directory": "tests/pgwire_extended/types/money",
-    "file": "tests/pgwire_extended/types/money/restart.rs",
+    "suite": "pgwire",
+    "directory": "tests/pgwire/types/money",
+    "file": "tests/pgwire/types/money/restart.rs",
     "execution_status": "failed_observed",
     "category": "types/money",
     "actual_test": "should_preserve_money_binary_identity_given_inserted_and_updated_rows_when_storage_restarts",
@@ -2015,11 +2015,11 @@
         "name": "compatibility::lifecycle::conversion_lifecycle::should_apply_encoding_conversion_given_a_sql_conversion_object_when_text_is_converted"
       }
     ],
-    "asserted_contract": "The named UTF8-to-LATIN1 conversion maps cafè to bytes 636166e8.",
+    "asserted_contract": "The named UTF8-to-LATIN1 conversion maps caf\u00e8 to bytes 636166e8.",
     "mapping_basis": "exact_test_present",
     "oracle": {
       "reference": "PostgreSQL 18.6",
-      "expected": "The named UTF8-to-LATIN1 conversion maps cafè to bytes 636166e8.",
+      "expected": "The named UTF8-to-LATIN1 conversion maps caf\u00e8 to bytes 636166e8.",
       "status": "assertion_encoded; no fresh per-case run in this static pass"
     },
     "prior_execution_status": "not_run_by_this_agent; awaiting serialized integrator Cargo lane",
@@ -2379,7 +2379,7 @@
     "issue": 823,
     "name": "should_cancel_without_partial_mutations_or_returning_rows_given_a_running_merge_when_cancel_request_arrives",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/mutations",
     "file": "tests/pgwire_extended/mutations/merge_cancellation.rs",
     "execution_status": "failed_observed",
@@ -2387,8 +2387,8 @@
     "actual_test": "should_cancel_without_partial_mutations_or_returning_rows_given_a_running_merge_when_cancel_request_arrives",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::mutations_merge_cancellation::should_cancel_without_partial_mutations_or_returning_rows_given_a_running_merge_when_cancel_request_arrives"
+        "suite": "pgwire",
+        "name": "pgwire_extended_pgwire_extended::mutations_merge_cancellation::should_cancel_without_partial_mutations_or_returning_rows_given_a_running_merge_when_cancel_request_arrives"
       }
     ],
     "asserted_contract": "MERGE cancellation expects 57014, no partial mutations/RETURNING rows, and recovery.",
@@ -2481,9 +2481,9 @@
     "issue": 834,
     "name": "should_preserve_returning_identity_given_binary_parameters_when_a_modifying_cte_executes",
     "status": "authored",
-    "suite": "pgwire_extended",
-    "directory": "tests/pgwire_extended/mutations/ctes",
-    "file": "tests/pgwire_extended/mutations/ctes/binary_returning.rs",
+    "suite": "pgwire",
+    "directory": "tests/pgwire/mutations/ctes",
+    "file": "tests/pgwire/mutations/ctes/binary_returning.rs",
     "execution_status": "failed_observed",
     "category": "mutations/ctes",
     "actual_test": "should_preserve_returning_identity_given_binary_parameters_when_a_modifying_cte_executes",
@@ -2515,9 +2515,9 @@
     "issue": 834,
     "name": "should_cancel_without_partial_mutations_or_returning_rows_given_a_modifying_cte_when_cancel_request_arrives",
     "status": "authored",
-    "suite": "pgwire_extended",
-    "directory": "tests/pgwire_extended/mutations/ctes",
-    "file": "tests/pgwire_extended/mutations/ctes/cancellation.rs",
+    "suite": "pgwire",
+    "directory": "tests/pgwire/mutations/ctes",
+    "file": "tests/pgwire/mutations/ctes/cancellation.rs",
     "execution_status": "failed_observed",
     "category": "mutations/ctes",
     "actual_test": "should_cancel_without_partial_mutations_or_returning_rows_given_a_modifying_cte_when_cancel_request_arrives",
@@ -2717,9 +2717,9 @@
     "issue": 913,
     "name": "should_cancel_without_partial_mutations_given_running_rule_actions_when_cancel_request_arrives",
     "status": "authored",
-    "suite": "pgwire_extended",
-    "directory": "tests/pgwire_extended/mutations",
-    "file": "tests/pgwire_extended/mutations/rule_cancellation.rs",
+    "suite": "pgwire",
+    "directory": "tests/pgwire/mutations",
+    "file": "tests/pgwire/mutations/rule_cancellation.rs",
     "execution_status": "failed_observed",
     "category": "mutations",
     "actual_test": "should_cancel_without_partial_mutations_given_running_rule_actions_when_cancel_request_arrives",
@@ -3668,7 +3668,7 @@
     "issue": 800,
     "name": "should_return_width_errors_given_a_valid_values_control_when_values_rows_have_different_arity",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "sql_grammar",
     "directory": "tests/pgwire_extended/grammar",
     "file": "tests/pgwire_extended/grammar/values_errors.rs",
     "execution_status": "failed_observed",
@@ -3676,7 +3676,7 @@
     "actual_test": "should_return_width_errors_given_a_valid_values_control_when_values_rows_have_different_arity",
     "instances": [
       {
-        "suite": "pgwire_extended",
+        "suite": "sql_grammar",
         "name": "pgwire_extended::grammar_values_errors::should_return_width_errors_given_a_valid_values_control_when_values_rows_have_different_arity"
       }
     ],
@@ -3701,7 +3701,7 @@
     "issue": 800,
     "name": "should_return_alias_count_errors_given_a_valid_values_control_when_too_many_aliases_are_declared",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "sql_grammar",
     "directory": "tests/pgwire_extended/grammar",
     "file": "tests/pgwire_extended/grammar/values_errors.rs",
     "execution_status": "failed_observed",
@@ -3709,7 +3709,7 @@
     "actual_test": "should_return_alias_count_errors_given_a_valid_values_control_when_too_many_aliases_are_declared",
     "instances": [
       {
-        "suite": "pgwire_extended",
+        "suite": "sql_grammar",
         "name": "pgwire_extended::grammar_values_errors::should_return_alias_count_errors_given_a_valid_values_control_when_too_many_aliases_are_declared"
       }
     ],
@@ -3734,7 +3734,7 @@
     "issue": 800,
     "name": "should_return_type_errors_given_a_valid_values_control_when_column_types_are_incompatible",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "sql_grammar",
     "directory": "tests/pgwire_extended/grammar",
     "file": "tests/pgwire_extended/grammar/values_errors.rs",
     "execution_status": "failed_observed",
@@ -3742,7 +3742,7 @@
     "actual_test": "should_return_type_errors_given_a_valid_values_control_when_column_types_are_incompatible",
     "instances": [
       {
-        "suite": "pgwire_extended",
+        "suite": "sql_grammar",
         "name": "pgwire_extended::grammar_values_errors::should_return_type_errors_given_a_valid_values_control_when_column_types_are_incompatible"
       }
     ],
@@ -3767,7 +3767,7 @@
     "issue": 800,
     "name": "should_return_missing_column_errors_given_valid_join_sources_when_using_names_an_absent_column",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "sql_grammar",
     "directory": "tests/pgwire_extended/grammar",
     "file": "tests/pgwire_extended/grammar/join_using_errors.rs",
     "execution_status": "failed_observed",
@@ -3800,7 +3800,7 @@
     "issue": 800,
     "name": "should_return_duplicate_column_errors_given_valid_join_sources_when_using_repeats_a_column",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "sql_grammar",
     "directory": "tests/pgwire_extended/grammar",
     "file": "tests/pgwire_extended/grammar/join_using_errors.rs",
     "execution_status": "failed_observed",
@@ -3833,7 +3833,7 @@
     "issue": 813,
     "name": "should_return_overload_errors_given_supported_math_controls_when_undefined_signatures_are_prepared",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/functions/math",
     "file": "tests/pgwire_extended/functions/math/overload_errors.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -3841,8 +3841,8 @@
     "actual_test": "should_return_overload_errors_given_supported_math_controls_when_undefined_signatures_are_prepared",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::functions_math_overload_errors::should_return_overload_errors_given_supported_math_controls_when_undefined_signatures_are_prepared"
+        "suite": "pgwire",
+        "name": "pgwire_types_pgwire_extended::functions_math_overload_errors::should_return_overload_errors_given_supported_math_controls_when_undefined_signatures_are_prepared"
       }
     ],
     "asserted_contract": "PG18.6 ROUND(float8,int), TRUNC(float8,int), and LOG(float8,float8) have no matching overload (42883); positive controls are unary float8 ROUND/TRUNC/LOG. Root serialized Cassie evidence: the controls currently fail earlier with 42601 unsupported function, so these signatures remain unqualified until their sibling path exists.",
@@ -3867,7 +3867,7 @@
     "issue": 813,
     "name": "should_return_22012_given_a_supported_div_control_when_the_divisor_is_zero",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/functions/math",
     "file": "tests/pgwire_extended/functions/math/overload_errors.rs",
     "execution_status": "not_run_after_test_refinement",
@@ -3875,8 +3875,8 @@
     "actual_test": "should_return_22012_given_a_supported_div_control_when_the_divisor_is_zero",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::functions_math_overload_errors::should_return_22012_given_a_supported_div_control_when_the_divisor_is_zero"
+        "suite": "pgwire",
+        "name": "pgwire_types_pgwire_extended::functions_math_overload_errors::should_return_22012_given_a_supported_div_control_when_the_divisor_is_zero"
       }
     ],
     "asserted_contract": "PG18.6 DIV(9,2)=4 with numeric OID 1700; DIV(9,0) raises 22012 `division by zero`. Root serialized Cassie evidence currently returns 42601 unsupported DIV for the control, so 22012 remains pending.",
@@ -3901,7 +3901,7 @@
     "issue": 816,
     "name": "should_return_operator_errors_given_supported_network_values_when_undefined_overloads_are_used",
     "status": "authored",
-    "suite": "pgwire_extended",
+    "suite": "pgwire",
     "directory": "tests/pgwire_extended/types/network",
     "file": "tests/pgwire_extended/types/network/operator_errors.rs",
     "execution_status": "failed_observed",
@@ -3909,8 +3909,8 @@
     "actual_test": "should_return_operator_errors_given_supported_network_values_when_undefined_overloads_are_used",
     "instances": [
       {
-        "suite": "pgwire_extended",
-        "name": "pgwire_extended::types_network_operator_errors::should_return_operator_errors_given_supported_network_values_when_undefined_overloads_are_used"
+        "suite": "pgwire",
+        "name": "pgwire_types_pgwire_extended::types_network_operator_errors::should_return_operator_errors_given_supported_network_values_when_undefined_overloads_are_used"
       }
     ],
     "asserted_contract": "PG18.6 MACADDR equality control returns true; `macaddr + macaddr` is undefined and raises 42883 with message `operator does not exist: macaddr + macaddr`.",

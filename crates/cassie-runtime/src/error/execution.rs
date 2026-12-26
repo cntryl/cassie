@@ -86,6 +86,9 @@ pub(super) fn execution_descriptor(message: &str) -> CassieErrorDescriptor {
     if message.starts_with("operator does not exist: ") {
         return bad_request_descriptor("42883", message.to_string());
     }
+    if message.starts_with("column reference \"") && message.ends_with("\" is ambiguous") {
+        return bad_request_descriptor("42702", message.to_string());
+    }
     if message.starts_with("could not identify an equality operator for type ") {
         return bad_request_descriptor("42883", message.to_string());
     }

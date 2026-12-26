@@ -39,13 +39,19 @@ pub(super) fn cast_source_type(
             .expression_type(expr)
             .filter(|source| *source == DataType::Timestamp);
     }
+    if *target == DataType::Uuid {
+        return types
+            .expression_type(expr)
+            .filter(|source| *source == DataType::Bytea);
+    }
     if let Some(DataType::Jsonb) = types.expression_type(expr) {
         return Some(DataType::Jsonb);
     }
     if *target == DataType::Bytea || crate::types::IntegerWidth::from_data_type(target).is_some() {
         return types.expression_type(expr).filter(|source| {
             (*target == DataType::Bytea
-                && crate::types::IntegerWidth::from_data_type(source).is_some())
+                && (*source == DataType::Uuid
+                    || crate::types::IntegerWidth::from_data_type(source).is_some()))
                 || (*source == DataType::Bytea
                     && crate::types::IntegerWidth::from_data_type(target).is_some())
         });

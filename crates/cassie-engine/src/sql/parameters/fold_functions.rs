@@ -645,6 +645,10 @@ impl Fold<'_, '_> {
                 continue;
             }
             let accepted = match oid {
+                // The role and the table can also be given by OID.
+                19 | 25 if metadata.id == functions::FunctionId::HasTablePrivilege => {
+                    matches!(summary.oid, 0 | 19 | 25 | 26 | 705 | 1042 | 1043 | 2205)
+                }
                 17 => matches!(summary.oid, 0 | 17 | 705),
                 // `name` has an implicit cast to `text`, as in PostgreSQL.
                 25 => matches!(summary.oid, 0 | 19 | 25 | 1042 | 1043 | 705),
@@ -899,11 +903,12 @@ impl Fold<'_, '_> {
         // until column coercion reports a conflicting demand as 42P08.
         for column in 0..width {
             let mut result = Summary::literal();
+            let mut typed = true;
             for row in 0..rows.len() {
                 check_controls(self.controls)?;
                 let summary = self.summaries.values[frame.start + row * width + column];
                 if !summary.qualified {
-                    result = Summary::unqualified();
+                    typed = false;
                     break;
                 }
                 let next = if matches!(result.oid, 25 | 1042 | 1043)
@@ -915,14 +920,15 @@ impl Fold<'_, '_> {
                 };
                 let Some(next) = next else {
                     self.occurrences.values_types(result.oid, summary.oid)?;
-                    result = Summary::unqualified();
+                    typed = false;
                     break;
                 };
                 result = Summary::known(next);
             }
-            if !result.qualified {
+            if !typed {
                 continue;
             }
+            // A column of unknown values only is `text`, as in PostgreSQL.
             if matches!(result.oid, 0 | 705) {
                 result = Summary::known(25);
             }

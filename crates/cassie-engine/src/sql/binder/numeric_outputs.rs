@@ -97,18 +97,33 @@ pub(crate) fn infer_plan_output_contract(
     };
     analyzer.check_controls()?;
     let fields = if let Some(command) = &logical.command {
-        let (table, returning) = match command {
-            LogicalCommand::Insert(statement) => (&statement.table, &statement.returning),
-            LogicalCommand::Update(statement) if !crate::executor::update_is_joined(statement) => {
-                (&statement.table, &statement.returning)
-            }
-            LogicalCommand::Delete(statement) if !crate::executor::delete_is_joined(statement) => {
-                (&statement.table, &statement.returning)
-            }
+        let (table, returning, images) = match command {
+            LogicalCommand::Insert(statement) => (
+                &statement.table,
+                &statement.returning,
+                statement.returning_aliases.as_ref(),
+            ),
+            LogicalCommand::Update(statement) if !crate::executor::update_is_joined(statement) => (
+                &statement.table,
+                &statement.returning,
+                statement.returning_aliases.as_ref(),
+            ),
+            LogicalCommand::Delete(statement) if !crate::executor::delete_is_joined(statement) => (
+                &statement.table,
+                &statement.returning,
+                statement.returning_aliases.as_ref(),
+            ),
             _ => return Ok(None),
         };
         let source = QuerySource::Collection(table.clone());
-        let source = analyzer.source(&source, &CteScope::new(), None)?;
+        let mut source = analyzer.source(&source, &CteScope::new(), None)?;
+        // `RETURNING` also names the old and the new row.
+        if let Some(schema) = catalog.get_schema(table) {
+            let rows = super::boolean_bindings::row_image_fields(&schema, images, false);
+            source
+                .lookup
+                .extend(rows.into_iter().map(OutputField::from_schema));
+        }
         analyzer.project(returning, &source.output, &source.lookup)?
     } else {
         // Mirrors plan_inspection::logical_plan_from_select in reverse.

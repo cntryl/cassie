@@ -612,11 +612,16 @@ impl Substitution<'_> {
                 // Carry the declared type, including for a SQL NULL, without
                 // converting the array or changing its bounds.
                 match self.outer.column_type(name) {
-                    Some(data_type) if matches!(data_type.flattened(), DataType::Array(_)) => {
+                    Some(data_type)
+                        if matches!(
+                            data_type.flattened(),
+                            DataType::Array(_) | DataType::Enum(_)
+                        ) =>
+                    {
                         Expr::Cast {
                             expr: Box::new(input),
                             data_type: data_type.clone(),
-                            source_type: None,
+                            source_type: Some(data_type.clone()),
                             identity: crate::sql::ast::CastIdentity::Carried,
                         }
                     }

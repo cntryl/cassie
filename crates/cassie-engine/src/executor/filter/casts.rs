@@ -140,6 +140,12 @@ fn bytea_integer_cast(
     target: &DataType,
     source: Option<&DataType>,
 ) -> Result<Option<ScalarValue>, QueryError> {
+    if *target == DataType::Bytea && source == Some(&DataType::Uuid) {
+        return super::bytea_casts::from_uuid(value).map(Some);
+    }
+    if *target == DataType::Uuid && source == Some(&DataType::Bytea) {
+        return super::bytea_casts::to_uuid(value).map(Some);
+    }
     if *target == DataType::Bytea {
         if let Some(width) = source.and_then(crate::types::IntegerWidth::from_data_type) {
             return super::bytea_casts::encode(value, width).map(Some);

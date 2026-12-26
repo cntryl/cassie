@@ -373,6 +373,25 @@ fn should_refuse_only_the_casts_that_postgresql_refuses() {
 
 /// Refs #2607.
 #[test]
+fn should_convert_between_uuid_and_sixteen_bytes() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT u::bytea::uuid FROM (SELECT '00000000-0000-0000-0000-00000000000a'::uuid AS u) s")
+            .returns(&["00000000-0000-0000-0000-00000000000a"]),
+        sql(r"SELECT '\x0102'::bytea::uuid").fails("22P03"),
+        sql("SELECT '{1,2}'::int[]::bytea").fails("42846"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2607.
+#[test]
 fn should_refuse_date_functions_over_text() {
     // Arrange
     let mut database = Database::with(&[]);

@@ -156,8 +156,9 @@ pub(crate) use execution::explain_filtered_strategy;
 pub(crate) use execution::rollup_rewrite_name_for_plan;
 pub(crate) use execution::vector_top_k_shape;
 pub(crate) use execution::{
-    mark_source_projections_stale_external, refresh_rollups_for_source_external,
-    refresh_rollups_for_source_with_report_external, sync_derived_maintenance_debt_external,
+    mark_source_projections_stale_external, mark_truncated_source_stale,
+    refresh_rollups_for_source_external, refresh_rollups_for_source_with_report_external,
+    sync_derived_maintenance_debt_external,
 };
 
 thread_local! {

@@ -36,6 +36,33 @@ fn canonical_digits(value: &str) -> Result<&str, QueryError> {
     value.strip_prefix("\\x").ok_or_else(invalid_bytea)
 }
 
+/// The sixteen bytes of a UUID.
+pub(super) fn from_uuid(value: &ScalarValue) -> Result<ScalarValue, QueryError> {
+    let ScalarValue::Str(text) = value else {
+        return Ok(ScalarValue::Null);
+    };
+    let uuid = crate::types::uuid_text::parse(text).ok_or_else(invalid_bytea)?;
+    Ok(ScalarValue::Str(format!("\\x{}", uuid.simple())))
+}
+
+/// A UUID from exactly sixteen bytes.
+pub(super) fn to_uuid(value: &ScalarValue) -> Result<ScalarValue, QueryError> {
+    let ScalarValue::Str(text) = value else {
+        return Ok(ScalarValue::Null);
+    };
+    let digits = canonical_digits(text)?;
+    let uuid = (digits.len() == 32)
+        .then(|| crate::types::uuid_text::parse(digits))
+        .flatten()
+        .ok_or_else(|| {
+            let error =
+                cassie_runtime::DiagnosticError::new("22P03", "invalid input length for type uuid")
+                    .with_detail(format!("Expected 16 bytes, got {}.", digits.len() / 2));
+            QueryError::Cassie(error.into())
+        })?;
+    Ok(ScalarValue::Str(uuid.hyphenated().to_string()))
+}
+
 const fn byte_width(width: IntegerWidth) -> usize {
     match width {
         IntegerWidth::I16 => 2,

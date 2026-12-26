@@ -181,6 +181,12 @@ impl Place<'_> {
             return Ok(Vec::new());
         };
         if outputs.fields.len() != targets.len() {
+            // `SET (a, b) = (SELECT ...)` is wrong also when it returns no row.
+            if outer.is_some() {
+                return Err(CassieError::Parse(
+                    "number of columns does not match number of values".into(),
+                ));
+            }
             return Ok(Vec::new());
         }
         let mut projection_widths = Vec::with_capacity(select.projection.len());
@@ -207,55 +213,65 @@ impl Place<'_> {
         })?;
         let are_declared = outer.is_none_or(ResultTypes::reads_relations)
             && reads_relations(&resolved.source, &|name| ctes.contains_key(name));
-        let mut casts = Vec::new();
-        for (output, ((field, target), origin)) in outputs
-            .fields
-            .into_iter()
-            .zip(targets)
-            .zip(origins)
-            .enumerate()
-        {
-            let Some(target) = target.as_ref().copied() else {
-                continue;
-            };
-            let source = field.data_type;
-            // ARRAY_AGG of fixed-width characters already contains the padded
-            // values. Its unbounded result uses text[] for storage.
-            if matches!(origin, OutputOrigin::Function(function) if function.name.eq_ignore_ascii_case("array_agg"))
-                && matches!(&source, DataType::Array(element) if matches!(element.as_ref(), DataType::Char { length: None }))
-                && matches!(target, DataType::Array(element) if **element == DataType::Text)
-            {
-                continue;
-            }
-            let is_certain = are_declared && origin.is_declared();
-            let untyped_literal = origin.is_untyped_literal();
-            if source == DataType::Null {
-                continue;
-            }
-            if let Some(target_type) = conversion(&source, target, is_certain)? {
-                casts.push(AssignedCast {
-                    output,
-                    source,
-                    target: target_type,
-                });
-                continue;
-            }
-            let assignable = assignment_casts::assignable(&source, target);
-            if !assignable && !untyped_literal {
-                return Err(assignment_error(target, &source));
-            }
-            if untyped_literal
-                || source != *target && !super::text_assignment::is_character(target) && assignable
-            {
-                casts.push(AssignedCast {
-                    output,
-                    source,
-                    target: target.clone(),
-                });
-            }
-        }
-        Ok(casts)
+        assigned_outputs(outputs, targets, origins, are_declared)
     }
+}
+
+/// The conversions of `outputs`, whose expressions are `origins`.
+fn assigned_outputs(
+    outputs: super::Schema,
+    targets: &[Option<&DataType>],
+    origins: Vec<OutputOrigin<'_>>,
+    are_declared: bool,
+) -> Result<Vec<AssignedCast>, CassieError> {
+    let mut casts = Vec::new();
+    for (output, ((field, target), origin)) in outputs
+        .fields
+        .into_iter()
+        .zip(targets)
+        .zip(origins)
+        .enumerate()
+    {
+        let Some(target) = target.as_ref().copied() else {
+            continue;
+        };
+        let source = field.data_type;
+        // ARRAY_AGG of fixed-width characters already contains the padded
+        // values. Its unbounded result uses text[] for storage.
+        if matches!(origin, OutputOrigin::Function(function) if function.name.eq_ignore_ascii_case("array_agg"))
+            && matches!(&source, DataType::Array(element) if matches!(element.as_ref(), DataType::Char { length: None }))
+            && matches!(target, DataType::Array(element) if **element == DataType::Text)
+        {
+            continue;
+        }
+        let is_certain = are_declared && origin.is_declared();
+        let untyped_literal = origin.is_untyped_literal();
+        if source == DataType::Null {
+            continue;
+        }
+        if let Some(target_type) = conversion(&source, target, is_certain)? {
+            casts.push(AssignedCast {
+                output,
+                source,
+                target: target_type,
+            });
+            continue;
+        }
+        let assignable = assignment_casts::assignable(&source, target);
+        if !assignable && !untyped_literal {
+            return Err(assignment_error(target, &source));
+        }
+        if untyped_literal
+            || source != *target && !super::text_assignment::is_character(target) && assignable
+        {
+            casts.push(AssignedCast {
+                output,
+                source,
+                target: target.clone(),
+            });
+        }
+    }
+    Ok(casts)
 }
 
 /// The parser wraps a parenthesized operand in SELECT * over the inner query.

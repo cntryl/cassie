@@ -33,7 +33,7 @@ impl StorageOverlay {
     }
 
     /// Storage identities of the tables cleared by a pending truncate.
-    pub(crate) fn truncated_relations(&self) -> impl Iterator<Item = u64> + '_ {
+    pub fn truncated_relations(&self) -> impl Iterator<Item = u64> + '_ {
         self.truncated_relations.iter().copied()
     }
 

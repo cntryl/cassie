@@ -34,7 +34,7 @@ pub(super) fn try_execute_analytical_projection(
     let QuerySource::Collection(source) = &plan.source else {
         return Ok(None);
     };
-    if session.is_some_and(|session| session.has_collection_changes(source)) {
+    if super::entrypoints::changed_in_transaction(cassie, session, source) {
         return Ok(None);
     }
     if cassie.catalog.is_materialized_projection(source)

@@ -410,7 +410,7 @@ pub(super) fn try_execute_rollup_query(
 
     // A rollup holds committed rows only: a session with uncommitted changes to
     // the source must read the table, whichever write path staged them.
-    if session.is_some_and(|session| session.has_collection_changes(source)) {
+    if super::entrypoints::changed_in_transaction(cassie, session, source) {
         cassie.runtime.record_rollup_fallback("session-changes");
         return Ok(None);
     }

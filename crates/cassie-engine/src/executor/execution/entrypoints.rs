@@ -277,6 +277,29 @@ pub(crate) fn mark_source_projections_stale_external(
     materialized_projection::mark_source_projections_stale(cassie, source)
 }
 
+/// Marks what is derived from a truncated table stale, once the truncation is
+/// published.
+pub(crate) fn mark_truncated_source_stale(cassie: &Cassie, source: &str) -> Result<(), QueryError> {
+    rollups::mark_source_rollups_stale(cassie, source)?;
+    materialized_projection::mark_source_projections_stale(cassie, source)
+}
+
+/// Whether the open transaction of `session` changed or truncated `source`, so
+/// that what is derived from the published rows does not answer for it.
+pub(super) fn changed_in_transaction(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    source: &str,
+) -> bool {
+    session.is_some_and(|session| {
+        session.has_collection_changes(source)
+            || cassie
+                .catalog
+                .collection_storage_id(source)
+                .is_some_and(|id| session.has_truncated(id))
+    })
+}
+
 pub(crate) fn sync_derived_maintenance_debt_external(
     cassie: &Cassie,
     source: &str,

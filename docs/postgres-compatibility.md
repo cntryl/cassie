@@ -348,6 +348,10 @@ SQL text is limited to 1 MiB, 100,000 lexical tokens, 128 levels of SQL nesting,
 
 `COPY ... FROM STDIN` and `RESTORE DATABASE ... FROM STDIN` follow the PostgreSQL copy-in contract. CSV `COPY FROM STDIN` supports `FORCE_NULL` and `FORCE_NOT_NULL` with `*` or a column list, including the implicit all-column target when the COPY column list is omitted. A force list that repeats a column fails with `42701`. An unquoted null marker remains SQL NULL unless its column is forced not-null; a quoted marker is text unless its column is forced null, and FORCE_NULL takes precedence when both options name a column. Force targets are checked before CopyInResponse: an existing but uncopied column fails with `42P10`, and an unknown column with `42703`. Explicit SQL NULL for a JSON/JSONB COPY field remains NULL even when that field has a default; omitted columns still receive defaults. A CSV `COPY` stream is applied as one atomic batch, so its buffered CopyData total is capped at 16 MiB per statement; exceeding it fails with `54000`. When the backend rejects a copy (a parse, bind, or authorization error, a CopyFail, an oversized stream, an unexpected message, or a rejected database image), it sends ErrorResponse and ReadyForQuery right away and silently drops any CopyData, CopyDone, or CopyFail the client is still sending, so the connection stays ready for the next query. Any such error inside an explicit transaction aborts it (ReadyForQuery status `E`). `BACKUP DATABASE ... TO STDOUT` announces a single text-format column in its CopyOutResponse.
 
+Binary `COPY FROM STDIN` accepts `CopyDone` at a row boundary, with or without
+the two-byte `-1` trailer. A partial row or data after the trailer rejects the
+whole import.
+
 Text `COPY FROM STDIN` accepts LF or CRLF, with one record ending per import.
 Mixing the two in ordinary records fails with `22P04` and applies no rows.
 An accepted standalone `\.` marker uses the established record ending and

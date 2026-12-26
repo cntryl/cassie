@@ -197,12 +197,10 @@ fn parse_binary_rows(
     let mut rows = Vec::new();
     loop {
         controls.check_interruption()?;
+        // CopyDone can end a binary stream between rows without a -1 trailer.
+        // A partial row still fails in the header or field decoder.
         if *cursor == payload.len() {
-            return Err(cassie_runtime::DiagnosticError::new(
-                "22P04",
-                "COPY binary payload is missing its trailer",
-            )
-            .into());
+            return Ok((rows, memory));
         }
         let Some(()) = validate_binary_row_header(payload, cursor, column_types.len())? else {
             return Ok((rows, memory));

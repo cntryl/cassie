@@ -577,7 +577,7 @@ fn should_keep_mixed_numeric_generic_arithmetic() {
         .expect("mixed numeric arithmetic result");
 
     // Assert
-    assert!(matches!(result, ScalarValue::Float(value) if value == 2.5));
+    assert!(matches!(result, ScalarValue::Float(value) if value.to_bits() == 2.5_f64.to_bits()));
 }
 
 #[test]

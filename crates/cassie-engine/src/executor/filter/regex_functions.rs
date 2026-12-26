@@ -25,6 +25,7 @@ pub(super) fn evaluate_expression<R: crate::executor::batch::RowAccess + ?Sized>
             | FunctionId::RegexpMatch
             | FunctionId::RegexpSplitToArray
             | FunctionId::RegexpSubstr
+            | FunctionId::RegexpInstr
             | FunctionId::SimilarToEscape
             | FunctionId::QuantifiedPattern
     ) {

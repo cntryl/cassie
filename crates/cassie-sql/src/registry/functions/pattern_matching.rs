@@ -111,6 +111,18 @@ pub(super) const FUNCTIONS: &[ScalarFunction] = &[
         FunctionArity::Range { min: 2, max: 6 },
         FunctionReturnType::Text,
     ),
+    scalar(
+        FunctionId::RegexpInstr,
+        "regexp_instr",
+        FunctionArity::Range { min: 2, max: 7 },
+        FunctionReturnType::Int,
+    ),
+    scalar(
+        FunctionId::RegexpInstr,
+        "pg_catalog.regexp_instr",
+        FunctionArity::Range { min: 2, max: 7 },
+        FunctionReturnType::Int,
+    ),
 ];
 
 #[cfg(test)]

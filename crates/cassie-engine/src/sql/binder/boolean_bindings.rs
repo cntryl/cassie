@@ -135,8 +135,20 @@ fn bind_merge_parameters(
             )?;
         }
         match &mut clause.action {
-            MergeAction::Update { assignments, .. } => {
-                validate_assignments(assignments, &[], &merge.table, &types, catalog, context)?
+            MergeAction::Update {
+                assignments,
+                row_subqueries,
+            } => {
+                validate_assignments(assignments, &[], &merge.table, &types, catalog, context)?;
+                for row in row_subqueries {
+                    boolean_contexts::validate_nested_statement(
+                        &mut row.query,
+                        &types,
+                        true,
+                        catalog,
+                        context,
+                    )?;
+                }
             }
             MergeAction::Insert {
                 columns, values, ..
@@ -170,20 +182,19 @@ fn refresh_mutation_source_types(
     context: &BindingContext,
     parameter_types: &[i32],
 ) -> Result<(), CassieError> {
-    let Some(query) = &source.query else {
-        return Ok(());
-    };
-    let QueryStatement::Select(select) = &query.statement else {
+    let Some(query) = source.query.as_deref_mut() else {
         return Ok(());
     };
     let types = ResultTypes::for_source_with_parameters(
-        &select.source,
-        &select.ctes,
+        &query.source,
+        &query.ctes,
         catalog,
         context,
         parameter_types,
-    )?;
-    for (field, item) in source.fields.iter_mut().zip(&select.projection) {
+    )?
+    .with_resolved_coalesce_domains(true);
+    boolean_contexts::validate_select_with_types(query, &types, catalog, context)?;
+    for (field, item) in source.fields.iter_mut().zip(&query.projection) {
         let SelectItem::Column { name, .. } = item else {
             continue;
         };

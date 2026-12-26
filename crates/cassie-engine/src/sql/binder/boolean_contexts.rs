@@ -967,7 +967,7 @@ fn canonicalize_boolean_pair(
 
 /// Validates a query inside an expression or a `WITH` list and returns the types
 /// that its expressions see.
-fn validate_nested_statement(
+pub(super) fn validate_nested_statement(
     statement: &mut super::ParsedStatement,
     outer: &ResultTypes,
     correlated: bool,

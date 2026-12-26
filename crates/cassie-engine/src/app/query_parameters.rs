@@ -15,20 +15,22 @@ use cassie_runtime::CassieError;
 mod admission;
 pub(super) use admission::{admit_parameter_types, prepare_bound_parameters};
 
+/// Returns the type of each parameter that was rewritten.
 pub(super) fn canonicalize_string_parameters(
     parsed: &ParsedStatement,
     cassie: &Cassie,
     session: &CassieSession,
     params: &mut [Value],
-) {
+) -> Vec<(usize, i32)> {
+    let mut contextual = Vec::new();
     if !params.iter().any(|value| matches!(value, Value::String(_))) {
-        return;
+        return contextual;
     }
     let oids = cassie.with_parameter_input_scope(session, |scope| {
         crate::sql::contextual_string_parameter_type_oids(parsed, &cassie.catalog, scope)
     });
     let temporal = session.binding_temporal_session().unwrap_or_default();
-    for (param, oid) in params.iter_mut().zip(oids) {
+    for (index, (param, oid)) in params.iter_mut().zip(oids).enumerate() {
         let Value::String(text) = param else {
             continue;
         };
@@ -52,8 +54,10 @@ pub(super) fn canonicalize_string_parameters(
         };
         if let Some(canonical) = canonical {
             *text = canonical;
+            contextual.push((index, oid));
         }
     }
+    contextual
 }
 
 /// Refuses a statement that names a parameter it has no value for, before any

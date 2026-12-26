@@ -1,6 +1,6 @@
 //! Retain supplied parameter identities before ordinary source binding.
 use crate::sql::ast::{
-    CteQuery, Expr, ParsedStatement, QuerySource, QueryStatement, SelectStatement,
+    CteQuery, Expr, ParsedStatement, QuerySource, QueryStatement, SelectItem, SelectStatement,
 };
 use cassie_runtime::CassieError;
 
@@ -31,9 +31,36 @@ fn select(query: &mut SelectStatement, oids: &[i32]) -> Result<(), CassieError> 
         }
     }
     if let Some(set) = &mut query.set {
+        set_operand(&mut query.projection, oids);
+        set_operand(&mut set.right.projection, oids);
         select(&mut set.right, oids)?;
     }
     Ok(())
+}
+
+/// A parameter with a numeric type of its own keeps it in a set operation. The
+/// operands then take their common type, not that of the other operand.
+fn set_operand(items: &mut [SelectItem], oids: &[i32]) {
+    for item in items {
+        let SelectItem::Expr { expr, .. } = item else {
+            continue;
+        };
+        let Expr::Param(index) = expr else {
+            continue;
+        };
+        let declared = oids
+            .get(*index)
+            .filter(|oid| matches!(oid, 16 | 20 | 21 | 23 | 700 | 701 | 1700))
+            .and_then(|oid| super::super::inference::data_type_for_parameter_oid(*oid));
+        if let Some(data_type) = declared {
+            *expr = Expr::Cast {
+                expr: Box::new(std::mem::replace(expr, Expr::Null)),
+                data_type,
+                source_type: None,
+                identity: crate::sql::ast::CastIdentity::Carried,
+            };
+        }
+    }
 }
 fn source(query: &mut QuerySource, oids: &[i32]) -> Result<(), CassieError> {
     match query {

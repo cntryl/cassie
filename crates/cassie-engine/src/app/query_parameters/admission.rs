@@ -62,10 +62,10 @@ pub(in crate::app) fn prepare_bound_parameters(
         database,
     );
     crate::app::enum_parameters::coerce_declared(&cassie.catalog, database, declared_oids, params)?;
-    let effective = super::effective_parameter_type_oids(params, &inference_oids);
+    let mut effective = super::effective_parameter_type_oids(params, &inference_oids);
     let reuse = (params.is_empty() && declared_oids.is_empty())
         .then(|| admission_context(cassie, session, sql_fingerprint));
-    let admitted = if reuse
+    let mut admitted = if reuse
         .as_ref()
         .is_some_and(|context| cassie.runtime.clean_admission_seen(context))
     {
@@ -88,7 +88,16 @@ pub(in crate::app) fn prepare_bound_parameters(
         }
         admitted
     };
-    super::canonicalize_string_parameters(statement, cassie, session, params);
+    let contextual = super::canonicalize_string_parameters(statement, cassie, session, params);
+    for (index, oid) in contextual {
+        // A string without a declared type is read as what it is compared with.
+        if matches!(inference_oids.get(index), None | Some(0 | 705)) {
+            effective[index] = oid;
+            if let Some(admitted) = &mut admitted {
+                admitted.set_type(index, oid);
+            }
+        }
+    }
     let bound =
         crate::sql::pagination::resolve_statement(statement, params, &inference_oids, controls)?;
     Ok((

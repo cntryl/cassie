@@ -97,6 +97,13 @@ impl AdmittedParameterTypes {
         self.binding_required
     }
 
+    /// Replaces the type of a parameter that the statement decides.
+    pub(crate) fn set_type(&mut self, index: usize, oid: i32) {
+        if let Some(own) = self.oids.get_mut(index) {
+            *own = oid;
+        }
+    }
+
     #[doc(hidden)]
     #[must_use]
     pub fn types(&self) -> &[i32] {

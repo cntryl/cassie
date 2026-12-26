@@ -102,6 +102,30 @@ pub(super) fn infer_expected(
     }
 }
 
+/// Gives parameters in an array constructor the element type of its write target.
+pub(super) fn infer_target(
+    function: &FunctionCall,
+    data_type: &DataType,
+    inference: &mut ParameterInference,
+) {
+    let (function, DataType::Array(element)) = (function, data_type.flattened()) else {
+        return;
+    };
+    if function.name != ARRAY_CONSTRUCTOR_FUNCTION {
+        return;
+    }
+    let array_type = DataType::Array(element.clone());
+    for argument in &function.args {
+        if let Expr::Function(inner) = argument {
+            if inner.name == ARRAY_CONSTRUCTOR_FUNCTION {
+                infer_target(inner, &array_type, inference);
+                continue;
+            }
+        }
+        infer_parameter_type_from_expected_expr(argument, element, inference);
+    }
+}
+
 fn element_type(
     element: &Expr,
     field_types: &FieldTypeMap,

@@ -3,8 +3,9 @@
 use super::array_elements;
 use super::inference::{
     infer_assignment_parameter_type_oids, infer_parameter_type_from_expected_expr,
-    infer_parameter_type_oids_expr, infer_parameter_type_oids_query,
-    infer_select_item_parameter_type_oids, infer_select_parameter_type_oids,
+    infer_parameter_type_from_write_target_expr, infer_parameter_type_oids_expr,
+    infer_parameter_type_oids_query, infer_select_item_parameter_type_oids,
+    infer_select_parameter_type_oids,
 };
 use super::ParameterInference;
 use crate::sql::{ast, field_type_for_column, field_type_map};
@@ -65,7 +66,7 @@ pub(super) fn infer_insert_parameter_type_oids(
         ast::InsertSource::Values(rows) => {
             for row in rows {
                 for (expr, field) in row.iter().zip(fields.iter()) {
-                    infer_parameter_type_from_expected_expr(expr, &field.data_type, oids);
+                    infer_parameter_type_from_write_target_expr(expr, &field.data_type, oids);
                     infer_parameter_type_oids_expr(expr, &field_types, catalog, oids);
                 }
             }
@@ -195,7 +196,7 @@ fn infer_inserted_output_parameter_type_oids(
             ast::SelectItem::Function { function, .. }
                 if function.name == ast::ARRAY_CONSTRUCTOR_FUNCTION =>
             {
-                array_elements::infer_expected(function, &field.data_type, oids);
+                array_elements::infer_target(function, &field.data_type, oids);
             }
             _ => {}
         }
@@ -242,7 +243,7 @@ pub(super) fn infer_update_parameter_type_oids(
                 })
         });
         if let Some(expected) = expected {
-            infer_parameter_type_from_expected_expr(expression, expected, oids);
+            infer_parameter_type_from_write_target_expr(expression, expected, oids);
         }
         infer_parameter_type_oids_expr(expression, &field_types, catalog, oids);
         if let Some(target) = statement

@@ -234,6 +234,8 @@ pub(crate) fn internal_char_columns(
 ) -> &'static [&'static str] {
     if query_source_is_relation(source, "pg_catalog.pg_class") {
         &["relkind", "relpersistence", "relreplident"]
+    } else if query_source_is_relation(source, "pg_catalog.pg_am") {
+        &["amtype"]
     } else if query_source_is_relation(source, "pg_catalog.pg_attribute") {
         &[
             "attidentity",

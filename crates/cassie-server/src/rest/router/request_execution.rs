@@ -11,7 +11,7 @@ use hyper::service::service_fn;
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use time::OffsetDateTime;
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio::task;
@@ -356,28 +356,35 @@ where
             .await
         })
     });
-    let (result, shutdown_requested) = {
-        let connection = http1::Builder::new()
-            .timer(TokioTimer::new())
-            .header_read_timeout(REST_HEADER_READ_TIMEOUT)
-            .max_buf_size(MAX_REST_HEADER_BYTES)
-            .serve_connection(
-                TokioIo::new(crate::transport::TimedWriteTransport::new(
-                    stream,
-                    write_timeout,
-                )),
-                service,
-            );
-        tokio::pin!(connection);
-        tokio::select! {
-            biased;
-            () = shutdown.wait() => {
-                connection.as_mut().graceful_shutdown();
-                (connection.await, true)
-            }
-            result = &mut connection => (result, false),
+    let mut connection = http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(REST_HEADER_READ_TIMEOUT)
+        .max_buf_size(MAX_REST_HEADER_BYTES)
+        .serve_connection(
+            TokioIo::new(crate::transport::TimedWriteTransport::new(
+                stream,
+                write_timeout,
+            )),
+            service,
+        );
+    let (result, shutdown_requested) = tokio::select! {
+        biased;
+        () = shutdown.wait() => {
+            Pin::new(&mut connection).graceful_shutdown();
+            ((&mut connection).await, true)
         }
+        result = &mut connection => (result, false),
     };
+    let mut stream = connection.into_parts().io.into_inner();
+    // Hyper drops the stream of an idle connection without closing it, which a
+    // TLS client reads as a truncated answer. After other errors, a response
+    // may be incomplete, and the client has to see that.
+    if result.as_ref().is_err_and(hyper::Error::is_timeout) {
+        if let Err(error) = stream.shutdown().await {
+            tracing::debug!(%error, "unable to close an idle rest connection");
+        }
+    }
+    drop(stream);
     tracing::trace!(
         target: "cassie::http_diagnostics",
         %peer, %listener, shutdown_requested, ?result,

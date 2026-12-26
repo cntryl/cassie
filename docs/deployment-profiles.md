@@ -11,6 +11,12 @@ Cloud deployments set `CASSIE_STORAGE_MODE=cloud`, choose one of the documented
 container, region, endpoint, and credentials. The default
 `CASSIE_STORAGE_CLOUD_DURABILITY=background` acknowledges local visibility and
 uploads asynchronously. Cassie rejects the retired `strict` setting at startup.
+A cloud commit does not wait for its upload. Inserts measured about the same in
+both modes on 2026-12-26 (4 CPUs, one client, local emulator). Cloud mode writes
+table files much earlier than local mode, and one-row updates and reads by key
+took two to three times as long once it had: 6 ms became 16 to 20 ms for an
+update, and 0.5 ms became 1.4 ms for a read
+([#2071](https://github.com/cntryl/cassie/issues/2071)).
 The complete provider matrix and
 credential sources are in [Environment Variables](environment-variables.md).
 

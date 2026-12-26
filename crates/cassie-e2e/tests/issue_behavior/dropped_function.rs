@@ -12,6 +12,10 @@ const WRITES: [&str; 3] = [
     "MERGE INTO t USING (SELECT f2() AS m) s ON t.id = 1 WHEN MATCHED THEN UPDATE SET v = s.m",
     "DELETE FROM t USING (SELECT f2() AS m) s WHERE t.id = 1 AND s.m = 9",
 ];
+const CONTROL_WRITES: [&str; 2] = [
+    "UPDATE t SET v = s.m FROM (SELECT max(v) AS m FROM src) s WHERE t.id = 1",
+    "UPDATE t SET v = s.m FROM (SELECT f2() AS m) s WHERE t.id = 1",
+];
 
 async fn prepare(fixture: &WireFixture) {
     let mut admin = fixture.connect().await;
@@ -80,5 +84,26 @@ fn should_refuse_a_waiting_write_whose_function_was_dropped_with_its_rights() {
     // Assert
     let unchanged: Rows = vec![vec![Some("1".to_owned())]];
     let expected = WRITES.map(|write| (write, (true, unchanged.clone())));
+    assert_eq!(outcomes, expected, "(write, (refused, values of t))");
+}
+
+/// Refs #2126.
+#[test]
+fn should_keep_builtin_and_existing_function_results_after_a_wait() {
+    // Arrange
+    let expected_value: Rows = vec![vec![Some("9".to_owned())]];
+
+    // Act
+    let outcomes = with_wire_fixture(|fixture| async move {
+        prepare(&fixture).await;
+        let mut outcomes = Vec::new();
+        for write in CONTROL_WRITES {
+            outcomes.push((write, outcome(&fixture, write, &[]).await));
+        }
+        outcomes
+    });
+
+    // Assert
+    let expected = CONTROL_WRITES.map(|write| (write, (false, expected_value.clone())));
     assert_eq!(outcomes, expected, "(write, (refused, values of t))");
 }

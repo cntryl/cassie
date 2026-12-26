@@ -1,8 +1,4 @@
 #[cfg(test)]
-#[path = "source_rows/jsonb_key_tests.rs"]
-mod jsonb_key_tests;
-
-#[cfg(test)]
 #[path = "source_rows/qualification_tests.rs"]
 mod qualification_tests;
 
@@ -610,7 +606,11 @@ pub(super) fn apply_set_operation(
         SetOperator::IntersectAll | SetOperator::ExceptAll => {
             typed::set(left, right, left_output_names, set.operator, controls)
         }
-        SetOperator::UnionAll => sort_union_all_rows(left, right, controls),
+        SetOperator::UnionAll => {
+            let mut rows = left;
+            rows.extend(right);
+            Ok(rows)
+        }
         SetOperator::Union => {
             let mut rows = left;
             rows.extend(right);
@@ -681,47 +681,6 @@ pub(super) fn apply_set_operation(
         "scalar_cte_materialization",
     );
     Ok(output)
-}
-
-fn sort_union_all_rows(
-    mut left: Vec<BatchRow>,
-    right: Vec<BatchRow>,
-    controls: &QueryExecutionControls,
-) -> Result<Vec<BatchRow>, QueryError> {
-    use crate::executor::semantic::SemanticValue;
-    use cassie_runtime::memory::retained::{add, mul};
-    use std::mem::size_of;
-    let count = add(left.len(), right.len())?;
-    let mut bytes = mul(
-        count,
-        add(
-            mul(2, size_of::<(SemanticKey, BatchRow)>())?,
-            size_of::<BatchRow>(),
-        )?,
-    )?;
-    for row in left.iter().chain(&right) {
-        super::check_timeout(controls)?;
-        bytes = add(bytes, mul(row.entries().len(), size_of::<SemanticValue>())?)?;
-        for (index, (_, value)) in row.entries().iter().enumerate() {
-            bytes = add(
-                bytes,
-                crate::executor::sort::accounting::conversion_bytes(
-                    value,
-                    row.data_types().get(index),
-                )?,
-            )?;
-        }
-    }
-    // Admit decorated tuples, key slots and stable-sort scratch before any new backing.
-    let _workspace = controls.reserve_query_memory(bytes)?;
-    left.extend(right);
-    let mut keyed = left
-        .into_iter()
-        .map(|row| Ok((row_signature(&row, controls)?, row)))
-        .collect::<Result<Vec<_>, QueryError>>()?;
-    keyed.sort_by(|(left, _), (right, _)| left.cmp(right));
-    super::check_timeout(controls)?;
-    Ok(keyed.into_iter().map(|(_, row)| row).collect())
 }
 
 fn set_signatures(

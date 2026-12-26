@@ -595,3 +595,35 @@ fn should_reject_text_in_generic_arithmetic_with_42883() {
         Err(QueryError::Cassie(error)) if error.sql_state() == "42883"
     ));
 }
+
+#[test]
+fn should_reject_text_division_before_zero_check() {
+    // Arrange
+    let left = ScalarValue::Str("not numeric".to_string());
+    let right = ScalarValue::Int(0);
+
+    // Act
+    let result = super::binary::binary_scalar(&left, &BinaryOp::Div, &right, None);
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(QueryError::Cassie(error)) if error.sql_state() == "42883"
+    ));
+}
+
+#[test]
+fn should_reject_boolean_division_before_zero_check() {
+    // Arrange
+    let left = ScalarValue::Bool(false);
+    let right = ScalarValue::Int(0);
+
+    // Act
+    let result = super::binary::binary_scalar(&left, &BinaryOp::Div, &right, None);
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(QueryError::Cassie(error)) if error.sql_state() == "42883"
+    ));
+}

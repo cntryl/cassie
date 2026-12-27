@@ -240,18 +240,14 @@ fn should_keep_null_projection_and_order_across_legacy_and_current_row_schemas()
         .iter()
         .map(|row| {
             let payload = &row.document().payload;
-            (
-                row.id(),
-                payload["value"].as_str(),
-                payload["amount"].as_i64(),
-            )
+            (row.id(), payload["value"].as_str(), payload.get("amount"))
         })
         .collect();
     assert_eq!(
         actual,
         [
-            ("d", Some("current-d"), None),
-            ("c", Some("snapshot-c"), Some(3)),
+            ("d", Some("current-d"), Some(&serde_json::Value::Null)),
+            ("c", Some("snapshot-c"), Some(&serde_json::json!(3))),
             ("b", Some("legacy-b"), None),
         ]
     );

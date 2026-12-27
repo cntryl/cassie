@@ -26,14 +26,6 @@ enum Attempt {
     Fallback(&'static str),
 }
 
-enum SelectedGroupScan {
-    Documents(
-        Vec<DocumentRef>,
-        cassie_core::request::RequestMemoryReservation,
-    ),
-    Fallback(&'static str),
-}
-
 pub(super) fn try_refresh_rollup(
     cassie: &Cassie,
     meta: &RollupMeta,
@@ -348,11 +340,26 @@ fn recompute_group(
     if expected_count < 0 {
         return Ok(RecomputedGroup::Fallback("rollup-count-underflow"));
     }
-    let (documents, _scan_memory) = match scan_selected_group(source, index, meta, group, controls)?
-    {
-        SelectedGroupScan::Documents(documents, memory) => (documents, memory),
-        SelectedGroupScan::Fallback(reason) => return Ok(RecomputedGroup::Fallback(reason)),
+    let mut scan = match scan_selected_group(source, index, meta, group, controls)? {
+        ControlledTimeSeriesDocumentScanOutcome::Native(report) => report,
+        ControlledTimeSeriesDocumentScanOutcome::Fallback(reason) => {
+            return Ok(RecomputedGroup::Fallback(reason));
+        }
     };
+    let source_documents_read = scan.documents.len();
+    scan.documents.retain(|document| {
+        meta.group_keys
+            .iter()
+            .zip(group.values())
+            .all(|(key, value)| {
+                document
+                    .payload
+                    .get(key)
+                    .and_then(serde_json::Value::as_str)
+                    == Some(value)
+            })
+    });
+    let documents = &scan.documents;
     let observed_count = i64::try_from(documents.len())
         .map_err(|_| QueryError::General("rollup count exceeds int8".to_string()))?;
     if observed_count != expected_count {
@@ -367,7 +374,7 @@ fn recompute_group(
             None
         }
     } else {
-        let payload = aggregate_group_payload(meta, group, &documents, aggregates)?;
+        let payload = aggregate_group_payload(meta, group, documents, aggregates)?;
         let id = super::stable_rollup_row_id(meta, &payload)?;
         let payload_bytes = super::rollup_payload::json_value_heap_size(&payload)?;
         let retained_bytes = id.capacity().checked_add(payload_bytes).ok_or_else(|| {
@@ -376,7 +383,7 @@ fn recompute_group(
         operation_memory.try_grow(retained_bytes)?;
         Some(DocumentWriteOp::Put { id, payload })
     };
-    let snapshot = snapshot_group(group)?;
+    let snapshot = snapshot_group(group, source_documents_read)?;
     let snapshot_bytes = snapshot
         .device
         .capacity()
@@ -473,7 +480,7 @@ fn scan_selected_group(
     meta: &RollupMeta,
     group: &GroupKey,
     controls: &QueryExecutionControls,
-) -> Result<SelectedGroupScan, QueryError> {
+) -> Result<ControlledTimeSeriesDocumentScanOutcome, QueryError> {
     let upper = group
         .bucket_seconds
         .checked_add(bucket_seconds(meta).expect("matched fixed UTC bucket"))
@@ -493,7 +500,9 @@ fn scan_selected_group(
         let Expr::Function(function) = crate::sql::parser::parse_expression(&aggregate.expression)
             .map_err(|error| QueryError::General(error.to_string()))?
         else {
-            return Ok(SelectedGroupScan::Fallback("unsupported-rollup-definition"));
+            return Ok(ControlledTimeSeriesDocumentScanOutcome::Fallback(
+                "unsupported-rollup-definition",
+            ));
         };
         if let Some(Expr::Column(field)) = function.args.first() {
             if field != "*" {
@@ -502,36 +511,16 @@ fn scan_selected_group(
         }
     }
     let fields = fields.into_iter().collect::<Vec<_>>();
-    match source.scan_bucket(
-        index,
-        &partition,
-        group.bucket_seconds,
-        upper,
-        &fields,
-        &controls.storage_request(),
-    )? {
-        ControlledTimeSeriesDocumentScanOutcome::Native(mut report) => {
-            report.documents.retain(|document| {
-                meta.group_keys
-                    .iter()
-                    .zip(group.values())
-                    .all(|(key, value)| {
-                        document
-                            .payload
-                            .get(key)
-                            .and_then(serde_json::Value::as_str)
-                            == Some(value)
-                    })
-            });
-            Ok(SelectedGroupScan::Documents(
-                report.documents,
-                report.memory,
-            ))
-        }
-        ControlledTimeSeriesDocumentScanOutcome::Fallback(reason) => {
-            Ok(SelectedGroupScan::Fallback(reason))
-        }
-    }
+    source
+        .scan_bucket(
+            index,
+            &partition,
+            group.bucket_seconds,
+            upper,
+            &fields,
+            &controls.storage_request(),
+        )
+        .map_err(QueryError::from)
 }
 
 fn aggregate_group_payload(
@@ -550,7 +539,10 @@ fn aggregate_group_payload(
     .map_err(QueryError::General)
 }
 
-fn snapshot_group(group: &GroupKey) -> Result<RollupGroupSnapshot, QueryError> {
+fn snapshot_group(
+    group: &GroupKey,
+    source_documents_read: usize,
+) -> Result<RollupGroupSnapshot, QueryError> {
     let bucket = time::OffsetDateTime::from_unix_timestamp(group.bucket_seconds)
         .map_err(|error| QueryError::General(error.to_string()))?
         .format(&time::format_description::well_known::Rfc3339)
@@ -558,6 +550,7 @@ fn snapshot_group(group: &GroupKey) -> Result<RollupGroupSnapshot, QueryError> {
     Ok(RollupGroupSnapshot {
         device: physical_partition(group).into_owned(),
         bucket,
+        source_documents_read,
     })
 }
 

@@ -333,6 +333,8 @@ pub struct RollupSnapshot {
 pub struct RollupGroupSnapshot {
     pub device: String,
     pub bucket: String,
+    /// Source documents fetched before filtering the complete grouping tuple.
+    pub source_documents_read: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]

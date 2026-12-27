@@ -338,7 +338,22 @@ pub(super) fn returning_types(
     let schema = catalog
         .get_schema(table)
         .ok_or_else(|| CassieError::CollectionNotFound(table.to_string()))?;
-    Ok(types.with_extra_fields(row_image_fields(&schema, aliases, merge)))
+    Ok(with_row_images(types, &schema, aliases, merge))
+}
+
+/// `types` with the fields a mutation row carries beyond its relations.
+pub(super) fn with_row_images(
+    types: ResultTypes,
+    schema: &CollectionSchema,
+    aliases: Option<&ReturningAliases>,
+    merge: bool,
+) -> ResultTypes {
+    let default_aliases = ReturningAliases::default();
+    let named = aliases.unwrap_or(&default_aliases);
+    types
+        .with_row_image(&named.old, schema)
+        .with_row_image(&named.new, schema)
+        .with_extra_fields(row_image_fields(schema, aliases, merge))
 }
 
 /// Fields a mutation row carries beyond its relations.

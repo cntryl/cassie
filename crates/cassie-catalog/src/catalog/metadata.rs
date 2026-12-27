@@ -623,7 +623,14 @@ impl Catalog {
             .get_mut(collection)
             .and_then(|schema| schema.fields.iter_mut().find(|field| field.name == name))
         {
-            field.data_type = data_type;
+            field.data_type = match data_type {
+                DataType::Domain(domain) => {
+                    let base = domain.base.clone();
+                    field.domain = Some(domain);
+                    base
+                }
+                data_type => data_type,
+            };
             self.bump_version();
         }
     }

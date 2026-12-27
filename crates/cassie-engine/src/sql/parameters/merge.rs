@@ -4,8 +4,8 @@
 
 use super::inference::{
     infer_assignment_parameter_type_oids, infer_parameter_type_from_expected_expr,
-    infer_parameter_type_oids_expr, infer_parameter_type_oids_query,
-    infer_select_item_parameter_type_oids,
+    infer_parameter_type_from_write_target_expr, infer_parameter_type_oids_expr,
+    infer_parameter_type_oids_query, infer_select_item_parameter_type_oids,
 };
 use super::ParameterInference;
 use crate::catalog::Catalog;
@@ -98,8 +98,9 @@ fn infer_inserted(
                 .and_then(|column| field_type_for_column(&target, column))
         };
         if let Some(expected) = expected {
-            infer_parameter_type_from_expected_expr(value, expected, oids);
+            infer_parameter_type_from_write_target_expr(value, expected, fields, catalog, oids);
+        } else {
+            infer_parameter_type_oids_expr(value, fields, catalog, oids);
         }
-        infer_parameter_type_oids_expr(value, fields, catalog, oids);
     }
 }

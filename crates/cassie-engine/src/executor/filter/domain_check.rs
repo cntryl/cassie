@@ -6,7 +6,7 @@ use super::{cast_scalar, eval_scalar_with_context, EvalContext, ScalarValue};
 use crate::executor::batch::BatchRow;
 use crate::executor::QueryError;
 use crate::types::domain::DOMAIN_VALUE_COLUMN;
-use crate::types::{DomainCheck, DomainType, Value};
+use crate::types::{DataType, DomainCheck, DomainType, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 use cassie_runtime::DiagnosticError;
@@ -43,19 +43,37 @@ fn general(message: String) -> QueryError {
     QueryError::Cassie(CassieError::from(DiagnosticError::new("XX000", message)))
 }
 
+/// Parses a CHECK of a domain over `base`, where the name of an enum `base` is a
+/// type.
+pub(crate) fn parse_check(
+    sql: &str,
+    base: &DataType,
+) -> Result<crate::sql::ast::Expr, crate::sql::SqlError> {
+    let DataType::Enum(base) = base else {
+        return crate::sql::parser::parse_expression(sql);
+    };
+    let base = base.clone();
+    let resolver = std::rc::Rc::new(move |raw: &str| {
+        let path = crate::sql::ColumnIdentifierPath::parse(raw).ok()?;
+        (path.final_name() == base.name).then(|| base.clone())
+    });
+    crate::sql::parser::with_enum_scope(resolver, || crate::sql::parser::parse_expression(sql))
+}
+
 /// Evaluates one CHECK constraint against `value`. A CHECK passes when its
-/// expression is true or NULL, as in PostgreSQL. `controls` give the clock and
-/// time zone of the statement.
+/// expression is true or NULL, as in PostgreSQL. A cast in it can name the enum
+/// `base`. `controls` give the clock and time zone of the statement.
 ///
 /// # Errors
 /// Returns an error when the stored expression no longer parses, is not
 /// boolean, or fails to evaluate.
 pub(crate) fn evaluate_check(
     check: &DomainCheck,
+    base: &DataType,
     value: &Value,
     controls: Option<&QueryExecutionControls>,
 ) -> Result<bool, QueryError> {
-    let expression = crate::sql::parser::parse_expression(&check.sql).map_err(|error| {
+    let expression = parse_check(&check.sql, base).map_err(|error| {
         general(format!(
             "domain constraint \"{}\" has an invalid expression: {error}",
             check.name
@@ -106,7 +124,7 @@ pub(crate) fn first_violation(
     let mut checks = domain.checks.iter().collect::<Vec<_>>();
     checks.sort_by(|left, right| left.name.cmp(&right.name));
     for check in checks {
-        if !evaluate_check(check, value, controls)? {
+        if !evaluate_check(check, &domain.base, value, controls)? {
             return Ok(Some(DomainViolation::Check(check.name.clone())));
         }
     }

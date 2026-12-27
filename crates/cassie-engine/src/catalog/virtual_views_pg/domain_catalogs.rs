@@ -52,7 +52,16 @@ pub(super) fn type_rows(catalog: &Catalog, current_database: Option<&str>) -> Ve
             replace(
                 &mut row,
                 "typdefault",
-                string("typdefault", default.sql.clone()),
+                string(
+                    "typdefault",
+                    default
+                        .value
+                        .as_ref()
+                        .and_then(|value| {
+                            crate::catalog::enum_types::default_expression(value, &metadata.base)
+                        })
+                        .unwrap_or_else(|| default.sql.clone()),
+                ),
             );
         }
         replace(&mut row, "typarray", int_value("typarray", array_oid));

@@ -175,6 +175,7 @@ mod domain_command;
 mod domain_schema_scope;
 mod domain_view_dependents;
 mod enum_command;
+mod enum_domains;
 mod enum_schema_scope;
 mod enum_views;
 mod extension_command;

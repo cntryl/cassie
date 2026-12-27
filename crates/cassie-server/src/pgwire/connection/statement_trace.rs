@@ -6,6 +6,7 @@ use crate::sql::ast::{
     TypeAction,
 };
 use crate::trace_context::finish_span;
+use cassie_runtime::controls::QueryExecutionControls;
 use opentelemetry::trace::{SpanContext, TraceContextExt as _};
 use tracing::Span;
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
@@ -26,7 +27,58 @@ pub(super) fn simple_statement_span(operation: &'static str) -> Span {
         db.system.name = DB_SYSTEM_NAME,
         db.operation.name = operation,
         db.response.status_code = tracing::field::Empty,
+        db.response.returned_rows = tracing::field::Empty,
+        cassie.query.source_path = tracing::field::Empty,
+        cassie.query.source_rows = tracing::field::Empty,
+        cassie.query.source_storage = tracing::field::Empty,
+        cassie.query.memory_peak_bytes = tracing::field::Empty,
+        cassie.query.memory_budget_bytes = tracing::field::Empty,
     )
+}
+
+pub(super) fn observe_simple_scan(
+    trace: &Span,
+    statement: &QueryStatement,
+    admission: Option<&crate::runtime::PgwireQueryAdmission>,
+) {
+    if !matches!(statement, QueryStatement::Select(_)) || trace.is_disabled() {
+        return;
+    }
+    if let Some(admission) =
+        admission.filter(|_| trace.context().span().span_context().is_sampled())
+    {
+        admission.observe_source_reads();
+    }
+}
+
+/// Adds the scan summary only after sending the corresponding fitted rows.
+pub(super) fn record_simple_scan_result(
+    trace: &Span,
+    controls: &QueryExecutionControls,
+    rows: usize,
+) {
+    let Some(source) = controls.statement_work().read_counts().source() else {
+        return;
+    };
+    trace.record("cassie.query.source_path", source.path.as_str());
+    trace.record("cassie.query.source_storage", source.storage_mode.as_str());
+    trace.record(
+        "cassie.query.source_rows",
+        i64::try_from(source.rows).unwrap_or(i64::MAX),
+    );
+    trace.record("db.response.returned_rows", diagnostic_count(rows));
+    trace.record(
+        "cassie.query.memory_peak_bytes",
+        diagnostic_count(controls.peak_query_memory_bytes()),
+    );
+    trace.record(
+        "cassie.query.memory_budget_bytes",
+        diagnostic_count(controls.query_memory_budget_bytes),
+    );
+}
+
+fn diagnostic_count(count: usize) -> i64 {
+    i64::try_from(count).unwrap_or(i64::MAX)
 }
 
 /// The span of one extended Execute. Its operation is recorded once the portal

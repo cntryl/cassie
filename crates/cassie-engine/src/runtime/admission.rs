@@ -17,6 +17,14 @@ pub struct PgwireQueryAdmission {
     pub(crate) worker: PgwireWorkerAdmission,
 }
 
+impl PgwireQueryAdmission {
+    /// Enable source observations on a statement admitted for a sampled trace.
+    #[doc(hidden)]
+    pub fn observe_source_reads(&self) {
+        self.controls.statement_work().observe_source_reads();
+    }
+}
+
 pub(crate) enum PgwireWorkerAdmission {
     Reserved(QueryWorkerPermit),
     CompleteTransaction,

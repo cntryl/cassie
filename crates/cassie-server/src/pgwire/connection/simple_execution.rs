@@ -275,7 +275,11 @@ async fn execute_simple_statement(
                 session,
                 result,
                 holds_tag,
-                (&cancellation_handle, &controls),
+                (
+                    &cancellation_handle,
+                    &controls,
+                    matches!(&parsed.statement, QueryStatement::Select(_)).then_some(trace),
+                ),
             )
             .await;
             match completion {
@@ -320,6 +324,11 @@ async fn run_simple_worker(
         Option<crate::runtime::PgwireQueryAdmission>,
     ),
 ) -> Result<(sorted_portal::Output, SimpleCompletion), CassieError> {
+    statement_trace::observe_simple_scan(
+        statement.trace,
+        &statement.parsed.statement,
+        admission.as_ref(),
+    );
     let SimpleStatement {
         sql,
         frontend_sql,
@@ -402,22 +411,31 @@ async fn write_statement_result(
     session: &CassieSession,
     result: sorted_portal::Output,
     holds_tag: bool,
-    (cancellation, controls): (
+    (cancellation, controls, trace): (
         &cassie_runtime::controls::QueryCancellationHandle,
         &cassie_runtime::controls::QueryExecutionControls,
+        Option<&tracing::Span>,
     ),
 ) -> Result<Option<OwnedFrameStorage>, Option<Box<PgWireError>>> {
     let tag = match result {
         sorted_portal::Output::Fitted(result) => {
             if !holds_tag {
-                return write_simple_query_result(write_half, result)
+                let rows = result.row_count();
+                write_simple_query_result(write_half, result)
                     .await
-                    .map(|()| None)
-                    .map_err(|error| result_pg_error(&error).map(Box::new));
+                    .map_err(|error| result_pg_error(&error).map(Box::new))?;
+                if let Some(trace) = trace {
+                    statement_trace::record_simple_scan_result(trace, controls, rows);
+                }
+                return Ok(None);
             }
-            write_simple_query_rows(write_half, &result)
+            let tag = write_simple_query_rows(write_half, &result)
                 .await
-                .map_err(|error| result_pg_error(&error).map(Box::new))?
+                .map_err(|error| result_pg_error(&error).map(Box::new))?;
+            if let Some(trace) = trace {
+                statement_trace::record_simple_scan_result(trace, controls, result.row_count());
+            }
+            tag
         }
         sorted_portal::Output::Spilled(reader) => {
             sorted_portal::write_simple(

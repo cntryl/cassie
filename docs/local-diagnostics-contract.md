@@ -218,6 +218,14 @@ uses the caller's trace ID and parent span ID within the existing sampling polic
 Cassie does not retain the context for later requests or export the comment as an
 attribute.
 
+When a sampled Simple Query sends its fitted SELECT rows, the statement span
+includes observations from any covered source cursor.
+`cassie.query.source_path`, `cassie.query.source_storage` and
+`cassie.query.source_rows` use the same boundaries as EXPLAIN ANALYZE.
+`db.response.returned_rows` counts the rows sent to the client.
+`cassie.query.memory_peak_bytes` and `cassie.query.memory_budget_bytes`
+describe that execution's admitted memory.
+
 Cassie advertises `cassie_traceparent=1` in a startup `ParameterStatus` message
 for clients that can send a per-execution parent with the extended protocol.
 Send any ordinary Parse first. Immediately before the intended Bind, send a

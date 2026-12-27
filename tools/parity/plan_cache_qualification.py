@@ -111,9 +111,16 @@ def run_cycles(reader: ClientCursor, writer: ClientCursor, cases: tuple[Query, .
                 trial.update(status="pass" if all(read["status"] == "pass" for read in reads)
                              else "read_failure", reads=reads)
 
-    writer.execute("SELECT id, state FROM projection_events ORDER BY id")
-    published = writer.fetchall()
-    problem = difference(published, tuple(expected_events))
+    verification = {"expected": expected_events}
+    try:
+        writer.execute("SELECT id, state FROM projection_events ORDER BY id")
+        published = writer.fetchall()
+    except Error as error:
+        verification.update(status="query_error", error=error_details(error))
+    else:
+        problem = difference(published, tuple(expected_events))
+        verification.update(status="mismatch" if problem else "pass",
+                            rows=published, difference=problem)
     summary = {}
     for query in cases:
         summary[query.name] = {}
@@ -129,8 +136,9 @@ def run_cycles(reader: ClientCursor, writer: ClientCursor, cases: tuple[Query, .
     return {"cycles": cycles, "summary": summary,
             "cache_counters": "sampled" if metrics else "unavailable on parity Docker transport",
             "retained_plan_bytes": "unavailable in Cassie metrics",
-            "writer_verification": {"rows": published, "expected": expected_events, "difference": problem},
-            "pass": problem is None and all(trial["status"] == "pass" for trial in cycles)}
+            "writer_verification": verification,
+            "pass": verification["status"] == "pass"
+            and all(trial["status"] == "pass" for trial in cycles)}
 
 
 def main() -> int:
@@ -157,7 +165,8 @@ def main() -> int:
             writer.execute("CREATE TABLE projection_events (id INTEGER PRIMARY KEY, state TEXT NOT NULL)")
             report.update(run_cycles(reader, writer, queries(workload), DEFAULT_CYCLES))
     except (Error, OSError, RuntimeError, SubprocessError) as error:
-        report.update(setup_or_transport_error=error_details(error))
+        report["pass"] = False
+        report["setup_or_transport_error"] = error_details(error)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, default=str) + "\n")
     return 0 if report["pass"] else 1

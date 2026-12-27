@@ -345,6 +345,52 @@ fn should_recount_visible_rows_when_a_legacy_marker_has_no_delta() {
 
 /// Refs #1630.
 #[test]
+fn should_count_legacy_rows_once_when_modern_keys_shadow_documents() {
+    // Arrange
+    let (midge, collection, relation) = covered_table(512);
+    let report = insert_pending(&midge, &collection, "late");
+    let generation = midge.collection_generation(&collection).unwrap();
+    write_hash_debt(&midge, &collection, generation);
+    let modern = Midge::row_key(relation, "seed-1");
+    let legacy = read_key(&midge, &collection, &modern).unwrap();
+    let mut tx = midge.begin_data_rw_tx_for(&collection).unwrap();
+    tx.put(Midge::doc_key(&collection, "seed-1"), legacy, None)
+        .unwrap();
+    tx.delete(modern).unwrap();
+    tx.put(Midge::doc_key(&collection, "seed-2"), vec![u8::MAX], None)
+        .unwrap();
+    tx.commit(midge.write_options_buffered()).unwrap();
+
+    // Act
+    midge
+        .refresh_replayable_sql_maintenance_after_commit(
+            &collection,
+            report.row_delta,
+            &report.changed_ids,
+            relation,
+        )
+        .unwrap();
+
+    // Assert
+    let hashes = midge
+        .projection_metadata(&collection)
+        .unwrap()
+        .unwrap()
+        .hashes;
+    assert_eq!(midge.scan_documents(&collection).unwrap().len(), 513);
+    assert_eq!(hashes.root.row_count, 513);
+    assert_eq!(
+        hashes.root.state,
+        crate::catalog::ProjectionVerificationState::Stale
+    );
+    assert!(midge.root_hash(&collection).unwrap().is_none());
+    assert!(!midge
+        .has_projection_hash_maintenance_debt(&collection)
+        .unwrap());
+}
+
+/// Refs #1630.
+#[test]
 fn should_retire_overlapping_stale_debt_after_a_zero_delta_update() {
     // Arrange
     let (midge, collection, relation) = covered_table(512);

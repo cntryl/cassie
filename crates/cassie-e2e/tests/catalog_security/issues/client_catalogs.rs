@@ -290,6 +290,123 @@ fn should_preserve_catalog_tableoid_ownership_through_joins() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2546.
+#[test]
+fn should_return_the_default_acl_alongside_explicit_schema_grants_for_pg_dump() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE ROLE acl_reader",
+        "GRANT USAGE ON SCHEMA public TO acl_reader",
+    ]);
+    let script = [
+        sql("SELECT n.tableoid, n.oid, n.nspname, n.nspowner, n.nspacl,
+                    acldefault('n', n.nspowner) AS acldefault FROM pg_namespace n")
+        .succeeds(),
+        sql("SELECT n.tableoid, n.oid, n.nspname, n.nspowner, n.nspacl,
+                    acldefault('n', n.nspowner) AS acldefault
+             FROM pg_namespace n WHERE n.nspname = 'public'")
+        .names(&[
+            "tableoid",
+            "oid",
+            "nspname",
+            "nspowner",
+            "nspacl",
+            "acldefault",
+        ])
+        .types(&[26, 26, 19, 26, 1009, 1009])
+        .returns(&["2615|2200|public|10|{acl_reader=U/root}|{root=UC/root}"]),
+        sql("SELECT pg_catalog.acldefault($1, $2)")
+            .bind(&["n", "10"])
+            .parameter_types(&[25, 26])
+            .types(&[1009])
+            .returns(&["{root=UC/root}"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2546.
+#[test]
+fn should_render_postgres_default_privileges_for_each_supported_object_kind() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let statement = sql(
+        "SELECT kind, pg_catalog.acldefault(kind, current_user::regrole::oid)
+                        FROM (VALUES ('c'), ('r'), ('s'), ('d'), ('f'), ('l'), ('L'), ('n'),
+                                     ('p'), ('t'), ('F'), ('S'), ('T')) AS kinds(kind)
+                        ORDER BY kind",
+    )
+    .types(&[25, 1009])
+    .returns(&[
+        "F|{root=U/root}",
+        "L|{root=rw/root}",
+        "S|{root=U/root}",
+        "T|{=U/root,root=U/root}",
+        "c|{}",
+        "d|{=Tc/root,root=CTc/root}",
+        "f|{=X/root,root=X/root}",
+        "l|{=U/root,root=U/root}",
+        "n|{root=UC/root}",
+        "p|{root=sA/root}",
+        "r|{root=arwdDxtm/root}",
+        "s|{root=rwU/root}",
+        "t|{root=C/root}",
+    ]);
+
+    // Act
+    let differences = database.differences(&[statement]);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2546.
+#[test]
+fn should_render_default_acl_role_labels() {
+    // Arrange
+    let mut database =
+        Database::with(&[r#"CREATE ROLE "Mixed.role""#, r#"CREATE ROLE "MixedRole""#]);
+    let script = [
+        sql(r#"SELECT acldefault('n', '"Mixed.role"'::regrole::oid)"#)
+            .returns(&[r#"{"\"Mixed.role\"=UC/\"Mixed.role\""}"#]),
+        sql(r#"SELECT acldefault('n', '"MixedRole"'::regrole::oid)"#)
+            .returns(&["{MixedRole=UC/MixedRole}"]),
+        sql("SELECT acldefault('r', 4294967295::oid), acldefault('r', 0::oid)")
+            .returns(&["{4294967295=arwdDxtm/4294967295}|{=arwdDxtm/0}"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2546.
+#[test]
+fn should_handle_default_acl_input_boundaries() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT acldefault(NULL::text, 10::oid), acldefault('n', NULL::oid)")
+            .types(&[1009, 1009])
+            .returns(&["NULL|NULL"]),
+        sql("SELECT acldefault('z', 10::oid)")
+            .fails("XX000")
+            .with_error_field('M', "unrecognized object type abbreviation: z"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2586.
 #[test]
 fn should_answer_the_statements_that_dbt_sends() {

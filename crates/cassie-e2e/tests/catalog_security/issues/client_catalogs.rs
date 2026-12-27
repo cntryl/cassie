@@ -162,6 +162,104 @@ fn should_answer_the_first_catalog_query_of_pg_dump() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2546.
+#[test]
+fn should_resolve_typed_tableoid_on_supported_base_catalogs() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql(
+            "SELECT n.tableoid, n.oid FROM pg_catalog.pg_namespace AS n WHERE n.nspname = 'public'",
+        )
+        .names(&["tableoid", "oid"])
+        .types(&[26, 26])
+        .returns(&["2615|2200"]),
+        sql("SELECT tableoid FROM pg_namespace WHERE nspname = 'public'")
+            .names(&["tableoid"])
+            .types(&[26])
+            .returns(&["2615"]),
+        sql("SELECT pg_namespace.tableoid FROM pg_catalog.pg_namespace WHERE nspname = 'public'")
+            .types(&[26])
+            .returns(&["2615"]),
+        sql("SELECT tableoid FROM pg_proc LIMIT 1")
+            .types(&[26])
+            .returns(&["1255"]),
+        sql("SELECT a.tableoid FROM pg_attribute a LIMIT 1")
+            .types(&[26])
+            .returns(&["1249"]),
+        sql("SELECT tableoid FROM pg_catalog.pg_tables LIMIT 1").fails("42703"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2546.
+#[test]
+fn should_export_catalog_tableoid_only_when_explicitly_projected() {
+    // Arrange
+    let mut database = Database::with(&["CREATE EXTENSION vector"]);
+    let namespace_columns = ["oid", "nspname", "nspowner", "nspacl"];
+    let script = [
+        sql("SELECT * FROM pg_catalog.pg_namespace WHERE 1 = 0")
+            .names(&namespace_columns)
+            .returns_nothing(),
+        sql("SELECT n.* FROM pg_catalog.pg_namespace AS n WHERE 1 = 0")
+            .names(&namespace_columns)
+            .returns_nothing(),
+        sql("SELECT d.tableoid FROM (SELECT * FROM pg_namespace) d LIMIT 1").fails("42703"),
+        sql("SELECT d.tableoid FROM (SELECT n.tableoid FROM pg_namespace n) d LIMIT 1")
+            .names(&["tableoid"])
+            .types(&[26])
+            .returns(&["2615"]),
+        sql("SELECT d.tableoid FROM (SELECT * FROM pg_class) d LIMIT 1")
+            .types(&[26])
+            .returns(&["1259"]),
+        sql("SELECT d.tableoid FROM (SELECT * FROM pg_type) d LIMIT 1")
+            .types(&[26])
+            .returns(&["1247"]),
+        sql("SELECT d.tableoid FROM (SELECT * FROM pg_extension) d LIMIT 1")
+            .types(&[26])
+            .returns(&["3079"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2546.
+#[test]
+fn should_preserve_catalog_tableoid_ownership_through_joins() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT tableoid FROM pg_namespace n, pg_proc p LIMIT 1").fails("42702"),
+        sql("SELECT tableoid FROM pg_namespace CROSS JOIN pg_class LIMIT 1").fails("42702"),
+        sql("SELECT n.tableoid, p.tableoid
+             FROM pg_namespace n LEFT JOIN pg_proc p ON p.oid = 0::oid
+             WHERE n.nspname = 'public'")
+        .types(&[26, 26])
+        .returns(&["2615|NULL"]),
+        sql("SELECT n.tableoid, p.tableoid
+             FROM pg_namespace n LEFT JOIN pg_proc p ON p.oid = 870::oid
+             WHERE n.nspname = 'public'")
+        .types(&[26, 26])
+        .returns(&["2615|1255"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2586.
 #[test]
 fn should_answer_the_statements_that_dbt_sends() {

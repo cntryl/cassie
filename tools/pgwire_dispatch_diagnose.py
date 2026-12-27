@@ -1,0 +1,164 @@
+"""Compare checked simple and extended pgwire requests on an isolated Linux server."""
+
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import platform
+from threading import Event
+from time import perf_counter_ns
+from urllib.request import urlopen
+
+SWITCH_FIELDS = ("voluntary_ctxt_switches", "nonvoluntary_ctxt_switches")
+PROTOCOLS = ("simple", "extended")
+QUERY = b"SELECT 1"
+
+
+def thread_switches(tasks: Path) -> dict[tuple[int, int], tuple[int, int]]:
+    """Read Linux task counters keyed by thread ID and start time."""
+    counts = {}
+    for task in tasks.iterdir():
+        # The executable name can contain spaces and closing parentheses.
+        start_time = int((task / "stat").read_text().rsplit(")", 1)[1].split()[19])
+        status = dict(line.split(":", 1) for line in (task / "status").read_text().splitlines())
+        voluntary, involuntary = (int(status[field]) for field in SWITCH_FIELDS)
+        counts[(int(task.name), start_time)] = voluntary, involuntary
+    if not counts:
+        raise ValueError("no Linux server thread counters found")
+    return counts
+
+
+def switch_delta(before: dict, after: dict) -> tuple[int, int]:
+    if before.keys() != after.keys():
+        raise ValueError("server thread identities changed during the arm")
+    voluntary = involuntary = 0
+    for identity, (old_voluntary, old_involuntary) in before.items():
+        new_voluntary, new_involuntary = after[identity]
+        if new_voluntary < old_voluntary or new_involuntary < old_involuntary:
+            raise ValueError(f"thread {identity[0]} counter went backwards")
+        voluntary += new_voluntary - old_voluntary
+        involuntary += new_involuntary - old_involuntary
+    return voluntary, involuntary
+
+
+def runtime_metrics(url: str) -> dict:
+    with urlopen(url, timeout=5) as response:
+        metrics = json.load(response)["pgwire"]
+    return {
+        "workers": {label: totals["workers"]
+                    for label, totals in metrics["worker_observations"].items()},
+        "admission": metrics["query_worker_admission"],
+    }
+
+
+def counter_delta(before: dict, after: dict) -> dict:
+    totals = {key: after.get(key, 0) - before.get(key, 0)
+              for key in sorted(before.keys() | after.keys())}
+    if any(value < 0 for value in totals.values()):
+        raise ValueError("runtime observation counter went backwards")
+    return {key: value for key, value in totals.items() if value}
+
+
+def query(connection, protocol: str) -> None:
+    from psycopg.pq import ExecStatus
+
+    pq = connection.pgconn
+    # Both libpq entry points send the same SQL and request a text result.
+    result = pq.exec_(QUERY) if protocol == "simple" else pq.exec_params(QUERY, [])
+    if result.status != ExecStatus.TUPLES_OK:
+        raise ValueError(f"{protocol} request failed with libpq status {result.status}")
+    if (result.ntuples, result.nfields, result.get_value(0, 0)) != (1, 1, b"1"):
+        raise ValueError(f"{protocol} request returned an unexpected result")
+
+
+def client_samples(connection, protocol: str, samples: int, start: Event) -> list[int]:
+    start.wait()
+    result = []
+    for _ in range(samples):
+        sent = perf_counter_ns()
+        query(connection, protocol)
+        result.append(perf_counter_ns() - sent)
+    return result
+
+
+def measure(pool, connections, protocol: str, samples: int, tasks: Path, metrics_url: str) -> dict:
+    start = Event()
+    before_metrics = runtime_metrics(metrics_url)
+    before_switches = thread_switches(tasks)
+    pending = [pool.submit(client_samples, connection, protocol, samples, start)
+               for connection in connections]
+    beginning = perf_counter_ns()
+    start.set()
+    latencies = [future.result() for future in pending]
+    elapsed = perf_counter_ns() - beginning
+    after_switches = thread_switches(tasks)
+    after_metrics = runtime_metrics(metrics_url)
+    voluntary, involuntary = switch_delta(before_switches, after_switches)
+    return {
+        "protocol": protocol,
+        "requests": sum(map(len, latencies)),
+        "elapsed_ns": elapsed,
+        "client_latencies_ns": latencies,
+        "voluntary_switches": voluntary,
+        "involuntary_switches": involuntary,
+        "server_threads": len(before_switches),
+        "completed_blocking_workers": counter_delta(before_metrics["workers"], after_metrics["workers"]),
+        "query_worker_admission": counter_delta(before_metrics["admission"], after_metrics["admission"]),
+    }
+
+
+def positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("expected a positive integer")
+    return value
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pid", type=positive, required=True, help="dedicated Linux Cassie PID")
+    parser.add_argument("--revision", required=True, help="exact Cassie source or binary identity")
+    parser.add_argument("--metrics-url", required=True, help="the same server's HTTP /metrics endpoint")
+    parser.add_argument("--clients", type=positive, default=1)
+    parser.add_argument("--requests", type=positive, default=200, help="requests per client and arm")
+    parser.add_argument("--warmup", type=positive, default=20)
+    parser.add_argument("--pairs", type=positive, default=4)
+    parser.add_argument("--protocols", nargs=2, choices=PROTOCOLS, default=PROTOCOLS)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if platform.system() != "Linux":
+        parser.error("run in the Linux PID namespace of the dedicated server")
+    if not (dsn := os.environ.get("CASSIE_DISPATCH_DSN")):
+        parser.error("CASSIE_DISPATCH_DSN is required")
+
+    from psycopg import Connection
+
+    tasks = Path(f"/proc/{args.pid}/task")
+    with ExitStack() as stack:
+        connections = [stack.enter_context(Connection.connect(dsn, autocommit=True))
+                       for _ in range(args.clients)]
+        pool = stack.enter_context(ThreadPoolExecutor(max_workers=args.clients))
+        for pair in range(args.pairs):
+            protocols = args.protocols if pair % 2 == 0 else tuple(reversed(args.protocols))
+            for protocol in protocols:
+                warm = Event()
+                warm.set()
+                list(pool.map(lambda conn: client_samples(conn, protocol, args.warmup, warm),
+                              connections))
+                evidence = measure(pool, connections, protocol, args.requests, tasks, args.metrics_url)
+                evidence["pair"] = pair + 1
+                with args.output.open("a") as output:
+                    output.write(json.dumps({
+                        **evidence,
+                        "revision": args.revision,
+                        "server_pid": args.pid,
+                        "host": platform.uname()._asdict(),
+                    }) + "\n")
+
+
+if __name__ == "__main__":
+    main()

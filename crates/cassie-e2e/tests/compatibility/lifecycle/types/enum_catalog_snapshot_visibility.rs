@@ -58,8 +58,6 @@ async fn observe_enum_catalog_snapshot_case(
         .query_one(&select, &[])
         .await
         .expect("read the enum output and catalog label before the rename");
-    // Cassie runs DDL only as a standalone Query, so the writer transaction is
-    // three Query messages instead of one multi-statement batch.
     for statement in [
         "BEGIN".to_owned(),
         format!("ALTER TYPE {type_name} RENAME VALUE 'old' TO 'new'"),

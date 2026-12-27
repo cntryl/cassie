@@ -372,7 +372,7 @@ fn should_commit_added_literal_default_backfill_without_other_staged_writes() {
 }
 
 #[test]
-fn should_reject_mixed_simple_query_ddl_before_execution() {
+fn should_undo_the_ddl_of_a_simple_query_that_fails() {
     // Arrange
     let runtime = current_thread_runtime();
     runtime.block_on(async {
@@ -400,18 +400,18 @@ fn should_reject_mixed_simple_query_ddl_before_execution() {
                 &[],
             )
             .await
-            .expect("read the catalog after the rejected Simple Query")
+            .expect("read the catalog after the failed Simple Query")
             .get(0);
         let recovered_value: i32 = client
             .query_one("SELECT 1", &[])
             .await
-            .expect("read after the preflight rejection")
+            .expect("read after the failure")
             .get(0);
 
         // Assert
         drop(client);
         server.shutdown(connection).await;
-        assert_eq!(mixed_query_sqlstate.as_deref(), Some("0A000"));
+        assert_eq!(mixed_query_sqlstate.as_deref(), Some("23505"));
         assert_eq!(table_count, 0);
         assert_eq!(recovered_value, 1);
     });

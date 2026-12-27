@@ -8,10 +8,7 @@ use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::CassieError;
 
 #[must_use]
-pub fn is_indexed_table_batch(statements: &[ParsedStatement]) -> bool {
-    let [table, index] = statements else {
-        return false;
-    };
+pub fn is_indexed_table_batch(table: &ParsedStatement, index: &ParsedStatement) -> bool {
     matches!(
         (&table.statement, &index.statement),
         (QueryStatement::CreateTable(table), QueryStatement::CreateIndex(index))
@@ -62,7 +59,7 @@ impl Cassie {
                     self.parse_statement_for_session(Some(&session), &statements[0])?,
                     self.parse_statement_for_session(Some(&session), &statements[1])?,
                 ];
-                if !is_indexed_table_batch(&parsed) {
+                if !is_indexed_table_batch(&parsed[0], &parsed[1]) {
                     return Err(CassieError::Unsupported(
                         "batch requires CREATE TABLE and its scalar CREATE INDEX".into(),
                     ));

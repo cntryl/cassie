@@ -8,6 +8,16 @@ use super::CassieSession;
 use crate::sql::ast::TransactionModes;
 use cassie_runtime::CassieError;
 
+/// What an implicit transaction holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum ImplicitScope {
+    /// One statement, which may publish by itself.
+    #[default]
+    Statement,
+    /// Every statement of one message or of one `DO` block.
+    Block,
+}
+
 impl CassieSession {
     #[cfg(test)]
     #[doc(hidden)]
@@ -35,6 +45,19 @@ impl CassieSession {
     #[must_use]
     pub fn is_implicit_transaction(&self) -> bool {
         self.transaction.lock().implicit
+    }
+
+    /// Lets the open implicit transaction hold several statements, so that no
+    /// schema statement in it publishes by itself.
+    #[doc(hidden)]
+    pub fn begin_implicit_block(&self) {
+        self.transaction.lock().implicit_scope = ImplicitScope::Block;
+    }
+
+    /// Whether the open transaction holds one statement only.
+    pub(crate) fn is_statement_transaction(&self) -> bool {
+        let transaction = self.transaction.lock();
+        transaction.implicit && transaction.implicit_scope == ImplicitScope::Statement
     }
 
     /// Whether a read in this implicit transaction sees exactly the committed

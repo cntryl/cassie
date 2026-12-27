@@ -155,6 +155,7 @@ impl CassieSession {
         let before = super::FailureAuthorityIdentity::from_transaction(&transaction);
         transaction.status = SessionTransactionStatus::InTransaction;
         transaction.implicit = implicit;
+        transaction.implicit_scope = super::transaction_origin::ImplicitScope::default();
         transaction.isolation = isolation;
         transaction.modes = modes;
         transaction.has_query = false;

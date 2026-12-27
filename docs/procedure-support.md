@@ -50,7 +50,8 @@ It is not a stored-procedure business-logic platform.
 
 Cassie deterministically rejects or does not parse these surfaces:
 
-- PL/pgSQL and every other procedural language;
+- PL/pgSQL and every other procedural language, apart from the `IF` and `EXCEPTION` blocks of `DO`
+  (see [Feature support](feature-support.md));
 - triggers and trigger invocation;
 - dynamic SQL such as procedural `EXECUTE`;
 - transaction control inside a procedure body;

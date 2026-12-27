@@ -1,10 +1,9 @@
-//! Statements that change nothing in Cassie, but that drivers and tools send:
-//! `UNLISTEN`, `LOCK TABLE ... IN ACCESS SHARE MODE` and
-//! `SET SESSION AUTHORIZATION`.
+//! Small statements that drivers and tools send: `UNLISTEN`, `LOCK TABLE`,
+//! `SET CONSTRAINTS` and `SET SESSION AUTHORIZATION`.
 
 use crate::ast::{
-    IdentifierPath, ParsedStatement, QueryStatement, SessionObjectStatement,
-    SetConstraintsStatement,
+    IdentifierPath, LockTablesStatement, ParsedStatement, QueryStatement, SessionObjectStatement,
+    SetConstraintsStatement, TableLockMode,
 };
 use crate::parser::{expr::split_csv, lexical, schema::parse_relation_path, SqlError};
 
@@ -108,27 +107,18 @@ pub(in crate::parser) fn parse_unlisten(sql: &str) -> Result<ParsedStatement, Sq
     Ok(parsed(sql, SessionObjectStatement::Unlisten))
 }
 
-/// `LOCK [TABLE] [ONLY] name [, ...] [IN mode MODE] [NOWAIT]`. Only the mode that
-/// no statement of another session waits for is supported.
+/// `LOCK [TABLE] [ONLY] name [, ...] [IN mode MODE] [NOWAIT]`.
 pub(in crate::parser) fn parse_lock_table(sql: &str) -> Result<ParsedStatement, SqlError> {
     let sql = sql.trim().trim_end_matches(';').trim();
     let rest = lexical::trim_separators(&sql["lock".len()..]);
     let rest = lexical::pattern_end(rest, 0, "TABLE").map_or(rest, |end| &rest[end..]);
+    let nowait = crate::parser::find_top_level_keyword(rest, 0, "nowait")
+        .filter(|position| lexical::trim_separators(&rest[position + "nowait".len()..]).is_empty());
+    let rest = nowait.map_or(rest, |position| &rest[..position]);
     let (names, mode) = match crate::parser::find_top_level_keyword(rest, 0, "in") {
-        Some(position) => (
-            &rest[..position],
-            lexical::trim_separators(&rest[position + 2..]),
-        ),
-        None => (rest, "ACCESS EXCLUSIVE MODE"),
+        Some(position) => (&rest[..position], lock_mode(&rest[position + 2..])?),
+        None => (rest, TableLockMode::Exclusive),
     };
-    if !matches!(
-        mode_words(mode).as_slice(),
-        ["access", "share", "mode"] | ["access", "share", "mode", "nowait"]
-    ) {
-        return Err(SqlError::unsupported(
-            "LOCK TABLE supports only IN ACCESS SHARE MODE: Cassie has no table locks that block other sessions".into(),
-        ));
-    }
     let tables = split_csv(names)
         .iter()
         .map(|name| {
@@ -140,19 +130,34 @@ pub(in crate::parser) fn parse_lock_table(sql: &str) -> Result<ParsedStatement, 
     if tables.is_empty() || tables.iter().any(IdentifierPath::is_empty) {
         return Err(SqlError::syntax("LOCK TABLE requires a table".into()));
     }
-    Ok(parsed(sql, SessionObjectStatement::LockTables(tables)))
+    Ok(parsed(
+        sql,
+        SessionObjectStatement::LockTables(LockTablesStatement {
+            tables,
+            mode,
+            nowait: nowait.is_some(),
+        }),
+    ))
 }
 
-fn mode_words(mode: &str) -> Vec<&str> {
-    const WORDS: [&str; 4] = ["access", "share", "mode", "nowait"];
-    mode.split_whitespace()
-        .map(|word| {
-            WORDS
-                .into_iter()
-                .find(|known| known.eq_ignore_ascii_case(word))
-                .unwrap_or(word)
-        })
-        .collect()
+fn lock_mode(mode: &str) -> Result<TableLockMode, SqlError> {
+    const MODES: [(&str, TableLockMode); 8] = [
+        ("access share", TableLockMode::AccessShare),
+        ("row share", TableLockMode::Write),
+        ("row exclusive", TableLockMode::Write),
+        ("share update exclusive", TableLockMode::Exclusive),
+        ("share", TableLockMode::Exclusive),
+        ("share row exclusive", TableLockMode::Exclusive),
+        ("exclusive", TableLockMode::Exclusive),
+        ("access exclusive", TableLockMode::Exclusive),
+    ];
+    let words = lexical::without_comments(mode).to_ascii_lowercase();
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    words
+        .strip_suffix(" mode")
+        .and_then(|name| MODES.iter().find(|(known, _)| *known == name))
+        .map(|(_, mode)| *mode)
+        .ok_or_else(|| SqlError::syntax(format!("\"{words}\" is not a mode of LOCK TABLE")))
 }
 
 /// Refuses `FOR UPDATE` and the other row locking clauses by name.
@@ -191,8 +196,9 @@ mod tests {
             ("TABLE t FOR KEY SHARE NOWAIT", "FOR KEY SHARE"),
             ("LISTEN ch", "LISTEN"),
             ("NOTIFY ch, 'x'", "NOTIFY"),
-            ("LOCK t", "LOCK TABLE"),
-            ("LOCK TABLE t IN SHARE MODE", "LOCK TABLE"),
+            ("LOCK TABLE t IN SHARED MODE", "shared mode"),
+            ("LOCK TABLE t IN SHARE", "\"share\""),
+            ("LOCK TABLE", "empty identifier"),
         ];
 
         for (sql, name) in refused {
@@ -213,6 +219,9 @@ mod tests {
             "SELECT 'x FOR UPDATE' FROM t",
             "SELECT \"for\" FROM t WHERE a = 1 /* FOR UPDATE */",
             "LOCK TABLE ONLY a, public.b IN ACCESS SHARE MODE NOWAIT",
+            "LOCK t",
+            "LOCK t NOWAIT",
+            "LOCK TABLE \"nowait\", \"in\" IN share /* x */ ROW exclusive mode",
             "UNLISTEN ch",
         ];
 

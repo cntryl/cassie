@@ -441,6 +441,7 @@ impl MapAttachment for SessionObjectStatement<()> {
             Self::CloseCursor(value0) => SessionObjectStatement::<B>::CloseCursor(value0),
             Self::Unlisten => SessionObjectStatement::<B>::Unlisten,
             Self::LockTables(value0) => SessionObjectStatement::<B>::LockTables(value0),
+            Self::Do(value0) => SessionObjectStatement::<B>::Do(value0),
             Self::SetSessionAuthorization(value0) => {
                 SessionObjectStatement::<B>::SetSessionAuthorization(value0)
             }

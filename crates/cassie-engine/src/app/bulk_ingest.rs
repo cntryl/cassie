@@ -283,6 +283,7 @@ impl Cassie {
             .ok_or_else(|| CassieError::Execution("COPY requires request controls".into()))?;
         session.install_temporal_session(&controls)?;
         let statement = self.copy_target(session, statement)?;
+        let _table_lock = self.lock_copied_table(session, &statement.table, &controls)?;
         let mut pending = Some(rows);
         let mut claim = None;
         loop {

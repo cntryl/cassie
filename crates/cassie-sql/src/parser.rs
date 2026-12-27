@@ -856,6 +856,8 @@ fn parse_session_statement(
         Ok(Some(statements::parse_unlisten(trimmed)?))
     } else if starts_statement(lower, "lock") {
         Ok(Some(statements::parse_lock_table(trimmed)?))
+    } else if starts_statement(lower, "do") {
+        Ok(Some(statements::parse_do(trimmed)?))
     } else if statements::SESSION_OBJECT_KEYWORDS
         .iter()
         .any(|keyword| starts_statement(lower, keyword))

@@ -1,3 +1,6 @@
+#[path = "statements/do_block.rs"]
+mod do_block;
+pub(super) use do_block::parse_do;
 #[path = "statements/drop_routine.rs"]
 mod drop_routine;
 pub(super) use drop_routine::{parse_drop_function_statement, parse_drop_procedure_statement};

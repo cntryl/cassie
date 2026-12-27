@@ -19,12 +19,67 @@ pub enum SessionObjectStatement<A = ()> {
     CloseCursor(Option<String>),
     /// `UNLISTEN channel` or `UNLISTEN *`.
     Unlisten,
-    /// `LOCK TABLE ... IN ACCESS SHARE MODE`.
-    LockTables(Vec<super::IdentifierPath>),
+    LockTables(LockTablesStatement),
+    Do(DoBlock),
     /// `SET SESSION AUTHORIZATION`; `None` is `DEFAULT`.
     SetSessionAuthorization(Option<String>),
     ResetSessionAuthorization,
     SetConstraints(SetConstraintsStatement),
+}
+
+/// `LOCK [TABLE] name [, ...] [IN mode MODE] [NOWAIT]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LockTablesStatement {
+    pub tables: Vec<super::IdentifierPath>,
+    pub mode: TableLockMode,
+    pub nowait: bool,
+}
+
+/// What a lock mode keeps out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TableLockMode {
+    /// `ACCESS SHARE`: nothing.
+    AccessShare,
+    /// `ROW SHARE` and `ROW EXCLUSIVE`: the exclusive modes.
+    Write,
+    /// Every stronger mode: writers and each other.
+    Exclusive,
+}
+
+/// The body of `DO`, or a block in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoBlock {
+    pub steps: Vec<DoStep>,
+    pub handlers: Vec<DoHandler>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DoStep {
+    /// A statement, as written.
+    Sql(String),
+    /// `PERFORM query`: the text after the keyword.
+    Perform(String),
+    If {
+        /// The condition of `IF` and of each `ELSIF`, with its statements.
+        branches: Vec<(String, Vec<DoStep>)>,
+        otherwise: Vec<DoStep>,
+    },
+    Block(DoBlock),
+}
+
+/// `WHEN condition [OR ...] THEN statements`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoHandler {
+    pub conditions: Vec<DoCondition>,
+    pub steps: Vec<DoStep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DoCondition {
+    Others,
+    State(String),
+    /// The first two characters of the states of a class.
+    Class(String),
 }
 
 /// `SET CONSTRAINTS {ALL | name, ...} {DEFERRED | IMMEDIATE}`.
@@ -115,6 +170,7 @@ impl<A> SessionObjectStatement<A> {
             Self::CloseCursor(None) => "CLOSE CURSOR ALL",
             Self::Unlisten => "UNLISTEN",
             Self::LockTables(_) => "LOCK TABLE",
+            Self::Do(_) => "DO",
             Self::SetSessionAuthorization(_) => "SET",
             Self::ResetSessionAuthorization => "RESET",
             Self::SetConstraints(_) => "SET CONSTRAINTS",

@@ -42,7 +42,7 @@ impl Cassie {
         // Standalone setup takes the cancellable writer guard on the same
         // worker. An implicit owner cannot retain a repeatable command view.
         if bound.is_none()
-            && session.is_implicit_transaction()
+            && session.is_statement_transaction()
             && super::query_implicit_ddl::serialized_wire_ddl(&parsed.statement)
         {
             return Ok((
@@ -81,7 +81,9 @@ impl Cassie {
             QueryStatement::Transaction(_)
                 | QueryStatement::Set(_)
                 | QueryStatement::Show(_)
-                | QueryStatement::SessionObject(SessionObjectStatement::Fetch(_))
+                | QueryStatement::SessionObject(
+                    SessionObjectStatement::Fetch(_) | SessionObjectStatement::LockTables(_)
+                )
         ) {
             return Ok(());
         }

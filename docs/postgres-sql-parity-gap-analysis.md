@@ -42,9 +42,9 @@ survey labels are narrower historical observations, not whole-family parity.
 | DECLARE / FETCH / MOVE / CLOSE cursors | Absent | #821 |
 | DISCARD, RESET, SET LOCAL, SHOW ALL | Absent | #821 |
 | LISTEN / NOTIFY / UNLISTEN, `pg_notify` | Rejected | #822 |
-| LOCK TABLE | Absent | #820 |
+| LOCK TABLE | Supported; queries do not wait | #820, #2552 |
 | VACUUM, ANALYZE, CHECKPOINT, REINDEX, CLUSTER | Complete real maintenance unqualified | #842 (Midge-backed effects required) |
-| DO blocks, dynamic EXECUTE | Absent | #836 |
+| DO blocks, dynamic EXECUTE | `DO` without variables or loops; dynamic EXECUTE absent | #836, #2552 |
 | COMMENT ON | Absent | #845 |
 | **Query clauses** | | |
 | INNER/LEFT/RIGHT/FULL/CROSS/LATERAL joins, aliases | Supported | — |

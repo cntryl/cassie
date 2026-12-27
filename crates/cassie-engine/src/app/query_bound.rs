@@ -81,10 +81,11 @@ impl Cassie {
         let operation_session = session.with_operation_failure_authority(authority);
         let session = &operation_session;
         if let Some(result) =
-            self.quarantined_statement_result(session, &parsed.statement, controls)
+            self.early_statement_result(session, &parsed, mode, (controls, authority))
         {
             return result;
         }
+        let _table_locks = self.lock_written_tables(session, &parsed.statement, controls)?;
         let (_command_catalog, command_controls) =
             self.prepare_command_catalog_scope(session, &parsed, controls)?;
         let controls = &command_controls;
@@ -151,14 +152,15 @@ impl Cassie {
         let operation_session = session.with_operation_failure_authority(authority);
         let session = &operation_session;
         if let Some(result) =
-            self.quarantined_statement_result(session, &parsed.statement, controls)
+            self.early_statement_result(session, &parsed, mode, (controls, authority))
         {
             return result.map(PreparedPortalOutput::Fitted);
         }
+        let _table_locks = self.lock_written_tables(session, &parsed.statement, controls)?;
         let (_command_catalog, command_controls) =
             self.prepare_command_catalog_scope(session, &parsed, controls)?;
         let controls = &command_controls;
-        if session.is_implicit_transaction()
+        if session.is_statement_transaction()
             && super::query_implicit_ddl::serialized_wire_ddl(&parsed.statement)
         {
             let statement = parsed.statement.clone();
@@ -285,7 +287,7 @@ impl Cassie {
         }
 
         self.prepare_transaction_read_view(session, &parsed, controls)?;
-        if session.is_implicit_transaction()
+        if session.is_statement_transaction()
             && matches!(parsed.statement, QueryStatement::CreateTable(_))
         {
             return self

@@ -35,6 +35,8 @@ pub(crate) struct AdvisoryKey {
 pub(crate) enum AdvisoryName {
     One(i64),
     Two(i32, i32),
+    /// The table with this storage id. Only `LOCK TABLE` and writers use it.
+    Table(u64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,7 +244,7 @@ impl AdvisoryLocks {
             if registry.closes_cycle(holder, blockers) {
                 break Err(CassieError::Transaction {
                     kind: TransactionErrorKind::DeadlockDetected,
-                    message: "deadlock detected while waiting for an advisory lock".to_owned(),
+                    message: "deadlock detected while waiting for a lock".to_owned(),
                 });
             }
             if let Err(error) = controls.check_interruption() {
@@ -431,6 +433,66 @@ impl super::CassieSession {
             }
         }
         Ok(true)
+    }
+
+    /// Takes the lock of a table until the transaction ends. Without a transaction,
+    /// it ends with the value returned.
+    ///
+    /// # Errors
+    ///
+    /// Returns a deadlock, a lock or statement timeout, or a cancellation, and
+    /// `55P03` when the lock is not free and `wait` is false.
+    pub(crate) fn take_table_lock(
+        &self,
+        resources: &super::publication_intent::StatementResources,
+        (table, mode): (u64, AdvisoryMode),
+        wait: bool,
+        controls: &QueryExecutionControls,
+    ) -> Result<StatementAdvisoryLocks, CassieError> {
+        let scope = AdvisoryScope::Transaction;
+        let statement = StatementAdvisoryLocks::default();
+        let own = &self.advisory_locks;
+        let taken = (
+            AdvisoryKey {
+                database: String::new(),
+                name: AdvisoryName::Table(table),
+            },
+            mode,
+        );
+        let in_transaction = self.is_transaction_active();
+        if in_transaction && own.transaction.lock().contains(&taken) {
+            return Ok(statement);
+        }
+        let locks = own
+            .locks
+            .get_or_init(|| Arc::clone(&resources.advisory_locks));
+        if !locks.try_take(own.holder, &taken.0, mode, scope)? {
+            if !wait {
+                return Err(CassieError::Transaction {
+                    kind: TransactionErrorKind::LockNotAvailable,
+                    message: "could not obtain lock on relation".to_owned(),
+                });
+            }
+            self.wait_for_lock(controls, |controls| {
+                let mut is_taken = false;
+                let waited = resources.wait_without(controls, || {
+                    locks.take_after_wait(own.holder, &taken.0, mode, scope, controls)?;
+                    is_taken = true;
+                    Ok(())
+                });
+                if waited.is_err() && is_taken {
+                    locks.release(own.holder, std::slice::from_ref(&taken), scope);
+                }
+                waited.map(|_| ())
+            })?;
+        }
+        if in_transaction {
+            own.transaction.lock().push(taken);
+        } else {
+            let _ = statement.session.set(Arc::clone(own));
+            statement.taken.lock().push(taken);
+        }
+        Ok(statement)
     }
 
     /// Releases every session lock. The open transaction keeps its own.

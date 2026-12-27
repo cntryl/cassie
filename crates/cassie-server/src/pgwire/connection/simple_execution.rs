@@ -40,10 +40,13 @@ pub(super) async fn run_batch(
     state: &mut SessionState,
     session: &CassieSession,
     query: (Vec<String>, String, Option<Arc<QueryMemoryReservation>>),
-    parsed: Vec<ParsedStatement>,
+    parsed: transactions::MessageStatements,
 ) -> Result<(CassieSession, Option<transactions::ActiveQuery>), ()> {
     let (statements, frontend_sql, input_memory) = query;
-    if crate::app::is_indexed_table_batch(&parsed) {
+    if matches!(parsed.as_slice(), [Ok(table), Ok(index)] if crate::app::is_indexed_table_batch(table, index))
+        && !session.is_transaction_active()
+        && !session.is_transaction_failed()
+    {
         let statements = statements.try_into().map_err(|_| ())?;
         return run_indexed_table_batch(
             cassie,
@@ -69,19 +72,23 @@ pub(super) async fn run_batch(
     let mut active = None;
     let mut implicit_owner = None;
     for (index, (statement, parsed)) in statements.into_iter().zip(parsed).enumerate() {
+        // The new operation has not joined the transaction yet, so the session
+        // itself finds what the earlier statements created.
+        let parsed = parsed.or_else(|error| {
+            cassie
+                .parse_statement_for_session(Some(session), &statement)
+                .map_err(|_| error)
+        });
         operation = session.with_new_wire_operation();
         let session = &operation;
+        let Some(parsed) = report_parse_error(runtime, write_half, state, session, parsed).await?
+        else {
+            break;
+        };
         let notice = statement_notice(&cassie, session, &parsed, standalone);
-        if !session.is_transaction_active()
-            && !session.is_transaction_failed()
-            && transactions::eligible(&parsed, &cassie.catalog)
-        {
-            if let Err(error) = session
-                .begin_implicit_transaction_for_operation(session.operation_failure_authority())
-            {
-                let _ = write_error_response(write_half, &cassie_pg_error(&error)).await;
-                break;
-            }
+        if let Err(error) = begin_implicit(&cassie, session, &parsed, standalone) {
+            let _ = write_error_response(write_half, &cassie_pg_error(&error)).await;
+            break;
         }
         let trace = statement_trace::simple_statement_span(statement_trace::operation_name(
             &parsed.statement,
@@ -136,6 +143,49 @@ pub(super) async fn run_batch(
         }
     }
     Ok((operation, active))
+}
+
+/// The parsed statement, or `None` after its error was sent.
+async fn report_parse_error(
+    runtime: &RuntimeState,
+    write_half: &mut (impl AsyncWrite + Unpin),
+    state: &mut SessionState,
+    session: &CassieSession,
+    parsed: Result<ParsedStatement, CassieError>,
+) -> Result<Option<ParsedStatement>, ()> {
+    match parsed {
+        Ok(parsed) => Ok(Some(parsed)),
+        Err(error) => {
+            transactions::capture_protocol_owner(session).await;
+            runtime.record_pgwire_protocol_error();
+            write_error_response(write_half, &cassie_pg_error(&error))
+                .await
+                .map_err(|_| ())?;
+            transactions::fail_owned_query(runtime, state, session).await;
+            Ok(None)
+        }
+    }
+}
+
+/// Begins the implicit transaction of `parsed` in an idle session. The statements
+/// of one message share it.
+fn begin_implicit(
+    cassie: &Cassie,
+    session: &CassieSession,
+    parsed: &ParsedStatement,
+    standalone: bool,
+) -> Result<(), CassieError> {
+    if session.is_transaction_active()
+        || session.is_transaction_failed()
+        || !transactions::eligible(parsed, &cassie.catalog, standalone)
+    {
+        return Ok(());
+    }
+    session.begin_implicit_transaction_for_operation(session.operation_failure_authority())?;
+    if !standalone {
+        session.begin_implicit_block();
+    }
+    Ok(())
 }
 
 struct SimpleStatement<'a> {

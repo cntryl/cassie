@@ -27,6 +27,37 @@ fn controls(budget: usize, cancellation: RequestCancellation) -> TestRequest {
     TestRequest::without_deadline(budget).using_cancellation(cancellation)
 }
 
+/// Refs #2070.
+#[cfg(feature = "replay-benchmark-observation")]
+#[test]
+fn should_attribute_gate_acquisitions_to_the_owning_pgwire_worker() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").expect("memory engine");
+    let names = ["items".to_owned(), "other".to_owned()];
+    let request = controls(1024 * 1024, RequestCancellation::new());
+    let acquire = || {
+        midge.with_transaction_write_gates(&names, true, &request.context(), || {
+            // The nested call already owns both tables.
+            midge.with_transaction_write_gates(&names, true, &request.context(), || {
+                Ok::<(), CassieError>(())
+            })
+        })
+    };
+
+    // Act
+    let (result, worker) = crate::adapter::observe_pgwire_worker(acquire);
+    acquire().unwrap();
+    let (_, next) = crate::adapter::observe_pgwire_worker(|| ());
+
+    // Assert
+    result.unwrap();
+    assert_eq!(worker.gates.collection.acquisitions, 2);
+    assert_eq!(worker.gates.referential.acquisitions, 1);
+    assert_eq!(worker.gates.data_epoch.acquisitions, 0);
+    assert_eq!(worker.gates.publication.acquisitions, 0);
+    assert_eq!(next.gates, Default::default());
+}
+
 #[test]
 fn should_cancel_a_commit_while_its_collection_gate_remains_held() {
     // Arrange

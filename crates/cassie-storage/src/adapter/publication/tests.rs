@@ -28,6 +28,28 @@ fn controls(cancellation: RequestCancellation) -> TestRequest {
     TestRequest::with_cancellation(cancellation)
 }
 
+/// Refs #2070.
+#[cfg(feature = "replay-benchmark-observation")]
+#[test]
+fn should_distinguish_data_epoch_and_publication_acquisitions() {
+    // Arrange
+    let coordinator = PublicationCoordinator::default();
+    let family = coordinator.family(1);
+
+    // Act
+    let (_, worker) = crate::adapter::observe_pgwire_worker(|| {
+        let _epoch = family.lock_data_epoch_write().unwrap();
+        family.publish_with(None, || Ok(())).unwrap();
+        family.publish_with(None, || Ok(())).unwrap();
+    });
+
+    // Assert
+    assert_eq!(worker.gates.data_epoch.acquisitions, 1);
+    assert_eq!(worker.gates.publication.acquisitions, 2);
+    assert_eq!(worker.gates.collection.acquisitions, 0);
+    assert_eq!(worker.gates.referential.acquisitions, 0);
+}
+
 #[test]
 fn should_block_new_native_publication_after_an_unknown_outcome() {
     // Arrange

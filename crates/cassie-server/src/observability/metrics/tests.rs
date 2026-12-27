@@ -125,6 +125,133 @@ fn should_export_allowlisted_runtime_metrics_while_pgwire_is_live() {
     });
 }
 
+/// Refs #1614.
+#[test]
+fn should_count_only_the_terminal_pgwire_memory_refusal_in_otlp() {
+    let _subscriber_lock = subscriber_test_lock();
+
+    // Arrange
+    runtime().block_on(async {
+        let collector = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let metrics = metrics_config(&collector);
+        let (sender, mut receiver) = mpsc::unbounded_channel();
+        let server = tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(MetricsServiceServer::new(Recorder(sender)))
+                .serve_with_incoming(TcpListenerStream::new(collector)),
+        );
+        let mut config = CassieRuntimeConfig {
+            password: "private_metrics_fixture".to_owned(),
+            ..CassieRuntimeConfig::default()
+        };
+        config.limits.max_result_rows = 2;
+        config.limits.query_memory_budget_bytes = 256 * 1024;
+        let pgwire = Pgwire::new(
+            Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap()),
+            config,
+        )
+        .await;
+        pgwire
+            .client
+            .batch_execute("CREATE TABLE private_metrics_heap (n INT, payload TEXT)")
+            .await
+            .unwrap();
+        pgwire
+            .cassie
+            .midge
+            .put_documents(
+                &cassie::catalog::canonical_relation_name(
+                    "postgres",
+                    "public",
+                    "private_metrics_heap",
+                ),
+                vec![(
+                    Some("seed".to_owned()),
+                    serde_json::json!({"n": 1, "payload": "secret_payload".repeat(32 * 1024)}),
+                )],
+            )
+            .unwrap();
+        let provider = build_provider(&metrics, pgwire.cassie.runtime(), EXPORT_TIMEOUT).unwrap();
+        let row_cap = "SELECT n FROM generate_series(1, 3) AS series(n)";
+
+        // Act
+        assert_simple_query_limit(&pgwire.client, row_cap, "query result row limit").await;
+        let before = flush_heap_memory_count(&provider, &mut receiver).await;
+        assert_simple_query_limit(
+            &pgwire.client,
+            "SELECT payload FROM private_metrics_heap",
+            "query memory budget exceeded",
+        )
+        .await;
+        let refused = flush_heap_memory_count(&provider, &mut receiver).await;
+        assert_simple_query_limit(&pgwire.client, row_cap, "query result row limit").await;
+        let after = flush_heap_memory_count(&provider, &mut receiver).await;
+
+        // Assert
+        assert_eq!([before, refused, after], [0, 1, 1]);
+        pgwire.stop().await;
+        tokio::task::spawn_blocking(move || shutdown(Some(provider)))
+            .await
+            .unwrap();
+        server.abort();
+    });
+}
+
+async fn assert_simple_query_limit(
+    client: &tokio_postgres::Client,
+    sql: &str,
+    expected_message: &str,
+) {
+    let error = client.simple_query(sql).await.expect_err("resource limit");
+    let error = error.as_db_error().expect("wire database error");
+    assert_eq!(error.code().code(), "54000");
+    assert!(error.message().starts_with(expected_message), "{error}");
+}
+
+async fn flush_heap_memory_count(
+    provider: &opentelemetry_sdk::metrics::SdkMeterProvider,
+    receiver: &mut mpsc::UnboundedReceiver<ExportMetricsServiceRequest>,
+) -> i64 {
+    let provider = provider.clone();
+    tokio::time::timeout(
+        Duration::from_secs(6),
+        tokio::task::spawn_blocking(move || provider.force_flush()),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .unwrap();
+    let receipt = tokio::time::timeout(Duration::from_secs(3), receiver.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!format!("{receipt:?}").contains("private_metrics_heap"));
+    assert!(!format!("{receipt:?}").contains("secret_payload"));
+    let metric = receipt
+        .resource_metrics
+        .iter()
+        .flat_map(|resource| &resource.scope_metrics)
+        .flat_map(|scope| &scope.metrics)
+        .find(|metric| metric.name == "cassie.query.memory_budget_rejections")
+        .expect("terminal memory rejection metric");
+    let Some(Data::Sum(sum)) = &metric.data else {
+        panic!("expected a cumulative sum");
+    };
+    assert!(sum.is_monotonic);
+    assert_eq!(
+        sum.aggregation_temporality,
+        AggregationTemporality::Cumulative as i32
+    );
+    let [point] = sum.data_points.as_slice() else {
+        panic!("expected one memory rejection series");
+    };
+    assert!(point.attributes.is_empty());
+    let Some(Value::AsInt(count)) = point.value else {
+        panic!("expected an integer count");
+    };
+    count
+}
+
 #[test]
 fn should_serve_pgwire_before_a_metrics_collector_responds() {
     let _subscriber_lock = subscriber_test_lock();
@@ -219,9 +346,12 @@ fn assert_exported_samples(receipt: &ExportMetricsServiceRequest) {
         let points = match metric.data.as_ref().unwrap() {
             Data::Gauge(gauge) => &gauge.data_points,
             Data::Sum(sum) => {
-                assert_eq!(metric.name, "cassie.query.admission_rejections");
+                assert!(matches!(
+                    metric.name.as_str(),
+                    "cassie.query.admission_rejections" | "cassie.query.memory_budget_rejections"
+                ));
                 assert!(sum.is_monotonic);
-                has_admission_sum = true;
+                has_admission_sum |= metric.name == "cassie.query.admission_rejections";
                 assert_eq!(
                     sum.aggregation_temporality,
                     AggregationTemporality::Cumulative as i32
@@ -245,6 +375,7 @@ fn assert_exported_samples(receipt: &ExportMetricsServiceRequest) {
             ("cassie.query.active", 1),
             ("cassie.query.accounted_memory", 4096),
             ("cassie.query.admission_rejections", 1),
+            ("cassie.query.memory_budget_rejections", 0),
         ])
     );
     assert!(!format!("{receipt:?}").contains("private_metrics_fixture"));

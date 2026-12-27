@@ -266,12 +266,12 @@ fn should_discover_qualified_table_columns_with_the_grafana_editor_expression() 
         "CREATE TABLE analytics.raw (id INT PRIMARY KEY, a TEXT)",
     ]);
     let script = [sql(
-        r#"SELECT quote_ident(column_name), data_type FROM information_schema.columns
+        "SELECT quote_ident(column_name), data_type FROM information_schema.columns
            WHERE CASE WHEN array_length(parse_ident('analytics.raw'), 1) = 2
              THEN quote_ident(table_schema) = (parse_ident('analytics.raw'))[1]
               AND quote_ident(table_name) = (parse_ident('analytics.raw'))[2]
              ELSE quote_ident(table_name) = 'analytics.raw' END
-           ORDER BY ordinal_position"#,
+           ORDER BY ordinal_position",
     )
     .returns(&["id|integer", "a|text"])];
 

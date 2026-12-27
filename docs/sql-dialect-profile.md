@@ -6,10 +6,10 @@ scope and release order. [Feature Support](feature-support.md) owns current
 behavior and support status; [PostgreSQL Compatibility](postgres-compatibility.md)
 owns pgwire and client behavior.
 
-PostgreSQL 18.6 is a semantic reference for selected behaviors. Its grammar,
-catalogs, test suite, and client ecosystem are not a complete Cassie feature
-list. Cassie does not target full PostgreSQL server, core-SQL, extension, or
-PL/pgSQL parity.
+PostgreSQL 19.0 is the standard semantic reference for selected behaviors.
+Its grammar, catalogs, test suite, and client ecosystem are not a complete
+Cassie feature list. Cassie does not target full PostgreSQL server, core-SQL,
+extension, or PL/pgSQL parity.
 
 ## Active product profile
 
@@ -49,11 +49,12 @@ forms.
 
 ## Qualification
 
-Compare only selected in-scope cases against an immutable PostgreSQL 18.6
-reference. Record values, multiplicity, declared order, NULL behavior, result
-metadata, SQLSTATE, command tags, and parameter behavior as applicable. Keep
-the reference artifact and test runner versioned; do not treat corpus size or
-test presence as a support claim.
+Compare selected in-scope cases against the [pinned PostgreSQL 19.0
+reference](../tools/parity/README.md). Record values, multiplicity, declared
+order, NULL behavior, result metadata, SQLSTATE, command tags, and parameter
+behavior as applicable. Keep the reference artifact and test runner versioned.
+Historical receipts retain the version used for each run. Do not treat corpus
+size or test presence as a support claim.
 
 Release and production gates come from the [roadmap](product-roadmap.md),
 [release checklist](release-checklist.md), and

@@ -1,7 +1,7 @@
 # PostgreSQL parity
 
 One command decides parity. It compares a Docker-hosted Cassie, built from the
-checked-out commit, with Docker-hosted PostgreSQL 18.6 pinned by image digest.
+checked-out commit, with Docker-hosted PostgreSQL 19.0 pinned by image digest.
 Both servers get the same CPU and memory limits, fresh volumes and durable
 local storage, and both are reached over pgwire. In-process benchmarks find
 costs; they never decide parity.
@@ -18,8 +18,9 @@ target/parity-venv/bin/python -m tools.parity --writes-only --write-case update_
 The run builds `cassie-parity:<HEAD>` from a clean checkout; pass
 `--cassie-image` to reuse an image. It needs Python 3.12 and a Docker daemon
 with CPU, memory and swap limits and room for two 2-CPU, 4-GiB servers. Use an
-idle machine for a full run. The report goes to `target/parity/report.json`, and
-the exit code is 0 only when correctness and performance pass.
+idle machine for a full run. The report goes to `target/parity/report.json` and
+records the verified PostgreSQL version and image. The exit code is 0 only when
+correctness and performance pass.
 
 ## 1. Correctness
 

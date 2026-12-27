@@ -45,7 +45,7 @@ isolation or transactional-catalog acceptance.
 
 The former #791–#793 full PostgreSQL 18.6 core-SQL/PLpgSQL program was closed as
 superseded. This target does not expand the supported SQL profile. PostgreSQL
-18.6 remains a semantic oracle for selected in-scope cases. #848 and #849 were closed as deferred/not planned and do not establish qualification; current v1.0 exit owners are listed in the live product milestones.
+19.0 is the standard semantic reference for selected in-scope cases. #848 and #849 were closed as deferred/not planned and do not establish qualification; current v1.0 exit owners are listed in the live product milestones.
 
 Vectorized relational execution means operators carrying batches of typed column
 values, with validity, selection, row identity, ownership and bounded state.
@@ -61,7 +61,7 @@ specialized CBM1 acceleration do not by themselves establish that execution mode
 - The current on-disk layout is `cassie-midge-layout-v1-0.1.0`. No pre-0.1.0
   development directory is a compatibility input; create a fresh directory.
   No legacy reader or migration utility is part of the current product contract.
-- PostgreSQL 18 supplies a version-pinned semantic/protocol comparison for
+- PostgreSQL 19.0 supplies a version-pinned semantic/protocol comparison for
   selected documented workflows, not a new server/client certification or
   promise of complete SQL parity.
 - Full PostgreSQL syntax/server/catalog/extension/isolation parity, pgvector ABI,

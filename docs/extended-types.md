@@ -39,7 +39,7 @@ does; inside the engine values stay native so comparison never re-parses text.
 4. Register it in `BUILTIN_TYPES` (`src/types/builtin.rs`) with `extended_type`.
 5. Unit-test the laws in the family module (output of parsed input is
    canonical, order matches PostgreSQL, binary round-trips) against the
-   PostgreSQL 18.6 oracle, then the SQL and wire behavior in the owning suites.
+   PostgreSQL 19.0 reference, then the SQL and wire behavior in the owning suites.
 
 Operators, functions and aggregates over the family are added in the evaluator
 and binder by the family's owning issue.

@@ -10,10 +10,11 @@ Cassie is a single-node read-model database for event-sourced and CQRS systems.
 The event stream remains the source of truth. Projector processes maintain
 durable read models through PostgreSQL wire using the documented Cassie SQL
 contract; applications query those read models through standard drivers, ORMs,
-psql and pgAdmin. PostgreSQL 18.6 is a semantic oracle for selected in-scope behavior. SQLite may
-cross-check portable SQL semantics, and DuckDB may inform columnar analytical
-execution and performance where the workload is comparable. These references
-do not define full product parity or a suite-wide cross-engine score.
+psql and pgAdmin. PostgreSQL 19.0 is the standard reference for selected
+in-scope behavior. SQLite may cross-check portable SQL semantics, and DuckDB
+may inform columnar analytical execution and performance on comparable workloads.
+These references do not define full product parity or a suite-wide
+cross-engine score.
 
 Cassie has never been released. The first planned release, v0.1.0 Projection
 Store, is the initial MVP: it delivers the write and lifecycle path for
@@ -173,7 +174,7 @@ behavior.
 - **SQL and client behavior:** specify accepted and rejected syntax, binding,
   plan visibility, result rows, types/OIDs, NULL and ordering behavior, pgwire
   metadata, transactions, and stable error states.
-- **Semantic evidence:** use PostgreSQL 18.6 for selected PostgreSQL behavior;
+- **Semantic evidence:** use PostgreSQL 19.0 for selected PostgreSQL behavior;
   use SQLite for portable SQL cross-checks and DuckDB for comparable analytical
   workloads. Record the exact comparison surface; none is a parity target.
 - **Bounded operation:** define memory, cancellation, concurrency, fallback,

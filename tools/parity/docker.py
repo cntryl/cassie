@@ -1,4 +1,4 @@
-"""Docker-hosted Cassie and PostgreSQL 18.6, each with the same CPU and memory limits."""
+"""Docker-hosted Cassie and PostgreSQL, each with the same CPU and memory limits."""
 
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ from time import monotonic, sleep
 
 from psycopg import ClientCursor, Connection, OperationalError
 
-POSTGRES = "postgres@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42"
+POSTGRES = "postgres@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6"
+POSTGRES_VERSION = "19.0"
 USER = "root"  # Same role name on both servers.
 LOOPBACK = "127.0.0.1"
 
@@ -120,8 +121,8 @@ def verify(engine: str, connection: Connection, container: str, limits: Limits) 
     """Fail unless the server is the pinned version with the requested limits."""
     if engine == "postgres":
         version = connection.execute("SELECT version()").fetchone()[0]
-        if not version.startswith("PostgreSQL 18.6 "):
-            raise RuntimeError(f"expected PostgreSQL 18.6, got {version}")
+        if not version.startswith(f"PostgreSQL {POSTGRES_VERSION} "):
+            raise RuntimeError(f"expected PostgreSQL {POSTGRES_VERSION}, got {version}")
         return
     logs = subprocess.run(["docker", "logs", container], capture_output=True, text=True)
     match = re.search(r"query_memory_budget_bytes=(\d+)", re.sub(r"\x1b\[[0-9;]*m", "", logs.stdout + logs.stderr))

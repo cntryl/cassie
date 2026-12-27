@@ -1,4 +1,4 @@
-"""PostgreSQL parity: Docker-hosted Cassie against Docker-hosted PostgreSQL 18.6.
+"""PostgreSQL parity: Docker-hosted Cassie against the pinned PostgreSQL image.
 
 1. Correctness: the SQL corpus and the 14 workload queries must match.
 2. Performance: with 2 vCPU and 4 GiB each, Cassie must match or beat
@@ -19,7 +19,7 @@ from pathlib import Path
 import sys
 
 from . import corpus, perf, writes
-from .docker import POSTGRES, Limits, architecture, build_cassie, docker, git, start
+from .docker import POSTGRES, POSTGRES_VERSION, Limits, architecture, build_cassie, docker, git, start
 from .write_cases import CASES
 
 # The one baseline: 2 vCPU and 4 GiB per server; Cassie's per-query budget is 256 MiB.
@@ -104,6 +104,7 @@ def main() -> int:
     args.output.mkdir(parents=True, exist_ok=True)
     path = args.output / ("writes.json" if args.writes_only else "report.json")
     report = {"cassie_image": image, "revision": git("rev-parse", "HEAD"), "postgres_image": POSTGRES,
+              "postgres_version": POSTGRES_VERSION,
               "architecture": architecture(image), "quick": args.quick}
 
     if args.writes_only:

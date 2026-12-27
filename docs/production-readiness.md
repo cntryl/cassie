@@ -24,7 +24,7 @@ security and identity operations, observability, bounded resources, recovery,
 and workload-specific deployment evidence. This document records the supporting
 evidence and limits without expanding SQL or server compatibility scope.
 
-PostgreSQL 18.6 comparisons qualify selected behaviors named by current
+PostgreSQL 19.0 comparisons qualify selected behaviors named by current
 roadmap milestones and issue criteria. The former complete-core-SQL/full-PLpgSQL
 program (#791–#793) was closed as superseded. Neither that program nor the size
 of its retained test corpus is a production-readiness gate. Qualification is

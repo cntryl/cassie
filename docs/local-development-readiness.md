@@ -11,8 +11,7 @@ for each SQL capability's current status.
 - Cassie uses `cntryl-midge` directly as its only storage layer.
 - A transaction may change rows and catalog objects only inside one Midge
   database family. Cross-database transactions remain unsupported.
-- PostgreSQL 18.6 is a semantic oracle for selected behavior, not a parity
-  target.
+- PostgreSQL 19.0 is the standard reference for selected behavior.
 - Correctness fixtures use Midge memory mode. Persistence, restart, and recovery
   cases use isolated local storage.
 - The latest repository permission readback (2026-10-30) reports Actions enabled,
@@ -421,7 +420,7 @@ and combinations through views. Check current scalar, UUID, bytea, temporal,
 JSON, and array carriers through storage, expressions, parameters, and results.
 
 Compare supported values, multiplicity, explicit ordering, NULL behavior,
-errors, and result metadata with pinned PostgreSQL 18.6. Compare indexed plans
+errors, and result metadata with pinned PostgreSQL 19.0. Compare indexed plans
 to an independent scan before and after writes, rollback, schema changes, and
 restart. Use `EXPLAIN` and counters to prove selected index use. Run the corpus
 through pgwire simple, extended-text, and extended-binary modes.

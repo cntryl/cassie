@@ -125,7 +125,7 @@ Tier config overridable via `BENCH_TIER*` env vars (see `crates/cassie-e2e/bench
 
 PostgreSQL parity is decided only by `python -m tools.parity` (see
 `tools/parity/README.md`): Docker-hosted Cassie against Docker-hosted
-PostgreSQL 18.6 in equally limited containers, checking the SQL corpus and the
+PostgreSQL 19.0 in equally limited containers, checking the SQL corpus and the
 14 workload queries, then timing those queries on a 2 vCPU, 4 GiB baseline. Report in-process bench numbers as local and
 never as parity evidence.
 

@@ -1,6 +1,6 @@
 # Cassie Documentation
 
-This directory documents Cassie as a single-node read-model database for CQRS and event-sourced systems. The [Product Roadmap](product-roadmap.md) is the canonical owner of the product goal, scope, exclusions, and release order. PostgreSQL 18.6 is used as a semantic reference for selected behavior; compatibility documents and test corpus do not promise full PostgreSQL parity.
+This directory documents Cassie as a single-node read-model database for CQRS and event-sourced systems. The [Product Roadmap](product-roadmap.md) is the canonical owner of the product goal, scope, exclusions, and release order. PostgreSQL 19.0 is the standard reference for selected behavior. Compatibility documents and the test corpus do not promise full PostgreSQL parity.
 
 The canonical documents have non-overlapping ownership:
 
@@ -73,7 +73,7 @@ Compile all benchmark owners with `cargo bench --locked --no-run --bench '*'`; r
 ## Compatibility reference and historical records
 
 - [Scoped SQL dialect profile](sql-dialect-profile.md) — active only for behaviors selected by the roadmap and current issue criteria.
-- [PostgreSQL parity](../tools/parity/README.md) — the single Docker comparison of correctness and performance against PostgreSQL 18.6.
+- [PostgreSQL parity](../tools/parity/README.md) — the single Docker comparison of correctness and performance against PostgreSQL 19.0.
 - [Former PostgreSQL 18 delivery plan](postgresql18-delivery.md) — superseded historical record.
 - [Former expanded SQL dialect profile](sql-dialect-profile-history.md) — historical proposal and implementation notes.
 - [Former parity gap analysis](postgres-sql-parity-gap-analysis.md) — superseded historical survey.

@@ -621,6 +621,8 @@ A check reads the table's stored rows in two cases:
 
 The versions of a transaction's staged rows share every row that they have in common. A statement, savepoint or read does not copy what was staged before it, so publishing a statement costs as much as the rows it changed. Each version still charges query memory for all of its rows, because any version can be the last one to keep a row alive.
 
+**Savepoint claims (#2038).** A savepoint marks the transaction's row and unique-key claims together. It shares the preceding claims and charges the slot, name and shared segment overhead to query memory. Rolling back normally releases only the claims added after the mark. If a claim was released separately, recovery checks both ownership sets before restoring any claim. Releasing a savepoint drops its mark and combines unshared changes.
+
 ### Index maintenance and schema changes
 
 - **Column changes (#2051).** `DROP COLUMN` and `RENAME COLUMN` rebuild only the

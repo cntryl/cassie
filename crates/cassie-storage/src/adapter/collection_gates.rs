@@ -98,7 +98,8 @@ impl Midge {
         if holds_all(&gates) {
             return operation();
         }
-        let _referential_guard = self.referential_write_gate.lock();
+        let _referential_guard =
+            lock_direct(&self.referential_write_gate, WaitBoundary::Referential);
         let _guards = lock_all(&gates);
         operation()
     }
@@ -170,7 +171,29 @@ impl Midge {
 /// Takes every gate in the given order, as long as that takes.
 fn lock_all(gates: &[Arc<ReentrantMutex<()>>]) -> Vec<ReentrantMutexGuard<'_, ()>> {
     let _wait = wait(WaitKind::TableGate);
-    gates.iter().map(|gate| gate.lock()).collect()
+    gates
+        .iter()
+        .map(|gate| lock_direct(gate, WaitBoundary::Collection))
+        .collect()
+}
+
+fn lock_direct(gate: &ReentrantMutex<()>, boundary: WaitBoundary) -> ReentrantMutexGuard<'_, ()> {
+    #[cfg(feature = "replay-benchmark-observation")]
+    let start = super::native_metrics::gate_start();
+    let guard = gate.lock();
+    #[cfg(feature = "replay-benchmark-observation")]
+    record_acquisition(start, boundary);
+    #[cfg(not(feature = "replay-benchmark-observation"))]
+    let _ = boundary;
+    guard
+}
+
+#[cfg(feature = "replay-benchmark-observation")]
+fn record_acquisition(start: Option<std::time::Instant>, boundary: WaitBoundary) {
+    super::native_metrics::record_gate(start, |gates| match boundary {
+        WaitBoundary::Collection => &mut gates.collection,
+        WaitBoundary::Referential => &mut gates.referential,
+    });
 }
 
 fn lock<'a>(
@@ -185,10 +208,7 @@ fn lock<'a>(
         NativePublicationControlScope::check_interruption(controls)?;
         if let Some(guard) = gate.try_lock_for(Duration::from_millis(2)) {
             #[cfg(feature = "replay-benchmark-observation")]
-            super::native_metrics::record_gate(start, |gates| match boundary {
-                WaitBoundary::Collection => &mut gates.collection,
-                WaitBoundary::Referential => &mut gates.referential,
-            });
+            record_acquisition(start, boundary);
             NativePublicationControlScope::check_interruption(controls)?;
             return Ok(guard);
         }

@@ -289,12 +289,14 @@ fn diagnostics(pgwire: &PgwireSnapshot, updates: u64) -> Json {
     assert_eq!(admission.queued_deadlines, 0);
     assert_eq!(pgwire.simple_queries_total, updates);
     assert_eq!(pgwire.extended_queries_total, 0);
+    let copy_parse = worker(pgwire, "pgwire_copy_parse", updates);
     let statement = worker(pgwire, "pgwire_simple_query", updates);
     let commit = worker(pgwire, "pgwire_implicit_commit", updates);
     assert!(commit.native_primary_attempts >= updates);
     // Service includes the native and post-commit times; the totals overlap.
     json!({
         "admission": admission,
+        "copy_parse_worker": copy_parse,
         "statement_worker": statement,
         "commit_worker": commit,
     })

@@ -89,6 +89,8 @@ mod issues_casts;
 mod issues_character;
 #[path = "types/issues/edge_values.rs"]
 mod issues_edge_values;
+#[path = "types/issues/enum_domains.rs"]
+mod issues_enum_domains;
 #[path = "types/issues/json.rs"]
 mod issues_json;
 #[path = "types/issues/json_paths.rs"]

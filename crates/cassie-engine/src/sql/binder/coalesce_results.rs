@@ -210,11 +210,28 @@ impl ResultTypes {
     pub(super) fn with_outer_fields(mut self, outer: &Self) -> Self {
         // Inner fields lead the unqualified lookup; qualified outer fields
         // remain available to correlated expressions.
+        let own = &self.schema.fields;
+        self.domain_columns
+            .add_outer(&outer.domain_columns, |name| {
+                own.iter().any(|field| {
+                    crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key()
+                        == name
+                })
+            });
         self.schema
             .fields
             .extend(outer.schema.fields.iter().cloned());
         self.comparison_types.extend_outer(&outer.comparison_types);
         self.origin = ColumnOrigin::of(self.reads_relations() && outer.reads_relations());
+        self
+    }
+
+    pub(super) fn with_row_image(
+        mut self,
+        qualifier: &str,
+        schema: &super::CollectionSchema,
+    ) -> Self {
+        self.domain_columns.add_image(qualifier, &schema.fields);
         self
     }
 
@@ -280,6 +297,7 @@ impl ResultTypes {
                 nullable: true,
             })
             .collect::<Vec<_>>();
+        self.domain_columns.add_image("excluded", &schema.fields);
         self.comparison_types.extend_excluded(&excluded);
         self.schema.fields.extend(excluded);
         self

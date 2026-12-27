@@ -11,6 +11,7 @@ use super::{
     Value,
 };
 use crate::executor::batch::OperatorMemory;
+use crate::executor::execution::result::{ObjectLabels, ObjectOids};
 use cassie_mutations::write::returning_types::returning_data_types;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -279,8 +280,26 @@ pub(super) fn finish(
         output.try_push_column(column)?;
     }
     super::super::command_output::set_counted(&mut output, context.command_prefix, affected_count)?;
+    let labels = if controls.keeps_native_values() {
+        None
+    } else {
+        ObjectLabels::for_columns(context.cassie, context.session, columns)
+    };
+    let row_count = batches.iter().map(Vec::len).sum();
+    let mut oids = labels
+        .as_ref()
+        .map_or_default(|labels| labels.oid_columns(row_count));
     for rows in batches {
-        push_rows(context, affected_count, rows, &mut output)?;
+        push_rows(
+            context,
+            affected_count,
+            rows,
+            (labels.as_ref(), &mut oids),
+            &mut output,
+        )?;
+    }
+    for (column, oids) in oids {
+        output.try_set_object_oids(column, oids)?;
     }
     check_timeout(controls)?;
     Ok(output.finish()?)
@@ -290,6 +309,7 @@ fn push_rows(
     context: &DmlResultContext<'_>,
     affected_count: usize,
     rows: Vec<BatchRow>,
+    (labels, oids): (Option<&ObjectLabels>, &mut ObjectOids),
     output: &mut cassie_runtime::QueryResultBuilder<'_, QueryExecutionControls>,
 ) -> Result<(), QueryError> {
     #[cfg(not(test))]
@@ -324,7 +344,10 @@ fn push_rows(
         materialized.push(values);
     }
     for values in &materialized {
-        output.try_push_row(values)?;
+        match labels {
+            Some(labels) => output.try_push_row(&labels.apply(values.iter(), oids))?,
+            None => output.try_push_row(values)?,
+        }
     }
     Ok(())
 }

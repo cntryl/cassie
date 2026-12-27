@@ -112,9 +112,7 @@ fn coerce_merge(
         .get_schema(&merge.table)
         .ok_or_else(|| CassieError::CollectionNotFound(merge.table.to_string()))?;
     let images = merge.returning_aliases.as_ref();
-    let types = types.with_extra_fields(super::boolean_bindings::row_image_fields(
-        &schema, images, true,
-    ));
+    let types = super::boolean_bindings::with_row_images(types, &schema, images, true);
     coerce_items(&mut merge.returning, &types, catalog, context)
 }
 

@@ -334,18 +334,16 @@ fn should_allow_drop_only_without_dependent_columns() {
 }
 
 #[test]
-fn should_reject_enums_nested_in_other_user_types() {
+fn should_reject_an_enum_as_a_composite_attribute() {
     // Arrange
     let (cassie, session) = fixture();
     run(&cassie, &session, "CREATE TYPE mood AS ENUM ('a')").expect("create");
 
     // Act
     let composite = failure(&cassie, &session, "CREATE TYPE pair AS (m mood)");
-    let domain = failure(&cassie, &session, "CREATE DOMAIN mood_d AS mood");
 
     // Assert
     assert_eq!(composite.sql_state(), "0A000");
-    assert_eq!(domain.sql_state(), "0A000");
 }
 
 #[test]

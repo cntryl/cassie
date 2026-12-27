@@ -238,16 +238,19 @@ fn build_select_result_with_shape(
     Ok(output)
 }
 
+/// The OIDs of the rendered values, by result column.
+pub(super) type ObjectOids = Vec<(usize, Vec<Option<u32>>)>;
+
 /// `reg*` output: a result column of an object identifier alias type prints
 /// the object's name, resolved against the session's search path.
-struct ObjectLabels {
+pub(super) struct ObjectLabels {
     catalog: crate::catalog::Catalog,
     context: cassie_binder::BindingContext,
     kinds: Vec<Option<crate::types::ObjectIdKind>>,
 }
 
 impl ObjectLabels {
-    fn for_columns(
+    pub(super) fn for_columns(
         cassie: &Cassie,
         session: Option<&crate::app::CassieSession>,
         columns: &[cassie_runtime::ColumnMeta],
@@ -267,7 +270,7 @@ impl ObjectLabels {
         })
     }
 
-    fn oid_columns(&self, rows: usize) -> Vec<(usize, Vec<Option<u32>>)> {
+    pub(super) fn oid_columns(&self, rows: usize) -> ObjectOids {
         self.kinds
             .iter()
             .enumerate()
@@ -277,7 +280,7 @@ impl ObjectLabels {
     }
 
     /// Renders one row, recording each rendered value's OID for binary output.
-    fn apply<'v>(
+    pub(super) fn apply<'v>(
         &self,
         values: impl Iterator<Item = &'v Value>,
         oids: &mut [(usize, Vec<Option<u32>>)],

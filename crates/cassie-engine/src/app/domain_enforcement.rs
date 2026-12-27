@@ -400,8 +400,13 @@ impl Cassie {
                     }
                     DomainRowRule::Check(check) => {
                         let value = payload_value(field, existing);
-                        if !evaluate_check(check, &value, controls.as_ref())
-                            .map_err(CassieError::from)?
+                        if !evaluate_check(
+                            check,
+                            field.data_type.flattened(),
+                            &value,
+                            controls.as_ref(),
+                        )
+                        .map_err(CassieError::from)?
                         {
                             return Err(DiagnosticError::new(
                                 "23514",

@@ -754,7 +754,12 @@ pub(super) fn validate_returning_items(
         super::boolean_bindings::row_image_fields(schema, Some(aliases), false)
     });
     known_fields.extend(image_fields.iter().map(|field| field.name.clone()));
-    let result_types = result_types.with_extra_fields(image_fields);
+    let result_types = match images {
+        Some(aliases) => {
+            super::boolean_bindings::with_row_images(result_types, schema, Some(aliases), false)
+        }
+        None => result_types,
+    };
     let mut functions = Vec::new();
     for item in returning {
         if let SelectItem::Column { name, .. } = item {

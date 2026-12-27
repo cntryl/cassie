@@ -84,7 +84,8 @@ pub(super) fn validate(expression: &Expr, sql: &str, base: &DataType) -> Result<
         sql: sql.to_owned(),
         validated: true,
     };
-    let Err(error) = crate::executor::filter::evaluate_check(&trial, &Value::Null, None) else {
+    let Err(error) = crate::executor::filter::evaluate_check(&trial, base, &Value::Null, None)
+    else {
         return Ok(());
     };
     let message = error.to_string();

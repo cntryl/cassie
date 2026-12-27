@@ -337,8 +337,7 @@ fn should_write_an_array_of_the_outer_row_as_text_in_a_subquery() {
     assert!(differences.is_empty(), "{differences}");
 }
 
-/// Refs #2449. Domains over enum types are not supported yet, so creating one is
-/// the first thing that fails.
+/// Refs #2449.
 #[test]
 fn should_read_an_excluded_domain_over_an_enum_as_its_label() {
     // Arrange

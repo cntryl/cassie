@@ -435,7 +435,7 @@ mod document_elements;
 mod domain_check;
 #[path = "filter/enum_cast.rs"]
 pub(crate) mod enum_cast;
-pub(crate) use domain_check::{evaluate_check, first_violation};
+pub(crate) use domain_check::{evaluate_check, first_violation, parse_check};
 #[path = "filter/constants.rs"]
 mod constants;
 mod like_predicate;

@@ -1,5 +1,6 @@
 //! Type declaration changes published atomically within one database.
 
+use cassie_core::catalog::domain_type::DomainTypeMeta;
 use cassie_core::catalog::CompositeTypeMeta;
 use cassie_core::types::DataType;
 
@@ -32,4 +33,6 @@ pub struct CompositeGroup {
 pub struct EnumPropagation {
     pub columns: Vec<ColumnRetype>,
     pub views: Vec<ViewMeta>,
+    /// Domains over the enum.
+    pub domains: Vec<DomainTypeMeta>,
 }

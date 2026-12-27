@@ -56,6 +56,23 @@ plans and records their errors. The command exits 1 on a setup, layout, row
 or descriptor failure. The timed PostgreSQL 19 run continues to use its own
 report and 14-query decision.
 
+### Cassie RBAC graph answers
+
+```sh
+target/parity-venv/bin/python -m tools.parity.rbac_graph
+```
+
+This supplement uses the existing seed-42, scale-1 application RBAC fixture in
+one Cassie instance. It checks effective permissions, a granted permission,
+an ungranted permission, a user without membership, and reverse permission
+lookup through both relational SQL and the registered property-graph queries.
+The graph maps the same vertices and edges as the relational tables.
+
+`target/rbac-graph-correctness.json` records the image identity, setup outcomes,
+the complete ordered rows and independent expected rows, and any mismatch or
+SQL error for each arm. This correctness check has its own command and receipt.
+The standard PostgreSQL 19 decision still uses its existing 14 queries.
+
 ## 2. Performance
 
 The 14 workload queries run on one baseline profile: 2 vCPU with 4 GiB for each

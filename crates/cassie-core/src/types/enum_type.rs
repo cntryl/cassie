@@ -52,12 +52,21 @@ impl EnumInputError {
     #[must_use]
     pub fn message(&self) -> String {
         match self {
-            Self::InvalidLabel { type_name, label } => {
-                format!("invalid input value for enum {type_name}: \"{label}\"")
-            }
-            Self::UncommittedLabel { type_name, label } => {
-                format!("unsafe use of new value \"{label}\" of enum type {type_name}")
-            }
+            Self::InvalidLabel { type_name, label } => [
+                "invalid input value for enum ",
+                type_name,
+                ": \"",
+                label,
+                "\"",
+            ]
+            .concat(),
+            Self::UncommittedLabel { type_name, label } => [
+                "unsafe use of new value \"",
+                label,
+                "\" of enum type ",
+                type_name,
+            ]
+            .concat(),
         }
     }
 

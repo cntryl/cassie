@@ -1,7 +1,7 @@
 //! Per-row conversion of decoded COPY fields into document payloads.
 
 use super::{copy_value_to_json, CopyColumn, CopyIngestOptions, CopySkippedRow};
-use crate::types::{enum_type::ENUM_STORAGE_KEY, DataType, EnumValue};
+use crate::types::{enum_type::ENUM_STORAGE_KEY, DataType, EnumInputError, EnumRef, EnumValue};
 use cassie_catalog::FieldMeta;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -67,13 +67,19 @@ pub(super) fn convert_copy_row<'a>(
                     explicit_json_nulls.push(field.name.as_str());
                     continue;
                 }
-                let diagnostic_memory = if options.on_error_ignore {
+                let mut diagnostic_memory = if options.on_error_ignore {
                     Some(controls.reserve_query_memory(value.as_ref().map_or(0, String::len))?)
                 } else {
                     None
                 };
                 let source_value = diagnostic_memory.as_ref().and(value.as_ref()).cloned();
-                match copy_field(value, field, options.allow_scalar_enum, controls) {
+                match copy_field(
+                    value,
+                    field,
+                    options.allow_scalar_enum,
+                    controls,
+                    diagnostic_memory.as_mut(),
+                ) {
                     Ok((value, field_memory)) => {
                         if let Some(field_memory) = field_memory {
                             memory.absorb(field_memory);
@@ -116,13 +122,13 @@ fn copy_field(
     field: &FieldMeta,
     allow_scalar_enum: bool,
     controls: &QueryExecutionControls,
+    diagnostic_memory: Option<&mut QueryMemoryReservation>,
 ) -> Result<(serde_json::Value, Option<QueryMemoryReservation>), CassieError> {
     match (&field.data_type, value.as_deref()) {
         (DataType::Enum(descriptor), Some(label))
             if allow_scalar_enum && field.domain.is_none() =>
         {
-            let member = EnumValue::parse_label(descriptor, label)
-                .map_err(|error| crate::executor::filter::enum_cast::input_diagnostic(&error))?;
+            let member = copy_enum_label(descriptor, label, controls, diagnostic_memory)?;
             let memory = controls.reserve_query_memory(
                 std::mem::size_of::<serde_json::Value>()
                     + cassie_runtime::accounted::json::JSON_MAP_ENTRY_BYTES
@@ -134,8 +140,66 @@ fn copy_field(
     }
 }
 
+fn copy_enum_label(
+    descriptor: &EnumRef,
+    label: &str,
+    controls: &QueryExecutionControls,
+    diagnostic_memory: Option<&mut QueryMemoryReservation>,
+) -> Result<EnumValue, CassieError> {
+    controls.check_interruption()?;
+    // The shared enum parser can copy both input strings into its typed error.
+    let input_bytes = enum_diagnostic_bytes(descriptor.name.len(), label.len())?;
+    let input_memory = controls.reserve_query_memory(input_bytes)?;
+    let input_error = match EnumValue::parse_label(descriptor, label) {
+        Ok(value) => return Ok(value),
+        Err(error) => error,
+    };
+    let (diagnostic, memory) = render_enum_copy_diagnostic(&input_error, input_bytes, controls)?;
+    drop(input_error);
+    drop(input_memory);
+    if let Some(diagnostic_memory) = diagnostic_memory {
+        diagnostic_memory.absorb(memory);
+    }
+    Err(diagnostic)
+}
+
+fn render_enum_copy_diagnostic(
+    error: &EnumInputError,
+    input_bytes: usize,
+    controls: &QueryExecutionControls,
+) -> Result<(CassieError, QueryMemoryReservation), CassieError> {
+    const MESSAGE_OVERHEAD: usize = "unsafe use of new value \"\" of enum type ".len();
+    controls.check_interruption()?;
+    let hint_bytes = error.hint().map_or(0, str::len);
+    let bytes = enum_diagnostic_bytes(
+        input_bytes,
+        MESSAGE_OVERHEAD + hint_bytes + std::mem::size_of::<DiagnosticError>(),
+    )?;
+    let mut memory = controls.reserve_query_memory(bytes)?;
+    let diagnostic = crate::executor::filter::enum_cast::input_diagnostic(error);
+    let retained = diagnostic.message.capacity()
+        + diagnostic.hint.as_ref().map_or(0, String::capacity)
+        + std::mem::size_of::<DiagnosticError>();
+    if retained > memory.bytes() {
+        return Err(CassieError::ResourceLimit(
+            "enum COPY diagnostic exceeded admitted capacity".into(),
+        ));
+    }
+    memory.shrink_to(retained);
+    Ok((diagnostic.into(), memory))
+}
+
+fn enum_diagnostic_bytes(prefix: usize, suffix: usize) -> Result<usize, CassieError> {
+    prefix
+        .checked_add(suffix)
+        .ok_or_else(|| CassieError::ResourceLimit("enum COPY diagnostic size overflow".into()))
+}
+
 fn is_copy_input_error(error: &CassieError) -> bool {
-    error.descriptor().sql_state.starts_with("22")
+    match error {
+        CassieError::Diagnostic(diagnostic) => diagnostic.sql_state.starts_with("22"),
+        _ => error.sql_state().starts_with("22"),
+    }
 }
 
 fn copy_column_name(column: &CopyColumn) -> &str {

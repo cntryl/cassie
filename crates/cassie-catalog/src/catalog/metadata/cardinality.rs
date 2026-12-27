@@ -4,6 +4,24 @@ use super::Catalog;
 use crate::catalog::name_matches;
 use cassie_core::catalog::storage_metadata::CollectionCardinalityStats;
 
+/// The key that holds the statistics of `collection`. A table of the default
+/// database can be created by its bare name and written by its full one.
+fn stored_key(
+    cardinality: &HashMap<String, CollectionCardinalityStats>,
+    collection: &str,
+) -> Option<String> {
+    if cardinality.contains_key(collection) {
+        return Some(collection.to_string());
+    }
+    let is_bare = |stored: &str| crate::catalog::local_name(stored) == stored;
+    cardinality
+        .keys()
+        .find(|stored| {
+            name_matches(stored, collection) || is_bare(stored) && name_matches(collection, stored)
+        })
+        .cloned()
+}
+
 impl Catalog {
     #[must_use]
     pub fn get_cardinality_stats(&self, collection: &str) -> Option<CollectionCardinalityStats> {
@@ -40,14 +58,8 @@ impl Catalog {
 
     pub fn clear_cardinality_stats(&self, collection: &str) {
         let mut cardinality = self.state.objects().cardinality.write();
-        if cardinality.remove(collection).is_none() {
-            let matching_key = cardinality
-                .keys()
-                .find(|stored| name_matches(stored, collection))
-                .cloned();
-            if let Some(key) = matching_key {
-                cardinality.remove(&key);
-            }
+        if let Some(key) = stored_key(&cardinality, collection) {
+            cardinality.remove(&key);
         }
         self.bump_maintenance_version();
     }
@@ -59,14 +71,7 @@ impl Catalog {
             return;
         }
         let mut cardinality = self.state.objects().cardinality.write();
-        let stored = if cardinality.contains_key(collection) {
-            Some(collection.to_string())
-        } else {
-            cardinality
-                .keys()
-                .find(|stored| name_matches(stored, collection))
-                .cloned()
-        };
+        let stored = stored_key(&cardinality, collection);
         let Some(stats) = stored.and_then(|name| cardinality.get_mut(&name)) else {
             return;
         };
@@ -92,15 +97,7 @@ impl Catalog {
 
     pub fn remove_index_cardinality(&self, collection: &str, key: &str) {
         let mut cardinality = self.state.objects().cardinality.write();
-        let stored_key = if cardinality.contains_key(collection) {
-            Some(collection.to_string())
-        } else {
-            cardinality
-                .keys()
-                .find(|stored| name_matches(stored, collection))
-                .cloned()
-        };
-        if let Some(stats) = stored_key
+        if let Some(stats) = stored_key(&cardinality, collection)
             .as_deref()
             .and_then(|name| cardinality.get_mut(name))
         {
@@ -119,5 +116,32 @@ impl Catalog {
         cardinality.retain(|stored, _| !name_matches(collection, stored));
         cardinality.insert(collection.to_string(), stats);
         self.bump_maintenance_version();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Refs #2034.
+    #[test]
+    fn should_count_rows_that_are_written_by_the_full_name_of_a_table() {
+        // Arrange
+        let catalog = Catalog::new();
+        for name in ["t", "other.public.u"] {
+            catalog.hydrate_cardinality_stats(name, CollectionCardinalityStats::default());
+        }
+
+        // Act
+        catalog.adjust_row_cardinality("postgres.public.t", 5);
+        catalog.adjust_row_cardinality("postgres.public.u", 7);
+
+        // Assert
+        let rows = ["t", "other.public.u"].map(|name| {
+            catalog
+                .get_cardinality_stats(name)
+                .map(|stats| stats.row_count)
+        });
+        assert_eq!(rows, [Some(5), Some(0)]);
     }
 }

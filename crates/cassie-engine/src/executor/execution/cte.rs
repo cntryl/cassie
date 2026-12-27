@@ -5,6 +5,7 @@ use super::{
 #[cfg(test)]
 use super::{execute_plan, Cassie};
 use crate::executor::semantic::SemanticKey;
+use crate::planner::logical::LogicalPlan;
 use crate::sql::ast::SetOperator;
 use crate::types::ColumnName;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -29,21 +30,6 @@ pub(super) struct CteRelation {
     pub(super) fields: Vec<crate::types::FieldSchema>,
     pub(super) _rows_memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
     pub(super) _fields_memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
-}
-impl CteRelation {
-    fn copy(&self, controls: &QueryExecutionControls) -> Result<Self, QueryError> {
-        let rows = RetainedRows::copy(&self.rows, controls)?;
-        let fields_memory =
-            controls.reserve_query_memory(retention::fields_bytes(&self.fields)?)?;
-        check_timeout(controls)?;
-        let fields = self.fields.clone();
-        Ok(Self {
-            rows: rows.rows,
-            fields,
-            _rows_memory: Some(rows.memory),
-            _fields_memory: Some(fields_memory),
-        })
-    }
 }
 type CteExecution<'a> = Result<CteRelation, QueryError>;
 
@@ -101,7 +87,7 @@ pub(super) fn execute_cte<'a>(
     cte: &'a CommonTableExpression,
     cte_context: &'a mut CteContext,
     outer_row: Option<&'a BatchRow>,
-    target: Option<RowTarget>,
+    reader: Option<&LogicalPlan>,
 ) -> CteExecution<'a> {
     let controls = env.controls;
     check_timeout(controls)?;
@@ -127,7 +113,10 @@ pub(super) fn execute_cte<'a>(
     let fields_memory = controls.reserve_query_memory(retention::fields_bytes(&fields)?)?;
     let output = match &cte.query {
         CteQuery::Simple(statement) => {
-            let logical = build_logical_plan(&env.cassie.catalog, statement.as_ref())?;
+            let mut logical = build_logical_plan(&env.cassie.catalog, statement.as_ref())?;
+            if let Some(reader) = reader {
+                super::source::narrow_cte(&mut logical, reader, cte, env);
+            }
             execute_cte_plan(env, &logical, cte_context, outer_row)?
         }
         CteQuery::Recursive { .. } => {
@@ -135,7 +124,7 @@ pub(super) fn execute_cte<'a>(
                 env,
                 cte_context,
                 outer_row,
-                target,
+                target: reader.and_then(|plan| RowTarget::of(plan, cte)),
             };
             execute_recursive_cte(&mut environment, cte, &fields)?
         }

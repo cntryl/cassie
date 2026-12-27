@@ -39,6 +39,8 @@ mod dml_row_subquery;
 mod dml_subqueries;
 #[path = "dml_table_routines.rs"]
 mod dml_table_routines;
+#[path = "dml_target_rows.rs"]
+mod dml_target_rows;
 #[path = "dml_text_assignment.rs"]
 mod dml_text_assignment;
 #[path = "dml_truncate.rs"]

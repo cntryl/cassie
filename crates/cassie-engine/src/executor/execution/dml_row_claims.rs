@@ -19,10 +19,10 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::dml_joined::{
-    join_condition, matching_pairs, source_rows, target_rows, ExecutionScope, JoinedTarget,
-    SourceRows,
+    join_condition, matching_pairs, source_rows, ExecutionScope, JoinedTarget, SourceRows,
 };
 use super::dml_joined_update::{joined_schema_and_qualifier, joined_source};
+use super::dml_target_rows::matching_target_rows;
 use super::dml_update::matched_dml_rows;
 use super::{
     row_id_from_batch_row, row_id_ref_from_batch_row, BatchRow, Cassie, CassieSession,
@@ -476,8 +476,8 @@ fn initial_delete_join(
         &schema,
         statement.using.as_ref(),
     );
-    let targets = target_rows(&scope, &statement.table)?;
     let source = joined_source(&scope, statement.using.as_ref())?;
+    let targets = matching_target_rows(&scope, &target, &source, statement.filter.as_ref())?;
     AdmittedJoin::select(&scope, &target, &targets, source, statement.filter.as_ref())
 }
 
@@ -516,11 +516,12 @@ pub(in crate::executor::execution) fn admit_merge_rows(
                 &schema,
                 Some(&statement.source),
             );
-            let targets = target_rows(&scope, &statement.table)?;
             let reaches_unmatched = statement
                 .clauses
                 .iter()
                 .any(|clause| clause.kind == MergeMatch::NotMatchedBySource);
+            let targets =
+                super::dml_merge::unadmitted_target_rows(&scope, statement, &target, &source)?;
             let join =
                 AdmittedJoin::select(&scope, &target, &targets, source, Some(&statement.on))?;
             Ok(Selection::joined(join, reaches_unmatched))

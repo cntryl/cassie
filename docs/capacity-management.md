@@ -11,7 +11,8 @@ Pgwire and REST have transport-level connection caps, and SQL execution has a lo
 cap through `CASSIE_MAX_QUERY_WORKERS`. Exhausted query permits return SQLSTATE `53300` and are
 released on completion or error. A statement that waits for a row or unique key of another
 transaction gives its worker up for the wait, so more statements can be open than workers exist.
-Pgwire connections and the shared query-memory budget bound them. Such a statement keeps its
+Pgwire connections and the shared query-memory budget bound them. A REST document write that
+waits for a row gives up its REST worker in the same way. Such a statement or request keeps its
 blocking thread, so the server allows as many threads as its limits admit work: the sum of
 `CASSIE_PGWIRE_MAX_CONNECTIONS`, `CASSIE_REST_MAX_BLOCKING_WORKERS`, and
 `CASSIE_MAX_PASSWORD_AUTH_WORKERS`, plus 32 for the server itself (360 by default). It reads these

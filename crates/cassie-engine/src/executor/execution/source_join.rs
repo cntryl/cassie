@@ -33,6 +33,13 @@ mod merge;
 #[path = "source_join/accounting.rs"]
 mod accounting;
 
+#[path = "source_join/expression_keys.rs"]
+mod expression_keys;
+use expression_keys::Candidates;
+
+#[path = "source_join/lateral_rows.rs"]
+mod lateral_rows;
+
 #[path = "source_join/kernels.rs"]
 mod kernels;
 
@@ -333,7 +340,9 @@ fn execute_loaded_join_with_context(
 ) -> Result<JoinResult, QueryError> {
     let mut equal = equal_columns(spec.on, left_lookup_columns, right_lookup_columns);
     if matches!(spec.kind, JoinKind::Cross) || equal.keys.is_empty() {
-        return execute_nested_loop_join(env, spec, retention);
+        let lookups = (left_lookup_columns, right_lookup_columns);
+        let candidates = Candidates::of(env, &spec, lookups)?;
+        return execute_nested_loop_join(env, spec, retention, candidates.as_ref());
     }
     let (left, right) = (spec.left_rows, spec.right_rows);
     keys::convert_mixed_temporal(&mut equal.keys, left, right, env.controls);
@@ -430,6 +439,9 @@ fn execute_lateral_join<'a>(
 
     let subqueries = Subqueries::of(spec.source, [spec.on]);
     let calls_readers = calls_readers(env, spec.on);
+    let statement = lateral_rows::statement(spec.right);
+    let runs = Subqueries::of(spec.left, []).and_statements(&statement);
+    let mut once = statement.as_ref().map(|statement| (&runs, statement));
     'left: for left_row in &left_rows {
         check_timeout(env.controls)?;
         if matches!(spec.kind, JoinKind::Inner | JoinKind::Left)
@@ -461,20 +473,16 @@ fn execute_lateral_join<'a>(
         } else {
             left_row
         };
-        let (right_batches, _right_text) = execute_query_source_in_scope(
-            env,
-            spec.right,
-            cte_context,
-            true,
-            SourceRowScope {
+        let known = lateral_rows::rows(env, cte_context, &mut once, left_scope, &right_template)?;
+        let (right_rows, _right_memory) = if let Some(known) = known {
+            known
+        } else {
+            let scope = SourceRowScope {
                 preceding: Some(left_scope),
                 ..spec.scope
-            },
-            right_budget,
-            spec.traversal,
-        )?;
-        let (right_rows, _right_memory) =
-            prepare_join_rows(env, right_batches, ExplainPhase::JoinPrepareRight)?;
+            };
+            lateral_rows::rows_of_one(env, spec, cte_context, scope, right_budget)?
+        };
         let mut matched = false;
         for right_row in &right_rows {
             check_timeout(env.controls)?;

@@ -165,14 +165,18 @@ impl Cassie {
                     owner,
                     wait_id,
                 } => {
-                    waits.wait_for_row_while(
-                        claim.owner,
-                        owner,
-                        &collection,
-                        &id,
-                        wait_id,
-                        check,
-                    )?;
+                    // Nothing but claims is held here, so a REST request can
+                    // leave its worker to others.
+                    self.runtime.wait_without_rest_worker(check, || {
+                        waits.wait_for_row_while(
+                            claim.owner,
+                            owner,
+                            &collection,
+                            &id,
+                            wait_id,
+                            check,
+                        )
+                    })?;
                 }
             }
         }

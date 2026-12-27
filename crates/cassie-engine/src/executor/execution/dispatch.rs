@@ -294,8 +294,7 @@ fn execute_plan_with_physical(
             ..*env
         };
         let rows = if is_live {
-            let target = super::cte::RowTarget::of(plan, cte);
-            execute_cte(&cte_env, cte, cte_context, outer_row, target)?
+            execute_cte(&cte_env, cte, cte_context, outer_row, Some(plan))?
         } else {
             // A subquery may name it in a definition that it does not use.
             super::cte::declare_cte(&cte_env, cte, cte_context)?

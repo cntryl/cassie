@@ -3,11 +3,12 @@
 
 use super::dml_joined::{
     combined_row, current_target_rows, joined_returning_schema, match_rows, pair_matches,
-    payload_row, row_image_entries, source_rows, target_rows, ExecutionScope, JoinedTarget,
-    PairCondition, SourceRows,
+    payload_row, row_image_entries, source_rows, ExecutionScope, JoinedTarget, PairCondition,
+    SourceRows,
 };
 use super::dml_missing_row::{check_skipped_row, claim_row};
 use super::dml_row_claims::{AdmittedJoin, AdmittedRows};
+use super::dml_target_rows::matching_target_rows;
 use super::dml_update::{
     stored_assignments, updated_payload_from_row, AdmittedUpdateRows, AssignmentTarget,
 };
@@ -248,8 +249,8 @@ pub(super) fn initial_update_join(
         &schema,
         statement.from.as_ref(),
     );
-    let targets = target_rows(&scope, &statement.table)?;
     let source = joined_source(&scope, statement.from.as_ref())?;
+    let targets = matching_target_rows(&scope, &target, &source, statement.filter.as_ref())?;
     AdmittedJoin::select(&scope, &target, &targets, source, statement.filter.as_ref())
 }
 
@@ -275,7 +276,7 @@ pub(super) fn execute_joined_update(
         statement.from.as_ref(),
     );
     let children = super::dml_referential_actions::ChildRows::default();
-    let scope = ExecutionScope {
+    let target_scope = ExecutionScope {
         cassie,
         session,
         params,
@@ -283,11 +284,9 @@ pub(super) fn execute_joined_update(
         controls: &statement_controls,
         children: &children,
     };
-    let targets = if let Some(admitted) = admitted {
-        current_target_rows(&scope, &statement.table, &admitted.ids)?
-    } else {
-        target_rows(&scope, &statement.table)?
-    };
+    let admitted_targets = admitted
+        .map(|admitted| current_target_rows(&target_scope, &statement.table, &admitted.ids))
+        .transpose()?;
     let expression_controls = super::dml_update::expression_read_controls(
         cassie,
         session,
@@ -296,17 +295,25 @@ pub(super) fn execute_joined_update(
     )?;
     let scope = ExecutionScope {
         controls: &expression_controls,
-        ..scope
+        ..target_scope
     };
     let fresh_source;
+    let targets;
     let (source, matches) = if let Some(join) = admitted.and_then(|initial| initial.join.as_ref()) {
         if let Some(source) = &statement.from {
             join.source.use_derived_statistics(source, scope.controls)?;
         }
+        targets = admitted_targets.expect("an admitted join has admitted rows");
         let matches = recheck_join_pairs(&scope, &target, &targets, join)?;
         (&join.source, matches)
     } else {
         fresh_source = joined_source(&scope, statement.from.as_ref())?;
+        targets = if let Some(targets) = admitted_targets {
+            targets
+        } else {
+            let filter = statement.filter.as_ref();
+            matching_target_rows(&target_scope, &target, &fresh_source, filter)?
+        };
         let matches = match_rows(
             &scope,
             &target,
@@ -525,8 +532,9 @@ pub(super) fn execute_joined_delete(
         let matches = recheck_join_pairs(&scope, &target, &targets, join)?;
         (targets, &join.source, matches)
     } else {
-        let targets = target_rows(&scope, &statement.table)?;
         captured_source = joined_source(&scope, statement.using.as_ref())?;
+        let filter = statement.filter.as_ref();
+        let targets = matching_target_rows(&scope, &target, &captured_source, filter)?;
         let matches = match_rows(
             &scope,
             &target,

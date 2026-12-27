@@ -34,7 +34,7 @@ enum Found {
 
 /// Values of one kind are equal in SQL exactly when their keys are.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(in crate::executor::execution) enum Kind {
     Boolean,
     /// Integers and `NUMERIC`.
     Exact,
@@ -218,7 +218,10 @@ impl ByKey {
 
 /// Notes the kind of each value of a key, and tells whether it is the kind
 /// that the earlier keys have.
-fn of_known_kinds(key: &[Value], kinds: &mut [Option<Kind>]) -> bool {
+pub(in crate::executor::execution) fn of_known_kinds(
+    key: &[Value],
+    kinds: &mut [Option<Kind>],
+) -> bool {
     key.iter().zip(kinds).all(|(value, known)| {
         let kind = Kind::of(value);
         if !value.is_null() && (kind.is_none() || known.is_some() && *known != kind) {
@@ -235,7 +238,7 @@ fn page(rows: impl Iterator<Item = Vec<Value>>, keyed: &Keyed) -> Arc<SubqueryRo
 }
 
 /// The key of `values`, or `None` when one is NULL and so equals nothing.
-fn semantic_key(values: &[Value]) -> Option<SemanticKey> {
+pub(in crate::executor::execution) fn semantic_key(values: &[Value]) -> Option<SemanticKey> {
     if values.iter().any(Value::is_null) {
         return None;
     }

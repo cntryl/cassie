@@ -1,3 +1,4 @@
+use super::expression_keys::Candidates;
 use super::{
     accounting, check_timeout, evaluate_scoped_join_on, row_join_key_with_nulls,
     vectorized_join_selection, BatchRow, JoinKind, JoinResult, JoinRetentionContext,
@@ -12,6 +13,7 @@ pub(super) fn execute_nested_loop_join(
     env: &SourceExecutionEnv<'_>,
     spec: JoinRowsSpec<'_>,
     retention: &JoinRetentionContext<'_>,
+    candidates: Option<&Candidates>,
 ) -> Result<JoinResult, QueryError> {
     let mut joined = JoinRows::for_join(env)?;
     let _matched_memory = env.controls.reserve_query_memory(spec.right_rows.len())?;
@@ -19,9 +21,13 @@ pub(super) fn execute_nested_loop_join(
     let mut matched_rows = 0usize;
     let output_budget = spec.row_budget.unwrap_or(usize::MAX);
 
-    'left: for left_row in spec.left_rows {
+    'left: for (left_index, left_row) in spec.left_rows.iter().enumerate() {
         let mut matched = false;
-        for (right_index, right_row) in spec.right_rows.iter().enumerate() {
+        check_timeout(env.controls)?;
+        let named = candidates.map(|candidates| candidates.of_left(left_index));
+        for position in 0..named.map_or(spec.right_rows.len(), <[usize]>::len) {
+            let right_index = named.map_or(position, |named| named[position]);
+            let right_row = &spec.right_rows[right_index];
             check_timeout(env.controls)?;
             let accepted = joined.try_push_combined(left_row, right_row, |rows| {
                 retention.before(JoinRetentionPhase::NestedOutput)?;
@@ -76,6 +82,8 @@ pub(super) fn execute_nested_loop_join(
         PendingJoinDiagnostic::Scalar {
             operator: if matches!(spec.kind, JoinKind::Cross) {
                 "cross"
+            } else if candidates.is_some() {
+                "hash"
             } else {
                 "nested_loop"
             },

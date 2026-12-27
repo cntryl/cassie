@@ -5,17 +5,43 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from ipaddress import ip_address
 import json
 import os
 from pathlib import Path
 import platform
 from threading import Event
 from time import perf_counter_ns
-from urllib.request import urlopen
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 SWITCH_FIELDS = ("voluntary_ctxt_switches", "nonvoluntary_ctxt_switches")
 PROTOCOLS = ("simple", "extended")
 QUERY = b"SELECT 1"
+
+
+
+class NoMetricsRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+METRICS_OPENER = build_opener(ProxyHandler({}), NoMetricsRedirect())
+
+
+def validate_metrics_url(url: str) -> None:
+    parsed = urlsplit(url)
+    if parsed.username is not None or parsed.password is not None or not parsed.hostname:
+        raise ValueError("metrics URL must identify the server without credentials")
+    if parsed.scheme == "https":
+        return
+    if parsed.scheme == "http":
+        try:
+            if ip_address(parsed.hostname).is_loopback:
+                return
+        except ValueError:
+            pass
+    raise ValueError("metrics URL requires HTTPS or a literal loopback HTTP address")
 
 
 def thread_switches(tasks: Path) -> dict[tuple[int, int], tuple[int, int]]:
@@ -45,8 +71,11 @@ def switch_delta(before: dict, after: dict) -> tuple[int, int]:
     return voluntary, involuntary
 
 
-def runtime_metrics(url: str) -> dict:
-    with urlopen(url, timeout=5) as response:
+def runtime_metrics(url: str, token: str) -> dict:
+    validate_metrics_url(url)
+    request = Request(url)
+    request.add_unredirected_header("Authorization", f"Bearer {token}")
+    with METRICS_OPENER.open(request, timeout=5) as response:
         metrics = json.load(response)["pgwire"]
     return {
         "messages": metrics["messages_total"],
@@ -86,9 +115,9 @@ def client_samples(connection, protocol: str, samples: int, start: Event) -> lis
     return result
 
 
-def measure(pool, connections, protocol: str, samples: int, tasks: Path, metrics_url: str) -> dict:
+def measure(pool, connections, protocol: str, samples: int, tasks: Path, metrics_url: str, metrics_token: str) -> dict:
     start = Event()
-    before_metrics = runtime_metrics(metrics_url)
+    before_metrics = runtime_metrics(metrics_url, metrics_token)
     before_switches = thread_switches(tasks)
     pending = [pool.submit(client_samples, connection, protocol, samples, start)
                for connection in connections]
@@ -97,7 +126,7 @@ def measure(pool, connections, protocol: str, samples: int, tasks: Path, metrics
     latencies = [future.result() for future in pending]
     elapsed = perf_counter_ns() - beginning
     after_switches = thread_switches(tasks)
-    after_metrics = runtime_metrics(metrics_url)
+    after_metrics = runtime_metrics(metrics_url, metrics_token)
     voluntary, involuntary = switch_delta(before_switches, after_switches)
     requests = sum(map(len, latencies))
     messages = counter_delta(before_metrics["messages"], after_metrics["messages"])
@@ -144,6 +173,12 @@ def main() -> None:
         parser.error("run in the Linux PID namespace of the dedicated server")
     if not (dsn := os.environ.get("CASSIE_DISPATCH_DSN")):
         parser.error("CASSIE_DISPATCH_DSN is required")
+    if not (metrics_token := os.environ.get("CASSIE_DISPATCH_METRICS_TOKEN")):
+        parser.error("CASSIE_DISPATCH_METRICS_TOKEN is required")
+    try:
+        validate_metrics_url(args.metrics_url)
+    except ValueError as error:
+        parser.error(str(error))
 
     from psycopg import Connection
 
@@ -160,7 +195,9 @@ def main() -> None:
                 warm.set()
                 list(pool.map(lambda conn: client_samples(conn, protocol, args.warmup, warm),
                               connections))
-                evidence = measure(pool, connections, protocol, args.requests, tasks, args.metrics_url)
+                evidence = measure(
+                    pool, connections, protocol, args.requests, tasks, args.metrics_url, metrics_token
+                )
                 evidence["pair"] = pair + 1
                 output.write(json.dumps({
                     **evidence,

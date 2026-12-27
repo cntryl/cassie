@@ -73,6 +73,27 @@ the complete ordered rows and independent expected rows, and any mismatch or
 SQL error for each arm. This correctness check has its own command and receipt.
 The standard PostgreSQL 19 decision still uses its existing 14 queries.
 
+### Plan cache under projection commits
+
+```sh
+target/parity-venv/bin/python -m tools.parity.plan_cache_qualification
+```
+
+The #1871 driver loads scale-1, seed-42 RBAC and uses two independent simple
+pgwire connections. For each registered read it rotates idle, commit, and
+rollback through fifteen cycles per action after three warmups. The report
+retains all ordered answers, first and steady latencies, separate writer
+stages, and the final verification of exactly the committed writer events.
+Run a candidate image and an unchanged control image on the same host with
+separate output paths before drawing a timing conclusion.
+
+The standard parity Docker launcher does not expose authenticated REST metrics.
+The driver API can take a same-instance metrics callback and record real read
+deltas for exported plan cache hits, misses, entries, and candidate promotions.
+Retained plan bytes have no exposed metric in this snapshot. The CLI explicitly
+records unavailable counters. This controlled diagnostic leaves PostgreSQL 19
+parity and the remaining #1871 invalidation matrix separate.
+
 ## 2. Performance
 
 The 14 workload queries run on one baseline profile: 2 vCPU with 4 GiB for each

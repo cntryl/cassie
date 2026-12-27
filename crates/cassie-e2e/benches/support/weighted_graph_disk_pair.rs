@@ -12,8 +12,12 @@ use sha2::{Digest, Sha256};
 
 use super::{graph_evidence, graph_social, open, Fixture, StoreDir, SOCIAL_EDGES, SOCIAL_PEOPLE};
 
-const WEIGHT_INDEX: &str = "CREATE INDEX bench_knows_invalid_weight ON bench_knows ((1)) \
-    WHERE weight IS NULL OR weight < 0";
+#[path = "weighted_graph_disconnected_control.rs"]
+mod disconnected_control;
+
+use disconnected_control::{Edge, WEIGHT_INDEX};
+
+const INVALID_WEIGHT_SQLSTATE: &str = "22023";
 const WARMUPS: usize = 5;
 const PAIRS: usize = 100;
 
@@ -287,6 +291,33 @@ fn interleaved_samples(
     samples
 }
 
+fn record_disconnected_control(
+    fixtures: &[Fixture; 2],
+    sql: &str,
+    output_dir: &Path,
+) -> [Option<&'static str>; 2] {
+    let edge = Edge::after_fixture(SOCIAL_PEOPLE, SOCIAL_EDGES);
+    let [control, indexed] = fixtures
+        .each_ref()
+        .map(|fixture| edge.route_sqlstate(&fixture.cassie, &fixture.session, sql));
+    let receipt = json!({
+        "edge": edge,
+        "sql": sql,
+        "expected_sqlstate": INVALID_WEIGHT_SQLSTATE,
+        "control_sqlstate": control,
+        "indexed_sqlstate": indexed,
+    });
+    let path = output_dir.join("weighted_validation_disconnected_control.json");
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(
+        &temporary,
+        serde_json::to_vec_pretty(&receipt).expect("serialize disconnected weight control"),
+    )
+    .expect("write disconnected weight control receipt");
+    std::fs::rename(&temporary, &path).expect("publish disconnected weight control receipt");
+    [control, indexed]
+}
+
 pub(super) fn run(output_dir: &Path) {
     assert_eq!(std::env::var("CASSIE_STORAGE_MODE").as_deref(), Ok("local"));
     let stores = [StoreDir::create(), StoreDir::create()];
@@ -341,9 +372,6 @@ pub(super) fn run(output_dir: &Path) {
         &expected,
         &output_dir.join("weighted_validation_samples.jsonl"),
     );
-    for fixture in &fixtures {
-        fixture.cassie.shutdown();
-    }
     let control_summary = summarize(&control_samples);
     let index_summary = summarize(&index_samples);
     let indexed_p95 = index_summary["p95_ms"].as_f64().expect("indexed p95");
@@ -381,5 +409,15 @@ pub(super) fn run(output_dir: &Path) {
     )
     .expect("write graph pair receipt");
     std::fs::rename(&temporary, &path).expect("publish graph pair receipt");
+
+    let sqlstates = record_disconnected_control(&fixtures, &sql, output_dir);
+    for fixture in &fixtures {
+        fixture.cassie.shutdown();
+    }
+    assert_eq!(
+        sqlstates,
+        [Some(INVALID_WEIGHT_SQLSTATE); 2],
+        "disconnected invalid weight must be rejected by both the full-scan and indexed arms"
+    );
     println!("product_graph_report={}", path.display());
 }

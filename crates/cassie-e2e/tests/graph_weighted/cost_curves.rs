@@ -6,6 +6,10 @@ use crate::graph_weighted_world::{
     fast, slow, started, vertex, Fixture, Link, Variant, VariantGuard, Wg,
 };
 use cassie::app::{ProjectionReplayBatch, ProjectionReplayEvent};
+use cassie::types::Value;
+
+#[path = "../../benches/support/weighted_graph_disconnected_control.rs"]
+mod disconnected_control;
 
 const INDEXED: Variant = Variant {
     exact: false,
@@ -383,6 +387,53 @@ fn should_reject_a_disconnected_edge_after_its_weight_enters_the_index() {
 
         // Assert
         assert_eq!(outcome.err().map(|error| error.sql_state()), Some("22023"));
+    }
+}
+
+/// Refs #1355.
+#[test]
+fn should_reject_the_original_route_after_inserting_a_fresh_disconnected_edge_in_both_arms() {
+    // Arrange
+    let mut config = cassie::config::CassieRuntimeConfig::default();
+    config.limits.execution_result_cache_enabled =
+        cassie::config::ExecutionResultCacheEnabled::disabled();
+    let route = Wg::select(&format!("'wg', {}, {}, 'weight', 1", vertex(1), vertex(2)));
+    let fixtures = [false, true].map(|indexed| {
+        let mut setup = vec![
+            "CREATE TABLE bench_person (id BIGINT PRIMARY KEY, name TEXT)",
+            "CREATE TABLE bench_knows (id BIGINT PRIMARY KEY, src BIGINT NOT NULL, \
+             dst BIGINT NOT NULL, weight INT NOT NULL)",
+            "CREATE INDEX bench_knows_src ON bench_knows (src)",
+        ];
+        if indexed {
+            setup.push(disconnected_control::WEIGHT_INDEX);
+        }
+        setup.extend([
+            "INSERT INTO bench_person (id) VALUES (1), (2)",
+            "INSERT INTO bench_knows VALUES (1, 1, 2, 1)",
+            "CREATE PROPERTY GRAPH wg \
+             VERTEX TABLES (bench_person AS n KEY (id) LABEL node PROPERTIES (id)) \
+             EDGE TABLES (bench_knows AS e KEY (id) SOURCE KEY (src) REFERENCES n (id) \
+               DESTINATION KEY (dst) REFERENCES n (id) LABEL link PROPERTIES (weight))",
+        ]);
+        let fixture = started(Some(config.clone()), &setup);
+        assert_eq!(fixture.rows(&route).len(), 1);
+        fixture
+    });
+    let edge = disconnected_control::Edge::after_fixture(2, 1);
+
+    // Act
+    let outcomes = fixtures
+        .each_ref()
+        .map(|fixture| edge.route_sqlstate(&fixture.cassie, &fixture.session, &route));
+
+    // Assert
+    assert_eq!(outcomes, [Some("22023"); 2]);
+    for fixture in &fixtures {
+        assert_eq!(
+            fixture.rows("SELECT id, src, dst FROM bench_knows WHERE weight < 0"),
+            vec![vec![Value::Int64(2), Value::Int64(3), Value::Int64(4)]]
+        );
     }
 }
 

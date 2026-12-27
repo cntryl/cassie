@@ -902,11 +902,15 @@ timing is retained in the [qualification record](graph-v060-qualification.md#ben
 The product runner also offers an opt-in disk comparison for [#1355](https://github.com/cntryl/cassie/issues/1355).
 Both arms load and reopen the same 30,000 vertices and 70,000 edges. The sparse
 invalid-weight index is present during the indexed arm's load so the fixture pays its
-maintenance predicate cost. All fixture weights are valid. The runner retains the original rank-and-cost SQL and checks
-complete ranked paths and per-edge costs once outside the timed queries. After five warmups,
+maintenance predicate cost. All weights in the timed fixture are valid. The runner retains
+the original rank-and-cost SQL and checks complete ranked paths and per-edge costs once
+outside the timed queries. After five warmups,
 the runner records 100 alternating query pairs with result caching disabled, the validation
 and search phases, the observed load time and acknowledged document counts, and whether
-indexed p95 is at most 100 ms. Set
+indexed p95 is at most 100 ms. After publishing the timing results, the runner adds one
+negative edge between two new disconnected vertices in each disposable store. It repeats
+the timed SQL and requires SQLSTATE `22023` from both arms, recording their outcomes in
+`weighted_validation_disconnected_control.json`. Set
 `CASSIE_BENCH_GRAPH_DISK_VARIANT=paired_weight_validation`, `CASSIE_STORAGE_MODE=local`,
 `CASSIE_BENCH_PRODUCT_PROFILE=full` and `CASSIE_BENCH_PRODUCT_OUTPUT_DIR` to run
 `tier3_product_graph` and write `weighted_validation_pair.json`. The standard product

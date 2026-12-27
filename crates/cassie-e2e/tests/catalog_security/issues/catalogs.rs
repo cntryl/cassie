@@ -817,3 +817,31 @@ fn should_expose_nullable_vector_catalog_identities_for_pg_dump() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2546.
+#[test]
+fn should_report_composite_array_dependencies_for_pg_dump() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [sql(
+        "SELECT d.classid::bigint, d.objsubid, t.typname, d.deptype \
+         FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_type t ON t.oid = d.refobjid \
+         JOIN pg_catalog.pg_type graph_ref ON graph_ref.typname = 'graph_element_ref' \
+         JOIN pg_catalog.pg_type key_part ON key_part.typname = 'graph_key_part' \
+         WHERE d.refclassid = 'pg_type'::regclass AND (\
+           (d.classid = 'pg_class'::regclass AND d.objid = graph_ref.typrelid) OR \
+           (d.classid = 'pg_type'::regclass AND d.objid = key_part.typarray)) \
+         ORDER BY 1, 2",
+    )
+    .returns(&[
+        "1247|0|graph_key_part|i",
+        "1259|0|graph_element_ref|i",
+        "1259|5|_graph_key_part|n",
+    ])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

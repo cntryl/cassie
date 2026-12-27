@@ -224,18 +224,13 @@ fn should_count_a_deferred_insert_when_a_direct_write_finishes_first() {
         .unwrap());
 }
 
-/// Refs #1630.
-#[test]
-fn should_include_deferred_rows_in_copy_hash_maintenance() {
+fn pending_copy(midge: &Midge, collection: &str) -> DocumentWriteBatchReport {
     use crate::adapter::{request_test_support::TestRequest, DocumentWriteRef};
     use std::collections::BTreeMap;
 
-    // Arrange
-    let (midge, collection, _) = covered_table(512);
-    insert_pending(&midge, &collection, "early");
     let payload = serde_json::json!({"value": 3});
     let writes = BTreeMap::from([(
-        collection.clone(),
+        collection.to_owned(),
         vec![DocumentWriteRef::Put {
             id: "copy",
             payload: &payload,
@@ -244,10 +239,53 @@ fn should_include_deferred_rows_in_copy_hash_maintenance() {
     let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
     options.refresh_after_commit = false;
     let request = TestRequest::default();
-    let reports = midge
+    let mut reports = midge
         .apply_borrowed_copy_write_batches(&writes, &options, &request.context())
         .unwrap();
-    let report = &reports[&collection];
+    reports.remove(collection).unwrap()
+}
+
+/// Refs #1630.
+#[test]
+fn should_skip_late_copy_hash_maintenance_after_a_newer_publication() {
+    // Arrange
+    let (midge, collection, relation) = covered_table(512);
+    let copy = pending_copy(&midge, &collection);
+    let later = insert_pending(&midge, &collection, "later");
+    midge
+        .refresh_replayable_sql_maintenance_after_commit(
+            &collection,
+            later.row_delta,
+            &later.changed_ids,
+            relation,
+        )
+        .unwrap();
+    let key = Midge::projection_key(&collection);
+    let published = read_key(&midge, &collection, &key);
+
+    // Act
+    midge
+        .refresh_document_maintenance_after_commit(&collection, copy.row_delta, &copy.changed_ids)
+        .unwrap();
+
+    // Assert
+    assert!(copy.native_buffered_commit);
+    assert_eq!(midge.scan_documents(&collection).unwrap().len(), 514);
+    let metadata = midge.projection_metadata(&collection).unwrap().unwrap();
+    assert_eq!(metadata.hashes.root.row_count, 514);
+    assert_eq!(read_key(&midge, &collection, &key), published);
+    assert!(!midge
+        .has_projection_hash_maintenance_debt(&collection)
+        .unwrap());
+}
+
+/// Refs #1630.
+#[test]
+fn should_include_deferred_rows_in_copy_hash_maintenance() {
+    // Arrange
+    let (midge, collection, _) = covered_table(512);
+    insert_pending(&midge, &collection, "early");
+    let report = pending_copy(&midge, &collection);
 
     // Act
     midge

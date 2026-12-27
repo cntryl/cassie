@@ -798,3 +798,22 @@ fn should_describe_empty_database_object_registries_for_pg_dump() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2546.
+#[test]
+fn should_expose_nullable_vector_catalog_identities_for_pg_dump() {
+    // Arrange
+    let mut database = Database::with(&["CREATE EXTENSION vector"]);
+    let script = [
+        sql("SELECT oprcode::oid FROM pg_catalog.pg_operator ORDER BY oprname")
+            .types(&[26])
+            .returns(&["NULL", "NULL", "NULL"]),
+        sql("SELECT count(*) FROM pg_catalog.pg_amop WHERE oid IS NULL").returns(&["6"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

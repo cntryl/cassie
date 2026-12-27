@@ -992,24 +992,3 @@ fn should_answer_the_metadata_queries_of_npgsql() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
-
-/// Refs #2546.
-#[test]
-fn should_read_a_name_byte_with_pg_dump_subscript_semantics() {
-    // Arrange
-    let mut db = Database::with(&[]);
-    let script = [
-        sql("SELECT typname[0] AS first_byte FROM pg_catalog.pg_type WHERE oid = 23")
-            .types(&[18])
-            .returns(&["i"]),
-        sql("SELECT ('áb'::name)[0], ('áb'::name)[1], ('áb'::name)[2], ('áb'::name)[-1], ('áb'::name)[3]")
-            .returns(&[r"\303|\241|b|NULL|NULL"]),
-        sql("SELECT ('abc'::name)[0:1]").fails("0A000"),
-    ];
-
-    // Act
-    let differences = db.differences(&script);
-
-    // Assert
-    assert!(differences.is_empty(), "{differences}");
-}

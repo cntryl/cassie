@@ -11,6 +11,9 @@ use cassie_runtime::{CassieError, QueryResult};
 use crate::single_worker::{block_on, Connection, Frames};
 use crate::support_pgwire as wire;
 
+#[path = "read_model_answers/budgets.rs"]
+mod budgets;
+
 const UNMATCHED: &str =
     "SELECT i.id FROM invoice i LEFT JOIN team t ON i.team_id = t.id AND i.tenant = t.tenant
      WHERE t.id IS NULL ORDER BY i.id";
@@ -22,6 +25,20 @@ const TOTAL: &str = "SELECT SUM(cents), COUNT(*) FROM invoice
 const PAGE: &str = "SELECT id, cents, booked FROM invoice
                     WHERE tenant = $1 AND (booked <= $2 OR booked IS NULL)
                     ORDER BY booked DESC NULLS LAST, id DESC";
+const BOUNDED_JOIN: &str = "SELECT invoice.id, team.id FROM team JOIN invoice
+                           ON team.id = invoice.team_id LIMIT 8";
+const JOIN_ROWS: [(i64, i64); 8] = [
+    (1, 1),
+    (2, 1),
+    (3, 2),
+    (4, 3),
+    (6, 3),
+    (7, 4),
+    (8, 2),
+    (10, 3),
+];
+const INVOICE_TEAM_INDEX: &str = "CREATE INDEX invoice_team_idx ON invoice(team_id)";
+const SHARED_BUDGET: usize = 4 * 1024 * 1024;
 const STAGED: [&str; 3] = [
     "UPDATE invoice SET cents = 28, team_id = 2 WHERE id = 2",
     "DELETE FROM invoice WHERE id = 6",
@@ -41,6 +58,7 @@ fn fixture_with_budget(storage: &str, shared_budget: Option<NonZeroUsize>) -> Ca
     config.limits.vectorized_join_batch_size = 8;
     config.limits.adaptive_execution_enabled = false;
     config.limits.operator_switching_enabled = OperatorSwitchingEnabled::disabled();
+    config.limits.parallel_scan_workers = 1;
     if let Some(budget) = shared_budget {
         config.limits.query_memory_budget_bytes = budget.get();
         config.limits.shared_query_memory_budget_bytes = Some(budget);
@@ -193,7 +211,7 @@ fn assert_index_probe(cassie: &Cassie, select: impl Fn(&str) -> QueryResult, ind
 
 fn assert_bounded_inner_join(cassie: &Cassie, select: &impl Fn(&str) -> QueryResult) {
     let before = cassie.metrics();
-    let rows = select("SELECT i.id, t.id FROM team t JOIN invoice i ON t.id = i.team_id LIMIT 8");
+    let rows = select(BOUNDED_JOIN);
     let after = cassie.metrics();
     let mut actual: Vec<_> = rows
         .rows()
@@ -204,19 +222,7 @@ fn assert_bounded_inner_join(cassie: &Cassie, select: &impl Fn(&str) -> QueryRes
         })
         .collect();
     actual.sort_unstable();
-    assert_eq!(
-        actual,
-        [
-            (1, 1),
-            (2, 1),
-            (3, 2),
-            (4, 3),
-            (6, 3),
-            (7, 4),
-            (8, 2),
-            (10, 3)
-        ]
-    );
+    assert_eq!(actual, JOIN_ROWS);
     let seeks = |metrics: &serde_json::Value| {
         metrics["read_paths"]["index_seek_scans"]
             .as_u64()
@@ -224,6 +230,34 @@ fn assert_bounded_inner_join(cassie: &Cassie, select: &impl Fn(&str) -> QueryRes
     };
     assert!(seeks(&after) > seeks(&before), "{after:?}");
     assert_eq!(after["joins"]["last_strategy"].as_str(), Some("vectorized"));
+}
+
+async fn assert_staged_bounded_join_fallback(cassie: &Cassie, reader: &mut Connection) {
+    let before = cassie.runtime().snapshot();
+    let result = reader.statement(BOUNDED_JOIN).await;
+    let after = cassie.runtime().snapshot();
+    assert_complete(&result, b"SELECT 8\0", b"T");
+    let mut rows = wire::data_rows(&result);
+    rows.sort_unstable();
+    assert_eq!(
+        rows,
+        text_rows(&[
+            [Some("1"), Some("1")],
+            [Some("10"), Some("3")],
+            [Some("11"), Some("1")],
+            [Some("2"), Some("2")],
+            [Some("3"), Some("2")],
+            [Some("4"), Some("3")],
+            [Some("7"), Some("4")],
+            [Some("8"), Some("2")],
+        ])
+    );
+    assert_eq!(
+        after.read_paths.index_seek_scans,
+        before.read_paths.index_seek_scans
+    );
+    assert!(after.read_paths.collection_scans > before.read_paths.collection_scans);
+    assert_eq!(after.joins.executions, before.joins.executions + 1);
 }
 
 /// Refs #1866
@@ -241,9 +275,7 @@ fn should_keep_team_and_invoice_answers_across_storage_wire_and_staged_writes() 
 
             // Act and assert
             assert_index_probe(&cassie, select, false);
-            reader
-                .statement("CREATE INDEX invoice_team_idx ON invoice(team_id)")
-                .await;
+            reader.statement(INVOICE_TEAM_INDEX).await;
             reader
                 .statement("CREATE INDEX invoice_tenant_booked_idx ON invoice(tenant, booked)")
                 .await;
@@ -286,6 +318,9 @@ fn should_keep_team_and_invoice_answers_across_storage_wire_and_staged_writes() 
                 reader.statement("BEGIN").await;
                 for statement in STAGED {
                     reader.statement(statement).await;
+                }
+                if storage.is_empty() {
+                    assert_staged_bounded_join_fallback(&cassie, &mut reader).await;
                 }
                 let staged = reader.statement(TOTAL).await;
                 assert_complete(&staged, b"SELECT 1\0", b"T");
@@ -457,9 +492,8 @@ fn assert_exact_shared_boundary(cassie: &Cassie, budget: usize) {
 #[test]
 fn should_release_suspended_invoice_portal_ownership_on_close_and_disconnect() {
     // Arrange
-    const BUDGET: usize = 4 * 1024 * 1024;
     block_on(async {
-        let cassie = fixture_with_budget("", NonZeroUsize::new(BUDGET));
+        let cassie = fixture_with_budget("", NonZeroUsize::new(SHARED_BUDGET));
         let runtime = cassie.runtime();
         let baseline = runtime.snapshot();
         let server = wire::spawn_server(cassie.clone()).await;
@@ -471,7 +505,7 @@ fn should_release_suspended_invoice_portal_ownership_on_close_and_disconnect() {
             b"2TDDsZ"
         );
         let suspended = runtime.snapshot();
-        assert_exact_shared_boundary(&cassie, BUDGET);
+        assert_exact_shared_boundary(&cassie, SHARED_BUDGET);
 
         // Act
         reader

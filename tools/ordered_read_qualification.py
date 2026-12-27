@@ -154,21 +154,28 @@ def explain(cursor, query: Read) -> dict:
 
 def distribution(samples: list[dict]) -> dict:
     elapsed = sorted(sample["ns"] for sample in samples)
+    if not elapsed:
+        return {}
     return {f"p{p}_ns": elapsed[ceil(len(elapsed) * p / 100) - 1] for p in (50, 95)}
 
 
-def trial(live, cursors, samples: int, warmups: int) -> dict:
+def trial(live, cursors, samples: int, warmups: int, evidence: dict | None = None) -> dict:
+    evidence = {} if evidence is None else evidence
     fixture = dashboard()
-    for arm, cursor in cursors.items():
-        load(cursor, fixture, analyze=arm == "postgres")
     steps = {"key_hit": [], "key_miss": [], "key_tenant": [], "key_status": [],
              "first_page": [], "deep_or": [], "deep_tuple": [], "checkpoint": [],
              "key_after_insert": []}
+    controls = {}
+    verified = []
+    evidence.update(samples=steps, fixed_dashboard=controls, differences=verified)
+    for arm, cursor in cursors.items():
+        evidence["phase"] = f"load:{arm}"
+        load(cursor, fixture, analyze=arm == "postgres")
     control = dashboard_case()
-    controls = {arm: {"answer": observe(cursor, control), "plan": explain(cursor, control)}
-                for arm, cursor in cursors.items()}
-    verified = [{"arm": arm, "stage": "fixed_dashboard", **record["answer"]}
-                for arm, record in controls.items() if record["answer"]["difference"]]
+    for arm, cursor in cursors.items():
+        controls[arm] = {"answer": observe(cursor, control), "plan": explain(cursor, control)}
+        if controls[arm]["answer"]["difference"]:
+            verified.append({"arm": arm, "stage": "fixed_dashboard", **controls[arm]["answer"]})
     with ExitStack() as stack:
         writers = {arm: stack.enter_context(stack.enter_context(server.connect()).cursor())
                    for arm, server in live.items()}
@@ -177,7 +184,7 @@ def trial(live, cursors, samples: int, warmups: int) -> dict:
         pages = {"first_page": page_case(), "deep_or": page_case(100035),
                  "deep_tuple": page_case(100035, row_cursor=True)}
         for event in range(1, warmups + samples + 1):
-            key = 109_970 - 5 * (event % 40)
+            key = 109_970 - 5 * (event - 1)
             queries = {
                 "key_hit": key_case(key, 99, "open"),
                 "key_miss": key_case(220_000 + event, 99, "open"),
@@ -187,7 +194,9 @@ def trial(live, cursors, samples: int, warmups: int) -> dict:
             }
             order = tuple(cursors) if event % 2 else tuple(reversed(cursors))
             pair = {name: {} for name in steps}
+            evidence["in_flight"] = {"event": event, "cases": pair}
             for arm in order:
+                evidence["phase"] = f"read:{event}:{arm}"
                 reader = cursors[arm]
                 for name, query in queries.items():
                     pair[name][arm] = observe(reader, query)
@@ -202,6 +211,7 @@ def trial(live, cursors, samples: int, warmups: int) -> dict:
                     if checked["difference"]:
                         verified.append({"arm": arm, "event": event, "stage": "before_commit", **checked})
 
+                evidence["phase"] = f"publish:{event}:{arm}"
                 publish(writers[arm], event, before_commit)
                 pair["checkpoint"][arm] = observe(reader, checkpoint_case(event))
                 inserted = ((key_after, 99, "open", f"event-{event}", 1, 1),)
@@ -212,19 +222,29 @@ def trial(live, cursors, samples: int, warmups: int) -> dict:
                         verified.append({"arm": arm, "event": event, "stage": name, **result})
                 if event > warmups:
                     steps[name].append(arms)
+            evidence.pop("in_flight")
+    evidence["phase"] = "indexed_plans"
     explain_cases = {**queries, "checkpoint": checkpoint_case(warmups + samples)}
     explain_cases["key_after_insert"] = lookup(200_000 + event, 99, "open",
                                           ((200_000 + event, 99, "open", f"event-{event}", 1, 1),))
     plans = {name: {arm: explain(cursor, query) for arm, cursor in cursors.items()}
              for name, query in explain_cases.items()}
+    evidence["plans"] = plans
     scan_plans = {}
+    evidence["without_feed_index_plans"] = scan_plans
     for arm, cursor in cursors.items():
+        evidence["phase"] = f"without_feed_index:{arm}"
         cursor.execute("DROP INDEX dashboard_order_feed")
         scan_plans[arm] = {name: explain(cursor, query) for name, query in pages.items()}
-    return {"fixed_dashboard": controls, "samples": steps, "differences": verified, "plans": plans,
-            "without_feed_index_plans": scan_plans,
-            "distribution": {name: {arm: distribution([pair[arm] for pair in pairs])
-                                    for arm in cursors} for name, pairs in steps.items()}}
+    evidence["distribution"] = {
+        name: {
+            arm: distribution([pair[arm] for pair in pairs
+                               if all(sample["difference"] is None for sample in pair.values())])
+            for arm in cursors
+        } for name, pairs in steps.items()
+    }
+    evidence["phase"] = "complete"
+    return evidence
 
 
 def main() -> int:
@@ -244,20 +264,22 @@ def main() -> int:
             raise RuntimeError("Cassie and PostgreSQL images must share an architecture")
         for run in range(1 if args.quick else 3):
             order = ("postgres", "cassie") if run % 2 == 0 else ("cassie", "postgres")
+            entry = {"phase": "start"}
+            report["trials"].append(entry)
             with ExitStack() as stack:
                 live, cursors = servers(stack, image_id, PROFILE, order)
-                report["trials"].append(trial(live, cursors, 5 if args.quick else 100, 5))
+                trial(live, cursors, 5 if args.quick else 100, 5, entry)
     except (Error, OSError, RuntimeError, SubprocessError) as error:
         report["error"] = error_details(error)
-    good = "error" not in report and all(not entry["differences"] for entry in report["trials"])
+    good = "error" not in report and all(not entry.get("differences") for entry in report["trials"])
     report["answers_match"] = good
     plan_errors = [
         plan["error"]
         for entry in report["trials"]
         for plan in (
-            [item["plan"] for item in entry["fixed_dashboard"].values()]
-            + [item for arms in entry["plans"].values() for item in arms.values()]
-            + [item for cases in entry["without_feed_index_plans"].values() for item in cases.values()]
+            [item["plan"] for item in entry.get("fixed_dashboard", {}).values()]
+            + [item for arms in entry.get("plans", {}).values() for item in arms.values()]
+            + [item for cases in entry.get("without_feed_index_plans", {}).values() for item in cases.values()]
         ) if "error" in plan
     ]
     report["plan_errors"] = plan_errors

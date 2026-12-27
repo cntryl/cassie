@@ -12,8 +12,9 @@ Build Cassie with `replay-benchmark-observation`, select fixed memory and
 worker limits, and leave unrelated traffic and background workloads off. Run
 the diagnostic with a parity Python environment containing Psycopg. Set
 `CASSIE_DISPATCH_DSN` to the server's connection string and
-`CASSIE_DISPATCH_METRICS_TOKEN` to its existing administrative REST Bearer
-token. Supply the token through the environment. The driver requires HTTPS
+`CASSIE_DISPATCH_METRICS_TOKEN` to the raw value of an existing administrative
+`cassie_session` REST cookie from Cassie login. Supply only the token
+through the environment. The driver requires HTTPS
 or a literal loopback HTTP address and disables proxies and redirects
 for metrics requests. The revision, PID, connection and metrics endpoint
 must refer to the same server.

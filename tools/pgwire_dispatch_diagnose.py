@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 from threading import Event
 from time import perf_counter_ns
 from urllib.error import HTTPError, URLError
@@ -19,6 +20,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 SWITCH_FIELDS = ("voluntary_ctxt_switches", "nonvoluntary_ctxt_switches")
 PROTOCOLS = ("simple", "extended")
 QUERY = b"SELECT 1"
+SESSION_TOKEN = re.compile(r"[A-Za-z0-9_.-]+")
 
 
 
@@ -74,8 +76,10 @@ def switch_delta(before: dict, after: dict) -> tuple[int, int]:
 
 def runtime_metrics(url: str, token: str) -> dict:
     validate_metrics_url(url)
+    if SESSION_TOKEN.fullmatch(token) is None:
+        raise ValueError("invalid Cassie REST session token")
     request = Request(url)
-    request.add_unredirected_header("Authorization", f"Bearer {token}")
+    request.add_unredirected_header("Cookie", f"cassie_session={token}")
     with METRICS_OPENER.open(request, timeout=5) as response:
         metrics = json.load(response)["pgwire"]
     return {
@@ -212,6 +216,8 @@ def main() -> None:
         parser.error("CASSIE_DISPATCH_DSN is required")
     if not (metrics_token := os.environ.get("CASSIE_DISPATCH_METRICS_TOKEN")):
         parser.error("CASSIE_DISPATCH_METRICS_TOKEN is required")
+    if SESSION_TOKEN.fullmatch(metrics_token) is None:
+        parser.error("invalid Cassie REST session token")
     try:
         validate_metrics_url(args.metrics_url)
     except ValueError as error:

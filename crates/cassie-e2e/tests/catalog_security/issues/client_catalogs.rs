@@ -1,7 +1,9 @@
 //! Open issues about the catalog queries of clients and tools: each test shows
 //! the right answers.
 
-use crate::support_sql_script::{sql, Database};
+use crate::support_sql_fixture::sql_fixture;
+use crate::support_sql_script::{on, sql, Database};
+use cassie::types::Value;
 
 const KEYED: [&str; 2] = [
     "CREATE TABLE kk (id INT CONSTRAINT kk_pkey PRIMARY KEY, n TEXT UNIQUE)",
@@ -259,6 +261,37 @@ fn should_resolve_view_dependencies_in_the_stored_search_path() {
 
 /// Refs #2586.
 #[test]
+fn should_expose_view_dependencies_in_an_unstarted_embedded_catalog() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-2586-unstarted-view-dependencies",
+        &[
+            "CREATE TABLE source (id INT PRIMARY KEY)",
+            "CREATE VIEW current_source AS SELECT id FROM source",
+            "INSERT INTO source VALUES (7)",
+        ],
+    );
+
+    // Act
+    let view_rows = fixture.rows("SELECT id FROM current_source");
+    let dependencies = fixture.rows(
+        "SELECT referenced.relname
+         FROM pg_rewrite rule
+         JOIN pg_class owner ON rule.ev_class = owner.oid
+         JOIN pg_depend edge ON rule.oid = edge.objid
+         JOIN pg_class referenced ON edge.refobjid = referenced.oid
+         WHERE owner.relname = 'current_source'
+           AND edge.classid = 'pg_rewrite'::regclass
+           AND edge.refclassid = 'pg_class'::regclass AND edge.deptype = 'n'",
+    );
+
+    // Assert
+    assert_eq!(view_rows, vec![vec![Value::Int64(7)]]);
+    assert_eq!(dependencies, vec![vec![Value::String("source".to_owned())]]);
+}
+
+/// Refs #2586.
+#[test]
 fn should_discover_qualified_table_columns_with_the_grafana_editor_expression() {
     // Arrange
     let mut database = Database::with(&[
@@ -331,6 +364,62 @@ fn should_check_named_objects_before_privilege_text_in_any_column_privilege() {
             .fails("42P01"),
         sql("SELECT has_any_column_privilege(0::oid, 'INVALID')").fails("22023"),
     ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2586.
+#[test]
+fn should_check_schema_usage_for_named_column_privilege_probes() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA private_scan",
+        "CREATE TABLE private_scan.fixture (a INT)",
+    ]);
+    database.add_login("privacy_probe");
+    let reader = |text| on("reader", text).logged_in_as("privacy_probe");
+    let implicit_role = "SELECT has_any_column_privilege('private_scan.fixture', 'SELECT')";
+    let explicit_role =
+        "SELECT has_any_column_privilege('privacy_probe', 'private_scan.fixture', 'SELECT')";
+    let script = [
+        sql("GRANT SELECT ON private_scan.fixture TO privacy_probe").completes("GRANT"),
+        reader(implicit_role).fails("42501"),
+        reader(explicit_role).fails("42501"),
+        reader(
+            "SELECT has_any_column_privilege(c.oid, 'SELECT'),
+                    has_any_column_privilege('privacy_probe', c.oid, 'SELECT')
+             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = 'private_scan' AND c.relname = 'fixture'",
+        )
+        .returns(&["t|t"]),
+        sql("GRANT USAGE ON SCHEMA private_scan TO privacy_probe").completes("GRANT"),
+        reader(implicit_role).returns(&["t"]),
+        reader(explicit_role).returns(&["t"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2586.
+#[test]
+fn should_report_column_select_only_for_exposed_system_catalogs() {
+    // Arrange
+    let mut database = Database::with(&["CREATE ROLE probe_reader"]);
+    let script = [sql(
+        "SELECT has_any_column_privilege('probe_reader', 'pg_catalog.pg_roles', 'SELECT'),
+                has_any_column_privilege('probe_reader', 'pg_catalog.pg_roles', 'UPDATE'),
+                has_any_column_privilege('probe_reader', 1260::oid, 'SELECT'),
+                has_any_column_privilege('probe_reader', 'pg_catalog.pg_authid', 'SELECT')",
+    )
+    .returns(&["t|f|f|f"])];
 
     // Act
     let differences = database.differences(&script);

@@ -283,11 +283,10 @@ impl Catalog {
         ) {
             return Some(base);
         }
-        let has_column_index = self.state.objects().indexes.read().values().any(|index| {
-            #[cfg(test)]
-            derived_memo_tests::record_index_visit();
-            index.collection == name && index.kind == IndexKind::Column
-        });
+        let has_column_index = self
+            .raw_indexes_for_collection(name)
+            .iter()
+            .any(|index| index.collection == name && index.kind == IndexKind::Column);
         Some(if has_column_index {
             CollectionStorageMode::ColumnIndexed
         } else {

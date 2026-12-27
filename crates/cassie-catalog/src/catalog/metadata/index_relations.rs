@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use super::Catalog;
 use crate::catalog::{
@@ -301,26 +302,28 @@ impl Catalog {
         let lookup_collection = self
             .materialized_view_output_collection(collection)
             .unwrap_or_else(|| collection.to_string());
-        self.state
-            .revisions()
-            .raw_indexes(&lookup_collection, || {
-                let mut out = self
-                    .state
-                    .objects()
-                    .indexes
-                    .read()
-                    .values()
-                    .filter(|index| {
-                        #[cfg(test)]
-                        super::derived_memo_tests::record_index_visit();
-                        name_matches(&index.collection, &lookup_collection)
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>();
-                out.sort_by_key(|index| index.name.to_ascii_lowercase());
-                out
-            })
-            .to_vec()
+        self.raw_indexes_for_collection(&lookup_collection).to_vec()
+    }
+
+    /// Look up the index owner directly, without resolving a projection alias.
+    pub(super) fn raw_indexes_for_collection(&self, collection: &str) -> Arc<[IndexMeta]> {
+        self.state.revisions().raw_indexes(collection, || {
+            let mut out = self
+                .state
+                .objects()
+                .indexes
+                .read()
+                .values()
+                .filter(|index| {
+                    #[cfg(test)]
+                    super::derived_memo_tests::record_index_visit();
+                    name_matches(&index.collection, collection)
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            out.sort_by_key(|index| index.name.to_ascii_lowercase());
+            out
+        })
     }
 
     #[must_use]

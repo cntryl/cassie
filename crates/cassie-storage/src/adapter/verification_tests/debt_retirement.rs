@@ -178,6 +178,54 @@ fn insert_pending(midge: &Midge, collection: &str, id: &str) -> DocumentWriteBat
 
 /// Refs #1630.
 #[test]
+fn should_count_a_deferred_insert_when_a_direct_write_finishes_first() {
+    // Arrange
+    let (midge, collection, relation) = covered_table(512);
+    let deferred = insert_pending(&midge, &collection, "early");
+
+    // Act
+    midge
+        .put_document(
+            &collection,
+            Some("direct".into()),
+            serde_json::json!({"value": 3}),
+        )
+        .unwrap();
+    let hashes = midge
+        .projection_metadata(&collection)
+        .unwrap()
+        .unwrap()
+        .hashes;
+    let metadata = read_key(&midge, &collection, &Midge::projection_key(&collection));
+    midge
+        .refresh_replayable_sql_maintenance_after_commit(
+            &collection,
+            deferred.row_delta,
+            &deferred.changed_ids,
+            relation,
+        )
+        .unwrap();
+
+    // Assert
+    assert_eq!(midge.scan_documents(&collection).unwrap().len(), 514);
+    assert_eq!(hashes.rows.row_count, 514);
+    assert_eq!(hashes.root.row_count, 514);
+    assert_eq!(
+        hashes.root.state,
+        crate::catalog::ProjectionVerificationState::Stale
+    );
+    assert_eq!(
+        read_key(&midge, &collection, &Midge::projection_key(&collection)),
+        metadata
+    );
+    assert!(midge.root_hash(&collection).unwrap().is_none());
+    assert!(!midge
+        .has_projection_hash_maintenance_debt(&collection)
+        .unwrap());
+}
+
+/// Refs #1630.
+#[test]
 fn should_recount_visible_rows_when_a_legacy_marker_has_no_delta() {
     // Arrange
     let (midge, collection, relation) = covered_table(511);

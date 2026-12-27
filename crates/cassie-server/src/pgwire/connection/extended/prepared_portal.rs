@@ -57,7 +57,10 @@ pub(super) async fn execute_prepared_portal(
         controls,
     } = run_prepared_portal(&cassie, state, session, request).await?;
     let result = match output {
-        sorted_portal::Output::Fitted(result) => result,
+        sorted_portal::Output::Fitted(result) => {
+            session.statement_completed(result.affected_rows());
+            result
+        }
         sorted_portal::Output::Spilled(owner) => {
             transaction_owner.close_completed(state, runtime, session);
             return sorted_portal::write_execute(

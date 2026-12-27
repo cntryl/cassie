@@ -1,5 +1,7 @@
 //! Request-owned directories and cancellable RR commit write gates.
 
+use cassie_runtime::backend_wait::{wait, WaitKind};
+use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::{ReentrantMutex, ReentrantMutexGuard};
@@ -76,11 +78,18 @@ fn admitted_names(
     Ok(names)
 }
 
+/// Takes every gate in the given order, as long as that takes.
+pub(super) fn lock_all(gates: &[Arc<ReentrantMutex<()>>]) -> Vec<ReentrantMutexGuard<'_, ()>> {
+    let _wait = wait(WaitKind::TableGate);
+    gates.iter().map(|gate| gate.lock()).collect()
+}
+
 fn lock<'a>(
     gate: &'a ReentrantMutex<()>,
     controls: &StorageRequestContext<'_>,
     boundary: WaitBoundary,
 ) -> Result<ReentrantMutexGuard<'a, ()>, CassieError> {
+    let mut shown = None;
     loop {
         NativePublicationControlScope::check_interruption(controls)?;
         if let Some(guard) = gate.try_lock_for(Duration::from_millis(2)) {
@@ -88,6 +97,7 @@ fn lock<'a>(
             return Ok(guard);
         }
         observe_wait_boundary(boundary);
+        shown.get_or_insert_with(|| wait(WaitKind::TableGate));
     }
 }
 

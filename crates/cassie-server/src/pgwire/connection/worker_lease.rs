@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{watch, OwnedSemaphorePermit};
 
+use cassie_runtime::backend_wait::{BackendScope, BackendWait};
 use cassie_runtime::CassieError;
 
 /// A saturated password worker is waited for until shortly before the
@@ -17,6 +18,7 @@ tokio::task_local! {
     static CONNECTION_DRAIN: watch::Sender<()>;
     static HANDSHAKE_LEASE: RefCell<Option<Arc<OwnedSemaphorePermit>>>;
     static AUTH_LEASE: Arc<OwnedSemaphorePermit>;
+    static BACKEND: RefCell<Option<Arc<BackendWait>>>;
 }
 
 pub(crate) async fn with_handshake_lease<T>(
@@ -26,6 +28,16 @@ pub(crate) async fn with_handshake_lease<T>(
     HANDSHAKE_LEASE
         .scope(RefCell::new(Some(Arc::new(permit))), connection)
         .await
+}
+
+/// Lets each worker of the connection show what it waits for.
+pub(super) async fn with_backend<T>(connection: impl Future<Output = T>) -> T {
+    BACKEND.scope(RefCell::new(None), connection).await
+}
+
+/// Names the backend of the connection, which has authenticated.
+pub(super) fn set_backend(backend: Arc<BackendWait>) {
+    let _ = BACKEND.try_with(|current| current.borrow_mut().replace(backend));
 }
 
 pub(super) async fn with_auth_lease<T>(
@@ -71,7 +83,9 @@ pub(crate) async fn with_connection_lease<T>(
     permit: OwnedSemaphorePermit,
     connection: impl Future<Output = T>,
 ) -> T {
-    CONNECTION_LEASE.scope(Arc::new(permit), connection).await
+    CONNECTION_LEASE
+        .scope(Arc::new(permit), with_backend(connection))
+        .await
 }
 
 pub(crate) async fn with_drained_connection_lease(
@@ -103,8 +117,13 @@ pub(super) fn spawn_owned_blocking<T: Send + 'static>(
         .ok()
         .flatten();
     let auth = AUTH_LEASE.try_with(Arc::clone).ok();
+    let backend = BACKEND
+        .try_with(|backend| backend.borrow().clone())
+        .ok()
+        .flatten();
     let operation = crate::trace_context::in_current_span(operation);
     tokio::task::spawn_blocking(move || {
+        let _backend = backend.map(BackendScope::enter);
         let output = operation();
         drop(lease);
         drop(handshake);

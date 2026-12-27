@@ -164,7 +164,7 @@ pub async fn run_connection(
     let Ok(iam) = super::iam::configure(&cassie, &config, tls_config.is_some()) else {
         return;
     };
-    Box::pin(run_connection_with_iam(
+    Box::pin(worker_lease::with_backend(run_connection_with_iam(
         socket,
         cassie,
         config,
@@ -172,7 +172,7 @@ pub async fn run_connection(
         peer_ip,
         iam,
         &crate::shutdown::Shutdown::new(),
-    ))
+    )))
     .await;
 }
 
@@ -214,6 +214,7 @@ pub(super) async fn run_connection_with_iam(
     let mut write_half = response_buffer::buffered(write_half);
     let mut reader = BufReader::new(read_half);
     let mut state = SessionState::for_runtime(&runtime);
+    state.peer_ip = Some(peer_ip);
     let mut handshake_state = HandshakeState::AwaitStartup;
 
     loop {
@@ -546,6 +547,8 @@ async fn finish_startup(
         .runtime()
         .register_pgwire_backend_with_key_length(key_length);
     session.set_backend_pid(registration.process_id());
+    worker_lease::set_backend(session.backend_wait());
+    state.activity = Some(cassie.register_activity(&session, state.peer_ip));
     state.parameter_statuses = match write_parameter_statuses(write_half, &session).await {
         Ok(statuses) => statuses,
         Err(_) => return ConnectionStep::Break,

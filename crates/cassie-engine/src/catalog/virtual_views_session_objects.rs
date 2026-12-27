@@ -140,7 +140,7 @@ fn array_text(items: &[String]) -> String {
     format!("{{{}}}", items.join(","))
 }
 
-fn text(name: &str, value: &str) -> (ColumnName, Value) {
+pub(super) fn text(name: &str, value: &str) -> (ColumnName, Value) {
     (name.to_string().into(), Value::String(value.to_string()))
 }
 

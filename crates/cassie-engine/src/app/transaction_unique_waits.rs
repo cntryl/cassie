@@ -153,6 +153,16 @@ struct RegistryState {
     row_owners: BTreeMap<RowTransactionKey, Uuid>,
     rows_by_owner: BTreeMap<Uuid, BTreeSet<RowTransactionKey>>,
     waits_for: BTreeMap<Uuid, WaitEdge>,
+    /// The connection of each owner and waiter that has one.
+    backends: BTreeMap<Uuid, i32>,
+}
+
+impl RegistryState {
+    fn note_backend(&mut self, owner: Uuid) {
+        if let Some(process_id) = cassie_runtime::backend_wait::current_process_id() {
+            self.backends.insert(owner, process_id);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,6 +180,20 @@ pub(crate) struct TransactionUniqueWaits {
 impl TransactionUniqueWaits {
     pub(crate) fn has_row_owners(&self) -> bool {
         !self.state.lock().row_owners.is_empty()
+    }
+
+    /// The connections whose transactions `process_id` waits for.
+    pub(crate) fn blocking_backends(&self, process_id: i32) -> Vec<i32> {
+        let state = self.state.lock();
+        let mut blocking = state
+            .waits_for
+            .iter()
+            .filter(|(waiter, _)| state.backends.get(waiter) == Some(&process_id))
+            .filter_map(|(_, edge)| state.backends.get(&edge.blocker).copied())
+            .collect::<Vec<_>>();
+        blocking.sort_unstable();
+        blocking.dedup();
+        blocking
     }
 
     pub(crate) fn waiting_count(&self) -> usize {
@@ -227,6 +251,7 @@ impl TransactionUniqueWaits {
                 return Err(deadlock_error());
             }
             let wait_id = Uuid::new_v4();
+            state.note_backend(owner);
             state.waits_for.insert(
                 owner,
                 WaitEdge {
@@ -241,6 +266,7 @@ impl TransactionUniqueWaits {
             });
         }
 
+        state.note_backend(owner);
         let mut claimed = BTreeSet::new();
         for key in keys {
             if state.owners.insert(key.clone(), owner).is_none() {
@@ -343,6 +369,7 @@ impl TransactionUniqueWaits {
                 return Err(deadlock_error());
             }
             let wait_id = Uuid::new_v4();
+            state.note_backend(owner);
             state.waits_for.insert(
                 owner,
                 WaitEdge {
@@ -402,6 +429,7 @@ impl TransactionUniqueWaits {
                     .to_owned(),
             });
         }
+        state.note_backend(owner);
         state.row_owners.insert(key.clone(), owner);
         state.rows_by_owner.entry(owner).or_default().insert(key);
         Ok(())
@@ -581,6 +609,7 @@ fn blocked_row(
 }
 
 fn take_rows(state: &mut RegistryState, owner: Uuid, keys: BTreeSet<RowTransactionKey>) {
+    state.note_backend(owner);
     for key in &keys {
         state.row_owners.insert(key.clone(), owner);
     }
@@ -603,6 +632,7 @@ fn release_owner_state(state: &mut RegistryState, owner: Uuid) {
         }
     }
     state.waits_for.remove(&owner);
+    state.backends.remove(&owner);
 }
 
 fn closes_wait_cycle(state: &RegistryState, waiter: Uuid, blocker: Uuid) -> bool {
@@ -628,6 +658,10 @@ fn clear_wait_edge(state: &mut RegistryState, waiter: Uuid, owner: Uuid, wait_id
         })
     {
         state.waits_for.remove(&waiter);
+        if !state.keys_by_owner.contains_key(&waiter) && !state.rows_by_owner.contains_key(&waiter)
+        {
+            state.backends.remove(&waiter);
+        }
     }
 }
 

@@ -102,7 +102,8 @@ the linked entries.
 - Fields beyond the finite selection above, including `extconfig`,
   `extcondition` and the `comment` of the `pg_available_extensions` view
   ([#843 field set](#843-extension-catalog-field-set--2026-11-11));
-  `pg_proc.proargtypes` and `pg_stat_activity`.
+  `pg_proc.proargtypes`. `pg_stat_activity` was added later by #2073, see
+  [Session activity](#session-activity).
 - Owners and ACLs: `nspowner`/`relowner` describe `root`; `nspacl`/`relacl`
   report direct grants only; routine owner checks are not enforced.
 - `pg_class.reltype` is 0 for views (PostgreSQL gives a row type).
@@ -171,16 +172,8 @@ defines a lazy flag that may remain true after the last index is dropped until
 VACUUM clears it. Cassie's persisted stale-flag decision, with PostgreSQL 18.6
 oracle evidence, is recorded under `pg_class.relhasindex` below.
 
-Separate dependency question for coordinator triage: the [#954 JSONPath
-cancellation fixture](../tests/pgwire_extended/types/json/jsonpath/cancellation.rs)
-polls `pg_catalog.pg_stat_activity`, and Feature Support currently records
-that view as a #817 prerequisite. The active #817 field set above does not name
-`pg_stat_activity`, and current source registers only its builtin identities
-in [`pg_class.tsv`](../crates/cassie-catalog/src/builtin_identity/pg_class.tsv) and
-[`pg_type.tsv`](../crates/cassie-catalog/src/builtin_identity/pg_type.tsv), not a queryable
-view. This field inventory does not remove or redefine the existing #954
-dependency; ownership and scope need a separate disposition before that
-cancellation fixture can rely on the view.
+The [#954 JSONPath cancellation fixture](../tests/pgwire_extended/types/json/jsonpath/cancellation.rs)
+polls `pg_catalog.pg_stat_activity`, which #2073 has added.
 
 Do not add broad `pg_proc`, dependency, sequence, or partition catalog
 behavior through this field inventory. Named enum rows (`pg_type` with
@@ -388,7 +381,46 @@ These relations are new:
 - `pg_constraint.conindid` of a foreign key is the index of the key that it refers to.
 - `pg_tablespace_location` is empty for the two tablespaces.
 - `pg_locks` is empty: Cassie takes no locks that a session could see there.
+  `pg_blocking_pids` names the session that blocks another one.
 - `pg_get_keywords()` returns the keywords of PostgreSQL 19.
+
+### Session activity
+
+`pg_stat_activity` has one row for each authenticated session of the current
+database, until it disconnects (#2073).
+
+- `state` is `active`, `idle`, `idle in transaction` or `idle in transaction
+  (aborted)`. A session that only parses or binds a statement still has its
+  previous state.
+- `query` is the running or last statement without its comments, at most 1,024
+  bytes of it. Bind values are never shown. Statements that can carry a
+  credential, and all kinds of statement that have not been checked for one, such
+  as `CREATE ROLE`, `SET` and `CREATE FUNCTION`, show `<statement text withheld>`.
+- `wait_event_type` and `wait_event` are `Lock` and `transactionid` for a session
+  that waits for the key or row of another transaction, `Lock` and `relation` for
+  a table that another statement writes, `Lock` and `object` for a schema change,
+  `Extension` and `QueryWorker` for a free query worker, and `IO` and
+  `StorageWriteStall` for storage that holds writes back.
+- `leader_pid`, `client_hostname`, `client_port`, `backend_xid`, `backend_xmin` and
+  `query_id` are NULL. Background work has no row.
+- `pg_blocking_pids(pid)` returns the sessions whose transactions hold the key or
+  row that `pid` waits for. It does not name the holder of the other waits.
+
+A role without administrator rights sees the state and the statements of its own
+sessions. For others `query` is `<insufficient privilege>` and the times, state,
+waits and address are NULL, before any filter or order.
+
+One read of `pg_stat_activity` runs even while every query worker is busy. It can
+select columns, `pg_blocking_pids` and `pg_backend_pid`, compare, order and limit.
+Any other statement on the view waits for a worker.
+
+`pg_stat_statements` has the totals of completed statements by database, role and
+text, with `$n` in place of each literal: `calls`, `rows`, and the total, minimum,
+maximum and mean `exec_time` in milliseconds, which includes the wait for a worker.
+It needs no extension. It keeps at most 1,024 texts in 1 MiB, and the one with the
+fewest calls makes room for a new one. The totals start again with the server.
+Statements whose text is withheld are not counted, `queryid` is NULL, and the
+other columns of the extension are absent.
 
 `"char"` is accepted as a type name and behaves as `char(1)`, with its OID. The
 domains of `information_schema`, such as `sql_identifier`, are accepted as names

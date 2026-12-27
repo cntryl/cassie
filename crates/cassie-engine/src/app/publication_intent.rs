@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use parking_lot::{ArcRwLockReadGuard, Condvar, Mutex, RawRwLockRecursive, RecursiveRwLock};
 
 use super::Cassie;
+use cassie_runtime::backend_wait::WaitKind;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
@@ -72,10 +73,14 @@ impl StatementCatalogReadScope {
         direct_row_statement: bool,
         controls: &QueryExecutionControls,
     ) -> Result<Self, CassieError> {
+        let mut wait = None;
         let guard = loop {
             if let Some(guard) = lock.try_read_arc_for(STATEMENT_YIELD_SLICE) {
                 break guard;
             }
+            wait.get_or_insert_with(|| {
+                cassie_runtime::backend_wait::wait(WaitKind::CatalogPublication)
+            });
             controls.check_interruption()?;
         };
         CATALOG_READS.with_borrow_mut(|reads| {

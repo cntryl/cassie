@@ -125,6 +125,7 @@ pub enum FunctionId {
     PgIsOtherTempSchema,
     HasDatabasePrivilege,
     PgBackendPid,
+    PgBlockingPids,
     CurrentQuery,
     CurrentSchema,
     CurrentSchemas,

@@ -58,7 +58,7 @@ impl CassieSession {
             temporary: Arc::clone(&self.temporary),
             search_path: Arc::new(Mutex::new(self.search_path())),
             settings: Arc::new(Mutex::new(self.settings.lock().clone())),
-            backend_pid: Arc::clone(&self.backend_pid),
+            backend: Arc::clone(&self.backend),
             sequence_values: Arc::clone(&self.sequence_values),
             publication_fence: Arc::clone(&self.publication_fence),
             transaction: Arc::new(Mutex::new(working_state)),

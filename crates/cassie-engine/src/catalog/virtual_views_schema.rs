@@ -39,6 +39,7 @@ pub(super) fn lookup(name: &str) -> Option<Descriptor> {
         .or_else(|| pg_catalog_runtime_schema(name).map(Descriptor::Factory))
         .or_else(|| virtual_views_timezones::schema_factory(name).map(Descriptor::Factory))
         .or_else(|| virtual_views_session_objects::schema_factory(name).map(Descriptor::Factory))
+        .or_else(|| super::virtual_views_activity::schema_factory(name).map(Descriptor::Factory))
         .or_else(|| virtual_views_property_graphs::schema_factory(name).map(Descriptor::Factory))
         .or_else(|| super::virtual_views_completion::schema(name).map(Descriptor::Columns))
 }

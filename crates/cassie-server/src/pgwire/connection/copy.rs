@@ -122,6 +122,9 @@ pub(super) async fn handle_simple_copy_candidate(
         )
         .await;
     }
+    if streaming {
+        session.stream_started(sql);
+    }
     let cancellation = state
         .backend_registration
         .as_ref()
@@ -899,6 +902,7 @@ async fn finish_simple_copy(
                     return false;
                 }
             }
+            session.statement_completed(cassie_runtime::result::tag_rows(&completion.command));
             write_command_complete(write_half, &completion.command)
                 .await
                 .is_ok()

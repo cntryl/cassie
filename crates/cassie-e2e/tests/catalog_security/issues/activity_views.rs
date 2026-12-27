@@ -271,3 +271,225 @@ fn should_total_the_calls_as_well_as_rows_of_a_normalized_statement() {
     // Assert
     assert_eq!(totals, [row(&["2", "2", "t", "t", "t"])]);
 }
+
+/// Refs #2073.
+#[test]
+fn should_remove_a_session_that_disconnects() {
+    // Arrange
+    let scenario = async {
+        let (_cassie, addr) = server(4).await;
+        let mut observer = WaitingSession::connect(addr).await;
+        let other = WaitingSession::connect(addr).await;
+        let count = "SELECT count(*) FROM pg_stat_activity";
+        let before = answer(&observer.run(count).await);
+        drop(other);
+
+        let mut after = before.clone();
+        for _ in 0..500 {
+            after = answer(&observer.run(count).await);
+            if after != before {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        (before, after)
+    };
+
+    // Act
+    let (before, after) = run(scenario);
+
+    // Assert
+    assert_eq!(before, [row(&["2"])]);
+    assert_eq!(after, [row(&["1"])]);
+}
+
+/// Refs #2073.
+#[test]
+fn should_withhold_a_statement_that_carries_a_password() {
+    // Arrange
+    let scenario = async {
+        let (_cassie, addr) = server(4).await;
+        let mut observer = WaitingSession::connect(addr).await;
+        let mut other = WaitingSession::connect(addr).await;
+        let pid = backend_pid(&mut other).await;
+        let query = format!("SELECT query FROM pg_stat_activity WHERE pid = {pid}");
+        other
+            .run("CREATE ROLE holder LOGIN PASSWORD 'plain-secret'")
+            .await;
+        let password = answer(&observer.run(&query).await);
+        let batch = "SELECT 0; ALTER ROLE holder PASSWORD 'batch-secret'";
+        other.run(batch).await;
+        let in_batch = answer(&observer.run(&query).await);
+        other.run("SELECT 1 /* plain-secret */").await;
+        let comment = answer(&observer.run(&query).await);
+        let totals = answer(
+            &observer
+                .run("SELECT query FROM pg_stat_statements WHERE query LIKE '%secret%'")
+                .await,
+        );
+        (password, in_batch, comment, totals)
+    };
+
+    // Act
+    let (password, in_batch, comment, totals) = run(scenario);
+
+    // Assert
+    assert_eq!(password, [row(&["<statement text withheld>"])]);
+    let batch_text = in_batch[0][0].clone().unwrap_or_default();
+    assert!(!batch_text.contains("secret"), "{batch_text}");
+    assert_eq!(comment, [row(&["SELECT 1"])]);
+    assert_eq!(totals, Vec::<Vec<Option<String>>>::new());
+}
+
+/// Refs #2073.
+#[test]
+fn should_not_match_a_filter_on_a_hidden_statement() {
+    // Arrange
+    let scenario = async {
+        let (_cassie, addr) = server(4).await;
+        let mut admin = WaitingSession::connect(addr).await;
+        for sql in [
+            "CREATE ROLE watcher LOGIN PASSWORD 'watcher-secret'",
+            "GRANT CONNECT ON DATABASE postgres TO watcher",
+            "SELECT 'private statement'",
+        ] {
+            let frames = admin.run(sql).await;
+            assert_eq!(wire::error_code(&frames), None, "{sql}");
+        }
+        let socket = TcpStream::connect(addr).await.expect("connect pgwire");
+        let (mut reader, mut writer) = socket.into_split();
+        wire::complete_startup_as(
+            &mut reader,
+            &mut writer,
+            "watcher",
+            "postgres",
+            "watcher-secret",
+        )
+        .await;
+        let mut seen = Vec::new();
+        for sql in [
+            "SELECT pid FROM pg_stat_activity WHERE query LIKE '%private%' AND usename = 'root'",
+            "SELECT calls FROM pg_stat_statements WHERE query LIKE 'CREATE%'",
+            "SELECT state, wait_event, query_start FROM pg_stat_activity WHERE usename = 'root'",
+        ] {
+            wire::write_frames(&mut writer, vec![wire::simple_query_frame(sql)]).await;
+            let frames =
+                wire::read_frames_until_ready_within(&mut reader, Duration::from_secs(10)).await;
+            seen.push(answer(&frames));
+        }
+        seen
+    };
+
+    // Act
+    let seen = run(scenario);
+
+    // Assert
+    assert_eq!(seen, [vec![], vec![], vec![vec![None, None, None]]]);
+}
+
+/// Refs #2073.
+#[test]
+fn should_show_an_open_transaction_as_well_as_a_failed_one() {
+    // Arrange
+    let scenario = async {
+        let (_cassie, addr) = server(4).await;
+        let mut observer = WaitingSession::connect(addr).await;
+        let mut other = WaitingSession::connect(addr).await;
+        let pid = backend_pid(&mut other).await;
+        let query =
+            format!("SELECT state, xact_start IS NULL FROM pg_stat_activity WHERE pid = {pid}");
+        let mut states = Vec::new();
+        for sql in ["BEGIN", "SELECT 1 / 0", "ROLLBACK"] {
+            other.run(sql).await;
+            states.extend(answer(&observer.run(&query).await));
+        }
+        states
+    };
+
+    // Act
+    let states = run(scenario);
+
+    // Assert
+    assert_eq!(
+        states,
+        [
+            row(&["idle in transaction", "f"]),
+            row(&["idle in transaction (aborted)", "f"]),
+            row(&["idle", "t"]),
+        ]
+    );
+}
+
+/// Refs #2073.
+#[test]
+fn should_count_a_portal_that_is_read_in_pages_as_one_call() {
+    // Arrange
+    let scenario = async {
+        let (_cassie, addr) = server(4).await;
+        let mut session = WaitingSession::connect(addr).await;
+        for sql in [
+            "CREATE TABLE paged (id INT PRIMARY KEY)",
+            "INSERT INTO paged VALUES (1), (2), (3), (4), (5)",
+        ] {
+            let frames = session.run(sql).await;
+            assert_eq!(wire::error_code(&frames), None, "{sql}");
+        }
+        session
+            .send(vec![
+                wire::parse_frame("", "SELECT id FROM paged WHERE id > $1"),
+                wire::bind_frame("", "", &["0"]),
+                wire::execute_limited_frame("", 2),
+                wire::execute_limited_frame("", 2),
+                wire::execute_limited_frame("", 2),
+                wire::sync_frame(),
+            ])
+            .await;
+        let pages = session.answer().await;
+        assert_eq!(wire::data_rows(&pages).len(), 5);
+        answer(
+            &session
+                .run("SELECT query, calls, rows FROM pg_stat_statements WHERE query LIKE 'SELECT id FROM paged%'")
+                .await,
+        )
+    };
+
+    // Act
+    let totals = run(scenario);
+
+    // Assert
+    assert_eq!(
+        totals,
+        [row(&["SELECT id FROM paged WHERE id > $1", "1", "5"])]
+    );
+}
+
+/// Refs #2073.
+#[test]
+fn should_count_the_rows_of_a_copy() {
+    // Arrange
+    let scenario = async {
+        let (_cassie, addr) = server(4).await;
+        let mut session = WaitingSession::connect(addr).await;
+        session.run("CREATE TABLE copied (id INT)").await;
+        session
+            .send(vec![
+                wire::simple_query_frame("COPY copied FROM STDIN"),
+                wire::copy_data_frame(b"1\n2\n3\n"),
+                wire::copy_done_frame(),
+            ])
+            .await;
+        let copied = session.answer().await;
+        assert_eq!(wire::error_code(&copied), None);
+        answer(
+            &session
+                .run("SELECT query, calls, rows FROM pg_stat_statements WHERE query LIKE 'COPY%'")
+                .await,
+        )
+    };
+
+    // Act
+    let totals = run(scenario);
+
+    // Assert
+    assert_eq!(totals, [row(&["COPY copied FROM STDIN", "1", "3"])]);
+}

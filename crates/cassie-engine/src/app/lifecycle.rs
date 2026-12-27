@@ -1,5 +1,6 @@
 use super::embeddings::build_embedding_provider;
 use super::iam_roles::PgwireWorkloadSelectors;
+use super::session_activity::ActivityRegistry;
 use super::{
     Arc, AtomicBool, BTreeMap, Cassie, CassieRuntimeConfig, Catalog, Instant, Midge, Mutex,
     Ordering, Path, RuntimeState,
@@ -280,6 +281,7 @@ impl Cassie {
             midge: Arc::clone(&midge),
             advisory_locks: Arc::default(),
         });
+        let (activity, transaction_unique_waits) = ActivityRegistry::with_waits();
         Ok(Self {
             midge,
             publication_catalog: catalog.clone(),
@@ -291,7 +293,8 @@ impl Cassie {
             publication_intent,
             statement_resources,
             temporary_schemas: Arc::default(),
-            transaction_unique_waits: Arc::new(super::TransactionUniqueWaits::default()),
+            activity,
+            transaction_unique_waits,
             embedding_provider,
             runtime,
             feedback_persistence_lock: Arc::new(Mutex::new(())),

@@ -152,6 +152,15 @@ impl serde::Serialize for QueryResult {
     }
 }
 
+/// The rows that a command tag counts, such as 2 for `INSERT 0 2`.
+#[must_use]
+pub fn tag_rows(tag: &str) -> u64 {
+    tag.rsplit(' ')
+        .next()
+        .and_then(|count| count.parse().ok())
+        .unwrap_or(0)
+}
+
 impl QueryResult {
     /// The retained result-column metadata.
     #[must_use]
@@ -223,6 +232,13 @@ impl QueryResult {
     #[must_use]
     pub fn command(&self) -> &str {
         &self.payload.command
+    }
+
+    /// The rows that the statement returned, or else those its tag counts.
+    #[must_use]
+    pub fn affected_rows(&self) -> u64 {
+        let returned = u64::try_from(self.row_count()).unwrap_or(u64::MAX);
+        tag_rows(self.command()).max(returned)
     }
 
     /// The number of rows retained by this result.

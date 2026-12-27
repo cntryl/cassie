@@ -110,7 +110,13 @@ impl Cassie {
         let controls = self.pgwire_query_controls(session, cancellation, started);
         let worker = if completes_transaction {
             PgwireWorkerAdmission::CompleteTransaction
+        } else if let Some(permit) = super::activity_read::reads_only_activity(statement)
+            .then(|| self.runtime.try_reserve_activity_reader())
+            .flatten()
+        {
+            PgwireWorkerAdmission::Reserved(permit)
         } else {
+            let _wait = session.begin_wait(cassie_runtime::backend_wait::WaitKind::QueryWorker);
             match self
                 .runtime
                 .reserve_pgwire_query_worker(&controls, cancellation)

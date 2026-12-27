@@ -260,3 +260,37 @@ fn should_cancel_a_row_wait_without_retaining_wait_edge() {
     assert!(matches!(result, Err(CassieError::QueryCanceled)));
     assert!(!waits.state.lock().waits_for.contains_key(&waiter));
 }
+
+/// Refs #2073.
+#[test]
+fn should_name_the_blocking_connection_only_while_the_wait_lasts() {
+    use cassie_runtime::backend_wait::{BackendScope, BackendWait};
+
+    // Arrange
+    let waits = TransactionUniqueWaits::default();
+    let keys = BTreeSet::from([unique_key()]);
+    let (owner, waiter) = (Uuid::new_v4(), Uuid::new_v4());
+    let claim_as = |process_id: i32, transaction: Uuid| {
+        let backend = std::sync::Arc::new(BackendWait::default());
+        backend.set_process_id(process_id);
+        let _scope = BackendScope::enter(backend);
+        waits.claim_keys(transaction, &keys).expect("claim")
+    };
+    claim_as(1, owner);
+    let UniqueKeyClaim::Wait { wait_id, .. } = claim_as(2, waiter) else {
+        panic!("the second transaction must wait");
+    };
+
+    // Act
+    let waiting = waits.blocking_backends(2);
+    clear_wait_edge(&mut waits.state.lock(), waiter, owner, wait_id);
+    let cleared = waits.blocking_backends(2);
+    let kept = waits.state.lock().backends.len();
+    waits.release_owner(owner);
+
+    // Assert
+    assert_eq!(waiting, [1]);
+    assert_eq!(cleared, Vec::<i32>::new());
+    assert_eq!(kept, 1);
+    assert!(waits.state.lock().backends.is_empty());
+}

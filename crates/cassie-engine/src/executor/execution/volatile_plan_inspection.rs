@@ -108,6 +108,7 @@ fn connection_function(id: FunctionId) -> bool {
     matches!(
         id,
         FunctionId::PgBackendPid
+            | FunctionId::PgBlockingPids
             | FunctionId::CurrentSetting
             | FunctionId::PgShowAllSettings
             | FunctionId::HasDatabasePrivilege

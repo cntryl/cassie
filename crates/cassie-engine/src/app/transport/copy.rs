@@ -727,8 +727,14 @@ mod tests {
     #[test]
     fn should_discard_staged_copy_rows_when_enum_input_exhausts_memory() {
         use crate::types::Value;
-        use cassie_runtime::controls::QueryCancellationHandle;
-        use std::time::Duration;
+        use cassie_core::request::MemoryDenialObservation;
+        use cassie_runtime::{
+            accounted::json::JSON_MAP_ENTRY_BYTES, controls::QueryCancellationHandle,
+        };
+        use std::{sync::Arc, time::Duration};
+
+        const LABEL_BYTES: usize = 4096;
+        const HEADROOM: usize = 6 * 1024;
 
         // Arrange
         let mut config = CassieRuntimeConfig::default();
@@ -757,6 +763,16 @@ mod tests {
         )
         .expect("admitted COPY");
         let controls = operation.controls().clone();
+        let observation = Arc::new(MemoryDenialObservation::default());
+        controls.request_memory().observe_denials(&observation);
+
+        // The second row can retain its id and copy the raw label. Even after
+        // the first row's two input fields release, its enum error cannot fit.
+        let prefix_bytes = JSON_MAP_ENTRY_BYTES + "id".len() + LABEL_BYTES;
+        let released_bytes = 2 * JSON_MAP_ENTRY_BYTES + "id".len() + "state".len();
+        let enum_error_bytes = LABEL_BYTES + "copy_budget_state".len();
+        assert!(HEADROOM >= prefix_bytes);
+        assert!(HEADROOM + released_bytes < prefix_bytes + enum_error_bytes);
 
         // Act
         let result = std::thread::scope(|scope| {
@@ -767,7 +783,7 @@ mod tests {
                         session,
                         vec![
                             vec![Some("2".to_owned()), None],
-                            vec![Some("3".to_owned()), Some("x".repeat(4096))],
+                            vec![Some("3".to_owned()), Some("x".repeat(LABEL_BYTES))],
                         ],
                         &CopyExecutionOptions {
                             header: CopyHeaderMode::None,
@@ -788,11 +804,11 @@ mod tests {
             assert_eq!(staged, 1);
             let remaining = controls
                 .query_memory_budget_bytes
-                .checked_sub(controls.current_query_memory_bytes())
-                .expect("remaining budget");
+                .checked_sub(controls.current_query_memory_bytes() + HEADROOM)
+                .expect("budget with enum diagnostic headroom");
             let pressure = controls
                 .reserve_query_memory(remaining)
-                .expect("occupy budget");
+                .expect("reserve controlled pressure");
             paused.send().expect("resume COPY");
             let result = worker.join().expect("COPY worker");
             drop(pressure);
@@ -809,6 +825,11 @@ mod tests {
                 cassie_runtime::CassieError::ResourceLimit(_)
             ))
         ));
+        let denial = observation
+            .snapshot()
+            .expect("observed query memory denial");
+        assert_eq!(denial.revision, 1);
+        assert_eq!(denial.attempted, enum_error_bytes);
         assert_eq!(controls.current_query_memory_bytes(), 0);
         assert_eq!(visible.rows(), [[Value::Int64(1)]]);
     }

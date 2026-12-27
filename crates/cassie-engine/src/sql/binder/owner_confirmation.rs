@@ -1,7 +1,7 @@
 //! Bind and check the fixed-owner form written by PostgreSQL restore files.
 
 use super::context::{normalize_relation_path, resolve_relation_or_sequence_path};
-use super::schema_create_table::canonical_relation_path;
+use super::schema::canonical_relation_path;
 use crate::catalog::{virtual_views, Catalog};
 use crate::sql::ast::{IdentifierPath, OwnerTarget};
 use cassie_binder::BindingContext;

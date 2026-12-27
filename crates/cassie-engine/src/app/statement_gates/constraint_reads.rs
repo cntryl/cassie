@@ -53,8 +53,8 @@ fn should_keep_constraint_reads_constant_given_more_rows_or_tables() {
     let one = reads(1, false);
 
     // Act
-    let many = reads(3, false);
-    let unrelated = reads(3, true);
+    let many = reads(1_000, false);
+    let unrelated = reads(1_000, true);
 
     // Assert
     assert!(one.iter().all(|count| *count > 0), "{one:?}");

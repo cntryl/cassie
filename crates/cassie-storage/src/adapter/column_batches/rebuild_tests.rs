@@ -5,7 +5,9 @@ use cassie_runtime::controls::{ExecutionSettings, QueryExecutionControls};
 
 use super::rebuild::prepared_record_batches;
 use super::{ColumnBatchScanDecision, IndexKind, IndexMeta, Midge};
-use crate::adapter::QueryStorageRequest;
+use crate::adapter::{
+    CassieError, ColumnBatchScanFallbackReason, QueryStorageRequest, StorageFamily,
+};
 
 #[test]
 fn should_split_prepared_column_records_at_the_native_validation_byte_budget() {
@@ -39,6 +41,201 @@ fn should_split_prepared_column_records_at_the_native_validation_byte_budget() {
             .collect::<Vec<_>>(),
         [vec![0], vec![1], vec![2], vec![3], vec![4]],
     );
+}
+
+fn column_source(midge: &Midge, table: &str) -> IndexMeta {
+    let collection = midge.canonical_collection_name(table);
+    midge
+        .create_collection(
+            &collection,
+            Schema {
+                fields: vec![FieldSchema {
+                    name: "body".into(),
+                    data_type: DataType::Text,
+                    nullable: false,
+                }],
+            },
+        )
+        .unwrap();
+    midge
+        .put_document(
+            &collection,
+            Some("a".into()),
+            serde_json::json!({"body": "old"}),
+        )
+        .unwrap();
+    IndexMeta {
+        definition_semantics_version: 1,
+        collection,
+        name: "body_idx".into(),
+        field: "body".into(),
+        fields: vec!["body".into()],
+        expressions: Vec::new(),
+        include_fields: Vec::new(),
+        predicate: None,
+        kind: IndexKind::Column,
+        unique: false,
+        options: BTreeMap::from([("segment_size".into(), "2".into())]),
+    }
+}
+
+fn unsupported_definition(midge: &Midge, mut index: IndexMeta) {
+    index.definition_semantics_version = 99;
+    midge
+        .raw_put(
+            StorageFamily::Data,
+            &Midge::index_key(&index.collection, &index.name),
+            &serde_json::to_vec(&index).unwrap(),
+        )
+        .unwrap();
+}
+
+fn scan_body(midge: &Midge, collection: &str) -> ColumnBatchScanDecision {
+    midge
+        .scan_column_batch_projected_rows(collection, 2, &["body".into()], None, None, None)
+        .unwrap()
+}
+
+/// Refs #2068. An unsupported sibling definition is a witness for global decoding.
+#[test]
+fn should_confine_column_maintenance_to_the_written_collection() {
+    for indexed in [false, true] {
+        // Arrange
+        let midge = Midge::new_in_memory("postgres").unwrap();
+        let target = column_source(&midge, "items");
+        if indexed {
+            midge.put_index(&target).unwrap();
+        }
+        let sibling = column_source(&midge, "items_other");
+        unsupported_definition(&midge, sibling);
+        assert!(matches!(
+            midge.list_indexes(),
+            Err(CassieError::Unsupported(_))
+        ));
+        let before = midge.column_batch_operational_metrics();
+
+        // Act
+        midge
+            .put_document(
+                &target.collection,
+                Some("a".into()),
+                serde_json::json!({"body": "new"}),
+            )
+            .unwrap();
+        let after = midge.column_batch_operational_metrics();
+
+        // Assert
+        assert!(!midge
+            .has_column_batch_maintenance_debt(&target.collection)
+            .unwrap());
+        assert_eq!(after["full_rebuilds"], before["full_rebuilds"]);
+        let rewrites = after["segment_rewrites"].as_u64().unwrap()
+            - before["segment_rewrites"].as_u64().unwrap();
+        assert_eq!(rewrites, u64::from(indexed));
+        let decision = scan_body(&midge, &target.collection);
+        if indexed {
+            let ColumnBatchScanDecision::Hit(result) = decision else {
+                panic!("the target index must be current");
+            };
+            assert_eq!(result.batches[0][0].payload["body"], "new");
+        } else {
+            assert!(matches!(
+                decision,
+                ColumnBatchScanDecision::Fallback(ColumnBatchScanFallbackReason::NoCoveringIndex)
+            ));
+        }
+    }
+}
+
+/// Refs #2068.
+#[test]
+fn should_rebuild_only_local_indexes_when_retrying_column_debt() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    let target = column_source(&midge, "items");
+    midge.put_index(&target).unwrap();
+    let sibling = column_source(&midge, "items_other");
+    unsupported_definition(&midge, sibling);
+    crate::adapter::set_column_batch_maintenance_failure_point(true);
+    midge
+        .put_document(
+            &target.collection,
+            Some("a".into()),
+            serde_json::json!({"body": "new"}),
+        )
+        .unwrap();
+    assert!(midge
+        .has_column_batch_maintenance_debt(&target.collection)
+        .unwrap());
+
+    // Act
+    midge.retry_maintenance_debt().unwrap();
+
+    // Assert
+    assert!(!midge
+        .has_column_batch_maintenance_debt(&target.collection)
+        .unwrap());
+    let ColumnBatchScanDecision::Hit(result) = scan_body(&midge, &target.collection) else {
+        panic!("debt repair must restore the index");
+    };
+    assert_eq!(result.batches[0][0].payload["body"], "new");
+}
+
+/// Refs #2068.
+#[test]
+fn should_preserve_column_debt_for_an_unsupported_local_definition() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    let target = column_source(&midge, "items");
+    midge.put_index(&target).unwrap();
+    let collection = target.collection.clone();
+    unsupported_definition(&midge, target);
+
+    // Act
+    let result = midge.refresh_document_maintenance_after_commit(&collection, 0, &["a".into()]);
+    midge.retry_maintenance_debt().unwrap();
+
+    // Assert
+    assert!(matches!(result, Err(CassieError::Unsupported(_))));
+    assert!(midge
+        .has_column_batch_maintenance_debt(&collection)
+        .unwrap());
+}
+
+/// Refs #2068.
+#[test]
+fn should_leave_prepared_column_chunks_hidden_until_generation_checked_publication() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    let target = column_source(&midge, "items");
+    let (obsolete, _) = stage_interrupted_column_index(&midge, &target);
+
+    // Act
+    midge
+        .put_document(
+            &target.collection,
+            Some("a".into()),
+            serde_json::json!({"body": "new"}),
+        )
+        .unwrap();
+    let hidden = scan_body(&midge, &target.collection);
+    let staged = midge
+        .begin_data_readonly_tx_for(&target.collection)
+        .unwrap()
+        .get(&obsolete)
+        .unwrap();
+    midge.replay_pending_index_publications().unwrap();
+
+    // Assert
+    assert!(matches!(
+        hidden,
+        ColumnBatchScanDecision::Fallback(ColumnBatchScanFallbackReason::NoCoveringIndex)
+    ));
+    assert_eq!(staged.as_deref(), Some(b"interrupted build".as_slice()));
+    let ColumnBatchScanDecision::Hit(result) = scan_body(&midge, &target.collection) else {
+        panic!("publication must cover the changed row");
+    };
+    assert_eq!(result.batches[0][0].payload["body"], "new");
 }
 
 #[test]

@@ -99,3 +99,15 @@ outcomes. Cassie's container limits are reused from the indexed driver.
 DuckDB runs in the driver process with its own configured memory and thread
 limits. This is a correctness and plan check. A matched analytical timing or
 the independent dashboard control requires separate qualification.
+
+## Shared ordered-read control
+
+Run `python -m tools.ordered_read_qualification --cassie-image IMAGE` for
+the fixed #1389 fixture and the #1859, #1860 and #1861 probes. The full
+campaign uses three fresh paired trials, five warmups and 100 checked
+samples per trial. Use `--quick` for a smoke run. The driver retains raw
+samples, p50 and p95, and subsequent EXPLAIN ANALYZE output including the
+page plans after dropping the feed index. Checkpoint timing begins after
+the writer returns from COMMIT and includes all result rows. Pre-commit
+and missing-key checks use the other connection. The report describes
+the selected profiles and results without deciding the backlog issues.

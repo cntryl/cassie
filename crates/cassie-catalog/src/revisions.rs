@@ -14,6 +14,7 @@ use std::sync::Arc;
 use cassie_sql::catalog_declarations::IndexMeta;
 
 mod derived_memo;
+use crate::catalog::metadata::ReferenceDirectory;
 use derived_memo::DerivedMemo;
 
 #[cfg(test)]
@@ -29,6 +30,13 @@ pub struct CatalogRevisions {
 }
 
 impl CatalogRevisions {
+    pub(crate) fn references(
+        &self,
+        derive: impl FnOnce() -> ReferenceDirectory,
+    ) -> Arc<ReferenceDirectory> {
+        self.derived.references(self.binding_revision(), derive)
+    }
+
     fn new(version: u64, bindings: u64) -> Self {
         Self {
             version: AtomicU64::new(version),

@@ -455,28 +455,6 @@ impl Cassie {
         }
     }
 
-    pub(super) fn validate_constraints_for_session(
-        &self,
-        session: Option<&CassieSession>,
-        collection: &str,
-        payload: &serde_json::Value,
-        constraints: &[FieldConstraint],
-        exclude_id: Option<&str>,
-    ) -> Result<(), CassieError> {
-        self.validate_row_constraints(collection, payload, constraints)?;
-        self.validate_unique_rules(session, collection, payload, exclude_id)
-    }
-
-    pub(super) fn validate_row_constraints(
-        &self,
-        collection: &str,
-        payload: &serde_json::Value,
-        constraints: &[FieldConstraint],
-    ) -> Result<(), CassieError> {
-        let schema = self.catalog.get_schema(collection);
-        Self::validate_row_constraints_in(schema.as_ref(), collection, payload, constraints)
-    }
-
     /// `NOT NULL` and `CHECK` of one row whose columns have the types of
     /// `schema`, for a caller that already holds the schema.
     pub(crate) fn validate_row_constraints_in(

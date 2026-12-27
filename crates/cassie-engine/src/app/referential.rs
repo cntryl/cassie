@@ -120,7 +120,7 @@ impl Cassie {
                     pending.push(referenced_table);
                 }
             }
-            for candidate in self.catalog.list_collections_canonical() {
+            for candidate in self.catalog.referencing_tables(&current).iter() {
                 if self
                     .catalog
                     .get_constraints(&candidate.name)
@@ -135,7 +135,7 @@ impl Cassie {
                     })
                 {
                     collections.push(candidate.name.clone());
-                    pending.push(candidate.name);
+                    pending.push(candidate.name.clone());
                 }
             }
         }
@@ -270,7 +270,7 @@ impl Cassie {
 
     fn referencing_constraints(&self, collection: &str) -> Vec<(String, FieldConstraint)> {
         let mut out = Vec::new();
-        for candidate in self.catalog.list_collections_canonical() {
+        for candidate in self.catalog.referencing_tables(collection).iter() {
             for constraint in self.catalog.get_constraints(&candidate.name) {
                 let references_collection =
                     constraint

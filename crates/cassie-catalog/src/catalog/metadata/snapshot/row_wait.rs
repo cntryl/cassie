@@ -15,7 +15,8 @@ impl Catalog {
         controls: &QueryExecutionControls,
         mut visit: impl FnMut(&CollectionMeta, &FieldConstraint) -> Result<(), CassieError>,
     ) -> Result<(), CassieError> {
-        for collection in self.list_collections_canonical() {
+        controls.check_interruption()?;
+        for collection in self.referencing_tables(referenced_table).iter() {
             self.with_row_constraints(&collection.name, controls, |constraints| {
                 for constraint in constraints.into_iter().flatten() {
                     controls.check_interruption()?;
@@ -24,7 +25,7 @@ impl Catalog {
                         .as_deref()
                         .is_some_and(|table| table.eq_ignore_ascii_case(referenced_table))
                     {
-                        visit(&collection, constraint)?;
+                        visit(collection, constraint)?;
                     }
                 }
                 Ok(())

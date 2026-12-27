@@ -5,18 +5,45 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::{CassieSession, Mutex};
+use crate::app::documents::WriteDefinition;
 use crate::app::unique_rules::UniqueRules;
+use crate::catalog::Catalog;
 use cassie_runtime::CassieError;
 
 #[derive(Debug, Default)]
 pub(super) struct StatementRules {
     /// Rules by table, with the catalog version they were resolved from.
     unique: Mutex<BTreeMap<String, (u64, Arc<UniqueRules>)>>,
+    definitions: Mutex<BTreeMap<String, (Catalog, u64, Arc<WriteDefinition>)>>,
     /// Ids, by table, of the rows that a referential action changed.
     cascaded: Mutex<BTreeMap<String, BTreeSet<String>>>,
 }
 
 impl CassieSession {
+    /// The fork may use a private catalog with the same numeric revision as
+    /// the published catalog. Check both the owner and the revision.
+    pub(in crate::app) fn write_definition_of_statement(
+        &self,
+        catalog: &Catalog,
+        collection: &str,
+    ) -> Arc<WriteDefinition> {
+        let Some(known) = &self.statement_rules else {
+            return Arc::new(WriteDefinition::read(catalog, collection));
+        };
+        let revision = catalog.binding_revision();
+        if let Some((owner, version, definition)) = known.definitions.lock().get(collection) {
+            if *version == revision && owner.shares_state_with(catalog) {
+                return Arc::clone(definition);
+            }
+        }
+        let definition = Arc::new(WriteDefinition::read(catalog, collection));
+        known.definitions.lock().insert(
+            collection.to_owned(),
+            (catalog.clone(), revision, Arc::clone(&definition)),
+        );
+        definition
+    }
+
     /// Resolves the rules of `collection` once per statement. Only a
     /// statement's own fork remembers them: other writers can change what a
     /// longer-lived session has seen.
@@ -75,6 +102,7 @@ impl CassieSession {
     pub(crate) fn forget_unique_rules(&self) {
         if let Some(known) = &self.statement_rules {
             known.unique.lock().clear();
+            known.definitions.lock().clear();
         }
     }
 }

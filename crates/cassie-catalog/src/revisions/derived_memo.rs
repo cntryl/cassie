@@ -1,5 +1,6 @@
 //! Per-revision memo of metadata derived from one catalog view.
 
+use crate::catalog::metadata::ReferenceDirectory;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -21,6 +22,7 @@ pub(super) struct DerivedMemo {
 #[derive(Debug, Default)]
 struct Entries {
     revision: u64,
+    references: Option<Arc<ReferenceDirectory>>,
     query_indexes: HashMap<String, QueryIndexes>,
     not_null_fields: HashMap<String, NotNullFields>,
 }
@@ -28,12 +30,37 @@ struct Entries {
 impl Entries {
     fn reset_to(&mut self, revision: u64) {
         self.revision = revision;
+        self.references = None;
         self.query_indexes.clear();
         self.not_null_fields.clear();
     }
 }
 
 impl DerivedMemo {
+    pub(super) fn references(
+        &self,
+        revision: u64,
+        derive: impl FnOnce() -> ReferenceDirectory,
+    ) -> Arc<ReferenceDirectory> {
+        {
+            let entries = self.entries.read();
+            if entries.revision == revision {
+                if let Some(found) = &entries.references {
+                    return Arc::clone(found);
+                }
+            }
+        }
+        let derived = Arc::new(derive());
+        let mut entries = self.entries.write();
+        if entries.revision < revision {
+            entries.reset_to(revision);
+        }
+        if entries.revision == revision {
+            entries.references = Some(Arc::clone(&derived));
+        }
+        derived
+    }
+
     pub(super) fn query_indexes(
         &self,
         revision: u64,

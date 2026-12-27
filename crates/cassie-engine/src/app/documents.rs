@@ -6,6 +6,7 @@ use super::{
     RowDecode, RowFilter, TransactionRowChange, Uuid,
 };
 use cassie_runtime::CassieError;
+use std::sync::Arc;
 
 mod canonical_values;
 #[cfg(test)]
@@ -19,7 +20,41 @@ mod validation;
 #[cfg(test)]
 mod validation_tests;
 
+#[derive(Debug)]
+pub(super) struct WriteDefinition {
+    pub(super) schema: Option<cassie_catalog::CollectionSchema>,
+    pub(super) constraints: Arc<[FieldConstraint]>,
+    indexes: Vec<super::VectorIndexRecord>,
+}
+
+impl WriteDefinition {
+    pub(super) fn read(catalog: &crate::catalog::Catalog, collection: &str) -> Self {
+        Self {
+            schema: catalog.get_schema(collection),
+            constraints: catalog.get_constraints(collection).into(),
+            indexes: catalog.list_vector_indexes(collection),
+        }
+    }
+
+    fn schema(&self, collection: &str) -> Result<&cassie_catalog::CollectionSchema, CassieError> {
+        self.schema
+            .as_ref()
+            .ok_or_else(|| CassieError::CollectionNotFound(collection.to_owned()))
+    }
+}
+
 impl Cassie {
+    pub(super) fn write_definition(
+        &self,
+        session: Option<&CassieSession>,
+        collection: &str,
+    ) -> Arc<WriteDefinition> {
+        session.map_or_else(
+            || Arc::new(WriteDefinition::read(&self.catalog, collection)),
+            |session| session.write_definition_of_statement(&self.catalog, collection),
+        )
+    }
+
     /// Writes a new row. An `INSERT ... ON CONFLICT` only proposes it: COMMIT
     /// can still resolve it against a row that was committed in the meantime.
     pub(crate) fn write_document_for_session(
@@ -138,20 +173,19 @@ impl Cassie {
     /// Validate defaulted candidates without consulting uncommitted unique owners.
     pub(crate) fn prepare_upsert_candidate(
         &self,
+        session: &CassieSession,
         collection: &str,
         mut payload: serde_json::Value,
     ) -> Result<serde_json::Value, CassieError> {
-        let schema = self
-            .catalog
-            .get_schema(collection)
-            .ok_or_else(|| CassieError::CollectionNotFound(collection.to_string()))?;
+        let definition = self.write_definition(Some(session), collection);
+        let schema = definition.schema(collection)?;
         payload_keys::normalize_payload_keys(collection, &schema.fields, &mut payload)?;
-        let constraints = self.catalog.get_constraints(collection);
+        let constraints = &definition.constraints;
         canonical_values::canonicalize_typed_values(&schema.fields, &mut payload);
-        Self::fill_generated_columns(&schema, &constraints, &mut payload)?;
-        Self::validate_payload_schema(collection, &schema, &payload)?;
-        self.validate_domain_columns(None, collection, &schema, &payload, None)?;
-        self.validate_row_constraints(collection, &payload, &constraints)?;
+        Self::fill_generated_columns(schema, constraints, &mut payload)?;
+        Self::validate_payload_schema(collection, schema, &payload)?;
+        self.validate_domain_columns(None, collection, schema, &payload, None)?;
+        Self::validate_row_constraints_in(Some(schema), collection, &payload, constraints)?;
         Ok(payload)
     }
 
@@ -188,46 +222,38 @@ impl Cassie {
         mut payload: serde_json::Value,
         apply_defaults: bool,
         exclude_id: Option<&str>,
-    ) -> Result<(serde_json::Value, Vec<FieldConstraint>), CassieError> {
-        let schema = self
-            .catalog
-            .get_schema(collection)
-            .ok_or_else(|| CassieError::CollectionNotFound(collection.to_string()))?;
+    ) -> Result<(serde_json::Value, Arc<[FieldConstraint]>), CassieError> {
+        let definition = self.write_definition(session, collection);
+        let schema = definition.schema(collection)?;
         payload_keys::normalize_payload_keys(collection, &schema.fields, &mut payload)?;
 
-        let constraints = self.catalog.get_constraints(collection);
+        let constraints = &definition.constraints;
         if apply_defaults && !constraints.is_empty() {
             super::defaults::apply_default_values(
                 self,
                 session,
                 collection,
                 &mut payload,
-                &constraints,
+                constraints,
             )?;
         }
         if apply_defaults {
-            self.apply_domain_defaults(collection, &mut payload, session)?;
+            self.apply_domain_defaults_in(schema, &mut payload, session)?;
         }
         canonical_values::canonicalize_typed_values(&schema.fields, &mut payload);
-        Self::fill_generated_columns(&schema, &constraints, &mut payload)?;
+        Self::fill_generated_columns(schema, constraints, &mut payload)?;
 
-        Self::validate_payload_schema(collection, &schema, &payload)?;
-        self.validate_domain_columns(session, collection, &schema, &payload, exclude_id)?;
+        Self::validate_payload_schema(collection, schema, &payload)?;
+        self.validate_domain_columns(session, collection, schema, &payload, exclude_id)?;
 
-        let indexes = self.catalog.list_vector_indexes(collection);
-        if !indexes.is_empty() {
-            self.apply_vector_indexes(collection, &mut payload, indexes.as_slice())?;
+        if !definition.indexes.is_empty() {
+            self.apply_vector_indexes(collection, &mut payload, &definition.indexes)?;
         }
 
-        self.validate_constraints_for_session(
-            session,
-            collection,
-            &payload,
-            &constraints,
-            exclude_id,
-        )?;
+        Self::validate_row_constraints_in(Some(schema), collection, &payload, constraints)?;
+        self.validate_unique_rules(session, collection, &payload, exclude_id)?;
 
-        Ok((payload, constraints))
+        Ok((payload, Arc::clone(constraints)))
     }
 
     pub(crate) fn put_prepared_document_for_session(
@@ -240,14 +266,14 @@ impl Cassie {
         if let Some(session) = session {
             session.ensure_transaction_writable()?;
             if session.is_transaction_active() {
-                let constraints = self.catalog.get_constraints(collection);
-                self.validate_constraints_for_session(
-                    Some(session),
+                let definition = self.write_definition(Some(session), collection);
+                Self::validate_row_constraints_in(
+                    definition.schema.as_ref(),
                     collection,
                     &payload,
-                    &constraints,
-                    Some(&id),
+                    &definition.constraints,
                 )?;
+                self.validate_unique_rules(Some(session), collection, &payload, Some(&id))?;
                 session.stage_document_write(collection, id.clone(), payload)?;
                 return Ok(id);
             }

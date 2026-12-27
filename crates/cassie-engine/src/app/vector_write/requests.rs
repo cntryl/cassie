@@ -72,6 +72,9 @@ impl EmbeddingRequests {
 
     /// Starts collecting when a write to `table` can need an embedding.
     pub(crate) fn for_write(cassie: &Cassie, table: &str) -> Option<Self> {
+        if let Some(needs_embeddings) = cassie.held_write_gates(table) {
+            return needs_embeddings.then(Self::start).flatten();
+        }
         cassie
             .referential_write_collections(table)
             .iter()

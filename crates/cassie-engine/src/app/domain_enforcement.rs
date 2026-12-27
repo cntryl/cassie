@@ -64,15 +64,12 @@ impl Cassie {
     /// Fills columns that are absent from `payload` and whose domain has a
     /// DEFAULT. A column's own DEFAULT takes precedence because it is applied
     /// first and leaves no key absent.
-    pub(crate) fn apply_domain_defaults(
+    pub(super) fn apply_domain_defaults_in(
         &self,
-        collection: &str,
+        schema: &CollectionSchema,
         payload: &mut serde_json::Value,
         session: Option<&CassieSession>,
     ) -> Result<(), CassieError> {
-        let Some(schema) = self.catalog.get_schema(collection) else {
-            return Ok(());
-        };
         if schema.fields.iter().all(|field| field.domain.is_none()) {
             return Ok(());
         }

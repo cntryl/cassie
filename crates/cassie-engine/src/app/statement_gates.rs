@@ -8,10 +8,64 @@
 
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::QueryStorageRequest;
+use std::cell::RefCell;
+use std::sync::Arc;
 
 use super::Cassie;
 
+thread_local! {
+    static HELD: RefCell<Option<HeldGates>> = const { RefCell::new(None) };
+}
+
+/// Proof local to the synchronous operation inside the outer write gates.
+/// The complete set includes the referential gate when the statement needs it.
+struct HeldGates {
+    midge: Arc<cassie_storage::adapter::Midge>,
+    catalog: crate::catalog::Catalog,
+    revision: u64,
+    collections: Vec<String>,
+    needs_embeddings: bool,
+}
+
+struct RestoreGates(Option<HeldGates>);
+
+impl Drop for RestoreGates {
+    fn drop(&mut self) {
+        HELD.with(|held| *held.borrow_mut() = self.0.take());
+    }
+}
+
 impl Cassie {
+    fn enter_statement_gates(&self, gates: &StatementGates) -> RestoreGates {
+        let held = HeldGates {
+            midge: Arc::clone(&self.midge),
+            catalog: self.catalog.clone(),
+            revision: gates.revision,
+            collections: gates.collections.clone(),
+            needs_embeddings: gates.collections.iter().any(|table| {
+                self.catalog
+                    .list_vector_indexes(table)
+                    .iter()
+                    .any(|index| index.source_field != index.field)
+            }),
+        };
+        RestoreGates(HELD.with(|current| current.replace(Some(held))))
+    }
+
+    /// Reuse the statement's conclusions only under the same catalog, storage
+    /// owner, binding revision, and exact table name. Other paths reacquire.
+    pub(super) fn held_write_gates(&self, collection: &str) -> Option<bool> {
+        HELD.with(|current| {
+            let current = current.borrow();
+            let held = current.as_ref()?;
+            (Arc::ptr_eq(&self.midge, &held.midge)
+                && self.catalog.shares_state_with(&held.catalog)
+                && self.catalog.binding_revision() == held.revision
+                && held.collections.iter().any(|table| table == collection))
+            .then_some(held.needs_embeddings)
+        })
+    }
+
     /// Runs `operation` with the gates of `tables`, which returns the written
     /// table and those that foreign keys connect with it. The wait for a gate
     /// ends when the statement is canceled or times out.
@@ -45,6 +99,9 @@ impl Cassie {
         collection: &str,
         operation: impl FnOnce() -> T,
     ) -> T {
+        if self.held_write_gates(collection).is_some() {
+            return operation();
+        }
         let tables = || self.referential_write_collections(collection);
         let mut operation = Some(operation);
         loop {
@@ -64,6 +121,7 @@ impl Cassie {
 
     fn statement_gates(&self, tables: impl Fn() -> Vec<String>) -> StatementGates {
         let version = self.catalog.version();
+        let revision = self.catalog.binding_revision();
         let collections = tables();
         let referential = match collections.as_slice() {
             [table] => {
@@ -74,6 +132,7 @@ impl Cassie {
         };
         StatementGates {
             version,
+            revision,
             collections,
             referential,
         }
@@ -94,12 +153,14 @@ impl Cassie {
                 return None;
             }
         }
+        let _held = self.enter_statement_gates(gates);
         operation.take().map(|operation| operation())
     }
 }
 
 struct StatementGates {
     version: u64,
+    revision: u64,
     collections: Vec<String>,
     referential: bool,
 }

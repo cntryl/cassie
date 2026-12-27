@@ -291,11 +291,14 @@ impl Cassie {
         for field in explicit_json_nulls {
             object.insert((*field).to_string(), serde_json::Value::Null);
         }
-        let constraints = self.catalog.get_constraints(collection);
+        let definition = self.write_definition(session, collection);
+        let constraints = &definition.constraints;
         if !constraints.is_empty() {
-            apply_default_values(self, session, collection, &mut payload, &constraints)?;
+            apply_default_values(self, session, collection, &mut payload, constraints)?;
         }
-        self.apply_domain_defaults(collection, &mut payload, session)?;
+        if let Some(schema) = &definition.schema {
+            self.apply_domain_defaults_in(schema, &mut payload, session)?;
+        }
         if let Some(object) = payload.as_object_mut() {
             for field in explicit_json_nulls {
                 object.remove(*field);
@@ -306,9 +309,9 @@ impl Cassie {
             .iter()
             .any(|constraint| constraint.generated.is_some())
         {
-            if let Some(schema) = self.catalog.get_schema(collection) {
-                Self::canonicalize_document(collection, &schema, &mut payload)?;
-                Self::fill_generated_columns(&schema, &constraints, &mut payload)?;
+            if let Some(schema) = &definition.schema {
+                Self::canonicalize_document(collection, schema, &mut payload)?;
+                Self::fill_generated_columns(schema, constraints, &mut payload)?;
             }
         }
         Ok(payload)

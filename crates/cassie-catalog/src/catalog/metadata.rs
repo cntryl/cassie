@@ -25,28 +25,17 @@ pub use snapshot::ControlledCatalogSnapshot;
 mod explain_metadata;
 #[path = "metadata/function_inputs.rs"]
 mod function_inputs;
+#[path = "metadata/references.rs"]
+mod references;
 #[doc(hidden)]
 pub use function_inputs::FunctionInputScope;
+pub use references::constraint_list_reads;
+pub(super) use references::record_constraint_list_read;
+pub(crate) use references::ReferenceDirectory;
 
 #[derive(Debug, Clone)]
 pub struct Catalog {
     pub(super) state: CatalogState<crate::subquery_outcome::SubqueryOutcome>,
-}
-
-thread_local! {
-    // A synchronous statement can inspect more than one catalog (its private
-    // view and the published one). Count actual list access on that worker.
-    static CONSTRAINT_LIST_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[doc(hidden)]
-#[must_use]
-pub fn constraint_list_reads() -> usize {
-    CONSTRAINT_LIST_READS.with(std::cell::Cell::get)
-}
-
-pub(super) fn record_constraint_list_read() {
-    CONSTRAINT_LIST_READS.with(|count| count.set(count.get().saturating_add(1)));
 }
 
 #[cfg(test)]
@@ -462,42 +451,6 @@ impl Catalog {
         } else {
             Err(CassieError::CollectionNotFound(collection.to_string()))
         }
-    }
-
-    #[must_use]
-    pub fn get_constraints(&self, collection: &str) -> Vec<FieldConstraint> {
-        record_constraint_list_read();
-        let constraints = self.state.objects().constraints.read();
-        constraints
-            .get(collection)
-            .cloned()
-            .or_else(|| {
-                constraints
-                    .iter()
-                    .find(|(stored, _)| name_matches(stored, collection))
-                    .map(|(_, value)| value.clone())
-            })
-            .unwrap_or_default()
-    }
-
-    #[must_use]
-    pub fn get_constraint(&self, collection: &str, field: &str) -> Option<FieldConstraint> {
-        self.state
-            .objects()
-            .constraints
-            .read()
-            .get(collection)
-            .and_then(|constraints| {
-                constraints
-                    .iter()
-                    .find(|constraint| {
-                        cassie_sql::column_identifier::ColumnIdentifierPath::reference_matches_stored(
-                            field,
-                            &constraint.field,
-                        )
-                    })
-                    .cloned()
-            })
     }
 
     /// Returns lowercase names of columns that cannot store NULL values.

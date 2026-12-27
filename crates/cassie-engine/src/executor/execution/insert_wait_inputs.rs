@@ -119,6 +119,7 @@ pub(in crate::executor::execution) fn prepare_waiting_insert(
         .iter()
         .try_fold(0, |bytes, field| add(bytes, mul(field.name.len(), 2)?))?;
     let mut payloads = Payloads::try_new(controls)?;
+    let session = &session.remembering_unique_rules();
     for row in rows.rows() {
         controls.check_interruption()?;
         let variable = row
@@ -135,7 +136,7 @@ pub(in crate::executor::execution) fn prepare_waiting_insert(
             let payload =
                 super::cells::payload(cassie, Some(session), &statement.table, &fields, row)
                     .map_err(cassie_runtime::CassieError::from)?;
-            cassie.prepare_upsert_candidate(&statement.table, payload)
+            cassie.prepare_upsert_candidate(session, &statement.table, payload)
         })?;
     }
     Ok(WaitingInsert {

@@ -112,6 +112,9 @@ pub struct QueryPlanAnalyze {
     pub actual_ms: u128,
     pub operator_actuals: Vec<QueryPlanOperatorActual>,
     pub diagnostics: QueryPlanAnalyzeDiagnostics,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_read: Option<cassie_runtime::controls::ObservedSourceRead>,
+    pub typed_aggregate: cassie_runtime::controls::TypedAggregateCounts,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]

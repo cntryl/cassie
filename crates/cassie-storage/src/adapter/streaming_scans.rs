@@ -212,6 +212,18 @@ impl std::fmt::Debug for MidgeRowCursor {
 }
 
 impl MidgeRowCursor {
+    /// The access path actually installed on this cursor.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn source_read_kind(&self) -> cassie_runtime::controls::SourceReadKind {
+        use cassie_runtime::controls::SourceReadKind;
+        match self.storage {
+            CursorStorage::Row if self.named.is_some() => SourceReadKind::NamedHeap,
+            CursorStorage::Row => SourceReadKind::HeapScan,
+            _ => SourceReadKind::ColumnScan,
+        }
+    }
+
     /// Lets a column-table scan skip whole segments that a conjunctive filter
     /// excludes. Skipping is purely an optimization: only verified summaries
     /// skip, and every other segment is read as usual.

@@ -2,6 +2,7 @@ use super::query_explain::{
     QueryPlanAnalyze, QueryPlanAnalyzeDiagnostics, QueryPlanOperatorActual,
 };
 use crate::app::RuntimeFeedbackObservation;
+use cassie_runtime::controls::StatementReadCounts;
 use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
@@ -90,6 +91,7 @@ pub(crate) struct ExplainAnalyzeReport {
     /// Column vector reader work of the statement.
     pub(crate) vector: cassie_storage::adapter::ColumnVectorReadSnapshot,
     pub(crate) column_vector_top_k: bool,
+    pub(crate) reads: StatementReadCounts,
 }
 
 pub(crate) struct ExplainAnalyzeDeltas {
@@ -309,6 +311,7 @@ pub(crate) fn append_explain_analyze(
             report.vector.row_documents_built,
         ))
     })?;
+    append_observed_reads(plan, report.reads, controls)?;
     if let Some(reason) = controls.hybrid_fallback() {
         plan.try_append(controls, |allocation| {
             allocation.format(format_args!(" hybrid_fallback={reason}"))
@@ -338,6 +341,33 @@ pub(crate) fn append_explain_analyze(
                 " actual_join_strategy=ordered_index_nested_loop order_index_entries={} order_entries_skipped={} order_rows={} order_base_fetches=0 dimension_probes={} dimension_base_fetches={} intermediate_rows={} joined_rows={}",
                 counts.order_index_entries, counts.order_index_entries.saturating_sub(counts.order_rows), counts.order_rows,
                 counts.dimension_probes, counts.dimension_base_fetches, counts.intermediate_rows, counts.joined_rows,
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+fn append_observed_reads(
+    plan: &mut super::query_explain::PlanText,
+    reads: StatementReadCounts,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<(), CassieError> {
+    if let Some(source) = reads.source() {
+        plan.try_append(controls, |allocation| {
+            allocation.format(format_args!(
+                " observed_source_path={} observed_source_rows={} observed_source_storage={}",
+                source.path.as_str(),
+                source.rows,
+                source.storage_mode.as_str(),
+            ))
+        })?;
+    }
+    let typed = reads.typed_aggregate;
+    if typed.attempts != 0 {
+        plan.try_append(controls, |allocation| {
+            allocation.format(format_args!(
+                " typed_aggregate_attempts={} typed_aggregate_declines={} typed_aggregate_completions={}",
+                typed.attempts, typed.declines, typed.completions,
             ))
         })?;
     }
@@ -394,6 +424,8 @@ pub(crate) fn structured_analyze(
         actual_ms: report.elapsed_ms,
         operator_actuals,
         diagnostics: structured_analyze_diagnostics(report),
+        source_read: report.reads.source(),
+        typed_aggregate: report.reads.typed_aggregate,
     })
 }
 

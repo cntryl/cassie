@@ -231,6 +231,8 @@ impl Cassie {
         );
         self.observe_feedback_lookup(&feedback_keys);
         let window = crate::app::query_metrics::StatementWindow::open(controls);
+        controls.statement_work().observe_source_reads();
+        let reads_before = controls.statement_work().read_counts();
         let started_at = Instant::now();
         let vector_before = self.midge.column_vector_reads_for_diagnostics();
         let result = controls.with_explain_phase(
@@ -246,6 +248,7 @@ impl Cassie {
                 )
             },
         )?;
+        let reads = controls.statement_work().read_counts().since(reads_before);
         let vector = self
             .midge
             .column_vector_reads_for_diagnostics()
@@ -262,6 +265,7 @@ impl Cassie {
             deltas,
             vector,
             column_vector_top_k: controls.column_vector_top_k_executed(),
+            reads,
         })
     }
 

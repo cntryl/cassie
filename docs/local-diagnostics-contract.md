@@ -83,6 +83,29 @@ construction, including reports from `EXPLAIN ANALYZE` statements that
 commit writes. Independent SQL deadlines and explicit cancellation still apply
 while Cassie builds the response.
 
+## Observed source reads
+
+`EXPLAIN ANALYZE` keeps the planned access path and the existing diagnostic
+fields. Its structured `analyze.source_read` and corresponding
+`observed_source_*` text fields describe the statement's observed cursor
+work. They report a collection scan, an index-named heap read, or mixed paths,
+as well as the storage mode and row count. For the covered document cursor the
+count is the visible rows returned to the executor before its residual filter.
+A typed lane page includes visible rows examined by a cached lane filter.
+The count includes a named candidate once the cursor returns its visible row.
+
+An exhausted cursor with no rows reports zero. When the statement has no
+covered source observations, these fields are absent. The initial coverage
+comes from the controlled SQL row cursor and its document and typed lane
+consumers.
+
+`analyze.typed_aggregate` reports attempts, declines and completions for the
+single-table ungrouped typed aggregate path. An attempt enters typed selection,
+a decline passes control back to ordinary execution, and completion means
+the aggregate produced its result, including for an empty input. The
+statement's workers share these
+observations within one execution. Plain `EXPLAIN` only describes the plan.
+
 ## Metrics
 
 `GET /metrics` requires the normal authenticated admin boundary. `Cassie::metrics()` returns the

@@ -1,6 +1,13 @@
 //! Per-statement work counters shared by derived controls and worker clones.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+
+mod read;
+pub use read::{
+    ObservedSourcePath, ObservedSourceRead, ObservedStorageMode, SourceReadKind,
+    StatementReadCounts, TypedAggregateCounts,
+};
 
 #[derive(Debug, Default)]
 pub struct StatementWork {
@@ -9,6 +16,7 @@ pub struct StatementWork {
     temp_writes: AtomicU64,
     candidates: AtomicU64,
     results: AtomicU64,
+    reads: OnceLock<read::StatementReads>,
 }
 
 /// A reading of a statement's counters.
@@ -22,6 +30,48 @@ pub struct StatementWorkCounts {
 }
 
 impl StatementWork {
+    /// Enables source observations for this operation and its derived controls.
+    pub fn observe_source_reads(&self) {
+        self.reads.get_or_init(read::StatementReads::default);
+    }
+
+    #[must_use]
+    pub fn observes_source_reads(&self) -> bool {
+        self.reads.get().is_some()
+    }
+
+    /// Accounts rows returned by an actual source cursor before SQL filtering.
+    pub fn record_source_page(&self, path: SourceReadKind, rows: usize) {
+        if let Some(reads) = self.reads.get() {
+            reads.record_page(path, rows);
+        }
+    }
+
+    #[must_use]
+    pub fn read_counts(&self) -> StatementReadCounts {
+        self.reads
+            .get()
+            .map_or_default(read::StatementReads::counts)
+    }
+
+    pub fn record_typed_aggregate_attempt(&self) {
+        if let Some(reads) = self.reads.get() {
+            reads.typed_attempts.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn record_typed_aggregate_decline(&self) {
+        if let Some(reads) = self.reads.get() {
+            reads.typed_declines.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn record_typed_aggregate_completion(&self) {
+        if let Some(reads) = self.reads.get() {
+            reads.typed_completions.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     /// Counts supported storage work; temp reads and other families are excluded.
     pub fn record_storage(&self, family: &str, write: bool) {
         let counter = if family.eq_ignore_ascii_case("data") {

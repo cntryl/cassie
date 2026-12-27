@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 use std::mem::size_of;
 
 use cassie_runtime::accounted::json;
-use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::{QueryExecutionControls, SourceReadKind};
 use cassie_storage::adapter::{AccountedDocument, DocumentRef, Midge, MidgeRowCursor, RowDecode};
 
 use super::super::vector_helpers::project_payload_fields;
@@ -118,6 +118,7 @@ impl SessionRowCursor {
                 limit,
                 &controls.storage_request(),
             )? {
+                self.record_source_page(controls, page.len());
                 return Ok(page);
             }
         }
@@ -146,7 +147,11 @@ impl SessionRowCursor {
         } else {
             self.persisted.try_next_lanes(midge, limit, &request)
         };
-        result.map_err(Into::into)
+        let page = result?;
+        if let Some(page) = &page {
+            self.record_source_page(controls, page.examined_rows());
+        }
+        Ok(page)
     }
 
     /// Typed lanes for the persisted rows named by `ids`, only while no staged
@@ -163,12 +168,31 @@ impl SessionRowCursor {
         {
             return Ok(None);
         }
-        Ok(self
+        let page = self
             .persisted
-            .try_lanes_for_ids(midge, ids, &controls.storage_request())?)
+            .try_lanes_for_ids(midge, ids, &controls.storage_request())?;
+        if let Some(page) = &page {
+            controls
+                .statement_work()
+                .record_source_page(SourceReadKind::NamedHeap, page.examined_rows());
+        }
+        Ok(page)
     }
 
     pub(crate) fn next_accounted_documents(
+        &mut self,
+        midge: &Midge,
+        limit: usize,
+        controls: &QueryExecutionControls,
+    ) -> Result<Vec<AccountedDocument>, CassieError> {
+        let documents = self.read_document_page(midge, limit, controls)?;
+        if limit != 0 {
+            self.record_source_page(controls, documents.len());
+        }
+        Ok(documents)
+    }
+
+    fn read_document_page(
         &mut self,
         midge: &Midge,
         limit: usize,
@@ -186,7 +210,7 @@ impl SessionRowCursor {
         }
         let mut output = Vec::new();
         while output.len() < limit {
-            let Some(document) = self.next_accounted_document(midge, controls)? else {
+            let Some(document) = self.read_document(midge, controls)? else {
                 break;
             };
             push_accounted_document(&mut output, document)?;
@@ -199,6 +223,22 @@ impl SessionRowCursor {
     /// end the stream, and cancellation is checked before advancing either side.
     /// A row may contain SQL NULL fields. `None` signals cursor exhaustion.
     pub(crate) fn next_accounted_document(
+        &mut self,
+        midge: &Midge,
+        controls: &QueryExecutionControls,
+    ) -> Result<Option<AccountedDocument>, CassieError> {
+        let document = self.read_document(midge, controls)?;
+        self.record_source_page(controls, usize::from(document.is_some()));
+        Ok(document)
+    }
+
+    fn record_source_page(&self, controls: &QueryExecutionControls, rows: usize) {
+        controls
+            .statement_work()
+            .record_source_page(self.persisted.source_read_kind(), rows);
+    }
+
+    fn read_document(
         &mut self,
         midge: &Midge,
         controls: &QueryExecutionControls,

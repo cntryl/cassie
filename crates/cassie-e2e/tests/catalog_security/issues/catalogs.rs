@@ -751,3 +751,50 @@ fn should_compare_initial_privileges_with_procedure_acls_for_pg_dump() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2546.
+#[test]
+fn should_describe_empty_text_search_registries_for_pg_dump() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT tableoid, oid, prsname, prsnamespace, prsstart::oid, prstoken::oid, \
+                    prsend::oid, prsheadline::oid, prslextype::oid FROM pg_ts_parser")
+            .types(&[26, 26, 19, 26, 26, 26, 26, 26, 26]),
+        sql("SELECT tableoid, oid, tmplname, tmplnamespace, tmplinit::oid, tmpllexize::oid \
+             FROM pg_ts_template")
+            .types(&[26, 26, 19, 26, 26, 26]),
+        sql("SELECT tableoid, oid, dictname, dictnamespace, dictowner, dicttemplate, dictinitoption \
+             FROM pg_ts_dict")
+            .types(&[26, 26, 19, 26, 26, 26, 25]),
+        sql("SELECT tableoid, oid, cfgname, cfgnamespace, cfgowner, cfgparser FROM pg_ts_config")
+            .types(&[26, 26, 19, 26, 26, 26]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2546.
+#[test]
+fn should_describe_empty_database_object_registries_for_pg_dump() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql(
+            "SELECT label, provider, classoid, objoid, objsubid FROM pg_catalog.pg_seclabels \
+             ORDER BY classoid, objoid, objsubid",
+        )
+        .types(&[25, 25, 26, 26, 23]),
+        sql("SELECT oid, amprocfamily, amproc FROM pg_amproc").types(&[26, 26, 24]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

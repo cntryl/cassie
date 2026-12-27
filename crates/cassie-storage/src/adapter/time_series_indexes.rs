@@ -24,7 +24,7 @@ mod controlled;
 mod oldest;
 pub use controlled::{
     ControlledTimeSeriesDocumentScanOutcome, ControlledTimeSeriesDocumentScanReport,
-    ControlledTimeSeriesIndexScanOutcome, ControlledTimeSeriesIndexScanReport,
+    ControlledTimeSeriesIndexScanOutcome, ControlledTimeSeriesIndexScanReport, RollupSourceRead,
 };
 pub use oldest::{OldestTimeSeriesEntries, OldestTimeSeriesEntriesOutcome};
 

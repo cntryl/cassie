@@ -55,6 +55,7 @@ pub fn should_include_old_new_and_unchanged_groups_or_reject_over_cap(
         let group = GroupKey {
             bucket_seconds,
             partition: format!("account-{index}"),
+            second_partition: None,
         };
         let delta = match index {
             0 => -1,
@@ -160,6 +161,7 @@ pub fn group() -> GroupKey {
     GroupKey {
         bucket_seconds: -86_400,
         partition: "west".to_owned(),
+        second_partition: None,
     }
 }
 

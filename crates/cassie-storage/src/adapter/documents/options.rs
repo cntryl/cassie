@@ -27,6 +27,7 @@ pub struct DocumentWriteBatchOptions {
     pub normalized_vector_collection: Option<String>,
     pub record_rollup_maintenance_debt: bool,
     pub record_materialized_projection_maintenance_debt: bool,
+    expected_data_values: Vec<(Vec<u8>, Option<Vec<u8>>)>,
     pub(super) replay: Option<super::super::projections::ReplayBatchCommit>,
 }
 
@@ -41,6 +42,10 @@ impl DocumentWriteBatchOptions {
         &self,
         tx: &mut crate::adapter::AdapterTransaction,
     ) -> Result<(), crate::adapter::CassieError> {
+        for (key, value) in &self.expected_data_values {
+            tx.assert_value(key.clone(), value.clone())
+                .map_err(crate::adapter::CassieError::from)?;
+        }
         for (key, value) in &self.additional_data_writes {
             if let Some(value) = value {
                 tx.put(key.clone(), value.clone(), None)
@@ -51,6 +56,10 @@ impl DocumentWriteBatchOptions {
             }
         }
         Ok(())
+    }
+
+    pub(in crate::adapter) fn assert_data_value(&mut self, key: Vec<u8>, value: Option<Vec<u8>>) {
+        self.expected_data_values.push((key, value));
     }
 
     /// The database a batch commits in: the explicit one, else the first
@@ -74,6 +83,7 @@ impl DocumentWriteBatchOptions {
             normalized_vector_collection: None,
             record_rollup_maintenance_debt: false,
             record_materialized_projection_maintenance_debt: false,
+            expected_data_values: Vec::new(),
             replay: None,
         }
     }

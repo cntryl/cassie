@@ -21,7 +21,7 @@ use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::QueryResult;
 use cassie_storage::adapter::check_rollup_maintenance_failure_point;
 use cassie_storage::adapter::documents::RollupSourceChangeReport;
-use cassie_storage::adapter::{DocumentWriteBatchOptions, DocumentWriteOp};
+use cassie_storage::adapter::time_series_indexes::RollupSourceRead;
 
 #[path = "rollups/bounded.rs"]
 mod bounded;
@@ -34,9 +34,12 @@ mod incremental;
 mod matching;
 #[path = "rollups/output_order.rs"]
 mod output_order;
+#[path = "rollups/publication.rs"]
+mod publication;
 use cassie_maintenance::rollup_expression;
 use cassie_maintenance::rollups::{aggregate_type, definition, row_identity};
 use matching::{eligible_plan_shape, matching_rollup};
+use publication::{ensure_source_generation, publish_rollup_rows};
 #[path = "rollup_payload.rs"]
 mod rollup_payload;
 
@@ -70,13 +73,12 @@ fn create_rollup_gated(
         .midge
         .require_definition_version(meta.definition_semantics_version)
         .map_err(QueryError::from)?;
-    let source_generation = cassie
+    let source = cassie
         .midge
-        .collection_generation(&meta.source_collection)
-        .map_err(QueryError::from)?;
+        .begin_rollup_source_read(&meta.source_collection)?;
     let rows = build_rollup_rows(cassie, &meta, user_functions, controls)?;
     let rows = rollup_payload::serialize(rows, &rollup_schema(cassie, &meta), controls)?;
-    ensure_source_generation(cassie, &meta, source_generation)?;
+    ensure_source_generation(cassie, &meta, &source)?;
 
     let output = empty_command("CREATE ROLLUP", controls)?;
     cassie
@@ -84,14 +86,7 @@ fn create_rollup_gated(
         .put_rollup(&meta)
         .map_err(|error| QueryError::General(error.to_string()))?;
     cassie.catalog.register_rollup(meta.clone());
-    if let Err(error) = publish_rollup_rows(
-        cassie,
-        meta.clone(),
-        rows,
-        source_generation,
-        None,
-        controls,
-    ) {
+    if let Err(error) = publish_rollup_rows(cassie, meta.clone(), rows, &source, None, controls) {
         if let Err(cleanup_error) = drop_rollup_data(cassie, &meta.name, false) {
             return Err(QueryError::General(format!(
                 "rollup build failed: {error}; cleanup failed: {cleanup_error}"
@@ -123,12 +118,23 @@ fn refresh_rollup_data(
         .catalog
         .get_rollup(name)
         .ok_or_else(|| QueryError::General(format!("rollup '{name}' does not exist")))?;
+    let source = cassie
+        .midge
+        .begin_rollup_source_read(&meta.source_collection)?;
+    refresh_rollup_from_source(cassie, meta, &source, user_functions, controls)
+}
+
+fn refresh_rollup_from_source(
+    cassie: &Cassie,
+    meta: RollupMeta,
+    source: &RollupSourceRead<'_>,
+    user_functions: &HashMap<String, FunctionMeta>,
+    controls: &QueryExecutionControls,
+) -> Result<(), QueryError> {
+    let name = &meta.name;
     ensure_current_rollup_format(&meta)?;
     crate::sql::definition_guard::rollup(&meta).map_err(QueryError::from)?;
-    let source_generation = cassie
-        .midge
-        .collection_generation(&meta.source_collection)
-        .map_err(QueryError::from)?;
+    ensure_source_generation(cassie, &meta, source)?;
     let plan = build_rollup_refresh_plan(&meta)?;
     let (rows, projection_memory) = if let Some(batches) =
         bounded::try_aggregate(cassie, &meta, &plan, user_functions, controls)?
@@ -145,7 +151,7 @@ fn refresh_rollup_data(
     let rows = rollup_payload::serialize(rows, &rollup_schema(cassie, &meta), controls)?;
     // Serialized rows carry their own leases through publication.
     drop(projection_memory);
-    ensure_source_generation(cassie, &meta, source_generation)?;
+    ensure_source_generation(cassie, &meta, source)?;
     let current_meta = cassie
         .catalog
         .get_rollup(name)
@@ -160,133 +166,10 @@ fn refresh_rollup_data(
         cassie,
         current_meta,
         rows,
-        source_generation,
+        source,
         Some(user_functions),
         controls,
     )?;
-    Ok(())
-}
-
-fn ensure_source_generation(
-    cassie: &Cassie,
-    meta: &RollupMeta,
-    expected_generation: u64,
-) -> Result<(), QueryError> {
-    let current_generation = cassie
-        .midge
-        .collection_generation(&meta.source_collection)
-        .map_err(QueryError::from)?;
-    if current_generation != expected_generation {
-        return Err(QueryError::General(
-            "source changed while rollup output was being prepared; retry refresh".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-fn publish_rollup_rows(
-    cassie: &Cassie,
-    meta: RollupMeta,
-    rows: rollup_payload::OwnedRollupRows,
-    source_generation: u64,
-    refresh_functions: Option<&HashMap<String, FunctionMeta>>,
-    controls: &QueryExecutionControls,
-) -> Result<(), QueryError> {
-    let output_collection = meta.output_collection.clone();
-    // Gate only the output. Source writes must keep committing while a
-    // publication is in flight; the generation checks mark it stale instead.
-    cassie
-        .midge
-        .with_collection_gates(std::slice::from_ref(&output_collection), || {
-            publish_rollup_rows_gated(
-                cassie,
-                meta,
-                rows,
-                source_generation,
-                refresh_functions,
-                controls,
-            )
-        })
-}
-
-fn publish_rollup_rows_gated(
-    cassie: &Cassie,
-    mut meta: RollupMeta,
-    rows: rollup_payload::OwnedRollupRows,
-    source_generation: u64,
-    refresh_functions: Option<&HashMap<String, FunctionMeta>>,
-    controls: &QueryExecutionControls,
-) -> Result<(), QueryError> {
-    ensure_current_rollup_format(&meta)?;
-    let current_meta = cassie
-        .catalog
-        .get_rollup(&meta.name)
-        .ok_or_else(|| QueryError::General(format!("rollup '{}' does not exist", meta.name)))?;
-    if !same_rollup_definition(&meta, &current_meta) {
-        return Err(QueryError::General(format!(
-            "rollup '{}' definition changed before publication; retry refresh",
-            meta.name
-        )));
-    }
-    ensure_source_generation(cassie, &meta, source_generation)?;
-    // Compare the stored definition before changing its derived types. An
-    // ALTER COLUMN can change the aggregate result without changing its SQL.
-    if let Some(user_functions) = refresh_functions {
-        let schema = cassie
-            .midge
-            .collection_schema(&meta.source_collection)
-            .ok_or_else(|| QueryError::General("missing rollup source schema".into()))?;
-        for aggregate in &mut meta.aggregates {
-            let function = matching::stored_aggregate(aggregate)
-                .ok_or_else(|| QueryError::General("invalid rollup aggregate".into()))?;
-            aggregate.data_type = aggregate_data_type(&schema, &function, user_functions);
-        }
-    }
-    meta.state = RollupState::Building;
-    cassie
-        .midge
-        .put_rollup(&meta)
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    cassie.catalog.register_rollup(meta.clone());
-
-    crate::executor::pause_before_rollup_output_replace(&meta.name, source_generation);
-    create_rollup_collection(cassie, &meta)?;
-    crate::executor::pause_before_rollup_ready_metadata(&meta.name, source_generation);
-    let generation_after_publication = cassie
-        .midge
-        .collection_generation(&meta.source_collection)
-        .map_err(QueryError::from)?;
-    meta.state = if generation_after_publication == source_generation {
-        RollupState::Ready
-    } else {
-        RollupState::Stale
-    };
-    meta.output_key_format = RollupMeta::CURRENT_OUTPUT_KEY_FORMAT;
-    meta.refresh_cursor.last_refresh_ms = now_ms();
-    meta.refresh_cursor.source_generation = source_generation;
-    meta.refresh_cursor.source_epoch = cassie.runtime.data_epoch();
-    meta.refresh_cursor.source_row_count = cassie
-        .catalog
-        .get_cardinality_stats(&meta.source_collection)
-        .map_or(0, |stats| stats.row_count);
-    meta.refresh_cursor.lag_rows = if generation_after_publication == source_generation {
-        0
-    } else {
-        meta.refresh_cursor.lag_rows.saturating_add(1)
-    };
-    if generation_after_publication != source_generation {
-        cassie
-            .midge
-            .put_rollup(&meta)
-            .map_err(|error| QueryError::General(error.to_string()))?;
-        cassie.catalog.register_rollup(meta.clone());
-        return Err(QueryError::General(
-            "source changed while rollup output was being published; retry refresh".to_string(),
-        ));
-    }
-    replace_rollup_rows(cassie, &meta, rows, controls)?;
-    cassie.catalog.register_rollup(meta.clone());
-    cassie.runtime.record_rollup_refresh(meta.name);
     Ok(())
 }
 
@@ -348,29 +231,50 @@ pub(super) fn refresh_rollups_for_source(
     cassie: &Cassie,
     source: &str,
     report: &RollupSourceChangeReport,
+    acknowledged: Option<(u64, Option<u64>)>,
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
     replayable_local_buffered: bool,
 ) -> Result<(), QueryError> {
-    let generation = cassie
-        .midge
-        .collection_generation(source)
-        .map_err(QueryError::from)?;
+    let rollups = cassie.catalog.list_rollups_for_source(source);
+    let source_read = (!rollups.is_empty())
+        .then(|| cassie.midge.begin_rollup_source_read(source))
+        .transpose()?;
+    let generation = source_read.as_ref().map_or_else(
+        || cassie.midge.committed_collection_generation(source),
+        |read| Ok(read.generation()),
+    )?;
+    if let (Some((identity, expected)), Some(read)) = (acknowledged, &source_read) {
+        if identity != read.relation_id() || expected.is_some_and(|target| target != generation) {
+            return Ok(());
+        }
+    }
+    let no_report = RollupSourceChangeReport::default();
+    let report = if acknowledged
+        .and_then(|(_, generation)| generation)
+        .is_some()
+    {
+        report
+    } else {
+        &no_report
+    };
     let refresh = check_rollup_maintenance_failure_point()
         .map_err(QueryError::from)
         .and_then(|()| {
-            for rollup in cassie.catalog.list_rollups_for_source(source) {
-                let incremental =
-                    incremental::try_refresh_rollup(cassie, &rollup, report, controls)?;
-                if !incremental {
-                    refresh_rollup_data(cassie, &rollup.name, user_functions, controls)?;
+            if let Some(read) = &source_read {
+                for rollup in rollups {
+                    if !incremental::try_refresh_rollup(cassie, &rollup, report, read, controls)? {
+                        refresh_rollup_from_source(cassie, rollup, read, user_functions, controls)?;
+                    }
                 }
             }
             Ok(())
         });
     match refresh {
         Ok(()) => {
-            let _ = if replayable_local_buffered {
+            let _ = if let Some(read) = &source_read {
+                read.clear_debt()
+            } else if replayable_local_buffered {
                 cassie
                     .midge
                     .clear_rollup_maintenance_debt_if_present(source, generation)
@@ -432,6 +336,10 @@ pub(super) fn try_execute_rollup_query(
         .map_err(QueryError::from)?;
     if !rollup.is_fresh(source_generation) {
         cassie.runtime.record_rollup_fallback("stale");
+        return Ok(None);
+    }
+    if !cassie.midge.statement_rollup_matches(&rollup)? {
+        cassie.runtime.record_rollup_fallback("snapshot-definition");
         return Ok(None);
     }
 
@@ -885,56 +793,6 @@ fn project_charged(
         projection::project_batches_charging(batches, projection, evaluation, charge)
     })?;
     Ok((projected, memory.into_reservation()))
-}
-
-fn replace_rollup_rows(
-    cassie: &Cassie,
-    meta: &RollupMeta,
-    mut rows: rollup_payload::OwnedRollupRows,
-    controls: &QueryExecutionControls,
-) -> Result<(), QueryError> {
-    let operation_bytes = rows
-        .len()
-        .checked_mul(std::mem::size_of::<DocumentWriteOp>())
-        .ok_or_else(|| QueryError::General("rollup write admission overflow".to_string()))?;
-    let mut operation_memory = controls.reserve_query_memory(operation_bytes)?;
-    let mut operations = Vec::new();
-    operations
-        .try_reserve_exact(rows.len())
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    if operations.capacity() > rows.len() {
-        return Err(QueryError::General(
-            "rollup write allocation exceeded its admission".to_string(),
-        ));
-    }
-    let schema = rollup_schema(cassie, meta);
-    rows.publish_with(|_index, payload| {
-        let id = rollup_payload::output_row_id(meta, &schema, &payload)?;
-        let payload_bytes = rollup_payload::json_value_heap_size(&payload)?;
-        let retained_bytes = id
-            .capacity()
-            .checked_add(payload_bytes)
-            .ok_or_else(|| QueryError::General("rollup write admission overflow".to_string()))?;
-        operation_memory.try_grow(retained_bytes)?;
-        operations.push(DocumentWriteOp::Put { id, payload });
-        super::check_timeout(controls)?;
-        Ok(())
-    })?;
-    let (database, key, value) = cassie
-        .midge
-        .rollup_data_write(meta)
-        .map_err(QueryError::from)?;
-    let mut options = DocumentWriteBatchOptions::buffered(cassie.midge.write_options_buffered());
-    options.data_database = Some(database);
-    options.additional_data_writes.push((key, Some(value)));
-    cassie
-        .midge
-        .apply_document_write_batch_with_options(&meta.output_collection, operations, &options)
-        .map_err(QueryError::from)?;
-    cassie
-        .refresh_cardinality_stats(&meta.output_collection)
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    Ok(())
 }
 
 fn stable_rollup_row_id(

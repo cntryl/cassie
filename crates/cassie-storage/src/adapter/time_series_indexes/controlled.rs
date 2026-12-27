@@ -11,6 +11,10 @@ use super::{
 use crate::adapter::column_store::validation as column_validation;
 use crate::adapter::{DocumentRef, QueryMemoryReservation, StorageRequestContext};
 
+#[path = "controlled/rollup_snapshot.rs"]
+mod rollup_snapshot;
+pub use rollup_snapshot::RollupSourceRead;
+
 pub(super) const CONTROLLED_PAGE_ENTRIES: usize = 128;
 
 #[derive(Debug)]
@@ -94,10 +98,26 @@ impl Midge {
             )));
         }
         let tx = self.begin_data_readonly_tx_for(&index.collection)?;
-        let (relation_id, index_id) = Self::time_series_storage_ids(&index)?;
-        let bounds = (lower_bucket_seconds, upper_bucket_seconds);
-        let integrity = match self.load_controlled_integrity(
+        self.scan_controlled_time_series_in(
             &tx,
+            &index,
+            partition_key,
+            (lower_bucket_seconds, upper_bucket_seconds),
+            controls,
+        )
+    }
+
+    fn scan_controlled_time_series_in(
+        &self,
+        tx: &crate::adapter::AdapterTransaction,
+        index: &IndexMeta,
+        partition_key: Option<&str>,
+        bounds: BucketBounds,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<ControlledTimeSeriesIndexScanOutcome, CassieError> {
+        let (relation_id, index_id) = Self::time_series_storage_ids(index)?;
+        let integrity = match self.load_controlled_integrity(
+            tx,
             &index.collection,
             relation_id,
             index_id,
@@ -111,14 +131,14 @@ impl Midge {
         };
         let partitions = partitions_to_read(&integrity, partition_key, bounds);
         let request = ControlledIndexRequest {
-            index: &index,
+            index,
             relation_id,
             index_id,
             partitions: &partitions,
-            lower_bucket_seconds,
-            upper_bucket_seconds,
+            lower_bucket_seconds: bounds.0,
+            upper_bucket_seconds: bounds.1,
         };
-        let decoded = load_controlled_hits(self, &tx, &request, controls)?;
+        let decoded = load_controlled_hits(self, tx, &request, controls)?;
         if !requested_counts_match(&integrity, &decoded.observed_counts, partition_key, bounds) {
             return Ok(ControlledTimeSeriesIndexScanOutcome::Fallback(
                 INCOMPLETE_BUCKET_MEMBERSHIP,
@@ -183,7 +203,7 @@ impl Midge {
                 CORRUPT_BUCKET_METADATA,
             ));
         }
-        let generation = self.collection_generation(collection)?;
+        let generation = Self::load_collection_generation_from_tx(tx, collection)?;
         if manifest.generation != generation {
             return Ok(ControlledIntegrityOutcome::Fallback(STALE_BUCKET_METADATA));
         }
@@ -254,18 +274,45 @@ impl Midge {
     ) -> Result<ControlledTimeSeriesDocumentScanOutcome, CassieError> {
         let index = self.resolved_time_series_index(index)?;
         let collection = &index.collection;
-        if self.collection_uses_column_store(collection)? {
-            return self
-                .scan_column_store_time_series_hits_controlled(&index, hits, fields, controls);
-        }
         let row_schema = self.row_schema(collection)?;
+        let column_store = self.collection_uses_column_store(collection)?;
+        let tx = self.begin_data_readonly_tx_for(collection)?;
+        self.scan_controlled_hit_documents_in(
+            &index,
+            (&tx, &row_schema, column_store),
+            hits,
+            fields,
+            controls,
+        )
+    }
+
+    fn scan_controlled_hit_documents_in(
+        &self,
+        index: &IndexMeta,
+        (tx, row_schema, column_store): (
+            &crate::adapter::AdapterTransaction,
+            &crate::adapter::RowSchema,
+            bool,
+        ),
+        hits: &[TimeSeriesIndexScanHit],
+        fields: &[String],
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<ControlledTimeSeriesDocumentScanOutcome, CassieError> {
+        if column_store {
+            return self.scan_column_store_time_series_hits_controlled(
+                index,
+                (tx, row_schema),
+                hits,
+                fields,
+                controls,
+            );
+        }
         let projection = fields
             .iter()
             .map(|field| {
                 cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(field)
             })
             .collect::<std::collections::HashSet<_>>();
-        let tx = self.begin_data_readonly_tx_for(collection)?;
         let mut memory = controls.reserve_query_memory(0)?;
         let mut documents = Vec::new();
         for hit in hits {
@@ -276,7 +323,7 @@ impl Midge {
             {
                 Some(raw) => Some(raw),
                 None => tx
-                    .get(&Self::doc_key(collection, &hit.id))
+                    .get(&Self::doc_key(&index.collection, &hit.id))
                     .map_err(CassieError::from)?,
             };
             check_controlled_entry(self, controls)?;
@@ -292,9 +339,9 @@ impl Midge {
                     .saturating_add(size_of::<DocumentRef>()),
             )?;
             let full_payload =
-                super::super::decode_row_with_hooks(&row_schema, &raw, tx.value_hooks())?;
+                super::super::decode_row_with_hooks(row_schema, &raw, tx.value_hooks())?;
             let Some(expected_entry) =
-                Self::time_series_index_entry(&index, &hit.id, &full_payload)?
+                Self::time_series_index_entry(index, &hit.id, &full_payload)?
             else {
                 return Ok(ControlledTimeSeriesDocumentScanOutcome::Fallback(
                     DANGLING_BUCKET_MEMBERSHIP,
@@ -306,7 +353,7 @@ impl Midge {
                 ));
             }
             let payload = super::super::decode_projected_row_with_hooks(
-                &row_schema,
+                row_schema,
                 &raw,
                 &projection,
                 tx.value_hooks(),
@@ -329,19 +376,21 @@ impl Midge {
     fn scan_column_store_time_series_hits_controlled(
         &self,
         index: &IndexMeta,
+        (tx, row_schema): (
+            &crate::adapter::AdapterTransaction,
+            &crate::adapter::RowSchema,
+        ),
         hits: &[TimeSeriesIndexScanHit],
         fields: &[String],
         controls: &StorageRequestContext<'_>,
     ) -> Result<ControlledTimeSeriesDocumentScanOutcome, CassieError> {
         let collection = &index.collection;
-        let row_schema = self.row_schema(collection)?;
         let projection = fields
             .iter()
             .map(|field| {
                 cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(field)
             })
             .collect::<std::collections::HashSet<_>>();
-        let tx = self.begin_data_readonly_tx_for(collection)?;
         let mut memory = controls.reserve_query_memory(0)?;
         let mut documents = Vec::new();
         for hit in hits {

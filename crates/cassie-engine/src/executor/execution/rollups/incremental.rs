@@ -14,7 +14,7 @@ use cassie_maintenance::rollups::incremental::{
 };
 use cassie_storage::adapter::documents::RollupSourceChangeReport;
 use cassie_storage::adapter::time_series_indexes::{
-    ControlledTimeSeriesDocumentScanOutcome, ControlledTimeSeriesIndexScanOutcome,
+    ControlledTimeSeriesDocumentScanOutcome, RollupSourceRead,
 };
 use cassie_storage::adapter::{DocumentRef, DocumentWriteOp};
 
@@ -29,7 +29,7 @@ enum Attempt {
 enum SelectedGroupScan {
     Documents(
         Vec<DocumentRef>,
-        Vec<cassie_core::request::RequestMemoryReservation>,
+        cassie_core::request::RequestMemoryReservation,
     ),
     Fallback(&'static str),
 }
@@ -38,6 +38,7 @@ pub(super) fn try_refresh_rollup(
     cassie: &Cassie,
     meta: &RollupMeta,
     report: &RollupSourceChangeReport,
+    source: &RollupSourceRead<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<bool, QueryError> {
     if let Some(reason) = maintenance::fallback_reason(RefreshCheck::ChangeReport {
@@ -49,7 +50,7 @@ pub(super) fn try_refresh_rollup(
             .record_incremental_rollup_fallback(reason.as_str());
         return Ok(false);
     }
-    let attempt = try_refresh_rollup_inner(cassie, meta, report, controls)?;
+    let attempt = try_refresh_rollup_inner(cassie, meta, report, source, controls)?;
     match attempt {
         Attempt::Refreshed(groups) => {
             cassie.runtime.record_incremental_rollup_groups(groups);
@@ -66,6 +67,7 @@ fn try_refresh_rollup_inner(
     cassie: &Cassie,
     meta: &RollupMeta,
     report: &RollupSourceChangeReport,
+    source: &RollupSourceRead<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<Attempt, QueryError> {
     let metadata_check = RefreshCheck::RollupMetadata {
@@ -77,10 +79,10 @@ fn try_refresh_rollup_inner(
     if let Some(reason) = maintenance::fallback_reason(metadata_check) {
         return Ok(Attempt::Fallback(reason.as_str()));
     }
-    let current_generation = cassie
-        .midge
-        .collection_generation(&meta.source_collection)
-        .map_err(QueryError::from)?;
+    let current_generation = source.generation();
+    if !source.matches_rollup(meta)? {
+        return Ok(Attempt::Fallback("rollup-definition-changed"));
+    }
     if let Some(reason) = maintenance::fallback_reason(RefreshCheck::SourceGeneration {
         cursor_generation: meta.refresh_cursor.source_generation,
         current_generation,
@@ -108,20 +110,17 @@ fn try_refresh_rollup_inner(
     }) {
         return Ok(Attempt::Fallback(reason.as_str()));
     }
-    let output_collection = meta.output_collection.clone();
-    let source_collection = meta.source_collection.clone();
-    let collections = [source_collection, output_collection];
-    cassie.midge.with_collection_gates(&collections, || {
-        refresh_selected_groups(
+    refresh_selected_groups(
+        RefreshContext {
             cassie,
             meta,
-            &index,
-            &groups,
-            &aggregates,
-            current_generation,
+            index: &index,
+            source,
+            aggregates: &aggregates,
             controls,
-        )
-    })
+        },
+        &groups,
+    )
 }
 
 fn matching_index(cassie: &Cassie, meta: &RollupMeta) -> Option<crate::catalog::IndexMeta> {
@@ -263,22 +262,10 @@ enum RecomputedGroup {
 }
 
 fn refresh_selected_groups(
-    cassie: &Cassie,
-    meta: &RollupMeta,
-    index: &crate::catalog::IndexMeta,
+    context: RefreshContext<'_>,
     groups: &maintenance::AffectedGroups,
-    aggregates: &[AggregateSpec],
-    source_generation: u64,
-    controls: &QueryExecutionControls,
 ) -> Result<Attempt, QueryError> {
-    if cassie
-        .midge
-        .collection_generation(&meta.source_collection)
-        .map_err(QueryError::from)?
-        != source_generation
-    {
-        return Ok(Attempt::Fallback("source-generation-changed"));
-    }
+    let controls = context.controls;
     let operation_bytes = groups
         .deltas()
         .len()
@@ -304,13 +291,6 @@ fn refresh_selected_groups(
             "incremental rollup group allocation exceeded its admission".to_string(),
         ));
     }
-    let context = RefreshContext {
-        cassie,
-        meta,
-        index,
-        aggregates,
-        controls,
-    };
     for (group, count_delta) in groups.deltas() {
         match recompute_group(context, group, *count_delta, &mut operation_memory)? {
             RecomputedGroup::Ready {
@@ -326,7 +306,12 @@ fn refresh_selected_groups(
         }
         controls.check_interruption().map_err(QueryError::from)?;
     }
-    publish_selected_groups(cassie, meta, operations, group_snapshots, source_generation)
+    context.cassie.midge.with_transaction_write_gates(
+        std::slice::from_ref(&context.meta.output_collection),
+        false,
+        &controls.storage_request(),
+        || publish_selected_groups(context, operations, group_snapshots),
+    )
 }
 
 /// The fixed inputs shared by every group recomputed in one refresh.
@@ -335,6 +320,7 @@ struct RefreshContext<'a> {
     cassie: &'a Cassie,
     meta: &'a RollupMeta,
     index: &'a crate::catalog::IndexMeta,
+    source: &'a RollupSourceRead<'a>,
     aggregates: &'a [AggregateSpec],
     controls: &'a QueryExecutionControls,
 }
@@ -346,13 +332,14 @@ fn recompute_group(
     operation_memory: &mut cassie_runtime::controls::QueryMemoryReservation,
 ) -> Result<RecomputedGroup, QueryError> {
     let RefreshContext {
-        cassie,
         meta,
         index,
+        source,
         aggregates,
         controls,
+        ..
     } = context;
-    let Some(prior) = prior_group_count(cassie, meta, group, aggregates)? else {
+    let Some(prior) = prior_group_count(source, meta, group, aggregates)? else {
         return Ok(RecomputedGroup::Fallback("rollup-count-missing"));
     };
     let Some(expected_count) = prior.checked_add(count_delta) else {
@@ -361,7 +348,7 @@ fn recompute_group(
     if expected_count < 0 {
         return Ok(RecomputedGroup::Fallback("rollup-count-underflow"));
     }
-    let (documents, _scan_memory) = match scan_selected_group(cassie, index, meta, group, controls)?
+    let (documents, _scan_memory) = match scan_selected_group(source, index, meta, group, controls)?
     {
         SelectedGroupScan::Documents(documents, memory) => (documents, memory),
         SelectedGroupScan::Fallback(reason) => return Ok(RecomputedGroup::Fallback(reason)),
@@ -403,47 +390,38 @@ fn recompute_group(
 }
 
 fn publish_selected_groups(
-    cassie: &Cassie,
-    meta: &RollupMeta,
+    context: RefreshContext<'_>,
     operations: Vec<DocumentWriteOp>,
     group_snapshots: Vec<RollupGroupSnapshot>,
-    source_generation: u64,
 ) -> Result<Attempt, QueryError> {
-    let generation = cassie
-        .midge
-        .collection_generation(&meta.source_collection)
-        .map_err(QueryError::from)?;
-    if generation != source_generation {
-        return Ok(Attempt::Fallback("source-generation-changed"));
-    }
+    let RefreshContext {
+        cassie,
+        meta,
+        source,
+        index,
+        ..
+    } = context;
     let mut updated = cassie
         .catalog
         .get_rollup(&meta.name)
         .ok_or_else(|| QueryError::General(format!("rollup '{}' disappeared", meta.name)))?;
-    if updated.refresh_cursor.source_generation != meta.refresh_cursor.source_generation
-        || updated.state != RollupState::Ready
-    {
+    if updated != *meta {
         return Ok(Attempt::Fallback("rollup-cursor-changed"));
     }
     updated.state = RollupState::Ready;
     updated.output_key_format = RollupMeta::CURRENT_OUTPUT_KEY_FORMAT;
     updated.refresh_cursor.last_refresh_ms = super::now_ms();
-    updated.refresh_cursor.source_generation = source_generation;
+    updated.refresh_cursor.source_generation = source.generation();
     updated.refresh_cursor.source_epoch = cassie.runtime.data_epoch();
     updated.refresh_cursor.source_row_count = cassie
         .catalog
         .get_cardinality_stats(&meta.source_collection)
         .map_or(0, |stats| stats.row_count);
     updated.refresh_cursor.lag_rows = 0;
-    let (database, key, value) = cassie
-        .midge
-        .rollup_data_write(&updated)
-        .map_err(QueryError::from)?;
     let mut options = cassie_storage::adapter::DocumentWriteBatchOptions::buffered(
         cassie.midge.write_options_buffered(),
     );
-    options.data_database = Some(database);
-    options.additional_data_writes.push((key, Some(value)));
+    source.stage_publication(&mut options, &updated, None, Some(index))?;
     let report = cassie
         .midge
         .apply_document_write_batch_with_options(&meta.output_collection, operations, &options)
@@ -457,28 +435,20 @@ fn publish_selected_groups(
 }
 
 fn prior_group_count(
-    cassie: &Cassie,
+    source: &RollupSourceRead<'_>,
     meta: &RollupMeta,
     group: &GroupKey,
     aggregates: &[AggregateSpec],
 ) -> Result<Option<i64>, QueryError> {
-    let id = group_row_id(meta, group)?;
-    let Some(document) = cassie
-        .midge
-        .get_document(&meta.output_collection, &id)
-        .map_err(QueryError::from)?
-    else {
-        return Ok(Some(0));
-    };
     let Some(alias) = aggregates.iter().find_map(|aggregate| {
         matches!(&aggregate.kind, AggregateKind::Count).then_some(&aggregate.alias)
     }) else {
         return Ok(None);
     };
-    Ok(document
-        .payload
-        .get(alias)
-        .and_then(serde_json::Value::as_i64))
+    let id = group_row_id(meta, group)?;
+    source
+        .prior_group_count(&meta.output_collection, &id, alias)
+        .map_err(QueryError::from)
 }
 
 fn group_row_id(meta: &RollupMeta, group: &GroupKey) -> Result<String, QueryError> {
@@ -498,7 +468,7 @@ fn physical_partition(group: &GroupKey) -> Cow<'_, str> {
 }
 
 fn scan_selected_group(
-    cassie: &Cassie,
+    source: &RollupSourceRead<'_>,
     index: &crate::catalog::IndexMeta,
     meta: &RollupMeta,
     group: &GroupKey,
@@ -508,22 +478,15 @@ fn scan_selected_group(
         .bucket_seconds
         .checked_add(bucket_seconds(meta).expect("matched fixed UTC bucket"))
         .ok_or_else(|| QueryError::General("rollup bucket upper bound overflow".to_string()))?;
-    let (hits, scan_memory) = match cassie
-        .midge
-        .scan_time_series_index_controlled(
-            index,
-            Some(&physical_partition(group)),
-            Some(group.bucket_seconds),
-            Some(upper),
-            &controls.storage_request(),
-        )
-        .map_err(QueryError::from)?
-    {
-        ControlledTimeSeriesIndexScanOutcome::Native(report) => (report.hits, report.memory),
-        ControlledTimeSeriesIndexScanOutcome::Fallback(reason) => {
-            return Ok(SelectedGroupScan::Fallback(reason));
-        }
-    };
+    let partition_bytes = group.second_partition.as_ref().map_or(0, |second| {
+        group
+            .partition
+            .len()
+            .saturating_add(second.len())
+            .saturating_add(1)
+    });
+    let _partition_memory = controls.reserve_query_memory(partition_bytes)?;
+    let partition = physical_partition(group);
     let mut fields = BTreeSet::from([meta.timestamp_field.clone()]);
     fields.extend(meta.group_keys.iter().cloned());
     for aggregate in &meta.aggregates {
@@ -539,16 +502,14 @@ fn scan_selected_group(
         }
     }
     let fields = fields.into_iter().collect::<Vec<_>>();
-    match cassie
-        .midge
-        .scan_time_series_hit_documents_controlled(
-            index,
-            &hits,
-            &fields,
-            &controls.storage_request(),
-        )
-        .map_err(QueryError::from)?
-    {
+    match source.scan_bucket(
+        index,
+        &partition,
+        group.bucket_seconds,
+        upper,
+        &fields,
+        &controls.storage_request(),
+    )? {
         ControlledTimeSeriesDocumentScanOutcome::Native(mut report) => {
             report.documents.retain(|document| {
                 meta.group_keys
@@ -562,9 +523,10 @@ fn scan_selected_group(
                             == Some(value)
                     })
             });
-            let mut memory = scan_memory;
-            memory.push(report.memory);
-            Ok(SelectedGroupScan::Documents(report.documents, memory))
+            Ok(SelectedGroupScan::Documents(
+                report.documents,
+                report.memory,
+            ))
         }
         ControlledTimeSeriesDocumentScanOutcome::Fallback(reason) => {
             Ok(SelectedGroupScan::Fallback(reason))

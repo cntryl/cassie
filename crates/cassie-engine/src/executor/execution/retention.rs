@@ -354,6 +354,7 @@ fn enforce_with_held_referential_gates(
         cassie,
         &metadata.collection,
         &cassie_storage::adapter::documents::RollupSourceChangeReport::default(),
+        None,
         user_functions,
         controls,
         false,

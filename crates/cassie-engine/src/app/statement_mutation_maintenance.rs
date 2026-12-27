@@ -53,23 +53,20 @@ impl Cassie {
             }
         };
         let collection = &committed.collection;
-        let mut names = vec![collection.clone()];
-        names.extend(
-            self.catalog
-                .list_rollups_for_source(collection)
-                .into_iter()
-                .map(|rollup| rollup.output_collection),
-        );
+        let names = std::slice::from_ref(collection);
         // Projection freshness is fenced by the source generation. Do not
         // wait for a projection's publication gate here: a concurrent refresh
         // can be building from this source while this committed write marks it
         // stale, and waiting would make the source write part of that refresh.
-        self.midge
-            .with_transaction_write_gates(&names, false, &controls.storage_request(), || {
+        let current = self.midge.with_transaction_write_gates(
+            names,
+            false,
+            &controls.storage_request(),
+            || {
                 if self.midge.current_row_schema_identity(collection)?
                     != Some(committed.relation_id)
                 {
-                    return Ok(());
+                    return Ok(false);
                 }
                 // Field and index statistics keep their sampled row count,
                 // so readers that compare it with this count see them as stale.
@@ -105,16 +102,21 @@ impl Cassie {
                 if maintenance.is_ok() {
                     let _ = self.refresh_projection_metadata(collection);
                 }
-                let _ = crate::executor::refresh_rollups_for_source_with_report_external(
-                    self,
-                    collection,
-                    &committed.rollup_changes,
-                    controls,
-                    replayable_local_buffered,
-                );
                 let _ = crate::executor::mark_source_projections_stale_external(self, collection);
                 let _ = crate::executor::sync_derived_maintenance_debt_external(self, collection);
-                Ok(())
-            })
+                Ok::<_, CassieError>(true)
+            },
+        )?;
+        if current {
+            let _ = crate::executor::refresh_rollups_for_source_with_report_external(
+                self,
+                collection,
+                &committed.rollup_changes,
+                Some((committed.relation_id, committed.generation)),
+                controls,
+                replayable_local_buffered,
+            );
+        }
+        Ok(())
     }
 }

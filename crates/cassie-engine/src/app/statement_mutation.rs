@@ -35,6 +35,7 @@ type AdditionalDataWrites = (String, Vec<(Vec<u8>, Option<Vec<u8>>)>);
 struct CommittedCollection {
     collection: String,
     relation_id: u64,
+    generation: Option<u64>,
     row_delta: i64,
     changed_ids: Vec<String>,
     rollup_changes: RollupSourceChangeReport,
@@ -353,6 +354,7 @@ impl Cassie {
                 changed_collections.push(CommittedCollection {
                     collection,
                     relation_id: report.relation_id,
+                    generation: report.collection_generation,
                     row_delta: report.row_delta,
                     changed_ids: report.changed_ids,
                     rollup_changes: report.rollup_changes,

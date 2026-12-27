@@ -72,6 +72,7 @@ fn should_skip_retired_batch_maintenance_after_a_same_generation_replacement() {
         changed_collections: vec![CommittedCollection {
             collection: target.clone(),
             relation_id: old_id,
+            generation: Some(old_generation),
             row_delta: i64::MAX,
             changed_ids: vec!["retired-row".into()],
             rollup_changes: cassie_storage::adapter::documents::RollupSourceChangeReport::default(),

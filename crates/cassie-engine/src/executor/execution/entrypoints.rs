@@ -235,6 +235,7 @@ pub(crate) fn refresh_rollups_for_source_external(
         cassie,
         source,
         &cassie_storage::adapter::documents::RollupSourceChangeReport::default(),
+        None,
         controls,
         false,
     )
@@ -244,6 +245,7 @@ pub(crate) fn refresh_rollups_for_source_with_report_external(
     cassie: &Cassie,
     source: &str,
     report: &cassie_storage::adapter::documents::RollupSourceChangeReport,
+    acknowledged: Option<(u64, Option<u64>)>,
     controls: &QueryExecutionControls,
     replayable_local_buffered: bool,
 ) -> Result<(), QueryError> {
@@ -264,6 +266,7 @@ pub(crate) fn refresh_rollups_for_source_with_report_external(
         cassie,
         source,
         report,
+        acknowledged,
         &user_functions,
         controls,
         replayable_local_buffered,

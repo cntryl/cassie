@@ -5,8 +5,9 @@ use std::collections::{BTreeSet, HashMap};
 #[cfg(feature = "replay-benchmark-observation")]
 use crate::adapter::native_metrics::HashCommitStage;
 
+use super::hash_metadata::HashChanges;
 use super::storage::{
-    delete_keys_from_tx, write_range_hash_record_to_tx, write_ranges, write_row_hash_record_to_tx,
+    delete_keys_from_tx, write_range_hash_record_to_tx, write_row_hash_record_to_tx,
 };
 use super::{
     build_range_hash_records, build_root_hash_record, check_projection_output_failure_point,
@@ -141,53 +142,97 @@ impl Midge {
         );
 
         let mut obsolete_keys = Vec::new();
-        let changed_rows =
-            self.changed_row_hashes(&collection, &records, &live_ids, &mut obsolete_keys)?;
+        let rows = self.changed_row_hashes(&collection, &records, &live_ids, &mut obsolete_keys)?;
         let changed_ranges = self.changed_range_hashes(&collection, &ranges, &mut obsolete_keys)?;
+        let changes = HashChanges {
+            obsolete_keys,
+            rows,
+            ranges: changed_ranges,
+        };
+        let contents = (records.as_slice(), ranges.as_slice());
+        if let Some(finish) = finish {
+            // A write that has removed the root leaves nothing to read until this
+            // one commit replaces all hashes. A root that is still there goes
+            // first, so that a failure cannot leave it beside newer rows.
+            if changes.len() <= PROJECTION_OUTPUT_WRITE_BATCH_SIZE
+                && !self.has_stored_root(&collection)?
+            {
+                check_projection_output_failure_point(
+                    ProjectionOutputFailurePoint::AfterRowBatches,
+                )?;
+                if let Some(cleanup) = self.publish_replayable_root_and_metadata(
+                    &collection,
+                    finish,
+                    contents,
+                    &root,
+                    &changes,
+                )? {
+                    return Ok((root, cleanup));
+                }
+            }
+        }
 
-        // These publications are derived and rebuilt from rows. Each uses the
-        // WAL-backed buffered policy; neither root nor metadata publication
-        // promises that an acknowledged write survived a crash.
-        let intermediate = self.write_options_buffered();
-        self.delete_root_and_obsolete_hashes(&collection, &obsolete_keys, intermediate)?;
-        for range in write_ranges(changed_rows.len(), PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
-            let mut tx = self.begin_hash_stage_tx(
+        self.store_hash_changes(&collection, &changes)?;
+        // Publish the root and metadata after all derived batches are visible.
+        if let Some(finish) = finish {
+            if let Some(cleanup) = self.publish_replayable_root_and_metadata(
                 &collection,
+                finish,
+                contents,
+                &root,
+                &HashChanges::default(),
+            )? {
+                return Ok((root, cleanup));
+            }
+        }
+        self.publish_legacy_hash_root(&collection, &root)?;
+        self.update_projection_hash_metadata(&collection, &records, &ranges, &root)?;
+        Ok((root, HashDebtCleanup::Separate))
+    }
+
+    fn has_stored_root(&self, collection: &str) -> Result<bool, CassieError> {
+        self.begin_data_readonly_tx_for(collection)?
+            .get(&Self::root_hash_key(collection))
+            .map(|root| root.is_some())
+            .map_err(CassieError::from)
+    }
+
+    /// Deletes the root, then stores the changes in batches.
+    ///
+    /// These publications are derived and rebuilt from rows. Each uses the
+    /// WAL-backed buffered policy; neither root nor metadata publication
+    /// promises that an acknowledged write survived a crash.
+    fn store_hash_changes(
+        &self,
+        collection: &str,
+        changes: &HashChanges<'_>,
+    ) -> Result<(), CassieError> {
+        let intermediate = self.write_options_buffered();
+        self.delete_root_and_obsolete_hashes(collection, &changes.obsolete_keys, intermediate)?;
+        for rows in changes.rows.chunks(PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
+            let mut tx = self.begin_hash_stage_tx(
+                collection,
                 #[cfg(feature = "replay-benchmark-observation")]
                 HashCommitStage::RowBatch,
             )?;
-            for record in &changed_rows[range] {
+            for record in rows {
                 write_row_hash_record_to_tx(&mut tx, record)?;
             }
             tx.commit(intermediate).map_err(CassieError::from)?;
         }
         check_projection_output_failure_point(ProjectionOutputFailurePoint::AfterRowBatches)?;
-        for range in write_ranges(changed_ranges.len(), PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
+        for ranges in changes.ranges.chunks(PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
             let mut tx = self.begin_hash_stage_tx(
-                &collection,
+                collection,
                 #[cfg(feature = "replay-benchmark-observation")]
                 HashCommitStage::RangeBatch,
             )?;
-            for record in &changed_ranges[range] {
+            for record in ranges {
                 write_range_hash_record_to_tx(&mut tx, record)?;
             }
             tx.commit(intermediate).map_err(CassieError::from)?;
         }
-        // Publish the root and metadata after all derived batches are visible.
-        let cleanup = if let Some(finish) = finish {
-            self.publish_replayable_root_and_metadata(
-                &collection,
-                finish,
-                &records,
-                &ranges,
-                &root,
-            )?
-        } else {
-            self.publish_legacy_hash_root(&collection, &root)?;
-            self.update_projection_hash_metadata(&collection, &records, &ranges, &root)?;
-            HashDebtCleanup::Separate
-        };
-        Ok((root, cleanup))
+        Ok(())
     }
 
     /// The row hashes that storage does not hold yet. Keys of rows outside

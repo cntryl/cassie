@@ -161,7 +161,7 @@ pub struct Midge {
     pub(super) database_families: RwLock<BTreeMap<String, super::DatabaseFamily>>,
     pub(super) default_database: String,
     write_gates: Mutex<HashMap<WriteGateName, Arc<ReentrantMutex<()>>>>,
-    referential_write_gate: ReentrantMutex<()>,
+    pub(super) referential_write_gate: ReentrantMutex<()>,
     pub(super) sequence_resets: std::sync::atomic::AtomicU64,
     pub(super) publication: super::publication::PublicationCoordinator,
     query_scan_entries: AtomicU64,
@@ -893,79 +893,6 @@ impl Midge {
         } else {
             self.with_collection_gates(&sequences, operation)
         }
-    }
-
-    pub fn with_collection_write_gates<T>(
-        &self,
-        collections: &[String],
-        operation: impl FnOnce() -> T,
-    ) -> T {
-        let _referential_guard = self.referential_write_gate.lock();
-        self.with_collection_gates(collections, operation)
-    }
-
-    /// Like [`Self::with_collection_write_gates`], but waits for each gate in
-    /// bounded steps and returns the first interruption `check` reports. No gate
-    /// is retained when the wait is interrupted.
-    ///
-    /// # Errors
-    /// Returns the interruption error or the operation's error.
-    pub fn with_collection_write_gates_interruptible<T, E>(
-        &self,
-        collections: &[String],
-        check: impl Fn() -> Result<(), E>,
-        operation: impl FnOnce() -> Result<T, E>,
-    ) -> Result<T, E> {
-        const STEP: std::time::Duration = std::time::Duration::from_millis(2);
-        let _referential_guard = loop {
-            check()?;
-            if let Some(guard) = self.referential_write_gate.try_lock_for(STEP) {
-                break guard;
-            }
-        };
-        let mut names = collections
-            .iter()
-            .map(|collection| collection.to_ascii_lowercase())
-            .collect::<Vec<_>>();
-        names.sort();
-        names.dedup();
-        let gates = names
-            .iter()
-            .map(|collection| self.collection_write_gate(collection))
-            .collect::<Vec<_>>();
-        let mut guards = Vec::with_capacity(gates.len());
-        for gate in &gates {
-            guards.push(loop {
-                check()?;
-                if let Some(guard) = gate.try_lock_for(STEP) {
-                    break guard;
-                }
-            });
-        }
-        check()?;
-        operation()
-    }
-
-    /// Holds only the per-collection write gates, without the global referential
-    /// gate. Use it only for writes to collections outside any FOREIGN KEY.
-    #[doc(hidden)]
-    pub fn with_collection_gates<T>(
-        &self,
-        collections: &[String],
-        operation: impl FnOnce() -> T,
-    ) -> T {
-        let mut names = collections
-            .iter()
-            .map(|collection| collection.to_ascii_lowercase())
-            .collect::<Vec<_>>();
-        names.sort();
-        names.dedup();
-        let gates = names
-            .iter()
-            .map(|collection| self.collection_write_gate(collection))
-            .collect::<Vec<_>>();
-        let _guards = super::collection_gates::lock_all(&gates);
-        operation()
     }
 
     pub fn collection_write_gate(&self, collection: &str) -> Arc<ReentrantMutex<()>> {

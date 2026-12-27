@@ -44,6 +44,8 @@ impl Cassie {
         if !write && !read {
             return Ok(None);
         }
+        // New statements let a commit that changes the schema pass.
+        let _intent = write.then(|| self.publication_intent.announce());
         loop {
             crate::midge::adapter::PublicationControlScope::check_interruption(controls)?;
             self.check_storage_recovery_required()?;

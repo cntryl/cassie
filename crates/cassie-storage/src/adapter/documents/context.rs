@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{DocumentWriteBatchReport, FieldConstraint, IndexMeta, RowSchema, Schema};
 use crate::adapter::vector_indexes::VectorBatchWork;
@@ -15,6 +15,7 @@ pub(super) struct DocumentWriteBatchContext<A = ()> {
     pub(super) scalar_indexes: Vec<super::IndexMeta>,
     pub(super) time_series_indexes: Vec<super::IndexMeta>,
     pub(super) fulltext_indexes: Vec<super::IndexMeta>,
+    pub(super) has_column_index: bool,
     pub(super) needs_existing_payload: bool,
 }
 
@@ -24,6 +25,8 @@ pub(super) struct PreparedDocumentWriteBatches {
     pub(super) changed_collections: Vec<String>,
     pub(super) vector: VectorBatchWork,
     pub(super) fulltext_indexes_by_collection: BTreeMap<String, Vec<IndexMeta>>,
+    /// The changed collections that have a column index.
+    pub(super) column_indexed: BTreeSet<String>,
 }
 
 pub(super) struct ExistingDocumentState {

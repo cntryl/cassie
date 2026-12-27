@@ -457,14 +457,12 @@ fn should_distinguish_the_combined_hash_commit_from_legacy_publication() {
     // Assert
     let legacy_stages = serde_json::json!(legacy.native_hash_stages);
     let combined_stages = serde_json::json!(combined.native_hash_stages);
-    for stage in [
-        "root_invalidation",
-        "obsolete_delete",
-        "row_batch",
-        "range_batch",
-    ] {
-        assert_eq!(legacy_stages[stage]["attempted"], 1);
-        assert_eq!(combined_stages[stage]["attempted"], 1);
+    assert_eq!(legacy_stages["root_invalidation"]["attempted"], 1);
+    assert_eq!(combined_stages["root_invalidation"]["attempted"], 1);
+    // The hashes are current already, so neither path stores them again.
+    for stage in ["obsolete_delete", "row_batch", "range_batch"] {
+        assert!(legacy_stages.get(stage).is_none());
+        assert!(combined_stages.get(stage).is_none());
     }
     for stage in ["legacy_root", "legacy_metadata", "debt_clear"] {
         assert_eq!(legacy_stages[stage]["attempted"], 1);
@@ -473,6 +471,6 @@ fn should_distinguish_the_combined_hash_commit_from_legacy_publication() {
     assert!(legacy_stages.get("terminal").is_none());
     assert_eq!(combined_stages["terminal"]["succeeded"], 1);
     assert_eq!(combined_stages["terminal"]["staged_operations"], 3);
-    assert_eq!(legacy.native.hash_maintenance_attempts, 7);
-    assert_eq!(combined.native.hash_maintenance_attempts, 5);
+    assert_eq!(legacy.native.hash_maintenance_attempts, 4);
+    assert_eq!(combined.native.hash_maintenance_attempts, 2);
 }

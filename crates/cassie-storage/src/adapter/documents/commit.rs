@@ -108,6 +108,7 @@ impl Midge {
             changed_collections,
             vector,
             fulltext_indexes_by_collection,
+            column_indexed,
         } = prepared;
         let mut generations = BTreeMap::new();
         let mut fulltext_tallies = Vec::<FulltextWriteTally>::new();
@@ -120,8 +121,12 @@ impl Midge {
                 generation,
                 vector.writes_by_collection.get(collection),
             )?;
-            Self::record_column_batch_maintenance_debt_in_tx(&mut tx, collection, generation)?;
-            Self::record_projection_hash_maintenance_debt_in_tx(&mut tx, collection, generation)?;
+            Self::record_row_write_debt_in_tx(
+                &mut tx,
+                collection,
+                generation,
+                (column_indexed.contains(collection), options.commit),
+            )?;
             if options.record_rollup_maintenance_debt {
                 Self::record_rollup_maintenance_debt_in_tx(&mut tx, collection, generation)?;
             }
@@ -190,26 +195,29 @@ impl Midge {
         if options.refresh_after_commit {
             for collection in sorted_changed_collections {
                 if let Some(report) = reports.get(&collection) {
-                    let generation = generations[&collection];
-                    let _ = self.complete_column_batch_maintenance(
-                        &collection,
-                        generation,
-                        Some(report.changed_ids.as_slice()),
-                    );
-                    let _ = self.complete_projection_hash_maintenance(
-                        &collection,
-                        generation,
-                        report.row_delta,
-                    );
-                    // Time-series index entries, bucket counts and the manifest
-                    // are maintained inside the write transaction itself, so no
-                    // post-commit full-index rebuild runs here. That rebuild
-                    // rescanned the whole relation after every batch.
+                    self.finish_batch_maintenance(&collection, generations[&collection], report);
                 }
             }
         }
 
         Ok(reports)
+    }
+
+    /// Time-series index entries, bucket counts and the manifest are maintained
+    /// inside the write transaction itself, so no post-commit full-index rebuild
+    /// runs here. That rebuild rescanned the whole relation after every batch.
+    fn finish_batch_maintenance(
+        &self,
+        collection: &str,
+        generation: u64,
+        report: &DocumentWriteBatchReport,
+    ) {
+        let _ = self.complete_column_batch_maintenance(
+            collection,
+            generation,
+            Some(report.changed_ids.as_slice()),
+        );
+        let _ = self.complete_projection_hash_maintenance(collection, generation, report.row_delta);
     }
 }
 

@@ -85,11 +85,11 @@ fn should_retire_eager_hash_debt_in_the_buffered_sql_publication() {
 
         // Assert
         assert_eq!(
-            observed.hash_maintenance_attempts, 10,
+            observed.hash_maintenance_attempts, 2,
             "{mode}: {observed:?}"
         );
         assert_eq!(
-            observed.column_maintenance_attempts, 2,
+            observed.column_maintenance_attempts, 0,
             "{mode}: {observed:?}"
         );
         assert_eq!(

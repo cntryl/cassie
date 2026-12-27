@@ -1,4 +1,4 @@
-//! Logical images reject source-generation changes instead of publishing mixed rows.
+//! Logical images preserve one committed source generation across pages.
 use super::support_database_image_generation::Fixture;
 use cassie::types::Value;
 
@@ -123,8 +123,9 @@ fn should_restore_unchanged_paged_database_image_exactly() {
     assert!(backup.next_chunk().expect("completed EOF").is_none());
 }
 
+/// Refs #2100.
 #[test]
-fn should_reject_atomic_source_update_between_paged_database_image_chunks() {
+fn should_restore_the_original_rows_after_an_atomic_update_between_image_chunks() {
     // Arrange
     let fixture = Fixture::seeded();
     let mut backup = fixture
@@ -144,6 +145,22 @@ fn should_reject_atomic_source_update_between_paged_database_image_chunks() {
         .cassie
         .execute_sql(&fixture.session, "UPDATE docs SET v = 2", vec![])
         .expect("atomic update");
+    let mut restore = fixture
+        .cassie
+        .begin_database_restore("restored")
+        .expect("restore");
+    restore.push_chunk(&prefix).expect("first chunk");
+    while let Some(chunk) = backup.next_chunk().expect("pinned image") {
+        restore.push_chunk(&chunk).expect("image chunk");
+    }
+    restore.finish().expect("complete image");
+    let session = fixture
+        .cassie
+        .create_session("tester", Some("restored".to_owned()));
+    let restored = fixture
+        .cassie
+        .execute_sql(&session, "SELECT v FROM docs", vec![])
+        .expect("restored rows");
 
     // Assert
     assert_eq!(update.command(), "UPDATE 300");
@@ -155,8 +172,7 @@ fn should_reject_atomic_source_update_between_paged_database_image_chunks() {
             .expect("changed generation"),
         generation + 1
     );
-    Fixture::assert_rejected(&mut backup);
-    fixture.assert_incomplete_image(&prefix);
+    assert_eq!(restored.rows(), vec![vec![Value::Int64(1)]; 300]);
     let source = fixture
         .cassie
         .execute_sql(&fixture.session, "SELECT v FROM docs", vec![])

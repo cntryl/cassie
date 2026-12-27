@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -7,7 +8,9 @@ use super::Cassie;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
-use cassie_storage::adapter::StagedDatabaseFamily;
+use cassie_storage::adapter::{
+    NativeStatementReadScope, NativeStatementSnapshot, QueryStorageRequest, StagedDatabaseFamily,
+};
 
 mod restore_publication;
 mod staged_writes;
@@ -74,6 +77,7 @@ enum RestorePhase {
 /// separately for rewrite on restore; data-family records are copied raw.
 pub struct DatabaseBackupStream {
     cassie: Cassie,
+    snapshot: Option<Arc<NativeStatementSnapshot>>,
     source_database: String,
     source_physical_family: String,
     schema_epoch: u64,
@@ -130,6 +134,7 @@ impl DatabaseBackupStream {
                 }
                 BackupPhase::Data => {
                     if self.data_page.is_empty() && !self.data_exhausted {
+                        let _read = NativeStatementReadScope::enter(self.snapshot.as_ref(), None);
                         let page = self.cassie.midge.raw_scan_database_page(
                             &self.source_database,
                             b"",
@@ -178,6 +183,7 @@ impl DatabaseBackupStream {
                         })?,
                     );
                     self.phase = BackupPhase::Finished;
+                    self.snapshot = None;
                 }
                 BackupPhase::Finished | BackupPhase::Failed => break,
             }
@@ -226,17 +232,19 @@ impl DatabaseBackupStream {
     fn ensure_source_unchanged(&mut self) -> Result<(), CassieError> {
         if self.source_family_matches()?
             && self.cassie.midge.schema_epoch()? == self.schema_epoch
-            && self
-                .cassie
-                .midge
-                .data_epoch_for_database(&self.source_database)?
-                == self.data_epoch
+            && (self.phase != BackupPhase::Header
+                || self
+                    .cassie
+                    .midge
+                    .data_epoch_for_database(&self.source_database)?
+                    == self.data_epoch)
             && self.source_family_matches()?
             && self.cassie.midge.storage_layout_version()? == self.storage_layout_version
         {
             return Ok(());
         }
         self.phase = BackupPhase::Failed;
+        self.snapshot = None;
         self.pending.clear();
         self.data_page.clear();
         Err(CassieError::Storage(
@@ -607,16 +615,29 @@ impl Cassie {
         let metadata = self.midge.get_database(database)?.ok_or_else(|| {
             CassieError::NotFound(format!("database '{database}' does not exist"))
         })?;
-        let raw_entries = self.midge.database_catalog_entries(database)?;
+        let schema_epoch = self.midge.schema_epoch()?;
+        let storage_layout_version = self.midge.storage_layout_version()?;
+        let controls = self.runtime.query_controls(std::time::Instant::now());
+        let snapshot = NativeStatementSnapshot::capture(
+            &self.midge,
+            database,
+            &controls.storage_request(),
+            false,
+        )?;
+        let raw_entries = {
+            let _read = NativeStatementReadScope::enter(Some(&snapshot), None);
+            self.midge.database_catalog_entries(database)?
+        };
         let skip_reserved =
             cassie_storage::adapter::graph_catalog_entries::owns_reserved_schema(&raw_entries);
         let mut stream = DatabaseBackupStream {
             cassie: self.clone(),
             source_database: metadata.name.clone(),
             source_physical_family: metadata.physical_family,
-            schema_epoch: self.midge.schema_epoch()?,
-            data_epoch: self.midge.data_epoch_for_database(database)?,
-            storage_layout_version: self.midge.storage_layout_version()?,
+            schema_epoch,
+            data_epoch: snapshot.data_epoch(),
+            snapshot: Some(snapshot),
+            storage_layout_version,
             catalog_entries:
                 cassie_storage::adapter::graph_catalog_entries::without_reserved_objects(
                     raw_entries,

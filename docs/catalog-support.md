@@ -810,11 +810,12 @@ metadata format or public Rust API.
 `pg_size_bytes(text)` parses signed decimal/exponent inputs and the native
 bytes/B/kB/MB/GB/TB/PB units, using exact decimal multiplication and halfway
 rounding away from zero. Numeric input bounds precede unit validation; the
-final result must fit bigint. NULL remains NULL. `pg_size_pretty(bigint)` uses
-PostgreSQL's unit thresholds and symmetric rounding, including both bigint
-limits. This helper does not implement a `pg_size_pretty(numeric)` overload. It
-does not
-approximate it through floating point or implement physical size APIs.
+final result must fit bigint. NULL remains NULL. `pg_size_pretty(bigint)` and
+`pg_size_pretty(numeric)` use the resolved expression type, including aggregate,
+CTE and window results. Untyped literals and parameters remain ambiguous until
+explicitly typed. The numeric overload uses exact decimal arithmetic, base-1024
+units, truncated scaling between units and half-away-from-zero rounding at the
+selected unit. Both bigint limits are supported.
 
 `pg_char_to_encoding` resolves the pinned PostgreSQL 18.6 alias table for
 literal, stored TEXT and explicitly typed TEXT parameters. It applies native

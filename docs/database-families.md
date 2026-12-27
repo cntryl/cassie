@@ -145,9 +145,12 @@ creating fixed families or rewriting user rows. A genuinely empty default/fixed
 family inventory can finish unpublished initialization; an unknown or opaque
 family is not evidence of fresh storage, even when empty.
 
-Logical database image streams fence captured schema/data epochs and physical
-family ownership before chunks and footer publication. Concurrent changes reject
-the stream; consumers must discard partial bytes. Restore validates complete
+Logical database backups pin one committed Midge snapshot for the catalog and
+all data pages. A data change before the first chunk rejects the stream. Once
+the first chunk has been emitted, concurrent writes can commit while the backup
+continues to read the captured state. The schema epoch, storage layout and
+physical family must still match before each chunk and footer publication.
+Consumers must discard partial bytes after rejection. Restore validates complete
 framing before publication and rejects a target that became occupied during
 upload or catalog preparation. Peer databases stay available while restore
 prepares the catalog. Final publication validates the exact staged physical

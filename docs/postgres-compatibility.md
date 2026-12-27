@@ -445,8 +445,8 @@ with the archived dispatch interface in the [Compatibility Probes workflow at th
 [Query Engine Target 1](query-engine-target.md) records the finite type, protocol,
 SQL and exact-version client workflows; the
 [ownership ledger](query-engine-invariant-ownership.md) records qualification
-owners and blockers. PostgreSQL 18 is a comparison reference, not a newly certified
-server/client target. The bounded Query/Sync transaction profile was selected
+owners and blockers. PostgreSQL 19.0 is the standard reference for comparing
+selected behavior. The bounded Query/Sync transaction profile was selected
 for [#755](https://github.com/cntryl/cassie/issues/755) in [the durable direction](https://github.com/cntryl/cassie/issues/755#issuecomment-5982444561).
 The [wire transaction contract](pgwire-transaction-contract.md) records its
 implemented state tables and focused independent-session, unnamed-object and

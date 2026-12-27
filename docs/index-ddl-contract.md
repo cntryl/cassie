@@ -2,13 +2,14 @@
 
 This note records the bounded SQL index contract owned by [issue #842](https://github.com/cntryl/cassie/issues/842) for the v0.2.0 Query and Retrieval milestone. It extends the current [SQL Compatibility Profile](sql-dialect-profile.md) and [Feature Support](feature-support.md); it does not establish PostgreSQL-wide index parity.
 
-PostgreSQL 18.6 is the semantic reference for selected syntax and catalog
-behavior: [CREATE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html),
+The original syntax and catalog comparisons used PostgreSQL 18.6.
+See [CREATE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html),
 [index types](https://www.postgresql.org/docs/18/indexes-types.html),
 [DROP INDEX](https://www.postgresql.org/docs/18/sql-dropindex.html), and
 [REINDEX](https://www.postgresql.org/docs/18/sql-reindex.html). PostgreSQL's
-documents describe the reference behavior; Cassie's local tests are the
-executable evidence for the Cassie contract.
+documents describe the original reference behavior. Use the version in the
+[SQL Compatibility Profile](sql-dialect-profile.md) for new comparisons.
+Cassie's local tests provide executable evidence for the Cassie contract.
 
 ## Storage boundary and method names
 

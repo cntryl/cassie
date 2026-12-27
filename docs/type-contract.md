@@ -3,8 +3,8 @@
 This document inventories Cassie's current SQL type identities, metadata and
 storage boundaries. [Feature Support](feature-support.md) owns behavior and
 support status; the [Product Roadmap](product-roadmap.md) owns product scope.
-PostgreSQL 18.6 is a semantic reference for selected behavior, not a promise of
-complete type, cast, array, catalog or server parity.
+Use PostgreSQL 19.0 for new comparisons of the selected SQL type, cast, array
+and catalog behavior documented here.
 
 The runtime has two type lanes: the original scalar/container carriers and
 native families represented by `DataType::Extended`. Object-identifier types

@@ -235,6 +235,36 @@ fn should_export_catalog_tableoid_only_when_explicitly_projected() {
 
 /// Refs #2546.
 #[test]
+fn should_prefer_a_positional_alias_named_tableoid_over_the_system_column() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT n.tableoid, pg_typeof(n.tableoid)::text
+             FROM pg_namespace AS n(oid_alias, tableoid) WHERE n.tableoid = 'public'")
+        .types(&[19, 25])
+        .returns(&["public|name"]),
+        sql("SELECT tableoid FROM pg_namespace AS n(tableoid) WHERE n.nspname = 'public'")
+            .types(&[26])
+            .returns(&["2200"]),
+        sql("SELECT n.tableoid, p.tableoid
+             FROM pg_namespace AS n(tableoid), pg_proc AS p
+             WHERE n.nspname = 'public' AND p.oid = 870::oid")
+        .types(&[26, 26])
+        .returns(&["2200|1255"]),
+        sql("SELECT n.* FROM pg_namespace AS n(oid_alias, tableoid) WHERE 1 = 0")
+            .names(&["oid_alias", "tableoid", "nspowner", "nspacl"])
+            .returns_nothing(),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2546.
+#[test]
 fn should_preserve_catalog_tableoid_ownership_through_joins() {
     // Arrange
     let mut database = Database::with(&[]);

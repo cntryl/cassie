@@ -2,7 +2,7 @@
 
 use crate::sql::functions::FunctionInputSignature;
 use crate::sql::{ast, functions};
-use crate::types::DataType;
+use crate::types::{DataType, ObjectIdKind};
 use cassie_runtime::CassieError;
 
 use super::super::diagnostics::ArgumentTypes;
@@ -663,6 +663,14 @@ impl Fold<'_, '_> {
                 17 => matches!(summary.oid, 0 | 17 | 705),
                 // `name` has an implicit cast to `text`, as in PostgreSQL.
                 25 => matches!(summary.oid, 0 | 19 | 25 | 1042 | 1043 | 705),
+                26 if metadata.id == functions::FunctionId::AclDefault => {
+                    matches!(summary.oid, 0 | 705)
+                        || crate::sql::binder::parameter_data_type_for_oid(summary.oid).is_some_and(
+                            |kind| {
+                                crate::sql::binder::oid_arguments::accepts(&kind, ObjectIdKind::Oid)
+                            },
+                        )
+                }
                 20 => matches!(summary.oid, 0 | 20 | 21 | 23 | 705),
                 701 => matches!(summary.oid, 0 | 20 | 21 | 23 | 700 | 701 | 705 | 1700),
                 // Float arguments reach the binder, which names the full

@@ -311,6 +311,111 @@ fn should_release_parent_lookup_memory_on_cancellation() {
     assert_eq!(cassie.midge.query_scans_opened_for_diagnostics(), before);
 }
 
+/// A parent without a proved reservation exercises the accounted row cursor.
+/// The child key is narrow so that the wide payload dominates admission.
+fn wide_parent() -> (
+    Cassie,
+    CassieSession,
+    crate::app::foreign_key_checks::ForeignKeyReferences,
+) {
+    let (cassie, session) = memory_fixture();
+    run(&cassie, &session, "CREATE TABLE p (id INT, note TEXT)");
+    run(
+        &cassie,
+        &session,
+        "INSERT INTO p VALUES (1, repeat('z', 8192))",
+    );
+    let constraint = serde_json::from_value(serde_json::json!({
+        "field": "parent_id",
+        "references_table": cassie.midge.canonical_collection_name("p"),
+        "references_field": "id"
+    }))
+    .unwrap();
+    let mut references = crate::app::foreign_key_checks::ForeignKeyReferences::default();
+    references
+        .collect(
+            "children",
+            &[constraint],
+            &serde_json::json!({"parent_id": 1}),
+            None,
+        )
+        .unwrap();
+    (cassie, session, references)
+}
+
+/// Refs #1872.
+#[test]
+fn should_bound_the_wide_parent_scan_at_its_measured_memory_limit() {
+    // Arrange
+    let (cassie, session, references) = wide_parent();
+    let check = |budget| {
+        let controls = QueryExecutionControls::from_limits(
+            &crate::config::CassieRuntimeLimits {
+                query_memory_budget_bytes: budget,
+                ..crate::config::CassieRuntimeLimits::default()
+            },
+            Instant::now(),
+        );
+        let _scope = PublicationControlScope::enter(Some(&controls));
+        let (result, work) = Cassie::observe_foreign_key_work(|| {
+            cassie.validate_foreign_key_references(Some(&session), "children", &references)
+        });
+        (
+            result,
+            work,
+            controls.peak_query_memory_bytes(),
+            controls.current_query_memory_bytes(),
+        )
+    };
+    let (baseline, work, peak, released) = check(128 * 1024);
+    baseline.unwrap();
+    assert_eq!(work, [0, 1, 1, 0]);
+    assert!(peak >= 8192, "the parent payload must be charged");
+
+    // Act
+    let (denied, denied_work, _, after_denial) = check(peak - 1);
+    let (fitting, fitting_work, fitting_peak, after_success) = check(peak);
+
+    // Assert
+    assert!(
+        matches!(denied, Err(CassieError::ResourceLimit(_))),
+        "{denied:?}"
+    );
+    assert_eq!(denied_work[1], 1, "denial must reach the parent scan");
+    fitting.unwrap();
+    assert_eq!(fitting_work, work);
+    assert_eq!(fitting_peak, peak);
+    assert_eq!((released, after_denial, after_success), (0, 0, 0));
+}
+
+/// Refs #1872.
+#[test]
+fn should_release_the_wide_parent_scan_when_canceled_at_the_first_entry() {
+    use cassie_runtime::controls::scan_control::{
+        query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
+    };
+
+    // Arrange
+    let (cassie, session, references) = wide_parent();
+    let _guard = query_scan_control_test_guard();
+    set_query_scan_cancellation_after_entries(Some(1));
+    let controls = QueryExecutionControls::from_limits(&cassie.runtime.limits(), Instant::now());
+    let _scope = PublicationControlScope::enter(Some(&controls));
+
+    // Act
+    let (result, work) = Cassie::observe_foreign_key_work(|| {
+        cassie.validate_foreign_key_references(Some(&session), "children", &references)
+    });
+
+    // Assert
+    assert!(
+        matches!(result, Err(CassieError::QueryCanceled)),
+        "{result:?}"
+    );
+    assert_eq!(work, [0, 1, 0, 0]);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
 #[test]
 fn should_prove_a_primary_key_reference_without_scanning_the_parent() {
     // Arrange

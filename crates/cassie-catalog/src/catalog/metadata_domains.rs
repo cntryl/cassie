@@ -1,9 +1,9 @@
 use super::Catalog;
 use crate::catalog::{
     local_name, name_matches, normalize_role_name, parse_name, ExtensionMeta, FunctionMeta,
-    MaintenanceDebtMeta, NamespaceMeta, ParsedName, ProcedureMeta, ProjectionKind, ProjectionMeta,
-    RetentionPolicyMeta, RoleGrantTarget, RoleMeta, RoleObjectGrantMeta, RoleObjectPrivilege,
-    RollupMeta, ViewMeta, PUBLIC_ROLE_ID,
+    MaintenanceDebtMeta, MaterializedProjectionMeta, NamespaceMeta, ParsedName, ProcedureMeta,
+    ProjectionKind, ProjectionMeta, RetentionPolicyMeta, RoleGrantTarget, RoleMeta,
+    RoleObjectGrantMeta, RoleObjectPrivilege, RollupMeta, ViewMeta, PUBLIC_ROLE_ID,
 };
 use std::collections::BTreeSet;
 
@@ -174,15 +174,26 @@ impl Catalog {
 
     #[must_use]
     pub fn list_projection_metadata(&self) -> Vec<ProjectionMeta> {
-        let mut out = self
-            .state
-            .projections()
-            .read()
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
+        let projections = self.state.projections().read();
+        #[cfg(test)]
+        super::derived_memo_tests::record_projection_visits(projections.len());
+        let mut out = projections.values().cloned().collect::<Vec<_>>();
+        drop(projections);
         out.sort_by_key(|projection| projection.collection.to_ascii_lowercase());
         out
+    }
+
+    /// Names of materialized projections whose source declarations match this write.
+    #[must_use]
+    pub fn materialized_projection_names_using(
+        &self,
+        matches: impl Fn(&MaterializedProjectionMeta) -> bool,
+    ) -> Vec<String> {
+        self.list_projection_metadata()
+            .into_iter()
+            .filter(|projection| projection.materialized.as_ref().is_some_and(&matches))
+            .map(|projection| projection.collection)
+            .collect()
     }
 
     /// The projections `keep` accepts, cloned and ordered as
@@ -234,6 +245,8 @@ impl Catalog {
             .read()
             .values()
             .find(|projection| {
+                #[cfg(test)]
+                super::derived_memo_tests::record_projection_visits(1);
                 projection.kind == ProjectionKind::Materialized
                     && projection
                         .versions

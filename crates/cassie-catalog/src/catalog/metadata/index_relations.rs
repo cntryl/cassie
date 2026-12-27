@@ -307,7 +307,11 @@ impl Catalog {
             .indexes
             .read()
             .values()
-            .filter(|index| name_matches(&index.collection, &lookup_collection))
+            .filter(|index| {
+                #[cfg(test)]
+                super::derived_memo_tests::record_index_visit();
+                name_matches(&index.collection, &lookup_collection)
+            })
             .cloned()
             .collect::<Vec<_>>();
         out.sort_by_key(|index| index.name.to_ascii_lowercase());

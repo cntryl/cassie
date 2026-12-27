@@ -191,6 +191,21 @@ pub(super) fn document_stat_decode_bytes(bytes: &[u8]) -> Result<usize, CassieEr
     cursor.expect(DOCUMENT_MAGIC)?;
     cursor.read_usize()?;
     let terms = cursor.read_usize()?;
+    // A term requires a length, a nonzero position count, and at least
+    // one position. Reject impossible counts before computing a charge.
+    if terms > cursor.remaining() / 3 {
+        return Err(CassieError::Parse(
+            "truncated fulltext document terms".into(),
+        ));
+    }
+    for _ in 0..terms {
+        let (term, count) = read_document_term(&mut cursor)?;
+        let mut previous = None;
+        for _ in 0..count {
+            previous = Some(read_document_position(&mut cursor, term, previous)?);
+        }
+    }
+    cursor.finish()?;
     // Every position consumes at least one encoded byte. The per-term reserve
     // covers map nodes and per-value structures, including scorer copies.
     bytes
@@ -214,33 +229,15 @@ pub(super) fn decode_document_stats(
     let mut term_counts = BTreeMap::new();
     let mut term_positions = BTreeMap::new();
     for _ in 0..count {
-        let term = std::str::from_utf8(cursor.read_bytes()?)
-            .map_err(|error| CassieError::Parse(format!("invalid document term: {error}")))?
-            .to_string();
-        let position_count = cursor.read_usize()?;
-        if position_count == 0 || position_count > bytes.len() {
-            return Err(CassieError::Parse(format!(
-                "invalid position count for document term '{term}'"
-            )));
-        }
+        let (term, position_count) = read_document_term(&mut cursor)?;
         let mut positions = Vec::with_capacity(position_count);
-        let mut previous: Option<u32> = None;
+        let mut previous = None;
         for _ in 0..position_count {
-            let encoded = u32::try_from(cursor.read_varint()?).map_err(|_| {
-                CassieError::Parse(format!("document position out of range for '{term}'"))
-            })?;
-            let position = match previous {
-                None => encoded,
-                Some(previous) => previous
-                    .checked_add(1)
-                    .and_then(|next| next.checked_add(encoded))
-                    .ok_or_else(|| {
-                        CassieError::Parse(format!("document position out of range for '{term}'"))
-                    })?,
-            };
+            let position = read_document_position(&mut cursor, term, previous)?;
             positions.push(position);
             previous = Some(position);
         }
+        let term = term.to_owned();
         term_counts.insert(term.clone(), positions.len());
         if term_positions.insert(term, positions).is_some() {
             return Err(CassieError::Parse(
@@ -254,6 +251,34 @@ pub(super) fn decode_document_stats(
         term_counts,
         term_positions,
     })
+}
+
+fn read_document_term<'a>(cursor: &mut Cursor<'a>) -> Result<(&'a str, usize), CassieError> {
+    let term = std::str::from_utf8(cursor.read_bytes()?)
+        .map_err(|error| CassieError::Parse(format!("invalid document term: {error}")))?;
+    let count = cursor.read_usize()?;
+    if count == 0 || count > cursor.remaining() {
+        return Err(CassieError::Parse(format!(
+            "invalid position count for document term '{term}'"
+        )));
+    }
+    Ok((term, count))
+}
+
+fn read_document_position(
+    cursor: &mut Cursor<'_>,
+    term: &str,
+    previous: Option<u32>,
+) -> Result<u32, CassieError> {
+    let invalid = || CassieError::Parse(format!("document position out of range for '{term}'"));
+    let encoded = u32::try_from(cursor.read_varint()?).map_err(|_| invalid())?;
+    match previous {
+        None => Ok(encoded),
+        Some(previous) => previous
+            .checked_add(1)
+            .and_then(|next| next.checked_add(encoded))
+            .ok_or_else(invalid),
+    }
 }
 
 pub(super) fn encode_metadata(metadata: &FulltextIndexMetadata) -> Vec<u8> {
@@ -393,6 +418,10 @@ struct Cursor<'a> {
 impl<'a> Cursor<'a> {
     fn new(bytes: &'a [u8]) -> Self {
         Self { bytes, offset: 0 }
+    }
+
+    fn remaining(&self) -> usize {
+        self.bytes.len() - self.offset
     }
 
     fn expect(&mut self, expected: &[u8]) -> Result<(), CassieError> {

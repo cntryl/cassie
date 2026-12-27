@@ -1,8 +1,12 @@
+use crate::midge::adapter::PublicationControlScope;
+use crate::types::semantic::{JsonbKey, SemanticKey, SemanticValue};
 use crate::types::semantic_index::{KeyedMap, KeyedSet};
 use std::collections::BTreeMap;
+use std::mem::size_of;
 
 use super::{Cassie, CassieSession, FieldConstraint};
-use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_runtime::memory::retained::{add, mul};
 use cassie_runtime::CassieError;
 
 const REFERENCE_SCAN_BATCH_SIZE: usize = 1024;
@@ -24,6 +28,7 @@ struct ForeignKeyReference {
 pub(crate) struct ForeignKeyReferences {
     seen: KeyedSet<(String, String, crate::types::semantic::SemanticKey)>,
     references: Vec<ForeignKeyReference>,
+    memory: Option<QueryMemoryReservation>,
 }
 
 impl ForeignKeyReferences {
@@ -40,6 +45,14 @@ impl ForeignKeyReferences {
         let object = payload.as_object().ok_or_else(|| {
             CassieError::InvalidVector("document payload must be a JSON object".to_string())
         })?;
+        let controls = PublicationControlScope::current_query_controls();
+        if let Some(controls) = &controls {
+            controls.check_interruption()?;
+            if self.memory.is_none() && self.references.is_empty() {
+                self.seen = KeyedSet::new(Some(controls))?;
+                self.memory = Some(controls.reserve_query_memory(0)?);
+            }
+        }
         for constraint in constraints {
             let Some(table) = constraint.references_table.as_deref() else {
                 continue;
@@ -56,34 +69,65 @@ impl ForeignKeyReferences {
             let Some(values) = values.filter(|values| !values.is_empty()) else {
                 continue;
             };
-            if crate::catalog::name_matches(table, collection)
-                && columns.iter().zip(&values).all(|((_, field), value)| {
-                    object.get(*field).is_some_and(|own| {
-                        column_value_key(schema, field, own)
-                            == column_value_key(schema, field, value)
-                    })
-                })
-            {
-                continue;
+            if crate::catalog::name_matches(table, collection) {
+                let mut matches = true;
+                for ((_, field), value) in columns.iter().zip(&values) {
+                    let Some(own) = object.get(*field) else {
+                        matches = false;
+                        break;
+                    };
+                    if reference_key(schema, field, own, controls.as_ref())?
+                        != reference_key(schema, field, value, controls.as_ref())?
+                    {
+                        matches = false;
+                        break;
+                    }
+                }
+                if matches {
+                    continue;
+                }
             }
-            let value_key = crate::types::semantic::SemanticKey::joined(
+            let value_key = SemanticKey::joined(
                 columns
                     .iter()
                     .zip(&values)
-                    .map(|((field, _), value)| column_value_key(schema, field, value)),
+                    .map(|((field, _), value)| {
+                        reference_key(schema, field, value, controls.as_ref())
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
             );
             let targets = columns
                 .iter()
                 .map(|(_, field)| (*field).to_string())
                 .collect::<Vec<_>>();
             let key = (table.to_string(), targets.join("\0"), value_key);
-            if self.seen.insert(key)? {
+            if !self.seen.contains(&key) {
+                let constraint_name = constraint.foreign_key_constraint_name(collection);
+                if let Some(memory) = &mut self.memory {
+                    let mut bytes = add(key.0.capacity(), key.1.capacity())?;
+                    bytes = add(bytes, key.2.estimated_bytes())?;
+                    bytes = add(bytes, constraint_name.capacity())?;
+                    bytes = add(bytes, table.len())?;
+                    bytes = add(bytes, mul(columns.len(), 2 * size_of::<String>())?)?;
+                    for (child, parent) in &columns {
+                        bytes = add(add(bytes, child.len())?, parent.len())?;
+                    }
+                    for value in &values {
+                        bytes = add(
+                            bytes,
+                            cassie_runtime::accounted::json::retained_bytes(value)?,
+                        )?;
+                    }
+                    memory.try_grow(bytes)?;
+                    cassie_runtime::memory::owned::grow_vec(&mut self.references, 1, memory)?;
+                }
+                self.seen.insert(key)?;
                 self.references.push(ForeignKeyReference {
                     columns: columns
                         .iter()
                         .map(|(field, _)| (*field).to_string())
                         .collect(),
-                    constraint_name: constraint.foreign_key_constraint_name(collection),
+                    constraint_name,
                     referenced_table: table.to_string(),
                     referenced_columns: targets,
                     values: values.into_iter().cloned().collect(),
@@ -99,6 +143,29 @@ impl ForeignKeyReferences {
 
     fn is_empty(&self) -> bool {
         self.references.is_empty()
+    }
+}
+
+/// JSONB comparison must keep the exact decimal and object equality of the
+/// parent's scalar reservation, even before probing it. A rounded float key
+/// could suppress a distinct missing reference in the same statement.
+fn reference_key(
+    schema: Option<&cassie_catalog::CollectionSchema>,
+    column: &str,
+    value: &serde_json::Value,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<SemanticKey, CassieError> {
+    if schema.is_some_and(|schema| {
+        schema.fields.iter().any(|field| {
+            field.name == column && field.data_type.flattened() == &crate::types::DataType::Jsonb
+        })
+    }) {
+        let key = JsonbKey::from_json(value, controls)?;
+        Ok(SemanticKey::from_semantic_values(vec![
+            SemanticValue::Jsonb(key),
+        ]))
+    } else {
+        Ok(column_value_key(schema, column, value))
     }
 }
 
@@ -203,9 +270,8 @@ impl Cassie {
     /// lookup. The rest are grouped by referenced table and keyed by (referenced
     /// columns, values), so each parent row costs one lookup per distinct list of
     /// referenced columns. Each referenced table is scanned at most once.
-    /// The scan loads the whole table, so stopping once every key is found only
-    /// saves comparisons, not I/O. The first missing reference, in collection
-    /// order, is reported.
+    /// The fallback consumes one accounted row at a time and can stop when
+    /// every key is found. Report the first missing reference in child order.
     pub(crate) fn validate_foreign_key_references(
         &self,
         session: Option<&CassieSession>,
@@ -226,20 +292,30 @@ impl Cassie {
         if references.is_empty() {
             return Ok(());
         }
+        let controls = PublicationControlScope::current_query_controls()
+            .or_else(|| {
+                session
+                    .and_then(CassieSession::statement_execution_controls)
+                    .cloned()
+            })
+            .unwrap_or_else(|| self.runtime.query_controls(std::time::Instant::now()));
+        let mut memory = controls.reserve_query_memory(references.len())?;
+        let mut schemas = BTreeMap::new();
         let mut pending_by_table = BTreeMap::<&str, PendingReferences<'_>>::new();
         let mut found = vec![false; references.len()];
         let mut lookups = super::foreign_key_lookup::ReferenceLookups::new(self, session);
         for (index, reference) in references.references.iter().enumerate() {
+            controls.check_interruption()?;
             let latest_schema = extra_schema.filter(|(schema, _)| {
                 crate::catalog::name_matches(&schema.collection, &reference.referenced_table)
             });
-            let stored_schema = latest_schema
-                .is_none()
-                .then(|| self.catalog.get_schema(&reference.referenced_table))
-                .flatten();
-            let schema = latest_schema
-                .map(|(schema, _)| schema)
-                .or(stored_schema.as_ref());
+            let table = reference.referenced_table.as_str();
+            let schema = latest_schema.map(|(schema, _)| schema).or_else(|| {
+                schemas
+                    .entry(table)
+                    .or_insert_with(|| self.catalog.get_schema(table))
+                    .as_ref()
+            });
             let Some(values) = Self::canonical_referenced_values_in(reference, schema) else {
                 continue;
             };
@@ -262,51 +338,33 @@ impl Cassie {
                 found[index] = held;
                 continue;
             }
-            let referenced_schema = self.catalog.get_schema(&reference.referenced_table);
-            let pending = match pending_by_table.entry(reference.referenced_table.as_str()) {
+            let pending = match pending_by_table.entry(table) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::btree_map::Entry::Vacant(entry) => {
                     entry.insert(PendingReferences {
                         columns: Vec::new(),
-                        keys: KeyedMap::new(
-                            session.and_then(CassieSession::statement_execution_controls),
-                        )?,
+                        keys: KeyedMap::new(Some(&controls))?,
                     })
                 }
             };
             let columns = pending.position_of(&reference.referenced_columns);
-            let key = crate::types::semantic::SemanticKey::joined(
+            let key = SemanticKey::joined(
                 reference
                     .referenced_columns
                     .iter()
                     .zip(&values)
-                    .map(|(column, value)| {
-                        column_value_key(referenced_schema.as_ref(), column, value)
-                    }),
+                    .map(|(column, value)| reference_key(schema, column, value, Some(&controls)))
+                    .collect::<Result<Vec<_>, _>>()?,
             );
-            pending.keys.entry((columns, key))?.or_default().push(index);
+            memory.try_grow(key.estimated_bytes())?;
+            let hits = pending.keys.entry((columns, key))?.or_default();
+            cassie_runtime::memory::owned::grow_vec(hits, 1, &mut memory)?;
+            hits.push(index);
         }
 
         for (table, mut pending) in pending_by_table {
-            let table_schema = self.catalog.get_schema(table);
-            let batches =
-                self.scan_documents_batched_for_session(session, table, REFERENCE_SCAN_BATCH_SIZE)?;
-            'documents: for document in batches.into_iter().flatten() {
-                for (position, columns) in pending.columns.iter().enumerate() {
-                    let Some(key) = row_key(table_schema.as_ref(), columns, &document.payload)
-                    else {
-                        continue;
-                    };
-                    if let Some(hits) = pending.keys.remove(&(position, key)) {
-                        for index in hits {
-                            found[index] = true;
-                        }
-                        if pending.keys.is_empty() {
-                            break 'documents;
-                        }
-                    }
-                }
-            }
+            let schema = schemas.get(table).and_then(Option::as_ref);
+            pending.check_table(self, session, table, schema, &mut found, &controls)?;
         }
 
         Self::check_missing_reference(collection, references, &found)
@@ -331,16 +389,20 @@ impl Cassie {
                 .then(|| self.catalog.get_schema(table))
                 .flatten();
             let schema = extra_schema.map(|(schema, _)| schema).or(stored.as_ref());
-            let holds = reference
-                .referenced_columns
-                .iter()
-                .zip(values)
-                .all(|(column, value)| {
-                    payload.get(column).is_some_and(|held| {
-                        column_value_key(schema, column, held)
-                            == column_value_key(schema, column, value)
-                    })
-                });
+            let controls = extra_schema.map(|(_, controls)| controls);
+            let mut holds = true;
+            for (column, value) in reference.referenced_columns.iter().zip(values) {
+                let Some(held) = payload.get(column) else {
+                    holds = false;
+                    break;
+                };
+                if reference_key(schema, column, held, controls)?
+                    != reference_key(schema, column, value, controls)?
+                {
+                    holds = false;
+                    break;
+                }
+            }
             if holds {
                 return Ok(true);
             }
@@ -389,6 +451,72 @@ struct PendingReferences<'a> {
 }
 
 impl<'a> PendingReferences<'a> {
+    /// Check both halves of the same view as a unique-key lookup. A staged
+    /// replacement or delete hides the persisted row with that identifier.
+    fn check_table(
+        &mut self,
+        cassie: &Cassie,
+        session: Option<&CassieSession>,
+        table: &str,
+        schema: Option<&cassie_catalog::CollectionSchema>,
+        found: &mut [bool],
+        controls: &QueryExecutionControls,
+    ) -> Result<(), CassieError> {
+        let staged = session.map_or_else(super::StagedWriteSnapshot::default, |session| {
+            session.staged_write_snapshot(table)
+        });
+        let rows = staged.ordered_changes();
+        for change in rows.values() {
+            controls.check_interruption()?;
+            if let super::TransactionRowChange::Upsert(payload) = change {
+                self.match_row(schema, payload, found, controls)?;
+            }
+        }
+        if !self.keys.is_empty() {
+            cassie.midge.scan_rows_until::<CassieError, _>(
+                table,
+                super::RowDecode::Full,
+                &controls.storage_request(),
+                |document| {
+                    if !rows.contains_key(&document.id) {
+                        self.match_row(schema, &document.payload, found, controls)?;
+                    }
+                    Ok(!self.keys.is_empty())
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    fn match_row(
+        &mut self,
+        schema: Option<&cassie_catalog::CollectionSchema>,
+        payload: &serde_json::Value,
+        found: &mut [bool],
+        controls: &QueryExecutionControls,
+    ) -> Result<(), CassieError> {
+        for (position, columns) in self.columns.iter().enumerate() {
+            controls.check_interruption()?;
+            let mut parts = Vec::with_capacity(columns.len());
+            for field in *columns {
+                let Some(value) = payload.get(field) else {
+                    break;
+                };
+                parts.push(reference_key(schema, field, value, Some(controls))?);
+            }
+            if parts.len() != columns.len() {
+                continue;
+            }
+            let key = SemanticKey::joined(parts);
+            if let Some(hits) = self.keys.remove(&(position, key)) {
+                for index in hits {
+                    found[index] = true;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn position_of(&mut self, columns: &'a [String]) -> usize {
         let known = self.columns.iter().position(|known| *known == columns);
         known.unwrap_or_else(|| {

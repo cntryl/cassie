@@ -287,9 +287,11 @@ impl UniqueRule {
         }
     }
 
-    /// Whether the rule compares one column by the value it stores.
-    pub(crate) fn compares_plain_column(&self, column: &str) -> bool {
-        matches!(&self.definition.source, KeySource::Column { field, .. } if field == column)
+    /// A foreign-key probe needs a complete reservation or proof that the
+    /// stored table is empty. A scan-only rule would otherwise rescan the
+    /// parent for every distinct reference.
+    pub(crate) fn proves_reference(&self, columns: &[String]) -> bool {
+        !matches!(self.reservations, Reservations::NotReserved) && self.compares_columns(columns)
     }
 
     /// Whether a new value in `column` can change a row's key under this rule.

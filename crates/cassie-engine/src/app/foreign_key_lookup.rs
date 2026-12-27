@@ -2,12 +2,13 @@
 //!
 //! The referential scan reads the latest committed rows of the referenced
 //! table plus the session's staged changes. A unique rule on the referenced
-//! column answers the same question with one lookup.
+//! columns answers the same question with one lookup.
 
 use std::sync::Arc;
 
 use super::unique_rules::UniqueRules;
 use super::{Cassie, CassieSession};
+use crate::midge::adapter::PublicationControlScope;
 use cassie_runtime::CassieError;
 use std::collections::BTreeMap;
 
@@ -36,19 +37,41 @@ impl<'a> ReferenceLookups<'a> {
         columns: &[String],
         values: &[serde_json::Value],
     ) -> Result<Option<bool>, CassieError> {
+        let controls = PublicationControlScope::current_query_controls().or_else(|| {
+            self.session
+                .and_then(CassieSession::statement_execution_controls)
+                .cloned()
+        });
+        if let Some(controls) = &controls {
+            controls.check_interruption()?;
+        }
+        if columns.len() != values.len() || columns.is_empty() {
+            return Ok(None);
+        }
         let rules = match self.rules.entry(table) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => {
                 entry.insert(self.cassie.unique_rules(self.session, table)?)
             }
         };
-        let rule = rules.iter().find(|rule| match columns {
-            [column] => rule.compares_plain_column(column),
-            _ => rule.compares_columns(columns),
-        });
+        let rule = rules.iter().find(|rule| rule.proves_reference(columns));
         let Some(rule) = rule else {
             return Ok(None);
         };
+        // The unique key builder reads fields in index order and applies the
+        // stored key format, including exact JSONB. Match by column name here.
+        let _candidate_memory = controls
+            .as_ref()
+            .map(|controls| {
+                use cassie_runtime::accounted::json;
+                use cassie_runtime::memory::retained::add;
+                let mut bytes = json::retained_map_bytes(columns.len())?;
+                for (column, value) in columns.iter().zip(values) {
+                    bytes = add(add(bytes, column.len())?, json::retained_bytes(value)?)?;
+                }
+                controls.reserve_query_memory(bytes)
+            })
+            .transpose()?;
         let candidate = serde_json::Value::Object(
             columns
                 .iter()

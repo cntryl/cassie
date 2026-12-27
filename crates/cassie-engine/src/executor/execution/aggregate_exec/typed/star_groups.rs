@@ -227,13 +227,13 @@ fn distinct_keys(
     memory.try_grow(mul(plan.projection.len(), size_of::<Expr>())?)?;
     let mut keys = Vec::with_capacity(plan.projection.len());
     for item in &plan.projection {
-        let name = match item {
-            SelectItem::Column { name, .. }
-            | SelectItem::Expr {
-                expr: Expr::Column(name),
-                ..
-            } => name,
-            _ => return Ok(None),
+        let (SelectItem::Column { name, .. }
+        | SelectItem::Expr {
+            expr: Expr::Column(name),
+            ..
+        }) = item
+        else {
+            return Ok(None);
         };
         memory.try_grow(name.len())?;
         keys.push(Expr::Column(name.clone()));

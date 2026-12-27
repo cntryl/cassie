@@ -7,6 +7,34 @@ fn text(value: &str) -> Value {
     Value::String(value.to_owned())
 }
 
+/// Refs #1851. Embedded SQL before startup binds the catalog's bare names.
+#[test]
+fn should_fold_a_grouped_join_over_unscoped_catalog_names() {
+    // Arrange
+    let cassie = crate::app::Cassie::new_in_memory_with_config(
+        crate::config::CassieRuntimeConfig::default(),
+    )
+    .expect("memory fixture");
+    let session = cassie.create_session("tester", None);
+    for sql in [
+        "CREATE TABLE facts (k INT, amount INT)",
+        "CREATE TABLE dimensions (k INT, label TEXT)",
+        "INSERT INTO facts VALUES (1, 3), (1, 7), (2, 2)",
+        "INSERT INTO dimensions VALUES (1, 'a')",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect("fixture");
+    }
+    let sql = "SELECT d.label, SUM(f.amount) FROM facts f JOIN dimensions d ON d.k = f.k \
+        GROUP BY d.label";
+
+    // Act
+    let (rows, joins) = answer(&cassie, &session, sql);
+
+    // Assert
+    assert_eq!(rows, [vec![text("a"), Value::Int64(10)]]);
+    assert_eq!(joins, 0);
+}
+
 /// Refs #1851.
 #[test]
 fn should_fold_conditional_sums_over_duplicate_matches_in_each_group() {

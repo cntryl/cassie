@@ -15,16 +15,18 @@ pub(super) fn covers<'c>(
     let Some(owner) = env.controls.statement_read() else {
         return Ok(false);
     };
-    let mut collections = collections.into_iter();
-    let Some(database) = collections
-        .next()
-        .and_then(crate::catalog::relation_database_name)
-    else {
+    // Embedded SQL can bind a bare catalog name before startup. Check the
+    // same physical namespace the storage adapter uses to open the cursor.
+    let mut databases = collections.into_iter().map(|collection| {
+        crate::catalog::relation_database_name(collection).or_else(|| {
+            let physical = env.cassie.midge.canonical_collection_name(collection);
+            crate::catalog::relation_database_name(&physical)
+        })
+    });
+    let Some(Some(database)) = databases.next() else {
         return Ok(false);
     };
-    if collections.any(|collection| {
-        crate::catalog::relation_database_name(collection).as_deref() != Some(&database)
-    }) {
+    if databases.any(|name| name.as_deref() != Some(&database)) {
         return Ok(false);
     }
     if let Some(session) = env.session {

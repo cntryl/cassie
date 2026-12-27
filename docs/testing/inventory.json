@@ -74,8 +74,8 @@
     ],
     "files": 2306,
     "rust_files": 2274,
-    "rust_test_declarations": 15359,
-    "registered_rust_instances": 15367,
+    "rust_test_declarations": 15360,
+    "registered_rust_instances": 15368,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -26973,6 +26973,37 @@
         {
           "suite": "catalog_security",
           "name": "issues_catalogs::should_return_type_names_with_their_modifiers_from_format_type"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/catalogs.rs::should_filter_relation_options_as_text_arrays_for_pg_dump",
+      "name": "should_filter_relation_options_as_text_arrays_for_pg_dump",
+      "current_file": "tests/catalog_security/issues/catalogs.rs",
+      "line": 678,
+      "end_line": 697,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_catalogs::should_filter_relation_options_as_text_arrays_for_pg_dump"
         }
       ],
       "attributes": [
@@ -478679,9 +478710,9 @@
       "current_file": "tests/catalog_security/issues/catalogs.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 674,
-      "sha256": "2ebdacb5b09fa56093daad5f631d41d43011af51ec09d4083f592e3da53f5783",
-      "test_declarations": 23,
+      "lines": 697,
+      "sha256": "ef4bff7f44d55efe0b3d1dd515c53e839bf5913fef134578b2d8c530d0677355",
+      "test_declarations": 24,
       "registered_suites": [
         "catalog_security"
       ],
@@ -497674,7 +497705,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 419,
-      "sha256": "56496aca863f3fba3fba4f7a5c99e21be593aade91d4c4e61664c17bd3b02681",
+      "sha256": "2a534953cd453c559490b245b3921933b3c1cfaca2075ed4b5a43ff52080a864",
       "test_declarations": 8,
       "registered_suites": [
         "search"
@@ -497839,7 +497870,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 157,
-      "sha256": "7db737495646ec854cb014c295d949f70400ee1f7908558fb71c6421720b7d0f",
+      "sha256": "88b32d489132d60304b16798062291021f2fb93b3a0ef8e28c02ee02a2e55663",
       "test_declarations": 6,
       "registered_suites": [
         "search"
@@ -497869,7 +497900,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 326,
-      "sha256": "e5e611f16c301944bc3fe577f510946c851103b23cb78f3e05b7f7ea4d7f7a08",
+      "sha256": "5dc61a6e4928669bb09855eea26ba7d2565daacc23191e64b0ceda59937ac1da",
       "test_declarations": 7,
       "registered_suites": [
         "search"

@@ -9,6 +9,38 @@ use std::time::Duration;
 pub use hash_stages::HashCommitStages;
 pub(super) use hash_stages::{HashCommitProbe, HashCommitStage};
 
+/// Time spent acquiring a gate, including uncontended acquisitions. This is
+/// part of the worker's operation, and excludes time holding the gate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct GateAcquisitions {
+    pub acquisitions: u64,
+    pub elapsed_ns: u64,
+}
+
+impl GateAcquisitions {
+    fn add(&mut self, other: Self) {
+        self.acquisitions = self.acquisitions.saturating_add(other.acquisitions);
+        self.elapsed_ns = self.elapsed_ns.saturating_add(other.elapsed_ns);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct WorkerGates {
+    pub collection: GateAcquisitions,
+    pub referential: GateAcquisitions,
+    pub data_epoch: GateAcquisitions,
+    pub publication: GateAcquisitions,
+}
+
+impl WorkerGates {
+    pub fn add(&mut self, worker: Self) {
+        self.collection.add(worker.collection);
+        self.referential.add(worker.referential);
+        self.data_epoch.add(worker.data_epoch);
+        self.publication.add(worker.publication);
+    }
+}
+
 /// Engine-wide counters; these do not attribute I/O to an individual replay.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct NativeDurabilityMetrics {
@@ -114,6 +146,7 @@ impl Midge {
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct PgwireWorkerObservation {
     pub native: NativeCommitObservation,
+    pub gates: WorkerGates,
     pub native_elapsed_ns: u64,
     pub native_primary_elapsed_ns: u64,
     pub native_column_elapsed_ns: u64,
@@ -159,6 +192,27 @@ pub fn observe_pgwire_worker<T>(operation: impl FnOnce() -> T) -> (T, PgwireWork
 
 pub(super) fn is_pgwire_worker_observed() -> bool {
     PGWIRE_WORKER.with_borrow(Option::is_some)
+}
+
+pub(super) fn gate_start() -> Option<std::time::Instant> {
+    is_pgwire_worker_observed().then(std::time::Instant::now)
+}
+
+pub(super) fn record_gate(
+    start: Option<std::time::Instant>,
+    gate: impl FnOnce(&mut WorkerGates) -> &mut GateAcquisitions,
+) {
+    if let Some(start) = start {
+        let elapsed_ns = elapsed_ns(start.elapsed());
+        PGWIRE_WORKER.with_borrow_mut(|slot| {
+            if let Some(worker) = slot.as_mut() {
+                gate(&mut worker.gates).add(GateAcquisitions {
+                    acquisitions: 1,
+                    elapsed_ns,
+                });
+            }
+        });
+    }
 }
 
 #[cfg(feature = "replay-benchmark-observation")]

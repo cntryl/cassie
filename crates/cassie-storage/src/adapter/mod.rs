@@ -44,8 +44,9 @@ mod iam_role_bindings;
 mod native_metrics;
 #[cfg(feature = "replay-benchmark-observation")]
 pub use native_metrics::{
-    observe_native_commits, observe_pgwire_post_commit, observe_pgwire_worker, HashCommitStages,
-    NativeCommitObservation, NativeDurabilityMetrics, PgwireWorkerObservation,
+    observe_native_commits, observe_pgwire_post_commit, observe_pgwire_worker, GateAcquisitions,
+    HashCommitStages, NativeCommitObservation, NativeDurabilityMetrics, PgwireWorkerObservation,
+    WorkerGates,
 };
 mod object_comments;
 mod ordered_scratch;

@@ -350,6 +350,8 @@ impl DatabasePublication {
         controls: Option<&PublicationWaitControls>,
         observer: &mut impl FnMut(PublicationBoundary),
     ) -> Result<ReentrantMutexGuard<'a, ()>, AdapterCommitError> {
+        #[cfg(feature = "replay-benchmark-observation")]
+        let start = super::native_metrics::gate_start();
         let guard = if let Some(controls) = controls {
             loop {
                 controls
@@ -363,6 +365,14 @@ impl DatabasePublication {
         } else {
             gate.lock()
         };
+        #[cfg(feature = "replay-benchmark-observation")]
+        super::native_metrics::record_gate(start, |gates| {
+            if std::ptr::eq(gate, &self.data_epoch_write) {
+                &mut gates.data_epoch
+            } else {
+                &mut gates.publication
+            }
+        });
         if let Some(controls) = controls {
             controls
                 .check_interruption()

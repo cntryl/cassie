@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use super::{QueryWorkerPermit, RuntimeState};
 use cassie_runtime::CassieError;
-use cassie_storage::adapter::{HashCommitStages, PgwireWorkerObservation};
+use cassie_storage::adapter::{HashCommitStages, PgwireWorkerObservation, WorkerGates};
 
 /// Completed pgwire SQL worker reservations. Queued time starts at the first
 /// failed acquisition and ends at the final interruption check, before dispatch.
@@ -36,6 +36,7 @@ pub struct PgwireQueryAdmissionTotals {
 /// maintenance scope; it is not limited to the row and checkpoint transaction.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct PgwireWorkerTotals {
+    pub gates: WorkerGates,
     pub workers: u64,
     pub workers_without_observation: u64,
     pub dispatch_to_start_elapsed_ns: u64,
@@ -144,6 +145,7 @@ impl RuntimeState {
             return;
         };
         let native = observed.native;
+        totals.gates.add(observed.gates);
         totals.post_commit_calls = totals
             .post_commit_calls
             .saturating_add(observed.post_commit_calls);

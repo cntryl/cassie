@@ -179,9 +179,16 @@ fn lock<'a>(
     boundary: WaitBoundary,
 ) -> Result<ReentrantMutexGuard<'a, ()>, CassieError> {
     let mut shown = None;
+    #[cfg(feature = "replay-benchmark-observation")]
+    let start = super::native_metrics::gate_start();
     loop {
         NativePublicationControlScope::check_interruption(controls)?;
         if let Some(guard) = gate.try_lock_for(Duration::from_millis(2)) {
+            #[cfg(feature = "replay-benchmark-observation")]
+            super::native_metrics::record_gate(start, |gates| match boundary {
+                WaitBoundary::Collection => &mut gates.collection,
+                WaitBoundary::Referential => &mut gates.referential,
+            });
             NativePublicationControlScope::check_interruption(controls)?;
             return Ok(guard);
         }

@@ -1,0 +1,223 @@
+use std::collections::BTreeMap;
+
+use cassie_core::types::{DataType, FieldSchema, Schema};
+use serde_json::json;
+
+use super::{ColumnBatchMetadata, ColumnBatchScanDecision, IndexKind, IndexMeta, Midge};
+use crate::adapter::documents::{
+    DocumentWriteBatchOptions, DocumentWriteBatchReport, DocumentWriteOp,
+};
+
+const COLLECTION: &str = "public.incremental_column_rows";
+const INDEX: &str = "incremental_body";
+
+fn seed(midge: &Midge, rows: usize) -> IndexMeta {
+    midge
+        .create_collection(
+            COLLECTION,
+            Schema {
+                fields: vec![FieldSchema {
+                    name: "body".to_owned(),
+                    data_type: DataType::Text,
+                    nullable: false,
+                }],
+            },
+        )
+        .unwrap();
+    midge
+        .put_documents(
+            COLLECTION,
+            (0..rows)
+                .map(|row| (Some(format!("row-{row:03}")), json!({ "body": "old" })))
+                .collect(),
+        )
+        .unwrap();
+    let index = IndexMeta {
+        definition_semantics_version: 1,
+        collection: midge.canonical_collection_name(COLLECTION),
+        name: INDEX.to_owned(),
+        field: "body".to_owned(),
+        fields: vec!["body".to_owned()],
+        expressions: Vec::new(),
+        include_fields: Vec::new(),
+        predicate: None,
+        kind: IndexKind::Column,
+        unique: false,
+        options: BTreeMap::from([("segment_size".to_owned(), "2".to_owned())]),
+    };
+    midge.put_index(&index).unwrap();
+    midge.get_index(COLLECTION, INDEX).unwrap().unwrap()
+}
+
+fn manifest(midge: &Midge) -> ColumnBatchMetadata {
+    midge
+        .get_column_batch_metadata(COLLECTION, INDEX)
+        .unwrap()
+        .unwrap()
+}
+
+fn metric(midge: &Midge, field: &str) -> u64 {
+    midge.column_batch_operational_metrics()[field]
+        .as_u64()
+        .unwrap()
+}
+
+fn defer_write(midge: &Midge, id: &str, body: &str) -> DocumentWriteBatchReport {
+    let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+    options.refresh_after_commit = false;
+    midge
+        .apply_document_write_batch_with_options(
+            COLLECTION,
+            vec![DocumentWriteOp::Put {
+                id: id.to_owned(),
+                payload: json!({ "body": body }),
+            }],
+            &options,
+        )
+        .unwrap()
+}
+
+fn finish_write(midge: &Midge, report: &DocumentWriteBatchReport) {
+    midge
+        .refresh_document_maintenance_after_commit(
+            COLLECTION,
+            report.row_delta,
+            &report.changed_ids,
+        )
+        .unwrap();
+}
+
+fn bodies(midge: &Midge) -> Vec<String> {
+    let ColumnBatchScanDecision::Hit(result) = midge
+        .scan_column_batch_projected_rows(COLLECTION, 2, &["body".to_owned()], None, None, None)
+        .unwrap()
+    else {
+        panic!("column index must be current");
+    };
+    result
+        .batches
+        .iter()
+        .flatten()
+        .map(|row| row.payload["body"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// Refs #2050.
+#[test]
+fn should_replace_only_manifest_owned_revisions_with_an_old_snapshot_pinned() {
+    for segment_count in [10, 100] {
+        // Arrange
+        let midge = Midge::new_in_memory("postgres").unwrap();
+        let index = seed(&midge, segment_count * 2);
+        let before = manifest(&midge);
+        assert_eq!(before.segments.len(), segment_count);
+        let (relation, storage) = Midge::column_batch_storage_ids(&index).unwrap();
+        let touched = &before.segments[0];
+        let old_rows = Midge::column_batch_row_ids_key(
+            relation,
+            storage,
+            touched.segment_id,
+            touched.revision,
+        );
+        let old_field = Midge::column_batch_field_key(
+            relation,
+            storage,
+            touched.segment_id,
+            touched.revision,
+            "body",
+        );
+        let orphan = Midge::column_batch_row_ids_key(
+            relation,
+            storage,
+            touched.segment_id,
+            touched.revision + 99,
+        );
+        let mut injection = midge.begin_data_rw_tx_for(&index.collection).unwrap();
+        injection
+            .put(orphan.clone(), b"old orphan".to_vec(), None)
+            .unwrap();
+        injection.commit(midge.write_options_buffered()).unwrap();
+        let pinned = midge.begin_data_readonly_tx_for(&index.collection).unwrap();
+        let old_bytes = pinned.get(&old_field).unwrap().unwrap();
+        let source_rows = metric(&midge, "maintenance_source_rows");
+
+        // Act
+        midge
+            .put_document(
+                COLLECTION,
+                Some("row-000".to_owned()),
+                json!({ "body": "new" }),
+            )
+            .unwrap();
+        let after = manifest(&midge);
+        let latest = midge.begin_data_readonly_tx_for(&index.collection).unwrap();
+
+        // Assert
+        assert_eq!(after.segments[0].revision, touched.revision + 1);
+        assert_eq!(&after.segments[1..], &before.segments[1..]);
+        assert_eq!(metric(&midge, "maintenance_source_rows") - source_rows, 2);
+        assert!(latest.get(&old_rows).unwrap().is_none());
+        assert!(latest.get(&old_field).unwrap().is_none());
+        assert_eq!(
+            latest.get(&orphan).unwrap().as_deref(),
+            Some(b"old orphan".as_slice())
+        );
+        assert!(pinned.get(&old_rows).unwrap().is_some());
+        assert_eq!(pinned.get(&old_field).unwrap(), Some(old_bytes));
+        assert_eq!(bodies(&midge)[0], "new");
+    }
+}
+
+/// Refs #2050.
+#[test]
+fn should_finish_two_committed_column_updates_without_rebuilding() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    seed(&midge, 4);
+    let before = manifest(&midge);
+    let rebuilds = metric(&midge, "full_rebuilds");
+    let first = defer_write(&midge, "row-000", "first");
+    let second = defer_write(&midge, "row-002", "second");
+    assert_eq!(manifest(&midge).built_generation, before.built_generation);
+
+    // Act
+    finish_write(&midge, &first);
+    finish_write(&midge, &second);
+    let after = manifest(&midge);
+
+    // Assert
+    assert_eq!(metric(&midge, "full_rebuilds"), rebuilds);
+    assert_eq!(after.built_generation, before.built_generation + 2);
+    assert_eq!(bodies(&midge), ["first", "old", "second", "old"]);
+    assert!(!midge.has_column_batch_maintenance_debt(COLLECTION).unwrap());
+}
+
+/// Refs #2050.
+#[test]
+fn should_publish_an_empty_index_and_then_repopulate_it_incrementally() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    seed(&midge, 1);
+    let before = manifest(&midge);
+    let rebuilds = metric(&midge, "full_rebuilds");
+
+    // Act
+    assert!(midge.delete_document(COLLECTION, "row-000").unwrap());
+    let empty = manifest(&midge);
+    midge
+        .put_document(
+            COLLECTION,
+            Some("row-001".to_owned()),
+            json!({ "body": "new" }),
+        )
+        .unwrap();
+    let after = manifest(&midge);
+
+    // Assert
+    assert!(empty.segments.is_empty());
+    assert_eq!(empty.source_row_count, 0);
+    assert_eq!(metric(&midge, "full_rebuilds"), rebuilds);
+    assert_eq!(after.source_row_count, 1);
+    assert_eq!(after.segments[0].segment_id, before.next_segment_id);
+    assert_eq!(bodies(&midge), ["new"]);
+}

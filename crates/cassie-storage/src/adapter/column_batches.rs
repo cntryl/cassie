@@ -13,6 +13,8 @@ mod controls;
 mod direct_aggregate;
 mod filters;
 mod incremental;
+#[cfg(test)]
+mod incremental_tests;
 mod output;
 mod rebuild;
 #[cfg(test)]

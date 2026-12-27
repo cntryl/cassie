@@ -57,7 +57,7 @@ impl AccountedDocument {
         retained_bytes: usize,
         build: impl FnOnce() -> Result<Option<DocumentRef>, CassieError>,
     ) -> Result<Option<Self>, CassieError> {
-        let reservation = controls.reserve_query_memory(retained_bytes)?;
+        let reservation = controls.reserve_heap_decode(retained_bytes)?;
         let Some(document) = build()? else {
             return Ok(None);
         };

@@ -14,6 +14,7 @@ impl QueryStorageRequest for QueryExecutionControls {
     fn storage_request(&self) -> StorageRequestContext<'_> {
         StorageRequestContext::new(None, self.interruption(), self.request_memory())
             .with_scan_control(self.query_scan_control_scope())
+            .with_heap_decode_refusal(self.retains_heap_decode_refusal())
     }
 }
 

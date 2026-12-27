@@ -29,6 +29,8 @@ pub enum StorageError {
     InvalidVector(String),
     #[error("resource limit exceeded: {0}")]
     ResourceLimit(String),
+    #[error("resource limit exceeded: query memory budget exceeded: {requested} > {budget}")]
+    HeapDecodeMemoryBudget { requested: usize, budget: usize },
     #[error("query canceled")]
     QueryCanceled,
     #[error(transparent)]

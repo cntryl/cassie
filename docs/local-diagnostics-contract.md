@@ -259,7 +259,7 @@ Use the platform log pipeline to collect container output or route logs to a
 Collector with an appropriate log receiver. `GET /metrics` continues to return
 authenticated JSON.
 
-The OTLP metrics reader observes four series from the live runtime every
+The OTLP metrics reader observes five series from the live runtime every
 60 seconds. These points have no attributes.
 
 Traces and metrics share one resource:
@@ -285,9 +285,12 @@ docker build --build-arg CASSIE_BUILD_REVISION="$(git rev-parse HEAD)" .
 | `cassie.query.active` | Gauge | Current running queries |
 | `cassie.query.accounted_memory` | Gauge | Bytes in the runtime's current query memory observation |
 | `cassie.query.admission_rejections` | Cumulative counter | Query-worker admission rejections |
+| `cassie.query.memory_budget_rejections` | Cumulative counter | Terminal typed memory refusals at the covered heap decode boundary |
 
-The admission metric counts unavailable worker permits. Query-memory budget
-rejections are separate. Metrics export uses a bounded gRPC timeout, and the
+The memory-refusal counter initially covers reservations to decode heap rows
+for plain unordered Simple Query table reads. It increments only if the
+typed refusal reaches the statement's terminal outcome. Client errors retain
+SQLSTATE `54000` and the existing error message. Metrics export uses a bounded gRPC timeout, and the
 SDK's metrics reader waits at most five seconds for shutdown. An unavailable
 collector does not prevent the database from serving requests.
 

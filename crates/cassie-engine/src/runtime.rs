@@ -398,6 +398,9 @@ impl RuntimeState {
         metrics.query.count += 1;
         metrics.query.latency_ms_total += duration_ms(elapsed);
         metrics.query.errors_total += 1;
+        if matches!(error, CassieError::HeapDecodeMemoryBudget { .. }) {
+            metrics.query.memory_budget_rejections += 1;
+        }
         *metrics
             .query
             .errors_by_class

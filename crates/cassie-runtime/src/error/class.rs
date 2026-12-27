@@ -43,7 +43,9 @@ pub fn error_class(error: &CassieError) -> &'static str {
         | CassieError::ExplainReportDeadlineExceeded
         | CassieError::RestDeadlineExceeded => "deadline_exceeded",
         CassieError::QueryCanceled | CassieError::RestResponseCanceled => "query_canceled",
-        CassieError::ResourceLimit(_) => "resource_limit",
+        CassieError::ResourceLimit(_) | CassieError::HeapDecodeMemoryBudget { .. } => {
+            "resource_limit"
+        }
         CassieError::Configuration(_) => "configuration",
         CassieError::InvalidVector(_) => "invalid_vector",
         CassieError::InvalidEmbedding(_) => "invalid_embedding",

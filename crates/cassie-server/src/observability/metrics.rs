@@ -103,6 +103,14 @@ fn build_provider(
             snapshot.runtime.query_admission_rejections
         }))
         .build();
+    meter
+        .u64_observable_counter("cassie.query.memory_budget_rejections")
+        .with_description("Terminal query failures with a typed memory budget origin")
+        .with_unit("{rejection}")
+        .with_callback(observe(runtime, |snapshot| {
+            snapshot.query.memory_budget_rejections
+        }))
+        .build();
     Ok(provider)
 }
 

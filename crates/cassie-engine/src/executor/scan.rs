@@ -551,6 +551,7 @@ fn controlled_storage_error(
             | CassieError::DeadlineExceeded
             | CassieError::RestDeadlineExceeded
             | CassieError::ResourceLimit(_)
+            | CassieError::HeapDecodeMemoryBudget { .. }
     ) {
         cassie
             .runtime

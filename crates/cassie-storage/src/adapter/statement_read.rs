@@ -37,6 +37,7 @@ pub struct StorageRequestContext<'a> {
     deadline_origin: DeadlineOrigin,
     memory: RequestMemory,
     scan_control: Option<&'a cassie_runtime::controls::scan_control::QueryScanControlScope>,
+    retain_heap_decode_refusal: bool,
 }
 
 /// Owned request authority retained by the native publication wait scope.
@@ -111,6 +112,7 @@ impl<'a> StorageRequestContext<'a> {
             deadline_origin: interruption.deadline_origin(),
             memory: memory.clone(),
             scan_control: None,
+            retain_heap_decode_refusal: false,
         }
     }
 
@@ -127,6 +129,28 @@ impl<'a> StorageRequestContext<'a> {
         self.scan_control.is_some_and(
             cassie_runtime::controls::scan_control::QueryScanControlScope::should_cancel,
         )
+    }
+
+    pub(super) const fn with_heap_decode_refusal(mut self, enabled: bool) -> Self {
+        self.retain_heap_decode_refusal = enabled;
+        self
+    }
+
+    /// Keeps the actual lease error typed across the heap decode boundary.
+    pub(super) fn reserve_heap_decode(
+        &self,
+        bytes: usize,
+    ) -> Result<RequestMemoryReservation, CassieError> {
+        self.memory.reserve(bytes).map_err(|error| {
+            if self.retain_heap_decode_refusal {
+                CassieError::HeapDecodeMemoryBudget {
+                    requested: error.requested,
+                    budget: error.budget,
+                }
+            } else {
+                CassieError::from(error)
+            }
+        })
     }
 
     #[must_use]

@@ -203,6 +203,11 @@ pub enum CassieError {
     #[error("resource limit exceeded: {0}")]
     ResourceLimit(String),
 
+    /// A typed refusal from admitted heap row decoding.
+    #[doc(hidden)]
+    #[error("resource limit exceeded: query memory budget exceeded: {requested} > {budget}")]
+    HeapDecodeMemoryBudget { requested: usize, budget: usize },
+
     #[error("configuration error: {0}")]
     Configuration(String),
 
@@ -373,6 +378,9 @@ impl CassieError {
             Self::RestDeadlineExceeded => deadline_descriptor(408, self.to_string()),
             Self::QueryCanceled | Self::RestResponseCanceled => cancellation_descriptor(),
             Self::ResourceLimit(message) => resource_limit_descriptor(message.clone()),
+            Self::HeapDecodeMemoryBudget { requested, budget } => resource_limit_descriptor(
+                format!("query memory budget exceeded: {requested} > {budget}"),
+            ),
             Self::Execution(message) => execution_descriptor(message),
             Self::Configuration(_) => service_unavailable_descriptor("58030", self.to_string()),
             Self::InvalidVector(_) | Self::InvalidEmbedding(_) => {

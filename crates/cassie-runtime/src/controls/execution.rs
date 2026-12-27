@@ -126,6 +126,8 @@ pub struct QueryExecutionControls {
     pub(super) cancellation: QueryCancellationHandle,
     pub(super) request: RequestControlState,
     pub(super) statement_read: Option<StatementReadOwner>,
+    /// Whether the local heap decode boundary retains typed memory failures.
+    pub(super) retain_heap_decode_refusal: bool,
     /// The statement's `TimeZone`, `DateStyle` and clocks, shared by clones.
     pub(super) temporal: Arc<parking_lot::RwLock<crate::request::TemporalSlot>>,
 }
@@ -233,6 +235,17 @@ impl From<RequestMemoryReservation> for QueryMemoryReservation {
 }
 
 impl QueryExecutionControls {
+    #[doc(hidden)]
+    pub fn retain_heap_decode_refusal(&mut self) {
+        self.retain_heap_decode_refusal = true;
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn retains_heap_decode_refusal(&self) -> bool {
+        self.retain_heap_decode_refusal
+    }
+
     /// Reserves an exposure for a shared result payload.
     ///
     /// # Errors
@@ -549,6 +562,7 @@ impl QueryExecutionControls {
 
         Self {
             statement_read: None,
+            retain_heap_decode_refusal: false,
             deadline,
             max_result_rows: limits.max_result_rows,
             query_memory_budget_bytes: limits.query_memory_budget_bytes,

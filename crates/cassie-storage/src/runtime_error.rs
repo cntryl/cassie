@@ -39,6 +39,9 @@ impl From<crate::StorageError> for CassieError {
             }
             StorageError::InvalidVector(message) => Self::InvalidVector(message),
             StorageError::ResourceLimit(message) => Self::ResourceLimit(message),
+            StorageError::HeapDecodeMemoryBudget { requested, budget } => {
+                Self::HeapDecodeMemoryBudget { requested, budget }
+            }
             StorageError::QueryCanceled => Self::QueryCanceled,
             StorageError::Sequence(error) => Self::Sequence(error),
             StorageError::DeadlineExceeded => Self::DeadlineExceeded,

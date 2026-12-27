@@ -2,7 +2,7 @@
 
 import unittest
 
-from tools.ordered_read_qualification import dashboard, key_case, page_case, checkpoint_case
+from tools.ordered_read_qualification import dashboard, dashboard_case, key_case, page_case, checkpoint_case
 
 
 class OrderedReadQualificationTests(unittest.TestCase):
@@ -12,6 +12,11 @@ class OrderedReadQualificationTests(unittest.TestCase):
                          (10_012, 16, 32))
         self.assertEqual(checkpoint.rows, ((99, 0),))
         self.assertEqual(orders.rows[12][0:3], (100000, 99, "open"))
+
+    def test_dashboard_control_has_exact_dependent_rows(self):
+        expected = dashboard_case().expected
+        self.assertEqual(expected[0], (12, "target-12", "account-12", "product-22", 154))
+        self.assertEqual(expected[-1][0], 3)
 
     def test_key_oracle_covers_match_miss_tenant_and_status(self):
         self.assertEqual(key_case(109970, 99, "open").expected,

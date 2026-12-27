@@ -61,6 +61,20 @@ def dashboard() -> Workload:
     return Workload("ordered_read_control", tables, ())
 
 
+def dashboard_case() -> Read:
+    return Read(
+        "SELECT dashboard_orders.id, dashboard_orders.payload, dashboard_accounts.name, "
+        "dashboard_products.label, dashboard_products.price FROM dashboard_orders "
+        "JOIN dashboard_accounts ON dashboard_orders.account_id = dashboard_accounts.id "
+        "JOIN dashboard_products ON dashboard_orders.product_id = dashboard_products.id "
+        "WHERE dashboard_orders.tenant_id = 7 AND dashboard_orders.status = 'open' "
+        "ORDER BY dashboard_orders.created_at DESC, dashboard_orders.id DESC LIMIT 10",
+        (),
+        tuple((i, f"target-{i}", f"account-{i}", f"product-{i + 10}", (i + 10) * 7)
+              for i in range(12, 2, -1)),
+    )
+
+
 def project(row: tuple) -> tuple:
     return row[:3] + row[4:]
 
@@ -110,8 +124,12 @@ def checkpoint_case(event: int, *, old: bool = False) -> Read:
 
 def observe(cursor, query: Read) -> dict:
     start = perf_counter_ns()
-    cursor.execute(query.statement, query.parameters or None)
-    rows = cursor.fetchall()
+    try:
+        cursor.execute(query.statement, query.parameters or None)
+        rows = cursor.fetchall()
+    except Error as error:
+        return {"ns": perf_counter_ns() - start, "difference": "query failed",
+                "error": error_details(error)}
     elapsed = perf_counter_ns() - start
     mismatch = difference(rows, query.expected)
     return {"ns": elapsed, "rows": len(rows), "difference": mismatch}
@@ -126,9 +144,12 @@ def publish(writer, event: int, before_commit) -> None:
         before_commit()
 
 
-def explain(cursor, query: Read) -> list:
-    cursor.execute("EXPLAIN ANALYZE " + query.statement, query.parameters or None)
-    return [line for (line,) in cursor.fetchall()]
+def explain(cursor, query: Read) -> dict:
+    try:
+        cursor.execute("EXPLAIN ANALYZE " + query.statement, query.parameters or None)
+        return {"lines": [line for (line,) in cursor.fetchall()]}
+    except Error as error:
+        return {"error": error_details(error)}
 
 
 def distribution(samples: list[dict]) -> dict:
@@ -143,7 +164,11 @@ def trial(live, cursors, samples: int, warmups: int) -> dict:
     steps = {"key_hit": [], "key_miss": [], "key_tenant": [], "key_status": [],
              "first_page": [], "deep_or": [], "deep_tuple": [], "checkpoint": [],
              "key_after_insert": []}
-    verified = []
+    control = dashboard_case()
+    controls = {arm: {"answer": observe(cursor, control), "plan": explain(cursor, control)}
+                for arm, cursor in cursors.items()}
+    verified = [{"arm": arm, "stage": "fixed_dashboard", **record["answer"]}
+                for arm, record in controls.items() if record["answer"]["difference"]]
     with ExitStack() as stack:
         writers = {arm: stack.enter_context(stack.enter_context(server.connect()).cursor())
                    for arm, server in live.items()}
@@ -187,16 +212,16 @@ def trial(live, cursors, samples: int, warmups: int) -> dict:
                         verified.append({"arm": arm, "event": event, "stage": name, **result})
                 if event > warmups:
                     steps[name].append(arms)
-    controls = {**queries, "checkpoint": checkpoint_case(warmups + samples)}
-    controls["key_after_insert"] = lookup(200_000 + event, 99, "open",
+    explain_cases = {**queries, "checkpoint": checkpoint_case(warmups + samples)}
+    explain_cases["key_after_insert"] = lookup(200_000 + event, 99, "open",
                                           ((200_000 + event, 99, "open", f"event-{event}", 1, 1),))
     plans = {name: {arm: explain(cursor, query) for arm, cursor in cursors.items()}
-             for name, query in controls.items()}
+             for name, query in explain_cases.items()}
     scan_plans = {}
     for arm, cursor in cursors.items():
         cursor.execute("DROP INDEX dashboard_order_feed")
         scan_plans[arm] = {name: explain(cursor, query) for name, query in pages.items()}
-    return {"samples": steps, "differences": verified, "plans": plans,
+    return {"fixed_dashboard": controls, "samples": steps, "differences": verified, "plans": plans,
             "without_feed_index_plans": scan_plans,
             "distribution": {name: {arm: distribution([pair[arm] for pair in pairs])
                                     for arm in cursors} for name, pairs in steps.items()}}
@@ -226,9 +251,19 @@ def main() -> int:
         report["error"] = error_details(error)
     good = "error" not in report and all(not entry["differences"] for entry in report["trials"])
     report["answers_match"] = good
+    plan_errors = [
+        plan["error"]
+        for entry in report["trials"]
+        for plan in (
+            [item["plan"] for item in entry["fixed_dashboard"].values()]
+            + [item for arms in entry["plans"].values() for item in arms.values()]
+            + [item for cases in entry["without_feed_index_plans"].values() for item in cases.values()]
+        ) if "error" in plan
+    ]
+    report["plan_errors"] = plan_errors
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, default=str) + "\n")
-    return 0 if good else 1
+    return 0 if good and not plan_errors else 1
 
 
 if __name__ == "__main__":

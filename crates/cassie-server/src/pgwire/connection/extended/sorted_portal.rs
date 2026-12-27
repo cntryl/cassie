@@ -31,7 +31,7 @@ const PAGE_OPERATION: &str = "pgwire_sorted_portal_page";
 
 pub(in crate::pgwire::connection) enum Output {
     Fitted(QueryResult),
-    Spilled(Owner),
+    Spilled(Box<Owner>),
 }
 
 pub(in crate::pgwire::connection) struct Stage {
@@ -126,10 +126,10 @@ pub(in crate::pgwire::connection) async fn run_prepared<T: Send + 'static>(
             PreparedPortalOutput::Streamed(_) => {
                 return Err(CassieError::Execution("unexpected COPY output".into()));
             }
-            PreparedPortalOutput::Spilled(reader) => Output::Spilled(Owner::new(
+            PreparedPortalOutput::Spilled(reader) => Output::Spilled(Box::new(Owner::new(
                 reader,
                 lease.expect("offered listener retirement"),
-            )),
+            ))),
         };
         Ok((result, controls))
     });

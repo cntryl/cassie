@@ -2,7 +2,6 @@ use std::collections::HashSet;
 use std::fmt::Write;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
 
 use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
@@ -315,14 +314,11 @@ impl TraceServer {
         let address = listener
             .local_addr()
             .map_err(|error| format!("read trace server address: {error}"))?;
-        drop(listener);
-        let server_config = config;
         let server = tokio::spawn(async move {
             let _ =
-                cassie::pgwire::server::run(address.to_string(), Arc::new(cassie), server_config)
-                    .await;
+                cassie::pgwire::server::run_with_listener(listener, Arc::new(cassie), config).await;
         });
-        let (client, connection) = connect(address).await?;
+        let (client, connection) = connect(address).await.inspect_err(|_| server.abort())?;
         Ok(Self {
             client,
             connection,
@@ -340,27 +336,19 @@ impl TraceServer {
 }
 
 async fn connect(address: SocketAddr) -> Result<(Client, tokio::task::JoinHandle<()>), String> {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        let mut config = tokio_postgres::Config::new();
-        config
-            .host("127.0.0.1")
-            .port(address.port())
-            .user("root")
-            .password(crate::support_sql::test_root_password())
-            .dbname("postgres");
-        match config.connect(NoTls).await {
-            Ok((client, connection)) => {
-                let task = tokio::spawn(async move {
-                    let _ = connection.await;
-                });
-                return Ok((client, task));
-            }
-            Err(error) if tokio::time::Instant::now() < deadline => {
-                let _ = error;
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            Err(error) => return Err(format!("connect trace client: {error}")),
-        }
-    }
+    let mut config = tokio_postgres::Config::new();
+    config
+        .host("127.0.0.1")
+        .port(address.port())
+        .user("root")
+        .password(crate::support_sql::test_root_password())
+        .dbname("postgres");
+    let (client, connection) = config
+        .connect(NoTls)
+        .await
+        .map_err(|error| format!("connect trace client: {error}"))?;
+    let task = tokio::spawn(async move {
+        let _ = connection.await;
+    });
+    Ok((client, task))
 }

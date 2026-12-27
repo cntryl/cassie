@@ -210,25 +210,19 @@ async fn execute_simple_statement(
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
     session: &CassieSession,
-    statement: SimpleStatement<'_>,
+    mut statement: SimpleStatement<'_>,
 ) -> Result<StatementOutcome, ()> {
-    let SimpleStatement {
-        sql,
-        frontend_sql,
-        input_memory,
-        parsed,
-        notice,
-        trace,
-        finishes_query,
-    } = statement;
+    let parsed = statement.parsed;
+    let trace = statement.trace;
+    let finishes_query = statement.finishes_query;
     let registration = state.backend_registration.as_ref().ok_or(())?;
     let cancellation = registration.begin_query();
     let cancellation_handle = cancellation.handle();
-    session.statement_started(&parsed.statement, &sql);
+    session.statement_started(&parsed.statement, &statement.sql);
     let failure = FailureEvent::start(
         runtime,
         || statement_shape(parsed),
-        || trace_parent::leading_remote_parent(&frontend_sql),
+        || trace_parent::leading_remote_parent(&statement.frontend_sql),
     );
     let admission = super::blocking::prepare_pgwire_worker(
         &cassie,
@@ -242,27 +236,15 @@ async fn execute_simple_statement(
     } else {
         "admission"
     };
+    let notice = statement.notice.take();
     let query_result = match admission {
         Ok(admission) => {
-            let execution_session = session.clone();
-            session.note_operation_worker_started();
-            let offer = sorted_portal::offer_for_query(&cassie, state, parsed, false, false);
-            let worker_cancel = cancellation_handle.clone();
-            sorted_portal::run_prepared(
+            run_simple_worker(
                 &cassie,
-                "pgwire_simple_query",
-                offer,
-                &cancellation_handle,
-                move |cassie, offer| {
-                    let _input_memory = input_memory;
-                    execute_on_worker(
-                        &cassie,
-                        &execution_session,
-                        (&sql, &frontend_sql),
-                        (&worker_cancel, admission),
-                        (finishes_query, offer),
-                    )
-                },
+                state,
+                session,
+                statement,
+                (&cancellation_handle, admission),
             )
             .await
         }
@@ -328,14 +310,56 @@ async fn execute_simple_statement(
     }
 }
 
+async fn run_simple_worker(
+    cassie: &Arc<Cassie>,
+    state: &SessionState,
+    session: &CassieSession,
+    statement: SimpleStatement<'_>,
+    (cancellation, admission): (
+        &cassie_runtime::controls::QueryCancellationHandle,
+        Option<crate::runtime::PgwireQueryAdmission>,
+    ),
+) -> Result<(sorted_portal::Output, SimpleCompletion), CassieError> {
+    let SimpleStatement {
+        sql,
+        frontend_sql,
+        input_memory,
+        parsed,
+        finishes_query,
+        ..
+    } = statement;
+    let execution_session = session.clone();
+    session.note_operation_worker_started();
+    let offer = sorted_portal::offer_for_query(cassie, state, parsed, false, false);
+    let worker_cancel = cancellation.clone();
+    sorted_portal::run_prepared(
+        cassie,
+        "pgwire_simple_query",
+        offer,
+        cancellation,
+        move |cassie, offer| {
+            let _input_memory = input_memory;
+            execute_on_worker(
+                &cassie,
+                &execution_session,
+                (&sql, &frontend_sql),
+                (&worker_cancel, admission),
+                (finishes_query, offer),
+            )
+        },
+    )
+    .await
+}
+
 /// A statement's result and controls, plus the outcome of its implicit
 /// COMMIT when that ran on the same worker.
+type SimpleCompletion = (
+    cassie_runtime::controls::QueryExecutionControls,
+    Option<Result<(), CassieError>>,
+);
 type WorkerOutcome = (
     crate::app::transport::portal::sorted::PreparedPortalOutput,
-    (
-        cassie_runtime::controls::QueryExecutionControls,
-        Option<Result<(), CassieError>>,
-    ),
+    SimpleCompletion,
 );
 
 /// Executes one admitted statement. When it finishes the query and its
@@ -396,8 +420,15 @@ async fn write_statement_result(
                 .map_err(|error| result_pg_error(&error).map(Box::new))?
         }
         sorted_portal::Output::Spilled(reader) => {
-            sorted_portal::write_simple(cassie, write_half, session, reader, cancellation, controls)
-                .await?
+            sorted_portal::write_simple(
+                cassie,
+                write_half,
+                session,
+                *reader,
+                cancellation,
+                controls,
+            )
+            .await?
         }
     };
     if holds_tag {

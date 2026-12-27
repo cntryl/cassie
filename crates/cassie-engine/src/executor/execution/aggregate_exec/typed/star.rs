@@ -300,21 +300,22 @@ impl<'p> StarJoin<'p> {
         env: &SourceExecutionEnv<'_>,
         leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
     ) -> Result<bool, QueryError> {
-        if self.edges.is_empty()
-            || !self.joined_filter.is_empty()
-            || self.edges.iter().enumerate().any(|(index, edge)| {
-                self.resolve(&edge.probe_key)
-                    .is_none_or(|(source, _)| source != index)
-            })
-        {
+        if self.edges.is_empty() || !self.joined_filter.is_empty() {
             return Ok(false);
         }
+        // An earlier match can be deduplicated only if the next probe
+        // depends solely on that match. In a star, two facts can share a
+        // calendar key but have different region keys. Deduplicate only
+        // the terminal probe in that case.
+        let linear = self.edges.iter().enumerate().all(|(index, edge)| {
+            self.resolve(&edge.probe_key)
+                .is_some_and(|(source, _)| source == index)
+        });
+        let probes = if linear { self.edges.len() } else { 1 };
         let _memory = env
             .controls
-            .reserve_query_memory(mul(self.edges.len(), size_of::<KeyedSet<i64>>())?)?;
-        let mut seen = self
-            .edges
-            .iter()
+            .reserve_query_memory(mul(probes, size_of::<KeyedSet<i64>>())?)?;
+        let mut seen = (0..probes)
             .map(|_| KeyedSet::new(Some(env.controls)))
             .collect::<Result<Vec<_>, _>>()?;
         self.run_with_probes(env, None, false, Some(&mut seen), leaf)
@@ -900,7 +901,8 @@ fn fold(
     };
     let key = batch.column_index(key).ok_or_else(missing_key)?;
     let compact;
-    let batch = if let Some(keys) = seen.take() {
+    let batch = if seen.as_ref().is_some_and(|keys| keys.len() == builds.len()) {
+        let keys = seen.take().expect("probes have a distinct set");
         let (current, tail) = keys.split_first_mut().expect("one set per probe");
         compact = batch.first_integer_keys(env.controls, key, current)?;
         seen = Some(tail);

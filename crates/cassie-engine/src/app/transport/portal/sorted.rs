@@ -385,12 +385,10 @@ pub(crate) fn fitting_attempt(
             let expected = cassie_runtime::controls::memory_budget_error(denial.error);
             let refused = match (error, expected) {
                 (
-                    QueryError::Cassie(CassieError::ResourceLimit(actual)),
+                    QueryError::Cassie(CassieError::ResourceLimit(actual))
+                    | QueryError::General(actual),
                     CassieError::ResourceLimit(expected),
-                )
-                | (QueryError::General(actual), CassieError::ResourceLimit(expected)) => {
-                    actual == &expected
-                }
+                ) => actual == &expected,
                 _ => false,
             };
             if refused {

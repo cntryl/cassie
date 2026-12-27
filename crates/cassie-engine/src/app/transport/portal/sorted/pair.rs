@@ -71,7 +71,7 @@ pub(super) fn encode(
     let (tie, _tie_memory) = tie::serialize(row, controls)
         .map_err(CassieError::from)?
         .into_parts();
-    let zeros = text.as_bytes().iter().filter(|byte| **byte == 0).count();
+    let zeros = text.match_indices('\0').count();
     let text_key_bytes = add(3, add(text.len(), zeros)?)?;
     let key_bytes = add(add(text_key_bytes, 9)?, tie.len())?;
     let bytes = add(key_bytes, add(9, text.len())?)?;

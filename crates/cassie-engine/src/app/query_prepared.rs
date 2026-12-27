@@ -445,7 +445,11 @@ impl Cassie {
                     sql_fingerprint,
                     (Vec::new(), &[]),
                     ExecutionMode::SimpleQuery,
-                    (controls, authority, offer),
+                    (
+                        controls,
+                        authority,
+                        offer.map(super::query_bound::WireOutput::Sort),
+                    ),
                 )
             },
         )

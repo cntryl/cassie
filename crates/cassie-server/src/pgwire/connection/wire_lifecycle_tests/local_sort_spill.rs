@@ -59,14 +59,11 @@ fn should_match_fitting_two_key_rows_on_both_wire_protocols() {
             let pressure = refuse_next_local_sort_workspace(&server.cassie);
             let mut retry =
                 crate::app::transport::portal::test_hooks::pause_before_sort_retry(&server.cassie);
-            client.extended(query).await;
-            let parsed = client.read_frame().await;
-            let bound = client.read_frame().await;
-            assert_eq!((parsed.0, bound.0), (b'1', b'2'), "{parsed:?} {bound:?}");
-            tokio::select! {
-                () = retry.wait() => retry.release(),
-                frame = client.read_frame() => panic!("extended returned before scratch retry: {frame:?}"),
-            }
+            // The extended helper adds the query terminator itself.
+            client.extended(query.strip_suffix(&[0]).unwrap()).await;
+            // ParseComplete and BindComplete can be buffered until Sync.
+            retry.wait().await;
+            retry.release();
             let extended = client.through_ready().await;
             drop(pressure);
             results.push((fitting, simple, extended));
@@ -77,7 +74,9 @@ fn should_match_fitting_two_key_rows_on_both_wire_protocols() {
             assert_complete(&fitting, b"SELECT 7\0");
             assert_eq!(rows(&fitting).len(), 7);
             assert_eq!(simple, fitting);
-            assert_eq!(extended, fitting);
+            assert_eq!(extended[0].0, b'1');
+            assert_eq!(extended[1].0, b'2');
+            assert_eq!(&extended[2..], fitting);
         }
         assert_eq!(server.run_count(), 0);
         assert!(server

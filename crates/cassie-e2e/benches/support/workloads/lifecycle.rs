@@ -60,6 +60,7 @@ impl StartupFixture {
         publish_startup_cardinality(&context, self.expected_rows, &controls)?;
         assert_persisted_boundaries(&context.cassie, self.expected_rows);
         context.cassie.shutdown();
+        drop(context);
         Ok(())
     }
 

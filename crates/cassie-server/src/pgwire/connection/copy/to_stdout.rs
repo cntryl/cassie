@@ -203,8 +203,8 @@ async fn export(
         }
         Ok::<_, ExportError>(())
     };
-    let (result, sent) = tokio::join!(worker, transfer);
-    sent?;
+    let (result, delivery) = tokio::join!(worker, transfer);
+    delivery?;
     let (count, result) = result?;
     if let Some(result) = result {
         writer.write_page(write_half, &result, None).await?;

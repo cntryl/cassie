@@ -1,5 +1,6 @@
 use super::{binder, Arc, Cassie, CassieSession, RuntimeFeedbackKey, RuntimeFeedbackObservation};
 use crate::runtime::RuntimeFeedbackMutation;
+use crate::sql::ast::QueryStatement;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
@@ -304,37 +305,19 @@ impl Cassie {
         parameter_type_oids: &[i32],
     ) -> Result<Arc<crate::planner::physical::PhysicalPlan>, CassieError> {
         let context = self.binding_context_for_session(session);
-        let mut parsed = parsed;
-        binder::values::bind_input_types(&mut parsed, parameter_type_oids)?;
-        binder::coerce_parameterized_boolean_case_results(&mut parsed, parameter_type_oids);
         let mut bound =
-            binder::bind_initial_with_controls(parsed, &self.catalog, &context, controls)?;
-        if let Some(controls) = controls {
-            if controls.is_canceled() {
-                return Err(CassieError::QueryCanceled);
-            }
-            if controls.is_timed_out() {
-                return Err(CassieError::DeadlineExceeded);
-            }
-        }
-
-        binder::bind_boolean_parameters(
-            &mut bound.statement,
-            &self.catalog,
-            &context,
-            parameter_type_oids,
-        )?;
-        binder::bind_generated_source_inputs(
-            &mut bound.statement,
-            &self.catalog,
-            &context,
-            parameter_type_oids,
-        )?;
-        crate::sql::pagination::validate_statement(
-            &mut bound.statement,
-            Some(parameter_type_oids),
-        )?;
-        let cardinality_stats = self.catalog.cardinality_snapshot();
+            self.bind_for_physical_plan(parsed, &context, controls, parameter_type_oids)?;
+        // Table writes have a single collection source. The optimizer only
+        // uses statistics for joins, and the physical builder returns a
+        // command plan before it reads statistics. Only the operator
+        // candidates need the table's live estimates here.
+        let table_write = matches!(
+            &bound.statement.statement,
+            QueryStatement::Insert(_) | QueryStatement::Update(_) | QueryStatement::Delete(_)
+        );
+        let cardinality_snapshot = (!table_write).then(|| self.catalog.cardinality_snapshot());
+        let empty_stats = std::collections::HashMap::new();
+        let cardinality_stats = cardinality_snapshot.as_ref().unwrap_or(&empty_stats);
         let mut logical = crate::planner::logical::plan(&bound)?;
         crate::planner::logical::rewrite_reserved_id_references(&mut logical, &self.catalog);
         let fallback_controls;
@@ -352,18 +335,25 @@ impl Cassie {
         let optimized = if ordered_join.is_some() {
             logical
         } else {
-            crate::planner::optimizer::optimize_with_stats(logical, &cardinality_stats)
+            crate::planner::optimizer::optimize_with_stats(logical, cardinality_stats)
         };
         if let Some(index) = self.logical_materialized_view_index(&optimized, parameter_type_oids) {
             bound.indexes.push(index);
         }
         let not_null_fields = self.catalog.not_null_fields(&optimized.collection);
-        let selection = cassie_planner::physical::read_operator_selection(
-            &optimized,
-            bound.indexes.as_slice(),
-            &not_null_fields,
-            &cardinality_stats,
-        );
+        let select = |stats: &std::collections::HashMap<_, _>| {
+            cassie_planner::physical::read_operator_selection(
+                &optimized,
+                bound.indexes.as_slice(),
+                &not_null_fields,
+                stats,
+            )
+        };
+        let selection = if table_write {
+            self.catalog.read_cardinality_stats(select)
+        } else {
+            select(cardinality_stats)
+        };
         let (operator_selected_index, operator_feedback) = self.select_operator_feedback_plan(
             session.and_then(CassieSession::current_database),
             &context.search_path,
@@ -390,7 +380,7 @@ impl Cassie {
                 optimized,
                 bound.indexes.as_slice(),
                 &not_null_fields,
-                &cardinality_stats,
+                cardinality_stats,
                 selected_index,
                 operator_feedback,
                 adaptive_plan,
@@ -400,6 +390,44 @@ impl Cassie {
         }
         physical.collection_schema = self.catalog.get_schema(&physical.logical.collection);
         Ok(Arc::new(physical))
+    }
+
+    fn bind_for_physical_plan(
+        &self,
+        mut parsed: crate::sql::ast::ParsedStatement,
+        context: &cassie_binder::BindingContext,
+        controls: Option<&QueryExecutionControls>,
+        parameter_type_oids: &[i32],
+    ) -> Result<binder::BoundStatement, CassieError> {
+        binder::values::bind_input_types(&mut parsed, parameter_type_oids)?;
+        binder::coerce_parameterized_boolean_case_results(&mut parsed, parameter_type_oids);
+        let mut bound =
+            binder::bind_initial_with_controls(parsed, &self.catalog, context, controls)?;
+        if let Some(controls) = controls {
+            if controls.is_canceled() {
+                return Err(CassieError::QueryCanceled);
+            }
+            if controls.is_timed_out() {
+                return Err(CassieError::DeadlineExceeded);
+            }
+        }
+        binder::bind_boolean_parameters(
+            &mut bound.statement,
+            &self.catalog,
+            context,
+            parameter_type_oids,
+        )?;
+        binder::bind_generated_source_inputs(
+            &mut bound.statement,
+            &self.catalog,
+            context,
+            parameter_type_oids,
+        )?;
+        crate::sql::pagination::validate_statement(
+            &mut bound.statement,
+            Some(parameter_type_oids),
+        )?;
+        Ok(bound)
     }
 
     #[doc(hidden)]

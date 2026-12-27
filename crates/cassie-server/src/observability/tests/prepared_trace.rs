@@ -1,6 +1,6 @@
 use super::{
     assert_statement_attributes, export_transport_traces, subscriber_test_lock, text_attributes,
-    Arc, Duration, Shutdown, Span, TcpListener,
+    Arc, AttributeValue, Duration, Shutdown, Span, TcpListener,
 };
 use cassie::{Cassie, CassieRuntimeConfig};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, BufStream};
@@ -284,6 +284,118 @@ fn should_trace_only_the_statement_owned_terminal_writes() {
         assert_eq!(response.attributes.len(), 0);
         assert_eq!(response.events.len(), 0);
     }
+}
+
+/// Refs #1614.
+#[test]
+fn should_trace_only_the_source_reads_of_each_overlapping_simple_query() {
+    let _subscriber_lock = subscriber_test_lock();
+
+    // Arrange
+    let runtime = runtime();
+    let table_a = "private_first_trace_scan";
+    let table_b = "private_second_trace_scan";
+    let first = format!(
+        "{} SELECT n FROM {table_a} WHERE pg_sleep(0::float8) IS NOT NULL\0",
+        FIRST.comment()
+    );
+    let second = format!("{} SELECT n FROM {table_b}\0", SECOND.comment());
+
+    // Act
+    let (exports, (left, right, constant)) = runtime.block_on(export_transport_traces(async {
+        let fixture = Fixture::start().await;
+        let mut first_wire = fixture.connect().await;
+        let mut second_wire = fixture.connect().await;
+        for sql in [
+            format!("CREATE TABLE {table_a} (n INT)"),
+            format!("CREATE TABLE {table_b} (n INT)"),
+            format!("INSERT INTO {table_a} VALUES (11)"),
+            format!("INSERT INTO {table_b} VALUES (22), (33)"),
+        ] {
+            let setup = first_wire
+                .cycle(&[frame(b'Q', format!("{sql}\0").as_bytes())])
+                .await;
+            assert_eq!(tags(&setup), b"CZ");
+        }
+        let (_pause, selected, resume) =
+            cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry();
+        first_wire.write(&[frame(b'Q', first.as_bytes())]).await;
+        tokio::task::spawn_blocking(move || selected.recv_timeout(Duration::from_secs(5)))
+            .await
+            .unwrap()
+            .expect("first scan entered its SQL filter");
+        let right = second_wire.cycle(&[frame(b'Q', second.as_bytes())]).await;
+        resume.send(()).unwrap();
+        let left = first_wire.read_until_ready().await;
+        let constant = first_wire.cycle(&[frame(b'Q', b"SELECT 44\0")]).await;
+        drop((first_wire, second_wire));
+        fixture.stop().await;
+        (left, right, constant)
+    }));
+
+    // Assert
+    assert_eq!(text_rows(&left), [b"11"]);
+    let mut right_rows = text_rows(&right);
+    right_rows.sort_unstable();
+    assert_eq!(right_rows, [b"22", b"33"]);
+    assert_eq!(text_rows(&constant), [b"44"]);
+    for (parent, rows) in [(FIRST, 1), (SECOND, 2)] {
+        assert_simple_scan_span(&exports, parent, rows);
+    }
+    let diagnostic = format!("{exports:?}");
+    assert!(!diagnostic.contains(table_a));
+    assert!(!diagnostic.contains(table_b));
+    assert!(!diagnostic.contains("pg_sleep"));
+    assert_eq!(
+        exports
+            .iter()
+            .filter(|span| trace_attribute(span, "cassie.query.source_rows").is_some())
+            .count(),
+        2
+    );
+}
+
+fn trace_attribute<'a>(span: &'a Span, key: &str) -> Option<&'a AttributeValue> {
+    span.attributes
+        .iter()
+        .find(|attribute| attribute.key == key)
+        .and_then(|attribute| attribute.value.as_ref())
+        .and_then(|attribute| attribute.value.as_ref())
+}
+
+fn assert_simple_scan_span(exports: &[Span], parent: Parent, rows: i64) {
+    let span = exports
+        .iter()
+        .find(|span| {
+            span.trace_id == parent.trace.to_be_bytes() && span.name == "pgwire.simple_query"
+        })
+        .expect("joined Simple Query span");
+    assert_eq!(span.parent_span_id, parent.span.to_be_bytes());
+    assert_eq!(
+        trace_attribute(span, "cassie.query.source_path"),
+        Some(&AttributeValue::StringValue("collection_scan".to_owned()))
+    );
+    assert_eq!(
+        trace_attribute(span, "cassie.query.source_storage"),
+        Some(&AttributeValue::StringValue("row".to_owned()))
+    );
+    for key in ["cassie.query.source_rows", "db.response.returned_rows"] {
+        assert_eq!(
+            trace_attribute(span, key),
+            Some(&AttributeValue::IntValue(rows))
+        );
+    }
+    let Some(AttributeValue::IntValue(peak)) =
+        trace_attribute(span, "cassie.query.memory_peak_bytes")
+    else {
+        panic!("query memory high water mark");
+    };
+    let Some(AttributeValue::IntValue(budget)) =
+        trace_attribute(span, "cassie.query.memory_budget_bytes")
+    else {
+        panic!("query memory budget");
+    };
+    assert!((1..=*budget).contains(peak));
 }
 
 #[test]

@@ -1,12 +1,16 @@
 //! A statement reserves the sequence values that it needs together, and the
 //! values stay unique (#2049).
 
+#[cfg(feature = "replay-benchmark-observation")]
 use crate::support_pgwire as wire;
 use crate::support_sql as support;
-use crate::support_wire_sessions::{with_wire_fixture, Rows, WireFixture, WireSession};
+use crate::support_wire_sessions::with_wire_fixture;
+#[cfg(feature = "replay-benchmark-observation")]
+use crate::support_wire_sessions::{Rows, WireFixture, WireSession};
 use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
 use std::collections::BTreeSet;
+#[cfg(feature = "replay-benchmark-observation")]
 use std::fmt::Write as _;
 
 #[cfg(feature = "replay-benchmark-observation")]

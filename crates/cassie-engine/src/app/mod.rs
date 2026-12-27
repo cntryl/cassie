@@ -210,6 +210,7 @@ pub use external_role::ExternalRoleAuthority;
 pub use iam_roles::AwsIamLoginAttempt;
 pub(crate) use row_owner_waits::{RowIds, UnsessionedRowClaim};
 mod schema_cleanup;
+pub(crate) mod sequence_blocks;
 mod sequence_name_repair;
 mod snapshots;
 mod stale_check_repair;

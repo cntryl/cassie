@@ -19,6 +19,14 @@ impl StorageOverlay {
 }
 
 impl StorageOverlay {
+    /// Whether committing this overlay changes, resets or drops a sequence.
+    #[must_use]
+    pub fn changes_sequences(&self) -> bool {
+        let prefix = crate::adapter::key_encoding::sequence_prefix();
+        !self.staged_cursor_sequences.is_empty()
+            || self.changes.keys().any(|key| key.starts_with(&prefix))
+    }
+
     /// Whether this overlay deletes rows by range, as `TRUNCATE` does.
     #[must_use]
     pub fn deletes_ranges(&self) -> bool {

@@ -5,6 +5,7 @@
 //! and `lastval` read the calling session's history, as in PostgreSQL.
 use super::{CassieSession, QueryError, Value};
 use crate::app::embedding_requests::{redrawn_sequence_value, remember_sequence_value};
+use crate::app::sequence_blocks::reserved_value;
 use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::SequenceError;
 use crate::types::ObjectIdKind;
@@ -81,6 +82,11 @@ fn nextval(args: &[Value], session: &CassieSession) -> Result<Value, CassieError
         session.record_sequence_value(&sequence, identity, value, true)?;
         return Ok(Value::Int64(value));
     }
+    if let Some(value) = reserved_value(&midge, identity) {
+        session.record_sequence_value(&sequence, identity, value, true)?;
+        remember_sequence_value(&sequence, value);
+        return Ok(Value::Int64(value));
+    }
     let value = midge.with_sequence_update_gate(&sequence, || {
         let (value, updated) = midge.update_sequence_retrying(&sequence, |metadata| {
             metadata.advance().map_err(Into::into)
@@ -140,6 +146,7 @@ fn setval(args: &[Value], session: &CassieSession) -> Result<Value, CassieError>
         let (value, updated) = midge.update_sequence_retrying(&sequence, |metadata| {
             metadata.assign(value, is_called).map_err(Into::into)
         })?;
+        midge.reset_reserved_sequence_values();
         let history = if is_called {
             session.record_sequence_value(&sequence, identity, value, false)
         } else {

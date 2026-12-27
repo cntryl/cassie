@@ -52,6 +52,8 @@ mod expressions;
 mod fixture_dir;
 #[path = "tier3_system_query/maintenance.rs"]
 mod maintenance;
+#[path = "tier3_system_query/mutation_catalog.rs"]
+mod mutation_catalog;
 #[path = "tier3_system_query/mutations.rs"]
 mod mutations;
 #[path = "support/performance_benchmarks.rs"]
@@ -70,6 +72,9 @@ pub mod stress;
 mod workloads;
 
 fn main() {
+    if mutation_catalog::profile() {
+        return;
+    }
     let mut runner = stress::runner(performance_benchmarks::BenchmarkTier::Tier3, BENCHMARK);
     ddl::run(&mut runner);
     embeddings::run(&mut runner);
@@ -78,6 +83,7 @@ fn main() {
     search::run(&mut runner);
     binder::run(&mut runner);
     maintenance::run(&mut runner);
+    mutation_catalog::run(&mut runner);
     mutations::run(&mut runner);
     storage::run(&mut runner);
     executor::run(&mut runner);

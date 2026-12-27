@@ -229,6 +229,9 @@ impl Midge {
             let mut tx =
                 self.begin_raw_database_adapter_tx(database, TransactionMode::ReadWrite)?;
             tx.set_conflict_policy(ConflictPolicy::AbortOnWriteConflict);
+            if overlay.changes_sequences() {
+                self.reset_reserved_sequence_values();
+            }
             overlay.apply_to_transaction(&mut tx)?;
             tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)

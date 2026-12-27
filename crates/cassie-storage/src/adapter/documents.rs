@@ -381,6 +381,9 @@ impl Midge {
                 .transpose()?;
             let mut tx = self.begin_data_rw_tx(family)?;
             if let Some(overlay) = overlay {
+                if overlay.changes_sequences() {
+                    self.reset_reserved_sequence_values();
+                }
                 overlay.apply_to_transaction(&mut tx)?;
             }
             let prepared =

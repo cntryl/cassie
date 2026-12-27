@@ -391,7 +391,12 @@ impl Cassie {
         let mut skipped = Vec::new();
 
         validate_copy_default_markers(&statement.table, columns, &rows, options, self)?;
+        let row_count = rows.len();
+        let _sequence_blocks = super::sequence_blocks::SequenceBlocks::start(
+            options.default_marker.map_or(row_count, |_| 1),
+        );
         for (row_index, row) in rows.into_iter().enumerate() {
+            super::sequence_blocks::SequenceBlocks::rows_left(row_count - row_index);
             check_copy_cancellation(cancellation)?;
             let input = match convert_copy_row(columns, row, row_index + 1, options, controls)? {
                 CopyRowOutcome::Accepted(input) => input,

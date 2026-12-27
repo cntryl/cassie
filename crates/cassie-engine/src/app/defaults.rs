@@ -146,7 +146,7 @@ impl Cassie {
             }
             return Ok(value);
         }
-        let value = self.advance_sequence(session, sequence, SequenceMeta::advance)?;
+        let value = self.draw_reserved_value(session, sequence)?;
         let public = self
             .catalog
             .get_sequence(sequence)

@@ -65,10 +65,9 @@ pub(in crate::executor::execution) fn execute_insert(
         statement_read_controls,
     )?;
 
-    let payloads = source_rows
-        .take_rows()
-        .into_iter()
-        .map(|row| cells::payload(cassie, session, &statement.table, &target_fields, &row));
+    let rows = source_rows.take_rows();
+    let _sequence_blocks = cells::reserve_sequence_values(&rows);
+    let payloads = cells::payloads(cassie, session, &statement.table, &target_fields, rows);
     execute_insert_payloads(
         cassie,
         session,

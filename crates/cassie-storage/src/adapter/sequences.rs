@@ -1,6 +1,20 @@
+use std::sync::atomic::Ordering;
+
 use super::{key_encoding, CassieError, Midge};
 
 impl Midge {
+    /// How often a sequence was changed other than by drawing values. Values
+    /// reserved before a change must not be used after it.
+    #[must_use]
+    pub fn sequence_resets(&self) -> u64 {
+        self.sequence_resets.load(Ordering::Acquire)
+    }
+
+    /// Ends the reservations of every statement, as `setval` does.
+    pub fn reset_reserved_sequence_values(&self) {
+        self.sequence_resets.fetch_add(1, Ordering::AcqRel);
+    }
+
     /// # Errors
     ///
     /// Returns an error when validation, storage, or execution fails.
@@ -14,6 +28,7 @@ impl Midge {
             .map_err(CassieError::from)?;
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
+        self.reset_reserved_sequence_values();
         Ok(())
     }
 
@@ -76,6 +91,7 @@ impl Midge {
             .map_err(CassieError::from)?;
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
+        self.reset_reserved_sequence_values();
         if let Some(identity) = identity {
             self.stage_deleted_sequence_cursor(identity);
         }
@@ -120,7 +136,7 @@ impl Midge {
         }
         let mut attempt = 1;
         loop {
-            match self.update_sequence(name, &mut update) {
+            match self.write_sequence(name, &mut update) {
                 Err(error)
                     if attempt < MAX_ATTEMPTS
                         && matches!(
@@ -146,6 +162,16 @@ impl Midge {
     ///
     /// Returns the update's error, or a storage error.
     pub fn update_sequence<T>(
+        &self,
+        name: &str,
+        update: impl FnOnce(&mut crate::catalog::SequenceMeta) -> Result<T, CassieError>,
+    ) -> Result<(T, crate::catalog::SequenceMeta), CassieError> {
+        let written = self.write_sequence(name, update)?;
+        self.reset_reserved_sequence_values();
+        Ok(written)
+    }
+
+    fn write_sequence<T>(
         &self,
         name: &str,
         update: impl FnOnce(&mut crate::catalog::SequenceMeta) -> Result<T, CassieError>,

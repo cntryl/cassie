@@ -542,6 +542,7 @@ pub(super) fn schema_field_type(schema: &Schema, name: &str) -> Option<DataType>
 #[path = "inference_composite.rs"]
 mod composite;
 pub(crate) use composite::{composite_field_type, validate_field_access};
+pub(crate) use expressions::row_of;
 #[path = "inference_numeric.rs"]
 mod numeric;
 use numeric::{arithmetic_type, numeric_function_type, power_type};
@@ -726,7 +727,11 @@ fn infer_function_policy_return_type(
                 user_functions,
                 parameter_types,
             )?;
-            super::array_outputs::numbered_elements(&argument)
+            // A vector of a catalog is read as an array only when it is bound.
+            super::array_outputs::numbered_elements(&argument).or_else(|| {
+                let vector = super::catalog_vectors::array_type(function.args.first()?)?;
+                super::array_outputs::numbered_elements(&vector)
+            })
         }
         crate::sql::functions::FunctionReturnType::FirstComparedArgument => {
             first_compared_argument_return_type(

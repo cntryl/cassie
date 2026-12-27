@@ -669,13 +669,17 @@ fn pg_constraint_row(
         .first()
         .filter(|_| constraint_type == "f")
         .and_then(|constraint| constraint.references_table.as_deref());
-    let index = if matches!(constraint_type, "p" | "u") {
-        catalog
-            .get_index(collection, constraint_name)
-            .map_or(0, |index| super::virtual_views_pg::index_oid(&index))
-    } else {
-        0
-    };
+    // A foreign key names the index of the key that it refers to.
+    let referenced_index = members
+        .first()
+        .filter(|_| referenced_table.is_some())
+        .map(|constraint| referenced_unique_constraint_name(catalog, constraint));
+    let index = match (constraint_type, referenced_table, &referenced_index) {
+        ("p" | "u", _, _) => catalog.get_index(collection, constraint_name),
+        (_, Some(table), Some(name)) => catalog.get_index(table, name),
+        _ => None,
+    }
+    .map_or(0, |index| super::virtual_views_pg::index_oid(&index));
     let namespace = crate::catalog::RelationId::parse_canonical(collection).map_or_else(
         || relation_schema_name(collection),
         |relation| crate::catalog::canonical_schema_name(&relation.database, &relation.schema),

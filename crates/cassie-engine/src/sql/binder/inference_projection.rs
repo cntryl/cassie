@@ -1,7 +1,7 @@
 //! Field names and type evidence for ordinary SELECT outputs and set operands.
 use super::{
     infer_expr_type, infer_function_return_type, schema_field_type, DataType, Expr, FieldSchema,
-    HashMap, ProjectionMode, Schema, SelectItem,
+    FunctionCall, HashMap, ProjectionMode, Schema, SelectItem,
 };
 use crate::sql::binder::infer_window_return_type;
 
@@ -35,7 +35,7 @@ pub(super) fn projection_schema(
                     .to_string();
                 fields.push(FieldSchema {
                     name: output_name,
-                    data_type: infer_function_return_type(
+                    data_type: function_type(
                         function,
                         source_schema,
                         user_functions,
@@ -79,4 +79,18 @@ pub(super) fn projection_schema(
     }
 
     Schema { fields }
+}
+
+/// Reading a field looks like a function whose type depends on its row.
+fn function_type(
+    function: &FunctionCall,
+    source_schema: &Schema,
+    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
+    parameter_types: &[i32],
+) -> Option<DataType> {
+    if function.name == crate::sql::ast::FIELD_ACCESS_FUNCTION {
+        let field = Expr::Function(Box::new(function.clone()));
+        return infer_expr_type(&field, source_schema, user_functions, parameter_types);
+    }
+    infer_function_return_type(function, source_schema, user_functions, parameter_types)
 }

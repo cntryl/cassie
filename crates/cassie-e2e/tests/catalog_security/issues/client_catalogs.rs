@@ -422,3 +422,73 @@ fn should_keep_the_transaction_when_begin_is_repeated() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2474. The key queries of pgJDBC join up to ten relations by commas, in an
+/// order that multiplies them.
+#[test]
+fn should_answer_the_key_queries_of_pgjdbc() {
+    // Arrange
+    let mut database = Database::with(&TWO_TABLES);
+    let script = [
+        sql(
+            "SELECT pkc.relname, pka.attname, fkc.relname, fka.attname, pos.n, con.conname, \
+             pkic.relname \
+             FROM pg_catalog.pg_namespace pkn, pg_catalog.pg_class pkc, \
+             pg_catalog.pg_attribute pka, pg_catalog.pg_namespace fkn, pg_catalog.pg_class fkc, \
+             pg_catalog.pg_attribute fka, pg_catalog.pg_constraint con, \
+             pg_catalog.generate_series(1, 32) pos(n), pg_catalog.pg_class pkic \
+             WHERE pkn.oid = pkc.relnamespace AND pkc.oid = pka.attrelid \
+             AND pka.attnum = con.confkey[pos.n] AND con.confrelid = pkc.oid \
+             AND fkn.oid = fkc.relnamespace AND fkc.oid = fka.attrelid \
+             AND fka.attnum = con.conkey[pos.n] AND con.conrelid = fkc.oid \
+             AND con.contype = 'f' AND (pkic.relkind = 'i' OR pkic.relkind = 'I') \
+             AND pkic.oid = con.conindid AND fkn.nspname = 'public' AND fkc.relname = 'c' \
+             ORDER BY pkn.nspname, pkc.relname, con.conname, pos.n",
+        )
+        .returns(&["p|id|c|b|1|c_b_fkey|p_pkey"]),
+        sql(
+            "SELECT tmp.o[tmp.n - 1] & 1::smallint, tmp.n FROM (SELECT i.indoption AS o, \
+             (information_schema._pg_expandarray(i.indkey)).n AS n FROM pg_index i \
+             WHERE i.indexrelid = 'c_i'::regclass) tmp ORDER BY 2",
+        )
+        .returns(&["0|1", "1|2"]),
+        sql("SELECT array_upper(current_schemas(false), 1), (current_schemas(false))[1]")
+            .returns(&["1|public"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2473.
+#[test]
+fn should_answer_the_metadata_queries_of_npgsql() {
+    // Arrange
+    let mut database = Database::with(&TWO_TABLES);
+    let script = [
+        sql(
+            "SELECT attname, EXISTS (SELECT * FROM pg_index WHERE pg_index.indrelid = cls.oid \
+             AND pg_index.indisprimary AND attnum = ANY (indkey)), \
+             EXISTS (SELECT * FROM pg_index WHERE pg_index.indrelid = cls.oid \
+             AND pg_index.indisunique AND pg_index.indnkeyatts = 1 \
+             AND attnum = pg_index.indkey[0]) \
+             FROM pg_attribute AS attr JOIN pg_class AS cls ON cls.oid = attr.attrelid \
+             WHERE relname = 'p' AND attnum > 0 ORDER BY attnum",
+        )
+        .returns(&["id|t|t", "n|f|t"]),
+        sql(
+            "SELECT u.usename, u.usesuper, d.datname FROM pg_database d \
+             JOIN pg_user u ON d.datdba = u.usesysid WHERE d.datname = current_database()",
+        )
+        .returns(&["root|t|postgres"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

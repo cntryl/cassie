@@ -405,9 +405,9 @@ fn evaluate_current_schemas(
                 }
             },
         );
-    Ok(Value::Json(serde_json::Value::Array(
-        schemas.into_iter().map(serde_json::Value::String).collect(),
-    )))
+    crate::types::SqlArray::from_elements(schemas.into_iter().map(Value::String).collect())
+        .map(Value::Array)
+        .map_err(QueryError::General)
 }
 
 fn evaluate_pg_get_expr(name: &str, args: &[Value]) -> Result<Value, QueryError> {

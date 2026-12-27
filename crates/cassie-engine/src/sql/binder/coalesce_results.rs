@@ -47,6 +47,7 @@ pub(super) struct ResultTypes {
     pub(super) untyped: super::source_bindings::Untyped,
     /// The source columns of a write that are only an untyped `NULL`.
     untyped_nulls: std::collections::HashSet<String>,
+    renamed_vectors: std::collections::HashMap<String, bool>,
 }
 
 impl ResultTypes {
@@ -124,6 +125,16 @@ impl ResultTypes {
         };
         let key = crate::sql::ColumnIdentifierPath::from_field_name(name).field_lookup_key();
         self.percentile_array_functions.get(&key).copied()
+    }
+
+    /// Whether a column is a vector of a catalog that a subquery renamed.
+    pub(super) fn renamed_vector(&self, name: &str) -> Option<bool> {
+        if self.renamed_vectors.is_empty() {
+            return None;
+        }
+        self.renamed_vectors
+            .get(&super::catalog_vectors::key(name))
+            .copied()
     }
 
     pub(super) fn declared_function(&self, name: &str) -> Option<&crate::catalog::FunctionMeta> {
@@ -455,6 +466,7 @@ impl ResultTypes {
             resolved_coalesce_domains: false,
             graph: catalog.graph_descriptors(&context.database),
             untyped_nulls: std::collections::HashSet::new(),
+            renamed_vectors: super::catalog_vectors::renamed(source),
         })
     }
 

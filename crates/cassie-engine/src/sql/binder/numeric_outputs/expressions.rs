@@ -332,7 +332,8 @@ impl Analyzer<'_> {
             ));
         };
         let operand_type = self.expression(operand, lookup)?.data_type;
-        inference::composite_field_type(&operand_type, field).map(OutputType::fixed)
+        let row = inference::row_of(operand, &operand_type);
+        inference::composite_field_type(row, field).map(OutputType::fixed)
     }
 
     fn array_constructor_output(

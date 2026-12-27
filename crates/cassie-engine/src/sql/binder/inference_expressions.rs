@@ -77,6 +77,20 @@ fn named_row_type(
     ))
 }
 
+/// The rows that a field is read of. A function that gives rows in the select list
+/// gives them one by one, but its type is an array.
+pub(crate) fn row_of<'a>(operand: &Expr, operand_type: &'a DataType) -> &'a DataType {
+    match operand_type {
+        DataType::Array(row)
+            if matches!(operand, Expr::Function(function)
+                if crate::sql::table_sources::is_generated(&function.name)) =>
+        {
+            row
+        }
+        _ => operand_type,
+    }
+}
+
 pub(crate) fn infer_expr_type(
     expr: &Expr,
     source_schema: &Schema,
@@ -138,7 +152,7 @@ pub(crate) fn infer_expr_type(
             };
             let operand_type =
                 infer_expr_type(operand, source_schema, user_functions, parameter_types)?;
-            super::composite_field_type(&operand_type, field).ok()
+            super::composite_field_type(row_of(operand, &operand_type), field).ok()
         }
         Expr::Function(function) => {
             infer_function_return_type(function, source_schema, user_functions, parameter_types)

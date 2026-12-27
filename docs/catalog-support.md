@@ -347,9 +347,8 @@ the table had lost a column before (#2281).
 one whose subscripts start at 0: after `= ANY`, with a subscript, and as the first
 argument of `unnest`, `array_position`, `generate_subscripts`, `array_length` and
 the other functions that read an array (#2474). This works for the column itself,
-not for an expression over it or for the output column of a subquery, which pgJDBC
-subscripts in `getIndexInfo`. The foreign-key query of pgJDBC exceeds the query
-memory budget. Cassie does not provide generic `int2vector`
+also as the output column of a subquery, not for an expression over it. Cassie does
+not provide generic `int2vector`
 support (#2283).
 
 ### Columns that clients select (#2473, #2474, #2586)
@@ -385,6 +384,8 @@ These relations are new:
   `pg_statio_user_tables` have one row for each table and materialized view, and
   `pg_stat_database` one for each database. Cassie does not count what they
   report, so every counter is NULL. The `sys` variants are empty.
+- `pg_user` lists the roles that can log in. `userepl` is false, as `rolreplication`.
+- `pg_constraint.conindid` of a foreign key is the index of the key that it refers to.
 - `pg_tablespace_location` is empty for the two tablespaces.
 - `pg_locks` is empty: Cassie takes no locks that a session could see there.
 - `pg_get_keywords()` returns the keywords of PostgreSQL 19.

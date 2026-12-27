@@ -352,9 +352,12 @@ fn should_recover_staggered_table_creations_in_one_existing_schema() {
         right_connection.await.expect("close right connection");
         server.stop().await;
     });
+    // Drop tasks canceled by the server before reacquiring the writer lease.
+    drop(runtime);
     cassie.shutdown();
     drop(cassie);
     let reopened = open_ddl_fixture(directory.path());
+    let runtime = current_thread_runtime();
     let (indexes, rows) = runtime.block_on(async {
         let server = crate::support_pgwire::spawn_server(reopened.clone()).await;
         let (client, connection) = connect_ddl_reopen_fixture(&server).await;
@@ -436,9 +439,11 @@ fn should_recover_both_disjoint_schema_rebuilds_after_reopen() {
         server.stop().await;
         rows
     });
+    drop(runtime);
     cassie.shutdown();
     drop(cassie);
     let reopened = open();
+    let runtime = current_thread_runtime();
     let after_restart = runtime.block_on(async {
         let server = crate::support_pgwire::spawn_server(reopened.clone()).await;
         let (client, connection) = connect_ddl_reopen_fixture(&server).await;

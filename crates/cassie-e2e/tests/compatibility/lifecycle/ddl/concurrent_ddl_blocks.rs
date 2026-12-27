@@ -784,9 +784,11 @@ fn should_recover_staged_ddl_when_conflict_resolution_discards_the_only_row() {
         server.stop().await;
         (proposed, published)
     });
+    drop(runtime);
     cassie.shutdown();
     drop(cassie);
     let reopened = open_ddl_fixture(directory.path());
+    let runtime = current_thread_runtime();
     let after_restart = runtime.block_on(async {
         let server = crate::support_pgwire::spawn_server(reopened.clone()).await;
         let (client, connection) = connect_ddl_reopen_fixture(&server).await;

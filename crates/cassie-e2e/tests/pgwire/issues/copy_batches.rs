@@ -81,6 +81,34 @@ fn should_read_no_more_rows_for_a_second_equal_copy_batch() {
     }
 }
 
+/// Refs #2048. The statistics are built again when the table has more than
+/// doubled since the last time.
+#[test]
+fn should_rebuild_planner_statistics_only_after_a_table_has_doubled() {
+    // Arrange
+    let cassie = limited_cassie(2);
+    let rebuilds = || {
+        cassie.metrics()["cardinality"]["rebuilds"]
+            .as_u64()
+            .expect("rebuild counter")
+    };
+
+    // Act
+    let counts = run(async {
+        let mut session = session_with_table(&cassie, &[]).await;
+        let mut counts = [0; 3];
+        for (batch, count) in counts.iter_mut().enumerate() {
+            let before = rebuilds();
+            copy_batch(&mut session, batch * BATCH).await;
+            *count = rebuilds() - before;
+        }
+        counts
+    });
+
+    // Assert
+    assert_eq!(counts, [1, 0, 1]);
+}
+
 /// Refs #2048.
 #[test]
 fn should_keep_planner_statistics_as_well_as_time_series_reads_after_copy() {

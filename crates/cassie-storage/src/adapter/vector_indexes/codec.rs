@@ -7,7 +7,7 @@ const FORMAT_VERSION: u8 = 1;
 const HNSW_FORMAT: u8 = 1;
 const STATE_FORMAT: u8 = 1;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct PersistedHnswManifest {
     pub(super) version: u32,
     pub(super) source_fingerprint: u64,

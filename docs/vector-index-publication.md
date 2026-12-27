@@ -182,13 +182,32 @@ state manifest are written together in the final transaction. A reader that
 sees a partially staged rebuild finds a manifest that no longer matches its
 artifacts and takes the labelled exact fallback; the manifest never points at
 unstaged artifacts. HNSW document writes no longer rebuild the graph; see
-[HNSW write maintenance](#hnsw-write-maintenance). IVFFlat writes still
-recompute list membership inside the writing transaction.
+[HNSW write maintenance](#hnsw-write-maintenance). For IVFFlat, see
+[IVFFlat write maintenance](#ivfflat-write-maintenance).
+
+### IVFFlat write maintenance
+
+A write moves only the changed rows between the lists (#2043). The centroids stay.
+A row joins the list of the nearest centroid, the list sizes change with it, and the
+bound of the list grows when needed. A write that changes no vector writes no list
+entry. Each write also replaces the manifest, which holds the centroids: its size
+depends on the number of lists and dimensions, not on the rows.
+
+The index is trained again inside the commit, from all rows, when the table grows past
+a power of two in rows, up to `training_sample_size`. An index with one list is not
+trained again. After that, `REINDEX` trains it again. A bound does not shrink when
+rows leave the list, so searches by inner product can probe a list that is no longer
+the best one until the next training.
+
+Startup accepts an index when each row is in the list of its nearest centroid and the
+sizes and bounds cover the rows. The centroids can come from rows that have changed
+since. A missing or contradicting entry leads to a new training.
 
 ### HNSW write maintenance
 
 A committed document write maintains each HNSW index of its collection for the
-changed documents only, inside the writing transaction. Nothing proportional to
+changed documents only. Up to 128 documents are maintained inside the writing
+transaction, and a larger batch after it (see below). Nothing proportional to
 the unrelated collection is scanned, hydrated, read or rewritten.
 
 - **Insertion** follows the standard algorithm: a deterministic per-identity level
@@ -244,7 +263,8 @@ A write falls back to a full rebuild, never to a failed write, when the persiste
 graph cannot be trusted: no or undecodable manifest, an older generation than the
 write expects, a different metric, dimension count or graph version, a missing or
 undecodable node, a neighbor too short for its layer, an entry point that cannot
-be re-elected, or a batch above 128 documents. An older summary without
+be re-elected, or a batch above 256 documents that is also larger than a
+twentieth of the table. An older summary without
 height counts still supports same-height re-election and ordinary maintenance.
 A nonempty graph that might have to lower its entry-point layer without counts
 uses the existing rebuild path. The optional JSON field requires no layout
@@ -265,6 +285,15 @@ commit (manifest and source summary deleted, readers take the labelled exact
 fallback), recorded as durable `vector:<field>` maintenance debt, and rebuilt in
 bounded transactions as soon as the commit is durable; startup retries any debt a
 crash left behind. The debt is cleared when the rebuild publishes.
+
+A batch above 128 documents that needs no full rebuild (#2044) also unpublishes
+the graph in its commit and records the debt. The changes are then applied node by
+node in transactions of about 4 MiB, and the last one publishes the graph. The
+statement returns after that, and searches read the rows meanwhile. When a step
+fails, the graph is rebuilt. When the server stops in between, the next startup
+rebuilds it. The limit of a twentieth of the table comes from a measurement: a full
+rebuild uses all processors, and one changed document takes about as long as
+twenty rows of a rebuild.
 
 Counters in the `vector` metrics section: `index_maintenance_commits_total`,
 `index_maintenance_documents_total`, `index_maintenance_nodes_read_total`,

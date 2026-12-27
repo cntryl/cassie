@@ -683,12 +683,18 @@ impl Midge {
             .rebuild_hnsw_index_for_repair(collection, field)
             .is_ok()
         {
-            let _ = self.clear_maintenance_debt(
-                collection,
-                &format!("{VECTOR_ARTIFACT_PREFIX}{field}"),
-                generation,
-            );
+            self.clear_vector_maintenance_debt(collection, field, generation);
         }
+    }
+
+    pub(super) fn clear_vector_maintenance_debt(
+        &self,
+        collection: &str,
+        field: &str,
+        generation: u64,
+    ) {
+        let artifact = format!("{VECTOR_ARTIFACT_PREFIX}{field}");
+        let _ = self.clear_maintenance_debt(collection, &artifact, generation);
     }
 
     /// Rebuilds a full-text index recorded as maintenance debt against

@@ -4,15 +4,11 @@ use std::mem::size_of;
 
 use crate::adapter::{key_encoding, AccountedDocument, AdapterTransaction, OrderedRowScanRequest};
 use crate::adapter::{QueryMemoryReservation, StorageRequestContext};
-use crate::vector::source_fingerprint::OrderedVectorFingerprint;
 
 use super::super::codec::{
     decode_normalized_vector, decode_vector_index_state, PersistedIvfManifest,
 };
-use super::super::math::{
-    ivfflat_training_order, nearest_ivfflat_centroid, round_ivf_radius, update_ivf_radius,
-    IvfListMeans,
-};
+use super::super::math::{nearest_ivfflat_centroid, round_ivf_radius, update_ivf_radius};
 use super::{CassieError, Midge, NormalizedVectorRecord, Query, VectorIndexRecord};
 use crate::adapter::RowDecode;
 
@@ -121,34 +117,9 @@ impl IvfRestartRead<'_, '_> {
         let _work_memory = self
             .controls
             .reserve_query_memory(add(&[mult(cells, 24)?, mult(manifest.lists, 256)?])?)?;
-        let mut visit = TrainingCheck::new(manifest, self.index.metadata.dimensions);
-        let matched = self.visit_normalized_records(|record| visit.push(self, &record))?;
-        let (totals_match, means) = visit.finish();
-        if !matched || !totals_match {
-            return Ok(false);
-        }
-        let Some(means) = means else {
-            return Ok(manifest.list_bounds.is_empty());
-        };
-        let Some(mut bounds) = means.centers() else {
-            return Ok(manifest.list_bounds.is_empty());
-        };
-        let mut radii = vec![0.0; bounds.len()];
-        let matched = self.visit_normalized_records(|record| {
-            let list = nearest_ivfflat_centroid(&record.values, &manifest.centroids);
-            update_ivf_radius(&record, &bounds[list], &mut radii[list]);
-            Ok(true)
-        })?;
-        if !matched {
-            return Ok(false);
-        }
-        for (bound, radius) in bounds.iter_mut().zip(radii) {
-            let Some(radius) = round_ivf_radius(radius) else {
-                return Ok(manifest.list_bounds.is_empty());
-            };
-            bound.push(radius);
-        }
-        Ok(bounds == manifest.list_bounds)
+        let mut check = TrainingCheck::new(manifest);
+        let matched = self.visit_normalized_records(|record| check.push(self, &record))?;
+        Ok(matched && check.finish())
     }
 
     fn visit_normalized_records(
@@ -222,26 +193,23 @@ impl IvfRestartRead<'_, '_> {
     }
 }
 
+/// Checks that each row is in the list of its nearest centroid, and that the
+/// sizes and bounds of the lists cover their rows. The centroids can come from
+/// rows that have changed since.
 struct TrainingCheck<'a> {
     manifest: &'a PersistedIvfManifest,
-    fingerprint: OrderedVectorFingerprint,
-    means: Option<IvfListMeans>,
     list_sizes: Vec<usize>,
-    centroids_seen: usize,
-    rows_seen: usize,
+    /// Whether the rows allow bounds. An index without bounds needs a row for
+    /// which none can be stored.
+    bounds_are_possible: bool,
 }
 
 impl<'a> TrainingCheck<'a> {
-    fn new(manifest: &'a PersistedIvfManifest, dimensions: usize) -> Self {
+    fn new(manifest: &'a PersistedIvfManifest) -> Self {
         Self {
             manifest,
-            fingerprint: OrderedVectorFingerprint::new(manifest.row_count),
-            means: manifest
-                .trained
-                .then(|| IvfListMeans::new(manifest.lists, dimensions)),
             list_sizes: vec![0; manifest.lists],
-            centroids_seen: 0,
-            rows_seen: 0,
+            bounds_are_possible: true,
         }
     }
 
@@ -250,24 +218,8 @@ impl<'a> TrainingCheck<'a> {
         read: &IvfRestartRead<'_, '_>,
         record: &NormalizedVectorRecord,
     ) -> Result<bool, CassieError> {
-        let Some(means) = self.means.as_mut() else {
+        if self.manifest.centroids.is_empty() {
             return Ok(false);
-        };
-        let order = centroid_order(self.manifest.training_seed, &record.id);
-        let centroids = &self.manifest.centroid_ids;
-        match centroids
-            .binary_search_by(|id| centroid_order(self.manifest.training_seed, id).cmp(&order))
-        {
-            Ok(index) => {
-                if self.manifest.centroids[index] != record.values {
-                    return Ok(false);
-                }
-                self.centroids_seen += 1;
-            }
-            // Any source row ranked before a persisted centroid belongs to
-            // the selected sample ahead of at least one claimed centroid.
-            Err(index) if index < centroids.len() => return Ok(false),
-            Err(_) => {}
         }
         let list = nearest_ivfflat_centroid(&record.values, &self.manifest.centroids);
         let key =
@@ -281,29 +233,34 @@ impl<'a> TrainingCheck<'a> {
             return Ok(false);
         }
         self.list_sizes[list] += 1;
-        self.rows_seen += 1;
-        self.fingerprint.push(record);
-        Ok(means.push(record, list).is_some())
+        let bound = self.manifest.list_bounds.get(list);
+        let (stored, center) = match bound.and_then(|bound| bound.split_last()) {
+            Some((radius, center)) => (f64::from(*radius), center),
+            None => (f64::INFINITY, self.manifest.centroids[list].as_slice()),
+        };
+        let mut radius = 0.0;
+        update_ivf_radius(record, center, &mut radius);
+        self.bounds_are_possible &= round_ivf_radius(radius).is_some();
+        Ok(radius <= stored)
     }
 
-    fn finish(self) -> (bool, Option<IvfListMeans>) {
-        let matched = self.rows_seen == self.manifest.row_count
-            && self.list_sizes == self.manifest.list_sizes
-            && self.centroids_seen == self.manifest.centroid_ids.len()
-            && self.fingerprint.finish() == self.manifest.source_fingerprint;
-        (matched, self.means)
+    fn finish(self) -> bool {
+        self.list_sizes == self.manifest.list_sizes
+            && (!self.manifest.list_bounds.is_empty()
+                || self.manifest.row_count == 0
+                || !self.bounds_are_possible)
     }
 }
 
 fn manifest_shape_matches(index: &VectorIndexRecord, manifest: &PersistedIvfManifest) -> bool {
     let options = index.metadata.ivfflat.clone().unwrap_or_default();
-    let lists = options.lists.max(1).min(manifest.row_count.max(1));
+    let lists = manifest.lists;
     let trained = manifest.row_count != 0;
     let centroid_count = if trained { lists } else { 0 };
     manifest.version == crate::vector::ivfflat::TRAINING_VERSION
         && trained == manifest.trained
         && manifest.training_seed == options.training_seed
-        && manifest.lists == lists
+        && (1..=options.lists.max(1)).contains(&lists)
         && manifest.probes == options.probes.max(1).min(lists)
         && manifest.membership_count == manifest.row_count
         && manifest.list_sizes.len() == lists
@@ -313,14 +270,12 @@ fn manifest_shape_matches(index: &VectorIndexRecord, manifest: &PersistedIvfMani
             .centroids
             .iter()
             .all(|values| values.len() == index.metadata.dimensions)
-        && manifest.centroid_ids.windows(2).all(|pair| {
-            centroid_order(options.training_seed, &pair[0])
-                < centroid_order(options.training_seed, &pair[1])
-        })
-}
-
-fn centroid_order(seed: u64, id: &str) -> (u64, &str) {
-    (ivfflat_training_order(seed, id), id)
+        && (manifest.list_bounds.is_empty()
+            || manifest.list_bounds.len() == centroid_count
+                && manifest
+                    .list_bounds
+                    .iter()
+                    .all(|bound| bound.len() == index.metadata.dimensions + 1))
 }
 
 pub(in crate::adapter) fn visit_source_vectors(

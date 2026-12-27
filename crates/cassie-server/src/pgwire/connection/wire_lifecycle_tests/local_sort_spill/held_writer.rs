@@ -1,19 +1,173 @@
-//! Cancellation while the published writer owns a real scratch file and its lock.
+//! Local spill ownership while the published writer holds real scratch files.
 
 use super::super::{assert_row, Pause, WorkerBoundary};
 use super::{
-    assert_error, begin_sorted_portal, refuse_next_local_sort_workspace, run_test, send_execute,
-    Server,
+    assert_complete, assert_error, begin_sorted_portal, refuse_next_local_sort_workspace, run_test,
+    send_execute, Client, Frame, Server,
 };
 use crate::app::transport::portal::held_scratch_test::{open_local, NativeCancelProbe, ScratchIo};
+use std::fs;
 use std::future::Future;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
+use std::path::Path;
 use std::time::Duration;
 
 async fn phase<T>(label: &str, work: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(5), work)
         .await
         .unwrap_or_else(|_| panic!("held writer test timed out during {label}"))
+}
+
+const TWO_KEY_QUERY: &[u8] = b"SELECT account, message FROM event_sort ORDER BY message, account\0";
+const OWNER_DISK_QUOTA: u64 = 20 * 1024;
+const SHARED_QUERY_BUDGET: usize = 2 * 1024 * 1024;
+
+#[derive(Clone, Copy)]
+enum QuotaProtocol {
+    Simple,
+    UnnamedExtended,
+}
+
+impl QuotaProtocol {
+    async fn send(self, client: &mut Client) {
+        match self {
+            Self::Simple => client.simple(TWO_KEY_QUERY).await,
+            Self::UnnamedExtended => {
+                client
+                    .extended(TWO_KEY_QUERY.strip_suffix(&[0]).unwrap())
+                    .await;
+            }
+        }
+    }
+
+    fn assert_refused(self, reply: &[Frame], live_bytes: u64) {
+        let expected = match self {
+            Self::Simple => b"EZ".as_slice(),
+            Self::UnnamedExtended => b"12EZ",
+        };
+        assert_eq!(
+            reply.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+            expected
+        );
+        super::super::assert_idle(reply);
+        assert_error(reply, b"C54000");
+        let message = reply
+            .iter()
+            .find(|frame| frame.0 == b'E')
+            .and_then(|frame| {
+                frame.1.split(|byte| *byte == 0).find_map(|field| {
+                    field
+                        .strip_prefix(b"M")
+                        .map(|text| std::str::from_utf8(text).unwrap())
+                })
+            })
+            .expect("native quota diagnostic");
+        let (requested, remaining) = message
+            .strip_prefix("ordered scratch run requires ")
+            .and_then(|text| text.split_once(" bytes with "))
+            .unwrap_or_else(|| panic!("expected a native disk quota refusal, got {message:?}"));
+        let (reserved, limit) = remaining
+            .strip_suffix(" bytes reserved")
+            .and_then(|text| text.split_once(" of "))
+            .expect("live bytes and owner disk limit");
+        let requested: u64 = requested.parse().unwrap();
+        assert_eq!(reserved.parse::<u64>().unwrap(), live_bytes);
+        assert_eq!(limit.parse::<u64>().unwrap(), OWNER_DISK_QUOTA);
+        assert!(requested > OWNER_DISK_QUOTA - live_bytes);
+    }
+
+    async fn close_statement(self, client: &mut Client) {
+        if matches!(self, Self::UnnamedExtended) {
+            // Sync ends the failed execution. Close releases the separate
+            // prepared-statement charge before sampling spill cleanup.
+            client.send(b'C', b"S\0").await;
+            client.send(b'S', &[]).await;
+            assert_eq!(
+                client.through_ready().await,
+                [(b'3', vec![]), (b'Z', b"I".to_vec())]
+            );
+        }
+    }
+}
+
+fn owner_run_bytes(directory: &Path) -> u64 {
+    fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "run"))
+        .map(|path| path.metadata().unwrap().len())
+        .sum()
+}
+
+/// Refs #1674.
+#[test]
+fn should_retire_two_key_scratch_after_a_native_disk_quota_refusal() {
+    run_test(async {
+        for protocol in [QuotaProtocol::Simple, QuotaProtocol::UnnamedExtended] {
+            // Arrange
+            let mut config = Server::config(None);
+            config.limits.shared_query_memory_budget_bytes = NonZeroUsize::new(SHARED_QUERY_BUDGET);
+            config.limits.execution_result_cache_enabled =
+                crate::config::ExecutionResultCacheEnabled::disabled();
+            let limits = config.limits.pgwire_sort_spill.as_mut().unwrap();
+            limits.disk_bytes = NonZeroU64::new(OWNER_DISK_QUOTA).unwrap();
+            let native_memory = limits.memory_bytes.get();
+            let io = ScratchIo::default();
+            let server = Server::bind_with(config, |directory, config| {
+                open_local(directory, config, io.clone())
+            })
+            .await;
+            let mut client = server.connect().await;
+            client.simple(TWO_KEY_QUERY).await;
+            let expected = client.through_ready().await;
+            assert_complete(&expected, b"SELECT 24\0");
+            assert_eq!(
+                expected.iter().filter(|frame| frame.0 == b'D').count(),
+                super::ROWS
+            );
+            let runtime = server.cassie.runtime();
+            let baseline = runtime.shared_query_memory_bytes_for_sort_test();
+            let mut gate = io.arm();
+            let pressure = refuse_next_local_sort_workspace(&server.cassie);
+
+            // Act
+            protocol.send(&mut client).await;
+            let run = phase("first physical two-key write", gate.write_started()).await;
+            let written = run.metadata().unwrap().len();
+            let staging_bytes = runtime.shared_query_memory_bytes_for_sort_test();
+            let slot_held_while_staging = runtime.try_acquire_pgwire_sort_spill().is_err();
+            gate.release_write();
+
+            let owner = phase("unlink after disk quota failure", gate.unlink_started()).await;
+            let complete_run = run.metadata().unwrap().len();
+            let live_bytes = owner_run_bytes(&owner);
+            let retiring_bytes = runtime.shared_query_memory_bytes_for_sort_test();
+            let slot_held_while_retiring = runtime.try_acquire_pgwire_sort_spill().is_err();
+            gate.release_unlink();
+            let refused = phase("two-key disk quota response", client.through_ready()).await;
+            drop(pressure);
+
+            // Assert
+            assert_eq!(run.parent(), Some(owner.as_path()));
+            assert!(0 < written && written < complete_run);
+            assert!((complete_run..=OWNER_DISK_QUOTA).contains(&live_bytes));
+            assert!(slot_held_while_staging);
+            assert!(slot_held_while_retiring);
+            let live_memory = baseline + native_memory..=SHARED_QUERY_BUDGET;
+            assert!(live_memory.contains(&staging_bytes));
+            assert!(live_memory.contains(&retiring_bytes));
+            protocol.assert_refused(&refused, live_bytes);
+            assert!(!owner.exists());
+            assert_eq!(server.run_count(), 0);
+            assert!(runtime.try_acquire_pgwire_sort_spill().unwrap().is_some());
+            protocol.close_statement(&mut client).await;
+            assert_eq!(runtime.shared_query_memory_bytes_for_sort_test(), baseline);
+            client.simple(TWO_KEY_QUERY).await;
+            assert_eq!(client.through_ready().await, expected);
+            assert_eq!(server.run_count(), 0);
+            server.stop().await;
+        }
+    });
 }
 
 #[test]

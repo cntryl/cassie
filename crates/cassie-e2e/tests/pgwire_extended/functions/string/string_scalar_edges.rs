@@ -76,7 +76,7 @@ fn should_parse_sql_identifiers_as_text_arrays_over_prepared_pgwire() {
 
 /// Refs #2586.
 #[test]
-fn should_preserve_strictness_and_invalid_identifier_errors_for_parse_ident() {
+fn should_report_parse_ident_input_errors_over_pgwire() {
     // Arrange
     let steps = [
         "SELECT parse_ident('RAw$2 suffix', false), parse_ident(NULL), parse_ident('raw', NULL)",

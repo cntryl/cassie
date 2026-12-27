@@ -153466,8 +153466,8 @@
       }
     },
     {
-      "id": "tests/pgwire_extended/functions/string/string_scalar_edges.rs::should_preserve_strictness_and_invalid_identifier_errors_for_parse_ident",
-      "name": "should_preserve_strictness_and_invalid_identifier_errors_for_parse_ident",
+      "id": "tests/pgwire_extended/functions/string/string_scalar_edges.rs::should_report_parse_ident_input_errors_over_pgwire",
+      "name": "should_report_parse_ident_input_errors_over_pgwire",
       "current_file": "tests/pgwire_extended/functions/string/string_scalar_edges.rs",
       "line": 79,
       "end_line": 115,
@@ -153478,7 +153478,7 @@
       "instances": [
         {
           "suite": "pgwire",
-          "name": "pgwire_types_pgwire_extended::postgresql18_string_scalar_edges::should_preserve_strictness_and_invalid_identifier_errors_for_parse_ident"
+          "name": "pgwire_types_pgwire_extended::postgresql18_string_scalar_edges::should_report_parse_ident_input_errors_over_pgwire"
         }
       ],
       "attributes": [
@@ -487977,7 +487977,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 521,
-      "sha256": "bcd263eed4be796b547d71093d976ceebeb1e5be72c1253dc206e94fe9631b5b",
+      "sha256": "b41e14d6f36da7c5dcfe1b3059cf29e3df7da2766765ff78ff78b3fcff933db2",
       "test_declarations": 13,
       "registered_suites": [
         "pgwire"

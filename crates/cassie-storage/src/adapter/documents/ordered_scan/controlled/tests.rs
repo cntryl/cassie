@@ -164,7 +164,7 @@ fn should_preserve_authoritative_row_precedence_in_forward_order() {
 
 /// Refs #1867
 #[test]
-fn should_keep_null_projection_and_order_across_legacy_and_current_row_schemas() {
+fn should_preserve_exact_projection_in_an_ordered_scan_across_row_schemas() {
     // Arrange
     let _guard = query_scan_control_test_guard();
     let fixture = Fixture::new();

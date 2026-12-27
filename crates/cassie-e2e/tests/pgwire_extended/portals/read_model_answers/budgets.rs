@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use cassie::app::{Cassie, CassieSession};
 use cassie::config::CassieRuntimeLimits;
+use cassie::runtime::{RuntimeMetricsSnapshot, RuntimeState};
 use cassie::types::Value;
 use cassie_runtime::cache::ExecutionMode;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -104,9 +105,50 @@ fn read_with_controls(
     assert_eq!(after.runtime.active_operator_workers, 0);
 }
 
+async fn assert_portal_retirement(
+    reader: &mut Connection,
+    runtime: &RuntimeState,
+    baseline: &RuntimeMetricsSnapshot,
+    prepared_only: &RuntimeMetricsSnapshot,
+) {
+    let completed = reader.statement("COMMIT").await;
+    assert_complete(&completed, b"COMMIT\0", b"I");
+    let committed = runtime.snapshot();
+    assert_eq!(committed.pgwire.portals, baseline.pgwire.portals);
+    assert_eq!(
+        committed.pgwire.prepared_statements,
+        prepared_only.pgwire.prepared_statements
+    );
+    assert_eq!(
+        committed.query.shared_current_accounted_memory_bytes,
+        prepared_only.query.shared_current_accounted_memory_bytes
+    );
+    reader
+        .send(vec![
+            wire::close_statement_frame("invoice_binary"),
+            wire::sync_frame(),
+        ])
+        .await;
+    let closed = reader.ready().await;
+    assert_eq!(
+        closed.iter().map(|(tag, _)| *tag).collect::<Vec<_>>(),
+        b"3Z"
+    );
+    assert_eq!(
+        closed.last().map(|(_, bytes)| bytes.as_slice()),
+        Some(&b"I"[..])
+    );
+    let released = runtime.snapshot();
+    assert_eq!(
+        released.pgwire.prepared_statements,
+        baseline.pgwire.prepared_statements
+    );
+    assert_eq!(released.query.shared_current_accounted_memory_bytes, 0);
+}
+
 /// Refs #1867
 #[test]
-fn should_admit_invoice_reads_at_their_measured_local_and_shared_peaks() {
+fn should_admit_invoice_reads_at_the_measured_memory_boundary() {
     // Arrange
     block_on(async {
         let cassie = fixture_with_budget("", NonZeroUsize::new(SHARED_BUDGET));
@@ -142,6 +184,7 @@ fn should_admit_invoice_reads_at_their_measured_local_and_shared_peaks() {
             "the wire portal still owns retained memory"
         );
 
+        // Act
         for sql in [BOUNDED_JOIN, ORDERED] {
             // Warm planning, then measure the execution peak of an independent request.
             check_result(
@@ -156,7 +199,7 @@ fn should_admit_invoice_reads_at_their_measured_local_and_shared_peaks() {
             let room = SHARED_BUDGET - usize::try_from(retained).expect("retained bytes fit");
             assert!(peak > 1 && peak < room, "{sql}: {peak}");
 
-            // Act and assert: vary the request cap, then leave the same space in the pool.
+            // Vary the request cap, then leave the same space in the pool.
             for local_budget in [peak - 1, peak] {
                 let limits = CassieRuntimeLimits {
                     query_memory_budget_bytes: local_budget,
@@ -181,39 +224,8 @@ fn should_admit_invoice_reads_at_their_measured_local_and_shared_peaks() {
                 );
             }
         }
-        let completed = reader.statement("COMMIT").await;
-        assert_complete(&completed, b"COMMIT\0", b"I");
-        let committed = runtime.snapshot();
-        assert_eq!(committed.pgwire.portals, baseline.pgwire.portals);
-        assert_eq!(
-            committed.pgwire.prepared_statements,
-            prepared_only.pgwire.prepared_statements
-        );
-        assert_eq!(
-            committed.query.shared_current_accounted_memory_bytes,
-            prepared_bytes
-        );
-        reader
-            .send(vec![
-                wire::close_statement_frame("invoice_binary"),
-                wire::sync_frame(),
-            ])
-            .await;
-        let closed = reader.ready().await;
-        assert_eq!(
-            closed.iter().map(|(tag, _)| *tag).collect::<Vec<_>>(),
-            b"3Z"
-        );
-        assert_eq!(
-            closed.last().map(|(_, bytes)| bytes.as_slice()),
-            Some(&b"I"[..])
-        );
-        let released = runtime.snapshot();
-        assert_eq!(
-            released.pgwire.prepared_statements,
-            baseline.pgwire.prepared_statements
-        );
-        assert_eq!(released.query.shared_current_accounted_memory_bytes, 0);
+        // Assert
+        assert_portal_retirement(&mut reader, runtime, &baseline, &prepared_only).await;
         server.stop().await;
     });
 }

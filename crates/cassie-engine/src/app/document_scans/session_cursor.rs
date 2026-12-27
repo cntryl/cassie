@@ -447,7 +447,7 @@ mod tests {
 
     /// Refs #1867
     #[test]
-    fn should_keep_staged_insert_update_and_delete_across_the_full_typed_page_boundary() {
+    fn should_preserve_the_staged_overlay_across_the_full_typed_page_boundary() {
         // Arrange
         let _guard = query_scan_control_test_guard();
         let midge = typed_table();

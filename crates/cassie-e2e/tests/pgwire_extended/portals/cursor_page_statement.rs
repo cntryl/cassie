@@ -186,7 +186,7 @@ fn should_time_out_a_paused_cursor_page() {
 
 /// Refs #1867
 #[test]
-fn should_time_out_a_resumed_cursor_page_and_recover_at_its_savepoint() {
+fn should_time_out_a_resumed_cursor_page_inside_a_savepoint() {
     // Arrange
     let scenario = async {
         let (cassie, server, mut connection) = start().await;

@@ -271,7 +271,7 @@ async fn assert_staged_bounded_join_fallback(cassie: &Cassie, reader: &mut Conne
 /// Refs #1866
 /// Refs #1867
 #[test]
-fn should_keep_team_and_invoice_answers_across_storage_wire_and_staged_writes() {
+fn should_preserve_read_model_answers_across_staged_invoice_writes() {
     // Arrange
     block_on(async {
         for storage in ["", "USING columnar"] {
@@ -281,7 +281,7 @@ fn should_keep_team_and_invoice_answers_across_storage_wire_and_staged_writes() 
             let server = wire::spawn_server(cassie.clone()).await;
             let mut reader = Connection::open(&server).await;
 
-            // Act and assert
+            // Act
             assert_index_probe(&cassie, select, false);
             reader.statement(INVOICE_TEAM_INDEX).await;
             reader
@@ -292,6 +292,8 @@ fn should_keep_team_and_invoice_answers_across_storage_wire_and_staged_writes() 
                 assert_bounded_inner_join(&cassie, &select);
             }
             let unmatched = reader.statement(UNMATCHED).await;
+
+            // Assert
             assert_complete(&unmatched, b"SELECT 3\0", b"I");
             assert_eq!(
                 wire::data_rows(&unmatched),
@@ -498,7 +500,7 @@ fn assert_exact_shared_boundary(cassie: &Cassie, budget: usize) {
 
 /// Refs #1867
 #[test]
-fn should_release_suspended_invoice_portal_ownership_on_close_and_disconnect() {
+fn should_release_suspended_invoice_portal_ownership_when_the_portal_retires() {
     // Arrange
     block_on(async {
         let cassie = fixture_with_budget("", NonZeroUsize::new(SHARED_BUDGET));

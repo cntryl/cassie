@@ -338,6 +338,24 @@ fn should_sort_more_rows_than_fit_in_memory_by_using_local_disk() {
             "{protocol} emitted partial rows after refusal"
         );
         assert_eq!(wire::error_code(&spilled), None, "{protocol} spilled sort");
+        let completions = spilled
+            .iter()
+            .filter(|(tag, _)| *tag == b'C')
+            .map(|(_, body)| body.as_slice())
+            .collect::<Vec<_>>();
+        assert_eq!(completions, [b"SELECT 1000\0".as_slice()], "{protocol}");
+        assert_eq!(
+            spilled.last().map(|(tag, body)| (*tag, body.as_slice())),
+            Some((b'Z', b"I".as_slice())),
+            "{protocol} final transaction status",
+        );
+        let first_changed_frame = fitted
+            .iter()
+            .zip(&spilled)
+            .position(|(fit, spill)| fit != spill);
+        assert_eq!(fitted.len(), spilled.len(), "{protocol} frame count");
+        assert_eq!(first_changed_frame, None, "{protocol} response stream");
+
         assert_eq!(
             describe(&spilled),
             describe(&fitted),

@@ -133,8 +133,12 @@ def run_cycles(reader: ClientCursor, writer: ClientCursor, cases: tuple[Query, .
                 values = [read["ms"] for read in samples if (read["position"] == 1) == first]
                 segments[segment] = percentiles(values) if values else None
             summary[query.name][action] = segments
+    sampled = any(read.get("cache_delta") for trial in cycles for read in trial["reads"])
+    counter_status = ("sampled" if sampled else "no recognized counters returned") if metrics else (
+        "unavailable on parity Docker transport"
+    )
     return {"cycles": cycles, "summary": summary,
-            "cache_counters": "sampled" if metrics else "unavailable on parity Docker transport",
+            "cache_counters": counter_status,
             "retained_plan_bytes": "unavailable in Cassie metrics",
             "writer_verification": verification,
             "pass": verification["status"] == "pass"

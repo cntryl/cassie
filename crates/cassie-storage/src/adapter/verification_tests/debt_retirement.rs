@@ -226,6 +226,86 @@ fn should_count_a_deferred_insert_when_a_direct_write_finishes_first() {
 
 /// Refs #1630.
 #[test]
+fn should_include_deferred_rows_in_copy_hash_maintenance() {
+    use crate::adapter::{request_test_support::TestRequest, DocumentWriteRef};
+    use std::collections::BTreeMap;
+
+    // Arrange
+    let (midge, collection, _) = covered_table(512);
+    insert_pending(&midge, &collection, "early");
+    let payload = serde_json::json!({"value": 3});
+    let writes = BTreeMap::from([(
+        collection.clone(),
+        vec![DocumentWriteRef::Put {
+            id: "copy",
+            payload: &payload,
+        }],
+    )]);
+    let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+    options.refresh_after_commit = false;
+    let request = TestRequest::default();
+    let reports = midge
+        .apply_borrowed_copy_write_batches(&writes, &options, &request.context())
+        .unwrap();
+    let report = &reports[&collection];
+
+    // Act
+    midge
+        .refresh_document_maintenance_after_commit(
+            &collection,
+            report.row_delta,
+            &report.changed_ids,
+        )
+        .unwrap();
+
+    // Assert
+    assert!(report.native_buffered_commit);
+    let hashes = midge
+        .projection_metadata(&collection)
+        .unwrap()
+        .unwrap()
+        .hashes;
+    assert_eq!(hashes.root.row_count, 514);
+    assert_eq!(
+        hashes.root.state,
+        crate::catalog::ProjectionVerificationState::Stale
+    );
+    assert!(!midge
+        .has_projection_hash_maintenance_debt(&collection)
+        .unwrap());
+}
+
+/// Refs #1630.
+#[test]
+fn should_preserve_opaque_hash_debt_during_direct_maintenance() {
+    // Arrange
+    let (midge, collection, _, _) = fixture();
+    let key = Midge::maintenance_debt_key(&collection, PROJECTION_HASH_ARTIFACT);
+    let opaque = b"unreadable hash debt".to_vec();
+    let mut tx = midge.begin_data_rw_tx_for(&collection).unwrap();
+    tx.put(key.clone(), opaque.clone(), None).unwrap();
+    tx.commit(midge.write_options_buffered()).unwrap();
+
+    // Act
+    midge
+        .put_document(
+            &collection,
+            Some("direct".into()),
+            serde_json::json!({"value": 3}),
+        )
+        .unwrap();
+
+    // Assert
+    assert_eq!(midge.scan_documents(&collection).unwrap().len(), 2);
+    assert_eq!(read_key(&midge, &collection, &key), Some(opaque));
+    assert!(midge
+        .projection_manifest_snapshot(&collection, true)
+        .is_err());
+    assert!(midge.root_hash(&collection).unwrap().is_none());
+}
+
+/// Refs #1630.
+#[test]
 fn should_recount_visible_rows_when_a_legacy_marker_has_no_delta() {
     // Arrange
     let (midge, collection, relation) = covered_table(511);

@@ -113,7 +113,7 @@ impl Fixture {
 
 /// Refs #2041.
 #[test]
-fn should_bound_startup_decoding_to_one_segment_and_one_source_row() {
+fn should_bound_startup_decoding_given_multiple_segments() {
     // Arrange
     let fixture = Fixture::new(&["a", "b", "c", "d", "e"]);
     let rebuilds = fixture.rebuilds();
@@ -260,7 +260,7 @@ fn should_rebuild_for_missing_or_extra_source_rows_at_the_end_of_the_scan() {
 
 /// Refs #2041.
 #[test]
-fn should_compare_legacy_only_rows_and_prefer_modern_rows_with_the_same_id() {
+fn should_compare_the_visible_rows_given_overlapping_legacy_storage() {
     // Arrange
     let fixture = Fixture::new(&["a", "b", "c"]);
     let rebuilds = fixture.rebuilds();

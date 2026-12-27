@@ -334,38 +334,13 @@ pub(super) fn pg_attribute(
         {
             continue;
         }
-        #[cfg(test)]
-        ATTRIBUTE_SCHEMA_READS.set(ATTRIBUTE_SCHEMA_READS.get() + 1);
-        let columns = column_numbers::listed_columns(catalog, midge, &collection.name)?;
-        let constraints = catalog.get_constraints(&collection.name);
-        for field in &columns {
-            let constraint = if field.retired {
-                None
-            } else {
-                constraint_for_field(&constraints, &field.name)
-            };
-            let field_name = if field.retired {
-                dropped_attribute_name(field.number)
-            } else {
-                field.name.clone()
-            };
-            let mut row = attribute_row(
-                catalog,
-                &collection.name,
-                &AttributeSpec {
-                    field_name: &field_name,
-                    data_type: &field.data_type,
-                    attnum: i64::from(field.number),
-                    constraint,
-                    is_dropped: field.retired,
-                },
-                current_database,
-            );
-            if let Some(domain) = field.data_type.domain().filter(|_| !field.retired) {
-                domain_catalogs::mark_domain_column(&mut row, domain);
-            }
-            rows.push(row);
-        }
+        append_table_attributes(
+            &mut rows,
+            catalog,
+            midge,
+            &collection.name,
+            current_database,
+        )?;
     }
     for view in catalog.list_views() {
         if !selected(&view.name)
@@ -431,6 +406,48 @@ pub(super) fn pg_attribute(
     ));
     rows.sort_by_key(row_sort_key);
     Ok(rows)
+}
+
+fn append_table_attributes(
+    rows: &mut Vec<VirtualRow>,
+    catalog: &Catalog,
+    midge: &Midge,
+    table: &str,
+    current_database: Option<&str>,
+) -> Result<(), cassie_runtime::CassieError> {
+    #[cfg(test)]
+    ATTRIBUTE_SCHEMA_READS.set(ATTRIBUTE_SCHEMA_READS.get() + 1);
+    let columns = column_numbers::listed_columns(catalog, midge, table)?;
+    let constraints = catalog.get_constraints(table);
+    for field in &columns {
+        let constraint = if field.retired {
+            None
+        } else {
+            constraint_for_field(&constraints, &field.name)
+        };
+        let field_name = if field.retired {
+            dropped_attribute_name(field.number)
+        } else {
+            field.name.clone()
+        };
+        let mut row = attribute_row(
+            catalog,
+            table,
+            &AttributeSpec {
+                field_name: &field_name,
+                data_type: &field.data_type,
+                attnum: i64::from(field.number),
+                constraint,
+                is_dropped: field.retired,
+            },
+            current_database,
+        );
+        if let Some(domain) = field.data_type.domain().filter(|_| !field.retired) {
+            domain_catalogs::mark_domain_column(&mut row, domain);
+        }
+        rows.push(row);
+    }
+    Ok(())
 }
 
 pub(super) fn pg_indexes(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {

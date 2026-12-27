@@ -54,9 +54,10 @@ impl<'a> Narrowing<'a> {
         else {
             return None;
         };
-        let (name, value) = match (left.as_ref(), right.as_ref()) {
-            (Expr::Column(name), value) | (value, Expr::Column(name)) => (name, value),
-            _ => return None,
+        let ((Expr::Column(name), value) | (value, Expr::Column(name))) =
+            (left.as_ref(), right.as_ref())
+        else {
+            return None;
         };
         let mut qualifiers = HashSet::new();
         source_qualifiers(self.source, &mut qualifiers);

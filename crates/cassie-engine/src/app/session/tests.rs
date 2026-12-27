@@ -222,7 +222,7 @@ fn should_hold_old_write_backing_through_savepoint_retirement() {
 
 /// Refs #2038.
 #[test]
-fn should_reserve_a_savepoint_before_installing_it_and_release_its_memory() {
+fn should_charge_savepoint_memory_until_the_mark_is_released() {
     // Arrange
     let session = CassieSession::new("root".into(), None);
     session.begin_transaction(None).unwrap();

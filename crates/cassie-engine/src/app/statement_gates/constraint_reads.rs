@@ -48,7 +48,7 @@ fn reads(rows: usize, extra_table: bool) -> [usize; 4] {
 
 /// Refs #2068. Count list reads, including borrowed lists in the FK visitor.
 #[test]
-fn should_read_constraint_lists_once_per_statement_as_rows_and_tables_vary() {
+fn should_keep_constraint_reads_constant_given_more_rows_or_tables() {
     // Arrange
     let one = reads(1, false);
 

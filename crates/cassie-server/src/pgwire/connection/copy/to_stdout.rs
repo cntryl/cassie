@@ -229,6 +229,7 @@ mod tests {
     use std::time::Duration;
     use tokio::io::AsyncReadExt;
 
+    #[derive(Clone, Copy)]
     enum Interruption {
         Cancel,
         Disconnect,

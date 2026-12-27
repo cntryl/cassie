@@ -136,7 +136,7 @@ fn should_restore_only_the_claims_at_each_live_savepoint_after_key_reuse() {
 
 /// Refs #2038. A speculative key can be released after a mark has captured it.
 #[test]
-fn should_keep_a_reacquired_marked_key_and_recheck_a_competing_claim() {
+fn should_restore_ownership_given_a_released_marked_key() {
     // Arrange
     let waits = Arc::new(TransactionUniqueWaits::default());
     let session = CassieSession::new("root".into(), None);

@@ -130,7 +130,7 @@ impl Fixture {
     fn check(&self, operation: Write, rows: usize) {
         let result = self.execute("SELECT id, v FROM target WHERE id <= 1000 ORDER BY id");
         if matches!(operation, Write::Delete) {
-            assert!(result.rows().is_empty());
+            assert_eq!(result.rows(), &[] as &[Vec<Value>]);
             return;
         }
         let value = i64::from(matches!(operation, Write::Update));
@@ -207,7 +207,7 @@ pub(super) fn run(runner: &mut CassieStressRunner) {
 }
 
 /// A fixed request window for an external instruction counter. With
-/// BENCH_MUTATION_CATALOG_HANDSHAKE=1 the controller sends one byte after
+/// `BENCH_MUTATION_CATALOG_HANDSHAKE=1` the controller sends one byte after
 /// each marker, so it can sample the process before the query and before exit.
 pub(super) fn profile() -> bool {
     let Ok(selector) = std::env::var("BENCH_MUTATION_CATALOG_PROFILE") else {

@@ -35,7 +35,7 @@ fn should_read_only_the_requested_attribute_schema_among_one_hundred_tables() {
 
 /// Refs #2064.
 #[test]
-fn should_keep_index_attributes_and_disjunctions_on_catalog_reads() {
+fn should_preserve_catalog_predicate_semantics_given_index_or_disjunctive_reads() {
     // Arrange
     let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
     cassie.startup().unwrap();
@@ -70,7 +70,7 @@ fn should_keep_index_attributes_and_disjunctions_on_catalog_reads() {
 
 /// Refs #2064.
 #[test]
-fn should_resolve_the_attribute_target_in_the_current_database_and_schema() {
+fn should_resolve_the_attribute_target_within_the_session_scope() {
     // Arrange
     let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
     cassie.startup().unwrap();

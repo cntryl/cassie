@@ -10,11 +10,13 @@ use crate::app::unique_rules::UniqueRules;
 use crate::catalog::Catalog;
 use cassie_runtime::CassieError;
 
+type VersionedDefinition = (Catalog, u64, Arc<WriteDefinition>);
+
 #[derive(Debug, Default)]
 pub(super) struct StatementRules {
     /// Rules by table, with the catalog version they were resolved from.
     unique: Mutex<BTreeMap<String, (u64, Arc<UniqueRules>)>>,
-    definitions: Mutex<BTreeMap<String, (Catalog, u64, Arc<WriteDefinition>)>>,
+    definitions: Mutex<BTreeMap<String, VersionedDefinition>>,
     /// Ids, by table, of the rows that a referential action changed.
     cascaded: Mutex<BTreeMap<String, BTreeSet<String>>>,
 }

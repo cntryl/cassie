@@ -1,4 +1,4 @@
-//! The column key layout is shared with key_encoding::hot_indexes. Numeric
+//! The column key layout is shared with `key_encoding::hot_indexes`. Numeric
 //! components are fixed-width big-endian values, even when they contain NUL.
 
 use std::mem::size_of;

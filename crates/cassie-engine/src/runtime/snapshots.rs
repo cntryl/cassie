@@ -58,6 +58,8 @@ pub struct PgwireSnapshot {
     pub active_password_auth_workers: u64,
     #[cfg(feature = "replay-benchmark-observation")]
     pub worker_observations: BTreeMap<String, super::PgwireWorkerTotals>,
+    #[cfg(feature = "replay-benchmark-observation")]
+    pub query_worker_admission: super::PgwireQueryAdmissionTotals,
     pub active_sessions: u64,
     pub sessions_started_total: u64,
     pub sessions_finished_total: u64,

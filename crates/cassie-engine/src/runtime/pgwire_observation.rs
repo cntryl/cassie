@@ -5,8 +5,24 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use super::RuntimeState;
+use super::{QueryWorkerPermit, RuntimeState};
+use cassie_runtime::CassieError;
 use cassie_storage::adapter::{HashCommitStages, PgwireWorkerObservation};
+
+/// Completed pgwire SQL worker reservations. Queued time starts at the first
+/// failed acquisition and ends at the final interruption check, before dispatch.
+/// Transactions bypassing this cap and requests dropped before completion are
+/// outside these totals.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PgwireQueryAdmissionTotals {
+    pub immediate_grants: u64,
+    pub queued_grants: u64,
+    pub queued_grant_elapsed_ns: u64,
+    pub queued_cancellations: u64,
+    pub queued_cancellation_elapsed_ns: u64,
+    pub queued_deadlines: u64,
+    pub queued_deadline_elapsed_ns: u64,
+}
 
 /// Totals for completed blocking workers of one operation label. Operation
 /// time includes native commit and post-commit time; those fields overlap and
@@ -52,6 +68,35 @@ pub struct PgwireWorkerTotals {
 }
 
 impl RuntimeState {
+    pub(super) fn record_pgwire_query_admission(
+        &self,
+        waited: Option<Duration>,
+        outcome: &Result<Option<QueryWorkerPermit>, CassieError>,
+    ) {
+        let mut metrics = self.metrics.lock().expect("runtime metrics");
+        let totals = &mut metrics.pgwire.query_worker_admission;
+        match (waited, outcome) {
+            (None, Ok(Some(_))) => totals.immediate_grants += 1,
+            (Some(wait), Ok(Some(_))) => {
+                totals.queued_grants += 1;
+                totals.queued_grant_elapsed_ns =
+                    totals.queued_grant_elapsed_ns.saturating_add(ns(wait));
+            }
+            (Some(wait), Err(CassieError::QueryCanceled)) => {
+                totals.queued_cancellations += 1;
+                totals.queued_cancellation_elapsed_ns = totals
+                    .queued_cancellation_elapsed_ns
+                    .saturating_add(ns(wait));
+            }
+            (Some(wait), Err(CassieError::DeadlineExceeded)) => {
+                totals.queued_deadlines += 1;
+                totals.queued_deadline_elapsed_ns =
+                    totals.queued_deadline_elapsed_ns.saturating_add(ns(wait));
+            }
+            _ => {}
+        }
+    }
+
     /// Copy the cumulative worker totals for exchange attribution.
     ///
     /// # Panics

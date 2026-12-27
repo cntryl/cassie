@@ -207,6 +207,8 @@ impl RuntimeState {
                 None => std::future::pending().await,
             }
         };
+        #[cfg(feature = "replay-benchmark-observation")]
+        let mut queued_at = None;
         let ready = async {
             let mut queued = None;
             loop {
@@ -219,6 +221,10 @@ impl RuntimeState {
                     return Some(permit);
                 }
                 if queued.is_none() {
+                    #[cfg(feature = "replay-benchmark-observation")]
+                    {
+                        queued_at = Some(tokio::time::Instant::now());
+                    }
                     queued = Some(self.worker_returns.queue_new_statement());
                 }
                 released.await;
@@ -230,8 +236,10 @@ impl RuntimeState {
             () = deadline => None,
             permit = ready => permit,
         };
-        controls.check_interruption()?;
-        Ok(permit)
+        let outcome = controls.check_interruption().map(|()| permit);
+        #[cfg(feature = "replay-benchmark-observation")]
+        self.record_pgwire_query_admission(queued_at.map(|start| start.elapsed()), &outcome);
+        outcome
     }
 
     pub(crate) fn record_query_admission_rejection(&self) {

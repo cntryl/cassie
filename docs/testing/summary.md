@@ -4,10 +4,10 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 
 | Measure | Count |
 | --- | ---: |
-| Files under `tests/` | 2302 |
-| Rust files | 2270 |
-| Rust test declarations | 15329 |
-| Static Rust registration instances | 15337 |
+| Files under `tests/` | 2305 |
+| Rust files | 2273 |
+| Rust test declarations | 15334 |
+| Static Rust registration instances | 15342 |
 | Cargo test targets | 17 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -34,7 +34,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [everyday_queries](inventory/everyday_queries.md) | 49 | 0 |
 | [graph](inventory/graph.md) | 503 | 0 |
 | [native_wal_background](inventory/native_wal_background.md) | 1 | 0 |
-| [pgwire](inventory/pgwire.md) | 3069 | 0 |
+| [pgwire](inventory/pgwire.md) | 3074 | 0 |
 | [search](inventory/search.md) | 555 | 0 |
 | [server](inventory/server.md) | 182 | 0 |
 | [sql_grammar](inventory/sql_grammar.md) | 1658 | 0 |

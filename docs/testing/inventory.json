@@ -72,10 +72,10 @@
         "file": "tests/types.rs"
       }
     ],
-    "files": 2302,
-    "rust_files": 2270,
-    "rust_test_declarations": 15329,
-    "registered_rust_instances": 15337,
+    "files": 2305,
+    "rust_files": 2273,
+    "rust_test_declarations": 15334,
+    "registered_rust_instances": 15342,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -203500,11 +203500,11 @@
       }
     },
     {
-      "id": "tests/pgwire_extended/portals/cursor_page_statement.rs::should_time_out_a_paused_cursor_page_given_an_earlier_page",
-      "name": "should_time_out_a_paused_cursor_page_given_an_earlier_page",
+      "id": "tests/pgwire_extended/portals/cursor_page_statement.rs::should_time_out_a_resumed_cursor_page_inside_a_savepoint",
+      "name": "should_time_out_a_resumed_cursor_page_inside_a_savepoint",
       "current_file": "tests/pgwire_extended/portals/cursor_page_statement.rs",
-      "line": 188,
-      "end_line": 209,
+      "line": 189,
+      "end_line": 235,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -203512,7 +203512,7 @@
       "instances": [
         {
           "suite": "pgwire",
-          "name": "cursor_page_statement::should_time_out_a_paused_cursor_page_given_an_earlier_page"
+          "name": "cursor_page_statement::should_time_out_a_resumed_cursor_page_inside_a_savepoint"
         }
       ],
       "attributes": [
@@ -203534,8 +203534,8 @@
       "id": "tests/pgwire_extended/portals/cursor_page_statement.rs::should_free_the_worker_given_a_suspended_cursor_page",
       "name": "should_free_the_worker_given_a_suspended_cursor_page",
       "current_file": "tests/pgwire_extended/portals/cursor_page_statement.rs",
-      "line": 212,
-      "end_line": 237,
+      "line": 238,
+      "end_line": 263,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -205143,6 +205143,130 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/portals/read_model_answers/budgets.rs::should_admit_invoice_reads_at_the_measured_memory_boundary",
+      "name": "should_admit_invoice_reads_at_the_measured_memory_boundary",
+      "current_file": "tests/pgwire_extended/portals/read_model_answers/budgets.rs",
+      "line": 151,
+      "end_line": 231,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire",
+          "name": "pgwire_typed_portal::read_model_answers::budgets::should_admit_invoice_reads_at_the_measured_memory_boundary"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire",
+        "category": "portals",
+        "directory": "tests/pgwire/portals",
+        "file": "tests/pgwire/portals/budgets.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/portals/read_model_answers.rs::should_preserve_read_model_answers_across_staged_invoice_writes",
+      "name": "should_preserve_read_model_answers_across_staged_invoice_writes",
+      "current_file": "tests/pgwire_extended/portals/read_model_answers.rs",
+      "line": 274,
+      "end_line": 355,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire",
+          "name": "pgwire_typed_portal::read_model_answers::should_preserve_read_model_answers_across_staged_invoice_writes"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire",
+        "category": "portals",
+        "directory": "tests/pgwire/portals",
+        "file": "tests/pgwire/portals/read_model_answers.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/portals/read_model_answers.rs::should_resume_ordered_binary_invoice_pages_on_their_original_snapshot",
+      "name": "should_resume_ordered_binary_invoice_pages_on_their_original_snapshot",
+      "current_file": "tests/pgwire_extended/portals/read_model_answers.rs",
+      "line": 413,
+      "end_line": 464,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire",
+          "name": "pgwire_typed_portal::read_model_answers::should_resume_ordered_binary_invoice_pages_on_their_original_snapshot"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire",
+        "category": "portals",
+        "directory": "tests/pgwire/portals",
+        "file": "tests/pgwire/portals/read_model_answers.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/portals/read_model_answers.rs::should_release_suspended_invoice_portal_ownership_when_the_portal_retires",
+      "name": "should_release_suspended_invoice_portal_ownership_when_the_portal_retires",
+      "current_file": "tests/pgwire_extended/portals/read_model_answers.rs",
+      "line": 503,
+      "end_line": 580,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire",
+          "name": "pgwire_typed_portal::read_model_answers::should_release_suspended_invoice_portal_ownership_when_the_portal_retires"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire",
+        "category": "portals",
+        "directory": "tests/pgwire/portals",
+        "file": "tests/pgwire/portals/read_model_answers.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/portals/row_limited_portal.rs::should_expand_wildcard_in_schema_order_given_row_limited_portal_with_explicit_column",
       "name": "should_expand_wildcard_in_schema_order_given_row_limited_portal_with_explicit_column",
       "current_file": "tests/pgwire_extended/portals/row_limited_portal.rs",
@@ -205487,8 +205611,8 @@
       "id": "tests/pgwire_extended/portals/typed_portal.rs::should_keep_typed_materialized_portals_on_their_original_concurrent_snapshot",
       "name": "should_keep_typed_materialized_portals_on_their_original_concurrent_snapshot",
       "current_file": "tests/pgwire_extended/portals/typed_portal.rs",
-      "line": 5,
-      "end_line": 31,
+      "line": 8,
+      "end_line": 34,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -205518,8 +205642,8 @@
       "id": "tests/pgwire_extended/portals/typed_portal.rs::should_keep_initial_staged_rows_in_typed_portals_after_later_staged_changes",
       "name": "should_keep_initial_staged_rows_in_typed_portals_after_later_staged_changes",
       "current_file": "tests/pgwire_extended/portals/typed_portal.rs",
-      "line": 34,
-      "end_line": 59,
+      "line": 37,
+      "end_line": 62,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220271,11 +220395,42 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/results/result_framing/response_boundaries.rs::should_deliver_exact_rows_when_a_response_or_one_frame_crosses_the_send_buffer",
+      "name": "should_deliver_exact_rows_when_a_response_or_one_frame_crosses_the_send_buffer",
+      "current_file": "tests/pgwire_extended/results/result_framing/response_boundaries.rs",
+      "line": 5,
+      "end_line": 68,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire",
+          "name": "pgwire_result_framing::response_boundaries::should_deliver_exact_rows_when_a_response_or_one_frame_crosses_the_send_buffer"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire",
+        "category": "semantics",
+        "directory": "tests/pgwire/semantics",
+        "file": "tests/pgwire/semantics/response_boundaries.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/results/result_framing.rs::should_report_syntax_message_with_character_position_in_error_response",
       "name": "should_report_syntax_message_with_character_position_in_error_response",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 34,
-      "end_line": 70,
+      "line": 36,
+      "end_line": 72,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220305,8 +220460,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_preserve_oid_shapes_given_catalog_identity_joins",
       "name": "should_preserve_oid_shapes_given_catalog_identity_joins",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 73,
-      "end_line": 114,
+      "line": 75,
+      "end_line": 116,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220336,8 +220491,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_report_parse_syntax_position_for_multibyte_prefix_as_characters",
       "name": "should_report_parse_syntax_position_for_multibyte_prefix_as_characters",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 117,
-      "end_line": 158,
+      "line": 119,
+      "end_line": 160,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220367,8 +220522,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_preserve_original_position_after_unicode_escaped_identifier",
       "name": "should_preserve_original_position_after_unicode_escaped_identifier",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 161,
-      "end_line": 194,
+      "line": 163,
+      "end_line": 196,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220398,8 +220553,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_omit_position_given_runtime_division_by_zero",
       "name": "should_omit_position_given_runtime_division_by_zero",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 197,
-      "end_line": 212,
+      "line": 199,
+      "end_line": 214,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220429,8 +220584,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_omit_unlocated_position_for_other_syntax_errors",
       "name": "should_omit_unlocated_position_for_other_syntax_errors",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 215,
-      "end_line": 230,
+      "line": 217,
+      "end_line": 232,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220460,8 +220615,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_describe_every_joined_column_given_wildcard_over_left_join",
       "name": "should_describe_every_joined_column_given_wildcard_over_left_join",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 353,
-      "end_line": 378,
+      "line": 355,
+      "end_line": 380,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220491,8 +220646,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_describe_view_columns_without_phantom_id_given_wildcard_over_view",
       "name": "should_describe_view_columns_without_phantom_id_given_wildcard_over_view",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 381,
-      "end_line": 401,
+      "line": 383,
+      "end_line": 403,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220522,8 +220677,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_describe_derived_table_columns_given_wildcard_over_subquery",
       "name": "should_describe_derived_table_columns_given_wildcard_over_subquery",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 404,
-      "end_line": 434,
+      "line": 406,
+      "end_line": 436,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220553,8 +220708,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_describe_table_function_columns_given_wildcard_over_table_function",
       "name": "should_describe_table_function_columns_given_wildcard_over_table_function",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 437,
-      "end_line": 449,
+      "line": 439,
+      "end_line": 451,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220584,8 +220739,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_describe_cte_columns_without_phantom_id_given_wildcard_over_cte",
       "name": "should_describe_cte_columns_without_phantom_id_given_wildcard_over_cte",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 452,
-      "end_line": 475,
+      "line": 454,
+      "end_line": 477,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220615,8 +220770,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_answer_with_error_given_binary_row_wider_than_row_description",
       "name": "should_answer_with_error_given_binary_row_wider_than_row_description",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 519,
-      "end_line": 550,
+      "line": 521,
+      "end_line": 552,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220646,8 +220801,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_encode_json_scalars_given_binary_result_format",
       "name": "should_encode_json_scalars_given_binary_result_format",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 553,
-      "end_line": 578,
+      "line": 555,
+      "end_line": 580,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220677,8 +220832,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_render_bool_as_postgres_text_given_text_result_format",
       "name": "should_render_bool_as_postgres_text_given_text_result_format",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 581,
-      "end_line": 607,
+      "line": 583,
+      "end_line": 609,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220708,8 +220863,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_render_infinite_float8_as_postgres_text_given_text_result_format",
       "name": "should_render_infinite_float8_as_postgres_text_given_text_result_format",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 610,
-      "end_line": 659,
+      "line": 612,
+      "end_line": 661,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220739,8 +220894,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_encode_catalog_bool_columns_as_declared_binary_bool",
       "name": "should_encode_catalog_bool_columns_as_declared_binary_bool",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 662,
-      "end_line": 695,
+      "line": 664,
+      "end_line": 697,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220770,8 +220925,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_preserve_nullable_index_predicate_given_pg_index_text_results",
       "name": "should_preserve_nullable_index_predicate_given_pg_index_text_results",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 698,
-      "end_line": 749,
+      "line": 700,
+      "end_line": 751,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220801,8 +220956,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_preserve_nullable_index_predicate_given_pg_index_binary_results",
       "name": "should_preserve_nullable_index_predicate_given_pg_index_binary_results",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 752,
-      "end_line": 802,
+      "line": 754,
+      "end_line": 804,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220832,8 +220987,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_describe_pg_index_columns_given_empty_binary_result",
       "name": "should_describe_pg_index_columns_given_empty_binary_result",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 805,
-      "end_line": 838,
+      "line": 807,
+      "end_line": 840,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220863,8 +221018,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_preserve_null_catalog_columns_given_text_result_format",
       "name": "should_preserve_null_catalog_columns_given_text_result_format",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 841,
-      "end_line": 862,
+      "line": 843,
+      "end_line": 864,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220894,8 +221049,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_preserve_null_catalog_columns_given_binary_result_format",
       "name": "should_preserve_null_catalog_columns_given_binary_result_format",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 865,
-      "end_line": 891,
+      "line": 867,
+      "end_line": 893,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220925,8 +221080,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_encode_current_schemas_with_native_name_array_identity",
       "name": "should_encode_current_schemas_with_native_name_array_identity",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 894,
-      "end_line": 939,
+      "line": 896,
+      "end_line": 941,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -220956,8 +221111,8 @@
       "id": "tests/pgwire_extended/results/result_framing.rs::should_keep_json_string_quotes_given_json_column_read",
       "name": "should_keep_json_string_quotes_given_json_column_read",
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
-      "line": 963,
-      "end_line": 993,
+      "line": 965,
+      "end_line": 995,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -490753,8 +490908,8 @@
       "current_file": "tests/pgwire_extended/portals/cursor_page_statement.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 237,
-      "sha256": "75d29608ef3584d6170540b01ea79d11b9cfe00d375fd3b379a2139aa0197539",
+      "lines": 263,
+      "sha256": "c28a33ac3c9c607e8effffe58323fa2c9c43d0ad983ef1b6c5563d2fa503f90c",
       "test_declarations": 6,
       "registered_suites": [
         "pgwire"
@@ -490870,6 +491025,36 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/pgwire_extended/portals/read_model_answers/budgets.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 231,
+      "sha256": "2d9b885921b325ec9476135b1063879f94f5f246346428af401ba2ab5c03ec30",
+      "test_declarations": 1,
+      "registered_suites": [
+        "pgwire"
+      ],
+      "destinations": [
+        "tests/pgwire/portals/budgets.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/pgwire_extended/portals/read_model_answers.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 580,
+      "sha256": "601d8ec2f9ac0c5e5471611f4ce7370d33f5ccc1d16f777d2131add77de5b127",
+      "test_declarations": 3,
+      "registered_suites": [
+        "pgwire"
+      ],
+      "destinations": [
+        "tests/pgwire/portals/read_model_answers.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/pgwire_extended/portals/row_limited_portal.rs",
       "role": "test_module",
       "action": "keep",
@@ -490903,8 +491088,8 @@
       "current_file": "tests/pgwire_extended/portals/typed_portal.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 59,
-      "sha256": "08146147f06a6bcc5b541a67b2fc8bf2360cfb726c3e646f9032c4dd4b849538",
+      "lines": 62,
+      "sha256": "7bb541d3ea0e50ad13b8f995788a4285e24e636fc80be17d94387b58bfd65932",
       "test_declarations": 2,
       "registered_suites": [
         "pgwire"
@@ -491545,11 +491730,26 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/pgwire_extended/results/result_framing/response_boundaries.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 68,
+      "sha256": "ccf76ae767b702887f11a8af8c2f7c8880cf23d0324263104fbdf6ef91792816",
+      "test_declarations": 1,
+      "registered_suites": [
+        "pgwire"
+      ],
+      "destinations": [
+        "tests/pgwire/semantics/response_boundaries.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/pgwire_extended/results/result_framing.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 993,
-      "sha256": "4aa8af45618c8c0359cbc6c7a5ba11814921b443e932e972403ab4199bf1fb1d",
+      "lines": 995,
+      "sha256": "92edd3d5fbeb6fe1ff5e1acfb272b07a38f2042314780e39504aece27bf1e647",
       "test_declarations": 23,
       "registered_suites": [
         "pgwire"
@@ -491834,7 +492034,7 @@
       "role": "test_support",
       "action": "keep",
       "lines": 122,
-      "sha256": "ed91801ddc89d4b614f4c4a9b388a81063bd2417efde1392cd868da3b79534d7",
+      "sha256": "d366f312d20e6f4ef7461434ca37bd8d726af12716d0f14ff8562598b2b15678",
       "test_declarations": 0,
       "registered_suites": [
         "pgwire"

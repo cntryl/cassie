@@ -98,6 +98,7 @@ fn should_skip_unrelated_collections_during_warm_system_relation_misses() {
     ] {
         catalog.register_collection(name, Vec::new());
     }
+    let cold_before = RELATION_NAME_VISITS.get();
     assert!(!catalog.relation_exists("pg_catalog.first_miss"));
     let before = RELATION_NAME_VISITS.get();
     let version = catalog.binding_revision();
@@ -118,6 +119,7 @@ fn should_skip_unrelated_collections_during_warm_system_relation_misses() {
     assert_eq!(catalog.binding_revision(), version);
     assert_eq!(found, [false, false, true]);
     assert_eq!(RELATION_NAME_VISITS.get() - before, 0);
+    assert_eq!(before - cold_before, 6);
 }
 
 /// Refs #2068.

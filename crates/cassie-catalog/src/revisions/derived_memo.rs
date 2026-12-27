@@ -1,7 +1,7 @@
 //! Per-revision memo of metadata derived from one catalog view.
 
 use crate::catalog::metadata::ReferenceDirectory;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use cassie_sql::catalog_declarations::IndexMeta;
@@ -13,6 +13,7 @@ const MAX_RELATIONS: usize = 1_024;
 
 type QueryIndexes = Arc<[IndexMeta]>;
 type NotNullFields = Arc<BTreeSet<String>>;
+pub(crate) type PgCatalogNames = HashSet<[String; 2]>;
 
 /// Only binding data belongs here. A stale mark can change a projection's
 /// status without changing its definition or output ownership.
@@ -32,6 +33,7 @@ struct Entries {
     revision: u64,
     references: Option<Arc<ReferenceDirectory>>,
     materialized: Option<Arc<MaterializedNames>>,
+    pg_catalog_names: Option<Arc<PgCatalogNames>>,
     raw_indexes: HashMap<String, QueryIndexes>,
     query_indexes: HashMap<String, QueryIndexes>,
     not_null_fields: HashMap<String, NotNullFields>,
@@ -42,6 +44,7 @@ impl Entries {
         self.revision = revision;
         self.references = None;
         self.materialized = None;
+        self.pg_catalog_names = None;
         self.raw_indexes.clear();
         self.query_indexes.clear();
         self.not_null_fields.clear();
@@ -71,6 +74,19 @@ impl DerivedMemo {
             revision,
             |entries| &entries.materialized,
             |entries| &mut entries.materialized,
+            derive,
+        )
+    }
+
+    pub(super) fn pg_catalog_names(
+        &self,
+        revision: u64,
+        derive: impl FnOnce() -> PgCatalogNames,
+    ) -> Arc<PgCatalogNames> {
+        self.directory(
+            revision,
+            |entries| &entries.pg_catalog_names,
+            |entries| &mut entries.pg_catalog_names,
             derive,
         )
     }

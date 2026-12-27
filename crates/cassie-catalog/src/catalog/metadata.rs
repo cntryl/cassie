@@ -25,6 +25,8 @@ pub use snapshot::ControlledCatalogSnapshot;
 mod explain_metadata;
 #[path = "metadata/function_inputs.rs"]
 mod function_inputs;
+#[path = "metadata/pg_catalog_names.rs"]
+mod pg_catalog_names;
 #[path = "metadata/references.rs"]
 mod references;
 #[doc(hidden)]
@@ -837,6 +839,9 @@ impl Catalog {
 
     #[must_use]
     pub fn relation_exists(&self, name: &str) -> bool {
+        if !self.pg_catalog_relation_may_exist(name) {
+            return false;
+        }
         if self.exists(name) {
             return true;
         }

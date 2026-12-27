@@ -16,7 +16,7 @@ use cassie_sql::catalog_declarations::IndexMeta;
 mod derived_memo;
 use crate::catalog::metadata::ReferenceDirectory;
 use derived_memo::DerivedMemo;
-pub(crate) use derived_memo::MaterializedNames;
+pub(crate) use derived_memo::{MaterializedNames, PgCatalogNames};
 
 #[cfg(test)]
 mod tests;
@@ -43,6 +43,14 @@ impl CatalogRevisions {
         derive: impl FnOnce() -> MaterializedNames,
     ) -> Arc<MaterializedNames> {
         self.derived.materialized(self.binding_revision(), derive)
+    }
+
+    pub(crate) fn pg_catalog_names(
+        &self,
+        derive: impl FnOnce() -> PgCatalogNames,
+    ) -> Arc<PgCatalogNames> {
+        self.derived
+            .pg_catalog_names(self.binding_revision(), derive)
     }
 
     pub(crate) fn raw_indexes(

@@ -24,12 +24,13 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
         };
         return Ok(usize::try_from(index)
             .ok()
-            .and_then(|index| name.as_bytes().get(index).copied())
+            .filter(|index| *index <= crate::types::name::MAX_NAME_BYTES)
+            .map(|index| name.as_bytes().get(index).copied().unwrap_or_default())
             .map_or(ScalarValue::Null, |byte| {
-                let text = if byte.is_ascii() {
-                    char::from(byte).to_string()
-                } else {
-                    format!("\\{byte:03o}")
+                let text = match byte {
+                    0 => String::new(),
+                    1..=127 => char::from(byte).to_string(),
+                    _ => format!("\\{byte:03o}"),
                 };
                 ScalarValue::Str(text)
             }));

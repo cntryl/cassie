@@ -18,20 +18,22 @@ pub(super) fn validate(
         return validate_jsonb(subscripts, types, catalog, context);
     }
     if array_type == Some(DataType::Name) {
-        let [ArraySubscript::Index(index)] = subscripts else {
-            return Err(cassie_runtime::DiagnosticError::new(
-                "0A000",
-                "slices of fixed-length arrays are not implemented",
-            )
-            .into());
-        };
-        super::boolean_contexts::validate_value(
-            index,
-            types,
-            Some(&DataType::Int),
-            catalog,
-            context,
-        )?;
+        for subscript in subscripts {
+            let ArraySubscript::Index(index) = subscript else {
+                return Err(cassie_runtime::DiagnosticError::new(
+                    "0A000",
+                    "slices of fixed-length arrays not implemented",
+                )
+                .into());
+            };
+            super::boolean_contexts::validate_value(
+                index,
+                types,
+                Some(&DataType::Int),
+                catalog,
+                context,
+            )?;
+        }
         if !matches!(
             array,
             Expr::Cast {

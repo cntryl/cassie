@@ -74,8 +74,8 @@
     ],
     "files": 2302,
     "rust_files": 2270,
-    "rust_test_declarations": 15327,
-    "registered_rust_instances": 15335,
+    "rust_test_declarations": 15329,
+    "registered_rust_instances": 15337,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -450172,8 +450172,8 @@
       "id": "tests/storage_indexes/issues/maintenance_batches.rs::should_recompute_one_hourly_bucket_after_a_one_row_insert",
       "name": "should_recompute_one_hourly_bucket_after_a_one_row_insert",
       "current_file": "tests/storage_indexes/issues/maintenance_batches.rs",
-      "line": 70,
-      "end_line": 72,
+      "line": 95,
+      "end_line": 97,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -450203,8 +450203,8 @@
       "id": "tests/storage_indexes/issues/maintenance_batches.rs::should_recompute_one_bucket_of_two_keys_after_a_one_row_insert",
       "name": "should_recompute_one_bucket_of_two_keys_after_a_one_row_insert",
       "current_file": "tests/storage_indexes/issues/maintenance_batches.rs",
-      "line": 76,
-      "end_line": 78,
+      "line": 101,
+      "end_line": 103,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -450231,11 +450231,73 @@
       }
     },
     {
+      "id": "tests/storage_indexes/issues/maintenance_batches.rs::should_keep_colliding_partition_tuples_in_distinct_hourly_rollup_groups",
+      "name": "should_keep_colliding_partition_tuples_in_distinct_hourly_rollup_groups",
+      "current_file": "tests/storage_indexes/issues/maintenance_batches.rs",
+      "line": 107,
+      "end_line": 131,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "issues_maintenance_batches::should_keep_colliding_partition_tuples_in_distinct_hourly_rollup_groups"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "issues",
+        "directory": "tests/storage_indexes/issues",
+        "file": "tests/storage_indexes/issues/maintenance_batches.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/storage_indexes/issues/maintenance_batches.rs::should_read_the_same_hourly_bucket_when_unrelated_buckets_exist",
+      "name": "should_read_the_same_hourly_bucket_when_unrelated_buckets_exist",
+      "current_file": "tests/storage_indexes/issues/maintenance_batches.rs",
+      "line": 135,
+      "end_line": 169,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "issues_maintenance_batches::should_read_the_same_hourly_bucket_when_unrelated_buckets_exist"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "issues",
+        "directory": "tests/storage_indexes/issues",
+        "file": "tests/storage_indexes/issues/maintenance_batches.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/storage_indexes/issues/maintenance_batches.rs::should_delete_expired_rows_in_batches_when_retention_is_enforced_by_command",
       "name": "should_delete_expired_rows_in_batches_when_retention_is_enforced_by_command",
       "current_file": "tests/storage_indexes/issues/maintenance_batches.rs",
-      "line": 82,
-      "end_line": 122,
+      "line": 173,
+      "end_line": 213,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -506411,9 +506473,9 @@
       "current_file": "tests/storage_indexes/issues/maintenance_batches.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 122,
-      "sha256": "6ad3fa3974c2f575675b6f7257140ebe8bd9d4918a55f9d979959079613c45d0",
-      "test_declarations": 3,
+      "lines": 213,
+      "sha256": "95f42e82d534eda54641d5056f943bb0713dd2e58187fb006f82028b6e437944",
+      "test_declarations": 5,
       "registered_suites": [
         "storage_indexes"
       ],

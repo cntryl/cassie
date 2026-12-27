@@ -225,7 +225,7 @@ fn should_finish_two_committed_column_updates_without_rebuilding() {
 
 /// Refs #2050.
 #[test]
-fn should_publish_an_empty_index_and_then_repopulate_it_incrementally() {
+fn should_repopulate_an_empty_column_index_incrementally() {
     // Arrange
     let midge = Midge::new_in_memory("postgres").unwrap();
     seed(&midge, 1);

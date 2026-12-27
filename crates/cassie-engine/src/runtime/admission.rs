@@ -217,6 +217,8 @@ impl RuntimeState {
         };
         #[cfg(feature = "replay-benchmark-observation")]
         let mut queued_at = None;
+        #[cfg(feature = "replay-benchmark-observation")]
+        let mut rewaits = 0_u64;
         let ready = async {
             let mut queued = None;
             loop {
@@ -234,6 +236,11 @@ impl RuntimeState {
                         queued_at = Some(tokio::time::Instant::now());
                     }
                     queued = Some(self.worker_returns.queue_new_statement());
+                } else {
+                    #[cfg(feature = "replay-benchmark-observation")]
+                    {
+                        rewaits = rewaits.saturating_add(1);
+                    }
                 }
                 released.await;
             }
@@ -246,7 +253,11 @@ impl RuntimeState {
         };
         let outcome = controls.check_interruption().map(|()| permit);
         #[cfg(feature = "replay-benchmark-observation")]
-        self.record_pgwire_query_admission(queued_at.map(|start| start.elapsed()), &outcome);
+        self.record_pgwire_query_admission(
+            queued_at.map(|start| start.elapsed()),
+            rewaits,
+            &outcome,
+        );
         outcome
     }
 

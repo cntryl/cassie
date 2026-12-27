@@ -17,6 +17,8 @@ use cassie_storage::adapter::{HashCommitStages, PgwireWorkerObservation, WorkerG
 pub struct PgwireQueryAdmissionTotals {
     pub immediate_grants: u64,
     pub queued_grants: u64,
+    /// Notifications followed by another failed acquisition, summed over completed waits.
+    pub queued_rewaits: u64,
     pub queued_grant_elapsed_ns: u64,
     pub queued_cancellations: u64,
     pub queued_cancellation_elapsed_ns: u64,
@@ -72,10 +74,12 @@ impl RuntimeState {
     pub(super) fn record_pgwire_query_admission(
         &self,
         waited: Option<Duration>,
+        rewaits: u64,
         outcome: &Result<Option<QueryWorkerPermit>, CassieError>,
     ) {
         let mut metrics = self.metrics.lock().expect("runtime metrics");
         let totals = &mut metrics.pgwire.query_worker_admission;
+        totals.queued_rewaits = totals.queued_rewaits.saturating_add(rewaits);
         match (waited, outcome) {
             (None, Ok(Some(_))) => totals.immediate_grants += 1,
             (Some(wait), Ok(Some(_))) => {

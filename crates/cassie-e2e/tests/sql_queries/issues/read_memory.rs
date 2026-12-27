@@ -5,7 +5,7 @@ use crate::support_pgwire as wire;
 use crate::support_sql_fixture::{
     local_sql_fixture_with_config, sql_fixture_with_config, SqlFixture,
 };
-use crate::support_waiting_sessions::WaitingSession;
+use crate::support_waiting_sessions::{reaches, WaitingSession};
 use cassie::config::{CassieRuntimeConfig, PgwireSortSpillLimits};
 use cassie::types::Value;
 use std::num::{NonZeroU64, NonZeroUsize};
@@ -217,19 +217,9 @@ fn should_not_copy_with_rows_for_lateral_bodies_that_do_not_read_them() {
     assert_eq!(results, [expected.clone(), expected]);
 }
 
-/// Refs #1674. The unordered read of these rows fits in the budget; the ordered
-/// one does not, over the simple and the extended protocol.
-#[test]
-fn should_sort_more_rows_than_fit_in_memory_by_using_local_disk() {
-    // Arrange
-    let mut config = config(1_572_864);
-    config.limits.pgwire_sort_spill = Some(PgwireSortSpillLimits {
-        memory_bytes: NonZeroUsize::new(64 * 1024).expect("spill memory"),
-        disk_bytes: NonZeroU64::new(8 * 1024 * 1024).expect("spill disk"),
-        max_owners: NonZeroUsize::MIN,
-    });
+fn sort_rows(label: &str, config: CassieRuntimeConfig) -> SqlFixture {
     let fixture = local_sql_fixture_with_config(
-        "sort-spill",
+        label,
         &["CREATE TABLE s (id INTEGER PRIMARY KEY, payload TEXT)"],
         config,
     );
@@ -244,33 +234,81 @@ fn should_sort_more_rows_than_fit_in_memory_by_using_local_disk() {
             .expect("sort rows");
     }
     fixture.cassie.startup().expect("server startup");
+    fixture
+}
+
+const ORDERED: &str = "SELECT id, payload FROM s ORDER BY payload, id";
+
+async fn ordered_responses(fixture: &SqlFixture) -> [Vec<(u8, Vec<u8>)>; 2] {
+    let server = wire::spawn_server(fixture.cassie.clone()).await;
+    let mut session = WaitingSession::connect(server.addr).await;
+    let simple = session.run(ORDERED).await;
+    session
+        .send(vec![
+            wire::parse_frame("", ORDERED),
+            wire::bind_frame("", "", &[]),
+            wire::describe_portal_frame(""),
+            wire::execute_frame(""),
+            wire::sync_frame(),
+        ])
+        .await;
+    let extended = session.answer().await;
+    drop(session);
+    server.stop().await;
+    [simple, extended]
+}
+
+fn describe(frames: &[(u8, Vec<u8>)]) -> Vec<wire::RowDescription> {
+    let (_, payload) = frames
+        .iter()
+        .find(|(tag, _)| *tag == b'T')
+        .expect("ordered row description");
+    wire::parse_row_description(payload)
+}
+
+/// Refs #1674. Identical persisted input fits the conventional sort at a
+/// larger budget. The small budget requires native scratch on either protocol.
+#[test]
+fn should_sort_more_rows_than_fit_in_memory_by_using_local_disk() {
+    // Arrange
+    let fitting = sort_rows("sort-fit", config(16 * 1024 * 1024));
+    let no_spill = sort_rows("sort-refused", config(1_572_864));
+    let mut spilling = config(1_572_864);
+    spilling.limits.pgwire_sort_spill = Some(PgwireSortSpillLimits {
+        memory_bytes: NonZeroUsize::new(64 * 1024).expect("spill memory"),
+        disk_bytes: NonZeroU64::new(8 * 1024 * 1024).expect("spill disk"),
+        max_owners: NonZeroUsize::MIN,
+    });
+    let spilling = sort_rows("sort-spill", spilling);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("wire runtime");
-    let ordered = "SELECT id, payload FROM s ORDER BY payload, id";
 
     // Act
-    let [unordered, simple, extended] = runtime.block_on(async {
-        let server = wire::spawn_server(fixture.cassie.clone()).await;
-        let mut session = WaitingSession::connect(server.addr).await;
-        let unordered = session.run("SELECT id, payload FROM s").await;
-        let simple = session.run(ordered).await;
-        session
-            .send(vec![
-                wire::parse_frame("", ordered),
-                wire::bind_frame("", "", &[]),
-                wire::execute_frame(""),
-                wire::sync_frame(),
-            ])
-            .await;
-        let extended = session.answer().await;
-        [unordered, simple, extended]
+    let ([fitted, refused, spilled], owner_retired) = runtime.block_on(async {
+        let responses = [
+            ordered_responses(&fitting).await,
+            ordered_responses(&no_spill).await,
+            ordered_responses(&spilling).await,
+        ];
+        let owner_retired = reaches(|| {
+            spilling
+                .cassie
+                .runtime()
+                .try_acquire_pgwire_sort_spill()
+                .is_ok()
+        })
+        .await;
+        (responses, owner_retired)
     });
     runtime.shutdown_background();
 
     // Assert
-    assert_eq!(wire::data_rows(&unordered).len(), 1000, "control");
+    assert!(
+        owner_retired,
+        "the next sort must be able to acquire the scratch slot"
+    );
     let mut expected = (1..=1000_u32)
         .map(|id| {
             let letter = char::from(b'a' + u8::try_from(id % 26).expect("letter"));
@@ -282,11 +320,32 @@ fn should_sort_more_rows_than_fit_in_memory_by_using_local_disk() {
         .into_iter()
         .map(|(payload, id)| vec![Some(id.to_string()), Some(payload)])
         .collect::<Vec<_>>();
-    for (protocol, frames) in [("simple", simple), ("extended", extended)] {
-        assert_eq!(wire::error_code(&frames), None, "{protocol}");
+    for (((protocol, fitted), refused), spilled) in ["simple", "extended"]
+        .into_iter()
+        .zip(fitted)
+        .zip(refused)
+        .zip(spilled)
+    {
+        assert_eq!(wire::error_code(&fitted), None, "{protocol} fitting sort");
+        assert_eq!(
+            wire::error_code(&refused).as_deref(),
+            Some("54000"),
+            "{protocol} without scratch"
+        );
+        assert_eq!(
+            wire::data_rows(&refused),
+            Vec::<Vec<Option<String>>>::new(),
+            "{protocol} emitted partial rows after refusal"
+        );
+        assert_eq!(wire::error_code(&spilled), None, "{protocol} spilled sort");
+        assert_eq!(
+            describe(&spilled),
+            describe(&fitted),
+            "{protocol} description"
+        );
         assert!(
-            wire::data_rows(&frames) == expected,
-            "{protocol} rows differ"
+            wire::data_rows(&fitted) == expected && wire::data_rows(&spilled) == expected,
+            "{protocol} rows differ from the independent oracle"
         );
     }
 }

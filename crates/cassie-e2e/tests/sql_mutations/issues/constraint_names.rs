@@ -2,6 +2,32 @@
 
 use crate::support_sql_script::{sql, Database};
 
+/// Refs #2546.
+#[test]
+fn should_enforce_a_primary_key_added_with_alter_table_only() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE ordinary (id INT)",
+        "CREATE TABLE raw (id INT, payload TEXT)",
+        "INSERT INTO raw VALUES (1, 'original')",
+    ]);
+    let script = [
+        sql("ALTER TABLE public.ordinary ADD CONSTRAINT ordinary_pkey PRIMARY KEY (id)")
+            .completes("ALTER TABLE"),
+        sql("ALTER TABLE ONLY public.raw ADD CONSTRAINT raw_pkey PRIMARY KEY (id)")
+            .completes("ALTER TABLE"),
+        sql("INSERT INTO raw VALUES (1, 'duplicate')").fails("23505"),
+        sql("INSERT INTO raw VALUES (NULL, 'missing')").fails("23502"),
+        sql("SELECT id, payload FROM raw").returns(&["1|original"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2320.
 #[test]
 fn should_name_a_unique_constraint_as_postgresql_does() {

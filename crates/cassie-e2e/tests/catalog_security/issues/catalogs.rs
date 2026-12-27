@@ -2,6 +2,77 @@
 
 use crate::support_sql_script::{on, sql, Database};
 
+/// Refs #2546.
+#[test]
+fn should_confirm_the_existing_root_owner_during_restore() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE raw (id INT)",
+        "INSERT INTO raw VALUES (7)",
+        "CREATE VIEW raw_v AS SELECT id FROM raw",
+        "CREATE SEQUENCE probe_seq START WITH 8",
+    ]);
+    let script = [
+        sql("ALTER TABLE public.raw OWNER TO root").completes("ALTER TABLE"),
+        sql(r#"ALTER VIEW public.raw_v OWNER TO "root""#).completes("ALTER VIEW"),
+        sql("ALTER SEQUENCE public.probe_seq OWNER TO root").completes("ALTER SEQUENCE"),
+        sql("ALTER TABLE public.raw_v OWNER TO root").completes("ALTER TABLE"),
+        sql("ALTER TABLE public.probe_seq OWNER TO root").completes("ALTER TABLE"),
+        sql("SELECT relname, pg_get_userbyid(relowner) FROM pg_class
+             WHERE relname IN ('raw', 'raw_v', 'probe_seq') ORDER BY relname")
+        .returns(&["probe_seq|root", "raw|root", "raw_v|root"]),
+        sql("SELECT id FROM raw_v").returns(&["7"]),
+        sql("SELECT nextval('probe_seq')").returns(&["8"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2546.
+#[test]
+fn should_validate_restore_owner_confirmation_targets() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE raw (id INT)",
+        "CREATE VIEW raw_v AS SELECT id FROM raw",
+        "CREATE SEQUENCE probe_seq",
+    ]);
+    database.add_login("restore_reader");
+    let script = [
+        sql("GRANT USAGE ON SCHEMA public TO restore_reader").succeeds(),
+        sql("ALTER TABLE public.raw OWNER TO restore_reader").fails("0A000"),
+        sql("ALTER VIEW public.raw_v OWNER TO restore_reader").fails("0A000"),
+        sql("ALTER SEQUENCE public.probe_seq OWNER TO restore_reader").fails("0A000"),
+        sql("ALTER VIEW IF EXISTS public.raw OWNER TO root").fails("42809"),
+        sql("ALTER SEQUENCE IF EXISTS public.raw OWNER TO root").fails("42809"),
+        sql("ALTER TABLE public.absent OWNER TO root").fails("42P01"),
+        sql("ALTER VIEW public.absent OWNER TO root").fails("42P01"),
+        sql("ALTER SEQUENCE public.absent OWNER TO root").fails("42P01"),
+        sql("ALTER TABLE IF EXISTS public.absent OWNER TO root").completes("ALTER TABLE"),
+        sql("ALTER VIEW IF EXISTS public.absent OWNER TO absent_role").completes("ALTER VIEW"),
+        sql("ALTER SEQUENCE IF EXISTS public.absent OWNER TO root").completes("ALTER SEQUENCE"),
+        on("reader", "ALTER TABLE public.raw OWNER TO root")
+            .logged_in_as("restore_reader")
+            .fails("42501"),
+        on("reader", "ALTER VIEW public.raw_v OWNER TO root")
+            .logged_in_as("restore_reader")
+            .fails("42501"),
+        on("reader", "ALTER SEQUENCE public.probe_seq OWNER TO root")
+            .logged_in_as("restore_reader")
+            .fails("42501"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2161.
 #[test]
 fn should_hide_the_internal_table_of_a_materialized_view() {

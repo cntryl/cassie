@@ -70,6 +70,25 @@ fn should_accept_the_session_settings_that_drivers_use() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2546.
+#[test]
+fn should_accept_the_default_tablespace_of_a_restore_preamble() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SET default_tablespace = ''").completes("SET"),
+        sql("SHOW default_tablespace").returns(&[""]),
+        sql("SET default_tablespace = 'elsewhere'").fails("22023"),
+        sql("SELECT current_setting('default_tablespace')").returns(&[""]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2515.
 #[test]
 fn should_reset_a_connection_as_an_asyncpg_pool_does() {

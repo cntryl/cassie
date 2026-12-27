@@ -15,6 +15,26 @@ mod row_store;
 mod typed_lanes;
 mod typed_pages;
 
+/// Stores a row whose directory names its first two fields in reverse order.
+/// Documents read such a row; typed lanes leave it to them.
+fn put_unordered(midge: &Midge, table: &str, id: &str, document: &serde_json::Value) {
+    const ENTRY: usize = 13;
+    let schema = midge.row_schema(table).expect("schema");
+    let mut row = crate::row_blob::encode_row(&schema, document).expect("row");
+    let bitmap = schema.fields.len().div_ceil(8);
+    // Magic, format, version, highest field, bitmap length, bitmaps, field count.
+    let start = 4 + 1 + 4 + 4 + 4 + 2 * bitmap + 4;
+    let (first, second) = row[start..start + 2 * ENTRY].split_at_mut(ENTRY);
+    first.swap_with_slice(second);
+    midge
+        .raw_put(
+            StorageFamily::Data,
+            &Midge::row_key(schema.relation_id, id),
+            &row,
+        )
+        .expect("unordered row");
+}
+
 #[test]
 fn should_reserve_sparse_column_store_json_before_decoding_a_compact_field() {
     // Arrange

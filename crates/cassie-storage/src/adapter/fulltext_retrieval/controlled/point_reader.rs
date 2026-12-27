@@ -79,7 +79,7 @@ impl Midge {
                     .iter()
                     .map(|field| field.normalized_name.clone())
                     .collect::<HashSet<_>>();
-                LaneProof::resolve(&schema, &every)
+                LaneProof::resolve_plain(&schema, &every)
             } else {
                 None
             };

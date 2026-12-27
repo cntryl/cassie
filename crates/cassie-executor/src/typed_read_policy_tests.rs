@@ -62,9 +62,9 @@ fn should_select_the_typed_conversion_for_row_lane_fields() {
 
     // Assert
     assert_eq!(integer_conversion, Some(RowLaneConversion::Native));
-    assert_eq!(date_conversion, Some(RowLaneConversion::Date));
+    assert_eq!(date_conversion, Some(RowLaneConversion::Text));
     assert_eq!(identity_conversion, None);
-    assert_eq!(float_conversion, None);
+    assert_eq!(float_conversion, Some(RowLaneConversion::Native));
 }
 
 #[test]

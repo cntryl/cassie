@@ -185,8 +185,8 @@ pub(super) fn plan_line(
 /// The rows that indexes name for the reader of a statement. Whether it uses
 /// them depends on how many there are, so only `ANALYZE` can tell.
 pub(super) struct NamedRows {
-    /// The count before the statement ran, when an index can name its rows.
-    before: Option<u64>,
+    /// Whether an index can name its rows.
+    possible: bool,
 }
 
 impl NamedRows {
@@ -209,33 +209,46 @@ impl NamedRows {
             controls,
         )?;
         if indexes.is_empty() {
-            return Ok(Self { before: None });
+            return Ok(Self { possible: false });
         }
         plan.try_append(controls, |allocation| {
             let names = allocation.join(indexes.iter().map(String::as_str), ",")?;
             allocation.format(format_args!(" index_candidates={names}"))
         })?;
-        let before = cassie.runtime.snapshot().read_paths.index_candidate_rows;
-        Ok(Self {
-            before: Some(before),
-        })
+        Ok(Self { possible: true })
     }
 
-    /// Appends how many rows the indexes named while the statement ran.
+    /// Appends how many rows the indexes named while the statement ran. When
+    /// it read no others, that is the access path, whatever was planned.
     pub(super) fn append_count(
         &self,
-        runtime: &crate::runtime::RuntimeState,
+        physical: &crate::planner::physical::PhysicalPlan,
         plan: &mut PlanText,
         controls: &cassie_runtime::controls::QueryExecutionControls,
     ) -> Result<(), cassie_runtime::CassieError> {
-        let Some(before) = self.before else {
+        if !self.possible {
             return Ok(());
-        };
-        let rows = runtime.snapshot().read_paths.index_candidate_rows;
+        }
+        let read = &physical.read;
+        if read.access_path == cassie_planner::physical::ReadAccessPath::CollectionScan
+            && controls.read_named_rows_only(&physical.collection)
+        {
+            let planned = text::access_path(
+                read.access_path.as_str(),
+                &read.access_path_reason,
+                read.fallback_reason.as_deref(),
+            );
+            let ran = text::access_path("index_candidates", "rows-named-by-index", None);
+            plan.try_replace(controls, &planned, &ran)?;
+            if let Some(reason) = &read.fallback_reason {
+                let planned = format!("column_fallback_reason={reason}");
+                plan.try_replace(controls, &planned, "column_fallback_reason=none")?;
+            }
+        }
         plan.try_append(controls, |allocation| {
             allocation.format(format_args!(
                 " index_candidate_rows={}",
-                rows.saturating_sub(before)
+                controls.named_rows()
             ))
         })
     }

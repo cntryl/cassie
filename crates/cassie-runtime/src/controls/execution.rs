@@ -287,6 +287,21 @@ impl QueryExecutionControls {
             .record_page_path(path, rows, fallback);
     }
 
+    /// See [`crate::statement::StatementControlState::record_row_choice`].
+    pub fn record_row_choice(&self, table: &str, named: Option<usize>) {
+        self.request.statement().record_row_choice(table, named);
+    }
+
+    #[must_use]
+    pub fn read_named_rows_only(&self, table: &str) -> bool {
+        self.request.statement().read_named_rows_only(table)
+    }
+
+    #[must_use]
+    pub fn named_rows(&self) -> usize {
+        self.request.statement().named_rows()
+    }
+
     #[must_use]
     pub fn ordered_page(&self) -> Option<OrderedPage> {
         self.request.statement().ordered_page()

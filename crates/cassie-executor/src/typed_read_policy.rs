@@ -1,14 +1,14 @@
 //! Typed policy for the row and lane carriers used by read operators.
 
-use cassie_core::types::{row_identity::is_row_identity_column, DataType, Value};
+use cassie_core::types::{row_identity::is_row_identity_column, DataType, ExtendedType, Value};
 
 /// The typed conversion used when a row cursor supplies a field lane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowLaneConversion {
     /// The lane carrier already has the value representation required by the operator.
     Native,
-    /// The stored date lane must be converted into its typed date value.
-    Date,
+    /// The lane holds the stored text, which must be converted into the typed value.
+    Text,
 }
 
 /// Selects the row-lane conversion for a requested field and type.
@@ -22,8 +22,16 @@ pub fn row_lane_conversion(field: &str, data_type: &DataType) -> Option<RowLaneC
         | DataType::Int
         | DataType::BigInt
         | DataType::Boolean
-        | DataType::Text => Some(RowLaneConversion::Native),
-        DataType::Date => Some(RowLaneConversion::Date),
+        | DataType::Float
+        | DataType::Text
+        | DataType::Varchar { .. }
+        | DataType::Char { .. }
+        | DataType::Extended(
+            ExtendedType::Real | ExtendedType::Numeric(_) | ExtendedType::TimestampTz { .. },
+        ) => Some(RowLaneConversion::Native),
+        DataType::Date | DataType::Time | DataType::Timestamp | DataType::Uuid => {
+            Some(RowLaneConversion::Text)
+        }
         _ => None,
     }
 }
@@ -50,7 +58,18 @@ impl ProvenLayout {
         }
         let lanes = schema_fields
             .map(|(name, data_type)| {
-                row_lane_conversion(name, data_type)?;
+                let plain = matches!(
+                    data_type,
+                    DataType::Boolean
+                        | DataType::SmallInt
+                        | DataType::Int
+                        | DataType::BigInt
+                        | DataType::Text
+                        | DataType::Date
+                );
+                if !plain || is_row_identity_column(name) {
+                    return None;
+                }
                 stored_names.iter().position(|stored| stored == name)
             })
             .collect::<Option<Vec<_>>>()?;

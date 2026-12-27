@@ -154,6 +154,12 @@ fn cte_section(
     ))
 }
 
+/// How the statement finds its rows.
+pub(super) fn access_path(path: &str, reason: &str, fallback: Option<&str>) -> String {
+    let fallback = fallback.unwrap_or("none");
+    format!("access_path={path} access_path_reason={reason} fallback_reason={fallback}")
+}
+
 fn read_plan_section(
     cassie: &Cassie,
     physical: &crate::planner::physical::PhysicalPlan,
@@ -177,7 +183,7 @@ fn read_plan_section(
     let selected_index = physical.read.selected_index.as_deref().unwrap_or("none");
     let operators = operators_description(physical, allocation)?;
     allocation.format(format_args!(
-        "collection={} operators={} predicate_pushdown={} projection_pruning={} scan_fields={} limit_pushdown={} scan_limit={} access_path={} access_path_reason={} fallback_reason={} pagination_strategy={} top_k_mode={} early_stop={} projection_shape={} storage_mode={} index_aware={} index={} index_feedback={}",
+        "collection={} operators={} predicate_pushdown={} projection_pruning={} scan_fields={} limit_pushdown={} scan_limit={} {} pagination_strategy={} top_k_mode={} early_stop={} projection_shape={} storage_mode={} index_aware={} index={} index_feedback={}",
         physical.collection,
         operators,
         physical.read.predicate_pushdown,
@@ -185,9 +191,11 @@ fn read_plan_section(
         scan_fields,
         physical.read.scan_limit.is_some(),
         scan_limit,
-        physical.read.access_path.as_str(),
-        physical.read.access_path_reason.as_str(),
-        physical.read.fallback_reason.as_deref().unwrap_or("none"),
+        access_path(
+            physical.read.access_path.as_str(),
+            &physical.read.access_path_reason,
+            physical.read.fallback_reason.as_deref(),
+        ),
         physical.read.pagination_strategy.as_str(),
         physical.top_k.mode.as_str(),
         physical.read.early_stop.as_str(),

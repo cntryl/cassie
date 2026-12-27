@@ -147,7 +147,11 @@ rows in the same way.
 How many rows the index names is only known when the statement runs. When they
 are too many for the size of the table, the table is scanned. `EXPLAIN` lists the
 indexes as `index_candidates=`, and `EXPLAIN ANALYZE` adds how many rows they
-named as `index_candidate_rows=`. The counters `read_paths.index_candidate_reads`
+named as `index_candidate_rows=`, counted for that statement alone. When the
+statement read only the named rows of its table, `EXPLAIN ANALYZE` reports
+`access_path=index_candidates access_path_reason=rows-named-by-index
+fallback_reason=none` in place of the planned path. Plain `EXPLAIN` runs nothing
+and keeps the planned path. The counters `read_paths.index_candidate_reads`
 and `read_paths.index_candidate_rows` add these up. Such a read does not count as
 a collection scan. Evidence:
 [`indexed_row_reads.rs`](../crates/cassie-e2e/tests/sql_queries/predicates/indexed_row_reads.rs)

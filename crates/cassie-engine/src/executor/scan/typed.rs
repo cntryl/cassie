@@ -400,13 +400,15 @@ impl<'a> TypedScanStream<'a> {
             .ok_or_else(|| QueryError::General("lane reused".to_owned()))?;
             match raw {
                 RawLanes::Bool { .. } => profile.boolean = profile.boolean.saturating_add(rows),
-                RawLanes::I64 { .. } => profile.numeric = profile.numeric.saturating_add(rows),
+                RawLanes::I64 { .. } | RawLanes::F64 { .. } => {
+                    profile.numeric = profile.numeric.saturating_add(rows);
+                }
                 _ => {}
             }
             columns.push(match row_lane_conversion(name, data_type) {
-                Some(RowLaneConversion::Date) => {
+                Some(RowLaneConversion::Text) => {
                     profile.values = profile.values.saturating_add(rows);
-                    lanes::date_column(self.controls, data_type, &raw)?
+                    lanes::text_column(self.controls, data_type, &raw)?
                 }
                 Some(RowLaneConversion::Native) => {
                     crate::executor::typed_batch::Column::from_lanes(self.controls, data_type, raw)?

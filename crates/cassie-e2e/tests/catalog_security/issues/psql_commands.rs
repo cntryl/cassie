@@ -41,6 +41,8 @@ fn has(listed: &[String], name: &str) -> bool {
 fn should_list_databases_as_well_as_tablespaces_as_psql_asks() {
     // Arrange
     let fixture = sql_fixture("psql-databases", &[]);
+    // As in a server, this registers the default database.
+    fixture.cassie.startup().expect("startup");
 
     // Act
     let databases = listed(&fixture, LIST_DATABASES, 0);

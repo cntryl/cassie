@@ -1,6 +1,6 @@
 //! A stored DATE column converts each distinct text once and reads as a
 //! dictionary of the converted values, however many distinct dates it holds.
-use super::lanes::date_column;
+use super::lanes::text_column;
 use crate::config::CassieRuntimeLimits;
 use crate::types::lanes::{LaneValidity, RawLanes};
 use crate::types::{DataType, Value};
@@ -43,7 +43,7 @@ fn should_read_many_distinct_dates_as_a_dictionary_with_the_converted_values() {
     let (raw, texts) = raw(1_000, 9);
 
     // Act
-    let column = date_column(&controls, &DataType::Date, &raw).expect("date column");
+    let column = text_column(&controls, &DataType::Date, &raw).expect("date column");
     let cells = (0..column.len())
         .map(|lane| {
             column
@@ -82,7 +82,7 @@ fn should_resolve_lanes_for_a_fully_valid_date_column_of_many_dates() {
     };
 
     // Act
-    let column = date_column(&controls, &DataType::Date, &raw).expect("date column");
+    let column = text_column(&controls, &DataType::Date, &raw).expect("date column");
 
     // Assert
     assert!(column.lanes().is_some());

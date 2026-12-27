@@ -174,7 +174,7 @@ impl Cassie {
                             .format(format_args!(" graph_reads={}", report.deltas.graph.text()))
                     })?;
                 }
-                named_rows.append_count(&self.runtime, &mut plan, controls)?;
+                named_rows.append_count(&physical, &mut plan, controls)?;
                 structured = structured.try_with_analyze_with(controls, |allocation| {
                     structured_analyze(&physical, &report, allocation)
                 })?;

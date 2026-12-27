@@ -113,6 +113,7 @@ pub(in crate::executor::execution) fn rows_to_read(
                         && (rows <= FEW as u64 || !names_one_row(cassie, table, filter))
                 })
     {
+        controls.record_row_choice(table, None);
         return Ok(every_row);
     }
     let candidates = search(
@@ -155,6 +156,7 @@ pub(in crate::executor::execution) fn rows_to_read(
             Ok(rows)
         },
     )?;
+    controls.record_row_choice(table, candidates.as_ref().map(|rows| rows.ids.len()));
     let Some(candidates) = candidates else {
         return Ok(every_row);
     };
@@ -176,10 +178,12 @@ pub(in crate::executor::execution) fn named_by_indexes(
     if !is_readable_by_id(cassie, table)
         || !cassie.reads_one_statement_view(session, table, controls)
     {
+        controls.record_row_choice(table, None);
         return Ok(None);
     }
     let cost = Reader::Rows.fetch_cost();
     let candidates = candidates_for(cassie, session, table, filter, cost, controls)?;
+    controls.record_row_choice(table, candidates.as_ref().map(|rows| rows.ids.len()));
     Ok(candidates.map(|candidates| named_rows(cassie, table, candidates)))
 }
 

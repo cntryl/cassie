@@ -437,6 +437,48 @@ fn should_name_the_access_path_that_ran_in_explain_analyze() {
 
 /// Refs #1869.
 #[test]
+fn should_keep_the_scan_path_when_the_statement_also_reads_the_whole_table() {
+    // Arrange
+    let fixture = orders("mixed-access-path");
+
+    // Act
+    let plan = text_of(&fixture.rows(
+        "EXPLAIN ANALYZE SELECT id FROM o WHERE id + 0 > 990 AND tenant_id = 99 AND \
+         status = (SELECT status FROM o WHERE id = 470 AND tenant_id = 99)",
+    ));
+
+    // Assert
+    assert!(!plan.contains("access_path=index_candidates"), "{plan}");
+}
+
+/// Refs #1859.
+#[test]
+fn should_read_at_most_one_row_for_a_key_that_no_other_condition_matches() {
+    // Arrange
+    let fixture = orders("key-lookup-misses");
+
+    // Act
+    let results = [
+        "tenant_id = 99 AND id = 4700 AND status = 'open'",
+        "tenant_id = 7 AND id = 470 AND status = 'open'",
+        "status = 'closed' AND id = 470 AND tenant_id = 99",
+        "id = 470 AND id = 471 AND tenant_id = 99",
+        "id = NULL AND tenant_id = 99",
+    ]
+    .map(|filter| {
+        let sql = format!("SELECT id FROM o WHERE {filter}");
+        measured(&fixture, [SCANNED, NAMED], &sql)
+    });
+
+    // Assert
+    for (rows, [scanned, named]) in results {
+        assert_eq!(rows, integers(&[]));
+        assert!(scanned + named <= 1, "{scanned} + {named} rows");
+    }
+}
+
+/// Refs #1869.
+#[test]
 fn should_not_read_rows_for_a_plain_explain() {
     // Arrange
     let fixture = orders("plain-explain");

@@ -83,7 +83,7 @@ fn dependents(catalog: &Catalog, source: &str) -> Vec<String> {
 
 /// Refs #2068. Only one relation qualifies, regardless of catalog size.
 #[test]
-fn should_avoid_rewalking_unrelated_indexes_and_projections_on_a_repeated_write() {
+fn should_skip_unrelated_catalog_entries_on_repeated_writes() {
     // Arrange
     let catalog = catalog();
     for table in ["a", "b", "c"] {
@@ -122,7 +122,7 @@ fn should_avoid_rewalking_unrelated_indexes_and_projections_on_a_repeated_write(
 
 /// Refs #2068.
 #[test]
-fn should_keep_projection_routing_current_across_rename_and_detached_catalog_edits() {
+fn should_isolate_projection_routes_when_a_detached_catalog_is_edited_during_rename() {
     // Arrange
     let source = catalog();
     source.register_projection_metadata(projection("z", TABLE));
@@ -195,7 +195,7 @@ fn should_keep_older_index_definitions_in_the_raw_list_only() {
     let catalog = catalog();
     let mut stale = index("legacy", "owner");
     stale.predicate =
-        Some(serde_json::to_string(&cassie_sql::ast::Expr::BoolLiteral(true)).unwrap());
+        Some(serde_json::to_string(&cassie_sql::ast::Expr::<()>::BoolLiteral(true)).unwrap());
     catalog.register_index(stale);
 
     // Act
@@ -217,7 +217,7 @@ fn should_keep_older_index_definitions_in_the_raw_list_only() {
 
 /// Refs #2068.
 #[test]
-fn should_keep_raw_index_membership_separate_from_query_filtering_and_aliases() {
+fn should_resolve_raw_index_membership_given_qualified_aliases() {
     // Arrange
     let catalog = catalog();
     let mut other = index("other_idx", "id");

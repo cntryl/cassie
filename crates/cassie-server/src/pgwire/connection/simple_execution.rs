@@ -358,11 +358,15 @@ fn execute_on_worker(
 
     let (result, controls) =
         cassie.execute_admitted_pgwire_sql_with_spill(session, query, admission, offer)?;
-    if let PreparedPortalOutput::Fitted(result) = &result {
+    // Native pages still execute as this operation. Keep its transaction and
+    // registration alive until the last page, then commit in finish_query.
+    let committed = if let PreparedPortalOutput::Fitted(result) = &result {
         session.statement_completed(result.affected_rows());
-    }
-    let committed = (finishes_query && transactions::commits_on_statement_worker(session))
-        .then(|| cassie.commit_transaction_with_controls(session, &controls));
+        (finishes_query && transactions::commits_on_statement_worker(session))
+            .then(|| cassie.commit_transaction_with_controls(session, &controls))
+    } else {
+        None
+    };
     cassie.end_temporary_transaction(session);
     Ok((result, (controls, committed)))
 }

@@ -234,6 +234,22 @@ impl Resolver<'_> {
         known
     }
 
+    /// The distinct values of two columns that are compared. Without statistics
+    /// one of them is taken for the key of the smaller table, so that a table
+    /// with a join condition comes before one that has none.
+    fn distinct_values(&self, left: ColumnInput, right: ColumnInput) -> (u64, u64) {
+        let rows = |column: ColumnInput| {
+            self.stats[column.relation].map_or(1, |stats| stats.row_count.max(1))
+        };
+        match (left.ndv, right.ndv) {
+            (None, None) => {
+                let key = rows(left).min(rows(right));
+                (key, key)
+            }
+            (left, right) => (left.unwrap_or(1), right.unwrap_or(1)),
+        }
+    }
+
     fn equalities<A>(&mut self, expr: &Expr<A>, equalities: &mut Vec<EqualityInput>) {
         match expr {
             Expr::Binary {
@@ -256,10 +272,8 @@ impl Resolver<'_> {
                 let (Some(left), Some(right)) = (self.column(left), self.column(right)) else {
                     return;
                 };
-                let (Some(left_ndv), Some(right_ndv)) = (left.ndv, right.ndv) else {
-                    return;
-                };
                 if left.relation != right.relation {
+                    let (left_ndv, right_ndv) = self.distinct_values(left, right);
                     equalities.push(EqualityInput {
                         left: left.relation,
                         right: right.relation,
@@ -273,6 +287,10 @@ impl Resolver<'_> {
     }
 }
 
+/// Later writes change the number of rows and not the field statistics. They
+/// are used until the number has changed by this factor.
+const MOST_OUTDATED: u64 = 2;
+
 fn field_ndv(stats: &CollectionCardinalityStats, name: &str) -> Option<u64> {
     let field = stats.fields.get(name)?;
     (stats.hydrated
@@ -280,8 +298,16 @@ fn field_ndv(stats: &CollectionCardinalityStats, name: &str) -> Option<u64> {
         && (field.sample_count > 0 || field.confidence > 0)
         && field.distinct_count > 0
         && field.distinct_count <= field.non_null_count
-        && field.non_null_count == stats.row_count
+        && field.non_null_count <= stats.row_count.saturating_mul(MOST_OUTDATED)
+        && stats.row_count <= field.non_null_count.saturating_mul(MOST_OUTDATED)
         && field.null_count == 0
         && field.missing_count == 0)
-        .then_some(field.distinct_count)
+        .then(|| {
+            // Every new row of a unique column has a new value.
+            if field.distinct_count == field.non_null_count {
+                stats.row_count
+            } else {
+                field.distinct_count.min(stats.row_count)
+            }
+        })
 }

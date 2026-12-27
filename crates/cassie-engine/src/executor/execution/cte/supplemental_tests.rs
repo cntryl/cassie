@@ -93,6 +93,7 @@ fn should_preserve_fresh_cte_alias_capacity_at_old_new_admission() {
     }
 }
 
+/// Refs #2082.
 #[test]
 fn should_preserve_multiple_cte_reference_context_independence() {
     // Arrange
@@ -104,11 +105,15 @@ fn should_preserve_multiple_cte_reference_context_independence() {
         // Act
         let copy = context.copy(&controls).expect("independent context copy");
         let after = controls.current_query_memory_bytes();
-        let mut removed = context.remove("c").expect("original relation");
-        removed.rows[0][0].1 = Value::Int64(99);
+        let removed = context.remove("c").expect("original relation");
+        let is_shared = std::sync::Arc::ptr_eq(&removed, &copy["c"]);
         drop(removed);
         // Assert
         assert!(after > before);
+        assert!(
+            is_shared,
+            "a copy of the namespace holds no copy of the rows"
+        );
         assert_eq!(copy["c"].rows[0][0].1, Value::Int64(7));
         assert_eq!(output[0].entries()[0].1, Value::Int64(7));
         drop(context);
@@ -196,15 +201,10 @@ fn should_preserve_recursive_union_all_cleanup_at_empty_seed_or_depth_failure() 
 fn should_release_cte_copy_attempts_after_control_failure() {
     // Arrange
     let row = vec![("n".into(), Value::String("x".repeat(4096)))];
-    let relation = CteRelation {
-        rows: vec![row],
-        fields: vec![],
-        _rows_memory: None,
-        _fields_memory: None,
-    };
+    let rows = vec![row];
     let denied = controls(128);
     // Act
-    let result = relation.copy(&denied);
+    let result = RetainedRows::copy(&rows, &denied);
     // Assert
     assert!(matches!(
         result.map_err(cassie_runtime::CassieError::from),
@@ -219,9 +219,7 @@ fn should_release_cte_copy_attempts_after_control_failure() {
     );
     handle.cancel();
     assert!(matches!(
-        relation
-            .copy(&canceled)
-            .map_err(cassie_runtime::CassieError::from),
+        RetainedRows::copy(&rows, &canceled).map_err(cassie_runtime::CassieError::from),
         Err(cassie_runtime::CassieError::QueryCanceled)
     ));
     assert_eq!(canceled.current_query_memory_bytes(), 0);
@@ -235,9 +233,7 @@ fn should_release_cte_copy_attempts_after_control_failure() {
             .expect("one second before the test clock"),
     );
     assert!(matches!(
-        relation
-            .copy(&expired)
-            .map_err(cassie_runtime::CassieError::from),
+        RetainedRows::copy(&rows, &expired).map_err(cassie_runtime::CassieError::from),
         Err(cassie_runtime::CassieError::DeadlineExceeded)
     ));
     assert_eq!(expired.current_query_memory_bytes(), 0);

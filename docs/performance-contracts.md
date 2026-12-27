@@ -386,7 +386,39 @@ under #769 CON-05.
 
 `EXPLAIN` must identify scans, ordering, filters, estimates, join order and algorithm, legality barriers, fallback reasons, and memory bounds relevant to the selected tree.
 
-Inner-join planning selects the exact minimum-cost relation order through eight relations and uses deterministic greedy expansion above eight. For five through eight relations with no usable distinct-count selectivity, the planner orders positive row counts directly. It preserves lexical and input-order ties, including when all costs saturate. The other exact cases continue to enumerate candidate orders. The `exhaustive` EXPLAIN label continues to describe exact order selection. Outer, full, cross, lateral, and correlated dependencies remain explicit legality barriers unless a semantics-preserving proof applies. Missing statistics use a stable conservative fallback, so identical schema and statistics snapshots produce identical plans and reusable plan-cache entries.
+Inner-join planning selects the exact minimum-cost relation order through eight relations and uses deterministic greedy expansion above eight. For five through eight relations without an eligible join equality, the planner orders positive row counts directly. It preserves lexical and input-order ties, including when all costs saturate. The other exact cases continue to enumerate candidate orders. The `exhaustive` EXPLAIN label continues to describe exact order selection. Outer, full, cross, lateral, and correlated dependencies remain explicit legality barriers unless a semantics-preserving proof applies. Missing statistics use a stable conservative fallback, so identical schema and statistics snapshots produce identical plans and reusable plan-cache entries.
+
+### Reads that the surrounding query narrows
+
+- **Views, derived tables and `WITH` queries (#2034).** A condition of the outer
+  `WHERE` that only compares output columns with constants is also applied inside
+  the body, where it can name rows through an index. The outer query still applies
+  it. The body is left alone when it has `LIMIT`, `OFFSET`, `DISTINCT ON`, `GROUP
+  BY`, `HAVING`, an aggregate, a window function, a set operation or a volatile
+  function. A `WITH` query is narrowed when it is the last one, is not
+  `MATERIALIZED`, and the source of the query is its only reader. A `LIMIT` of a
+  query without a filter or an order ends the reading of a body that has none.
+- **Joins on expressions (#2039).** In a join without an equality of two columns,
+  each side of an equality of expressions, such as `lower(a.x) = lower(b.x)`, is
+  computed once per row, and the whole condition is evaluated for the pairs that it
+  leaves. `last_strategy` is `hash`. The join compares every pair when an expression
+  is volatile, has a subquery or fails for a row, or when the values are not of one
+  comparable kind.
+- **`LATERAL` (#2006).** A lateral subquery reads its source once for all outer
+  rows, or by key when an index leads with the compared column, as a correlated
+  subquery in an expression does. It runs for each outer row when it is volatile, has
+  a subquery of its own, returns an outer column of type `json`, `jsonb`, `char(n)` or
+  an array, or gives a table that the outer query also reads an alias (`FROM l, LATERAL
+  (SELECT ... FROM l k ...)`).
+- **Joined writes (#2033).** `UPDATE ... FROM`, `DELETE ... USING`, `MERGE` and
+  writes with a subquery run their source first. When the condition compares a target
+  column with constants or with a source column of the same type, indexes name the
+  target rows, and no others are read. The statement scans the target when no index
+  covers such a condition, when the source has more than 4,096 different keys, and for
+  `WHEN NOT MATCHED BY SOURCE`, which can reach any row.
+- **Small tables.** Reading a few columns of a table with fewer than 1,024 rows is
+  faster than an index. An equality for each column of a unique index still uses the
+  index when the table has more than 64 rows.
 
 ### Ordered pages from scalar indexes
 
@@ -450,8 +482,12 @@ fallback even when its field statistics cannot support selectivity. Quoted
 relation and field spellings retain their supported identity.
 
 An NDV (distinct-value count) estimate requires a hydrated collection and a
-measured, non-stale field with `0 < distinct_count <= non_null_count == row_count`
-and no NULL or missing cells. Unsupported or ambiguous fields and expressions
+measured, non-stale field with `0 < distinct_count <= non_null_count` and no NULL
+or missing cells. Writes change the row count and not the field statistics, which
+stay usable until the two counts differ by more than a factor of two. When neither
+column of an equality has an estimate, the planner takes one for the key of the
+smaller table, so an ordinary write does not put a product of unconnected tables
+before a connected one. Unsupported or ambiguous fields and expressions
 decline that estimate. Only bare qualified-column equalities under `AND` are
 eligible; `OR`, casts, functions, and `WHERE` selectivity do not supply join
 reductions. Each equality retains the complete dependencies of its original
@@ -470,7 +506,8 @@ NDV. Duplicate, correlated and cyclic equalities are not multiplied. The cost
 sums estimated intermediate rows; a cheaper Cartesian prefix remains legal.
 Both bounded exhaustive enumeration and greedy expansion use this heuristic,
 with deterministic lexical ties. Exhaustive enumeration reuses the checked
-score of each shared prefix as it extends candidate orders. Greedy expansion
+score of each shared prefix as it extends candidate orders, and leaves a prefix
+that already costs more than the best complete order. Greedy expansion
 scores each candidate prefix independently. No predicate, row limit, admission
 decision, or publication guarantee is decided by an estimate.
 

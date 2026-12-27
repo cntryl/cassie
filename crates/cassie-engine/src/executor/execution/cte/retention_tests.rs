@@ -277,7 +277,7 @@ pub(super) fn after_copy_row() {
 }
 
 #[test]
-fn should_release_partial_context_copy_when_canceled_after_first_row() {
+fn should_release_partial_row_copy_when_canceled_after_first_row() {
     // Arrange
     let handle = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
@@ -306,7 +306,7 @@ fn should_release_partial_context_copy_when_canceled_after_first_row() {
     let before = controls.current_query_memory_bytes();
     COPY_CANCELLATION.with_borrow_mut(|target| *target = Some(handle));
     // Act
-    let result = context.copy(&controls);
+    let result = RetainedRows::copy(&context["c"].rows, &controls);
     // Assert
     assert!(matches!(
         result.map_err(cassie_runtime::CassieError::from),

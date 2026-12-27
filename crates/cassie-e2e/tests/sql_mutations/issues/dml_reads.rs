@@ -3,8 +3,10 @@
 
 use crate::support_sql_fixture::{sql_fixture, SqlFixture};
 
-const SMALL: i32 = 20;
-const LARGE: i32 = 500;
+/// A write rebuilds the row hashes of a smaller table at once, which reads all of
+/// its rows whatever the write itself has read.
+const SMALL: i32 = 1_100;
+const LARGE: i32 = 2_500;
 
 /// `t` holds `rows` rows. `k` equals the key and has its own index.
 fn table_of(rows: i32) -> SqlFixture {
@@ -118,7 +120,7 @@ fn should_read_only_the_keyed_row_of_a_write_with_a_subquery() {
 #[test]
 fn should_keep_the_results_of_joined_writes_over_own_changes() {
     // Arrange
-    let fixture = table_of(SMALL);
+    let fixture = table_of(20);
     for sql in [
         "INSERT INTO src VALUES (3, 30), (NULL, 90), (900, 9)",
         "BEGIN",

@@ -7,7 +7,7 @@ use crate::executor::semantic::SemanticKey;
 
 /// A `SemanticKey` caches its text and so cannot be the key of a `HashMap`.
 /// The entries are found by its hash instead.
-pub(super) struct ByHash<T> {
+pub(in crate::executor::execution) struct ByHash<T> {
     state: RandomState,
     last: HashMap<u64, usize>,
     entries: Vec<Entry<T>>,
@@ -21,7 +21,7 @@ struct Entry<T> {
 }
 
 impl<T> ByHash<T> {
-    pub(super) fn new() -> Self {
+    pub(in crate::executor::execution) fn new() -> Self {
         Self {
             state: RandomState::new(),
             last: HashMap::new(),
@@ -29,12 +29,16 @@ impl<T> ByHash<T> {
         }
     }
 
-    pub(super) fn get(&self, key: &SemanticKey) -> Option<&T> {
+    pub(in crate::executor::execution) fn get(&self, key: &SemanticKey) -> Option<&T> {
         self.position(self.state.hash_one(key), key)
             .map(|position| &self.entries[position].value)
     }
 
-    pub(super) fn get_or_insert(&mut self, key: SemanticKey, value: impl FnOnce() -> T) -> &mut T {
+    pub(in crate::executor::execution) fn get_or_insert(
+        &mut self,
+        key: SemanticKey,
+        value: impl FnOnce() -> T,
+    ) -> &mut T {
         let hash = self.state.hash_one(&key);
         let position = self.position(hash, &key).unwrap_or_else(|| {
             let position = self.entries.len();

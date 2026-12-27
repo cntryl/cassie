@@ -2,6 +2,7 @@ use super::super::{
     build_logical_plan_in_context, build_logical_plan_in_session, execute_plan_with_parameter_oids,
     plan_execution_env_with_binding_context,
 };
+use super::source_narrowing::{narrow, Narrowing};
 use super::{
     batch, finalize_source_batches, schema_text_fields, source_rows::project_rows_to_schema,
     CteContext, QueryError, SourceExecution, SourceExecutionEnv,
@@ -12,6 +13,7 @@ pub(super) fn execute_view_source(
     name: &str,
     view: &crate::catalog::ViewMeta,
     qualify: bool,
+    needs: (Option<Narrowing<'_>>, Option<usize>),
 ) -> SourceExecution {
     let parsed = env
         .cassie
@@ -19,7 +21,7 @@ pub(super) fn execute_view_source(
         .map_err(|error| QueryError::General(error.to_string()))?;
     crate::sql::definition_guard::view(view).map_err(QueryError::Cassie)?;
     let stored_context = stored_view_context(env, &parsed, view);
-    let (logical, stored_functions) = if let Some(context) = &stored_context {
+    let (mut logical, stored_functions) = if let Some(context) = &stored_context {
         let all_functions = env.cassie.catalog.list_functions();
         let mut functions = crate::catalog::function_resolution::functions_for_scope(
             &all_functions,
@@ -53,6 +55,11 @@ pub(super) fn execute_view_source(
             None,
         )
     };
+    let names = || {
+        let fields = view.schema.fields.iter();
+        fields.map(|field| field.name.clone()).collect()
+    };
+    narrow(&mut logical, names, needs, &env.cassie.catalog);
     let mut view_cte_context = CteContext::new();
     let rows = if let Some(functions) = &stored_functions {
         let context = stored_context.expect("stored view function scope");

@@ -370,8 +370,10 @@ fn should_accept_either_measurement_signal_for_distinct_statistics() {
     }
 }
 
+/// Refs #2057. One value in every row, as these statistics say, would put the
+/// unconnected tables first.
 #[test]
-fn should_decline_unusable_field_statistics_without_discarding_base_counts() {
+fn should_take_a_column_for_a_key_when_its_statistics_are_unusable() {
     // Arrange
     type Mutation = fn(&mut CollectionCardinalityStats);
     let cases: [(&str, Mutation); 9] = [
@@ -398,9 +400,9 @@ fn should_decline_unusable_field_statistics_without_discarding_base_counts() {
                 field.missing_count = 1;
             }
         }),
-        ("inconsistent", |stats| {
+        ("outdated", |stats| {
             for field in stats.fields.values_mut() {
-                field.non_null_count = stats.row_count - 1;
+                field.non_null_count = stats.row_count * 3;
             }
         }),
         ("zero distinct", |stats| {
@@ -417,14 +419,14 @@ fn should_decline_unusable_field_statistics_without_discarding_base_counts() {
 
     // Act
     for (label, mutate) in cases {
-        let mut stats = fixture::star_stats(true);
+        let mut stats = fixture::star_stats(false);
         for collection in stats.values_mut() {
             mutate(collection);
         }
         let order = planned_order(STAR, &stats);
 
         // Assert
-        assert_eq!(order, ["a", "b", "c"], "{label}");
+        assert_eq!(order, ["a", "c", "b"], "{label}");
     }
 }
 

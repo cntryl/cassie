@@ -233,7 +233,11 @@ fn enumerate_join_order(inputs: &inputs::JoinInputs) -> Vec<usize> {
         {
             return row_count_order(inputs);
         }
-        let mut best = None;
+        // The orders that cost more than a good one are left early.
+        let mut best = (count >= 5).then(|| {
+            let first = greedy_order(inputs);
+            (join_order_cost(&first, inputs), first)
+        });
         enumerate_permutations(
             &mut Vec::with_capacity(count),
             &mut vec![false; count],
@@ -302,6 +306,13 @@ fn enumerate_permutations(
         }
         used[index] = true;
         let next_score = score.and_then(|score| score.extend(current, index, inputs));
+        let is_worse = next_score
+            .zip(best.as_ref())
+            .is_some_and(|(score, (best_cost, _))| score.total > *best_cost);
+        if is_worse {
+            used[index] = false;
+            continue;
+        }
         current.push(index);
         enumerate_permutations(current, used, inputs, next_score, best);
         current.pop();

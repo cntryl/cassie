@@ -193,6 +193,72 @@ fn should_keep_the_order_of_a_body_as_well_as_an_outer_filter() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2039, #2006. The answers are those of `PostgreSQL` 19.
+#[test]
+fn should_compare_expressions_as_well_as_lateral_keys_like_sql_does() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE l (id INT PRIMARY KEY, c CHAR(5), t TEXT, f DOUBLE PRECISION, n NUMERIC)",
+        "CREATE TABLE r (id INT PRIMARY KEY, c CHAR(3), t TEXT, f DOUBLE PRECISION, n NUMERIC)",
+        "INSERT INTO l VALUES (1,'a','a','NaN',1.0),(2,'a ','a ','0',1.00),(3,'B','B','-0','NaN')",
+        "INSERT INTO r VALUES (1,'a','a','NaN',1.000),(2,'b','a ','-0',1e2),(3,NULL,'b','0','NaN')",
+    ]);
+    let script = [
+        sql(
+            "SELECT l.id, r.id FROM l JOIN r ON coalesce(l.c, 'z') = coalesce(r.c, 'z') \
+             ORDER BY 1, 2",
+        )
+        .returns(&["1|1", "2|1"]),
+        sql("SELECT l.id, r.id FROM l JOIN r ON lower(l.t) = lower(r.t) ORDER BY 1, 2")
+            .returns(&["1|1", "2|2", "3|3"]),
+        sql("SELECT l.id, r.id FROM l JOIN r ON l.f + 0 = r.f + 0 ORDER BY 1, 2")
+            .returns(&["1|1", "2|2", "2|3", "3|2", "3|3"]),
+        sql("SELECT l.id, r.id FROM l JOIN r ON l.n * 1 = r.n * 1.000 ORDER BY 1, 2")
+            .returns(&["1|1", "2|1", "3|3"]),
+        sql(
+            "SELECT l.id, r.id FROM l LEFT JOIN r ON l.id % 2 = r.id % 3 AND r.id > 1 \
+             ORDER BY 1, 2",
+        )
+        .returns(&["1|NULL", "2|3", "3|NULL"]),
+        sql("SELECT l.id, r.id FROM l FULL JOIN r ON lower(l.t) = upper(r.t) ORDER BY 1, 2")
+            .returns(&["1|NULL", "2|NULL", "3|NULL", "NULL|1", "NULL|2", "NULL|3"]),
+        sql("SELECT l.id, r.id FROM l JOIN r ON 1 / (l.id - 2) = r.id + 0").fails("22012"),
+        sql("SELECT l.id, x.id FROM l LEFT JOIN LATERAL \
+             (SELECT r.id FROM r WHERE r.id > l.id ORDER BY r.id LIMIT 1) x ON true ORDER BY 1")
+        .returns(&["1|2", "2|3", "3|NULL"]),
+        sql(
+            "SELECT l.id, x.id FROM l, LATERAL (SELECT r.id FROM r WHERE r.f = l.f) x \
+             ORDER BY 1, 2",
+        )
+        .returns(&["1|1", "2|2", "2|3", "3|2", "3|3"]),
+        sql(
+            "SELECT l.id, x.c FROM l, LATERAL (SELECT count(*) AS c FROM r WHERE r.n = l.n) x \
+             ORDER BY 1",
+        )
+        .returns(&["1|1", "2|1", "3|1"]),
+        sql(
+            "SELECT l.id, x.v FROM l, LATERAL (SELECT k.t AS v FROM l k WHERE k.id = l.id) x \
+             ORDER BY 1",
+        )
+        .returns(&["1|a", "2|a ", "3|B"]),
+        sql(
+            "SELECT l.id, x.v FROM l, LATERAL (SELECT k.id AS v FROM l k WHERE k.id = l.id + 1) x \
+             ORDER BY 1",
+        )
+        .returns(&["1|2", "2|3"]),
+        sql("CREATE SEQUENCE calls").succeeds(),
+        sql("SELECT l.id, x.v FROM l, \
+             LATERAL (SELECT nextval('calls') AS v FROM r WHERE r.id = l.id) x ORDER BY 1")
+        .returns(&["1|1", "2|2", "3|3"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2054. Zones and patterns that come from a column apply row by row.
 #[test]
 fn should_apply_the_time_zone_as_well_as_pattern_of_each_row() {

@@ -264,7 +264,7 @@ pub(super) fn add(name: &str, names: &mut Vec<String>) {
 }
 
 /// Whether `test` holds for one of the outermost expressions of `select`.
-pub(super) fn any_expression(
+pub(in crate::executor::execution) fn any_expression(
     select: &SelectStatement,
     test: &mut impl FnMut(&Expr) -> bool,
 ) -> bool {
@@ -278,7 +278,7 @@ pub(super) fn any_expression(
 }
 
 /// Whether a query contains a subquery anywhere.
-pub(super) fn has_subquery(select: &SelectStatement) -> bool {
+pub(in crate::executor::execution) fn has_subquery(select: &SelectStatement) -> bool {
     any_expression(select, &mut |expression| expression.contains_subquery())
         || bounds(select).any(Expr::contains_subquery)
         || samples_by_subquery(&select.source)

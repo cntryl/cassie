@@ -101,6 +101,12 @@ pub(in crate::executor::execution) fn execute_merge(
     let folded_statement =
         prepare_merge_statement(&scope, statement, join, &schema, &outer_qualifiers)?;
     let statement = &folded_statement;
+    let target = JoinedTarget::new(
+        &statement.table,
+        &qualifier,
+        &schema,
+        Some(&statement.source),
+    );
     let targets = if let Some(admitted) = admitted {
         current_target_rows(
             &ExecutionScope { controls, ..scope },
@@ -108,14 +114,8 @@ pub(in crate::executor::execution) fn execute_merge(
             &admitted.ids,
         )?
     } else {
-        target_rows(&scope, &statement.table)?
+        unadmitted_target_rows(&scope, statement, &target, source)?
     };
-    let target = JoinedTarget::new(
-        &statement.table,
-        &qualifier,
-        &schema,
-        Some(&statement.source),
-    );
     let prepared_row_subqueries = prepare_merge_row_subqueries(&scope, statement, &target, source)?;
     let returning_schema = joined_returning_schema(
         &schema,
@@ -157,6 +157,24 @@ pub(in crate::executor::execution) fn execute_merge(
         run.apply_initial_pairs()?;
     }
     run.finish()
+}
+
+/// The target rows that a clause of `statement` can apply to.
+pub(super) fn unadmitted_target_rows(
+    scope: &ExecutionScope<'_>,
+    statement: &MergeStatement,
+    target: &JoinedTarget<'_>,
+    source: &SourceRows,
+) -> Result<Vec<BatchRow>, QueryError> {
+    let reaches_unmatched = statement
+        .clauses
+        .iter()
+        .any(|clause| clause.kind == MergeMatch::NotMatchedBySource);
+    if reaches_unmatched {
+        target_rows(scope, &statement.table)
+    } else {
+        super::dml_target_rows::matching_target_rows(scope, target, source, Some(&statement.on))
+    }
 }
 
 /// Whether the foreign keys of `table` lead back to it, through other tables

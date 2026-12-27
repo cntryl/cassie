@@ -35,12 +35,15 @@ mod source_search_context;
 pub(in crate::executor::execution) use source_search_context::{
     condition_settings, stored_table_context, WriteSearch,
 };
+#[path = "source_narrowing.rs"]
+mod source_narrowing;
 #[path = "source_series.rs"]
 mod source_series;
 #[path = "source_set_function.rs"]
 pub(super) mod source_set_function;
 #[path = "source_set_names.rs"]
 mod source_set_names;
+pub(super) use source_narrowing::narrow_cte;
 #[path = "source_shortcuts.rs"]
 mod source_shortcuts;
 #[path = "source_table_function.rs"]
@@ -220,6 +223,8 @@ pub(super) struct SourceRowScope<'a> {
     pub(super) inputs: Option<&'a source_join::JoinInputs<'a>>,
     /// The keys that rows of this source need to find a match.
     pub(super) keys: Option<&'a source_join::MatchingKeys<'a>>,
+    /// What the plan needs of a source that is a single relation.
+    narrowing: Option<source_narrowing::Narrowing<'a>>,
 }
 
 impl<'a> SourceRowScope<'a> {
@@ -259,7 +264,7 @@ pub(super) fn execute_query_source_in_scope(
             Ok((batches, text_fields))
         }
         QuerySource::Collection(name) => {
-            execute_collection_source(env, name, qualify, row_budget, traversal)
+            execute_collection_source(env, name, qualify, row_budget, traversal, scope.narrowing)
         }
         QuerySource::TableSample {
             source,
@@ -300,7 +305,8 @@ pub(super) fn execute_query_source_in_scope(
             } else {
                 scope.enclosing
             };
-            execute_subquery_source(env, cte_context, alias, select, outer)
+            let needs = (scope.narrowing, row_budget);
+            execute_subquery_source(env, cte_context, alias, select, outer, needs)
         }
         QuerySource::Join {
             left,
@@ -352,6 +358,7 @@ fn execute_collection_source(
     qualify: bool,
     row_budget: Option<usize>,
     traversal: cassie_storage::adapter::RowTraversal<'_>,
+    narrowing: Option<source_narrowing::Narrowing<'_>>,
 ) -> SourceExecution {
     if name
         .trim()
@@ -377,7 +384,8 @@ fn execute_collection_source(
     }
 
     if let Some(view) = env.cassie.catalog.get_view(name) {
-        return source_view::execute_view_source(env, name, &view, qualify);
+        let needs = (narrowing, row_budget);
+        return source_view::execute_view_source(env, name, &view, qualify, needs);
     }
 
     if let Some(projection) = env.cassie.catalog.get_materialized_projection(name) {
@@ -428,6 +436,7 @@ fn execute_subquery_source(
     alias: &str,
     select: &crate::sql::ast::SelectStatement,
     outer_row: Option<&BatchRow>,
+    needs: (Option<source_narrowing::Narrowing<'_>>, Option<usize>),
 ) -> SourceExecution {
     let logical = LogicalPlan {
         command: None,
@@ -452,6 +461,7 @@ fn execute_subquery_source(
     // `id` in a derived table resolves to nothing, because rows carry the
     // internal identity only under `_id`.
     let mut logical = logical;
+    source_narrowing::narrow_subquery(&mut logical, needs, &env.cassie.catalog);
     crate::planner::logical::rewrite_reserved_id_references(&mut logical, &env.cassie.catalog);
     let controls = env.controls.for_uncapped_input();
     let mut subquery_context = cte_context.copy(&controls)?;
@@ -705,9 +715,8 @@ fn load_source_batches(
     });
     // Scores depend on every row of the table, and an enclosing row can supply
     // names that the filter would otherwise read from this one.
-    let reads_every_row = outer_row.is_some()
-        || pushed.is_some()
-        || plan_inspection::SearchFields::for_plan(plan, env.params).needs_corpus();
+    let needs_corpus = plan_inspection::SearchFields::for_plan(plan, env.params).needs_corpus();
+    let reads_every_row = outer_row.is_some() || pushed.is_some() || needs_corpus;
     let rows = if reads_every_row {
         RowSelection::every(source_traversal(plan))
     } else {
@@ -733,6 +742,9 @@ fn load_source_batches(
         SourceRowScope {
             enclosing: outer_row,
             inputs: inputs.as_ref(),
+            narrowing: (!needs_corpus)
+                .then(|| source_narrowing::Narrowing::of(plan))
+                .flatten(),
             ..SourceRowScope::default()
         },
         source_row_budget(plan, env.controls.max_result_rows),

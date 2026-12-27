@@ -451,6 +451,69 @@ fn should_score_each_exhaustive_join_prefix_once() {
     assert_eq!(steps, Some(4 + 12 + 24 + 24));
 }
 
+fn chosen_order(sql: &str, stats: &fixture::Stats) -> Vec<String> {
+    let optimized = super::optimize_inner_joins(fixture::source(sql), stats);
+    super::join_order(&optimized)
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// `f` refers to the small tables `p` and `r`, which have no condition in
+/// common.
+const FACTS: &str = "SELECT f.id FROM f JOIN r ON r.id=f.r_id JOIN p ON p.id=f.p_id";
+
+/// Refs #2057.
+#[test]
+fn should_join_connected_tables_first_without_field_statistics() {
+    // Arrange
+    let stats = |facts, products, regions| {
+        fixture::Stats::from([
+            ("f".to_owned(), fixture::collection(facts, &[])),
+            ("p".to_owned(), fixture::collection(products, &[])),
+            ("r".to_owned(), fixture::collection(regions, &[])),
+        ])
+    };
+
+    // Act
+    let connected = chosen_order(FACTS, &stats(20_000, 2_000, 200));
+    let cheaper_product = chosen_order(
+        "SELECT f.id FROM f JOIN r ON TRUE JOIN p ON r.id=f.r_id AND p.id=f.p_id",
+        &stats(1_000_000, 3, 2),
+    );
+    let unconnected = chosen_order(
+        "SELECT f.id FROM f JOIN r ON TRUE JOIN p ON TRUE",
+        &stats(20_000, 2_000, 200),
+    );
+
+    // Assert
+    assert_eq!(connected, ["r", "f", "p"]);
+    assert_eq!(cheaper_product, ["r", "p", "f"]);
+    assert_eq!(unconnected, ["r", "p", "f"]);
+}
+
+/// Refs #2057.
+#[test]
+fn should_use_field_statistics_that_later_writes_made_a_little_older() {
+    // Arrange
+    let measured = |rows| {
+        let mut facts = fixture::collection(10_000, &[("r_id", 100), ("p_id", 5_000)]);
+        facts.row_count = rows;
+        fixture::Stats::from([
+            ("f".to_owned(), facts),
+            ("p".to_owned(), fixture::collection(5_000, &[("id", 5_000)])),
+            ("r".to_owned(), fixture::collection(100, &[("id", 100)])),
+        ])
+    };
+
+    // Act
+    let costs = [10_000, 10_100, 9_900, 30_000]
+        .map(|rows| observed_cost(FACTS, &measured(rows), &["r", "f", "p"]));
+
+    // Assert
+    assert_eq!(costs, [20_100, 20_300, 19_900, 60_100]);
+}
+
 #[test]
 fn should_keep_outer_join_trees_opaque_to_inner_reordering() {
     // Arrange

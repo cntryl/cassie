@@ -26,7 +26,11 @@ use super::{
 use crate::sql::ast::{ParsedStatement, QueryStatement, SubqueryRows};
 use crate::sql::ColumnIdentifierPath;
 use by_key::ByKey;
-pub(super) use names::{source_qualifiers, spells, written_qualifier, OuterNames};
+pub(super) use by_key::{of_known_kinds, semantic_key, Kind};
+pub(super) use keys::ByHash;
+pub(super) use names::{
+    any_expression, has_subquery, source_qualifiers, spells, written_qualifier, OuterNames,
+};
 use shape::{Outer, Shape};
 
 mod by_key;

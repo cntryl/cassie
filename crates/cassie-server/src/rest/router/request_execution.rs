@@ -501,7 +501,7 @@ impl RestRequestExecution {
         let connection_work = connections::current_work();
         let operation = crate::trace_context::in_current_span(move || {
             let _connection_work = connection_work;
-            let _worker_permit = worker_permit;
+            let _worker = crate::runtime::RuntimeState::hold_rest_worker(worker_permit);
             let _auth_permit = auth_permit;
             let _publication_controls =
                 crate::midge::adapter::PublicationControlScope::enter_for_rest(

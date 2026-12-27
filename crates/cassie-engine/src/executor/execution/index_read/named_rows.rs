@@ -12,9 +12,11 @@ use super::candidates::{candidates_for, search, FetchCost};
 use super::ordered_rows::FirstRows;
 use super::{Cassie, CassieSession, Expr, LogicalPlan, QueryError, QueryExecutionControls, Value};
 use crate::catalog::collections::CollectionStorageMode;
+use crate::catalog::CatalogQueryIndexes;
 use crate::executor::execution::scalar_equality_probe::ControlledScalarCandidates;
 use crate::executor::execution::source::indexes_that_can_name_joined_rows;
-use crate::sql::ast::QuerySource;
+use crate::sql::ast::{BinaryOp, QuerySource};
+use crate::sql::ColumnIdentifierPath;
 
 /// How a reader gets the values of its rows, which decides how much of a table
 /// it reads in the time that fetching one named row takes.
@@ -106,7 +108,10 @@ pub(in crate::executor::execution) fn rows_to_read(
         || reader == Reader::Columns
             && cassie
                 .approximate_row_count(session, table)
-                .is_some_and(|rows| rows < LEAST_COLUMN_ROWS)
+                .is_some_and(|rows| {
+                    rows < LEAST_COLUMN_ROWS
+                        && (rows <= FEW as u64 || !names_one_row(cassie, table, filter))
+                })
     {
         return Ok(every_row);
     }
@@ -254,6 +259,54 @@ fn filtered_table<'a>(cassie: &Cassie, plan: &'a LogicalPlan) -> Option<(&'a str
     let filter = plan.filter.as_ref()?;
     let table = crate::sql::physical_collection(&plan.source)?;
     is_readable_by_id(cassie, table).then_some((table, filter))
+}
+
+/// Whether `filter` has a constant for each column of a unique index, so that
+/// an index finds the row at once in a table of any size.
+fn names_one_row(cassie: &Cassie, table: &str, filter: &Expr) -> bool {
+    let mut terms = Vec::new();
+    crate::planner::lateral_filter::conjuncts(filter, &mut terms);
+    let columns = terms.into_iter().filter_map(constant_column);
+    let columns = columns.collect::<Vec<_>>();
+    if columns.is_empty() {
+        return false;
+    }
+    cassie
+        .catalog
+        .list_query_indexes(table)
+        .iter()
+        .any(|index| {
+            let fields = index.normalized_fields();
+            index.unique
+                && index.predicate.is_none()
+                && index.expressions.is_empty()
+                && !fields.is_empty()
+                && fields
+                    .iter()
+                    .all(|field| columns.contains(&ColumnIdentifierPath::stored_field_key(field)))
+        })
+}
+
+/// The key of the column that `term` compares with a constant for equality.
+fn constant_column(term: &Expr) -> Option<String> {
+    let Expr::Binary {
+        left,
+        op: BinaryOp::Eq,
+        right,
+    } = term
+    else {
+        return None;
+    };
+    let is_constant = |expr: &Expr| {
+        let mut names = Vec::new();
+        crate::planner::lateral_filter::simple_columns(expr, &mut names) && names.is_empty()
+    };
+    let name = match (left.as_ref(), right.as_ref()) {
+        (Expr::Column(name), other) | (other, Expr::Column(name)) if is_constant(other) => name,
+        _ => return None,
+    };
+    let path = ColumnIdentifierPath::parse(name).ok()?;
+    Some(path.field_lookup_key())
 }
 
 /// Whether `table` stores rows that can be read by their ids.

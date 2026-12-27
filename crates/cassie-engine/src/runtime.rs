@@ -84,6 +84,8 @@ pub(crate) mod query_cache;
 mod read_path_metrics;
 mod search_metrics;
 pub use read_path_metrics::GraphReadCounts;
+#[path = "runtime/rest_worker_returns.rs"]
+mod rest_worker_returns;
 #[path = "runtime/retention_metrics.rs"]
 mod retention_metrics;
 #[path = "runtime/rollup_metrics.rs"]

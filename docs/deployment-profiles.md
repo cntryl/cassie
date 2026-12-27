@@ -71,7 +71,21 @@ retry storm of issue #1652. They describe one host and are no guarantee.
   large value is copied into the answer, so its statement can use several times its size.
 - During a burst of new connections, those over the limit of pending handshakes are closed. Clients
   have to retry with a delay.
-- `/metrics` reports accounted memory. Watch the memory of the container for the whole process.
+- `/metrics` reports the process under `memory.process` (resident, peak, anonymous and file bytes,
+  on Linux) and the reservations of the storage engine under `memory.storage`. There,
+  `budget.used_bytes` is the total. The other figures are parts of it and overlap: `foreground_bytes`
+  contains the memtables, reads, transactions and compactions. Do not add them up. A part is `null`
+  when it cannot be read, for example while the storage engine does not answer within 500 ms. The
+  rest of the anonymous memory belongs to connections, the allocator and unaccounted buffers.
+- With a memory limit of 1 GiB or less, the server turns transparent huge pages off for itself.
+  They were the largest part of the memory at rest: the kernel backed sparsely used memory of the
+  allocator with whole 2 MiB pages. After two rounds of 4,080 commits from 4 clients, anonymous
+  memory of the container at rest was 169 MiB with them and 92 MiB without, with the same
+  throughput (46 transactions per second at 0.5 CPU). Of the 92 MiB, 24 MiB were in use before the
+  load and 20 MiB were memtables that had not been flushed. By region, 97 of 100 MiB of the process
+  were the heap of the allocator, 1 MiB were thread stacks and 2 MiB belonged to the binary. The
+  allocator keeps part of that heap, already freed, for reuse. The table above was measured with huge
+  pages on. Set `MIMALLOC_ALLOW_THP` to keep the choice to yourself.
 
 ## Diagnostic smoke profiles
 

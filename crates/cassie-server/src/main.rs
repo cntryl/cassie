@@ -52,6 +52,8 @@ fn run_process() -> Result<(), ServerFailure> {
     let resource_profile = server_resources::ServerResourceProfile::detect();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     let allocator_outcome = resource_profile.apply_allocator_policy();
+    #[cfg(target_os = "linux")]
+    let huge_page_outcome = resource_profile.apply_huge_page_policy();
 
     // The limits size the runtime. A bad configuration is reported below, once logging runs.
     let config = CassieRuntimeConfig::from_server_env().map_err(CassieError::from);
@@ -63,6 +65,8 @@ fn run_process() -> Result<(), ServerFailure> {
     };
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     allocator_outcome.log();
+    #[cfg(target_os = "linux")]
+    huge_page_outcome.log();
     let mut metrics = None;
 
     let result = runtime.block_on(async {

@@ -256,6 +256,10 @@ set. Assignments to `glibc.malloc.arena_max` or `glibc.malloc.arena_test` in
 `GLIBC_TUNABLES` also take precedence, including empty or malformed values.
 Other glibc tunables on their own leave the default in effect.
 
+On Linux with a cgroup memory limit of 1 GiB or less, the server disables transparent
+huge pages for its process at startup. If `MIMALLOC_ALLOW_THP` is set, the server leaves
+the choice to the allocator: `1` keeps huge pages and `0` disables them, at any limit.
+
 Midge's automatic native memory budget uses roughly half of the effective
 system memory limit, accounting for cgroups where available. It uses 512 MiB
 when it cannot determine that limit.

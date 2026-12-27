@@ -20,6 +20,8 @@ const SERVER_THREADS: usize = 32;
 
 #[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
 mod allocator;
+#[cfg(any(test, target_os = "linux"))]
+mod huge_pages;
 
 pub(super) struct ServerResourceProfile {
     memory_limit: Option<usize>,
@@ -39,6 +41,11 @@ impl ServerResourceProfile {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     pub(super) fn apply_allocator_policy(&self) -> allocator::ArenaOutcome {
         allocator::ArenaOutcome::apply(self)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn apply_huge_page_policy(&self) -> huge_pages::HugePageOutcome {
+        huge_pages::HugePageOutcome::apply(self)
     }
 }
 

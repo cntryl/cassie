@@ -37,6 +37,25 @@ fails.
   both servers. Each of their 14 queries must return the rows that the
   workload's independent Python oracle computed.
 
+### Cassie columnar answers
+
+```sh
+target/parity-venv/bin/python -m tools.parity --columnar-correctness
+```
+
+The supplement for [#1864](https://github.com/cntryl/cassie/issues/1864) runs the
+four sales and five accounting queries on one fresh Cassie server. Two schemas
+receive the same seeded rows and indexes. Only `sales_line` and `gl_posting`
+use columnar storage in the alternate schema. Both arms must return the
+independently computed ordered rows and matching output descriptors.
+
+`target/parity/columnar-correctness.json` records the image identity, observed
+`pg_class.relam` in each schema, result checks and any SQL or setup errors.
+Plain `EXPLAIN` output shows the planned path. The report marks unavailable
+plans and records their errors. The command exits 1 on a setup, layout, row
+or descriptor failure. The timed PostgreSQL 19 run continues to use its own
+report and 14-query decision.
+
 ## 2. Performance
 
 The 14 workload queries run on one baseline profile: 2 vCPU with 4 GiB for each

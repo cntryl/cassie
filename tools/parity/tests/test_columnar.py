@@ -188,7 +188,7 @@ class ColumnarCommandTests(unittest.TestCase):
 
         # Assert
         self.assertEqual(status, 0)
-        start.assert_called_once_with(mock.ANY, "cassie", "image", command.PROFILE)
+        start.assert_called_once_with(mock.ANY, "cassie", "image-id", command.PROFILE)
         check.assert_called_once_with(start.cursor)
         self.assertEqual(report["cassie_image_id"], "image-id")
         self.assertEqual(report["cassie_image_revision"], "image-head")

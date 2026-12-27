@@ -16,17 +16,21 @@ WARMUPS = 5
 INSERT_BATCH = 250
 
 
-def workloads() -> list[Workload]:
-    return [module.build(1, 42) for module in (sales, rbac, accounting)]
+def workloads(modules=(sales, rbac, accounting)) -> list[Workload]:
+    return [module.build(1, 42) for module in modules]
 
 
-def load(cursor: ClientCursor, workload: Workload, *, analyze: bool) -> None:
+def load(cursor: ClientCursor, workload: Workload, *, analyze: bool,
+         columnar_tables: frozenset[str] = frozenset()) -> None:
     """Create a schema, its indexes, then insert the rows, so inserts maintain indexes."""
     schema = sql.Identifier(workload.name)
     cursor.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
     cursor.execute(sql.SQL("SET search_path TO {}").format(schema))
     for table in workload.tables:
-        cursor.execute(sql.SQL("CREATE TABLE {} ({})").format(sql.Identifier(table.name), sql.SQL(table.columns)))
+        create = sql.SQL("CREATE TABLE {} ({})").format(sql.Identifier(table.name), sql.SQL(table.columns))
+        if table.name in columnar_tables:
+            create += sql.SQL(" USING columnar")
+        cursor.execute(create)
         for index in table.indexes:
             cursor.execute(index)
     for table in workload.tables:

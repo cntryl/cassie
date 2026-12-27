@@ -6,19 +6,23 @@
 3. Writes: the write cases are timed against PostgreSQL with
    synchronous_commit off and on, and reported. They do not decide parity.
 
-Exits 0 only when 1 and 2 pass. Writes everything to report.json.
+A full parity run exits 0 only when 1 and 2 pass and writes report.json.
 """
 
 from __future__ import annotations
 
 import argparse
 from contextlib import ExitStack, contextmanager
+from dataclasses import asdict
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+from subprocess import SubprocessError
 import sys
 
-from . import corpus, perf, writes
+from psycopg import Error
+
+from . import columnar, corpus, perf, writes
 from .docker import POSTGRES, POSTGRES_VERSION, Limits, architecture, build_cassie, docker, git, start
 from .write_cases import CASES
 
@@ -48,6 +52,31 @@ def correctness(image: str) -> dict:
         result["workloads"] = perf.check(cursors)
     result["pass"] = not result["corpus"]["failures"] and not result["workloads"]
     return result
+
+
+def columnar_correctness(image: str | None, output: Path) -> int:
+    output.mkdir(parents=True, exist_ok=True)
+    path = output / "columnar-correctness.json"
+    report = {"cassie_image": image, "profile": asdict(PROFILE), "pass": False}
+    try:
+        report["revision"] = git("rev-parse", "HEAD")
+        image = image or build_cassie()
+        report["cassie_image"] = image
+        details = json.loads(docker("image", "inspect", image))[0]
+        image_id = details["Id"]
+        labels = details["Config"].get("Labels") or {}
+        report.update(cassie_image_id=image_id, architecture=details["Architecture"],
+                      cassie_image_revision=labels.get("org.opencontainers.image.revision"))
+        with ExitStack() as stack:
+            server = start(stack, "cassie", image_id, PROFILE)
+            with server.connect() as connection, connection.cursor() as cursor:
+                report.update(columnar.check(cursor))
+    except (Error, OSError, RuntimeError, SubprocessError) as error:
+        report.update(setup_error=columnar.error_details(error))
+        report["pass"] = False
+    path.write_text(json.dumps(report, indent=2) + "\n")
+    log("columnar correctness", "PASS" if report["pass"] else "FAIL", path)
+    return 0 if report["pass"] else 1
 
 
 def performance(image: str, trials: int, pairs: int) -> dict:
@@ -88,13 +117,20 @@ def main() -> int:
     parser.add_argument("--quick", action="store_true",
                         help="one trial and 20 pairs, for iterating; never a parity result")
     parser.add_argument("--output", type=Path, default=Path("target/parity"))
-    parser.add_argument("--writes-only", action="store_true",
-                        help="only time the write cases, into writes.json; never a parity result")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--writes-only", action="store_true",
+                      help="only time the write cases, into writes.json; never a parity result")
+    mode.add_argument("--columnar-correctness", action="store_true",
+                      help="check heap and columnar answers on Cassie, into columnar-correctness.json")
     parser.add_argument("--write-case", action="append", metavar="NAME", choices=[case.name for case in CASES],
                         help="with --writes-only, run this case only (repeatable): %(choices)s")
     args = parser.parse_args()
     if args.write_case and not args.writes_only:
         parser.error("--write-case needs --writes-only")
+    if args.columnar_correctness:
+        if args.quick:
+            parser.error("--quick configures timing and cannot be combined with --columnar-correctness")
+        return columnar_correctness(args.cassie_image, args.output)
     trials, pairs = (1, 20) if args.quick else (3, 100)
 
     image = args.cassie_image or build_cassie()

@@ -15,6 +15,8 @@ pub(super) fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<Vir
         let is_listed = catalog.is_published_in_postgresql_catalogs(&index, current_database)
             && current_database
                 .is_none_or(|database| relation_belongs_to_database(&index.collection, database));
+        #[cfg(test)]
+        super::ATTRIBUTE_SCHEMA_READS.set(super::ATTRIBUTE_SCHEMA_READS.get() + 1);
         let Some(schema) = catalog.get_schema(&index.collection).filter(|_| is_listed) else {
             continue;
         };

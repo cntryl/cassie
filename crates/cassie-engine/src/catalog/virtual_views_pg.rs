@@ -314,6 +314,11 @@ pub(super) fn pg_class(catalog: &Catalog, current_database: Option<&str>) -> Vec
     rows
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static ATTRIBUTE_SCHEMA_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) fn pg_attribute(
     catalog: &Catalog,
     midge: &Midge,
@@ -326,6 +331,8 @@ pub(super) fn pg_attribute(
         {
             continue;
         }
+        #[cfg(test)]
+        ATTRIBUTE_SCHEMA_READS.set(ATTRIBUTE_SCHEMA_READS.get() + 1);
         let columns = column_numbers::listed_columns(catalog, midge, &collection.name)?;
         let constraints = catalog.get_constraints(&collection.name);
         for field in &columns {
@@ -895,7 +902,73 @@ fn default_expression(value: &serde_json::Value, data_type: &crate::types::DataT
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::Cassie;
     use crate::catalog::IndexKind;
+    use crate::config::CassieRuntimeConfig;
+
+    /// Refs #2064.
+    #[test]
+    fn should_read_only_the_requested_attribute_schema_among_one_hundred_tables() {
+        // Arrange
+        let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
+        cassie.startup().unwrap();
+        let session = cassie.create_session("root", None);
+        let run = |sql: &str| cassie.execute_sql(&session, sql, vec![]).unwrap();
+        for id in 0..99 {
+            run(&format!("CREATE TABLE other_{id} (id INT)"));
+        }
+        run("CREATE TABLE t (id INT, label TEXT)");
+        run("CREATE INDEX other_label ON other_0 (id)");
+        ATTRIBUTE_SCHEMA_READS.set(0);
+
+        // Act
+        let direct = run("SELECT attname FROM pg_attribute WHERE attrelid = 'public.t'::regclass ORDER BY attnum");
+        let reads = ATTRIBUTE_SCHEMA_READS.get();
+        let join = run("SELECT a.attname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid WHERE c.relname = 't' ORDER BY a.attnum");
+
+        // Assert
+        assert_eq!(
+            direct.rows(),
+            &[vec![Value::from("id")], vec![Value::from("label")]]
+        );
+        assert_eq!(join.rows(), direct.rows());
+        assert_eq!(reads, 1);
+    }
+
+    /// Refs #2064.
+    #[test]
+    fn should_keep_index_attributes_and_disjunctions_on_catalog_reads() {
+        // Arrange
+        let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
+        cassie.startup().unwrap();
+        let session = cassie.create_session("root", None);
+        let run = |sql: &str| cassie.execute_sql(&session, sql, vec![]).unwrap();
+        run("CREATE TABLE t (id INT, label TEXT)");
+        run("CREATE INDEX by_label ON t (label)");
+        run("CREATE TABLE u (other INT)");
+
+        // Act
+        let index =
+            run("SELECT a.attname FROM pg_attribute AS a WHERE 'by_label'::regclass = a.attrelid");
+        let both = run("SELECT attname FROM pg_attribute WHERE attrelid = 't'::regclass OR attrelid = 'u'::regclass ORDER BY attname");
+        let error = cassie.execute_sql(
+            &session,
+            "SELECT attname FROM pg_attribute WHERE 1 / 0 = 1 AND attrelid = 't'::regclass",
+            vec![],
+        );
+
+        // Assert
+        assert_eq!(index.rows(), &[vec![Value::from("label")]]);
+        assert_eq!(
+            both.rows(),
+            &[
+                vec![Value::from("id")],
+                vec![Value::from("label")],
+                vec![Value::from("other")]
+            ]
+        );
+        assert!(error.is_err());
+    }
 
     #[test]
     fn should_leave_unselected_native_index_methods_without_catalog_oids() {

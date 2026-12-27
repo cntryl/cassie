@@ -155,7 +155,7 @@ fn should_remove_a_queued_write_when_the_server_stops_before_a_worker_is_free() 
             assert_eq!(messages(&bytes), ["57014", "Z", "57P01"]);
             assert_eq!(queued_after_stop, 0);
             assert_eq!(workers_after_stop, 1, "only the independent worker remains");
-            assert!(stored.is_empty());
+            assert_eq!(stored, [] as [Vec<Value>; 0]);
             assert_eq!(runtime.snapshot().runtime.running_queries, 0);
         });
 }

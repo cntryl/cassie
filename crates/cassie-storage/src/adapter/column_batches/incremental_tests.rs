@@ -105,6 +105,7 @@ fn bodies(midge: &Midge) -> Vec<String> {
 /// Refs #2050.
 #[test]
 fn should_replace_only_manifest_owned_revisions_with_an_old_snapshot_pinned() {
+    let mut previous_io = None;
     for segment_count in [10, 100] {
         // Arrange
         let midge = Midge::new_in_memory("postgres").unwrap();
@@ -140,6 +141,7 @@ fn should_replace_only_manifest_owned_revisions_with_an_old_snapshot_pinned() {
         let pinned = midge.begin_data_readonly_tx_for(&index.collection).unwrap();
         let old_bytes = pinned.get(&old_field).unwrap().unwrap();
         let source_rows = metric(&midge, "maintenance_source_rows");
+        let metrics_before = midge.column_batch_operational_metrics();
 
         // Act
         midge
@@ -164,6 +166,23 @@ fn should_replace_only_manifest_owned_revisions_with_an_old_snapshot_pinned() {
         );
         assert!(pinned.get(&old_rows).unwrap().is_some());
         assert_eq!(pinned.get(&old_field).unwrap(), Some(old_bytes));
+        let metrics_after = midge.column_batch_operational_metrics();
+        let delta = |key: &str| {
+            metrics_after[key].as_u64().unwrap() - metrics_before[key].as_u64().unwrap_or(0)
+        };
+        let chunks = delta("maintenance_chunk_reads");
+        let chunk_bytes = delta("maintenance_chunk_read_bytes");
+        let manifest_bytes = delta("maintenance_manifest_read_bytes");
+        assert_eq!(chunks, 2);
+        assert!(chunk_bytes > 0);
+        assert!(manifest_bytes > 0);
+        if let Some((previous_chunks, previous_chunk_bytes, previous_manifest_bytes)) = previous_io
+        {
+            assert_eq!(chunks, previous_chunks);
+            assert_eq!(chunk_bytes, previous_chunk_bytes);
+            assert!(manifest_bytes > previous_manifest_bytes);
+        }
+        previous_io = Some((chunks, chunk_bytes, manifest_bytes));
         assert_eq!(bodies(&midge)[0], "new");
     }
 }

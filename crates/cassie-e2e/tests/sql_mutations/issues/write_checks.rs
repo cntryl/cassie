@@ -52,9 +52,12 @@ fn publish_beside(change: &str, write: fn(&Cassie, &CassieSession)) -> String {
 
 /// Refs #2106.
 #[test]
-fn should_publish_a_schema_change_beside_a_delete_an_upsert_as_well_as_a_copy() {
+fn should_publish_a_schema_change_beside_every_kind_of_write() {
     // Arrange
-    let writes: [fn(&Cassie, &CassieSession); 3] = [
+    let writes: [fn(&Cassie, &CassieSession); 4] = [
+        |cassie, session| {
+            run(cassie, session, "UPDATE audit SET k = 7 WHERE id = 2");
+        },
         |cassie, session| {
             run(cassie, session, "DELETE FROM audit WHERE id = 2");
         },
@@ -83,7 +86,43 @@ fn should_publish_a_schema_change_beside_a_delete_an_upsert_as_well_as_a_copy() 
         writes.map(|write| publish_beside("ALTER TABLE accounts ADD COLUMN extra INT", write));
 
     // Assert
-    assert_eq!(outcomes, ["ok", "ok", "ok"], "(delete, upsert, copy)");
+    assert_eq!(
+        outcomes,
+        ["ok", "ok", "ok", "ok"],
+        "(update, delete, upsert, copy)"
+    );
+}
+
+/// Refs #2106. `docs/pgwire-transaction-contract.md` calls the returned values
+/// provisional: `COMMIT` repeats the upsert on the row that won.
+#[test]
+fn should_keep_the_returned_value_provisional_after_a_lost_race() {
+    // Arrange
+    let cassie = cassie();
+    let loser = cassie.create_session("root", None);
+    let winner = cassie.create_session("root", None);
+    run(&cassie, &loser, "CREATE TABLE counted (k INT, n INT)");
+    run(
+        &cassie,
+        &loser,
+        "CREATE UNIQUE INDEX counted_k ON counted (k)",
+    );
+    run(&cassie, &loser, "BEGIN");
+
+    // Act
+    let returned = run(
+        &cassie,
+        &loser,
+        "INSERT INTO counted VALUES (1, 5) \
+         ON CONFLICT (k) DO UPDATE SET n = counted.n + excluded.n RETURNING n",
+    );
+    run(&cassie, &winner, "INSERT INTO counted VALUES (1, 100)");
+    run(&cassie, &loser, "COMMIT");
+    let stored = run(&cassie, &winner, "SELECT n FROM counted");
+
+    // Assert
+    assert_eq!(returned, [[Value::Int64(5)]]);
+    assert_eq!(stored, [[Value::Int64(105)]]);
 }
 
 /// Refs #2038. A name that is used twice stands for the newest savepoint.

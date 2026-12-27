@@ -286,6 +286,8 @@ impl Cassie {
         let _table_lock = self.lock_copied_table(session, &statement.table, &controls)?;
         let mut pending = Some(rows);
         let mut claim = None;
+        let embeddings =
+            super::embedding_requests::EmbeddingRequests::for_write(self, &statement.table);
         loop {
             // A row owner needs the write gates and the catalog lock to commit,
             // so the wait for it comes before both.
@@ -315,11 +317,22 @@ impl Cassie {
                         publication: publication.as_ref(),
                         controls: &controls,
                     };
-                    let rows = pending.take().expect("COPY stages its rows once");
+                    let rows = if embeddings.is_some() {
+                        pending.clone()
+                    } else {
+                        pending.take()
+                    }
+                    .expect("COPY stages its rows once");
                     self.stage_and_apply_copy_rows(rows, &context, &mut phase)
                         .map(Some)
                 },
             );
+            if let (Err(_), Some(embeddings)) = (&result, &embeddings) {
+                drop(publication);
+                if embeddings.request_missing(self, Some(&controls))? {
+                    continue;
+                }
+            }
             let Some((result, report)) = result? else {
                 continue;
             };
@@ -437,6 +450,7 @@ impl Cassie {
         check_copy_cancellation(cancellation)?;
         working.validate_foreign_key_references(Some(staging), &statement.table, &references)?;
 
+        super::embedding_requests::ensure_embeddings_are_ready()?;
         phase.completed();
         let result = CopyIngestResult {
             count: affected,

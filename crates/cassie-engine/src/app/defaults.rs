@@ -26,7 +26,7 @@ pub(super) fn apply_default_values(
         }
 
         if let Some(sequence) = constraint.default_sequence.as_deref() {
-            let value = app.advance_sequence(session, sequence, SequenceMeta::advance)?;
+            let value = app.draw_default_value(session, sequence)?;
             let value = sequence_value(
                 value,
                 is_character_column(app, collection, &constraint.field),
@@ -130,6 +130,38 @@ fn sequence_value(value: i64, as_text: bool) -> serde_json::Value {
 }
 
 impl Cassie {
+    /// The next value of `sequence`, or the one that an earlier run of the
+    /// statement drew for the same row.
+    fn draw_default_value(
+        &self,
+        session: Option<&CassieSession>,
+        sequence: &str,
+    ) -> Result<i64, CassieError> {
+        use super::vector_write::requests;
+
+        if let Some(value) = requests::redrawn_sequence_value(sequence) {
+            if let (Some(session), Some(metadata)) = (session, self.catalog.get_sequence(sequence))
+            {
+                session.record_sequence_value(&metadata.name, metadata.object_id, value, true)?;
+            }
+            return Ok(value);
+        }
+        let value = self.advance_sequence(session, sequence, SequenceMeta::advance)?;
+        let public = self
+            .catalog
+            .get_sequence(sequence)
+            .map_or(Ok(false), |metadata| {
+                self.midge
+                    .is_private_sequence(&metadata)
+                    .map(|private| !private)
+            })?;
+        // The rows of a run take the values of a private sequence with them.
+        if public {
+            requests::remember_sequence_value(sequence, value);
+        }
+        Ok(value)
+    }
+
     /// Moves the stored `sequence` with `advance` and records where it stands
     /// as the value that `session` drew last.
     ///

@@ -2,6 +2,7 @@ use super::Cassie;
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::CassieError;
 
+#[derive(Clone)]
 pub(super) struct DocumentWriteRequest<'a> {
     pub(super) id: Option<String>,
     pub(super) payload: serde_json::Value,

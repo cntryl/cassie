@@ -81,6 +81,7 @@ mod state;
 pub mod transport;
 mod vector_backfill;
 mod vector_write;
+pub(crate) use vector_write::requests as embedding_requests;
 mod write_options;
 
 use cache::{

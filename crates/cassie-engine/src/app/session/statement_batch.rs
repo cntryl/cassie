@@ -185,6 +185,7 @@ impl CassieSession {
         &self,
         batch: &StatementMutationBatch,
     ) -> Result<(), CassieError> {
+        crate::app::embedding_requests::ensure_embeddings_are_ready()?;
         let delta = batch.delta()?;
         let mut transaction = self.transaction.lock();
         self.ensure_operation_current_locked(&transaction)?;
@@ -217,6 +218,7 @@ impl CassieSession {
         controls: &cassie_runtime::controls::QueryExecutionControls,
         attempt: impl FnOnce(&mut dyn FnMut() -> Result<(), CassieError>) -> Result<T, CassieError>,
     ) -> Result<T, CassieError> {
+        crate::app::embedding_requests::ensure_embeddings_are_ready()?;
         let mut transaction = self.transaction.lock();
         self.ensure_operation_current_locked(&transaction)?;
         if !batch.matches_owner_state(&transaction) || transaction.sealed_for_commit {

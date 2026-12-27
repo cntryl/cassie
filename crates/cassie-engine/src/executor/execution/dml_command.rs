@@ -121,37 +121,29 @@ fn execute_session_or_dml_command(
         LogicalCommand::Copy(_) => Some(CommandExecution::new(Err(QueryError::General(
             "COPY requires pgwire COPY FROM STDIN data stream".to_string(),
         )))),
-        LogicalCommand::Insert(statement) => Some(execute_insert_command(
+        LogicalCommand::Insert(statement) => Some(requesting_embeddings(
             cassie,
-            session,
-            statement,
-            params,
-            user_functions,
+            &statement.table,
             controls,
+            || execute_insert_command(cassie, session, statement, params, user_functions, controls),
         )),
-        LogicalCommand::Update(statement) => Some(execute_update_command(
+        LogicalCommand::Update(statement) => Some(requesting_embeddings(
             cassie,
-            session,
-            statement,
-            params,
-            user_functions,
+            &statement.table,
             controls,
+            || execute_update_command(cassie, session, statement, params, user_functions, controls),
         )),
-        LogicalCommand::Delete(statement) => Some(execute_delete_command(
+        LogicalCommand::Delete(statement) => Some(requesting_embeddings(
             cassie,
-            session,
-            statement,
-            params,
-            user_functions,
+            &statement.table,
             controls,
+            || execute_delete_command(cassie, session, statement, params, user_functions, controls),
         )),
-        LogicalCommand::Merge(statement) => Some(execute_merge_command(
+        LogicalCommand::Merge(statement) => Some(requesting_embeddings(
             cassie,
-            session,
-            statement,
-            params,
-            user_functions,
+            &statement.table,
             controls,
+            || execute_merge_command(cassie, session, statement, params, user_functions, controls),
         )),
         LogicalCommand::Truncate(statement) => Some(CommandExecution::new(
             super::dml::execute_truncate(cassie, session, statement, controls),
@@ -635,6 +627,21 @@ fn execute_call_procedure_command(
 
         Ok(output)
     })())
+}
+
+/// Runs a row change, whose rows can need embeddings.
+fn requesting_embeddings(
+    cassie: &Cassie,
+    table: &str,
+    controls: &QueryExecutionControls,
+    mut execute: impl FnMut() -> CommandExecution,
+) -> CommandExecution {
+    CommandExecution::new(crate::app::embedding_requests::with_embedding_requests(
+        cassie,
+        table,
+        Some(controls),
+        || execute().result,
+    ))
 }
 
 fn execute_insert_command(

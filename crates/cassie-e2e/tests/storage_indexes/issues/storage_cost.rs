@@ -191,6 +191,69 @@ fn should_keep_the_answers_of_swapped_tables_after_a_restart() {
     let _ = std::fs::remove_dir_all(path);
 }
 
+/// Refs #2036.
+#[test]
+fn should_keep_the_answers_of_renamed_tables_after_a_swap_as_well_as_a_rollback() {
+    // Arrange
+    let store = Store::in_memory();
+    for (table, id, code, body) in [("live", 1, "a", "red fox"), ("stage", 2, "b", "red owl")] {
+        store.run(&format!(
+            "CREATE TABLE {table} (id INT PRIMARY KEY, code TEXT UNIQUE, body TEXT)"
+        ));
+        store.run(&format!(
+            "CREATE INDEX {table}_body ON {table} USING fulltext (body)"
+        ));
+        store.run(&format!(
+            "INSERT INTO {table} VALUES ({id}, '{code}', '{body}')"
+        ));
+    }
+    let swap = |end: &str| {
+        for sql in [
+            "BEGIN",
+            "ALTER TABLE live RENAME TO old",
+            "ALTER TABLE stage RENAME TO live",
+            end,
+        ] {
+            store.run(sql);
+        }
+    };
+    let answers = || {
+        let duplicates = ["a", "b"].map(|code| {
+            store
+                .cassie
+                .execute_sql(
+                    &store.session,
+                    &format!(
+                        "INSERT INTO live VALUES (9, '{code}', '') ON CONFLICT (code) DO NOTHING"
+                    ),
+                    vec![],
+                )
+                .map(|result| result.command().to_owned())
+                .expect("insert")
+        });
+        store.run("DELETE FROM live WHERE id = 9");
+        (
+            store.run("SELECT id FROM live WHERE search(body, 'red')"),
+            store.run("SELECT id FROM live WHERE code IN ('a', 'b')"),
+            duplicates,
+        )
+    };
+
+    // Act
+    swap("ROLLBACK");
+    let rolled_back = answers();
+    swap("COMMIT");
+    let swapped = answers();
+
+    // Assert
+    let expected = |id: i64, inserts: [&str; 2]| {
+        let rows = vec![vec![Value::Int64(id)]];
+        (rows.clone(), rows, inserts.map(str::to_owned))
+    };
+    assert_eq!(rolled_back, expected(1, ["INSERT 0 0", "INSERT 0 1"]));
+    assert_eq!(swapped, expected(2, ["INSERT 0 1", "INSERT 0 0"]));
+}
+
 /// Entries left in the data family after a table of `rows` rows was dropped.
 fn entries_after_drop(rows: u64) -> usize {
     let store = Store::in_memory();

@@ -1,4 +1,4 @@
-//! Selected `pg_depend` rows: sequence ownership and extension membership.
+//! Selected `pg_depend` rows: sequence ownership, composites and extension membership.
 
 use crate::catalog::{relation_belongs_to_database, Catalog, SequenceMeta};
 use cassie_core::types::{DataType, ObjectIdKind};
@@ -9,6 +9,7 @@ use super::VirtualRow;
 use super::extension_dependencies as extension_members;
 
 const PG_CLASS_OID: i64 = 1259;
+const PG_TYPE_OID: i64 = 1247;
 
 #[must_use]
 pub fn schema() -> Vec<(String, DataType)> {
@@ -33,6 +34,7 @@ pub fn rows(
 ) -> Vec<VirtualRow> {
     let mut rows = sequence_rows(catalog, current_database, column_number);
     rows.extend(extension_members::rows(catalog, current_database));
+    rows.extend(composite_rows(catalog, current_database));
     rows
 }
 
@@ -82,6 +84,69 @@ fn dependency_row(
         int_value("refobjsubid", field_ordinal),
         string_value("deptype", if identity { "i" } else { "a" }),
     ])
+}
+
+fn composite_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
+    let composites = current_database.map_or_else(
+        || catalog.list_composite_types(),
+        |database| catalog.list_composite_types_for_database(database),
+    );
+    let mut rows = Vec::new();
+    for metadata in composites {
+        let relation_oid = i64::from(metadata.relation_oid());
+        let type_oid = i64::from(metadata.type_oid());
+        let array_oid = i64::from(metadata.array_oid());
+        rows.push(composite_dependency(
+            PG_CLASS_OID,
+            relation_oid,
+            0,
+            type_oid,
+            "i",
+        ));
+        rows.push(composite_dependency(
+            PG_TYPE_OID,
+            array_oid,
+            0,
+            type_oid,
+            "i",
+        ));
+
+        let positions = metadata.descriptor().physical_positions();
+        for (field, position) in metadata.fields.iter().zip(positions) {
+            let field_type = &field.data_type;
+            if matches!(field_type, DataType::Composite(_))
+                || matches!(field_type, DataType::Array(element) if matches!(element.as_ref(), DataType::Composite(_)))
+            {
+                let ordinal = i64::try_from(position + 1).unwrap_or(i64::MAX);
+                rows.push(composite_dependency(
+                    PG_CLASS_OID,
+                    relation_oid,
+                    ordinal,
+                    field_type.type_oid(),
+                    "n",
+                ));
+            }
+        }
+    }
+    rows
+}
+
+fn composite_dependency(
+    class_oid: i64,
+    object_oid: i64,
+    ordinal: i64,
+    target_oid: i64,
+    dependency_type: &str,
+) -> VirtualRow {
+    vec![
+        oid_value("classid", class_oid),
+        oid_value("objid", object_oid),
+        int_value("objsubid", ordinal),
+        oid_value("refclassid", PG_TYPE_OID),
+        oid_value("refobjid", target_oid),
+        int_value("refobjsubid", 0),
+        string_value("deptype", dependency_type),
+    ]
 }
 
 fn oid(name: &str) -> (String, DataType) {

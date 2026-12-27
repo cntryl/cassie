@@ -771,6 +771,13 @@ dependencies. These rows use existing metadata and OIDs.
 The selected native index flag probes cover pre/post-create states, not this
 unimplemented post-drop law.
 
+Composite types publish their backing relation and generated array's internal
+dependencies on the composite type. A composite field containing another
+composite or composite array also publishes a normal dependency on its actual
+field type OID. The field's subobject number is its physical attribute number,
+including gaps left by dropped fields. This lets clients such as `pg_dump`
+order exported types, including the Cassie graph carrier types.
+
 ### Extension membership dependencies (#1273)
 
 Selected contract, recorded before implementation. It is bounded catalog

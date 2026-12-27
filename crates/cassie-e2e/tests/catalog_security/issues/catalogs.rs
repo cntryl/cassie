@@ -870,3 +870,27 @@ fn should_omit_composite_dependency_targets_outside_the_database() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2546.
+#[test]
+fn should_report_composite_dependencies_on_local_table_row_types() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE dependency_parent (id INT)",
+        "CREATE TYPE dependency_holder AS (item dependency_parent, items dependency_parent[])",
+    ]);
+    let script = [sql(
+        "SELECT d.objsubid, target.typname FROM pg_catalog.pg_depend d \
+         JOIN pg_catalog.pg_type holder ON holder.typrelid = d.objid \
+         JOIN pg_catalog.pg_type target ON target.oid = d.refobjid \
+         WHERE holder.typname = 'dependency_holder' AND d.classid = 'pg_class'::regclass \
+           AND d.refclassid = 'pg_type'::regclass AND d.objsubid > 0 ORDER BY d.objsubid",
+    )
+    .returns(&["1|dependency_parent", "2|_dependency_parent"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

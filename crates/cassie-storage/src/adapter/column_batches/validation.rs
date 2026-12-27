@@ -10,11 +10,14 @@ use super::{
     Query, CURRENT_COLUMN_BATCH_CODEC_VERSION, CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION,
 };
 
+mod startup;
+pub(in crate::adapter) use startup::StartupValidationMetrics;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ValidationDepth {
     Metadata,
     Summaries,
-    Source,
+    ColumnStore,
 }
 
 struct SegmentValidationOptions<'a> {
@@ -146,17 +149,37 @@ impl Midge {
     /// # Errors
     /// Returns an error if the index definitions or the debt cannot be read or written.
     pub fn reconcile_column_batch_indexes(&self) -> Result<(), CassieError> {
+        use cassie_core::request::{Interruption, RequestCancellation, RequestMemory};
+
+        let cancellation = RequestCancellation::new();
+        let memory = RequestMemory::new(cassie_core::request::DEFAULT_QUERY_MEMORY_BUDGET_BYTES);
+        let controls =
+            StorageRequestContext::new(None, Interruption::new(None, &cancellation), &memory);
+        self.reconcile_column_batch_indexes_at_startup(&controls)
+    }
+
+    /// Audit derived heap indexes against their authoritative rows using the
+    /// startup memory allowance. Record an unavailable index as maintenance debt.
+    ///
+    /// # Errors
+    /// Returns an error if interrupted or if definitions or debt cannot be read or written.
+    pub fn reconcile_column_batch_indexes_at_startup(
+        &self,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<(), CassieError> {
         let indexes = self
             .list_indexes()?
             .into_iter()
             .filter(|index| index.kind == IndexKind::Column)
             .collect::<Vec<_>>();
         for index in indexes {
+            controls.check_interruption()?;
             let collection = self.canonical_collection_name(&index.collection);
             let write_gate = self.collection_write_gate(&collection);
             let _write_guard = write_gate.lock();
             // The index is derived from the rows, so the server starts without it.
-            if let Err(error) = self.reconcile_column_batch_index(&collection, &index) {
+            if let Err(error) = self.reconcile_column_batch_index(&collection, &index, controls) {
+                controls.check_interruption()?;
                 tracing::warn!(
                     table = %collection,
                     index = %index.name,
@@ -203,11 +226,8 @@ impl Midge {
         &self,
         collection: &str,
         index: &IndexMeta,
+        controls: &StorageRequestContext<'_>,
     ) -> Result<(), CassieError> {
-        if self.has_column_batch_maintenance_debt(collection)? {
-            let generation = self.collection_generation(collection)?;
-            self.complete_column_batch_maintenance(collection, generation, None)?;
-        }
         let fields = index
             .normalized_fields()
             .iter()
@@ -215,27 +235,25 @@ impl Midge {
                 cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(field)
             })
             .collect::<Vec<_>>();
-        let valid = matches!(
-            self.validate_column_batch_index(collection, index, &fields, ValidationDepth::Source,)?,
-            ColumnBatchSummaryDecision::Ready(_)
-        );
-        if !valid {
-            self.rebuild_column_batches_for_index(index)?;
-            if let ColumnBatchSummaryDecision::Fallback(reason) = self.validate_column_batch_index(
-                collection,
-                index,
-                &fields,
-                ValidationDepth::Source,
-            )? {
-                return Err(CassieError::Parse(format!(
-                    "column batch reconciliation failed: {}",
-                    reason.as_str()
-                )));
-            }
-        } else if let Some(metadata) = self.get_column_batch_metadata(collection, &index.name)? {
-            let _ = self.garbage_collect_column_batch_revisions(index, &metadata);
+        let mut checked = self.validate_startup_index(collection, index, &fields, controls)?;
+        if let startup::StartupCheck::Debt(generation) = checked {
+            self.complete_column_batch_maintenance(collection, generation, None)?;
+            checked = self.validate_startup_index(collection, index, &fields, controls)?;
         }
-        Ok(())
+        if matches!(checked, startup::StartupCheck::Rebuild(_)) {
+            self.rebuild_column_batches_for_index(index)?;
+            checked = self.validate_startup_index(collection, index, &fields, controls)?;
+        }
+        match checked {
+            startup::StartupCheck::Ready => Ok(()),
+            startup::StartupCheck::Debt(_) => Err(CassieError::Parse(
+                "column batch maintenance remains pending".to_owned(),
+            )),
+            startup::StartupCheck::Rebuild(reason) => Err(CassieError::Parse(format!(
+                "column batch reconciliation failed: {}",
+                reason.as_str()
+            ))),
+        }
     }
 
     fn validate_column_batch_index(
@@ -270,6 +288,7 @@ impl Midge {
             &index,
             requested_fields,
             &metadata,
+            None,
         )? {
             Ok(generation) => generation,
             Err(reason) => return Ok(fallback(reason)),
@@ -293,7 +312,7 @@ impl Midge {
             Ok(rows) => rows,
             Err(reason) => return Ok(fallback(reason)),
         };
-        if depth == ValidationDepth::Source
+        if depth == ValidationDepth::ColumnStore
             && !self.column_batch_source_matches(&collection, &metadata, &persisted_rows)?
         {
             return Ok(fallback(
@@ -351,6 +370,7 @@ impl Midge {
             &index,
             requested_fields,
             &metadata,
+            None,
         )? {
             Ok(generation) => generation,
             Err(reason) => return Ok(controlled_fallback(reason)),
@@ -389,15 +409,23 @@ impl Midge {
         index: &IndexMeta,
         requested_fields: &[String],
         metadata: &ColumnBatchMetadata,
+        snapshot: Option<(u64, u32)>,
     ) -> Result<ValidationResult<u64>, CassieError> {
         if metadata.collection != collection || metadata.index_name != index.name {
             return Ok(Err(ColumnBatchScanFallbackReason::InvalidMetadata));
         }
-        let current_generation = self.collection_generation(collection)?;
+        let current_generation = match snapshot {
+            Some((generation, _)) => generation,
+            None => self.collection_generation(collection)?,
+        };
         if metadata.built_generation != current_generation {
             return Ok(Err(ColumnBatchScanFallbackReason::GenerationMismatch));
         }
-        if metadata.schema_version != self.row_schema(collection)?.schema_version {
+        let schema_version = match snapshot {
+            Some((_, version)) => version,
+            None => self.row_schema(collection)?.schema_version,
+        };
+        if metadata.schema_version != schema_version {
             return Ok(Err(ColumnBatchScanFallbackReason::SchemaVersionMismatch));
         }
         let index_fields = stored_fields(index.normalized_fields().as_slice());
@@ -473,33 +501,15 @@ impl Midge {
         options: &SegmentValidationOptions<'_>,
     ) -> Result<ValidationResult<Vec<ColumnBatchRow>>, CassieError> {
         let row_schema = self.row_schema(collection)?;
-        let capacity = if options.depth == ValidationDepth::Source {
+        let capacity = if options.depth == ValidationDepth::ColumnStore {
             metadata.source_row_count
         } else {
             0
         };
         let mut persisted_rows = Vec::with_capacity(capacity);
-        let mut previous_end: Option<&str> = None;
         for segment in &metadata.segments {
-            if previous_end
-                .is_some_and(|previous| segment.row_id_start.as_deref() != Some(previous))
-            {
-                return Ok(Err(ColumnBatchScanFallbackReason::SegmentManifestMismatch));
-            }
-            previous_end = segment.row_id_end.as_deref();
-            if metadata.fields.iter().any(|field| {
-                !segment.summaries.keys().any(|stored| {
-                    cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(stored)
-                        == cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(
-                            field,
-                        )
-                })
-            }) {
-                return Ok(Err(ColumnBatchScanFallbackReason::SummaryMissing));
-            }
-            if summary_checksum(segment.row_count, &segment.summaries)? != segment.summary_checksum
-            {
-                return Ok(Err(ColumnBatchScanFallbackReason::SummaryChecksumMismatch));
+            if let Err(reason) = validate_segment_header(metadata, segment)? {
+                return Ok(Err(reason));
             }
             if options.depth == ValidationDepth::Metadata {
                 continue;
@@ -514,14 +524,12 @@ impl Midge {
                 Ok(loaded) => loaded,
                 Err(reason) => return Ok(Err(reason)),
             };
-            if !valid_segment_rows(segment, loaded.rows.as_slice()) {
-                return Ok(Err(ColumnBatchScanFallbackReason::SegmentManifestMismatch));
+            if let Err(reason) =
+                validate_segment_contents(metadata, segment, &row_schema, &loaded.rows)
+            {
+                return Ok(Err(reason));
             }
-            let recomputed = column_batch_summaries(&loaded.rows, &metadata.fields, &row_schema);
-            if recomputed != segment.summaries {
-                return Ok(Err(ColumnBatchScanFallbackReason::SummaryChecksumMismatch));
-            }
-            if options.depth == ValidationDepth::Source {
+            if options.depth == ValidationDepth::ColumnStore {
                 persisted_rows.extend(loaded.rows);
             }
             if self.collection_generation(collection)? != options.current_generation {
@@ -547,6 +555,40 @@ impl Midge {
                 && column_values(&document.payload, &metadata.fields) == row.values
         }))
     }
+}
+
+fn validate_segment_header(
+    metadata: &ColumnBatchMetadata,
+    segment: &crate::catalog::ColumnBatchSegmentMeta,
+) -> Result<ValidationResult<()>, CassieError> {
+    if metadata.fields.iter().any(|field| {
+        !segment.summaries.keys().any(|stored| {
+            cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(stored)
+                == cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(field)
+        })
+    }) {
+        return Ok(Err(ColumnBatchScanFallbackReason::SummaryMissing));
+    }
+    if summary_checksum(segment.row_count, &segment.summaries)? != segment.summary_checksum {
+        return Ok(Err(ColumnBatchScanFallbackReason::SummaryChecksumMismatch));
+    }
+    Ok(Ok(()))
+}
+
+fn validate_segment_contents(
+    metadata: &ColumnBatchMetadata,
+    segment: &crate::catalog::ColumnBatchSegmentMeta,
+    schema: &crate::row_blob::RowSchema,
+    rows: &[ColumnBatchRow],
+) -> ValidationResult<()> {
+    if !valid_segment_rows(segment, rows) {
+        return Err(ColumnBatchScanFallbackReason::SegmentManifestMismatch);
+    }
+    let recomputed = column_batch_summaries(rows, &metadata.fields, schema);
+    if recomputed != segment.summaries {
+        return Err(ColumnBatchScanFallbackReason::SummaryChecksumMismatch);
+    }
+    Ok(())
 }
 
 fn decode_latest_column_batch_metadata(raw: &[u8]) -> ValidationResult<ColumnBatchMetadata> {

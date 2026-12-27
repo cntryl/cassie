@@ -170,6 +170,7 @@ pub fn check_projection_replay_post_commit_failure_point() -> Result<(), CassieE
 
 #[derive(Default)]
 struct ColumnBatchOperationalMetrics {
+    startup_validation: column_batches::StartupValidationMetrics,
     codec_choices: BTreeMap<String, u64>,
     full_rebuilds: u64,
     segment_rewrites: u64,

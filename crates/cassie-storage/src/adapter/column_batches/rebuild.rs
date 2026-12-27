@@ -30,7 +30,7 @@ fn column_batch_manifest_upper_bound(metadata_bytes: usize) -> Result<usize, Cas
     .map_err(Into::into)
 }
 
-fn column_batch_metadata_retained_bytes(
+pub(super) fn column_batch_metadata_retained_bytes(
     metadata: &ColumnBatchMetadata,
 ) -> Result<usize, CassieError> {
     use cassie_core::request::accounted::retained::{add, mul};

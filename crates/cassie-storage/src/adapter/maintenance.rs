@@ -761,6 +761,18 @@ impl Midge {
         self.has_maintenance_debt(collection, COLUMN_BATCH_ARTIFACT)
     }
 
+    pub(super) fn column_batch_debt_in_snapshot(
+        tx: &AdapterTransaction,
+        collection: &str,
+    ) -> Result<bool, CassieError> {
+        tx.get(&Self::maintenance_debt_key(
+            collection,
+            COLUMN_BATCH_ARTIFACT,
+        ))
+        .map(|debt| debt.is_some())
+        .map_err(CassieError::from)
+    }
+
     #[doc(hidden)]
     pub fn has_projection_hash_maintenance_debt(
         &self,

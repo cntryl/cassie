@@ -180,19 +180,22 @@ impl Midge {
         let expected =
             super::validation::expected_column_batch_keys(metadata, relation_id, index_id);
         let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
-        let entries = super::collect_scan(
-            tx.scan(
+        let scan = tx
+            .scan(
                 &super::Query::new()
                     .prefix(Self::column_batch_index_prefix(relation_id, index_id).into()),
             )
-            .map_err(CassieError::from)?,
-        )?;
-        let mut removed = 0usize;
-        for (key, _) in entries {
-            if !expected.contains(&key) {
-                tx.delete(key).map_err(CassieError::from)?;
-                removed = removed.saturating_add(1);
+            .map_err(CassieError::from)?;
+        let mut obsolete = Vec::new();
+        for entry in scan {
+            let (key, _) = entry.map_err(CassieError::from)?;
+            if !expected.contains(key.as_ref()) {
+                obsolete.push(key.to_vec());
             }
+        }
+        let removed = obsolete.len();
+        for key in obsolete {
+            tx.delete(key).map_err(CassieError::from)?;
         }
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;

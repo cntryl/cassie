@@ -33,6 +33,7 @@ use self::output::project_column_batch_document;
 use self::storage_v1::{load_segment, scan_aggregate_segment, scan_segment, LoadedSegment};
 use self::summary::{column_batch_summaries, column_values, compare_summary_to_json};
 pub use self::validation::ControlledColumnBatchSummaryDecision;
+pub(super) use self::validation::StartupValidationMetrics;
 use crate::adapter::{QueryMemoryReservation, StorageRequestContext};
 use crate::column_batch_format_v1::{
     decode_manifest, summary_checksum, MANIFEST_FORMAT_VERSION, MANIFEST_SUMMARY_VERSION,
@@ -696,6 +697,7 @@ impl Midge {
     pub fn column_batch_operational_metrics(&self) -> serde_json::Value {
         let metrics = self.column_batch_operational_metrics.lock();
         serde_json::json!({
+            "startup_validation": metrics.startup_validation,
             "codec_choices": metrics.codec_choices,
             "full_rebuilds": metrics.full_rebuilds,
             "segment_rewrites": metrics.segment_rewrites,

@@ -96,6 +96,43 @@ impl Midge {
         schema: Accounted<RowSchema>,
         controls: &StorageRequestContext<'_>,
     ) -> Result<ControlledOrderedRowCursor, CassieError> {
+        let tx = self.begin_data_readonly_tx_for(request.collection)?;
+        Self::ordered_row_cursor_in_snapshot(request, schema, tx, controls)
+    }
+
+    /// Startup already owns the read transaction that selected the descriptor.
+    /// Retain the schema against its own charge, separately from cursor scratch.
+    pub(in crate::adapter) fn startup_ordered_row_cursor(
+        collection: &str,
+        schema: RowSchema,
+        tx: crate::adapter::DataReadTransaction,
+        controls: &StorageRequestContext<'_>,
+        workspace: &StorageRequestContext<'_>,
+    ) -> Result<(ControlledOrderedRowCursor, usize), CassieError> {
+        let bytes = row_schema_bytes(&schema)?;
+        let memory = controls.reserve_query_memory(bytes)?;
+        let cursor = Self::ordered_row_cursor_in_snapshot(
+            OrderedRowScanRequest {
+                collection,
+                decode: crate::adapter::RowDecode::Full,
+                start_bound: None,
+                end_bound: None,
+                reverse: false,
+                limit: None,
+            },
+            Accounted::from_admitted(schema, memory),
+            tx,
+            workspace,
+        )?;
+        Ok((cursor, bytes))
+    }
+
+    fn ordered_row_cursor_in_snapshot(
+        request: OrderedRowScanRequest<'_>,
+        schema: Accounted<RowSchema>,
+        tx: crate::adapter::DataReadTransaction,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<ControlledOrderedRowCursor, CassieError> {
         let collection = request.collection;
         let projection_bytes = match &request.decode {
             crate::adapter::RowDecode::Full => 0,
@@ -140,7 +177,6 @@ impl Midge {
             request.start_bound,
             request.end_bound,
         );
-        let tx = self.begin_data_readonly_tx_for(collection)?;
         check_controls(controls)?;
         let (row_schema, schema_memory) = schema.into_parts();
         let decode_plan = RowDecodePlan::new(
@@ -166,6 +202,10 @@ impl Midge {
 }
 
 impl ControlledOrderedRowCursor {
+    pub(in crate::adapter) fn snapshot(&self) -> (&crate::adapter::AdapterTransaction, &RowSchema) {
+        (&self.tx, &self.row_schema)
+    }
+
     pub fn next_accounted_document(
         &mut self,
         midge: &Midge,

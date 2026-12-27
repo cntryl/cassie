@@ -381,14 +381,17 @@ impl Cassie {
         self.midge
             .retry_maintenance_debt()
             .map_err(|error| CassieError::Storage(format!("maintenance recovery: {error}")))?;
+        let mut controls = self.runtime.query_controls(Instant::now());
+        // Startup maintenance shares the configured memory allowance without a SQL statement deadline.
+        controls.deadline = None;
         self.midge
-            .reconcile_column_batch_indexes()
+            .reconcile_column_batch_indexes_at_startup(&controls.storage_request())
             .map_err(|error| CassieError::Storage(format!("column batch recovery: {error}")))?;
         self.midge
             .reconcile_fulltext_indexes()
             .map_err(CassieError::from)
             .map_err(|error| CassieError::Storage(format!("full-text recovery: {error}")))?;
-        let unrepaired = self.repair_indexes_at_startup()?;
+        let unrepaired = self.repair_indexes_at_startup(&controls)?;
 
         self.hydrate_catalog()
             .map_err(|error| CassieError::Storage(format!("catalog hydration: {error}")))?;
@@ -408,10 +411,10 @@ impl Cassie {
 
     /// Repairs the indexes that are behind their rows. One whose repair does not
     /// fit the query memory budget is left unused and returned.
-    fn repair_indexes_at_startup(&self) -> Result<Vec<UnrepairedIndex>, CassieError> {
-        let mut controls = self.runtime.query_controls(std::time::Instant::now());
-        // Startup maintenance uses the configured memory allowance without a SQL statement deadline.
-        controls.deadline = None;
+    fn repair_indexes_at_startup(
+        &self,
+        controls: &cassie_runtime::controls::QueryExecutionControls,
+    ) -> Result<Vec<UnrepairedIndex>, CassieError> {
         let mut unrepaired = self
             .midge
             .reconcile_time_series_indexes_at_startup(&controls.storage_request())

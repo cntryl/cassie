@@ -64,9 +64,9 @@ fn fixture_with_result_limit(
     cassie.startup().expect("startup");
     let session = cassie.create_session("tester", None);
     for sql in [
-        // FLOAT has no lane carrier, so reads that select `r` stay on documents.
-        "CREATE TABLE profile_lanes (n BIGINT, b BOOLEAN, r FLOAT)",
-        "INSERT INTO profile_lanes VALUES (9007199254740993,TRUE,0.5),(NULL,TRUE,NULL),(7,NULL,1.5),(-2,FALSE,2.5)",
+        // JSONB has no lane carrier, so reads that select `r` stay on documents.
+        "CREATE TABLE profile_lanes (n BIGINT, b BOOLEAN, r JSONB)",
+        "INSERT INTO profile_lanes VALUES (9007199254740993,TRUE,'0.5'),(NULL,TRUE,NULL),(7,NULL,'1.5'),(-2,FALSE,'2.5')",
     ] {
         cassie.execute_sql(&session, sql, vec![]).expect("fixture");
     }

@@ -58,7 +58,18 @@ impl ProvenLayout {
         }
         let lanes = schema_fields
             .map(|(name, data_type)| {
-                row_lane_conversion(name, data_type)?;
+                let plain = matches!(
+                    data_type,
+                    DataType::Boolean
+                        | DataType::SmallInt
+                        | DataType::Int
+                        | DataType::BigInt
+                        | DataType::Text
+                        | DataType::Date
+                );
+                if !plain || is_row_identity_column(name) {
+                    return None;
+                }
                 stored_names.iter().position(|stored| stored == name)
             })
             .collect::<Option<Vec<_>>>()?;

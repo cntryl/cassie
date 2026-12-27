@@ -729,3 +729,25 @@ fn should_resolve_the_cast_registry_for_pg_dump() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2546.
+#[test]
+fn should_compare_initial_privileges_with_procedure_acls_for_pg_dump() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT initprivs FROM pg_catalog.pg_init_privs").types(&[1009]),
+        sql(
+            "SELECT p.oid FROM pg_catalog.pg_proc p LEFT JOIN pg_catalog.pg_init_privs pip \
+             ON p.oid = pip.objoid AND pip.classoid = 'pg_proc'::regclass AND pip.objsubid = 0 \
+             WHERE p.oid = 0 AND p.proacl IS DISTINCT FROM pip.initprivs",
+        )
+        .types(&[26]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

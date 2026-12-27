@@ -30,6 +30,41 @@ fn should_load_a_batch_through_a_temporary_table() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2655.
+#[test]
+fn should_keep_mixed_temporary_writes_atomic() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE target (id INT PRIMARY KEY)",
+        "CREATE TEMP TABLE staging (id INT PRIMARY KEY) ON COMMIT PRESERVE ROWS",
+    ]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("INSERT INTO staging VALUES (1)").completes("INSERT 0 1"),
+        sql("INSERT INTO target VALUES (1)").completes("INSERT 0 1"),
+        sql("SELECT id FROM staging").returns(&["1"]),
+        sql("SELECT id FROM target").returns(&["1"]),
+        on("b", "SELECT id FROM target").returns(&[]),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("SELECT id FROM staging").returns(&[]),
+        on("b", "SELECT id FROM target").returns(&[]),
+        sql("BEGIN").completes("BEGIN"),
+        sql("INSERT INTO staging VALUES (2)").completes("INSERT 0 1"),
+        sql("INSERT INTO target VALUES (2)").completes("INSERT 0 1"),
+        on("b", "SELECT id FROM target").returns(&[]),
+        sql("COMMIT").completes("COMMIT"),
+        sql("SELECT id FROM staging").returns(&["2"]),
+        on("b", "SELECT id FROM target").returns(&["2"]),
+        on("b", "SELECT id FROM staging").fails("42P01"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2585.
 #[test]
 fn should_create_temporary_tables_in_each_form() {

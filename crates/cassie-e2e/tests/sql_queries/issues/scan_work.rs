@@ -477,6 +477,25 @@ fn should_read_at_most_one_row_for_a_key_that_no_other_condition_matches() {
     }
 }
 
+/// Refs #1859.
+#[test]
+fn should_keep_a_retried_primary_key_lookup_bounded_after_insertion() {
+    // Arrange
+    let fixture = orders("key-lookup-after-insert");
+    let query = "SELECT id FROM o WHERE status = 'open' AND id = 1700 AND tenant_id = 99";
+
+    // Act
+    let missing = measured(&fixture, [SCANNED, NAMED], query);
+    fixture
+        .execute("INSERT INTO o VALUES (1700, 99, 'open')")
+        .expect("publish formerly missing key");
+    let inserted = measured(&fixture, [SCANNED, NAMED], query);
+
+    // Assert
+    assert_eq!(missing, (Vec::new(), [0, 0]));
+    assert_eq!(inserted, (integers(&[1700]), [0, 1]));
+}
+
 /// Refs #1869.
 #[test]
 fn should_not_read_rows_for_a_plain_explain() {

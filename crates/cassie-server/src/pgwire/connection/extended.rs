@@ -215,8 +215,11 @@ pub(super) async fn handle_sync(
     state.portal_owners.discard_unstarted_traces();
     #[cfg(test)]
     super::transactions::observe_portal_cleanup(session);
-    let trace = state.commit_trace.take_for_commit();
+    let mut trace = state.commit_trace.take_for_commit();
     if session.is_implicit_transaction() {
+        if let Some(trace) = &mut trace {
+            trace.resume_for_commit();
+        }
         let commit = super::transactions::commit_implicit_sync(
             cassie,
             state.backend_registration.as_ref(),

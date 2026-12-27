@@ -70,8 +70,39 @@ fn classification(threshold: Option<Duration>, elapsed: Duration, sampled: bool)
 }
 
 #[derive(Debug)]
+struct StatementElapsed {
+    running_since: Option<Instant>,
+    active: Duration,
+}
+
+impl StatementElapsed {
+    fn new(start: Instant) -> Self {
+        Self {
+            running_since: Some(start),
+            active: Duration::ZERO,
+        }
+    }
+
+    fn stop(&mut self, now: Instant) {
+        self.active = self.elapsed(now);
+        self.running_since = None;
+    }
+
+    fn resume(&mut self, now: Instant) {
+        self.running_since = Some(now);
+    }
+
+    fn elapsed(&self, now: Instant) -> Duration {
+        self.active
+            + self
+                .running_since
+                .map_or(Duration::ZERO, |start| now - start)
+    }
+}
+
+#[derive(Debug)]
 pub(crate) struct SlowStatement {
-    started: Instant,
+    elapsed: StatementElapsed,
     operation: &'static str,
     status: Option<&'static str>,
     scan: Option<ScanSummary>,
@@ -103,7 +134,7 @@ impl ScanSummary {
 impl SlowStatement {
     pub(crate) fn start(operation: &'static str) -> Option<Self> {
         THRESHOLD.get().copied().flatten().map(|_| Self {
-            started: Instant::now(),
+            elapsed: StatementElapsed::new(Instant::now()),
             operation,
             status: None,
             scan: None,
@@ -133,8 +164,16 @@ impl SlowStatement {
         self.status = Some(status);
     }
 
+    pub(crate) fn stop_response(&mut self) {
+        self.elapsed.stop(Instant::now());
+    }
+
+    pub(crate) fn resume_for_commit(&mut self) {
+        self.elapsed.resume(Instant::now());
+    }
+
     pub(crate) fn finish(self, statement: &Span) {
-        let elapsed = self.started.elapsed();
+        let elapsed = self.elapsed.elapsed(Instant::now());
         let millis = elapsed.as_secs_f64() * 1_000.0;
         if let Some(instrument) = DURATION.get() {
             instrument.record(millis, &[]);

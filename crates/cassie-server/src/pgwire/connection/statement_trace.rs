@@ -107,6 +107,12 @@ impl CompletedStatement {
         self.span.clone()
     }
 
+    pub(super) fn resume_for_commit(&mut self) {
+        if let Some(slow) = &mut self.slow {
+            slow.resume_for_commit();
+        }
+    }
+
     pub(super) fn finish(mut self, status: Option<&'static str>) {
         if let Some(mut slow) = self.slow.take() {
             if let Some(status) = status {
@@ -149,12 +155,15 @@ impl CommitTrace {
     pub(super) fn statement_finished_observed(
         &mut self,
         span: Span,
-        slow: Option<SlowStatement>,
+        mut slow: Option<SlowStatement>,
         session: &CassieSession,
         succeeded: bool,
     ) {
         if span.is_disabled() && slow.is_none() {
             return;
+        }
+        if let Some(slow) = &mut slow {
+            slow.stop_response();
         }
         if let Some(previous) = self.awaiting.take() {
             self.remember(&previous.span);

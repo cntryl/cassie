@@ -197,10 +197,13 @@ pub(super) async fn finish_query(
     session: &CassieSession,
     active: Option<ActiveQuery>,
 ) -> Result<(), std::io::Error> {
-    let trace = state.commit_trace.take_for_commit();
+    let mut trace = state.commit_trace.take_for_commit();
     let mut failed = None;
     let mut completion = None;
     if !session.operation_was_rejected() && session.is_implicit_transaction() {
+        if let Some(trace) = &mut trace {
+            trace.resume_for_commit();
+        }
         let commit = async {
             if let Some(ActiveQuery {
                 registration,

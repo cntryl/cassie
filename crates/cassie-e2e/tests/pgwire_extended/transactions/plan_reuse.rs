@@ -43,7 +43,7 @@ async fn read_with_plan_deltas(
 
 /// Refs #1871.
 #[test]
-fn should_reuse_a_read_plan_with_staged_rows_and_after_rollback() {
+fn should_reuse_a_read_plan_through_rollback() {
     // Arrange
     let query = "SELECT amount FROM rollback_plan_rows WHERE id = 1";
     let (cold, reads, disabled_reads) = with_wire_fixture_result_cache(

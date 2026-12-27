@@ -226978,8 +226978,8 @@
       }
     },
     {
-      "id": "tests/pgwire_extended/transactions/plan_reuse.rs::should_reuse_a_read_plan_with_staged_rows_and_after_rollback",
-      "name": "should_reuse_a_read_plan_with_staged_rows_and_after_rollback",
+      "id": "tests/pgwire_extended/transactions/plan_reuse.rs::should_reuse_a_read_plan_through_rollback",
+      "name": "should_reuse_a_read_plan_through_rollback",
       "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
       "line": 46,
       "end_line": 99,
@@ -226990,7 +226990,7 @@
       "instances": [
         {
           "suite": "pgwire",
-          "name": "plan_reuse::should_reuse_a_read_plan_with_staged_rows_and_after_rollback"
+          "name": "plan_reuse::should_reuse_a_read_plan_through_rollback"
         }
       ],
       "attributes": [
@@ -493349,7 +493349,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 254,
-      "sha256": "9ab5b3fdad0e33f003fc9735f4e9ea67bde1b9f957704114f9832f5d8c7e83fd",
+      "sha256": "18debd32b761ffa459eb855bf5a2bab2a2a20a51364239d88eb24ba4d101e04a",
       "test_declarations": 5,
       "registered_suites": [
         "pgwire"

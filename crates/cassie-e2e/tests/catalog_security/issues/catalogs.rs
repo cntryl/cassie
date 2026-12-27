@@ -84,13 +84,13 @@ fn should_validate_restore_owner_confirmation_targets() {
 #[test]
 fn should_emit_restore_owner_skip_notices_for_missing_relations() {
     // Arrange
-    let mut database = Database::with(&[
-        "CREATE SCHEMA restore_scope",
-        "CREATE SEQUENCE restore_scope.owner_probe_present",
-        "SET search_path TO restore_scope",
-    ]);
+    let mut database = Database::with(&[]);
     let missing = r#"NOTICE 00000: relation "owner_probe_absent" does not exist, skipping"#;
     let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("CREATE SCHEMA restore_scope").completes("CREATE SCHEMA"),
+        sql("CREATE SEQUENCE restore_scope.owner_probe_present").completes("CREATE SEQUENCE"),
+        sql("SET LOCAL search_path TO restore_scope").completes("SET"),
         sql("ALTER TABLE IF EXISTS owner_probe_absent OWNER TO absent_role")
             .notifies(missing)
             .completes("ALTER TABLE"),
@@ -106,6 +106,7 @@ fn should_emit_restore_owner_skip_notices_for_missing_relations() {
         sql("ALTER SEQUENCE IF EXISTS owner_probe_present OWNER TO root")
             .checks_notices()
             .completes("ALTER SEQUENCE"),
+        sql("ROLLBACK").completes("ROLLBACK"),
     ];
 
     // Act

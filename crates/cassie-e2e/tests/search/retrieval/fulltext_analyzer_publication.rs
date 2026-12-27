@@ -191,7 +191,7 @@ fn should_keep_analyzers_isolated_between_databases() {
     let options = |session: &CassieSession| {
         in_session(
             session,
-            "SELECT reloptions FROM pg_class WHERE relname = 'kb_ft'",
+            "SELECT reloptions::text FROM pg_class WHERE relname = 'kb_ft'",
         )
     };
     assert_eq!(

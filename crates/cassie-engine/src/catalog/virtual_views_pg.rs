@@ -3,7 +3,7 @@ use crate::catalog::{
     local_name, relation_belongs_to_database, relation_schema_name, schema_belongs_to_database,
     Catalog, FieldConstraint, IndexMeta,
 };
-use crate::types::{DataType, TypedValue, Value};
+use crate::types::{DataType, SqlArray, TypedValue, Value};
 use cassie_core::types::ExtendedType;
 use cassie_storage::adapter::Midge;
 
@@ -72,7 +72,7 @@ pub(super) fn class_schema() -> Vec<(String, DataType)> {
             DataType::Extended(ExtendedType::Real),
         ),
         text_array("relacl"),
-        text("reloptions"),
+        text_array("reloptions"),
         ("relchecks".to_owned(), DataType::SmallInt),
         bool("relhasrules"),
         bool("relhastriggers"),
@@ -664,9 +664,9 @@ fn class_row(
             "relacl".into(),
             acl::table_acl(catalog, current_database, name, kind),
         ),
-        index.and_then(index_reloptions).map_or_else(
-            || ("reloptions".into(), Value::Null),
-            |value| string("reloptions", value),
+        (
+            "reloptions".into(),
+            index.map_or(Value::Null, index_reloptions),
         ),
         int_value(
             "relchecks",
@@ -726,7 +726,7 @@ fn relation_access_method_oid(
     }
 }
 
-fn index_reloptions(index: &IndexMeta) -> Option<String> {
+fn index_reloptions(index: &IndexMeta) -> Value {
     let names = match index.access_method() {
         "hnsw" => &["m", "ef_construction"][..],
         "ivfflat" => &["lists"][..],
@@ -742,10 +742,14 @@ fn index_reloptions(index: &IndexMeta) -> Option<String> {
                 .options
                 .get(*name)
                 .filter(|value| *name != "stemming" || value.as_str() != "none")
-                .map(|value| format!("{name}={value}"))
+                .map(|value| Value::String(format!("{name}={value}")))
         })
         .collect::<Vec<_>>();
-    (!options.is_empty()).then(|| format!("{{{}}}", options.join(",")))
+    if options.is_empty() {
+        Value::Null
+    } else {
+        SqlArray::from_elements(options).map_or(Value::Null, Value::Array)
+    }
 }
 
 fn relation_has_indexes(catalog: &Catalog, name: &str) -> bool {

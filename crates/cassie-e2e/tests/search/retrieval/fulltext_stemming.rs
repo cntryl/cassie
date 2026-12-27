@@ -105,7 +105,7 @@ fn should_expose_stemming_option_in_index_metadata() {
     // Act
     let rows = run(
         &cassie,
-        "SELECT reloptions FROM pg_class WHERE relname = 'kb_ft'",
+        "SELECT reloptions::text FROM pg_class WHERE relname = 'kb_ft'",
         vec![],
     );
 

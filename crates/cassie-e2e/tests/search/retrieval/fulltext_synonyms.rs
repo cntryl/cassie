@@ -87,7 +87,7 @@ pub(super) fn scores(cassie: &Cassie, table: &str, query: &str) -> Vec<(i64, f64
 pub(super) fn reloptions(cassie: &Cassie, index: &str) -> String {
     let rows = run(
         cassie,
-        &format!("SELECT reloptions FROM pg_class WHERE relname = '{index}'"),
+        &format!("SELECT reloptions::text FROM pg_class WHERE relname = '{index}'"),
         vec![],
     );
     match rows.first().map(|row| &row[0]) {

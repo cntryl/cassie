@@ -75,3 +75,32 @@ class IndexedCorrectnessTests(TestCase):
         self.assertEqual(first["arms"]["cassie"]["status"], "query_error")
         self.assertEqual(second["arms"]["cassie"]["status"], "mismatch")
         self.assertIn("expected 3 rows", second["arms"]["cassie"]["difference"])
+
+
+class IndexedTimingArchitectureTests(TestCase):
+    def test_rejects_mixed_image_architectures_before_starting_servers(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        inspection = [{"Id": "sha256:cassie", "Architecture": "arm64", "Config": {"Labels": {}}}]
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "receipt.json"
+            argv = ["indexed", "--cassie-image", "candidate", "--samples", "1",
+                    "--output", str(output)]
+            with (
+                patch("sys.argv", argv),
+                patch.object(driver, "git", return_value="revision"),
+                patch.object(driver, "docker", return_value=json.dumps(inspection)),
+                patch.object(driver, "architecture", return_value="amd64") as architecture,
+                patch.object(driver, "servers") as servers,
+            ):
+                self.assertEqual(driver.main(), 1)
+            receipt = json.loads(output.read_text())
+
+        architecture.assert_called_once_with(driver.POSTGRES)
+        servers.assert_not_called()
+        self.assertEqual(receipt["timing_profile"]["engine_architectures"],
+                         {"cassie": "arm64", "postgres": "amd64"})
+        self.assertFalse(receipt["timing_profile"]["matched_engine_boundaries"])
+        self.assertIn("architecture", receipt["setup_error"]["message"])

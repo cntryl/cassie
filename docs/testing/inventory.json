@@ -491029,7 +491029,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 231,
-      "sha256": "2d9b885921b325ec9476135b1063879f94f5f246346428af401ba2ab5c03ec30",
+      "sha256": "38bcaa823ab61c9ea054ff8f9a618d33eeb05f0736a8e83f78713656182e510b",
       "test_declarations": 1,
       "registered_suites": [
         "pgwire"

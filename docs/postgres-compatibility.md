@@ -46,6 +46,25 @@ Pgwire `BACKUP DATABASE ... TO STDOUT` and `RESTORE DATABASE ... FROM STDIN` are
 
 Cassie does not currently expose a named database-image capability or a non-admin, non-read-only network principal. That finer-grained capability is absent by product contract and its absence is not a regression. Adding one would require a separately specified role/session capability, authorization semantics for source and target databases, and a regression where the coarse role check and database-scoped permission deliberately disagree. The sessionless embedded database-image APIs are trusted host calls whose authorization remains the embedding application's responsibility.
 
+## Plain SQL export
+
+Stock `pg_dump` 19 can export the supported relational fixture over pgwire
+in default, `--schema-only`, and `--data-only` modes. The fixture covers
+ordinary tables, primary keys, a btree index, views over a table and a view,
+a sequence, and scalar enum columns with NULL values. Load the default
+script, or load the schema script before its data script, with `psql`
+and `ON_ERROR_STOP=1`. Use a fresh target database and provide the roles
+named by the archive.
+
+Plain SQL export transfers the SQL objects and rows represented in the
+archive. Cassie-specific graph mappings, projection maintenance and
+replay state, and storage and index internals require Cassie's database
+image workflow. The `cassie_graph` types are SQL carriers. Dumping them
+does not transfer graph mappings. A Cassie target already installs these
+types, so an export for that target may omit them using
+`--exclude-schema=cassie_graph` when exported objects do not depend on
+those type definitions.
+
 ## Session Model
 
 The `pg_dump` restore preamble can set `default_tablespace` to the empty

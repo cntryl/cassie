@@ -107,7 +107,6 @@ pub(crate) use session::{
     CursorOptions, SessionCursor, SessionPrepared, MAX_CURSORS_PER_SESSION,
     MAX_PREPARED_PER_SESSION,
 };
-pub(crate) use session_objects::parameter_type_display as prepared_parameter_type_display;
 #[doc(hidden)]
 pub use session_settings::{all as all_session_settings, SettingKind, SettingSpec};
 pub use skip_notice::SkipNotice;

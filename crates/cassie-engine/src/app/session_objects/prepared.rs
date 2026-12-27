@@ -49,12 +49,20 @@ impl Cassie {
         bytes = add(bytes, add(raw_sql.len(), body_sql.len())?)?;
         bytes = add(bytes, 4 * size_of::<usize>())?;
         bytes = add(bytes, mul(parameter_count, size_of::<String>())?)?;
+        bytes = add(bytes, mul(parameter_count, 2 * size_of::<i32>())?)?;
         for data_type in &prepare.parameter_types {
             bytes = add(bytes, data_type.len())?;
         }
         let mut memory = call.controls.reserve_query_memory(bytes)?;
         let mut parameter_types = Vec::with_capacity(parameter_count);
-        parameter_types.extend(prepare.parameter_types.iter().cloned());
+        // A parameter declared as `unknown` is one without a declared type.
+        parameter_types.extend(prepare.parameter_types.iter().map(|name| {
+            if name.eq_ignore_ascii_case("unknown") {
+                String::new()
+            } else {
+                name.clone()
+            }
+        }));
         parameter_types.resize(parameter_count, String::new());
         let database = session.current_database().unwrap_or(&self.default_database);
         let parameter_oids = parameter_types
@@ -62,6 +70,8 @@ impl Cassie {
             .map(|name| parameter_oid(self, session, name, &self.catalog, database))
             .collect::<Result<Vec<_>, _>>()?;
         let parsed = (*prepare.statement).clone();
+        let shown_oids =
+            self.inferred_parameter_oids(session, &parsed, &parameter_oids, call.controls)?;
         let fingerprint = crate::runtime::sql_fingerprint(&parsed);
         let columns = if call.wire_output {
             self.describe_pgwire_parsed_statement_for_session(
@@ -91,6 +101,7 @@ impl Cassie {
             statement_text: Arc::from(raw_sql),
             body_sql: Arc::from(body_sql),
             parameter_types,
+            parameter_oids: shown_oids,
             result_types,
             wire_id: None,
             prepare_time: crate::types::extended::temporal::session::current_timestamp(),
@@ -240,20 +251,4 @@ fn bound_statement(
         })
     });
     cassie.parse_statement_for_session(Some(session), &sql)
-}
-
-/// `pg_prepared_statements.parameter_types` text for one declared slot.
-pub(crate) fn parameter_type_display(name: &str) -> String {
-    if name.is_empty() {
-        return "text".to_string();
-    }
-    let display = DataType::parse_sql(name).map_or_else(
-        |_| name.to_ascii_lowercase(),
-        |data_type| data_type.type_name(),
-    );
-    match display.as_str() {
-        "int" => "integer".to_string(),
-        "float" => "double precision".to_string(),
-        _ => display,
-    }
 }

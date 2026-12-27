@@ -498,3 +498,39 @@ fn should_refuse_a_row_image_name_that_the_write_uses_already() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2666.
+#[test]
+fn should_resolve_pg_typeof_in_a_write_inside_with() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE q (id INT, v INT, t TEXT)"]);
+    let script = [
+        sql(
+            "WITH w AS (INSERT INTO q VALUES (1, 2, 'a') RETURNING pg_typeof(id) AS t) \
+             SELECT t, t::oid, t::text FROM w",
+        )
+        .returns(&["integer|23|integer"]),
+        sql(
+            "WITH w AS (UPDATE q SET t = pg_typeof(id)::text RETURNING pg_typeof(t), \
+             upper(pg_typeof(v)::text), t) SELECT * FROM w",
+        )
+        .returns(&["text|INTEGER|integer"]),
+        sql(
+            "WITH w AS (MERGE INTO q USING (VALUES (1, 2.5)) s (i, n) ON q.id = s.i \
+             WHEN MATCHED THEN UPDATE SET v = 3 RETURNING pg_typeof(s.n), pg_typeof(q.v)) \
+             SELECT * FROM w",
+        )
+        .returns(&["numeric|integer"]),
+        sql(
+            "WITH w AS (DELETE FROM q WHERE pg_typeof(id)::text = 'integer' \
+             RETURNING pg_typeof(old.t) AS t) SELECT t FROM w",
+        )
+        .returns(&["text"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

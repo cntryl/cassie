@@ -88,6 +88,29 @@ impl Cassie {
         )
     }
 
+    /// The type of each parameter: the declared one, or the one its use gives.
+    pub(super) fn inferred_parameter_oids(
+        &self,
+        session: &super::CassieSession,
+        parsed: &crate::sql::ast::ParsedStatement,
+        declared: &[i32],
+        controls: &cassie_runtime::controls::QueryExecutionControls,
+    ) -> Result<Vec<i32>, CassieError> {
+        let _publication = self.catalog_publication.read();
+        let (scoped_cassie, _) = self.catalog_scope_for_session(Some(session));
+        let admitted = super::query_parameters::admit_parameter_types(
+            &scoped_cassie,
+            Some(session),
+            parsed,
+            crate::sql::PrivateParameterTypeInput::Wire(declared),
+            controls,
+        )?;
+        Ok(admitted
+            .as_ref()
+            .map_or(declared, |types| types.types())
+            .to_vec())
+    }
+
     fn describe_parsed_statement_in_session(
         &self,
         session: Option<&super::CassieSession>,

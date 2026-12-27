@@ -6,10 +6,12 @@
 
 use super::VirtualRow;
 use crate::app::CassieSession;
+use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::Catalog;
 use crate::types::extended::ExtendedType;
 use crate::types::typed::TypedValue;
-use crate::types::{ColumnName, DataType, Value};
+use crate::types::{ColumnName, DataType, ObjectIdKind, Value};
+use cassie_catalog::LookupScope;
 
 const CURSORS: &str = "pg_catalog.pg_cursors";
 const PREPARED: &str = "pg_catalog.pg_prepared_statements";
@@ -53,13 +55,36 @@ fn own_columns(columns: Vec<(&str, DataType)>) -> Vec<(String, DataType)> {
         .collect()
 }
 
-pub(super) fn rows(name: &str, session: Option<&CassieSession>) -> Option<Vec<VirtualRow>> {
+/// The name of a parameter's type. A parameter of unknown type is a text.
+fn parameter_type(scope: &ObjectScope<'_>, oid: i32) -> String {
+    let oid = match u32::try_from(oid) {
+        Ok(0 | 705) | Err(_) => 25,
+        Ok(oid) => oid,
+    };
+    scope.label(ObjectIdKind::RegType, oid)
+}
+
+pub(super) fn rows(
+    catalog: &Catalog,
+    name: &str,
+    current_database: Option<&str>,
+    session: Option<&CassieSession>,
+) -> Option<Vec<VirtualRow>> {
     if !matches!(name, CURSORS | PREPARED) {
         return None;
     }
     let Some(session) = session else {
         return Some(Vec::new());
     };
+    let search_path = session.cached_search_path();
+    let scope = ObjectScope::new(
+        catalog,
+        LookupScope {
+            database: current_database.unwrap_or("postgres"),
+            search_path: &search_path,
+            enforce_database_scope: current_database.is_some(),
+        },
+    );
     Some(session.with_session_objects(|objects| {
         if name == CURSORS {
             objects
@@ -80,9 +105,9 @@ pub(super) fn rows(name: &str, session: Option<&CassieSession>) -> Option<Vec<Vi
                 .prepared_statements()
                 .map(|(name, prepared)| {
                     let parameters = prepared
-                        .parameter_types
+                        .parameter_oids
                         .iter()
-                        .map(|name| crate::app::prepared_parameter_type_display(name))
+                        .map(|oid| parameter_type(&scope, *oid))
                         .collect::<Vec<_>>();
                     vec![
                         text("name", name),
@@ -101,6 +126,17 @@ pub(super) fn rows(name: &str, session: Option<&CassieSession>) -> Option<Vec<Vi
 }
 
 fn array_text(items: &[String]) -> String {
+    // As in an array of `regtype`, a name with a space or a quote is quoted.
+    let items = items
+        .iter()
+        .map(|item| {
+            if item.contains([' ', ',', '"', '\\', '{', '}']) {
+                format!("\"{}\"", item.replace('\\', "\\\\").replace('"', "\\\""))
+            } else {
+                item.clone()
+            }
+        })
+        .collect::<Vec<_>>();
     format!("{{{}}}", items.join(","))
 }
 

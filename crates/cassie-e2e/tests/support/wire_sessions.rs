@@ -184,6 +184,21 @@ where
     Scenario: FnOnce(WireFixture) -> Running,
     Running: Future<Output = Output>,
 {
+    with_wire_fixture_result_cache(ExecutionResultCacheEnabled::enabled(), scenario)
+}
+
+/// Runs `scenario` against an in-memory server with the requested result cache mode.
+///
+/// # Panics
+/// Panics if the fixture cannot start.
+pub fn with_wire_fixture_result_cache<Scenario, Running, Output>(
+    execution_result_cache_enabled: ExecutionResultCacheEnabled,
+    scenario: Scenario,
+) -> Output
+where
+    Scenario: FnOnce(WireFixture) -> Running,
+    Running: Future<Output = Output>,
+{
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -191,7 +206,7 @@ where
     runtime.block_on(async {
         let config = crate::support_sql::with_test_root_password(CassieRuntimeConfig {
             limits: CassieRuntimeLimits {
-                execution_result_cache_enabled: ExecutionResultCacheEnabled::enabled(),
+                execution_result_cache_enabled,
                 ..CassieRuntimeLimits::default()
             },
             ..CassieRuntimeConfig::default()

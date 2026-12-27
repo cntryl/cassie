@@ -1,6 +1,9 @@
 //! Cached plans outlive writes, and follow the schema and table sizes.
 
-use crate::support_wire_sessions::{with_wire_fixture, Rows, WireFixture, WireSession};
+use crate::support_wire_sessions::{
+    with_wire_fixture, with_wire_fixture_result_cache, Rows, WireFixture, WireSession,
+};
+use cassie::config::ExecutionResultCacheEnabled;
 
 async fn read(session: &mut WireSession, sql: &str, extended: bool) -> Rows {
     if extended {
@@ -19,6 +22,80 @@ fn compiled(fixture: &WireFixture) -> u64 {
 
 fn single(count: i32) -> Rows {
     vec![vec![Some(count.to_string())]]
+}
+
+async fn read_with_plan_deltas(
+    fixture: &WireFixture,
+    session: &mut WireSession,
+    sql: &str,
+) -> (Rows, u64, u64) {
+    let before = fixture.cassie.metrics();
+    let rows = session.rows(sql).await;
+    let after = fixture.cassie.metrics();
+    let delta = |field: &str| {
+        let count = |metrics: &serde_json::Value| {
+            metrics["plan_cache"][field].as_u64().expect("plan counter")
+        };
+        count(&after) - count(&before)
+    };
+    (rows, delta("hits"), delta("misses"))
+}
+
+/// Refs #1871.
+#[test]
+fn should_reuse_a_read_plan_with_staged_rows_and_after_rollback() {
+    // Arrange
+    let query = "SELECT amount FROM rollback_plan_rows WHERE id = 1";
+    let (cold, reads, disabled_reads) = with_wire_fixture_result_cache(
+        ExecutionResultCacheEnabled::disabled(),
+        |fixture| async move {
+            let mut writer = fixture.connect().await;
+            let mut reader = fixture.connect().await;
+            writer
+                .rows("CREATE TABLE rollback_plan_rows (id INTEGER PRIMARY KEY, amount INTEGER)")
+                .await;
+            writer
+                .rows("INSERT INTO rollback_plan_rows VALUES (1, 10)")
+                .await;
+            let cold = read_with_plan_deltas(&fixture, &mut reader, query).await;
+            let disabled_before = fixture.bypasses("disabled");
+            let warm = read_with_plan_deltas(&fixture, &mut reader, query).await;
+            let disabled_reads = fixture.bypasses("disabled") - disabled_before;
+
+            // Act
+            writer.rows("BEGIN ISOLATION LEVEL READ COMMITTED").await;
+            writer
+                .rows("UPDATE rollback_plan_rows SET amount = 11 WHERE id = 1")
+                .await;
+            let staged = read_with_plan_deltas(&fixture, &mut writer, query).await;
+            let independent = read_with_plan_deltas(&fixture, &mut reader, query).await;
+            writer.rows("ROLLBACK").await;
+            let writer_after = read_with_plan_deltas(&fixture, &mut writer, query).await;
+            let reader_after = read_with_plan_deltas(&fixture, &mut reader, query).await;
+            let reads = [
+                ("warm reader", warm, 10),
+                ("writer with staged rows", staged, 11),
+                ("independent reader during the write", independent, 10),
+                ("writer after rollback", writer_after, 10),
+                ("reader after rollback", reader_after, 10),
+            ];
+            (cold, reads, disabled_reads)
+        },
+    );
+
+    // Assert
+    let (cold_rows, _, cold_misses) = cold;
+    assert_eq!(cold_rows, single(10));
+    assert!(cold_misses > 0, "the first read must compile a plan");
+    assert!(
+        disabled_reads > 0,
+        "execution-result caching must be disabled"
+    );
+    for (phase, (rows, hits, misses), expected) in reads {
+        assert_eq!(rows, single(expected), "{phase}");
+        assert!(hits > 0, "{phase} must hit the warmed plan");
+        assert_eq!(misses, 0, "{phase} must not compile a plan");
+    }
 }
 
 #[test]

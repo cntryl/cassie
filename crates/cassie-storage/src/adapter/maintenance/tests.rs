@@ -184,6 +184,87 @@ pub(super) fn pause_after_debt_read() {
     }
 }
 
+/// Refs #1630.
+#[test]
+fn should_consume_the_stale_delta_before_a_new_writer_replaces_its_debt() {
+    use crate::adapter::{DocumentWriteBatchOptions, DocumentWriteOp};
+    use std::sync::Arc;
+
+    // Arrange
+    let (midge, collection, _) = rollup_fixture();
+    let midge = Arc::new(midge);
+    midge
+        .put_documents(
+            &collection,
+            (1..512)
+                .map(|id| (Some(format!("seed-{id}")), serde_json::json!({"value": 1})))
+                .collect(),
+        )
+        .unwrap();
+    let relation = midge.row_schema(&collection).unwrap().relation_id;
+    let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+    options.refresh_after_commit = false;
+    let insert = move |midge: &Midge, table: &str, id: &str| {
+        midge
+            .apply_document_write_batch_with_options(
+                table,
+                vec![DocumentWriteOp::Put {
+                    id: id.to_owned(),
+                    payload: serde_json::json!({"value": 1}),
+                }],
+                &options,
+            )
+            .unwrap()
+    };
+    let first = insert(&midge, &collection, "early");
+    let generation = midge.collection_generation(&collection).unwrap();
+    let writer = Arc::clone(&midge);
+    let table = collection.clone();
+    let key = Midge::maintenance_debt_key(&collection, super::PROJECTION_HASH_ARTIFACT);
+    AFTER_DEBT_READ.with(|slot| {
+        slot.replace(Some(Box::new(move || {
+            let tx = writer.begin_data_readonly_tx_for(&table).unwrap();
+            let bytes = tx.get(&key).unwrap().unwrap();
+            let marker: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(marker["pending_row_delta"], 0);
+            drop(tx);
+            insert(&writer, &table, "late");
+        })));
+    });
+
+    // Act
+    midge
+        .complete_projection_hash_maintenance_inner(
+            &collection,
+            generation,
+            first.row_delta,
+            Some(relation),
+        )
+        .unwrap();
+    let debt = midge
+        .maintenance_debt_for(&collection, super::PROJECTION_HASH_ARTIFACT)
+        .unwrap()
+        .unwrap();
+    let published = midge.projection_metadata(&collection).unwrap().unwrap();
+    midge
+        .refresh_replayable_sql_maintenance_after_commit(
+            &collection,
+            1,
+            &["late".to_owned()],
+            relation,
+        )
+        .unwrap();
+
+    // Assert
+    assert_eq!(published.hashes.root.row_count, 513);
+    assert_eq!(debt.target_generation, generation + 1);
+    let final_state = midge.projection_metadata(&collection).unwrap().unwrap();
+    assert_eq!(final_state.hashes.root.row_count, 514);
+    assert!(!midge
+        .has_projection_hash_maintenance_debt(&collection)
+        .unwrap());
+}
+
 #[test]
 fn should_preserve_newer_debt_when_old_maintenance_succeeds_or_fails() {
     // Arrange

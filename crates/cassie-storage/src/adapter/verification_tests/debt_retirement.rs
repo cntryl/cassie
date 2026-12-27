@@ -148,15 +148,7 @@ fn should_leave_only_rows_readable_between_hash_publications() {
     assert_ne!(repaired.digest, previous.digest);
 }
 
-/// The later writer owns the debt. Its published metadata and root must
-/// survive the earlier writer's delayed maintenance.
-fn finish_later_write_first(
-    initial: usize,
-    writes: [DocumentWriteOp; 2],
-) -> (
-    crate::catalog::ProjectionHashMeta,
-    Option<crate::adapter::RootHashRecord>,
-) {
+fn covered_table(initial: usize) -> (Arc<Midge>, String, u64) {
     let (midge, collection, relation, _) = fixture();
     midge
         .put_documents(
@@ -166,6 +158,166 @@ fn finish_later_write_first(
                 .collect(),
         )
         .unwrap();
+    (midge, collection, relation)
+}
+
+fn insert_pending(midge: &Midge, collection: &str, id: &str) -> DocumentWriteBatchReport {
+    let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+    options.refresh_after_commit = false;
+    midge
+        .apply_document_write_batch_with_options(
+            collection,
+            vec![DocumentWriteOp::Put {
+                id: id.to_owned(),
+                payload: serde_json::json!({"value": 2}),
+            }],
+            &options,
+        )
+        .unwrap()
+}
+
+/// Refs #1630.
+#[test]
+fn should_recount_visible_rows_when_a_legacy_marker_has_no_delta() {
+    // Arrange
+    let (midge, collection, relation) = covered_table(511);
+    insert_pending(&midge, &collection, "early");
+    let generation = midge.collection_generation(&collection).unwrap();
+    write_hash_debt(&midge, &collection, generation);
+    let key = Midge::maintenance_debt_key(&collection, PROJECTION_HASH_ARTIFACT);
+    let legacy = read_key(&midge, &collection, &key).unwrap();
+    let legacy: serde_json::Value = serde_json::from_slice(&legacy).unwrap();
+    assert!(legacy.get("pending_row_delta").is_none());
+    let later = insert_pending(&midge, &collection, "late");
+
+    // Act
+    midge
+        .refresh_replayable_sql_maintenance_after_commit(
+            &collection,
+            later.row_delta,
+            &later.changed_ids,
+            relation,
+        )
+        .unwrap();
+
+    // Assert
+    let hashes = midge
+        .projection_metadata(&collection)
+        .unwrap()
+        .unwrap()
+        .hashes;
+    assert_eq!(hashes.root.row_count, 513);
+    assert_eq!(
+        hashes.root.state,
+        crate::catalog::ProjectionVerificationState::Stale
+    );
+    assert!(read_key(&midge, &collection, &Midge::root_hash_key(&collection)).is_none());
+    assert!(read_key(&midge, &collection, &key).is_none());
+}
+
+/// Refs #1630.
+#[test]
+fn should_retire_overlapping_stale_debt_after_a_zero_delta_update() {
+    // Arrange
+    let (midge, collection, relation) = covered_table(512);
+    let earlier = update_row(&midge, &collection).unwrap();
+    let later = insert_pending(&midge, &collection, "late");
+    let key = Midge::maintenance_debt_key(&collection, PROJECTION_HASH_ARTIFACT);
+    let marker: serde_json::Value =
+        serde_json::from_slice(&read_key(&midge, &collection, &key).unwrap()).unwrap();
+
+    // Act
+    let finish = || {
+        midge.refresh_replayable_sql_maintenance_after_commit(
+            &collection,
+            later.row_delta,
+            &later.changed_ids,
+            relation,
+        )
+    };
+    #[cfg(feature = "replay-benchmark-observation")]
+    let (result, native) = crate::adapter::observe_native_commits(finish);
+    #[cfg(not(feature = "replay-benchmark-observation"))]
+    let result = finish();
+
+    // Assert
+    result.unwrap();
+    assert_eq!(earlier.row_delta, 0);
+    assert_eq!(marker["pending_row_delta"], 1);
+    assert_eq!(marker["overlapping"], true);
+    #[cfg(feature = "replay-benchmark-observation")]
+    assert_eq!(native.hash_maintenance_attempts, 1, "{native:?}");
+    assert!(read_key(&midge, &collection, &key).is_none());
+    let hashes = midge
+        .projection_metadata(&collection)
+        .unwrap()
+        .unwrap()
+        .hashes;
+    assert_eq!(hashes.root.row_count, 513);
+    assert_eq!(
+        hashes.root.state,
+        crate::catalog::ProjectionVerificationState::Stale
+    );
+}
+
+/// Refs #1630.
+#[test]
+fn should_preserve_same_byte_debt_replaced_during_stale_hash_publication() {
+    // Arrange
+    let (midge, collection, relation) = covered_table(512);
+    let report = insert_pending(&midge, &collection, "late");
+    let key = Midge::maintenance_debt_key(&collection, PROJECTION_HASH_ARTIFACT);
+    let debt = read_key(&midge, &collection, &key).unwrap();
+    let metadata_key = Midge::projection_key(&collection);
+    let metadata = read_key(&midge, &collection, &metadata_key);
+    let writer = Arc::clone(&midge);
+    let table = collection.clone();
+    let replacement = debt.clone();
+    BEFORE_REPLAYABLE_ROOT_COMMIT.with(|slot| {
+        slot.replace(Some(Box::new(move || {
+            let mut tx = writer.begin_data_rw_tx_for(&table).unwrap();
+            let key = Midge::maintenance_debt_key(&table, PROJECTION_HASH_ARTIFACT);
+            tx.put(key, replacement, None).unwrap();
+            tx.commit(writer.write_options_buffered()).unwrap();
+        })));
+    });
+
+    // Act
+    let result = midge.refresh_replayable_sql_maintenance_after_commit(
+        &collection,
+        report.row_delta,
+        &report.changed_ids,
+        relation,
+    );
+    BEFORE_REPLAYABLE_ROOT_COMMIT.with(|slot| slot.borrow_mut().take());
+
+    // Assert
+    assert!(
+        matches!(
+            result,
+            Err(CassieError::Native(
+                cntryl_midge::MidgeError::WriteConflict(_)
+            ))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(read_key(&midge, &collection, &key), Some(debt));
+    assert_eq!(read_key(&midge, &collection, &metadata_key), metadata);
+    assert!(midge
+        .projection_manifest_snapshot(&collection, true)
+        .is_err());
+}
+
+/// The later writer owns the debt. Its published metadata and root must
+/// survive the earlier writer's delayed maintenance.
+fn finish_later_write_first(
+    initial: usize,
+    writes: [DocumentWriteOp; 2],
+) -> (
+    crate::catalog::ProjectionHashMeta,
+    Option<crate::adapter::RootHashRecord>,
+) {
+    let (midge, collection, relation) = covered_table(initial);
     let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
     options.refresh_after_commit = false;
     let commit = |write| {

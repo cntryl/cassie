@@ -8,6 +8,9 @@ use super::fixture::{Fixture, QUERY_MEMORY_BUDGET_BYTES};
 use super::workers::ScenarioReport;
 use super::RunKind;
 
+#[path = "artifacts.rs"]
+mod artifacts;
+
 const MINIMUM_FREE_BYTES: u64 = 1024 * 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize)]
@@ -173,16 +176,18 @@ pub fn write_report(
     };
     let bytes =
         serde_json::to_vec_pretty(&campaign).expect("serialize raw mixed campaign evidence");
-    std::fs::write(&path, bytes).expect("write raw mixed campaign evidence");
-    if matches!(kind, RunKind::Mixed) {
-        write_product_receipts(&path, report);
-    }
+    artifacts::write_report_artifacts(
+        &path,
+        &bytes,
+        matches!(kind, RunKind::Mixed),
+        &std::env::var("CASSIE_BENCH_PRODUCT_PROFILE"),
+        |raw_path, profile| write_product_receipts(raw_path, report, profile),
+    );
     path
 }
 
-fn write_product_receipts(raw_path: &Path, report: &ScenarioReport) {
+fn write_product_receipts(raw_path: &Path, report: &ScenarioReport, profile: &str) {
     let directory = raw_path.parent().expect("raw artifact parent");
-    let profile = std::env::var("CASSIE_BENCH_PRODUCT_PROFILE").expect("product profile");
     let measurement_valid = report.oracle_mismatches == 0
         && report.acknowledged_events == report.offered_events
         && report.window_scheduled_events == report.window_offered_events
@@ -209,7 +214,7 @@ fn write_product_receipts(raw_path: &Path, report: &ScenarioReport) {
     ] {
         let receipt = serde_json::json!({
             "metric": name.trim_end_matches(".json"),
-            "profile": &profile,
+            "profile": profile,
             "measurement_valid": measurement_valid,
             "target_met": (full && measurement_valid).then_some(target_met),
             "measurements": measurements,

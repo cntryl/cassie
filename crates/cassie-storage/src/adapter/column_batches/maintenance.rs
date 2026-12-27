@@ -1,9 +1,12 @@
 //! One generation and one debt marker fence the complete visible index set.
 
-use super::{incremental::ChangedRows, CassieError, IndexKind, IndexMeta, Midge, Query};
+use super::{
+    incremental::ChangedRows, validation::compatible_maintenance_manifest, CassieError, IndexKind,
+    IndexMeta, Midge, Query,
+};
 use crate::adapter::maintenance::{ColumnChanges, COLUMN_BATCH_ARTIFACT};
 use crate::adapter::AdapterTransaction;
-use crate::column_batch_format_v1::decode_manifest;
+use crate::row_blob::RowSchema;
 
 struct ExpectedRecord {
     key: Vec<u8>,
@@ -99,6 +102,39 @@ fn index_definitions(
     Ok(indexes)
 }
 
+fn current_manifest_record(
+    tx: &AdapterTransaction,
+    index: &IndexMeta,
+    schema: &RowSchema,
+    generation: u64,
+) -> Result<Option<ExpectedRecord>, CassieError> {
+    let (relation_id, index_id) = Midge::column_batch_storage_ids(index)?;
+    let record =
+        ExpectedRecord::capture(tx, Midge::column_batch_metadata_key(relation_id, index_id))?;
+    let Some(raw) = &record.raw else {
+        return Ok(None);
+    };
+    Ok(
+        compatible_maintenance_manifest(raw, index, schema, generation)?
+            .is_some()
+            .then_some(record),
+    )
+}
+
+fn all_manifests_current(
+    tx: &AdapterTransaction,
+    indexes: &IndexDefinitions,
+    schema: &RowSchema,
+    generation: u64,
+) -> Result<bool, CassieError> {
+    for (index, _) in indexes {
+        if current_manifest_record(tx, index, schema, generation)?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn column_conflict() -> CassieError {
     CassieError::from(cntryl_midge::MidgeError::WriteConflict(
         "column index maintenance proof changed".to_owned(),
@@ -118,9 +154,7 @@ impl Midge {
             Self::maintenance_debt_key(&collection, COLUMN_BATCH_ARTIFACT),
         )?;
         let indexes = index_definitions(&tx, &collection)?;
-        // A second callback can run after another writer has finished the debt.
-        // Explicit DDL refreshes can still request a rebuild without a marker.
-        if debt.raw.is_none() && (allow_incremental || indexes.is_empty()) {
+        if debt.raw.is_none() && indexes.is_empty() {
             return Ok(());
         }
         let observed = ColumnMaintenance::observe(&tx, &collection, debt)?;
@@ -133,6 +167,15 @@ impl Midge {
         }
 
         let schema = Self::row_schema_from_descriptor_tx(&tx, &collection)?;
+        // A second callback can arrive after another writer finished the debt.
+        // An absent marker alone does not prove that the visible indexes did.
+        if allow_incremental
+            && observed.debt.raw.is_none()
+            && all_manifests_current(&tx, &indexes, &schema, observed.generation)?
+        {
+            return Ok(());
+        }
+
         let pending = observed
             .debt
             .raw
@@ -197,6 +240,8 @@ impl Midge {
             tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
             self.record_column_batch_build(&encoded, true, 0, documents.len());
+            #[cfg(test)]
+            super::incremental_tests::after_column_rebuild(self);
         }
         if observed.debt.raw.is_some() {
             self.clear_rebuilt_column_debt(collection, observed)?;
@@ -214,24 +259,11 @@ impl Midge {
         let schema = Self::row_schema_from_descriptor_tx(&tx, collection)?;
         for (index, definition) in index_definitions(&tx, collection)? {
             definition.fence(&mut tx)?;
-            let (relation_id, index_id) = Self::column_batch_storage_ids(&index)?;
-            let manifest = ExpectedRecord::capture(
-                &tx,
-                Self::column_batch_metadata_key(relation_id, index_id),
-            )?;
-            if !manifest
-                .raw
-                .as_deref()
-                .and_then(|raw| decode_manifest(raw).ok())
-                .is_some_and(|metadata| {
-                    metadata.built_generation == observed.generation
-                        && metadata.schema_version == schema.schema_version
-                        && metadata.collection == collection
-                        && metadata.index_name == index.name
-                })
-            {
+            let Some(manifest) =
+                current_manifest_record(&tx, &index, &schema, observed.generation)?
+            else {
                 return Err(column_conflict());
-            }
+            };
             manifest.fence(&mut tx)?;
         }
         tx.delete(observed.debt.key.clone())

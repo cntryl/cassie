@@ -7,8 +7,11 @@ use crate::catalog::{ColumnBatchMetadata, ColumnBatchRow, IndexKind, IndexMeta};
 use super::{
     collect_scan, column_batch_summaries, column_index_segment_size, column_values,
     load_column_batch_segment, summary_checksum, CassieError, ColumnBatchScanFallbackReason, Midge,
-    Query, CURRENT_COLUMN_BATCH_CODEC_VERSION, CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION,
+    Query, CURRENT_COLUMN_BATCH_CODEC_VERSION, CURRENT_COLUMN_BATCH_METADATA_FORMAT_VERSION,
+    CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION,
 };
+use crate::column_batch_format_v1::decode_manifest;
+use crate::row_blob::RowSchema;
 
 mod startup;
 pub(in crate::adapter) use startup::StartupValidationMetrics;
@@ -669,7 +672,30 @@ fn stored_fields(fields: &[String]) -> BTreeSet<String> {
         .collect()
 }
 
-pub(super) fn invalid_segment_manifest_reason(
+pub(super) fn compatible_maintenance_manifest(
+    raw: &[u8],
+    index: &IndexMeta,
+    row_schema: &RowSchema,
+    generation: u64,
+) -> Result<Option<ColumnBatchMetadata>, CassieError> {
+    let Ok(metadata) = decode_manifest(raw) else {
+        return Ok(None);
+    };
+    let compatible = metadata.metadata_format_version
+        == CURRENT_COLUMN_BATCH_METADATA_FORMAT_VERSION
+        && metadata.summary_format_version == CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION
+        && metadata.collection == index.collection
+        && metadata.index_name == index.name
+        && index.relation_id() == Some(row_schema.relation_id)
+        && metadata.schema_version == row_schema.schema_version
+        && metadata.fields == index.normalized_fields()
+        && metadata.segment_size == column_index_segment_size(index)?
+        && metadata.built_generation == generation
+        && invalid_segment_manifest_reason(&metadata).is_none();
+    Ok(compatible.then_some(metadata))
+}
+
+fn invalid_segment_manifest_reason(
     metadata: &ColumnBatchMetadata,
 ) -> Option<ColumnBatchScanFallbackReason> {
     if metadata.segments.iter().any(|segment| {

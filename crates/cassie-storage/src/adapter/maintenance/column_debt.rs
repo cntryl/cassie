@@ -20,6 +20,18 @@ struct ColumnDebt {
     column_changes: Option<ColumnChanges>,
 }
 
+impl ColumnDebt {
+    fn encode(mut self) -> Result<Vec<u8>, CassieError> {
+        let encoded =
+            serde_json::to_vec(&self).map_err(|error| CassieError::Parse(error.to_string()))?;
+        if encoded.len() > MAX_DEBT_BYTES && self.column_changes.take().is_some() {
+            return serde_json::to_vec(&self)
+                .map_err(|error| CassieError::Parse(error.to_string()));
+        }
+        Ok(encoded)
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 pub(in crate::adapter) struct ColumnChanges {
     version: u8,
@@ -110,16 +122,11 @@ impl Midge {
                 }),
             None => ColumnChanges::extend(&schema, None, generation, changed_ids),
         };
-        let mut debt = ColumnDebt {
+        let encoded = ColumnDebt {
             common: MaintenanceDebt::new(collection, COLUMN_BATCH_ARTIFACT, generation),
             column_changes,
-        };
-        let mut encoded =
-            serde_json::to_vec(&debt).map_err(|error| CassieError::Parse(error.to_string()))?;
-        if encoded.len() > MAX_DEBT_BYTES && debt.column_changes.take().is_some() {
-            encoded =
-                serde_json::to_vec(&debt).map_err(|error| CassieError::Parse(error.to_string()))?;
         }
+        .encode()?;
         if tx.publishes_natively() {
             let expected = previous.map_or(ExpectedStorageValue::Missing, |raw| {
                 ExpectedStorageValue::Present(raw.to_vec())
@@ -135,20 +142,22 @@ pub(super) fn encode_failure(
     common: MaintenanceDebt,
     previous: Option<&[u8]>,
 ) -> Result<Option<Vec<u8>>, CassieError> {
-    let column_changes = previous.and_then(|raw| {
-        let previous: ColumnDebt = serde_json::from_slice(raw).ok()?;
-        (previous.common.collection == common.collection
-            && previous.common.artifact == common.artifact
-            && previous.common.target_generation == common.target_generation)
-            .then_some(previous.column_changes)
-            .flatten()
-    });
-    serde_json::to_vec(&ColumnDebt {
+    let column_changes = previous
+        .filter(|raw| raw.len() <= MAX_DEBT_BYTES)
+        .and_then(|raw| {
+            let previous: ColumnDebt = serde_json::from_slice(raw).ok()?;
+            (previous.common.collection == common.collection
+                && previous.common.artifact == common.artifact
+                && previous.common.target_generation == common.target_generation)
+                .then_some(previous.column_changes)
+                .flatten()
+        });
+    ColumnDebt {
         common,
         column_changes,
-    })
+    }
+    .encode()
     .map(Some)
-    .map_err(|error| CassieError::Parse(error.to_string()))
 }
 
 #[cfg(test)]

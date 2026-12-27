@@ -1,12 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    column_values, storage_v1, CassieError, ColumnBatchMetadata, ColumnBatchRow,
-    ColumnBatchSegmentMeta, IndexMeta, Midge, CURRENT_COLUMN_BATCH_METADATA_FORMAT_VERSION,
-    CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION,
+    column_values, storage_v1, validation::compatible_maintenance_manifest, CassieError,
+    ColumnBatchMetadata, ColumnBatchRow, ColumnBatchSegmentMeta, IndexMeta, Midge,
 };
 use crate::adapter::AdapterTransaction;
-use crate::column_batch_format_v1::{decode_manifest, encode_manifest};
+use crate::column_batch_format_v1::encode_manifest;
 use crate::row_blob::RowSchema;
 
 mod segments;
@@ -103,22 +102,11 @@ impl Midge {
         let Some(raw) = tx.get(&manifest_key).map_err(CassieError::from)? else {
             return Ok(None);
         };
-        let Ok(metadata) = decode_manifest(&raw) else {
+        let Some(metadata) =
+            compatible_maintenance_manifest(&raw, index, row_schema, changed.base_generation)?
+        else {
             return Ok(None);
         };
-        if metadata.metadata_format_version != CURRENT_COLUMN_BATCH_METADATA_FORMAT_VERSION
-            || metadata.summary_format_version != CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION
-            || metadata.collection != index.collection
-            || metadata.index_name != index.name
-            || index.relation_id() != Some(row_schema.relation_id)
-            || metadata.schema_version != row_schema.schema_version
-            || metadata.fields != index.normalized_fields()
-            || metadata.segment_size != super::column_index_segment_size(index)?
-            || metadata.built_generation != changed.base_generation
-            || super::validation::invalid_segment_manifest_reason(&metadata).is_some()
-        {
-            return Ok(None);
-        }
 
         let mut work = IncrementalWork::new(raw.len());
         let column_store = Self::load_collection_metadata_from_tx(tx, &index.collection)?

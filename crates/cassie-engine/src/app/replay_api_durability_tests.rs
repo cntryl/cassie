@@ -1,6 +1,6 @@
 use crate::app::{Cassie, ProjectionReplayBatch, ProjectionReplayEvent};
 use crate::config::CassieRuntimeConfig;
-use cassie_storage::adapter::observe_native_commits;
+use cassie_storage::adapter::{observe_native_commits, NativeCommitObservation};
 
 fn fixture() -> (Cassie, String) {
     let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
@@ -222,7 +222,7 @@ fn should_reject_strict_missing_row_deletion_without_advancing_checkpoint() {
     );
 }
 
-fn cloud_policy_case() -> (u64, Option<&'static str>, u64) {
+fn cloud_policy_case() -> (u64, NativeCommitObservation) {
     let path = std::env::temp_dir().join(format!(
         "cassie-replay-cloud-policy-{}",
         uuid::Uuid::new_v4()
@@ -252,17 +252,24 @@ fn cloud_policy_case() -> (u64, Option<&'static str>, u64) {
     drop(session);
     drop(cassie);
     std::fs::remove_dir_all(path).unwrap();
-    (applied, writes.first_policy, writes.best_effort_attempts)
+    (applied, writes)
 }
 
+/// Refs #1630.
 #[test]
 fn should_apply_selected_cloud_policy_to_replay_commit() {
     // Arrange
     // Act
-    let observed = cloud_policy_case();
+    let (applied, writes) = cloud_policy_case();
 
     // Assert
-    assert_eq!(observed, (1, Some("cloud_async"), 0));
+    assert_eq!(applied, 1);
+    assert_eq!(writes.first_policy, Some("cloud_async"));
+    assert_eq!(writes.best_effort_attempts, 0);
+    assert_eq!(writes.primary_buffered_attempts, 0);
+    assert_eq!(writes.cloud_async_attempts, writes.attempted, "{writes:?}");
+    assert!(writes.column_maintenance_attempts > 0, "{writes:?}");
+    assert!(writes.hash_maintenance_attempts > 1, "{writes:?}");
 }
 
 #[test]

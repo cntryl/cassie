@@ -5,8 +5,11 @@ use std::collections::BTreeMap;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
+use crate::adapter::documents::copy_retry_test_hooks;
+use crate::adapter::request_test_support::TestRequest;
 use crate::adapter::{
-    CassieError, FieldSchema, Midge, Schema, StorageOverlay, TransactionErrorKind,
+    CassieError, DocumentWriteBatchOptions, DocumentWriteRef, FieldSchema, Midge, Schema,
+    StorageOverlay, TransactionErrorKind,
 };
 use crate::catalog::{IndexKind, IndexMeta};
 use cassie_core::types::DataType;
@@ -87,6 +90,74 @@ fn assert_same_database_pending(error: CassieError, database: &str) {
     assert!(message.contains("pending index publication"), "{message}");
     assert!(message.contains("retry"), "{message}");
     assert!(message.contains("sorted recovery"), "{message}");
+}
+
+/// Refs #1630.
+#[test]
+fn should_record_column_debt_when_a_write_overlaps_index_publication() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    let index = seed_index(&midge, "postgres.public.items");
+    let (prepared, arrived) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let (attempt, started) = mpsc::channel();
+
+    // Act
+    let report = std::thread::scope(|scope| {
+        let publisher = scope.spawn(|| {
+            PREPARED.with(|slot| {
+                slot.replace(Some(Box::new(move || {
+                    prepared.send(()).unwrap();
+                    released.recv_timeout(GUARD).unwrap();
+                })))
+            });
+            midge.put_index(&index)
+        });
+        arrived.recv_timeout(GUARD).unwrap();
+        let writer = scope.spawn(|| {
+            let _observer = copy_retry_test_hooks::observe(move |boundary| {
+                if matches!(boundary, copy_retry_test_hooks::Boundary::Attempt) {
+                    attempt.send(()).unwrap();
+                }
+            });
+            let payload = serde_json::json!({"payload": "updated"});
+            let writes = BTreeMap::from([(
+                index.collection.clone(),
+                vec![DocumentWriteRef::Put {
+                    id: "row",
+                    payload: &payload,
+                }],
+            )]);
+            let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+            options.refresh_after_commit = false;
+            let request = TestRequest::default();
+            midge.apply_borrowed_copy_write_batches(&writes, &options, &request.context())
+        });
+        started.recv_timeout(GUARD).unwrap();
+        release.send(()).unwrap();
+        publisher.join().unwrap().unwrap();
+        writer.join().unwrap().unwrap()
+    });
+    let generation = midge.collection_generation(&index.collection).unwrap();
+    let debt = midge
+        .has_column_batch_maintenance_debt(&index.collection)
+        .unwrap();
+    midge.retry_maintenance_debt().unwrap();
+
+    // Assert
+    assert!(report[&index.collection].native_buffered_commit);
+    assert!(debt);
+    assert!(!midge
+        .has_column_batch_maintenance_debt(&index.collection)
+        .unwrap());
+    assert_eq!(
+        midge
+            .get_column_batch_metadata(&index.collection, &index.name)
+            .unwrap()
+            .unwrap()
+            .built_generation,
+        generation
+    );
 }
 
 #[test]

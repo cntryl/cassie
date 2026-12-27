@@ -74,7 +74,15 @@ impl Fixture {
             self.run("COMMIT");
             return;
         }
-        let batch = ProjectionReplayBatch {
+        let report = self
+            .cassie
+            .replay_projection_batch(self.batch(position, title))
+            .unwrap();
+        assert_eq!(report.applied_event_count, 1);
+    }
+
+    fn batch(&self, position: u64, title: &str) -> ProjectionReplayBatch {
+        ProjectionReplayBatch {
             projection: self.projection.clone(),
             source_identity: "orders".to_owned(),
             batch_id: format!("batch-{position}"),
@@ -86,9 +94,7 @@ impl Fixture {
                 document_id: format!("doc-{position}"),
                 payload: Some(serde_json::json!({"title": title})),
             }],
-        };
-        let report = self.cassie.replay_projection_batch(batch).unwrap();
-        assert_eq!(report.applied_event_count, 1);
+        }
     }
 
     /// Whether the published hash root covers `rows` rows with no hash debt.
@@ -216,6 +222,7 @@ fn should_keep_debt_then_repair_after_an_interrupted_hash_refresh() {
     }
 }
 
+/// Refs #1630.
 #[test]
 fn should_repair_an_interrupted_hash_refresh_after_restart() {
     for profile in PROFILES {
@@ -230,6 +237,18 @@ fn should_repair_an_interrupted_hash_refresh_after_restart() {
         set_projection_hash_maintenance_failure_point(true);
         fixture.replay(profile, 2, "beta");
         let current_before_restart = fixture.hashes_current(2);
+        let midge = &fixture.cassie.midge;
+        let debt = midge
+            .has_projection_hash_maintenance_debt(&fixture.projection)
+            .unwrap();
+        let manifest = midge.projection_manifest_snapshot(&fixture.projection, true);
+        let root = midge.root_hash(&fixture.projection).unwrap();
+        let checkpoint = midge
+            .projection_metadata(&fixture.projection)
+            .unwrap()
+            .unwrap()
+            .source_checkpoint;
+        let retained = fixture.batch(2, "beta");
         fixture.cassie.shutdown();
         drop(fixture);
 
@@ -237,6 +256,12 @@ fn should_repair_an_interrupted_hash_refresh_after_restart() {
         let recovered = Fixture::local(path);
         let rows = recovered.titles("title = 'beta'");
         let current = recovered.hashes_current(2);
+        let duplicate = if matches!(profile, Profile::Replayable) {
+            Some(recovered.cassie.replay_projection_batch(retained).unwrap())
+        } else {
+            None
+        };
+        let recovered_rows = recovered.titles("TRUE");
         recovered.cassie.shutdown();
         let path = recovered.path.clone().unwrap();
         drop(recovered);
@@ -244,7 +269,23 @@ fn should_repair_an_interrupted_hash_refresh_after_restart() {
 
         // Assert
         assert!(!current_before_restart, "{profile:?}");
+        assert!(debt, "{profile:?}");
+        assert!(root.is_none(), "{profile:?}");
+        assert!(manifest.is_err(), "{profile:?}");
         assert_eq!(rows, one("beta"), "{profile:?}");
         assert!(current, "{profile:?}");
+        assert_eq!(
+            recovered_rows,
+            [
+                vec![Value::String("alpha".into())],
+                vec![Value::String("beta".into())]
+            ]
+        );
+        if let Some(report) = duplicate {
+            assert_eq!(checkpoint.as_deref(), Some("checkpoint-2"));
+            assert_eq!(report.source_checkpoint, checkpoint);
+            assert_eq!(report.applied_event_count, 0);
+            assert_eq!(report.skipped_duplicate_count, 1);
+        }
     }
 }

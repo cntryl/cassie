@@ -354,14 +354,11 @@ impl Midge {
         collection: &str,
     ) -> Result<usize, CassieError> {
         let collection = self.canonical_collection_name(collection);
-        let mut rebuilt = 0usize;
-        for index in self.list_indexes()? {
-            if index.collection == collection && index.kind == IndexKind::Column {
-                self.rebuild_column_batches_for_index(&index)?;
-                rebuilt += 1;
-            }
+        let indexes = self.visible_column_indexes(&collection)?;
+        for index in &indexes {
+            self.rebuild_column_batches_for_index(index)?;
         }
-        Ok(rebuilt)
+        Ok(indexes.len())
     }
 
     /// # Errors

@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     column_values, storage_v1, CassieError, ColumnBatchMetadata, ColumnBatchRow,
-    ColumnBatchSegmentMeta, IndexKind, IndexMeta, Midge,
-    CURRENT_COLUMN_BATCH_METADATA_FORMAT_VERSION, CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION,
+    ColumnBatchSegmentMeta, IndexMeta, Midge, CURRENT_COLUMN_BATCH_METADATA_FORMAT_VERSION,
+    CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION,
 };
 use crate::column_batch_format_v1::encode_manifest;
 
@@ -32,12 +32,7 @@ impl Midge {
         changed_ids: &[String],
     ) -> Result<(), CassieError> {
         let collection = self.canonical_collection_name(collection);
-        let indexes = self
-            .list_indexes()?
-            .into_iter()
-            .filter(|index| index.collection == collection && index.kind == IndexKind::Column)
-            .collect::<Vec<_>>();
-        for index in indexes {
+        for index in self.visible_column_indexes(&collection)? {
             let refreshed = !changed_ids.is_empty()
                 && self
                     .try_refresh_column_batch_index(&index, target_generation, changed_ids)

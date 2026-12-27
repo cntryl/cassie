@@ -588,6 +588,18 @@ impl Midge {
         Ok(())
     }
 
+    /// Read the published definitions for one canonical collection from its
+    /// database or installed statement snapshot. Prepared builds have separate
+    /// journal keys and become visible only after their generation check.
+    fn visible_column_indexes(&self, collection: &str) -> Result<Vec<IndexMeta>, CassieError> {
+        let tx = self.begin_data_readonly_tx_for(collection)?;
+        let query = Query::new().prefix(Self::index_collection_prefix(collection).into());
+        let entries = collect_scan(tx.scan(&query).map_err(CassieError::from)?)?;
+        let mut indexes = Self::decode_index_definitions(entries)?;
+        indexes.retain(|index| index.collection == collection && index.kind == IndexKind::Column);
+        Ok(indexes)
+    }
+
     fn covering_column_index(
         &self,
         collection: &str,
@@ -605,9 +617,8 @@ impl Midge {
         }
 
         Ok(self
-            .list_indexes()?
+            .visible_column_indexes(collection)?
             .into_iter()
-            .filter(|index| index.collection == collection && index.kind == IndexKind::Column)
             .find(|index| {
                 let available = index
                     .normalized_fields()

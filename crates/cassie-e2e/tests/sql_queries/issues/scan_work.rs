@@ -924,3 +924,44 @@ fn should_label_legacy_operator_values_by_their_measurement_scope() {
     }
     assert!(!analyzed.contains("observed_operator_work="), "{analyzed}");
 }
+
+/// Refs #1869.
+#[test]
+fn should_attest_operator_work_only_after_an_ordered_join_runs() {
+    // Arrange
+    let fixture = sql_fixture(
+        "observed-ordered-join-work",
+        &[
+            "CREATE TABLE orders (id INT PRIMARY KEY, tenant INT NOT NULL, status TEXT NOT NULL, created INT NOT NULL, account_id INT, product_id INT, payload TEXT)",
+            "CREATE TABLE accounts (id INT PRIMARY KEY, name TEXT)",
+            "CREATE TABLE products (id INT PRIMARY KEY, price INT)",
+            "INSERT INTO orders VALUES (1,7,'open',1,1,1,'first'),(2,7,'open',1,1,1,'second'),(3,7,'open',2,1,2,'rejected'),(4,7,'open',2,2,1,'missing'),(5,7,'closed',3,1,1,'closed')",
+            "INSERT INTO accounts VALUES (1,'account')",
+            "INSERT INTO products VALUES (1,10),(2,20)",
+            "CREATE INDEX order_feed ON orders(tenant, created DESC, id DESC) INCLUDE (account_id,product_id,payload) WHERE status='open'",
+        ],
+    );
+    let query = "SELECT orders.id,orders.payload,accounts.name,products.price FROM orders \
+                 JOIN accounts ON orders.account_id=accounts.id \
+                 JOIN products ON orders.product_id=products.id \
+                 WHERE orders.tenant=7 AND orders.status='open' AND products.price<>20 \
+                 ORDER BY orders.created DESC,orders.id DESC LIMIT 2";
+
+    // Act
+    let analyzed = text_of(&fixture.rows(&format!("EXPLAIN ANALYZE {query}")));
+    let rows = fixture.rows(query);
+    fixture
+        .execute("DROP INDEX order_feed")
+        .expect("remove ordered path");
+    let fallback = text_of(&fixture.rows(&format!("EXPLAIN ANALYZE {query}")));
+    let fallback_rows = fixture.rows(query);
+
+    // Assert
+    assert_eq!(rows, fallback_rows);
+    assert_eq!(rows.len(), 2);
+    assert!(
+        analyzed.contains("observed_operator_work=ordered_index_nested_loop:order_index_entries:4,order_rows:4,dimension_probes:7,dimension_base_fetches:6,intermediate_rows:6,fully_joined_rows:3,joined_rows:2"),
+        "{analyzed}"
+    );
+    assert!(!fallback.contains("observed_operator_work="), "{fallback}");
+}

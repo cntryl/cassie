@@ -79,3 +79,23 @@ matches the oracle and returns an execution plan. Setup, query and plan
 errors remain separate. The driver supplies indexed correctness and execution
 path evidence. The fixed dashboard, DuckDB reports and fanouts, and timed
 comparisons have separate qualification.
+
+## Analytical correctness driver
+
+Install the optional `duckdb` Python package alongside the parity dependencies.
+The driver reports its installed version and configured thread and memory limits.
+Each distinct group domain or fanout uses a fresh in-memory DuckDB database
+and an independent namespace in the same Cassie container. The three
+selectivities reuse a loaded input at the same scale and group domain.
+
+```sh
+python -m tools.relational_scale_skew_analytical --scale 10000
+```
+
+The default selects all 36 analytical cases and writes
+`target/scale-skew-analytical.json`. The report keeps the complete ordered
+answers and independent expectations and separates setup, answer and plan
+outcomes. Cassie's container limits are reused from the indexed driver.
+DuckDB runs in the driver process with its own configured memory and thread
+limits. This is a correctness and plan check. A matched analytical timing or
+the independent dashboard control requires separate qualification.

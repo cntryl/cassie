@@ -21,6 +21,13 @@ pub(crate) const ROLLUP_ARTIFACT: &str = "rollup";
 pub(crate) const MATERIALIZED_PROJECTION_ARTIFACT: &str = "materialized_projection";
 const FULLTEXT_ARTIFACT_PREFIX: &str = "fulltext:";
 const VECTOR_ARTIFACT_PREFIX: &str = "vector:";
+
+#[derive(Clone, Copy)]
+enum HashFinish {
+    Immediate,
+    Acknowledged(Option<u64>),
+}
+
 thread_local! {
     static FULLTEXT_MAINTENANCE_FAILPOINT: Cell<bool> = const { Cell::new(false) };
     static MATERIALIZED_PROJECTION_DEBT_PERSISTENCE_FAILPOINT: Cell<bool> =
@@ -277,7 +284,7 @@ impl Midge {
             collection,
             target_generation,
             row_delta,
-            None,
+            HashFinish::Immediate,
         )
     }
 
@@ -286,13 +293,17 @@ impl Midge {
         collection: &str,
         target_generation: u64,
         row_delta: i64,
-        replayable_relation: Option<u64>,
+        origin: HashFinish,
     ) -> Result<(), CassieError> {
         let _source = super::commit_source::CommitSourceScope::enter(
             super::commit_source::CommitSource::HashMaintenance,
         );
         let native_buffered = !self.has_staged_transactional_ddl_scope()
             && self.write_options_buffered().policy() == cntryl_midge::DurabilityPolicy::Buffered;
+        let replayable_relation = match origin {
+            HashFinish::Immediate => None,
+            HashFinish::Acknowledged(relation) => relation,
+        };
         let gate = native_buffered.then(|| self.collection_write_gate(collection));
         let _guard = gate.as_ref().map(|gate| gate.lock());
         let finish = if native_buffered {
@@ -322,8 +333,9 @@ impl Midge {
                         debt: Some(debt),
                     })
                 }
-                // Another SQL finisher has already published these rows.
-                None if replayable_relation.is_some() => return Ok(()),
+                // A different finisher can have published this acknowledged
+                // write, including COPY, while it was waiting to refresh.
+                None if matches!(origin, HashFinish::Acknowledged(_)) => return Ok(()),
                 None => None,
             }
         } else {
@@ -663,7 +675,7 @@ impl Midge {
             collection,
             generation,
             row_delta,
-            replayable_relation,
+            HashFinish::Acknowledged(replayable_relation),
         );
         column_batches.and(projection_hashes)
     }

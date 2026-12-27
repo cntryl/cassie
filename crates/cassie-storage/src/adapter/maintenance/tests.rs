@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use cassie_core::types::{DataType, FieldSchema, Schema};
 
-use super::{CassieError, Midge, COLUMN_BATCH_ARTIFACT, ROLLUP_ARTIFACT};
+use super::{CassieError, HashFinish, Midge, COLUMN_BATCH_ARTIFACT, ROLLUP_ARTIFACT};
 
 type Pause = Box<dyn FnOnce()>;
 
@@ -290,7 +290,7 @@ fn should_consume_the_stale_delta_before_a_new_writer_replaces_its_debt() {
             &collection,
             generation,
             first.row_delta,
-            Some(relation),
+            HashFinish::Acknowledged(Some(relation)),
         )
         .unwrap();
     let debt = midge

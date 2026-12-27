@@ -425,6 +425,62 @@ mod tests {
         assert!(runtime.try_begin_running_query().is_some());
     }
 
+    /// Refs #1874
+    #[cfg(feature = "replay-benchmark-observation")]
+    #[test]
+    fn should_count_rewaits_after_a_released_worker_is_taken() {
+        use cassie_runtime::controls::{QueryCancellationHandle, QueryExecutionControls};
+        use std::future::{poll_fn, Future};
+        use std::pin::pin;
+        use std::task::Poll;
+        use std::time::{Duration, Instant};
+
+        // Arrange
+        let limits = CassieRuntimeLimits {
+            max_query_workers: 1,
+            ..CassieRuntimeLimits::default()
+        };
+        let runtime = Arc::new(RuntimeState::new(limits.clone()).expect("query runtime"));
+        let held = runtime.try_begin_running_query().expect("sole worker");
+        let cancellation = QueryCancellationHandle::new();
+        let controls = QueryExecutionControls::with_cancellation(
+            &limits,
+            Instant::now(),
+            cancellation.clone(),
+        );
+
+        // Act
+        let reserved = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("async runtime")
+            .block_on(async {
+                let mut waiter =
+                    pin!(runtime.reserve_pgwire_query_worker(&controls, &cancellation));
+                assert!(poll_fn(|cx| Poll::Ready(waiter.as_mut().poll(cx)))
+                    .await
+                    .is_pending());
+                drop(held);
+                let competitor = runtime
+                    .try_begin_running_query()
+                    .expect("worker taken first");
+                assert!(poll_fn(|cx| Poll::Ready(waiter.as_mut().poll(cx)))
+                    .await
+                    .is_pending());
+                drop(competitor);
+                tokio::time::timeout(Duration::from_secs(5), waiter)
+                    .await
+                    .expect("worker becomes available")
+                    .expect("admission succeeds")
+            });
+        let observed = runtime.snapshot().pgwire.query_worker_admission;
+
+        // Assert
+        assert!(reserved.is_some());
+        assert_eq!(observed.queued_grants, 1);
+        assert_eq!(observed.queued_rewaits, 1);
+    }
+
     #[test]
     fn should_end_a_worker_wait_at_the_query_deadline() {
         use std::time::Instant;

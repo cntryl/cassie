@@ -166,7 +166,7 @@ fn should_answer_the_first_catalog_query_of_pg_dump() {
 #[test]
 fn should_resolve_typed_tableoid_on_supported_base_catalogs() {
     // Arrange
-    let mut database = Database::with(&[]);
+    let mut database = Database::with(&["CREATE TABLE oid_witness (id INT)"]);
     let script = [
         sql(
             "SELECT n.tableoid, n.oid FROM pg_catalog.pg_namespace AS n WHERE n.nspname = 'public'",

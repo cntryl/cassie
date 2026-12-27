@@ -8,6 +8,7 @@ use super::{Cassie, CassieSession, FieldConstraint};
 use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_runtime::memory::retained::{add, mul};
 use cassie_runtime::CassieError;
+use cassie_storage::adapter::QueryStorageRequest;
 
 const REFERENCE_SCAN_BATCH_SIZE: usize = 1024;
 

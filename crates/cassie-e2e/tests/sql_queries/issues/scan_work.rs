@@ -494,22 +494,37 @@ fn should_not_read_rows_for_a_plain_explain() {
     assert_eq!(read, [0; 4]);
 }
 
-fn observed_reads() -> SqlFixture {
+fn observed_fixture(setup: &[&str]) -> SqlFixture {
     let mut config = cassie::config::CassieRuntimeConfig::from_env().expect("runtime config");
     crate::support_sql::test_root_password().clone_into(&mut config.password);
     config.limits.parallel_scan_workers = 1;
     config.limits.execution_result_cache_enabled =
         cassie::config::ExecutionResultCacheEnabled::disabled();
-    crate::support_sql_fixture::sql_fixture_with_config(
-        "observed-source-reads",
-        &[
-            "CREATE TABLE observed (id INTEGER PRIMARY KEY, owner INTEGER, n INTEGER, note TEXT)",
-            "INSERT INTO observed VALUES (1, 10, 4, 'a'), (2, 20, 4, 'b'), (3, 20, 9, 'c')",
-            "CREATE INDEX observed_owner ON observed(owner)",
-            "CREATE TABLE observed_empty (id INTEGER PRIMARY KEY, n INTEGER)",
-        ],
-        config,
-    )
+    crate::support_sql_fixture::sql_fixture_with_config("observed-source-reads", setup, config)
+}
+
+fn observed_reads() -> SqlFixture {
+    observed_fixture(&[
+        "CREATE TABLE observed (id INTEGER PRIMARY KEY, n INTEGER)",
+        "INSERT INTO observed VALUES (1, 4), (2, 4), (3, 9)",
+        "CREATE TABLE observed_empty (id INTEGER PRIMARY KEY, n INTEGER)",
+    ])
+}
+
+fn observed_named_reads() -> SqlFixture {
+    // Mirrors the established named access witness for a nonunique index with a residual.
+    observed_fixture(&[
+        "CREATE TABLE ix (id INTEGER PRIMARY KEY, owner INTEGER, note TEXT)",
+        concat!(
+            "INSERT INTO ix SELECT x, x % 100, CASE WHEN x = 14 THEN 'x' ELSE 'n' END ",
+            "FROM generate_series(1, 2000) AS s(x)",
+        ),
+        "CREATE INDEX ix_owner ON ix(owner)",
+    ])
+}
+
+fn named_answers() -> Vec<Vec<Value>> {
+    integers(&(1..20).map(|offset| offset * 100 + 14).collect::<Vec<_>>())
 }
 
 fn structured_explain(fixture: &SqlFixture, sql: &str) -> serde_json::Value {
@@ -558,8 +573,8 @@ fn should_distinguish_an_unobserved_source_from_an_empty_heap_read() {
 #[test]
 fn should_count_fetched_index_rows_before_the_remaining_filter() {
     // Arrange
-    let fixture = observed_reads();
-    let query = "SELECT id FROM observed WHERE owner = 20 AND note <> 'c'";
+    let fixture = observed_named_reads();
+    let query = "SELECT id FROM ix WHERE owner = 14 AND note <> 'x'";
 
     // Act
     let plan = structured_explain(&fixture, &format!("EXPLAIN ANALYZE {query}"));
@@ -567,24 +582,26 @@ fn should_count_fetched_index_rows_before_the_remaining_filter() {
     let rows = fixture.rows(query);
 
     // Assert
-    assert_source_read(&plan, "index_candidates", 2);
+    assert_source_read(&plan, "index_candidates", 20);
     assert!(
         text.contains("observed_source_path=index_candidates"),
         "{text}"
     );
-    assert!(text.contains("observed_source_rows=2"), "{text}");
-    assert_eq!(rows, integers(&[2]));
-    assert_eq!(plan["analyze"]["actual_rows"], 1);
+    assert!(text.contains("observed_source_rows=20"), "{text}");
+    let expected = named_answers();
+    assert_eq!(rows.len(), expected.len());
+    assert!(expected.iter().all(|row| rows.contains(row)), "{rows:?}");
+    assert_eq!(plan["analyze"]["actual_rows"], 19);
 }
 
 /// Refs #1869.
 #[test]
 fn should_report_mixed_paths_when_a_second_input_reads_the_heap() {
     // Arrange
-    let fixture = observed_reads();
+    let fixture = observed_named_reads();
     let query = concat!(
-        "SELECT id FROM observed WHERE owner = 20 AND note <> 'c' UNION ALL ",
-        "SELECT id FROM observed WHERE n + 1 = 10",
+        "SELECT id FROM ix WHERE owner = 14 AND note <> 'x' UNION ALL ",
+        "SELECT id FROM ix WHERE id + 1 = 2001",
     );
 
     // Act
@@ -592,8 +609,11 @@ fn should_report_mixed_paths_when_a_second_input_reads_the_heap() {
     let rows = fixture.rows(query);
 
     // Assert
-    assert_source_read(&plan, "mixed", 5);
-    assert_eq!(rows, integers(&[2, 3]));
+    assert_source_read(&plan, "mixed", 2020);
+    let mut expected = named_answers();
+    expected.push(vec![Value::Int64(2000)]);
+    assert_eq!(rows.len(), expected.len());
+    assert!(expected.iter().all(|row| rows.contains(row)), "{rows:?}");
 }
 
 /// Refs #1869.

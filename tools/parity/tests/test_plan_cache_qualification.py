@@ -1,5 +1,6 @@
 """Deterministic controls for the controlled projection plan-cache probe."""
 
+from itertools import chain, repeat
 from unittest import TestCase
 from unittest.mock import Mock
 
@@ -27,11 +28,15 @@ class PlanCacheQualificationTests(TestCase):
     def test_preserves_an_exact_answer_mismatch_and_fails_the_run(self):
         reader = Mock()
         writer = Mock()
-        reader.fetchall.return_value = [(2, "user-000001")]
+        expected = [(1, "user-000001")]
+        wrong = [(2, "user-000001")]
+        reader.fetchall.side_effect = chain(repeat(expected, 3), [wrong], repeat(expected))
         writer.fetchall.return_value = [(2, "active")]
 
         report = probe.run_cycles(reader, writer, (probe.queries()[0],), 1)
 
         self.assertFalse(report["pass"])
-        self.assertIn("column 1", report["cycles"][0]["reads"][0]["difference"])
-        self.assertEqual(report["cycles"][0]["reads"][0]["rows"], [(2, "user-000001")])
+        failed = report["cycles"][0]
+        self.assertEqual(failed["status"], "read_failure")
+        self.assertIn("column 1", failed["reads"][0]["difference"])
+        self.assertEqual(failed["reads"][0]["rows"], wrong)

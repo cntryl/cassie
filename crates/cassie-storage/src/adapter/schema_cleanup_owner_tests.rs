@@ -141,3 +141,82 @@ fn should_skip_the_cleanup_scan_in_cloud_storage_after_a_clean_check() {
     assert!(first.is_some());
     assert!(skipped);
 }
+
+fn two_tables(midge: &Midge, rows: usize) {
+    for table in ["dropped", "kept"] {
+        let schema = Schema::from_iter([("id".to_owned(), DataType::Int)]);
+        midge.create_collection(table, schema).unwrap();
+    }
+    let documents = (0..rows)
+        .map(|id| (Some(id.to_string()), serde_json::json!({ "id": id })))
+        .collect();
+    midge.put_documents("dropped", documents).unwrap();
+}
+
+/// Refs #2037.
+#[test]
+fn should_commit_to_another_table_while_the_cleanup_of_a_dropped_one_is_paused() {
+    // Arrange
+    let midge = std::sync::Arc::new(Midge::new_in_memory("postgres").unwrap());
+    two_tables(&midge, 10);
+    midge.defer_drop_collection("dropped", 1).unwrap();
+    let pending = midge.pending_live_schema_cleanups().unwrap();
+    let (report, written) = std::sync::mpsc::channel();
+    let writer = std::sync::Arc::clone(&midge);
+    crate::adapter::schema_ops::cleanup_observation::set(move || {
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let row = vec![(Some("1".to_owned()), serde_json::json!({ "id": 1 }))];
+            let _ = done.send(writer.put_documents("kept", row).is_ok());
+        });
+        let committed = finished.recv_timeout(std::time::Duration::from_secs(20));
+        report.send(committed).unwrap();
+        Ok(())
+    });
+
+    // Act
+    midge
+        .complete_live_pending_schema_cleanup(&pending[0])
+        .unwrap();
+
+    // Assert
+    assert_eq!(written.recv().unwrap(), Ok(true));
+    assert_eq!(midge.pending_schema_cleanups().unwrap().len(), 0);
+}
+
+/// Refs #2037.
+#[test]
+fn should_continue_an_interrupted_cleanup_of_a_dropped_table() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    two_tables(&midge, 10);
+    let row_prefix = {
+        let relation = midge.row_schema("dropped").unwrap().relation_id;
+        Midge::row_prefix(relation)
+    };
+    let rows_left = || {
+        let page = midge.raw_scan_prefix_page_for_collection("dropped", &row_prefix, 100);
+        page.unwrap().len()
+    };
+    let before = rows_left();
+    midge.defer_drop_collection("dropped", 1).unwrap();
+    crate::adapter::schema_ops::cleanup_observation::set(|| {
+        Err(crate::adapter::CassieError::Execution(
+            "interrupted".to_owned(),
+        ))
+    });
+    let pending = midge.pending_live_schema_cleanups().unwrap();
+    let interrupted = midge.complete_live_pending_schema_cleanup(&pending[0]);
+
+    // Act
+    let again = midge.pending_live_schema_cleanups().unwrap();
+    midge
+        .complete_live_pending_schema_cleanup(&again[0])
+        .unwrap();
+
+    // Assert
+    assert_eq!(before, 10);
+    assert!(interrupted.is_err());
+    assert_eq!(rows_left(), 0);
+    assert_eq!(midge.pending_schema_cleanups().unwrap().len(), 0);
+}

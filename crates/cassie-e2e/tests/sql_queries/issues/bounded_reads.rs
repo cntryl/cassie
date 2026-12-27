@@ -129,6 +129,55 @@ fn should_read_the_same_entries_for_one_hour_when_other_buckets_are_added() {
     assert_eq!(beside_others, alone);
 }
 
+/// Refs #2079. Without a partition, the read goes from one to the next.
+#[test]
+fn should_leave_out_the_history_of_every_partition_when_one_hour_is_read() {
+    // Arrange
+    let fixture = sql_fixture(
+        "bucket-counts-of-all-partitions",
+        &[
+            "CREATE TABLE e (id INT PRIMARY KEY, tenant TEXT, ts TIMESTAMP)",
+            "CREATE INDEX e_ts ON e USING time_series (ts) WITH (bucket_width = '1 hour', \
+             partition_by = tenant)",
+            "INSERT INTO e SELECT x, 't' || x, TIMESTAMP '2026-01-01 00:10:00' \
+             FROM generate_series(1, 3) AS s(x)",
+        ],
+    );
+    let query = "SELECT id FROM e WHERE ts >= '2026-01-01T00:00:00Z' \
+                 AND ts < '2026-01-01T01:00:00Z' ORDER BY id";
+    let read = || {
+        let scanned = || fixture.cassie.midge.query_scan_entries_for_diagnostics();
+        let before = scanned();
+        let rows = fixture.rows(query);
+        (rows, scanned() - before)
+    };
+    let alone = read();
+    let _ = fixture.rows(
+        "INSERT INTO e SELECT 100 + x, 't' || (x % 3 + 1), \
+         TIMESTAMP '2025-06-01 00:00:00' + x * INTERVAL '1 hour' \
+         FROM generate_series(1, 150) AS s(x)",
+    );
+    let _ = fixture.rows(
+        "INSERT INTO e SELECT 300 + x, 't' || (x % 3 + 1), \
+         TIMESTAMP '2026-02-01 00:00:00' + x * INTERVAL '1 hour' \
+         FROM generate_series(1, 150) AS s(x)",
+    );
+
+    // Act
+    let beside_history = read();
+
+    // Assert
+    let expected = [1, 2, 3].map(|id| vec![Value::Int64(id)]);
+    assert_eq!(alone.0, expected);
+    assert_eq!(beside_history.0, expected);
+    assert!(
+        beside_history.1 <= alone.1 + 3,
+        "one bucket of each partition more at most: {} entries, {} without history",
+        beside_history.1,
+        alone.1
+    );
+}
+
 /// Refs #2097.
 #[test]
 fn should_not_read_an_unchanged_dimension_table_for_a_second_star_join() {

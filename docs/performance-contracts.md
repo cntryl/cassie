@@ -619,6 +619,29 @@ A check reads the table's stored rows in two cases:
 
 The versions of a transaction's staged rows share every row that they have in common. A statement, savepoint or read does not copy what was staged before it, so publishing a statement costs as much as the rows it changed. Each version still charges query memory for all of its rows, because any version can be the last one to keep a row alive.
 
+### Index maintenance and schema changes
+
+- **Column changes (#2051).** `DROP COLUMN` and `RENAME COLUMN` rebuild only the
+  scalar and time-series indexes that name the column, as a key, in `INCLUDE`, in the
+  condition or in an expression. `CREATE INDEX` reads and writes 5,000 rows at a time,
+  so its memory does not depend on the size of the table, except for one count for each
+  bucket of a time-series index. A unique index finds a duplicate while it is built, and
+  a failed build leaves nothing. An index that queries already use is replaced in one
+  transaction, which holds all entries of that index.
+- **Type changes (#2095, #2359).** `ALTER COLUMN ... TYPE` replaces the rows in one
+  commit, and the time follows the number of rows.
+- **Dropped tables (#2037).** The rows and index entries of a dropped table are deleted
+  5,000 keys at a time. Commits to other tables continue between and during these
+  steps. After a restart the cleanup goes on with what is left.
+- **`COPY` (#2048).** Planner statistics are built again when a table has more than
+  twice the rows that they were built from. After other batches only the row count
+  changes. The indexes are maintained by the load itself.
+- **Time-series counts (#2079).** A read checks the number of rows of the buckets that
+  it needs. With a partition these are the buckets of that partition in the time range.
+  Without one, the read goes from partition to partition and leaves out the buckets
+  before and after the range. The total over all buckets is compared by reads without a
+  range and at startup.
+
 ## Time-Series, Graph, and Column Batches
 
 - Time-series queries use ordered partition/timestamp bounds and point-fetch candidate rows. Without a partition equality, each partition that has a bucket in the range is read within the bounds, so entries outside them are not read. An index read that exceeds the query memory budget is abandoned for the row paths. FLOAT zero partition equality conservatively scans the selected timestamp range across partitions because stored signed-zero spellings differ; authoritative SQL residual filtering preserves equality under the same query controls. Nonzero partition values retain narrowing. Unsupported shapes use a labelled row fallback.

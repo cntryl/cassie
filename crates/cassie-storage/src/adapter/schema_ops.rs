@@ -8,6 +8,8 @@ mod copy_identity;
 mod descriptor;
 #[path = "schema_ops/drop_collection.rs"]
 mod drop_collection;
+#[cfg(test)]
+pub(super) use drop_collection::cleanup_observation;
 
 use super::{
     check_collection_drop_failure_point, check_collection_rename_failure_point,

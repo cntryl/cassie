@@ -230,25 +230,26 @@ impl Midge {
         }
 
         let row_schema = self.row_schema(&index.collection)?;
-        let rows = self.scan_rows_for_rebuild(&index.collection, RowDecode::Full)?;
         let (relation_id, index_id) = Self::scalar_index_storage_ids(index)?;
         self.commit_index_build_batch(&index.collection, |tx| {
             Self::delete_keys_with_prefix(
                 tx,
                 Self::scalar_index_data_prefix(relation_id, index_id),
             )?;
-            for row in &rows {
-                if let Some((key, value)) = Self::scalar_index_entry(
-                    index,
-                    &row.id,
-                    &row.payload,
-                    &row_schema,
-                    &self.value_hooks(),
-                )? {
-                    tx.put(key, value, None).map_err(CassieError::from)?;
+            self.visit_rows_for_build(&index.collection, |rows| {
+                for row in rows {
+                    if let Some((key, value)) = Self::scalar_index_entry(
+                        index,
+                        &row.id,
+                        &row.payload,
+                        &row_schema,
+                        &self.value_hooks(),
+                    )? {
+                        tx.put(key, value, None).map_err(CassieError::from)?;
+                    }
                 }
-            }
-            Ok(())
+                Ok(())
+            })
         })
     }
 
@@ -264,15 +265,11 @@ impl Midge {
             return self.rebuild_scalar_index_for_index(index);
         }
 
-        let rows = self.scan_rows_for_rebuild(&index.collection, RowDecode::Full)?;
         let row_schema = self.row_schema(&index.collection)?;
+        let diagnostic = (caller == super::index_publication::PublicationCaller::Statement)
+            .then_some(self.value_hooks().duplicate_index_diagnostic)
+            .flatten();
         if index.unique {
-            let diagnostic = if caller == super::index_publication::PublicationCaller::Statement {
-                self.value_hooks().duplicate_index_diagnostic
-            } else {
-                None
-            };
-            self.validate_unique_index_rows_with(index, &rows, diagnostic)?;
             self.delete_data_keys_with_prefix_in_batches(
                 &index.collection,
                 &key_encoding::unique_index_reservation_prefix_for(
@@ -286,7 +283,19 @@ impl Midge {
         let (relation_id, index_id) = Self::scalar_index_storage_ids(index)?;
         let prefix = Self::scalar_index_data_prefix(relation_id, index_id);
         self.delete_prepared_scalar_index_data_in_batches(&index.collection, &prefix)?;
-        self.write_prepared_scalar_index_rows(index, &rows, &row_schema)
+        let mut batches = 0_usize;
+        self.visit_rows_for_build(&index.collection, |rows| {
+            self.write_prepared_scalar_index_batch(index, rows, &row_schema, diagnostic)?;
+            batches += 1;
+            if batches.is_multiple_of(SCALAR_INDEX_FLUSH_INTERVAL_BATCHES) {
+                self.flush_index_build(&index.collection)?;
+            }
+            Ok(())
+        })?;
+        if batches.is_multiple_of(SCALAR_INDEX_FLUSH_INTERVAL_BATCHES) {
+            return Ok(());
+        }
+        self.flush_index_build(&index.collection)
     }
 
     /// Writes the entries and unique keys of `rows`, a batch per transaction.
@@ -298,17 +307,7 @@ impl Midge {
     ) -> Result<(), CassieError> {
         let batch_count = rows.len().div_ceil(SCALAR_INDEX_BUILD_WRITE_BATCH_SIZE);
         for (batch_index, range) in scalar_index_build_ranges(rows.len()).enumerate() {
-            self.commit_index_build_batch(&index.collection, |tx| {
-                rows[range.clone()].iter().try_for_each(|row| {
-                    Self::write_prepared_scalar_index_row(
-                        tx,
-                        index,
-                        row,
-                        row_schema,
-                        &self.value_hooks(),
-                    )
-                })
-            })?;
+            self.write_prepared_scalar_index_batch(index, &rows[range], row_schema, None)?;
             if should_flush_scalar_index_batch(batch_index + 1, batch_count) {
                 self.flush_index_build(&index.collection)?;
             }
@@ -316,13 +315,60 @@ impl Midge {
         Ok(())
     }
 
+    /// Writes the entries and unique keys of `rows` in one transaction. Fails
+    /// when a unique key of theirs already belongs to another row.
+    fn write_prepared_scalar_index_batch(
+        &self,
+        index: &IndexMeta,
+        rows: &[super::DocumentRef],
+        row_schema: &RowSchema,
+        diagnostic: Option<super::core::DuplicateIndexDiagnostic>,
+    ) -> Result<(), CassieError> {
+        let hooks = self.value_hooks();
+        self.commit_index_build_batch(&index.collection, |tx| {
+            for row in rows {
+                let owner =
+                    Self::write_prepared_scalar_index_row(tx, index, row, row_schema, &hooks)?;
+                if let Some(owner) = owner {
+                    return Err(self.duplicate_key_of(index, row_schema, &owner, diagnostic));
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// The error for a row whose unique key the row `owner` has. The message
+    /// gives the values of `owner`: a key can lose the original spelling, such
+    /// as the scale of a number.
+    fn duplicate_key_of(
+        &self,
+        index: &IndexMeta,
+        schema: &RowSchema,
+        owner: &str,
+        diagnostic: Option<super::core::DuplicateIndexDiagnostic>,
+    ) -> CassieError {
+        let Some(diagnostic) = diagnostic else {
+            return unique_index_violation(index, &index.collection);
+        };
+        match self.get_document(&index.collection, owner) {
+            Ok(Some(first)) => {
+                let payload = &first.payload;
+                diagnostic(index, StoredRow { payload, schema })
+            }
+            Ok(None) => unique_index_violation(index, &index.collection),
+            Err(error) => error,
+        }
+    }
+
+    /// Writes the entry and the unique key of `row`. Returns the row that has
+    /// this key already, if there is one.
     fn write_prepared_scalar_index_row(
         tx: &mut super::AdapterTransaction,
         index: &IndexMeta,
         row: &super::DocumentRef,
         row_schema: &RowSchema,
         hooks: &StorageValueHooks,
-    ) -> Result<(), CassieError> {
+    ) -> Result<Option<String>, CassieError> {
         let canonical = scalar_index_canonical_payload(row_schema, &row.payload);
         if index.unique
             && Self::payload_matches_scalar_index_predicate(
@@ -343,6 +389,10 @@ impl Midge {
                         .map_err(CassieError::Parse)?,
                     &values,
                 )?;
+                let owner = tx.get(&reservation).map_err(CassieError::from)?;
+                if let Some(owner) = owner.filter(|owner| owner.as_ref() != row.id.as_bytes()) {
+                    return Ok(Some(String::from_utf8_lossy(&owner).into_owned()));
+                }
                 tx.put(reservation, row.id.as_bytes().to_vec(), None)
                     .map_err(CassieError::from)?;
             }
@@ -352,7 +402,7 @@ impl Midge {
         {
             tx.put(key, value, None).map_err(CassieError::from)?;
         }
-        Ok(())
+        Ok(None)
     }
 
     fn validate_unique_index_rows(
@@ -412,7 +462,7 @@ impl Midge {
         Ok(())
     }
 
-    pub(super) fn delete_data_keys_with_prefix_in_batches(
+    pub(in crate::adapter) fn delete_data_keys_with_prefix_in_batches(
         &self,
         collection: &str,
         prefix: &[u8],

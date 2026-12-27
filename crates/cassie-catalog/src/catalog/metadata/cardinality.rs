@@ -83,6 +83,24 @@ impl Catalog {
         self.bump_maintenance_version();
     }
 
+    /// Whether `collection` has no usable statistics, or has more than twice
+    /// the rows that its field statistics were built from.
+    #[must_use]
+    pub fn has_outgrown_statistics(&self, collection: &str) -> bool {
+        let cardinality = self.state.objects().cardinality.read();
+        let stats = stored_key(&cardinality, collection).and_then(|key| cardinality.get(&key));
+        let Some(stats) = stats.filter(|stats| stats.hydrated) else {
+            return true;
+        };
+        let sampled = stats
+            .fields
+            .values()
+            .map(|field| field.non_null_count + field.null_count + field.missing_count)
+            .max()
+            .unwrap_or_default();
+        stats.row_count > sampled.saturating_mul(2)
+    }
+
     pub fn set_index_cardinality(&self, collection: &str, key: String, cardinality: u64) {
         let mut cardinality_map = self.state.objects().cardinality.write();
         let stats = cardinality_map

@@ -139,13 +139,17 @@ impl Midge {
             .map_err(CassieError::Parse)?;
         let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
         for row in &rows {
-            Self::write_prepared_scalar_index_row(
+            let hooks = self.value_hooks();
+            let owner = Self::write_prepared_scalar_index_row(
                 &mut tx,
                 &replacement,
                 row,
                 row_schema,
-                &self.value_hooks(),
+                &hooks,
             )?;
+            if let Some(owner) = owner {
+                return Err(self.duplicate_key_of(&replacement, row_schema, &owner, None));
+            }
         }
         Self::delete_keys_with_prefix(
             &mut tx,

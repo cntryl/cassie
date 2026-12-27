@@ -533,11 +533,8 @@ impl Context<'_> {
         let (retyped, indexes) =
             self.validate_rewritten(table, &field, &data_type, rows, references_prechecked)?;
         self.controls.check_interruption()?;
-        for (id, _) in &writes {
-            self.cassie
-                .midge
-                .delete_document(table, id.as_deref().expect("prepared rewrite ID"))?;
-        }
+        let replaced = writes.iter().filter_map(|(id, _)| id.clone());
+        self.cassie.midge.delete_documents(table, replaced)?;
         self.cassie.midge.alter_collection_column_type(
             table,
             &field,
@@ -631,12 +628,12 @@ impl Context<'_> {
                 field,
                 data_type.flattened(),
             )?;
-            let mut keys = Vec::new();
+            let mut keys = std::collections::HashSet::new();
             for payload in &rows {
                 let Some(key) = definition.key_of(payload)? else {
                     continue;
                 };
-                if keys.contains(&key) {
+                if !keys.insert(key) {
                     let details = index.unique_violation_details(table);
                     return Err(CassieError::UniqueViolation {
                         detail: cassie_runtime::row_key_text(&details.column, payload)
@@ -647,7 +644,6 @@ impl Context<'_> {
                     }
                     .into());
                 }
-                keys.push(key);
             }
         }
         if !references_prechecked {

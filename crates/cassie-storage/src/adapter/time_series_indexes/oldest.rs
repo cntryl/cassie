@@ -68,6 +68,7 @@ impl Midge {
             &index.collection,
             relation_id,
             index_id,
+            (None, (None, None)),
             controls,
         )? {
             ControlledIntegrityOutcome::Valid(integrity) => integrity,

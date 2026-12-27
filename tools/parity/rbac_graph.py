@@ -146,7 +146,7 @@ def main() -> int:
         report.update(setup_error=error_details(error))
         report["pass"] = False
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2) + "\n")
+    args.output.write_text(json.dumps(report, indent=2, default=str) + "\n")
     return 0 if report["pass"] else 1
 
 

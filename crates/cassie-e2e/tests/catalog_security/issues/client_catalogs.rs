@@ -322,6 +322,25 @@ fn should_report_any_column_privilege_from_scoped_table_grants() {
 
 /// Refs #2586.
 #[test]
+fn should_check_named_objects_before_privilege_text_in_any_column_privilege() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE source (a INT)"]);
+    let script = [
+        sql("SELECT has_any_column_privilege('missing_role', 'source', 'INVALID')").fails("42704"),
+        sql("SELECT has_any_column_privilege(current_user, 'missing_relation', 'INVALID')")
+            .fails("42P01"),
+        sql("SELECT has_any_column_privilege(0::oid, 'INVALID')").fails("22023"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2586.
+#[test]
 fn should_answer_the_statements_that_dashboards_as_well_as_monitors_send() {
     // Arrange
     let mut database = Database::with(&["CREATE TABLE raw (id INT PRIMARY KEY, a INT)"]);

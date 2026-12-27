@@ -3,7 +3,7 @@
 from itertools import islice, product
 import unittest
 
-from .relational_scale_skew import CASES, SCALES, Fanout, GroupReport, IndexedPage
+from tools.relational_scale_skew import CASES, SCALES, Fanout, GroupReport, IndexedPage
 
 
 class RelationalScaleSkewTests(unittest.TestCase):

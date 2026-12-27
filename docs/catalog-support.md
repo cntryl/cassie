@@ -309,6 +309,9 @@ run against these additions:
   CHECK constraints, and types `conkey` and `confkey` as `smallint[]`.
 - `pg_type.typdefault` holds a domain's default, and `pg_type_is_visible`
   follows the search path.
+- `pg_cast` and `pg_transform` expose empty registries for catalog clients.
+  Cassie has no SQL-defined casts or transforms. Built-in conversions are
+  resolved by the binder and are not catalog objects.
 - `pg_conversion` is empty. `pg_available_extensions()` returns name, default
   version and comment.
 - `pg_table_size`, `pg_relation_size`, `pg_indexes_size` and

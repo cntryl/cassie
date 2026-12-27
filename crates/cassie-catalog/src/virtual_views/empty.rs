@@ -16,6 +16,17 @@ pub fn build_fields(fields: Fields) -> Vec<(String, DataType)> {
 
 const REGISTRIES: &[(&str, Fields)] = &[
     (
+        "pg_catalog.pg_cast",
+        &[
+            ("oid", 26),
+            ("castsource", 26),
+            ("casttarget", 26),
+            ("castfunc", 24),
+            ("castcontext", 18),
+            ("castmethod", 18),
+        ],
+    ),
+    (
         "pg_catalog.pg_conversion",
         &[
             ("oid", 26),
@@ -338,7 +349,7 @@ fn carrier(name: &str, oid: u32) -> DataType {
         1002 | 1009 => DataType::Array(Box::new(DataType::Text)),
         1028 => DataType::Array(Box::new(DataType::ObjectId(ObjectIdKind::Oid))),
         1005 => DataType::Array(Box::new(DataType::SmallInt)),
-        24 if matches!(name, "rngcanonical" | "rngsubdiff") => {
+        24 if matches!(name, "castfunc" | "rngcanonical" | "rngsubdiff") => {
             DataType::ObjectId(ObjectIdKind::RegProc)
         }
         // Opaque catalog identities have no admitted value here because these

@@ -3,7 +3,7 @@
 //! and validating the resulting table happen outside that window.
 
 use std::fmt::Write as _;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::time::Instant;
 
 use cassie::app::{Cassie, CassieSession};
@@ -73,7 +73,7 @@ impl Fixture {
         cassie.startup().expect("start fixture");
         let session = cassie.create_session("benchmark", None);
         let fixture = Self { cassie, session };
-        fixture.execute("CREATE TABLE target (id INT PRIMARY KEY, v INT NOT NULL)");
+        fixture.execute("CREATE TABLE target (id INT NOT NULL, v INT NOT NULL)");
         // Keep the representative 100k source separate from the writable keys.
         for range in super::workloads::bench_document_write_batch_ranges(super::FIXTURE_ROWS) {
             let count = range.len();
@@ -93,6 +93,19 @@ impl Fixture {
                 .expect("seed the representative mutation fixture");
             assert_eq!(written.len(), count);
         }
+        // The fresh loader cannot maintain secondary indexes, including a
+        // primary key's backing index. Build it only after the full load.
+        let metadata = fixture
+            .cassie
+            .midge
+            .projection_metadata("target")
+            .expect("read target projection metadata")
+            .expect("published target row count");
+        assert_eq!(
+            metadata.hashes.rows.row_count,
+            u64::try_from(super::FIXTURE_ROWS).expect("fixture row count")
+        );
+        fixture.execute("ALTER TABLE target ADD PRIMARY KEY (id)");
         for id in 1..tables {
             fixture.execute(&format!(
                 "CREATE TABLE other_{id} (id INT PRIMARY KEY, v INT NOT NULL)"
@@ -193,8 +206,9 @@ pub(super) fn run(runner: &mut CassieStressRunner) {
     }
 }
 
-/// A fixed request window for an external instruction counter. The profiler
-/// counts only the SQL calls between these markers, after setup and warmup.
+/// A fixed request window for an external instruction counter. With
+/// BENCH_MUTATION_CATALOG_HANDSHAKE=1 the controller sends one byte after
+/// each marker, so it can sample the process before the query and before exit.
 pub(super) fn profile() -> bool {
     let Ok(selector) = std::env::var("BENCH_MUTATION_CATALOG_PROFILE") else {
         return false;
@@ -222,10 +236,21 @@ pub(super) fn profile() -> bool {
         "mutation_catalog_ready={selector} pid={}",
         std::process::id()
     );
-    std::io::stdout().flush().expect("profile marker");
+    let handshake = std::env::var("BENCH_MUTATION_CATALOG_HANDSHAKE").as_deref() == Ok("1");
+    acknowledge_marker(handshake);
     let result = db.execute(&sql);
     println!("mutation_catalog_complete={selector} requests=1");
+    acknowledge_marker(handshake);
     assert_eq!(result.command(), tag);
     db.check(operation, 1);
     true
+}
+
+fn acknowledge_marker(handshake: bool) {
+    std::io::stdout().flush().expect("profile marker");
+    if handshake {
+        std::io::stdin()
+            .read_exact(&mut [0])
+            .expect("profile controller acknowledgment");
+    }
 }

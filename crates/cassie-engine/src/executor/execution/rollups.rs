@@ -140,23 +140,23 @@ fn refresh_rollup_data(
     let source = cassie
         .midge
         .begin_rollup_source_read(&meta.source_collection)?;
-    refresh_rollup_from_source(cassie, meta, &source, user_functions, controls)
+    refresh_rollup_from_source(cassie, &meta, &source, user_functions, controls)
 }
 
 fn refresh_rollup_from_source(
     cassie: &Cassie,
-    meta: RollupMeta,
+    meta: &RollupMeta,
     source: &RollupSourceRead<'_>,
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {
     let name = &meta.name;
-    ensure_current_rollup_format(&meta)?;
-    crate::sql::definition_guard::rollup(&meta).map_err(QueryError::from)?;
-    ensure_source_generation(cassie, &meta, source)?;
-    let plan = build_rollup_refresh_plan(&meta)?;
+    ensure_current_rollup_format(meta)?;
+    crate::sql::definition_guard::rollup(meta).map_err(QueryError::from)?;
+    ensure_source_generation(cassie, meta, source)?;
+    let plan = build_rollup_refresh_plan(meta)?;
     let (rows, projection_memory) = if let Some(batches) =
-        bounded::try_aggregate(cassie, &meta, &plan, user_functions, controls)?
+        bounded::try_aggregate(cassie, meta, &plan, user_functions, controls)?
     {
         let (projected, memory) =
             project_rollup_batches(batches, &plan, None, user_functions, controls)?;
@@ -167,16 +167,16 @@ fn refresh_rollup_from_source(
             None,
         )
     };
-    let rows = rollup_payload::serialize(rows, &rollup_schema(cassie, &meta), controls)?;
+    let rows = rollup_payload::serialize(rows, &rollup_schema(cassie, meta), controls)?;
     // Serialized rows carry their own leases through publication.
     drop(projection_memory);
-    ensure_source_generation(cassie, &meta, source)?;
+    ensure_source_generation(cassie, meta, source)?;
     let current_meta = cassie
         .catalog
         .get_rollup(name)
         .ok_or_else(|| QueryError::General(format!("rollup '{name}' does not exist")))?;
     ensure_current_rollup_format(&current_meta)?;
-    if !same_rollup_definition(&meta, &current_meta) {
+    if !same_rollup_definition(meta, &current_meta) {
         return Err(QueryError::General(format!(
             "rollup '{name}' definition changed while refresh was being prepared; retry refresh"
         )));
@@ -283,7 +283,13 @@ pub(super) fn refresh_rollups_for_source(
             if let Some(read) = &source_read {
                 for rollup in rollups {
                     if !incremental::try_refresh_rollup(cassie, &rollup, report, read, controls)? {
-                        refresh_rollup_from_source(cassie, rollup, read, user_functions, controls)?;
+                        refresh_rollup_from_source(
+                            cassie,
+                            &rollup,
+                            read,
+                            user_functions,
+                            controls,
+                        )?;
                     }
                 }
             }

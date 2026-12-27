@@ -242,7 +242,11 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
                 super::super::transactions::observe_portal_cleanup(session);
             }
             super::super::transactions::fail_owned_query(runtime, state, session).await;
-            let _ = write_error_response(write_half, error.pg_error.as_ref()).await;
+            let _ = super::super::statement_trace::after_terminal_write(
+                write_error_response(write_half, error.pg_error.as_ref()),
+                || state.commit_trace.finish_execute_failure(session),
+            )
+            .await;
             state.invalidate_portals_on_sync |= invalidate_portals_on_error;
             if invalidate_portals_on_error {
                 state.portal_invalidation_owner = session.operation_failure_authority().cloned();

@@ -231,12 +231,13 @@ pub(super) async fn handle_sync(
                 super::statement_trace::CompletedStatement::span,
             ))
             .await;
-        super::transactions::finish_commit_trace(trace, committed.as_ref().err());
         if let Err(error) = committed {
             super::transactions::fail_owned_transaction(session).await;
-            write_error_response(write_half, &super::errors::cassie_pg_error(&error))
+            super::transactions::write_commit_error(write_half, trace, &error)
                 .await
                 .map_err(|error| ExtendedQueryError::write_failed(&error))?;
+        } else {
+            super::transactions::finish_commit_trace(trace, None);
         }
         super::transactions::clear_owned_idle_portals(runtime, state, session);
     } else {

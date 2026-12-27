@@ -11,6 +11,26 @@ use opentelemetry::trace::{SpanContext, TraceContextExt as _};
 use tracing::Span;
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
+/// Retire diagnostic ownership after the terminal frame attempt, including failed writes.
+pub(super) async fn after_terminal_write<T>(
+    write: impl std::future::Future<Output = T>,
+    finish: impl FnOnce(),
+) -> T {
+    let result = write.await;
+    finish();
+    result
+}
+
+pub(super) fn observe_simple_statement(
+    statement: &QueryStatement,
+) -> (Span, Option<SlowStatement>) {
+    let operation = operation_name(statement);
+    (
+        simple_statement_span(operation),
+        SlowStatement::start(operation),
+    )
+}
+
 /// The value of `db.system.name` on every statement span.
 pub(super) const DB_SYSTEM_NAME: &str = "cassie";
 
@@ -132,6 +152,7 @@ pub(super) struct CommitTrace {
     awaiting: Option<CompletedStatement>,
     /// Earlier statements the same commit serves.
     earlier: Vec<SpanContext>,
+    failed_execute: Option<CompletedStatement>,
 }
 
 impl CommitTrace {
@@ -179,6 +200,16 @@ impl CommitTrace {
             self.earlier.clear();
         }
         CompletedStatement { span, slow }.finish(None);
+    }
+
+    pub(super) fn defer_execute_failure(&mut self, span: Span, slow: Option<SlowStatement>) {
+        self.failed_execute = Some(CompletedStatement { span, slow });
+    }
+
+    pub(super) fn finish_execute_failure(&mut self, session: &CassieSession) {
+        if let Some(failed) = self.failed_execute.take() {
+            self.statement_finished_observed(failed.span, failed.slow, session, false);
+        }
     }
 
     /// The span an implicit commit belongs under, linked to the statements
@@ -329,4 +360,44 @@ fn type_operation(action: &TypeAction) -> &'static str {
         TypeAction::Domain(DomainAction::Alter { .. }) => "ALTER DOMAIN",
         TypeAction::Domain(DomainAction::Drop { .. }) => "DROP DOMAIN",
     }
+}
+
+/// Refs #1614.
+#[cfg(test)]
+#[test]
+fn should_finish_terminal_diagnostics_when_the_error_frame_attempt_returns() {
+    use std::cell::Cell;
+    use std::future::{poll_fn, Future};
+    use std::pin::pin;
+    use std::task::Poll;
+
+    // Arrange
+    let ready = Cell::new(false);
+    let finished = Cell::new(false);
+    let attempt = poll_fn(|_| {
+        if ready.get() {
+            Poll::Ready(Err::<(), _>(std::io::ErrorKind::BrokenPipe))
+        } else {
+            Poll::Pending
+        }
+    });
+
+    // Act
+    let mut terminal = pin!(after_terminal_write(attempt, || finished.set(true)));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let (pending, completed_early, result) = runtime.block_on(async {
+        let pending = poll_fn(|context| Poll::Ready(terminal.as_mut().poll(context))).await;
+        let completed_early = finished.get();
+        ready.set(true);
+        (pending, completed_early, terminal.await)
+    });
+
+    // Assert
+    assert!(pending.is_pending());
+    assert!(!completed_early);
+    assert_eq!(result, Err(std::io::ErrorKind::BrokenPipe));
+    assert!(finished.get());
 }

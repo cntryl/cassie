@@ -166,6 +166,20 @@ pub(super) fn finish_commit_trace(
     trace.finish(status);
 }
 
+/// Finishes the statement after attempting to write its terminal commit error.
+pub(super) async fn write_commit_error(
+    write_half: &mut (impl AsyncWrite + Unpin),
+    trace: Option<super::statement_trace::CompletedStatement>,
+    error: &CassieError,
+) -> Result<(), std::io::Error> {
+    let response = super::cassie_pg_error(error);
+    super::statement_trace::after_terminal_write(
+        super::write_error_response(write_half, &response),
+        || finish_commit_trace(trace, Some(error)),
+    )
+    .await
+}
+
 /// Sends the tag a commit held back within its statement span, then ends the
 /// span, so that the write is a child of the statement as for every other tag.
 async fn write_held_tag(
@@ -230,9 +244,8 @@ pub(super) async fn finish_query(
         failed = result.err();
     }
     if let Some(error) = failed {
-        finish_commit_trace(trace, Some(&error));
         fail_owned_transaction(session).await;
-        super::write_error_response(write_half, &super::cassie_pg_error(&error)).await?;
+        write_commit_error(write_half, trace, &error).await?;
     } else {
         write_held_tag(write_half, trace, completion).await?;
     }

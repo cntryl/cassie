@@ -91,9 +91,7 @@ pub(super) async fn run_batch(
             let _ = write_error_response(write_half, &cassie_pg_error(&error)).await;
             break;
         }
-        let operation_name = statement_trace::operation_name(&parsed.statement);
-        let mut slow = crate::trace_context::slow_statement::SlowStatement::start(operation_name);
-        let trace = statement_trace::simple_statement_span(operation_name);
+        let (trace, mut slow) = statement_trace::observe_simple_statement(&parsed.statement);
         if standalone && !trace.is_disabled() {
             if let Some(parent) = trace_parent::leading_remote_parent(&frontend_sql) {
                 let _ = trace.set_parent(parent);

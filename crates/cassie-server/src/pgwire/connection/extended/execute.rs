@@ -79,9 +79,13 @@ pub(super) async fn handle_execute(
             slow.set_status(error.pg_error.code);
         }
     }
-    state
-        .commit_trace
-        .statement_finished_observed(trace, slow, session, result.is_ok());
+    if result.is_ok() {
+        state
+            .commit_trace
+            .statement_finished_observed(trace, slow, session, true);
+    } else {
+        state.commit_trace.defer_execute_failure(trace, slow);
+    }
     result
 }
 

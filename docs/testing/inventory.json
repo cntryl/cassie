@@ -74,8 +74,8 @@
     ],
     "files": 2307,
     "rust_files": 2275,
-    "rust_test_declarations": 15372,
-    "registered_rust_instances": 15380,
+    "rust_test_declarations": 15373,
+    "registered_rust_instances": 15381,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -27351,6 +27351,37 @@
         {
           "suite": "catalog_security",
           "name": "issues_catalogs::should_report_composite_array_dependencies_for_pg_dump"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/catalogs.rs::should_omit_composite_dependency_targets_outside_the_database",
+      "name": "should_omit_composite_dependency_targets_outside_the_database",
+      "current_file": "tests/catalog_security/issues/catalogs.rs",
+      "line": 851,
+      "end_line": 872,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_catalogs::should_omit_composite_dependency_targets_outside_the_database"
         }
       ],
       "attributes": [
@@ -479103,9 +479134,9 @@
       "current_file": "tests/catalog_security/issues/catalogs.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 847,
-      "sha256": "6714764df57d797e27621e33046d82ba0ede4fbe769657ddae26fd4d63b4efea",
-      "test_declarations": 30,
+      "lines": 872,
+      "sha256": "74d580218ffa08e5937beb64495fce8822a1f2fb202f1b17bd5cac3fcddb3334",
+      "test_declarations": 31,
       "registered_suites": [
         "catalog_security"
       ],

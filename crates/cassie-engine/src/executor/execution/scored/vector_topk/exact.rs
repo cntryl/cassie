@@ -197,6 +197,36 @@ pub(crate) struct ExactCandidates {
 }
 
 impl ExactCandidates {
+    /// The candidates of an index search, whose rows hold an id and its distance.
+    pub(super) fn from_ranked_rows(
+        rows: Vec<BatchRow>,
+        controls: &QueryExecutionControls,
+    ) -> Result<Self, QueryError> {
+        let mut memory = controls
+            .reserve_query_memory(rows.len().saturating_mul(size_of::<RankedCandidate>()))?;
+        let scanned = rows.len();
+        let mut ranked = Vec::with_capacity(scanned);
+        for row in rows {
+            let (entries, _) = row.into_parts();
+            let mut values = entries.into_iter().map(|(_, value)| value);
+            if let (Some(Value::String(id)), Some(Value::Float64(score))) =
+                (values.next(), values.next())
+            {
+                memory.try_grow(id.len())?;
+                ranked.push(RankedCandidate {
+                    sort_value: score,
+                    score,
+                    id,
+                });
+            }
+        }
+        Ok(Self {
+            ranked,
+            memory,
+            scanned,
+        })
+    }
+
     /// Rows the scan visited before the filter, the figure the generic scan reports.
     pub(crate) const fn scanned_rows(&self) -> usize {
         self.scanned

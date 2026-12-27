@@ -161,6 +161,7 @@ metadata_heap!(C; cassie_sql::declarations::FieldConstraint<C::ExpressionAttachm
     foreign_key_terms,
     identity,
     identity_options,
+    generated,
     storage,
     compression,
 });

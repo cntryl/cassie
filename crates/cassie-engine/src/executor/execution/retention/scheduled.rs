@@ -17,7 +17,7 @@ use cassie_storage::adapter::{OrderedRowBound, OrderedRowScanRequest, RowDecode}
 
 /// The most expired rows that one call deletes or skips. Rows that are kept do
 /// not count, so that an expired row is found wherever it is stored.
-const BATCH_ROWS: usize = 256;
+pub(super) const BATCH_ROWS: usize = 256;
 
 pub(super) fn enforce_due(
     cassie: &Cassie,

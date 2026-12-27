@@ -256,11 +256,15 @@ impl RowWaitContext<'_> {
         catalog: &Catalog,
         controls: &QueryExecutionControls,
     ) -> Result<ReferenceProof, CassieError> {
+        // An update also changes what is computed from the assigned columns.
+        let generated = crate::app::generated_columns::names(catalog, self.mutation.table());
         ReferenceProof::capture(
             catalog,
             self.mutation.table(),
             self.mutation.deletes_rows(),
-            self.mutation.updated_fields(),
+            self.mutation
+                .updated_fields()
+                .chain(generated.iter().map(String::as_str)),
             |expression| expression_uses_live_catalog(expression, self.functions),
             controls,
         )

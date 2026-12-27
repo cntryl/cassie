@@ -3,6 +3,8 @@ use cassie_maintenance::retention::window;
 use ownership::{missing_policy, RetentionOwner};
 use time::OffsetDateTime;
 
+#[path = "retention/explicit_batches.rs"]
+mod explicit_batches;
 #[path = "retention/explicit_scan.rs"]
 mod explicit_scan;
 #[path = "retention/ownership.rs"]
@@ -14,6 +16,9 @@ mod scheduled;
 #[path = "retention/explicit_admission_tests.rs"]
 mod explicit_admission_tests;
 
+#[cfg(test)]
+#[path = "retention/explicit_batches_tests.rs"]
+mod explicit_batches_tests;
 #[cfg(test)]
 #[path = "retention/ownership_tests.rs"]
 mod ownership_tests;
@@ -339,34 +344,11 @@ fn enforce_with_held_referential_gates(
     if let Some(rows) = cassie.blocked_rows(claim, &metadata.collection, ids, controls)? {
         return Ok(Attempt::Blocked(rows));
     }
-    let mut deleted = 0u64;
-    let mut skipped = eligible.skipped;
-
-    eligible.consume(|row_id| {
-        check_timeout(controls)?;
-        let Some(current) = cassie
-            .get_document_for_session(None, &metadata.collection, row_id)
-            .map_err(QueryError::from)?
-        else {
-            return Ok(());
-        };
-        match super::dml_referential_actions::delete_existing_row(
-            &super::dml_referential_actions::ReferentialScope {
-                cassie,
-                session: None,
-                controls,
-                children: &super::dml_referential_actions::ChildRows::default(),
-            },
-            &metadata.collection,
-            row_id,
-            &current.payload,
-        )? {
-            super::dml_referential_actions::DeleteOutcome::Deleted(true) => deleted += 1,
-            super::dml_referential_actions::DeleteOutcome::Restricted(_) => skipped += 1,
-            super::dml_referential_actions::DeleteOutcome::Deleted(false) => {}
-        }
-        Ok(())
-    })?;
+    let undated = eligible.skipped;
+    let mut batches = explicit_batches::Deletes::new(cassie, &metadata.collection, controls)?;
+    eligible.consume(|row_id| batches.delete(row_id))?;
+    let (deleted, restricted) = batches.finish()?;
+    let skipped = undated + restricted;
 
     super::rollups::refresh_rollups_for_source(
         cassie,

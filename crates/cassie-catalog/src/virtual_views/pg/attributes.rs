@@ -76,7 +76,14 @@ pub fn attribute_row(
                 None => "",
             },
         ),
-        string("attgenerated", ""),
+        string(
+            "attgenerated",
+            if constraint.is_some_and(|item| !is_dropped && item.generated.is_some()) {
+                "s"
+            } else {
+                ""
+            },
+        ),
         string(
             "attstorage",
             storage

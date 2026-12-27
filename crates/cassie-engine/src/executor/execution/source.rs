@@ -41,6 +41,8 @@ mod source_series;
 pub(super) mod source_set_function;
 #[path = "source_set_names.rs"]
 mod source_set_names;
+#[path = "source_shortcuts.rs"]
+mod source_shortcuts;
 #[path = "source_table_function.rs"]
 mod source_table_function;
 #[path = "source_values.rs"]
@@ -565,7 +567,7 @@ pub(super) fn execute_source_query_with_outer_row(
             return Ok(super::owned_rows::OwnedRows::untracked(rows));
         }
     }
-    if let Some(rows) = source_graph_table::try_execute_count(env, plan, outer_row)? {
+    if let Some(rows) = source_shortcuts::try_execute(env, plan, cte_context, outer_row)? {
         return Ok(super::owned_rows::OwnedRows::untracked(rows));
     }
     let started_at = Instant::now();

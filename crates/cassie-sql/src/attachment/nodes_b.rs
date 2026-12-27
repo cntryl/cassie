@@ -615,6 +615,7 @@ impl MapAttachment for FieldConstraint<()> {
             foreign_key_terms: self.foreign_key_terms,
             identity: self.identity,
             identity_options: self.identity_options,
+            generated: self.generated.rebind_attachment::<B>(),
             storage: self.storage,
             compression: self.compression,
         }

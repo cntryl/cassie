@@ -75,6 +75,7 @@ impl Cassie {
             self.fill_constant_defaults(table, object);
         }
         canonical_values::canonicalize_typed_values(&schema.fields, payload);
+        Self::fill_generated_columns(schema, constraints, payload)?;
         for field in &schema.fields {
             if let Some(value) = payload.get_mut(&field.name) {
                 write_arrays_as_insert_does(&field.data_type, value);

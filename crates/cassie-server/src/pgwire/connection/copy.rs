@@ -333,18 +333,24 @@ fn bind_copy_to_stdout(
     let table_columns = match &request.target {
         request::CopyTarget::Table {
             relation, columns, ..
-        } if columns.is_empty() => {
+        } => {
             let resolved =
                 crate::sql::binder::resolve_relation_name(relation, &cassie.catalog, &context)?;
-            cassie.catalog.get_schema(&resolved).map(|schema| {
+            let generated = crate::app::generated_column_names(&cassie.catalog, &resolved);
+            for column in columns {
+                crate::app::refuse_generated_copy(&generated, column)?;
+            }
+            let schema = cassie.catalog.get_schema(&resolved);
+            schema.filter(|_| columns.is_empty()).map(|schema| {
                 schema
                     .fields
                     .iter()
+                    .filter(|field| !generated.contains(&field.name))
                     .map(|field| quote_identifier(&field.name))
                     .collect::<Vec<_>>()
             })
         }
-        _ => None,
+        request::CopyTarget::Query(_) => None,
     };
     let query_sql = request.query_sql(table_columns.as_deref());
     let parsed = cassie.parse_statement_for_session(Some(session), &query_sql)?;

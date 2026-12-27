@@ -355,17 +355,26 @@ fn validate_identity_updates(
         .map(|(name, _)| name)
         .chain(rows.iter().flat_map(|row| &row.columns));
     for name in explicit {
-        if constraints.iter().any(|constraint| {
-            constraint.field == *name
-                && constraint.identity == Some(crate::catalog::IdentityGeneration::Always)
-        }) {
+        let constraint = constraints
+            .iter()
+            .find(|constraint| constraint.field == *name);
+        let detail = match constraint {
+            Some(constraint) if constraint.generated.is_some() => {
+                format!("Column \"{name}\" is a generated column.")
+            }
+            Some(constraint)
+                if constraint.identity == Some(crate::catalog::IdentityGeneration::Always) =>
+            {
+                format!("Column \"{name}\" is an identity column defined as GENERATED ALWAYS.")
+            }
+            _ => continue,
+        };
+        {
             return Err(cassie_runtime::DiagnosticError::new(
                 "428C9",
                 format!("column \"{name}\" can only be updated to DEFAULT"),
             )
-            .with_detail(format!(
-                "Column \"{name}\" is an identity column defined as GENERATED ALWAYS."
-            ))
+            .with_detail(detail)
             .into());
         }
     }

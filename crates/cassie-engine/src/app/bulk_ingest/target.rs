@@ -36,7 +36,7 @@ impl Cassie {
             .catalog
             .get_schema(&statement.table)
             .ok_or_else(|| CassieError::CollectionNotFound(statement.table.clone()))?;
-        copy_columns(statement, schema.fields.as_slice())
+        copy_columns(&self.catalog, statement, schema.fields.as_slice())
     }
 }
 

@@ -177,6 +177,23 @@ pub(in crate::sql::binder) fn bind_check(
     BoundTable::new(schema, catalog, context)?.bind(expression, Role::Check)
 }
 
+/// The expression of the generated column `field`, bound to the columns of
+/// `schema`, which has that column, and converted to its type.
+///
+/// # Errors
+///
+/// Returns an error for an unknown column, a value of another kind than the
+/// column holds, and a function whose value changes.
+pub(in crate::sql::binder) fn bind_generated(
+    expression: &Expr,
+    field: &cassie_catalog::FieldMeta,
+    schema: &CollectionSchema,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<Expr, CassieError> {
+    BoundTable::new(schema, catalog, context)?.bind_generated(expression, field)
+}
+
 /// The rule of a CHECK, which was bound to `schema`, for the types of `altered`.
 ///
 /// # Errors
@@ -420,6 +437,51 @@ impl<'a> BoundTable<'a> {
             }
         }
         expression
+    }
+
+    fn bind_generated(
+        &self,
+        expression: &Expr,
+        field: &cassie_catalog::FieldMeta,
+    ) -> Result<Expr, CassieError> {
+        let declared = declared_expression_columns(self.schema, expression);
+        check_rules::validate_generated(&declared, &self.known_columns, self.catalog)?;
+        let mut bound = columns_in_sql(&declared);
+        let (types, target) = (&self.types, &field.data_type);
+        boolean_contexts::validate_value(
+            &mut bound,
+            types,
+            Some(target),
+            self.catalog,
+            self.context,
+        )?;
+        conditional_bindings::type_coalesce_literals(&mut bound, types);
+        let type_of = |expression: &Expr| types.expression_type(expression);
+        bound = crate::sql::binder::case_unify::unify_case_results(&bound, &type_of);
+        crate::sql::binder::conditional_types::coerce_expression(&mut bound, types);
+        let source = type_of(&bound).filter(|_| !matches!(bound, Expr::StringLiteral(_)));
+        if let Some(source) = source
+            .filter(|source| !crate::sql::binder::assignment_casts::assignable(source, target))
+        {
+            return Err(DiagnosticError::new(
+                "42804",
+                format!(
+                    "column \"{}\" is of type {} but default expression is of type {}",
+                    field.name,
+                    target.type_name(),
+                    source.type_name()
+                ),
+            )
+            .with_hint("You will need to rewrite or cast the expression.")
+            .into());
+        }
+        crate::sql::binder::text_assignment::assignment(&mut bound, types, target);
+        let session = self.context.temporal.as_deref();
+        let session = session.unwrap_or_else(|| default_session());
+        fix_session_constants(&bound, session, &type_of)
+            .filter(|fixed| !depends_on_session(fixed, &type_of))
+            .map(|fixed| declared_expression_columns(self.schema, &fixed))
+            .ok_or_else(check_rules::not_immutable)
     }
 
     fn bind(&self, expression: &Expr, role: Role) -> Result<Expr, CassieError> {

@@ -380,8 +380,7 @@ fn apply_field_constraint(
         "generated" => {
             require_unassigned_column(constraint)?;
             *saw_constraint = true;
-            let (generation, _) = super::schema_identity::parse_identity_clause(parts)?;
-            constraint.identity = Some(generation);
+            super::schema_identity::parse_generated_clause(parts, constraint)?;
         }
         token if token.starts_with('(') && constraint.identity.is_some() => {
             constraint.identity_options =
@@ -394,6 +393,7 @@ fn apply_field_constraint(
 
 fn require_unassigned_column(constraint: &FieldConstraint) -> Result<(), SqlError> {
     if constraint.identity.is_some()
+        || constraint.generated.is_some()
         || constraint.default_value.is_some()
         || constraint.default_expression.is_some()
         || constraint.default_sequence.is_some()
@@ -458,7 +458,7 @@ fn apply_check_constraint(
     let mut check = parse_check_constraint(&expression)?;
     check.own_by(&constraint.field);
     constraint.check = Some(check);
-    constraint.definition_semantics_version = 1;
+    constraint.definition_semantics_version = constraint.definition_semantics_version.max(1);
     constraint.check_name = pending_constraint_name.take();
     Ok(())
 }
@@ -598,7 +598,7 @@ pub(super) fn apply_default_constraint(
     }
 
     if crate::definition_guard::null_safe_default(raw) {
-        constraint.definition_semantics_version = 1;
+        constraint.definition_semantics_version = constraint.definition_semantics_version.max(1);
         constraint.default_value = None;
         constraint.default_expression = Some(raw.trim().to_string());
         constraint.default_sequence = None;

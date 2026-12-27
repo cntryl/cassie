@@ -130,4 +130,8 @@ pub enum IdentityAlteration {
     Drop {
         if_exists: bool,
     },
+    /// `DROP EXPRESSION`: a generated column becomes an ordinary one.
+    DropExpression {
+        if_exists: bool,
+    },
 }

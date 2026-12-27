@@ -102,6 +102,65 @@ fn should_use_a_vector_index_when_the_distance_is_not_selected() {
     }
 }
 
+/// Refs #2464. Rows without a vector, a filter, an offset as well as open changes
+/// give the rows of the same table without an index.
+#[test]
+fn should_give_the_rows_of_an_exact_scan_when_the_distance_is_not_selected() {
+    // Arrange
+    let cassie = crate::support_sql::new_in_memory_cassie().expect("in-memory server");
+    cassie.startup().expect("server startup");
+    crate::support_sql::install_vector_extension(&cassie);
+    let session = cassie.create_session("tester", None);
+    let run = |sql: &str| {
+        cassie
+            .execute_sql(&session, sql, vec![])
+            .unwrap_or_else(|error| panic!("{sql}: {error}"))
+            .rows()
+            .to_vec()
+    };
+    for table in ["d", "x"] {
+        run(&format!(
+            "CREATE TABLE {table} (id INT PRIMARY KEY, k INT, e VECTOR(2))"
+        ));
+        run(&format!(
+            "INSERT INTO {table} SELECT g, g % 3, ('[' || g || ',0]')::vector \
+             FROM generate_series(1, 40) g"
+        ));
+        run(&format!("INSERT INTO {table} VALUES (90, 1, NULL)"));
+    }
+    run("CREATE INDEX d_e ON d USING hnsw (e vector_l2_ops)");
+    run("CREATE INDEX d_k ON d (k)");
+    let queries = [
+        "SELECT id FROM t ORDER BY e <-> '[0,0]' LIMIT 3 OFFSET 38",
+        "SELECT id FROM t WHERE k = 1 ORDER BY e <-> '[5.2,0]' LIMIT 3",
+        "SELECT id, k FROM t WHERE k = 1 ORDER BY e <-> '[5.2,0]' LIMIT 30",
+        "SELECT * FROM t ORDER BY e <-> '[0,0]' DESC LIMIT 2",
+        "SELECT id FROM t ORDER BY e <-> '[0,0]' NULLS FIRST LIMIT 2",
+    ];
+    let differences = || {
+        queries
+            .iter()
+            .filter(|query| {
+                let on = |table: &str| run(&query.replace("FROM t", &format!("FROM {table}")));
+                on("d") != on("x")
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Act
+    let committed = differences();
+    run("BEGIN");
+    for table in ["d", "x"] {
+        run(&format!("INSERT INTO {table} VALUES (0, 1, '[5,0]')"));
+    }
+    let open = differences();
+    run("ROLLBACK");
+
+    // Assert
+    assert_eq!(committed, Vec::<&&str>::new());
+    assert_eq!(open, Vec::<&&str>::new());
+}
+
 /// Refs #2465. The names, ranges and defaults are those of `pgvector`.
 #[test]
 fn should_manage_the_pgvector_search_options_of_a_session() {

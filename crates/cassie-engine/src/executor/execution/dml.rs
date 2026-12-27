@@ -355,7 +355,7 @@ fn unknown_literal_target(data_type: &DataType) -> Option<&DataType> {
 
 /// An untyped string literal takes the type of the column it is assigned to,
 /// as `INSERT INTO t (int_column) VALUES ('7')` does in PostgreSQL.
-pub(super) fn unknown_literal_value(
+pub(crate) fn unknown_literal_value(
     value: Value,
     data_type: &DataType,
     session: Option<&CassieSession>,

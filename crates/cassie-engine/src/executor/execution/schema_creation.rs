@@ -36,6 +36,7 @@ struct TableLikeCopyOptions {
     defaults: TableLikeCopyState,
     constraints: TableLikeCopyState,
     identity: TableLikeCopyState,
+    generated: TableLikeCopyState,
     indexes: TableLikeCopyState,
     comments: TableLikeCopyState,
     storage: TableLikeCopyState,
@@ -73,6 +74,7 @@ impl TableLikeCopyOptions {
                 self.defaults = state;
                 self.constraints = state;
                 self.identity = state;
+                self.generated = state;
                 self.indexes = state;
                 self.comments = state;
                 self.storage = state;
@@ -99,10 +101,11 @@ impl TableLikeCopyOptions {
             CreateTableLikeFeature::Compression => {
                 self.compression = TableLikeCopyState::from_enabled(enabled);
             }
-            // Cassie has no generated expression columns or extended
-            // statistics, so a source never has either to copy and the
-            // options are accepted as the no-ops PostgreSQL would also apply.
-            CreateTableLikeFeature::Generated | CreateTableLikeFeature::Statistics => {}
+            CreateTableLikeFeature::Generated => {
+                self.generated = TableLikeCopyState::from_enabled(enabled);
+            }
+            // Cassie has no extended statistics, so there are none to copy.
+            CreateTableLikeFeature::Statistics => {}
         }
     }
 }
@@ -588,6 +591,12 @@ fn copy_table_like_field(
             .clone_from(&source_default.default_sequence);
     }
     copy_like_storage(&mut copied_constraint, &field, &field_constraints, options);
+    let copies = options.generated.is_included();
+    let mut generated = field_constraints.clone().filter(|_| copies);
+    if let Some(source) = generated.find(|constraint| constraint.generated.is_some()) {
+        copied_constraint.generated.clone_from(&source.generated);
+        copied_constraint.definition_semantics_version = source.definition_semantics_version;
+    }
     if options.identity.is_included() {
         if let Some(source_identity) = source_identity {
             copied_constraint.identity = source_identity.identity;
@@ -608,6 +617,7 @@ fn copy_table_like_field(
         || copied_constraint.default_value.is_some()
         || copied_constraint.default_expression.is_some()
         || copied_constraint.default_sequence.is_some()
+        || copied_constraint.generated.is_some()
         || copied_constraint.storage.is_some()
         || copied_constraint.compression.is_some()
     {
@@ -703,7 +713,7 @@ fn copy_table_like_key_constraint(
     primary_key_name: &str,
 ) -> FieldConstraint {
     let mut copied = FieldConstraint::new(source.field.clone());
-    copied.definition_semantics_version = source.definition_semantics_version;
+    copied.definition_semantics_version = source.definition_semantics_version.min(1);
     copied.primary_key = source.primary_key;
     copied.primary_key_ordinal = source.primary_key_ordinal;
     if source.primary_key {
@@ -747,7 +757,7 @@ fn copy_table_like_key_constraint(
 
 fn copy_table_like_check_constraint(source: &FieldConstraint) -> FieldConstraint {
     let mut copied = FieldConstraint::new(source.field.clone());
-    copied.definition_semantics_version = source.definition_semantics_version;
+    copied.definition_semantics_version = source.definition_semantics_version.min(1);
     copied.check_name.clone_from(&source.check_name);
     copied.check.clone_from(&source.check);
     copied

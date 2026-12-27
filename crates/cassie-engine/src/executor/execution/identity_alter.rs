@@ -46,6 +46,9 @@ pub(super) fn alter_column_identity(
         IdentityAlteration::Drop { if_exists } => {
             drop_identity(cassie, table, field, constraint, *if_exists)
         }
+        IdentityAlteration::DropExpression { if_exists } => {
+            super::generated_column_alter::drop_expression(cassie, table, field, *if_exists)
+        }
     }
 }
 

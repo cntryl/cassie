@@ -21,7 +21,7 @@ fn should_omit_always_generated_identity_for_user_override() {
         rows,
         |field| {
             if *field == "id" {
-                Some(IdentityGeneration::Always)
+                Some(ColumnGeneration::Identity(IdentityGeneration::Always))
             } else {
                 None
             }

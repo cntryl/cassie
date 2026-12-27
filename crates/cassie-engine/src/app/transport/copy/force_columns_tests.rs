@@ -2,6 +2,7 @@ use super::validate_force_columns;
 use crate::app::transport::copy::CopyForceSelection;
 use crate::sql::ast::{CopyFormat, CopyStatement};
 use crate::types::DataType;
+use cassie_catalog::catalog::Catalog;
 use cassie_catalog::FieldMeta;
 use cassie_runtime::CassieError;
 
@@ -24,9 +25,14 @@ fn failure(columns: &[&str], forced: &str) -> (String, String) {
     };
     let fields = [field("a"), field("b")];
     let selection = CopyForceSelection::Columns(vec![forced.to_owned()]);
-    let error: CassieError =
-        validate_force_columns(&statement, &fields, &selection, "FORCE_NOT_NULL")
-            .expect_err("rejected column");
+    let error: CassieError = validate_force_columns(
+        &Catalog::new(),
+        &statement,
+        &fields,
+        &selection,
+        "FORCE_NOT_NULL",
+    )
+    .expect_err("rejected column");
     let descriptor = error.descriptor();
     (descriptor.sql_state.to_owned(), descriptor.message)
 }
@@ -80,8 +86,14 @@ fn should_report_the_unqualified_relation_name() {
     let selection = CopyForceSelection::Columns(vec!["zz".to_owned()]);
 
     // Act
-    let error = validate_force_columns(&statement, &fields, &selection, "FORCE_NULL")
-        .expect_err("unknown column");
+    let error = validate_force_columns(
+        &Catalog::new(),
+        &statement,
+        &fields,
+        &selection,
+        "FORCE_NULL",
+    )
+    .expect_err("unknown column");
 
     // Assert
     assert_eq!(

@@ -616,6 +616,11 @@ fn expression_index_read_spec(
     if let Some(filter) = plan.filter.as_ref() {
         collect_expression_columns(filter, &mut scan_fields);
     }
+    // A sort after the index read evaluates its keys on the rows that were read.
+    for order in &plan.order {
+        let named = crate::executor::sort::alias_expr(&order.expr, &plan.projection);
+        collect_expression_columns(named.as_ref().unwrap_or(&order.expr), &mut scan_fields);
+    }
     Some(projected_read::ProjectedFilteredReadSpec {
         collection: collection.to_string(),
         scan_fields,

@@ -125,6 +125,10 @@ ENFORCE RETENTION POLICY events_retention AT '2026-01-02T00:00:00Z';
 ALTER RETENTION POLICY events_retention RESUME;
 ```
 
+The command deletes in the batches of the scheduled job, 256 rows in each commit. A cancellation
+or an error keeps the committed batches, and the same command deletes the rest. The policy
+records the count of the last command only.
+
 The replay retains the original cutoff and resumes after the saved row ID. It
 does not advance `last_successful_cutoff` until the entire window completes. A
 later row correction behind the saved cursor is picked up by the next daily

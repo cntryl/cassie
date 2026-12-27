@@ -289,6 +289,9 @@ pub struct FieldConstraint<A = ()> {
     pub identity: Option<cassie_core::catalog::declarations::IdentityGeneration>,
     #[serde(default)]
     pub identity_options: Option<cassie_core::catalog::declarations::SequenceOptions>,
+    /// `GENERATED ALWAYS AS (...) STORED`: what computes the column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated: Option<Box<ConstraintCheck<A>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storage: Option<cassie_core::catalog::column_storage::ColumnStorage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -332,6 +335,7 @@ impl<A: std::fmt::Debug> PartialEq for FieldConstraint<A> {
             && self.foreign_key_terms == other.foreign_key_terms
             && self.identity == other.identity
             && self.identity_options == other.identity_options
+            && self.generated == other.generated
             && self.storage == other.storage
             && self.compression == other.compression
     }
@@ -375,6 +379,7 @@ impl<A> FieldConstraint<A> {
             foreign_key_terms: None,
             identity: None,
             identity_options: None,
+            generated: None,
             storage: None,
             compression: None,
         }
@@ -408,7 +413,11 @@ impl<A> FieldConstraint<A> {
         let in_expression = self
             .check
             .as_mut()
-            .is_some_and(|check| check.rename_in_expression(current, next));
+            .is_some_and(|check| check.rename_in_expression(current, next))
+            | self
+                .generated
+                .as_mut()
+                .is_some_and(|rule| rule.rename_in_expression(current, next));
         if self.field != current {
             return changed || in_expression;
         }
@@ -870,6 +879,7 @@ fn is_constraint_populated<A>(constraint: &FieldConstraint<A>) -> bool {
         || constraint.default_expression.is_some()
         || constraint.default_sequence.is_some()
         || constraint.check.is_some()
+        || constraint.generated.is_some()
         || constraint.references_table.is_some()
         || constraint.storage.is_some()
         || constraint.compression.is_some()
@@ -934,6 +944,9 @@ fn merge_constraint<A>(existing: &mut FieldConstraint<A>, next: FieldConstraint<
     }
     if next.check.is_some() {
         existing.check = next.check;
+    }
+    if next.generated.is_some() {
+        existing.generated = next.generated;
     }
     if next.check_name.is_some() {
         existing.check_name = next.check_name;

@@ -14,7 +14,7 @@ Implemented behavior and limits are documented in [Feature Support](feature-supp
 | CHECK | Deterministic scalar validation |
 | DEFAULT | Default value application on supported write paths |
 | Foreign keys | Projection validation with documented limits |
-| Generated columns | Generated value support with documented limits |
+| Generated columns | `GENERATED ALWAYS AS (...) STORED`, computed on every write; see [generated columns](#generated-columns) |
 | Secondary scalar indexes | Equality and range acceleration |
 | Composite indexes | Left-prefix planning for supported predicates |
 | Covering indexes | INCLUDE metadata and covered-read planning |
@@ -421,6 +421,9 @@ Guarantees:
 - Candidate paths must verify exact score or distance ordering before returning results when required by the selected algorithm.
 - Metric and dimension mismatches must produce deterministic errors or fallback behavior.
 - EXPLAIN and metrics should expose index use and fallback reasons where relevant.
+- `ORDER BY <vector> <-> <query> LIMIT n` uses an ANN index for each select list, `*` included, and
+  `EXPLAIN` gives the index or the reason for the exact scan as `vector_ann`. Descending orders and
+  `NULLS FIRST` are answered by an exact scan.
 
 Current HNSW support:
 
@@ -609,3 +612,30 @@ Production deployment claims for performance-sensitive index work require benchm
 | Upsert with index maintenance | `<750 us` | `<500 us` |
 | Delete with index maintenance | `<750 us` | `<500 us` |
 | Index rebuild 10k | `<8 ms` | `<5 ms` |
+
+## Generated Columns
+
+`GENERATED ALWAYS AS (expression) STORED` in `CREATE TABLE` and `ALTER TABLE ... ADD COLUMN`
+computes a column from the other columns of its row (#2576). Every write computes it again:
+`INSERT`, `UPDATE`, `ON CONFLICT DO UPDATE`, `MERGE`, `COPY`, the actions of foreign keys, the REST
+document API and event replay. Heap and columnar tables behave alike. The value takes part in
+constraints, unique and secondary indexes and foreign keys as that of any column.
+
+- A statement may give the column only `DEFAULT`; anything else fails with `428C9`, also with
+  `OVERRIDING SYSTEM VALUE`. A replayed event or a REST document that holds a value for it gets
+  the computed one instead.
+- `COPY` leaves the column out, in both directions, and refuses to name it (`42P10`).
+- The expression follows the rules of PostgreSQL: it reads only ordinary columns of the row
+  (`42P17` for another generated column), calls no aggregate (`42803`) and nothing whose value
+  changes between statements or with a setting (`42P17`), and has a type that can be assigned to
+  the column (`42804`).
+- A column that it reads cannot change its type (`0A000`) and is dropped only with `CASCADE`, which
+  drops the generated column too (`2BP01` without it). A rename is followed.
+- `ALTER COLUMN ... DROP EXPRESSION [IF EXISTS]` makes it an ordinary column with its values.
+- `CREATE TABLE ... LIKE ... INCLUDING GENERATED` copies the expression.
+- `pg_attribute.attgenerated`, `pg_attrdef` and `information_schema.columns` describe it.
+
+**Limits:** `VIRTUAL` columns, which PostgreSQL also creates when `STORED` is left out,
+`SET EXPRESSION`, a change of the column's own type and user-defined functions in the expression
+are refused. A version of Cassie without generated columns does not start on a data directory that
+holds one: it reports `unknown persisted definition semantics version 2`.

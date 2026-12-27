@@ -571,11 +571,18 @@ pub enum CopyColumn {
 
 #[doc(hidden)]
 pub fn copy_columns(
+    catalog: &crate::catalog::Catalog,
     statement: &CopyStatement,
     fields: &[FieldMeta],
 ) -> Result<Vec<CopyColumn>, CassieError> {
+    let generated = super::generated_columns::names(catalog, &statement.table);
     if statement.columns.is_empty() {
-        return Ok(fields.iter().cloned().map(CopyColumn::Field).collect());
+        return Ok(fields
+            .iter()
+            .filter(|field| !generated.contains(&field.name))
+            .cloned()
+            .map(CopyColumn::Field)
+            .collect());
     }
 
     let has_id_field =
@@ -612,6 +619,7 @@ pub fn copy_columns(
                     ),
                 ))
             })?;
+        super::generated_columns::refuse_copy(&generated, &field.name)?;
         if !names.insert(field.name.clone()) {
             return Err(cassie_runtime::DiagnosticError::new(
                 "42701",

@@ -3,6 +3,7 @@
 //! discards explicit identity values so the sequence supplies them.
 use super::{Cassie, FieldMeta, QueryError};
 use crate::sql::ast::InsertStatement;
+use cassie_mutations::ColumnGeneration;
 
 pub(super) fn apply_identity_policy<T>(
     cassie: &Cassie,
@@ -16,7 +17,12 @@ pub(super) fn apply_identity_policy<T>(
         constraints
             .iter()
             .find(|constraint| constraint.field == field.name)
-            .and_then(|constraint| constraint.identity)
+            .and_then(|constraint| {
+                if constraint.generated.is_some() {
+                    return Some(ColumnGeneration::Expression);
+                }
+                constraint.identity.map(ColumnGeneration::Identity)
+            })
     };
     cassie_mutations::apply_identity_policy(
         statement.overriding,

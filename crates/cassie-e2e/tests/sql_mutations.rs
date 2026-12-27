@@ -193,6 +193,8 @@ mod issues_dropped_function;
 mod issues_foreign_key_forms;
 #[path = "sql_mutations/issues/foreign_keys.rs"]
 mod issues_foreign_keys;
+#[path = "sql_mutations/issues/generated_columns.rs"]
+mod issues_generated_columns;
 #[path = "sql_mutations/issues/merge.rs"]
 mod issues_merge;
 #[path = "sql_mutations/issues/rest_delete_waits.rs"]

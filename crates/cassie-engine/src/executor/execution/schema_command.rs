@@ -317,6 +317,7 @@ fn execute_alter_table_operation(
         session,
         controls,
     };
+    super::generated_column_alter::validate(cassie, &statement.table, &statement.operation)?;
     match &statement.operation {
         AlterTableOperation::Multiple { operations } => {
             execute_alter_table_operations(&using_context, statement, operations)
@@ -345,9 +346,14 @@ fn execute_alter_table_operation(
             alter_table_constraint(cassie, session, &statement.table, operation)
         }
         operation @ AlterTableOperation::DropColumn { field, .. } => {
+            let mut dropped =
+                super::generated_column_alter::dependents(cassie, &statement.table, field);
+            dropped.push(field.clone());
             alter_table_drop_column(cassie, &statement.table, operation)?;
             if let Some(session) = session {
-                session.drop_staged_column(&statement.table, field)?;
+                for field in &dropped {
+                    session.drop_staged_column(&statement.table, field)?;
+                }
             }
             Ok(())
         }
@@ -421,6 +427,7 @@ fn execute_alter_table_operations(
     let mut preserved = using::Preserved::default();
     for operation in operations {
         if let AlterTableOperation::AlterColumnType { field, .. } = operation {
+            super::generated_column_alter::validate(cassie, &statement.table, operation)?;
             let using = prepared.next().ok_or_else(|| {
                 QueryError::General("ALTER COLUMN TYPE preimage was not prepared".to_owned())
             })?;
@@ -634,7 +641,7 @@ fn alter_table_drop_constraint(
     schema_constraint_helpers::alter_table_drop_constraint(cassie, table, name, if_exists)
 }
 
-fn alter_table_drop_column(
+pub(super) fn alter_table_drop_column(
     cassie: &Cassie,
     table: &str,
     operation: &AlterTableOperation,
@@ -651,6 +658,7 @@ fn alter_table_drop_column(
     if *if_exists && !has_column(cassie, table, field) {
         return Ok(());
     }
+    super::generated_column_alter::drop_dependents(cassie, table, field, cascade)?;
     super::property_graph_dependents::reject_column_change(cassie, table, field, cascade)?;
     if !cascade {
         schema_foreign_keys::reject_referenced_column_drop(cassie, table, field)?;

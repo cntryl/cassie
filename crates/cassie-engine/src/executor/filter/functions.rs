@@ -425,9 +425,14 @@ fn evaluate_pg_get_expr(name: &str, args: &[Value]) -> Result<Value, QueryError>
         return Err(invalid_function_signature(name));
     }
     match text_arg(name, &args[0])? {
-        Some(expression) => Ok(Value::String(
-            crate::catalog::virtual_views::format_stored_expression(&expression),
-        )),
+        Some(expression) => {
+            let text = crate::catalog::virtual_views::format_stored_expression(&expression);
+            let pretty = matches!(args.get(2), Some(Value::Bool(true)));
+            let inner = pretty
+                .then_some(&text)
+                .and_then(|text| crate::catalog::virtual_views::without_outer_parentheses(text));
+            Ok(Value::String(inner.map(str::to_owned).unwrap_or(text)))
+        }
         None => Ok(Value::Null),
     }
 }

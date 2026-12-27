@@ -39,6 +39,9 @@ impl std::error::Error for DefinitionError {}
 /// refused. Indexes count their own versions: `IndexMeta`.
 pub const DECLARED_COLUMN_LISTS_VERSION: u32 = 3;
 
+/// The semantics version of the record of a generated column.
+pub const GENERATED_COLUMNS_VERSION: u32 = 2;
+
 const DIAGNOSTIC: &str = "IS [NOT] DISTINCT FROM is not supported in persisted definitions; legacy definition semantics do not admit this operator";
 
 #[derive(Clone, Copy)]
@@ -205,13 +208,26 @@ pub fn legacy_statement<A>(query: &ParsedStatement<A>) -> Result<(), DefinitionE
     Policy(0).statement(query)
 }
 
+/// Checks that the semantics version of a stored constraint is readable.
+///
+/// # Errors
+///
+/// Returns a definition error for an unknown semantics version.
+pub fn constraint_version<A>(constraint: &FieldConstraint<A>) -> Result<(), DefinitionError> {
+    match constraint.definition_semantics_version {
+        // An older version of Cassie would leave the column without its values.
+        GENERATED_COLUMNS_VERSION if constraint.generated.is_some() => Ok(()),
+        stored => version(stored),
+    }
+}
+
 /// # Errors
 ///
 /// Returns a definition error when the requested version or syntax is unsupported.
 pub fn constraints<A>(constraints: &[FieldConstraint<A>]) -> Result<(), DefinitionError> {
     for constraint in constraints {
-        version(constraint.definition_semantics_version)?;
-        Policy(constraint.definition_semantics_version)
+        constraint_version(constraint)?;
+        Policy(constraint.definition_semantics_version.min(1))
             .constraints(std::slice::from_ref(constraint))?;
     }
     Ok(())
@@ -544,6 +560,14 @@ impl Policy {
 
     fn constraints<A>(self, constraints: &[FieldConstraint<A>]) -> Result<(), DefinitionError> {
         for constraint in constraints {
+            if let Some(rule) = &constraint.generated {
+                let expression = rule.bound_expression.as_deref().ok_or_else(|| {
+                    DefinitionError::Unsupported(
+                        "a generated column must keep its expression".into(),
+                    )
+                })?;
+                self.expression(expression)?;
+            }
             if let Some(check) = &constraint.check {
                 if self.0 == 0 && check.bound_expression.is_some() {
                     return Err(DefinitionError::Unsupported(

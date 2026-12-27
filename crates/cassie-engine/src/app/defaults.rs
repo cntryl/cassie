@@ -269,6 +269,16 @@ impl Cassie {
                 object.remove(*field);
             }
         }
+        // A conflict can be on a generated column, and `EXCLUDED` shows it.
+        if constraints
+            .iter()
+            .any(|constraint| constraint.generated.is_some())
+        {
+            if let Some(schema) = self.catalog.get_schema(collection) {
+                Self::canonicalize_document(collection, &schema, &mut payload)?;
+                Self::fill_generated_columns(&schema, &constraints, &mut payload)?;
+            }
+        }
         Ok(payload)
     }
 }

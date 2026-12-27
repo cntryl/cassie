@@ -19,6 +19,14 @@ use cassie_sql::ast::InsertOverriding;
 #[cfg(test)]
 mod tests;
 
+/// What gives a column its values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColumnGeneration {
+    Identity(IdentityGeneration),
+    /// `GENERATED ALWAYS AS (...)`, which no `OVERRIDING` clause replaces.
+    Expression,
+}
+
 /// Apply identity generation rules to a batch before computing defaults.
 ///
 /// # Errors
@@ -27,15 +35,18 @@ pub fn apply_identity_policy<F, T>(
     overriding: Option<InsertOverriding>,
     fields: Vec<F>,
     rows: Vec<Vec<T>>,
-    identity: impl Fn(&F) -> Option<IdentityGeneration>,
+    generation: impl Fn(&F) -> Option<ColumnGeneration>,
     name: impl Fn(&F) -> &str,
     is_default: impl Fn(&T) -> bool,
 ) -> Result<(Vec<F>, Vec<Vec<T>>), SequenceError> {
     let mut discarded = Vec::new();
     for (index, field) in fields.iter().enumerate() {
-        match (identity(field), overriding) {
-            (Some(_), Some(InsertOverriding::User)) => discarded.push(index),
-            (Some(IdentityGeneration::Always), None)
+        match (generation(field), overriding) {
+            (Some(ColumnGeneration::Identity(_)), Some(InsertOverriding::User)) => {
+                discarded.push(index);
+            }
+            (Some(ColumnGeneration::Identity(IdentityGeneration::Always)), None)
+            | (Some(ColumnGeneration::Expression), _)
                 if rows.is_empty()
                     || rows
                         .iter()

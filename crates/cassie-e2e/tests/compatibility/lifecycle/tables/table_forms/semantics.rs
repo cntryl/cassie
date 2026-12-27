@@ -81,16 +81,16 @@ fn should_keep_an_existing_target_when_table_like_uses_if_not_exists() {
 }
 
 #[test]
-fn should_reject_generated_columns_but_accept_like_generated_as_a_noop() {
+fn should_create_generated_columns_as_well_as_like_including_generated() {
     // Arrange
     let runtime = current_thread_runtime();
     runtime.block_on(async {
-        let server = CompatibilityServer::start("unselected_generated_forms").await;
+        let server = CompatibilityServer::start("generated_forms").await;
         let (client, connection) = server.connect().await;
         client
             .batch_execute("CREATE TABLE compat_generated_source (base INT)")
             .await
-            .expect("create source table for LIKE rejection");
+            .expect("create source table for LIKE");
 
         // Act
         let generated_column = client
@@ -99,8 +99,7 @@ fn should_reject_generated_columns_but_accept_like_generated_as_a_noop() {
                    base INT, doubled INT GENERATED ALWAYS AS (base * 2) STORED\
                  )",
             )
-            .await
-            .expect_err("computed generated columns are outside the selected contract");
+            .await;
         let generated_like = client
             .batch_execute(
                 "CREATE TABLE compat_generated_like (\
@@ -118,17 +117,15 @@ fn should_reject_generated_columns_but_accept_like_generated_as_a_noop() {
                 &[],
             )
             .await
-            .expect("inspect whether unsupported generated forms published targets")
+            .expect("count the created tables")
             .get(0);
 
         // Assert
-        let generated_column_state = db_error(&generated_column).code().code().to_owned();
-        let generated_like_ok = generated_like.is_ok();
         drop(client);
         server.shutdown(connection).await;
-        assert_eq!(generated_column_state, "42601");
-        assert!(generated_like_ok);
-        assert_eq!(published_targets, 1);
+        generated_column.expect("stored generated column");
+        generated_like.expect("LIKE INCLUDING GENERATED");
+        assert_eq!(published_targets, 2);
     });
 }
 

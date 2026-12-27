@@ -37,7 +37,7 @@ fn should_attribute_each_database_gate_acquisition_to_its_owner() {
     let family = coordinator.family(1);
 
     // Act
-    let (_, worker) = crate::adapter::observe_pgwire_worker(|| {
+    let ((), worker) = crate::adapter::observe_pgwire_worker(|| {
         let _epoch = family.lock_data_epoch_write().unwrap();
         family.publish_with(None, || Ok(())).unwrap();
         family.publish_with(None, || Ok(())).unwrap();

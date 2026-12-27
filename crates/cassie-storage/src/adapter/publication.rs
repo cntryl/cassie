@@ -367,7 +367,7 @@ impl DatabasePublication {
         };
         #[cfg(feature = "replay-benchmark-observation")]
         super::native_metrics::record_gate(start, |gates| {
-            if std::ptr::eq(gate, &self.data_epoch_write) {
+            if std::ptr::eq(gate, &raw const self.data_epoch_write) {
                 &mut gates.data_epoch
             } else {
                 &mut gates.publication

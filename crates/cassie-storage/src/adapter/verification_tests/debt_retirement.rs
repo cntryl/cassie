@@ -107,7 +107,7 @@ fn should_preserve_previous_hashes_when_the_primary_transaction_rolls_back() {
         read_key(&midge, &collection, &Midge::root_hash_key(&collection)),
         Some(root)
     );
-    assert!(midge.list_maintenance_debt().unwrap().is_empty());
+    assert_eq!(midge.list_maintenance_debt().unwrap(), []);
 }
 
 /// Refs #1630.
@@ -142,7 +142,7 @@ fn should_leave_only_rows_readable_between_hash_publications() {
     assert!(hashes.is_err());
     assert!(ranges.is_err());
     assert!(manifest.is_err());
-    assert!(midge.list_maintenance_debt().unwrap().is_empty());
+    assert_eq!(midge.list_maintenance_debt().unwrap(), []);
     let repaired = midge.root_hash(&collection).unwrap().unwrap();
     assert_eq!(repaired.built_generation, generation + 1);
     assert_ne!(repaired.digest, previous.digest);
@@ -699,7 +699,7 @@ fn should_preserve_a_root_replaced_before_primary_debt_publication() {
         "{result:?}"
     );
     assert_eq!(read_key(&midge, &collection, &key), Some(root));
-    assert!(midge.list_maintenance_debt().unwrap().is_empty());
+    assert_eq!(midge.list_maintenance_debt().unwrap(), []);
 }
 
 /// Refs #1630.

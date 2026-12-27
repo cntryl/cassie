@@ -40,6 +40,7 @@ impl HashChanges<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum HashPublication<'a> {
     Eager {
         contents: (&'a [RowHashRecord], &'a [RangeHashRecord]),
@@ -211,7 +212,7 @@ impl Midge {
                     super::storage::write_root_hash_record_to_tx(&mut tx, root)?;
                 }
                 HashPublication::Stale(count) => {
-                    Self::populate_stale_projection_hash_metadata(&mut metadata, count)
+                    Self::populate_stale_projection_hash_metadata(&mut metadata, count);
                 }
             }
             Self::save_projection_metadata_to_tx(&mut tx, &metadata)?;

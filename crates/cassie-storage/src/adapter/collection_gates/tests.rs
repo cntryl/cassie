@@ -36,10 +36,10 @@ fn should_count_implicit_commit_gates_for_each_write_layout() {
     let names = ["items".to_owned(), "other".to_owned()];
 
     // Act
-    let (_, independent) = crate::adapter::observe_pgwire_worker(|| {
+    let ((), independent) = crate::adapter::observe_pgwire_worker(|| {
         midge.with_collection_gates(&names, || ());
     });
-    let (_, linked) = crate::adapter::observe_pgwire_worker(|| {
+    let ((), linked) = crate::adapter::observe_pgwire_worker(|| {
         midge.with_collection_write_gates(&names, || ());
     });
 
@@ -70,7 +70,7 @@ fn should_attribute_gate_acquisitions_to_the_owning_pgwire_worker() {
     // Act
     let (result, worker) = crate::adapter::observe_pgwire_worker(acquire);
     acquire().unwrap();
-    let (_, next) = crate::adapter::observe_pgwire_worker(|| ());
+    let ((), next) = crate::adapter::observe_pgwire_worker(|| ());
 
     // Assert
     result.unwrap();
@@ -78,7 +78,7 @@ fn should_attribute_gate_acquisitions_to_the_owning_pgwire_worker() {
     assert_eq!(worker.gates.referential.acquisitions, 1);
     assert_eq!(worker.gates.data_epoch.acquisitions, 0);
     assert_eq!(worker.gates.publication.acquisitions, 0);
-    assert_eq!(next.gates, Default::default());
+    assert_eq!(next.gates, crate::adapter::WorkerGates::default());
 }
 
 #[test]

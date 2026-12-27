@@ -442,6 +442,31 @@ also cause an ordered walk to stop and use that fallback.
 `EXPLAIN ANALYZE` reports the actual read path, fallback reason and number
 of index entries visited for the ordered page, including abandoned probes.
 
+### EXPLAIN ANALYZE counter scope
+
+Plain `EXPLAIN` describes the plan without executing it. In analyzed plans,
+`operator_actuals` retains its existing fields. For ordinary operators,
+`operator_actual_counts_scope=plan_estimate_and_statement` labels the input
+as a plan estimate and the output and work as repeated statement totals.
+The ordered join uses its legacy mapping of observed join work into those
+fields and reports `operator_actual_counts_scope=ordered_join_legacy_mapping`.
+Elapsed time remains statement-wide in both cases, as indicated by
+`operator_elapsed_scope=statement`.
+
+The optional `observed_operator_work` reports measured work for the ordered
+join as a whole. It counts order-index entries, order rows, dimension probes
+and base fetches, intermediate rows, rows joined before residual filtering,
+and rows accepted afterward. Its absence means no operator measurement was
+reported. The separate source-read and typed-aggregate observations describe
+statement work, including typed attempts, declines and completions.
+
+`runtime_diagnostics_scope=runtime_window` identifies the plan cache, parallel,
+adaptive, switch, graph and column-vector runtime observations, which can
+include activity from concurrent statements. The storage read and write,
+temporary write, candidate and result totals in `diagnostics` belong to the
+statement. Use the scope and the optional operator measurement when attributing
+work. Keep diagnostic collection outside acceptance timing.
+
 ### Ordered partial-index reads with unique dimension joins
 
 A covering scalar btree can supply a tenant equality prefix and a requested

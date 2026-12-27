@@ -7,6 +7,9 @@ use super::{
     batch, finalize_source_batches, schema_text_fields, source_rows::project_rows_to_schema,
     CteContext, QueryError, SourceExecution, SourceExecutionEnv,
 };
+use crate::sql::binder::{
+    retained_view_function, select_referenced_relations, stored_view_binding_context,
+};
 
 pub(super) fn execute_view_source(
     env: &SourceExecutionEnv<'_>,
@@ -110,83 +113,19 @@ fn name_refusal(error: QueryError, view: &str) -> QueryError {
     }
 }
 
-fn retained_view_function(
-    view: &crate::catalog::ViewMeta,
-    function: &crate::catalog::FunctionMeta,
-    database: &str,
-) -> bool {
-    view.function_dependency_ids.contains(&function.object_id)
-        && crate::catalog::relation_database_name(&function.name)
-            .is_none_or(|owner| owner.eq_ignore_ascii_case(database))
-}
-
 fn stored_view_context(
     env: &SourceExecutionEnv<'_>,
     parsed: &crate::sql::ast::ParsedStatement,
     view: &crate::catalog::ViewMeta,
 ) -> Option<cassie_binder::BindingContext> {
-    if view.function_dependency_database.is_empty()
-        && view.function_dependency_search_path.is_empty()
-    {
-        return None;
-    }
-    let database = if view.function_dependency_database.is_empty() {
-        env.cassie.default_database.clone()
-    } else {
-        view.function_dependency_database.clone()
+    let relations = match &parsed.statement {
+        crate::sql::ast::QueryStatement::Select(select) => select_referenced_relations(select),
+        _ => Vec::new(),
     };
-    let raw_catalog_names = match &parsed.statement {
-        crate::sql::ast::QueryStatement::Select(select) => {
-            crate::sql::binder::select_referenced_relations(select)
-                .iter()
-                .any(|name| env.cassie.catalog.get_collection(name).is_some())
-        }
-        _ => false,
-    };
-    let search_schemas = view
-        .function_dependency_search_path
-        .iter()
-        .map(|schema| schema.to_ascii_lowercase())
-        .collect::<std::collections::HashSet<_>>();
-    let legacy_function_names = env.cassie.catalog.list_functions().iter().any(|function| {
-        matches!(
-            crate::catalog::parse_name(&function.name),
-            Ok(crate::catalog::ParsedName::SchemaQualified { schema, .. })
-                if search_schemas.contains(&schema.to_ascii_lowercase())
-        )
-    });
-    let legacy_graph_names = env
-        .cassie
-        .catalog
-        .list_property_graphs()
-        .iter()
-        .any(|graph| {
-            matches!(
-                crate::catalog::parse_name(&graph.name),
-                Ok(crate::catalog::ParsedName::SchemaQualified { .. }
-                    | crate::catalog::ParsedName::Unqualified(_))
-            )
-        });
-    let retained_function_dependencies = env
-        .cassie
-        .catalog
-        .list_functions()
-        .iter()
-        .any(|function| retained_view_function(view, function, &database));
-    let unscoped = env.cassie.catalog.list_namespaces().is_empty()
-        || raw_catalog_names
-        || legacy_function_names
-        || legacy_graph_names
-        || retained_function_dependencies;
-    Some(if unscoped {
-        cassie_binder::BindingContext::unscoped(
-            database,
-            view.function_dependency_search_path.clone(),
-        )
-    } else {
-        cassie_binder::BindingContext::scoped(
-            database,
-            view.function_dependency_search_path.clone(),
-        )
-    })
+    stored_view_binding_context(
+        &env.cassie.catalog,
+        &env.cassie.default_database,
+        view,
+        &relations,
+    )
 }

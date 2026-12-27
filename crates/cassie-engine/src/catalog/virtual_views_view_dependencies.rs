@@ -9,7 +9,9 @@ use cassie_catalog::virtual_views::row::{int_value, oid_value, string_value};
 
 use crate::catalog::{relation_belongs_to_database, relation_database_name, Catalog, ViewMeta};
 use crate::sql::ast::QueryStatement;
-use crate::sql::binder::{resolve_relation_name, select_referenced_relations};
+use crate::sql::binder::{
+    resolve_relation_name, select_referenced_relations, stored_view_binding_context,
+};
 
 use super::VirtualRow;
 
@@ -53,18 +55,23 @@ fn relation_dependencies(catalog: &Catalog, view: &ViewMeta, database: &str) -> 
     {
         return BTreeSet::new();
     }
-    let context = BindingContext::scoped(
+    let mut create_context = BindingContext::scoped(
         database.to_owned(),
         view.function_dependency_search_path.clone(),
     );
-    let Ok(parsed) = crate::sql::parse_statement_in_catalog(catalog, &context, &view.query) else {
+    create_context.enforce_database_scope = !catalog.list_namespaces().is_empty();
+    let Ok(parsed) = crate::sql::parse_statement_in_catalog(catalog, &create_context, &view.query)
+    else {
         return BTreeSet::new();
     };
     let QueryStatement::Select(select) = parsed.statement else {
         return BTreeSet::new();
     };
 
-    select_referenced_relations(&select)
+    let relations = select_referenced_relations(&select);
+    let context =
+        stored_view_binding_context(catalog, database, view, &relations).unwrap_or(create_context);
+    relations
         .into_iter()
         // A legacy view without an original search path cannot prove what an
         // unqualified reference means. Its recorded database-qualified names

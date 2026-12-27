@@ -1,9 +1,71 @@
 use std::collections::BTreeSet;
 
+use super::BindingContext;
+use crate::catalog::{
+    parse_name, relation_database_name, Catalog, FunctionMeta, ParsedName, ViewMeta,
+};
 use crate::sql::ast::{
     CommonTableExpression, CteQuery, Expr, ParsedStatement, QuerySource, QueryStatement,
     SelectItem, SelectStatement,
 };
+
+/// The stored context used for relation and function names in a view body.
+pub(crate) fn stored_view_binding_context(
+    catalog: &Catalog,
+    default_database: &str,
+    view: &ViewMeta,
+    relations: &[String],
+) -> Option<BindingContext> {
+    if view.function_dependency_database.is_empty()
+        && view.function_dependency_search_path.is_empty()
+    {
+        return None;
+    }
+    let database = if view.function_dependency_database.is_empty() {
+        default_database.to_owned()
+    } else {
+        view.function_dependency_database.clone()
+    };
+    let search_path = view.function_dependency_search_path.clone();
+    let unscoped = catalog.list_namespaces().is_empty()
+        || relations
+            .iter()
+            .any(|name| catalog.get_collection(name).is_some())
+        || has_unscoped_routines_or_graphs(catalog, view, &database);
+    Some(if unscoped {
+        BindingContext::unscoped(database, search_path)
+    } else {
+        BindingContext::scoped(database, search_path)
+    })
+}
+
+fn has_unscoped_routines_or_graphs(catalog: &Catalog, view: &ViewMeta, database: &str) -> bool {
+    catalog.list_functions().iter().any(|function| {
+        retained_view_function(view, function, database)
+            || matches!(
+                parse_name(&function.name),
+                Ok(ParsedName::SchemaQualified { schema, .. })
+                    if view.function_dependency_search_path.iter().any(|entry| {
+                        entry.eq_ignore_ascii_case(&schema)
+                    })
+            )
+    }) || catalog.list_property_graphs().iter().any(|graph| {
+        matches!(
+            parse_name(&graph.name),
+            Ok(ParsedName::SchemaQualified { .. } | ParsedName::Unqualified(_))
+        )
+    })
+}
+
+pub(crate) fn retained_view_function(
+    view: &ViewMeta,
+    function: &FunctionMeta,
+    database: &str,
+) -> bool {
+    view.function_dependency_ids.contains(&function.object_id)
+        && relation_database_name(&function.name)
+            .is_none_or(|owner| owner.eq_ignore_ascii_case(database))
+}
 
 /// What a select reads: relations by name and `GRAPH_TABLE` graphs by name.
 #[derive(Default)]

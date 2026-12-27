@@ -216,7 +216,10 @@ pub(crate) use vector_dependencies::{data_type_uses_vector, select_uses_vector_e
 pub(crate) use with_reach::prepared as with_queries_given;
 #[path = "binder/view_dependencies.rs"]
 mod view_dependencies;
-pub(crate) use view_dependencies::{select_referenced_graphs, select_referenced_relations};
+pub(crate) use view_dependencies::{
+    retained_view_function, select_referenced_graphs, select_referenced_relations,
+    stored_view_binding_context,
+};
 #[path = "binder/order_positions.rs"]
 mod order_positions;
 #[path = "binder/output_names.rs"]

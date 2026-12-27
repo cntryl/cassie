@@ -1,8 +1,8 @@
 use super::{text_arg, CassieSession, QueryError, Value};
 use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::{
-    normalize_role_name, Catalog, DatabaseMeta, RoleGrantTarget, RoleMeta, RoleObjectPrivilege,
-    PUBLIC_ROLE_ID,
+    local_name, normalize_role_name, relation_schema_name, Catalog, DatabaseMeta, RoleGrantTarget,
+    RoleMeta, RoleObjectPrivilege, PUBLIC_ROLE_ID,
 };
 use crate::types::object_id::{oid_from_integer, ObjectIdentifierError, FIRST_NORMAL_OBJECT_ID};
 use crate::types::ObjectIdKind;
@@ -103,7 +103,13 @@ pub(super) fn any_column(
     let (catalog, context) = session.object_identifier_lookup_context().ok_or_else(|| {
         QueryError::General(format!("function '{name}' requires a session catalog"))
     })?;
-    let scope = ObjectScope::new(&catalog, context.lookup_scope());
+    let scope = ObjectScope::new(&catalog, context.lookup_scope()).with_unusable_schemas(
+        if matches!(relation, Value::String(_)) {
+            session.object_identifier_unusable_schemas()
+        } else {
+            std::collections::HashSet::new()
+        },
+    );
     let role = column_privilege_role(&catalog, &scope, session, role)?;
     let oid = match relation {
         Value::Int64(oid) => object_oid(*oid)?,
@@ -117,12 +123,20 @@ pub(super) fn any_column(
     let allowed = if role.is_admin {
         true
     } else if oid < FIRST_NORMAL_OBJECT_ID {
-        requested.iter().any(|requested| {
-            matches!(
-                requested,
-                RequestedPrivilege::Object(RoleObjectPrivilege::Select)
-            )
-        })
+        let name = format!(
+            "{}.{}",
+            relation_schema_name(&relation),
+            local_name(&relation)
+        );
+        // The PostgreSQL identity inventory also contains catalogs that
+        // Cassie does not expose, including pg_authid.
+        crate::catalog::virtual_views::schema_exists(&name)
+            && requested.iter().any(|requested| {
+                matches!(
+                    requested,
+                    RequestedPrivilege::Object(RoleObjectPrivilege::Select)
+                )
+            })
     } else {
         table_named_privilege(&catalog, &context, &role, &relation, &requested)
     };

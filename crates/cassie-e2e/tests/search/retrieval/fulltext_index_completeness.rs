@@ -26,17 +26,21 @@ fn seed_index_with_storage(
         Some(path) => Cassie::new_with_data_dir(path).expect("create Cassie"),
         None => crate::support_sql::new_in_memory_cassie().expect("create Cassie"),
     };
+    install_index(&cassie, documents);
+    cassie
+}
+
+fn install_index(cassie: &Cassie, documents: impl IntoIterator<Item = (String, String)>) {
     cassie.startup().expect("start Cassie");
     let collection = canonical_relation_name("postgres", DEFAULT_SCHEMA, COLLECTION);
-    create_text_collection(&cassie, &collection, &["id", "body"]);
+    create_text_collection(cassie, &collection, &["id", "body"]);
     for (id, body) in documents {
-        put_document(&cassie, &collection, &id, serde_json::json!({"body": body}));
+        put_document(cassie, &collection, &id, serde_json::json!({"body": body}));
     }
-    put_fulltext_index(&cassie, &collection, INDEX, "body", &[]);
+    put_fulltext_index(cassie, &collection, INDEX, "body", &[]);
     cassie
         .catalog
         .register_index(fulltext_index(&collection, INDEX, "body", &[]));
-    cassie
 }
 
 fn artifacts_with_magic(cassie: &Cassie, magic: [u8; 4]) -> Vec<(Vec<u8>, Vec<u8>)> {
@@ -224,4 +228,55 @@ fn should_rebuild_old_fulltext_metadata_during_startup() {
         .expect("read upgraded fulltext state")
         .is_some());
     let _ = std::fs::remove_dir_all(path);
+}
+
+fn frequent_ranked_rows(matches: usize, budget: usize) -> Vec<Vec<Value>> {
+    let mut config =
+        crate::support_sql::with_test_root_password(cassie::config::CassieRuntimeConfig::default());
+    config.limits.query_memory_budget_bytes = budget;
+    let cassie = Cassie::new_in_memory_with_config(config).expect("create memory fixture");
+    let body = "alpha beta ".repeat(100);
+    install_index(
+        &cassie,
+        (0..matches).map(|index| (format!("match-{index:04}"), body.clone())),
+    );
+    let session = cassie.create_session("root", None);
+    cassie
+        .execute_sql(
+            &session,
+            "SELECT _id, search_score(body, 'alpha') AS score FROM fulltext_index_completeness \
+             WHERE search(body, 'alpha') ORDER BY score DESC LIMIT 3",
+            vec![],
+        )
+        .expect("rank the frequent term within the query budget")
+        .rows()
+        .to_vec()
+}
+
+/// Refs #2046.
+#[test]
+fn should_rank_a_frequent_term_within_a_fixed_query_budget() {
+    // Arrange
+    let match_counts = [8, 256];
+    let ample_budget = 16 * 1024 * 1024;
+    let tight_budget = 512 * 1024;
+
+    // Act
+    let ample = match_counts.map(|matches| frequent_ranked_rows(matches, ample_budget));
+    let tight = match_counts.map(|matches| frequent_ranked_rows(matches, tight_budget));
+
+    // Assert
+    assert_eq!(tight, ample);
+    for rows in tight {
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            rows.iter().map(|row| &row[0]).collect::<Vec<_>>(),
+            ["match-0000", "match-0001", "match-0002"]
+                .map(|id| Value::String(id.to_owned()))
+                .iter()
+                .collect::<Vec<_>>()
+        );
+        assert!(rows.iter().all(|row| row[1] == rows[0][1]));
+        assert!(matches!(rows[0][1], Value::Float64(score) if score > 0.0));
+    }
 }

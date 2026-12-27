@@ -1033,6 +1033,10 @@ Supported:
 - `DROP TYPE [IF EXISTS] name [, ...] [RESTRICT | CASCADE]`.
 - Enum columns, including `NOT NULL` and defaults.
 - Typed literals and casts (`'x'::t`, `CAST('x' AS t)`).
+- Scalar enum columns in pgwire text `COPY FROM STDIN` without `WHERE`. COPY
+  resolves labels against the target enum and stores their member IDs, preserving
+  SQL NULL. Unknown labels fail with `22P02`. A label added to an existing enum
+  in the current transaction fails with `55P04` until commit.
 - Implicit coercion of an unknown-type literal to the enum type in comparisons,
   `IN`, `= ANY`, `INSERT`/`UPDATE` targets and `VALUES`.
 - Enum ↔ `text`/`varchar` casts and parameters typed by the enum OID.
@@ -1048,7 +1052,7 @@ Not part of v0.4.0, rejected deterministically with `0A000`:
 
 - `DROP TYPE ... CASCADE` when dependents exist. This matches composite and domain types.
 - Enums as composite fields.
-- Enum values in COPY.
+- Enum input in CSV or binary COPY, text COPY with `WHERE`, and COPY into enum arrays.
 - `ALTER TABLE ... ALTER COLUMN ... TYPE` to an enum or enum array type.
 - Range types over enums.
 

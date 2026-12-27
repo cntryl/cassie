@@ -29,6 +29,7 @@ fn convert_with(columns: &[CopyColumn], row: Vec<Option<String>>) -> Result<(), 
     let controls =
         QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
     let options = CopyIngestOptions {
+        allow_scalar_enum: false,
         default_marker: None,
         on_error_ignore: false,
         reject_limit: None,
@@ -203,6 +204,7 @@ fn should_hold_a_skipped_copy_field_until_its_diagnostic_is_dropped() {
         vec![Some(text.clone()), Some("follows".into())],
         1,
         CopyIngestOptions {
+            allow_scalar_enum: false,
             default_marker: None,
             on_error_ignore: true,
             reject_limit: None,

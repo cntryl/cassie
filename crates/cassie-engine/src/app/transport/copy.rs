@@ -63,6 +63,8 @@ pub enum CopyForceSelection {
 /// Semantic options applied after transport decoding.
 pub struct CopyExecutionOptions<'a> {
     pub header: CopyHeaderMode,
+    /// The pgwire decoder accepted the payload in PostgreSQL text format.
+    pub text_input: bool,
     pub where_clause: Option<&'a str>,
     pub default_marker: Option<&'a str>,
     pub on_error_ignore: bool,
@@ -539,6 +541,8 @@ impl CopyFromOperation {
             rows,
             cancellation,
             CopyIngestOptions {
+                // COPY WHERE predicates currently receive decoded text for enum columns.
+                allow_scalar_enum: options.text_input && options.where_clause.is_none(),
                 default_marker: options.default_marker,
                 on_error_ignore: options.on_error_ignore,
                 reject_limit: options.reject_limit,
@@ -699,6 +703,7 @@ mod tests {
                 vec![vec![Some("41".to_owned())]],
                 &CopyExecutionOptions {
                     header: CopyHeaderMode::None,
+                    text_input: false,
                     where_clause: Some("id > 0"),
                     default_marker: None,
                     on_error_ignore: false,

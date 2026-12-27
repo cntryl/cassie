@@ -46,6 +46,7 @@ pub struct CopyCsvOptions<'a> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct CopyIngestOptions<'a> {
+    pub(crate) allow_scalar_enum: bool,
     pub(crate) default_marker: Option<&'a str>,
     pub(crate) on_error_ignore: bool,
     pub(crate) reject_limit: Option<usize>,
@@ -232,6 +233,7 @@ impl Cassie {
                 rows,
                 cancellation,
                 CopyIngestOptions {
+                    allow_scalar_enum: false,
                     default_marker: None,
                     on_error_ignore: false,
                     reject_limit: None,

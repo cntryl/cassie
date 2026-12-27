@@ -100,6 +100,7 @@ pub(super) fn execute_decoded_operation(
         rows,
         &CopyExecutionOptions {
             header,
+            text_input: request.format == CopyWireFormat::Text,
             where_clause: request.where_clause.as_deref(),
             default_marker: request.default_marker.as_deref(),
             on_error_ignore: request.on_error == CopyOnError::Ignore,

@@ -1,7 +1,8 @@
 //! Per-row conversion of decoded COPY fields into document payloads.
 
 use super::{copy_value_to_json, CopyColumn, CopyIngestOptions, CopySkippedRow};
-use crate::types::DataType;
+use crate::types::{enum_type::ENUM_STORAGE_KEY, DataType, EnumValue};
+use cassie_catalog::FieldMeta;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
@@ -72,7 +73,7 @@ pub(super) fn convert_copy_row<'a>(
                     None
                 };
                 let source_value = diagnostic_memory.as_ref().and(value.as_ref()).cloned();
-                match copy_value_to_json(value, field, controls) {
+                match copy_field(value, field, options.allow_scalar_enum, controls) {
                     Ok((value, field_memory)) => {
                         if let Some(field_memory) = field_memory {
                             memory.absorb(field_memory);
@@ -108,6 +109,29 @@ pub(super) fn convert_copy_row<'a>(
         explicit_json_nulls,
         memory,
     }))
+}
+
+fn copy_field(
+    value: Option<String>,
+    field: &FieldMeta,
+    allow_scalar_enum: bool,
+    controls: &QueryExecutionControls,
+) -> Result<(serde_json::Value, Option<QueryMemoryReservation>), CassieError> {
+    match (&field.data_type, value.as_deref()) {
+        (DataType::Enum(descriptor), Some(label))
+            if allow_scalar_enum && field.domain.is_none() =>
+        {
+            let member = EnumValue::parse_label(descriptor, label)
+                .map_err(|error| crate::executor::filter::enum_cast::input_diagnostic(&error))?;
+            let memory = controls.reserve_query_memory(
+                std::mem::size_of::<serde_json::Value>()
+                    + cassie_runtime::accounted::json::JSON_MAP_ENTRY_BYTES
+                    + ENUM_STORAGE_KEY.len(),
+            )?;
+            Ok((member.to_storage_json(), Some(memory)))
+        }
+        _ => copy_value_to_json(value, field, controls),
+    }
 }
 
 fn is_copy_input_error(error: &CassieError) -> bool {

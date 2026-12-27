@@ -696,13 +696,20 @@ fn should_read_in_proportion_to_the_page_for_a_deep_cursor_over_tied_timestamps(
     // Arrange
     let fixture = ordered_orders("deep-cursor-work");
 
+    let row_cursor = "SELECT id FROM d WHERE tenant_id = 99 AND status = 'open' \
+         AND (created_at, id) < (TIMESTAMP '2026-01-01 00:02:02', 101015) \
+         ORDER BY created_at DESC, id DESC LIMIT 25";
+
     // Act
     let (rows, [scanned, named, ordered]) =
         measured(&fixture, [SCANNED, NAMED, ORDERED], DEEP_PAGE);
 
+    let row_page = fixture.rows(row_cursor);
+
     // Assert
     let expected = (100_990..101_015).rev().collect::<Vec<_>>();
     assert_eq!(rows, integers(&expected));
+    assert_eq!(row_page, rows);
     assert!(
         scanned + named + ordered <= 200,
         "{scanned} scanned, {named} named, {ordered} ordered"

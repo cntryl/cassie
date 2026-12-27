@@ -6,7 +6,7 @@
 //! batches may fold in a worker wave and merge in source order.
 use super::group_key::{group_bytes, lane_key, same_key, supported_count_input, supported_key};
 use super::predicate::{self, Scope};
-use super::{float_input, input_supported, PreparedSpecs, State};
+use super::{float_input, input_supported, Distinct, NumericSum, PreparedSpecs, State};
 use crate::app::Cassie;
 use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
 use crate::executor::execution::aggregate_exec::group_memory::GroupMemory;
@@ -31,6 +31,8 @@ pub(super) const DISPATCH: &str = "typed-grouped-row-order-fold";
 
 struct Aggregate {
     column: Option<usize>,
+    expression: Option<SelectItem>,
+    distinct: bool,
     template: State,
     filter: Option<Expr>,
     /// Partials of this aggregate merge exactly (not float SUM or AVG).
@@ -53,6 +55,8 @@ impl Aggregate {
             && filter.is_none();
         Self {
             column,
+            expression: None,
+            distinct: false,
             template,
             filter,
             merge_safe,
@@ -63,7 +67,7 @@ impl Aggregate {
     fn supports_ordered_output(&self, schema: &CollectionSchema) -> bool {
         // A direct Boolean column needs only the batch's values and NULL
         // selection semantics.
-        self.inline_state
+        (self.inline_state || self.expression.is_some())
             && self.filter.as_ref().is_none_or(|filter| {
                 matches!(
                     filter,
@@ -92,6 +96,14 @@ pub(super) struct Shape {
 struct Group {
     values: Vec<Value>,
     states: Vec<State>,
+    // Only DISTINCT queries allocate per-group sets. Each set owns its keys
+    // and reservation through the last input batch.
+    distinct: Vec<Option<Distinct>>,
+}
+
+struct BatchInput {
+    positions: Option<Vec<usize>>,
+    projected: Option<TypedBatch>,
 }
 
 #[derive(Default)]
@@ -301,9 +313,17 @@ pub(super) fn explain_shape(
 
 impl Shape {
     pub(super) fn group_fixed_bytes(&self) -> Result<usize, QueryError> {
+        let distinct_bytes = if self.aggregates.iter().any(|aggregate| aggregate.distinct) {
+            size_of::<Option<Distinct>>()
+        } else {
+            0
+        };
         Ok(add(
             size_of::<(SemanticKey, Group)>(),
-            mul(self.aggregates.len(), size_of::<State>())?,
+            mul(
+                self.aggregates.len(),
+                add(size_of::<State>(), distinct_bytes)?,
+            )?,
         )?)
     }
 
@@ -314,8 +334,9 @@ impl Shape {
         scope: Scope<'_>,
         controls: &QueryExecutionControls,
     ) -> Result<(), QueryError> {
-        let mut selections = Vec::with_capacity(self.aggregates.len());
-        let mut selection_memory = controls.reserve_query_memory(0)?;
+        let mut selection_memory =
+            controls.reserve_query_memory(mul(self.aggregates.len(), size_of::<BatchInput>())?)?;
+        let mut inputs = Vec::with_capacity(self.aggregates.len());
         for aggregate in &self.aggregates {
             let positions = if let Some(filter) = aggregate.filter.as_ref() {
                 let filtered = predicate::filter_batch(batch, filter, scope, controls)?;
@@ -327,7 +348,24 @@ impl Shape {
             } else {
                 None
             };
-            selections.push(positions);
+            let projected = aggregate
+                .expression
+                .as_ref()
+                .map(|item| {
+                    batch.project_searching(
+                        controls,
+                        std::slice::from_ref(item),
+                        scope.params,
+                        scope.functions,
+                        scope.session,
+                        scope.search,
+                    )
+                })
+                .transpose()?;
+            inputs.push(BatchInput {
+                positions,
+                projected,
+            });
         }
         let fixed = self.group_fixed_bytes()?;
         // A test pause is a boundary that needs its exact deadline check.
@@ -349,6 +387,7 @@ impl Shape {
                         .add(group_bytes(entry.key(), &values, fixed)?)?;
                     entry.insert(Group {
                         values,
+                        distinct: self.distinct_sets(controls)?,
                         states: self
                             .aggregates
                             .iter()
@@ -361,7 +400,7 @@ impl Shape {
                 if run > lane {
                     check_lane_controls(controls, run)?;
                 }
-                self.update_states(&mut group.states, batch, run, &selections)?;
+                self.update_states(group, batch, run, &inputs, &mut groups.memory, controls)?;
                 controls.aggregate_input_retained()?;
                 if paused {
                     check_controls(controls)?;
@@ -372,26 +411,63 @@ impl Shape {
         Ok(())
     }
 
+    fn distinct_sets(
+        &self,
+        controls: &QueryExecutionControls,
+    ) -> Result<Vec<Option<Distinct>>, QueryError> {
+        if !self.aggregates.iter().any(|aggregate| aggregate.distinct) {
+            return Ok(Vec::new());
+        }
+        self.aggregates
+            .iter()
+            .map(|aggregate| {
+                aggregate
+                    .distinct
+                    .then(|| Distinct::new(controls))
+                    .transpose()
+            })
+            .collect()
+    }
+
     /// Folds `lane` into a group's states, honoring each aggregate's FILTER.
     fn update_states(
         &self,
-        states: &mut [State],
+        group: &mut Group,
         batch: &TypedBatch,
         lane: usize,
-        selections: &[Option<Vec<usize>>],
+        inputs: &[BatchInput],
+        memory: &mut GroupMemory,
+        controls: &QueryExecutionControls,
     ) -> Result<(), QueryError> {
         let position = batch.position(lane)?;
-        for ((aggregate, state), selection) in self.aggregates.iter().zip(states).zip(selections) {
-            if selection
+        for (index, (aggregate, state)) in self.aggregates.iter().zip(&mut group.states).enumerate()
+        {
+            if inputs[index]
+                .positions
                 .as_ref()
                 .is_some_and(|positions| positions.binary_search(&position).is_err())
             {
                 continue;
             }
-            let cell = aggregate
-                .column
-                .map_or(Ok(Cell::Integer(1)), |column| batch.cell(column, lane))?;
-            state.update(cell)?;
+            let cell = if let Some(projected) = &inputs[index].projected {
+                projected.cell(0, lane)?
+            } else {
+                aggregate
+                    .column
+                    .map_or(Ok(Cell::Integer(1)), |column| batch.cell(column, lane))?
+            };
+            if let Some(Some(set)) = group.distinct.get_mut(index) {
+                if !set.insert(cell, controls)? {
+                    continue;
+                }
+            }
+            if aggregate.expression.is_some() {
+                let before = sum_bytes(state);
+                state.update(cell)?;
+                memory.resize(before, sum_bytes(state))?;
+            } else {
+                state.update(cell)?;
+            }
         }
         Ok(())
     }
@@ -480,7 +556,7 @@ impl Shape {
         let mut finished = Vec::with_capacity(self.aggregates.len());
         for (position, (_key, group)) in ordered.enumerate() {
             check_lane_controls(controls, position)?;
-            let Group { values, states } = group;
+            let Group { values, states, .. } = group;
             finished.clear();
             for state in states {
                 finished.push(state.finish()?);
@@ -521,6 +597,16 @@ impl Shape {
     }
 }
 
+fn sum_bytes(state: &State) -> usize {
+    match state {
+        State::Sum {
+            sum: NumericSum::Exact(value),
+            ..
+        } => value.heap_bytes(),
+        _ => 0,
+    }
+}
+
 /// Resolves an unqualified column reference to its schema field.
 fn resolve<'a>(schema: &'a CollectionSchema, name: &str) -> Option<&'a cassie_catalog::FieldMeta> {
     let reference = crate::sql::ColumnIdentifierPath::parse(name).ok()?;
@@ -544,6 +630,30 @@ fn scan_index(prepared: &mut PreparedSpecs, field: &str) -> Result<usize, QueryE
     Ok(prepared.fields.len() - 1)
 }
 
+fn case_sum(
+    argument: &Expr,
+    template: State,
+    schema: &CollectionSchema,
+    prepared: &mut PreparedSpecs,
+    controls: &QueryExecutionControls,
+) -> Result<Option<Aggregate>, QueryError> {
+    let Some(expr) = super::prepare_expression(
+        argument,
+        &template,
+        schema,
+        &mut prepared.fields,
+        &mut prepared.memory,
+        controls,
+    )?
+    else {
+        return Ok(None);
+    };
+    let mut aggregate = Aggregate::new(None, template, false, false, None);
+    aggregate.expression = Some(SelectItem::Expr { expr, alias: None });
+    aggregate.merge_safe = false;
+    Ok(Some(aggregate))
+}
+
 fn add_aggregate(
     function: &crate::sql::ast::FunctionCall,
     schema: &CollectionSchema,
@@ -551,7 +661,9 @@ fn add_aggregate(
     aggregates: &mut Vec<Aggregate>,
     controls: &QueryExecutionControls,
 ) -> Result<Option<usize>, QueryError> {
-    if function.is_distinct() || !function.order_by.is_empty() {
+    if !function.order_by.is_empty()
+        || function.is_distinct() && !function.name.eq_ignore_ascii_case("count")
+    {
         return Ok(None);
     }
     if let Some(filter) = function.filter.as_deref() {
@@ -567,9 +679,28 @@ fn add_aggregate(
     let Some(template) = State::new(&function.name) else {
         return Ok(None);
     };
-    let [Expr::Column(argument)] = function.args.as_slice() else {
+    let [argument] = function.args.as_slice() else {
         return Ok(None);
     };
+    if matches!(argument, Expr::Case { .. })
+        && matches!(template, State::Sum { .. })
+        && function.filter.is_none()
+    {
+        let Some(aggregate) = case_sum(argument, template, schema, prepared, controls)? else {
+            return Ok(None);
+        };
+        let index = aggregates.len();
+        aggregates.push(aggregate);
+        return Ok(Some(index));
+    }
+    let Expr::Column(argument) = argument else {
+        return Ok(None);
+    };
+    if function.is_distinct()
+        && !resolve(schema, argument).is_some_and(|field| supported_key(&field.data_type))
+    {
+        return Ok(None);
+    }
     let mut requires_order = false;
     let mut inline_state = true;
     let column = match template {
@@ -606,20 +737,25 @@ fn add_aggregate(
         }
     };
     let index = aggregates.len();
-    aggregates.push(Aggregate::new(
+    let mut aggregate = Aggregate::new(
         column,
         template,
         requires_order,
         inline_state,
         function.filter.as_deref().cloned(),
-    ));
+    );
+    if function.is_distinct() {
+        aggregate.distinct = true;
+        aggregate.merge_safe = false;
+    }
+    aggregates.push(aggregate);
     Ok(Some(index))
 }
 
 /// Accepts GROUP BY bare native/text columns with COUNT, SUM, MIN, MAX and AVG.
 ///
-/// Anything else (expressions, qualified names, other key types, aggregate
-/// modifiers, other aggregates) declines to the row path.
+/// Other expressions, qualified names, unsupported keys and aggregate modifiers
+/// decline to the row path.
 fn prepare(
     plan: &LogicalPlan,
     schema: &CollectionSchema,

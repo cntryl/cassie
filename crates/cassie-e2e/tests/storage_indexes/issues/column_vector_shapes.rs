@@ -1,4 +1,4 @@
-//! Shapes of read models that a column table still answers from row documents.
+//! Heap equivalence and actual vector reads for analytical column-table queries.
 
 use cassie::app::{Cassie, CassieSession};
 use cassie::types::Value;
@@ -124,6 +124,41 @@ fn should_rank_by_two_keys_from_vector_batches() {
 
     // Assert
     read.assert_vectorized();
+}
+
+/// Refs #1602.
+#[test]
+fn should_rank_hidden_keys_before_applying_an_offset() {
+    // Arrange
+    let tables = Tables::new();
+
+    // Act
+    let read = tables
+        .read("SELECT note FROM {t} ORDER BY amount DESC NULLS FIRST, id DESC LIMIT 2 OFFSET 1");
+
+    // Assert
+    read.assert_vectorized();
+    assert_eq!(read.column, vec![vec![Value::Null], vec![Value::from("x")]]);
+}
+
+/// Refs #1602.
+#[test]
+fn should_keep_distinct_counts_local_to_each_group() {
+    // Arrange
+    let tables = Tables::new();
+    for table in ["heap", "col"] {
+        tables.run(&format!("UPDATE {table} SET note = 'x' WHERE id = 4"));
+    }
+
+    // Act
+    let read = tables.read(
+        "SELECT g, COUNT(DISTINCT note) FILTER (WHERE id > 1) FROM {t} GROUP BY g ORDER BY g",
+    );
+
+    // Assert
+    read.assert_vectorized();
+    assert_eq!(read.column[0][1], Value::Int64(1));
+    assert_eq!(read.column[1][1], Value::Int64(1));
 }
 
 /// Refs #1602.

@@ -195,14 +195,27 @@ fn collect_between_where_fields(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SimpleOperand {
     Date,
+    Time,
+    Timestamp,
+    TimestampTz,
     Scalar,
     Null,
 }
 
 impl SimpleOperand {
+    fn temporal(data_type: &DataType) -> Option<Self> {
+        match data_type {
+            DataType::Time | DataType::Extended(ExtendedType::Time { .. }) => Some(Self::Time),
+            DataType::Timestamp | DataType::Extended(ExtendedType::Timestamp { .. }) => {
+                Some(Self::Timestamp)
+            }
+            DataType::Extended(ExtendedType::TimestampTz { .. }) => Some(Self::TimestampTz),
+            _ => None,
+        }
+    }
+
     fn comparable(self, other: Self) -> bool {
-        // BETWEEN compares without the session, so it must not promote DATE
-        // or parse an unknown string as a date.
+        // A mixed temporal range can need session-dependent promotion.
         self == other || self == Self::Null || other == Self::Null
     }
 }
@@ -228,13 +241,14 @@ fn simple_operand(
             | DataType::Varchar { .. }
             | DataType::Uuid
             | DataType::Extended(ExtendedType::Real | ExtendedType::Numeric(_)) => Some(Scalar),
-            _ => None,
+            other => SimpleOperand::temporal(other),
         },
         Expr::Param(index) => match params.get(*index) {
             Some(Value::Typed(value)) => match value.kind() {
                 Some(ExtendedType::Date) => Some(Date),
                 Some(ExtendedType::Real | ExtendedType::Numeric(_)) => Some(Scalar),
-                _ => None,
+                Some(other) => SimpleOperand::temporal(&DataType::Extended(other)),
+                None => None,
             },
             Some(Value::Int64(_) | Value::Float64(_) | Value::String(_) | Value::Bool(_)) => {
                 Some(Scalar)
@@ -247,15 +261,25 @@ fn simple_operand(
         | Expr::StringLiteral(_)
         | Expr::BoolLiteral(_) => Some(Scalar),
         Expr::Null => Some(Null),
+        // Keep the cast in the predicate. The scalar evaluator parses the
+        // original literal with its session and preserves short-circuiting.
         Expr::Cast {
             expr,
-            data_type: DataType::Date,
+            data_type,
             source_type: None,
             identity: CastIdentity::Scalar,
-        } if matches!(expr.as_ref(), Expr::StringLiteral(text)
-            if text.len() == 10 && crate::types::temporal::canonical_date(text).is_ok_and(|canonical| canonical == *text)) =>
-        {
-            Some(Date)
+        } => {
+            let Expr::StringLiteral(text) = expr.as_ref() else {
+                return None;
+            };
+            if *data_type == DataType::Date
+                && text.len() == 10
+                && crate::types::temporal::canonical_date(text)
+                    .is_ok_and(|canonical| canonical == *text)
+            {
+                return Some(Date);
+            }
+            SimpleOperand::temporal(data_type)
         }
         _ => None,
     }

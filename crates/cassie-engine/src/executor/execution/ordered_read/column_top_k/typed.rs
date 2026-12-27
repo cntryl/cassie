@@ -15,7 +15,8 @@ use crate::executor::scan::TypedScanStream;
 use crate::executor::typed_batch::{Cell, TypedBatch};
 use crate::executor::QueryError;
 use crate::planner::logical::LogicalPlan;
-use crate::sql::ast::{Expr, NullsOrder, SelectItem, SortDirection};
+use crate::sql::ast::{Expr, NullsOrder, OrderExpr, SelectItem, SortDirection};
+use crate::types::semantic::SemanticValue;
 use crate::types::{ColumnName, DataType, Value};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -66,14 +67,18 @@ pub(crate) fn try_execute(
         if batch.len() == 0 {
             continue;
         }
-        let order_index = batch
-            .column_index(spec.order_column)
-            .ok_or_else(|| QueryError::General("validated ORDER BY field missing".to_owned()))?;
+        let order_index = rank_index(&batch, &spec.order[0])?;
+        let tie_index = spec
+            .order
+            .get(1)
+            .map(|order| rank_index(&batch, order))
+            .transpose()?;
         let identity_index = batch
             .column_index(crate::types::row_identity::ROW_IDENTITY_COLUMN)
             .ok_or_else(|| QueryError::General("validated row identity missing".to_owned()))?;
         let context = CandidateBatchContext {
             order_index,
+            tie_index,
             identity_index,
             spec: &spec,
             params,
@@ -104,9 +109,7 @@ pub(crate) fn eligible_for_explain(
 
 struct Spec<'a> {
     collection: &'a str,
-    order_column: &'a str,
-    direction: SortDirection,
-    nulls: Option<NullsOrder>,
+    order: &'a [OrderExpr],
     projection: &'a [SelectItem],
     filter: Option<&'a Expr>,
     scan_fields: Vec<String>,
@@ -137,20 +140,13 @@ fn eligible_spec<'a>(
     let Some((limit, offset, top_needed)) = finite_window(plan) else {
         return Ok(None);
     };
-    let Expr::Column(order_column) = &plan.order[0].expr else {
-        return Ok(None);
-    };
-    if crate::types::row_identity::is_row_identity_column(order_column) {
-        return Ok(None);
-    }
-
     let (schema, _schema_memory) = cassie
         .catalog
         .clone_schema_with_controls(collection, controls)?;
     let Some(schema) = schema else {
         return Ok(None);
     };
-    if !supported_rank_type(&schema, order_column) {
+    if !supported_order(&schema, &plan.order) {
         return Ok(None);
     }
     let carrier_floor = mul(
@@ -164,7 +160,7 @@ fn eligible_spec<'a>(
     {
         return Ok(None);
     }
-    let Some(scan_fields) = ordered_scan_fields(plan, &schema, order_column, params) else {
+    let Some(scan_fields) = ordered_scan_fields(plan, &schema, params) else {
         return Ok(None);
     };
     if has_covering_column_route(cassie, collection, &schema, &scan_fields) {
@@ -172,9 +168,7 @@ fn eligible_spec<'a>(
     }
     Ok(Some(Spec {
         collection,
-        order_column,
-        direction: plan.order[0].direction.clone(),
-        nulls: plan.order[0].nulls,
+        order: &plan.order,
         projection: &plan.projection,
         filter: plan.filter.as_ref(),
         scan_fields,
@@ -192,7 +186,7 @@ fn simple_plan_shape(plan: &LogicalPlan) -> bool {
         && plan.group_by.is_empty()
         && plan.having.is_none()
         && plan.set.is_none()
-        && plan.order.len() == 1
+        && matches!(plan.order.len(), 1 | 2)
         && !plan.projection.is_empty()
         && plan
             .projection
@@ -219,9 +213,29 @@ fn finite_window(plan: &LogicalPlan) -> Option<(usize, usize, usize)> {
     Some((limit, offset, top_needed))
 }
 
-fn supported_rank_type(schema: &CollectionSchema, column: &str) -> bool {
+fn rank_column(order: &OrderExpr) -> Option<&str> {
+    let Expr::Column(name) = &order.expr else {
+        return None;
+    };
+    (order.position.is_none() && !crate::types::row_identity::is_row_identity_column(name))
+        .then_some(name)
+}
+
+fn supported_order(schema: &CollectionSchema, order: &[OrderExpr]) -> bool {
+    let Some(first) = rank_column(&order[0]) else {
+        return false;
+    };
+    if let Some(second) = order.get(1) {
+        return matches!(
+            declared_field_type(schema, first),
+            Some(DataType::Extended(
+                crate::types::extended::ExtendedType::Numeric(_)
+            ))
+        ) && rank_column(second)
+            .is_some_and(|name| declared_field_type(schema, name) == Some(DataType::Int));
+    }
     matches!(
-        declared_field_type(schema, column),
+        declared_field_type(schema, first),
         Some(
             DataType::SmallInt
                 | DataType::Int
@@ -229,6 +243,7 @@ fn supported_rank_type(schema: &CollectionSchema, column: &str) -> bool {
                 | DataType::Float
                 | DataType::Boolean
                 | DataType::Text
+                | DataType::Char { .. }
                 | DataType::Varchar { .. }
                 | DataType::Name
                 | DataType::Uuid
@@ -251,11 +266,12 @@ fn supported_rank_type(schema: &CollectionSchema, column: &str) -> bool {
 fn ordered_scan_fields(
     plan: &LogicalPlan,
     schema: &CollectionSchema,
-    order_column: &str,
     params: &[Value],
 ) -> Option<Vec<String>> {
     let mut fields = vec![crate::types::row_identity::ROW_IDENTITY_COLUMN.to_owned()];
-    push_field(&mut fields, order_column);
+    for order in &plan.order {
+        push_field(&mut fields, rank_column(order)?);
+    }
     for item in &plan.projection {
         let SelectItem::Column { name, .. } = item else {
             return None;
@@ -348,21 +364,15 @@ fn collect_columns(expression: &Expr, fields: &mut Vec<String>) {
 
 struct Candidate {
     row: BatchRow,
-    order_value: Value,
+    rank: Rank,
     identity: String,
-    direction: SortDirection,
-    nulls: Option<NullsOrder>,
 }
 
 impl Candidate {
     fn compare(&self, other: &Self) -> Ordering {
-        compare_candidate_parts(
-            &self.order_value,
-            &self.identity,
-            other,
-            &self.direction,
-            self.nulls,
-        )
+        self.rank
+            .compare(&other.rank)
+            .then_with(|| self.identity.cmp(&other.identity))
     }
 }
 
@@ -386,44 +396,81 @@ impl Ord for Candidate {
     }
 }
 
-fn compare_order_values(
-    left: &Value,
-    right: &Value,
-    direction: &SortDirection,
-    nulls: Option<NullsOrder>,
-) -> Ordering {
-    let left_null = matches!(left, Value::Null);
-    let right_null = matches!(right, Value::Null);
-    if left_null != right_null {
-        let nulls = nulls.unwrap_or(match direction {
-            SortDirection::Asc => NullsOrder::Last,
-            SortDirection::Desc => NullsOrder::First,
-        });
-        return match (left_null, nulls) {
-            (true, NullsOrder::First) | (false, NullsOrder::Last) => Ordering::Less,
-            (true, NullsOrder::Last) | (false, NullsOrder::First) => Ordering::Greater,
-        };
-    }
-    let order = super::super::super::compare_query_values(left, right);
-    match direction {
-        SortDirection::Asc => order,
-        SortDirection::Desc => order.reverse(),
+struct Rank {
+    first: RankPart,
+    second: Option<RankPart>,
+}
+
+impl Rank {
+    fn compare(&self, other: &Self) -> Ordering {
+        self.first.compare(&other.first).then_with(|| {
+            self.second
+                .as_ref()
+                .zip(other.second.as_ref())
+                .map_or(Ordering::Equal, |(left, right)| left.compare(right))
+        })
     }
 }
 
-fn compare_candidate_parts(
-    order_value: &Value,
-    identity: &str,
-    other: &Candidate,
-    direction: &SortDirection,
+struct RankPart {
+    value: SemanticValue,
+    direction: SortDirection,
     nulls: Option<NullsOrder>,
-) -> Ordering {
-    compare_order_values(order_value, &other.order_value, direction, nulls)
-        .then_with(|| identity.cmp(&other.identity))
+}
+
+impl RankPart {
+    fn compare(&self, other: &Self) -> Ordering {
+        let left_null = self.value.is_null();
+        if left_null != other.value.is_null() {
+            let nulls = self.nulls.unwrap_or(match self.direction {
+                SortDirection::Asc => NullsOrder::Last,
+                SortDirection::Desc => NullsOrder::First,
+            });
+            return match (left_null, nulls) {
+                (true, NullsOrder::First) | (false, NullsOrder::Last) => Ordering::Less,
+                (true, NullsOrder::Last) | (false, NullsOrder::First) => Ordering::Greater,
+            };
+        }
+        let order = self.value.cmp(&other.value);
+        match self.direction {
+            SortDirection::Asc => order,
+            SortDirection::Desc => order.reverse(),
+        }
+    }
+}
+
+fn rank_index(batch: &TypedBatch, order: &OrderExpr) -> Result<usize, QueryError> {
+    rank_column(order)
+        .and_then(|name| batch.column_index(name))
+        .ok_or_else(|| QueryError::General("validated ORDER BY field missing".to_owned()))
+}
+
+fn rank_part(
+    batch: &TypedBatch,
+    index: usize,
+    lane: usize,
+    order: &OrderExpr,
+    memory: &mut QueryMemoryReservation,
+) -> Result<RankPart, QueryError> {
+    let cell = batch.cell(index, lane)?;
+    let heap = crate::executor::typed_batch::scalar::cell_heap(cell)?;
+    // The owned carrier and its typed semantic key can coexist during conversion.
+    memory.try_grow(mul(heap, 2)?)?;
+    let value = crate::executor::semantic::typed_value(
+        &cell.to_owned(),
+        Some(&batch.schema()[index].1),
+        None,
+    )?;
+    Ok(RankPart {
+        value,
+        direction: order.direction.clone(),
+        nulls: order.nulls,
+    })
 }
 
 struct CandidateBatchContext<'a, 'plan> {
     order_index: usize,
+    tie_index: Option<usize>,
     identity_index: usize,
     spec: &'a Spec<'plan>,
     params: &'a [Value],
@@ -441,10 +488,25 @@ fn retain_batch_candidates(
     let mut projected = None;
     for lane in 0..input.len() {
         context.controls.check_interruption()?;
-        let order_value = input.cell(context.order_index, lane)?.to_owned();
+        let mut rank_memory = context.controls.reserve_query_memory(0)?;
+        let rank = Rank {
+            first: rank_part(
+                input,
+                context.order_index,
+                lane,
+                &context.spec.order[0],
+                &mut rank_memory,
+            )?,
+            second: context
+                .tie_index
+                .map(|index| {
+                    rank_part(input, index, lane, &context.spec.order[1], &mut rank_memory)
+                })
+                .transpose()?,
+        };
         let identity_cell = input.cell(context.identity_index, lane)?;
         let identity = identity_text(identity_cell)?;
-        if !candidate_would_enter(top, &order_value, identity, context.spec) {
+        if !candidate_would_enter(top, &rank, identity, context.spec) {
             continue;
         }
         if projected.is_none() {
@@ -459,7 +521,14 @@ fn retain_batch_candidates(
         let projected = projected
             .as_ref()
             .expect("projection initialized for winner");
-        let candidate = materialize_candidate(input, projected, lane, context)?;
+        let candidate = materialize_candidate(
+            projected,
+            lane,
+            identity_cell,
+            rank,
+            rank_memory,
+            context.controls,
+        )?;
         retain_candidate(top, candidate, context.spec.top_needed, heap_memory)?;
     }
     Ok(())
@@ -475,31 +544,30 @@ fn identity_text(cell: Cell<'_>) -> Result<&str, QueryError> {
 
 fn candidate_would_enter(
     top: &BinaryHeap<Candidate>,
-    order_value: &Value,
+    rank: &Rank,
     identity: &str,
     spec: &Spec<'_>,
 ) -> bool {
     top.len() < spec.top_needed
         || top.peek().is_some_and(|worst| {
-            compare_candidate_parts(order_value, identity, worst, &spec.direction, spec.nulls)
+            rank.compare(&worst.rank)
+                .then_with(|| identity.cmp(&worst.identity))
                 == Ordering::Less
         })
 }
 
 fn materialize_candidate(
-    input: &TypedBatch,
     projected: &TypedBatch,
     lane: usize,
-    context: &CandidateBatchContext<'_, '_>,
+    identity_cell: Cell<'_>,
+    rank: Rank,
+    mut row_memory: QueryMemoryReservation,
+    controls: &QueryExecutionControls,
 ) -> Result<Candidate, QueryError> {
-    let order_cell = input.cell(context.order_index, lane)?;
-    let identity_cell = input.cell(context.identity_index, lane)?;
-    let row_memory =
-        candidate_memory(projected, lane, order_cell, identity_cell, context.controls)?;
+    row_memory.absorb(candidate_memory(projected, lane, identity_cell, controls)?);
     let Value::String(identity) = identity_cell.to_owned() else {
         return Err(QueryError::General("row identity is not text".to_owned()));
     };
-    let order_value = order_cell.to_owned();
     let mut values = Vec::with_capacity(projected.schema().len());
     let mut row_types = Vec::with_capacity(projected.schema().len());
     for (column, (name, data_type)) in projected.schema().iter().enumerate() {
@@ -511,17 +579,14 @@ fn materialize_candidate(
     row = row.with_query_memory(Some(Arc::new(row_memory)));
     Ok(Candidate {
         row,
-        order_value,
+        rank,
         identity,
-        direction: context.spec.direction.clone(),
-        nulls: context.spec.nulls,
     })
 }
 
 fn candidate_memory(
     projected: &TypedBatch,
     lane: usize,
-    order_cell: Cell<'_>,
     identity_cell: Cell<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<QueryMemoryReservation, QueryError> {
@@ -536,10 +601,6 @@ fn candidate_memory(
                     + 4 * size_of::<usize>(),
             )?,
         )?,
-    )?;
-    bytes = add(
-        bytes,
-        crate::executor::typed_batch::scalar::cell_heap(order_cell)?,
     )?;
     bytes = add(
         bytes,

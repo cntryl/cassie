@@ -234,3 +234,130 @@ fn should_accept_rows_from_around_a_function_without_definitions() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2531.
+#[test]
+fn should_run_the_statements_of_a_message_as_one_transaction() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE k (a INT)"]);
+    let script = [
+        sql("CREATE TYPE mood AS ENUM ('a', 'b'); CREATE TABLE e (m mood); INSERT INTO e VALUES ('b'); SELECT * FROM e")
+            .completes("CREATE TYPE")
+            .completes("CREATE TABLE")
+            .completes("INSERT 0 1")
+            .returns(&["b"]),
+        sql("INSERT INTO k VALUES (1); CREATE TABLE gone (a INT); INSERT INTO k VALUES ('x')")
+            .completes("INSERT 0 1")
+            .completes("CREATE TABLE")
+            .fails("22P02"),
+        sql("CREATE TABLE gone (a INT); CREATE FUNCTION f() RETURNS INT LANGUAGE SQL AS 'SELECT 1'")
+            .completes("CREATE TABLE")
+            .fails("0A000"),
+        sql("CREATE TABLE gone (a INT); SELEC 1").fails("42601"),
+        sql("CREATE TABLE gone (a INT); INSERT INTO gone VALUES ('b'::nope)")
+            .completes("CREATE TABLE")
+            .fails("42704"),
+        sql("SELECT (SELECT count(*) FROM k), count(*) FROM pg_class WHERE relname = 'gone'")
+            .returns(&["0|0"]),
+        sql("CREATE TABLE kept (a INT); COMMIT; SELECT 1/0")
+            .completes("CREATE TABLE")
+            .completes("COMMIT")
+            .fails("22012"),
+        sql("SELECT count(*) FROM kept").returns(&["0"]),
+        sql("CREATE TABLE open (a INT); BEGIN; INSERT INTO open VALUES (1)")
+            .completes("CREATE TABLE")
+            .completes("BEGIN")
+            .completes("INSERT 0 1"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("SELECT count(*) FROM open").fails("42P01"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2552.
+#[test]
+fn should_undo_the_statements_of_a_do_block_that_fails() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (i INT PRIMARY KEY)",
+        "INSERT INTO t VALUES (1)",
+    ]);
+    let script = [
+        sql("DO $$ BEGIN CREATE TABLE u (i INT); INSERT INTO t VALUES (2), (1); END $$")
+            .fails("23505"),
+        sql("SELECT count(*) FROM u").fails("42P01"),
+        sql("DO $$ BEGIN INSERT INTO t VALUES (2); INSERT INTO t VALUES (1); EXCEPTION WHEN unique_violation THEN INSERT INTO t VALUES (3); END $$")
+            .completes("DO"),
+        sql("SELECT i FROM t ORDER BY i").returns(&["1", "3"]),
+        sql("BEGIN").completes("BEGIN"),
+        sql("DO $$ BEGIN BEGIN PERFORM 1/0; EXCEPTION WHEN data_exception THEN INSERT INTO t VALUES (4); END; IF (SELECT count(*) FROM t) = 3 THEN INSERT INTO t VALUES (5); ELSE PERFORM 1/0; END IF; END $$")
+            .completes("DO"),
+        sql("SELECT max(i) FROM t").returns(&["5"]),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("SELECT max(i) FROM t").returns(&["3"]),
+        sql("BEGIN READ ONLY").completes("BEGIN"),
+        sql("DO $$ BEGIN INSERT INTO t VALUES (9); END $$").fails("25006"),
+        sql("DO $$ BEGIN NULL; END $$").fails("25P02"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("DO $$ DECLARE x INT; BEGIN NULL; END $$").fails("0A000"),
+        sql("DO $$ BEGIN SELECT 1; END $$").fails("42601"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2552.
+#[test]
+fn should_keep_writers_out_of_a_locked_table() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (i INT PRIMARY KEY)",
+        "CREATE TABLE free (i INT)",
+    ]);
+    let b = |text: &str| crate::support_sql_script::on("b", text);
+    let script = [
+        b("SET lock_timeout = '60ms'").completes("SET"),
+        b("PREPARE put AS INSERT INTO t VALUES (7)").completes("PREPARE"),
+        sql("BEGIN").completes("BEGIN"),
+        sql("LOCK TABLE t IN ACCESS EXCLUSIVE MODE").completes("LOCK TABLE"),
+        sql("INSERT INTO t VALUES (1)").completes("INSERT 0 1"),
+        b("INSERT INTO t VALUES (2)").fails("55P03"),
+        b("EXECUTE put").fails("55P03"),
+        b("WITH w AS (INSERT INTO t VALUES (2) RETURNING i) SELECT * FROM w").fails("55P03"),
+        b("ALTER TABLE t ADD COLUMN z INT").fails("55P03"),
+        b("TRUNCATE t").fails("55P03"),
+        b("COPY t FROM STDIN WITH (FORMAT CSV)")
+            .copy_input("3\n")
+            .fails("55P03"),
+        b("INSERT INTO free VALUES (1)").completes("INSERT 0 1"),
+        b("SELECT count(*) FROM t").returns(&["0"]),
+        b("BEGIN").completes("BEGIN"),
+        b("LOCK TABLE t IN SHARE MODE NOWAIT").fails("55P03"),
+        b("ROLLBACK").completes("ROLLBACK"),
+        sql("COMMIT").completes("COMMIT"),
+        b("EXECUTE put").completes("INSERT 0 1"),
+        // A writer keeps the lock from others until its transaction ends.
+        b("BEGIN").completes("BEGIN"),
+        b("INSERT INTO t VALUES (8)").completes("INSERT 0 1"),
+        sql("BEGIN").completes("BEGIN"),
+        sql("LOCK t NOWAIT").fails("55P03"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        b("ROLLBACK").completes("ROLLBACK"),
+        sql("LOCK TABLE t").fails("25P01"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

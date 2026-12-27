@@ -42,13 +42,43 @@ pub(crate) fn ensure_supported_transaction_semantics(
         && !matches!(statement, QueryStatement::CreateIndex(index)
             if index.kind == IndexKind::Column && supports_column_index(cassie, session, index))
     {
-        return reject_active_transaction_statement(
-            session,
-            "this DDL or catalog operation is not supported inside an active transaction",
-        );
+        return Err(refused_in_transaction(session, statement));
     }
 
     Ok(())
+}
+
+/// The error for a statement that has no form inside a transaction.
+fn refused_in_transaction(session: &CassieSession, statement: &QueryStatement) -> CassieError {
+    session.mark_transaction_failed();
+    let name = match statement {
+        // PostgreSQL refuses these too.
+        QueryStatement::CreateDatabase(_) | QueryStatement::DropDatabase(_) => {
+            let action = if matches!(statement, QueryStatement::CreateDatabase(_)) {
+                "CREATE"
+            } else {
+                "DROP"
+            };
+            return CassieError::Transaction {
+                kind: TransactionErrorKind::ActiveTransaction,
+                message: format!("{action} DATABASE cannot run inside a transaction block"),
+            };
+        }
+        QueryStatement::CreateRole(_) => "CREATE ROLE",
+        QueryStatement::AlterRole(_) => "ALTER ROLE",
+        QueryStatement::DropRole(_) => "DROP ROLE",
+        QueryStatement::CreateFunction(_) => "CREATE FUNCTION",
+        QueryStatement::DropFunction(_) => "DROP FUNCTION",
+        QueryStatement::CreateProcedure(_) => "CREATE PROCEDURE",
+        QueryStatement::DropProcedure(_) => "DROP PROCEDURE",
+        QueryStatement::CreateIndex(_) => "CREATE INDEX of this kind",
+        QueryStatement::DropIndex(_) => "DROP INDEX of this kind",
+        QueryStatement::AlterIndex(_) => "this form of ALTER INDEX",
+        _ => "this DDL or catalog operation",
+    };
+    CassieError::Unsupported(format!(
+        "{name} is not supported inside an active transaction"
+    ))
 }
 
 fn supports_column_index(
@@ -56,7 +86,7 @@ fn supports_column_index(
     session: &CassieSession,
     index: &CreateIndexStatement,
 ) -> bool {
-    if session.is_implicit_transaction() {
+    if session.is_statement_transaction() {
         return false;
     }
     let Some(catalog) = session.transaction_catalog_overlay() else {

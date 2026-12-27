@@ -258,7 +258,17 @@ impl ExtendedCycle {
     }
 }
 
-pub(super) fn eligible(statement: &ParsedStatement, catalog: &crate::catalog::Catalog) -> bool {
+/// Whether an idle session begins an implicit transaction for `statement`. Beside
+/// other statements of its message, every statement is part of one, and one that
+/// cannot run in a transaction is refused there.
+pub(super) fn eligible(
+    statement: &ParsedStatement,
+    catalog: &crate::catalog::Catalog,
+    standalone: bool,
+) -> bool {
+    if !standalone {
+        return !matches!(statement.statement, QueryStatement::Transaction(_));
+    }
     if statement.statement.family() == StatementFamily::Runtime {
         return !matches!(
             statement.statement,
@@ -268,44 +278,51 @@ pub(super) fn eligible(statement: &ParsedStatement, catalog: &crate::catalog::Ca
     crate::app::implicit_ddl_supported(catalog, &statement.statement)
 }
 
+/// The statements of a message. One that names what an earlier schema statement of
+/// the message may still create keeps its error until its turn comes.
+pub(super) type MessageStatements = Vec<Result<ParsedStatement, CassieError>>;
+
 pub(super) fn preflight(
     cassie: &crate::app::Cassie,
     session: &crate::app::CassieSession,
     statements: &[String],
     character_offsets: &[usize],
-) -> Result<Vec<ParsedStatement>, CassieError> {
+) -> Result<MessageStatements, CassieError> {
     debug_assert_eq!(statements.len(), character_offsets.len());
-    let parsed = statements
-        .iter()
-        .zip(character_offsets)
-        .map(|(sql, offset)| {
-            cassie
-                .parse_statement_for_session(Some(session), sql)
-                .map_err(|mut error| {
-                    if let CassieError::Diagnostic(diagnostic) = &mut error {
-                        if let Some(position) = &mut diagnostic.position {
-                            *position += offset;
-                        }
+    let mut parsed = MessageStatements::with_capacity(statements.len());
+    let mut changes_schema = false;
+    for (sql, offset) in statements.iter().zip(character_offsets) {
+        let statement = cassie
+            .parse_statement_for_session(Some(session), sql)
+            .map_err(|mut error| {
+                if let CassieError::Diagnostic(diagnostic) = &mut error {
+                    if let Some(position) = &mut diagnostic.position {
+                        *position += offset;
                     }
-                    error
-                })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    if crate::app::is_indexed_table_batch(&parsed)
-        && !session.is_transaction_active()
-        && !session.is_transaction_failed()
-    {
-        return Ok(parsed);
-    }
-    if parsed.len() > 1
-        && parsed.iter().any(|statement| {
-            statement.statement.family() != StatementFamily::Runtime
-                || matches!(statement.statement, QueryStatement::Copy(_))
-        })
-    {
-        return Err(CassieError::Unsupported(
-            "DDL and catalog operations require a standalone Query".to_owned(),
-        ));
+                }
+                error
+            });
+        match statement {
+            Err(error) if !changes_schema || !names_missing_object(&error) => return Err(error),
+            Ok(statement)
+                if statements.len() > 1
+                    && matches!(statement.statement, QueryStatement::Copy(_)) =>
+            {
+                return Err(CassieError::Unsupported(
+                    "COPY requires a Query of its own".to_owned(),
+                ));
+            }
+            statement => {
+                changes_schema |= statement.as_ref().is_ok_and(|statement| {
+                    statement.statement.family() != StatementFamily::Runtime
+                });
+                parsed.push(statement);
+            }
+        }
     }
     Ok(parsed)
+}
+
+fn names_missing_object(error: &CassieError) -> bool {
+    matches!(error.sql_state(), "42704" | "42P01" | "42883" | "3F000")
 }

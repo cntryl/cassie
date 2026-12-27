@@ -25,7 +25,7 @@ READ COMMITTED is supported; unsupported isolation remains rejected.
 | Supported reads and DML | One implicit transaction per Simple Query or extended segment through Sync. |
 | Transaction controls | Explicit BEGIN persists across Query and Sync; controls follow the origin table below. |
 | Selected schema/table/scalar-index DDL | Explicit transactions only. The session reads its staged objects; commit publishes them atomically with row writes. See the #833 extension below. |
-| Other DDL/catalog operations | Standalone except the selected indexed table pair. Reject other mixed Simple Queries before execution. Extended standalone DDL must be the first Execute after Sync; require Sync before another Execute. |
+| Other DDL/catalog operations | Several statements in one Simple Query run in one implicit transaction, schema statements included (#2531), and commit together at its end. A syntax error in any statement refuses the message before the first runs. A statement that cannot run in a transaction fails there and undoes the others: `CREATE`/`DROP DATABASE` with `25001`, roles, functions, procedures and other forms without a transactional path with `0A000`, which names the statement. `COPY`, `BACKUP` and `RESTORE` need a Query of their own. A `BEGIN` in the message makes the statements before it part of its block. Extended standalone DDL must be the first Execute after Sync; require Sync before another Execute. |
 | Table COPY FROM STDIN | Preserve the existing single-statement Simple Query streaming path, atomic application when idle, and staging in an explicit transaction. Under REPEATABLE READ, COPY into a published table dropped and recreated with the same name in that transaction returns `0A000` before CopyInResponse and leaves the explicit transaction failed until rollback. READ COMMITTED replacement, new transaction-owned names, and unchanged published targets retain their selected behavior. See the [2026-11-09 decision](transaction-owned-copy-2026-11-06.md#2026-11-09-recreated-published-targets-under-repeatable-read). Extended COPY remains unsupported. |
 | Database BACKUP/RESTORE | Preserve authorization ordering and idle-only standalone image operations. |
 | Parse/Bind/Describe/Close | Preparation alone does not create a mutation transaction. Bound portals still belong to the current segment or explicit transaction. |
@@ -573,9 +573,9 @@ identifier path. Equivalent quoted and unquoted spellings identify the same
 path, with case and component boundaries preserved. Cassie stages and validates both under one implicit transaction and
 one publication guard. On success it commits before emitting either
 completion, then emits both in statement order. Failure before commit
-discards the staged table and index. Other mixed DDL batches, this pair
-inside an active transaction, and extended Parse with multiple statements
-remain outside this selected boundary.
+discards the staged table and index. Other messages with schema statements,
+and this pair inside an active transaction, take the path of the table above
+(#2531). Extended Parse with multiple statements remains refused.
 
 ### Selected standalone table publication correction (2026-11-04)
 

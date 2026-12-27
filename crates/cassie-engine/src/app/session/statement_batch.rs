@@ -111,6 +111,7 @@ impl CassieSession {
         Ok(SessionTransactionState {
             status: SessionTransactionStatus::InTransaction,
             implicit: false,
+            implicit_scope: super::transaction_origin::ImplicitScope::default(),
             isolation: if active { current.isolation } else { None },
             modes: if active {
                 current.modes

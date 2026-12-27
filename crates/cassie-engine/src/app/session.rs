@@ -159,6 +159,7 @@ enum SessionAccess {
 struct SessionTransactionState {
     status: SessionTransactionStatus,
     implicit: bool,
+    implicit_scope: transaction_origin::ImplicitScope,
     isolation: Option<TransactionIsolation>,
     modes: crate::sql::ast::TransactionModes,
     has_query: bool,
@@ -384,6 +385,7 @@ impl CassieSession {
             transaction: Arc::new(Mutex::new(SessionTransactionState {
                 status: SessionTransactionStatus::Idle,
                 implicit: false,
+                implicit_scope: transaction_origin::ImplicitScope::default(),
                 isolation: None,
                 modes: crate::sql::ast::TransactionModes::default(),
                 has_query: false,

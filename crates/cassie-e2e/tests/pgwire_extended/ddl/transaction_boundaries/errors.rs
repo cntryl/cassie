@@ -1,6 +1,6 @@
 use super::*;
 #[test]
-fn should_reject_mixed_simple_ddl_before_executing_the_prefix() {
+fn should_commit_schema_statements_with_the_rows_of_their_message() {
     // Arrange
     let boundary = vec![wire::simple_query_frame(
         "INSERT INTO wire_tx (n) VALUES (1); CREATE TABLE mixed_ddl (n INT)",
@@ -12,10 +12,9 @@ fn should_reject_mixed_simple_ddl_before_executing_the_prefix() {
     // Assert
     assert_eq!(
         boundary.iter().map(|frame| frame.0).collect::<Vec<_>>(),
-        b"EZ"
+        b"CCZ"
     );
-    assert_eq!(wire::error_code(&boundary).as_deref(), Some("0A000"));
-    assert_eq!(wire::data_rows(&after), vec![vec![Some("0".to_string())]]);
+    assert_eq!(wire::data_rows(&after), vec![vec![Some("1".to_string())]]);
 }
 
 #[test]

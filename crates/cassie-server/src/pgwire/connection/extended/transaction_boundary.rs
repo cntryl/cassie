@@ -46,7 +46,7 @@ pub(super) async fn admit_statement(
     }
     if !session.is_transaction_active()
         && !session.is_transaction_failed()
-        && super::super::transactions::eligible(parsed, catalog)
+        && super::super::transactions::eligible(parsed, catalog, true)
     {
         let session = session.clone();
         super::run_pgwire_blocking(cassie, "pgwire_implicit_begin", move |_| {

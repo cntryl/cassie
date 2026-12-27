@@ -211,6 +211,7 @@ fn session_object_operation(object: &SessionObjectStatement) -> &'static str {
         S::CloseCursor(_) => "CLOSE",
         S::Unlisten => "UNLISTEN",
         S::LockTables(_) => "LOCK TABLE",
+        S::Do(_) => "DO",
         S::SetSessionAuthorization(_) => "SET",
         S::ResetSessionAuthorization => "RESET",
         S::SetConstraints(_) => "SET CONSTRAINTS",

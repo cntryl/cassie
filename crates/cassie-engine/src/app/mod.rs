@@ -148,6 +148,7 @@ mod portal_reads;
 pub(crate) use portal_reads::PortalReadSpec;
 pub(crate) mod advisory_locks;
 mod check_numbers;
+mod do_block;
 mod domain_enforcement;
 mod domain_scope;
 mod enum_checks;
@@ -170,6 +171,7 @@ mod query_feedback;
 mod query_implicit_ddl;
 mod query_schema_batch;
 mod skip_notice;
+mod table_locks;
 #[doc(hidden)]
 pub use query_schema_batch::is_indexed_table_batch;
 mod query_column_origins;

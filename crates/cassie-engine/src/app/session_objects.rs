@@ -82,31 +82,14 @@ impl Cassie {
                 self.execute_set_constraints(session, constraints)?;
                 command_result(statement.command_name(), call.controls)
             }
-            SessionObjectStatement::LockTables(tables) => {
-                self.execute_lock_tables(session, tables, call.controls)
+            SessionObjectStatement::LockTables(lock) => {
+                self.execute_lock_tables(session, lock, call.controls)
+            }
+            // It runs before a statement takes the catalog.
+            SessionObjectStatement::Do(_) => {
+                Err(CassieError::Unsupported("DO is not supported here".into()))
             }
         }
-    }
-
-    /// `LOCK TABLE ... IN ACCESS SHARE MODE`. Nothing in Cassie conflicts with
-    /// the mode except schema changes, which do not wait for readers.
-    fn execute_lock_tables(
-        &self,
-        session: &CassieSession,
-        tables: &[crate::sql::ast::IdentifierPath],
-        controls: &QueryExecutionControls,
-    ) -> Result<QueryResult, CassieError> {
-        if !session.is_transaction_active() || session.is_implicit_transaction() {
-            return Err(CassieError::Transaction {
-                kind: cassie_runtime::error::TransactionErrorKind::NoActiveTransaction,
-                message: "LOCK TABLE can only be used in transaction blocks".to_owned(),
-            });
-        }
-        let context = self.binding_context_for_session(Some(session));
-        for table in tables {
-            crate::sql::binder::lockable_relation(table, &self.catalog, &context)?;
-        }
-        command_result("LOCK TABLE", controls)
     }
 
     /// The result columns a session-object statement returns.
@@ -132,7 +115,7 @@ impl Cassie {
 }
 
 /// A command-only result carrying `command` as its tag.
-fn command_result(
+pub(super) fn command_result(
     command: &str,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, CassieError> {

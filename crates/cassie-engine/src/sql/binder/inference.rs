@@ -719,6 +719,15 @@ fn infer_function_policy_return_type(
     parameter_types: &[i32],
 ) -> Option<DataType> {
     match return_type {
+        crate::sql::functions::FunctionReturnType::NumberedElements => {
+            let argument = infer_expr_type(
+                function.args.first()?,
+                source_schema,
+                user_functions,
+                parameter_types,
+            )?;
+            super::array_outputs::numbered_elements(&argument)
+        }
         crate::sql::functions::FunctionReturnType::FirstComparedArgument => {
             first_compared_argument_return_type(
                 function,

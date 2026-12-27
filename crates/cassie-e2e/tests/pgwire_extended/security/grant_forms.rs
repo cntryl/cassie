@@ -191,7 +191,6 @@ fn should_change_nothing_when_one_named_schema_is_missing() {
 fn should_refuse_the_forms_outside_the_contract() {
     // Arrange
     let statements = [
-        "GRANT SELECT ON app.plain TO PUBLIC",
         "GRANT SELECT ON app.plain TO g1, root",
         "GRANT SELECT ON app.plain TO g1 WITH GRANT OPTION",
         "GRANT TRUNCATE ON app.plain TO g1",

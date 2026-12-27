@@ -315,7 +315,7 @@ fn command_name(statement: &QueryStatement) -> &'static str {
         QueryStatement::SessionObject(statement) => statement.command_name(),
         QueryStatement::CreateTable(_) => "CREATE TABLE",
         QueryStatement::DropTable(_) => "DROP TABLE",
-        QueryStatement::AlterTable(_) => "ALTER TABLE",
+        QueryStatement::AlterTable(alter) => alter.command_tag(),
         QueryStatement::CreateSequence(_) => "CREATE SEQUENCE",
         QueryStatement::AlterSequence(_) => "ALTER SEQUENCE",
         QueryStatement::DropSequence(_) => "DROP SEQUENCE",

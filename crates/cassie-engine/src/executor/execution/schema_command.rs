@@ -1,13 +1,11 @@
 use super::command_output::empty as empty_command;
-use super::{catalog, virtual_views, Cassie, QueryError, QueryStatement};
+use super::{catalog, Cassie, QueryError};
 use crate::app::CassieSession;
 use crate::sql::ast::{
-    AlterTableOperation, AlterTableStatement, CreateViewStatement, DropTableStatement,
-    DropViewStatement,
+    AlterTableOperation, AlterTableStatement, DropTableStatement, DropViewStatement,
 };
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
-use cassie_runtime::CatalogObjectKind;
 use cassie_runtime::QueryResult;
 
 #[cfg(test)]
@@ -49,158 +47,6 @@ pub(super) use schema_namespace_command::{
 use schema_table_rename::{
     alter_table_rename_column, alter_table_rename_table, alter_table_set_schema,
 };
-pub(super) fn create_view(
-    cassie: &Cassie,
-    session: Option<&crate::app::CassieSession>,
-    statement: &CreateViewStatement,
-    controls: &QueryExecutionControls,
-) -> Result<QueryResult, QueryError> {
-    cassie
-        .midge
-        .with_collection_gates(std::slice::from_ref(&statement.name), || {
-            create_view_gated(cassie, session, statement, controls)
-        })
-}
-
-fn create_view_gated(
-    cassie: &Cassie,
-    session: Option<&crate::app::CassieSession>,
-    statement: &CreateViewStatement,
-    controls: &QueryExecutionControls,
-) -> Result<QueryResult, QueryError> {
-    if statement.if_not_exists
-        && (cassie.catalog.relation_exists(&statement.name)
-            || virtual_views::schema(&statement.name).is_some())
-    {
-        return empty_command("CREATE VIEW", controls);
-    }
-    if cassie.catalog.relation_exists(&statement.name)
-        || virtual_views::schema(&statement.name).is_some()
-    {
-        return Err(CassieError::CatalogObjectAlreadyExists {
-            kind: CatalogObjectKind::Relation,
-            name: statement.name.clone(),
-        }
-        .into());
-    }
-
-    let parsed = cassie
-        .parse_statement_for_session(session, &statement.query)
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    let context = cassie.binding_context_for_session(session);
-    let bound = crate::sql::binder::bind_with_context(parsed, &cassie.catalog, &context)
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    let QueryStatement::Select(select) = &bound.statement.statement else {
-        return Err(QueryError::General(
-            "CREATE VIEW requires a SELECT query body".to_string(),
-        ));
-    };
-
-    let mut schema = crate::sql::binder::relation_schema(select, &cassie.catalog, &context)
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    crate::sql::binder::validate_and_rename_view_schema(&mut schema, &statement.column_names)
-        .map_err(QueryError::from)?;
-    let mut metadata =
-        crate::catalog::ViewMeta::new(statement.name.clone(), statement.query.clone(), schema);
-    metadata.extension_dependency_ids = selected_extension_dependency_ids(cassie, select, &context);
-    metadata.function_dependency_ids = selected_function_dependency_ids(cassie, select, &context);
-    metadata
-        .function_dependency_database
-        .clone_from(&context.database);
-    metadata
-        .function_dependency_search_path
-        .clone_from(&context.search_path);
-
-    metadata.definition_semantics_version =
-        cassie_sql::definition_guard::DECLARED_COLUMN_LISTS_VERSION;
-    cassie
-        .midge
-        .require_definition_version(metadata.definition_semantics_version)
-        .map_err(QueryError::from)?;
-    let output = empty_command("CREATE VIEW", controls)?;
-    metadata.object_id = cassie
-        .midge
-        .allocate_object_id()
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    cassie
-        .midge
-        .put_view(&metadata)
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    cassie.catalog.register_view(metadata);
-
-    Ok(output)
-}
-
-fn selected_function_dependency_ids(
-    cassie: &Cassie,
-    select: &crate::sql::ast::SelectStatement,
-    context: &cassie_binder::BindingContext,
-) -> Vec<u64> {
-    let user_functions = crate::catalog::function_resolution::functions_for_scope(
-        &cassie.catalog.list_functions(),
-        &context.database,
-        &context.search_path,
-        context.scopes_database_objects(),
-    );
-    let mut calls = Vec::new();
-    crate::sql::binder::collect_functions(select, &mut calls);
-    calls
-        .into_iter()
-        .filter_map(|call| user_functions.get(&call.name.to_ascii_lowercase()))
-        .filter(|function| function.object_id != 0)
-        .map(|function| function.object_id)
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect()
-}
-
-fn selected_extension_dependency_ids(
-    cassie: &Cassie,
-    select: &crate::sql::ast::SelectStatement,
-    context: &cassie_binder::BindingContext,
-) -> Vec<u64> {
-    let user_functions = crate::catalog::function_resolution::functions_for_scope(
-        &cassie.catalog.list_functions(),
-        &context.database,
-        &context.search_path,
-        context.scopes_database_objects(),
-    );
-    let mut functions = Vec::new();
-    crate::sql::binder::collect_functions(select, &mut functions);
-    let mut extension_ids = std::collections::BTreeSet::new();
-    for function in functions {
-        let lookup = function.name.to_ascii_lowercase();
-        if user_functions.get(&lookup).is_some_and(|metadata| {
-            function.args.len() == metadata.args.len()
-                && !crate::sql::functions::has_distinct_builtin_arity(
-                    &function.name,
-                    function.args.len(),
-                    metadata.args.len(),
-                )
-        }) {
-            continue;
-        }
-        if let Some(extension) = cassie.catalog.resolve_pgcrypto_digest(
-            &context.database,
-            &function.name,
-            &context.search_path,
-        ) {
-            extension_ids.insert(extension.object_id);
-        }
-    }
-    if crate::sql::binder::select_uses_vector_extension(select) {
-        if let Some(extension) = cassie.catalog.get_extension(&context.database, "vector") {
-            extension_ids.insert(extension.object_id);
-        }
-    }
-    for relation in crate::sql::binder::select_referenced_relations(select) {
-        if let Some(view) = cassie.catalog.get_view(&relation) {
-            extension_ids.extend(view.extension_dependency_ids);
-        }
-    }
-    extension_ids.into_iter().collect()
-}
-
 pub(super) fn drop_view(
     cassie: &Cassie,
     statement: &DropViewStatement,
@@ -256,13 +102,7 @@ fn drop_view_target(
     }
     // Storage and catalog removal use exact keys, so drop the stored view name
     // rather than the name as it was typed.
-    cassie
-        .midge
-        .defer_drop_view(&view.name, cassie.runtime.schema_epoch())
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    cassie.catalog.unregister_view(&view.name);
-
-    Ok(())
+    super::stored_views::forget(cassie, &view.name)
 }
 
 pub(super) fn drop_table(
@@ -385,12 +225,7 @@ fn drop_stored_view(cassie: &Cassie, view: &crate::catalog::ViewMeta) -> Result<
     if cassie.catalog.is_sql_materialized_view(&view.name) {
         return super::materialized_projection::drop_dependent_view(cassie, &view.name);
     }
-    cassie
-        .midge
-        .defer_drop_view(&view.name, cassie.runtime.schema_epoch())
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    cassie.catalog.unregister_view(&view.name);
-    Ok(())
+    super::stored_views::forget(cassie, &view.name)
 }
 
 fn dependent_object_error(
@@ -420,10 +255,19 @@ pub(super) fn alter_table(
     statement: &AlterTableStatement,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
-    if statement.if_exists && !cassie.catalog.exists(&statement.table) {
-        return empty_command("ALTER TABLE", controls);
+    let tag = statement.command_tag();
+    if let (Some(_), AlterTableOperation::RenameTo { table }) = (
+        cassie.catalog.get_view(&statement.table),
+        &statement.operation,
+    ) {
+        let output = empty_command(tag, controls)?;
+        schema_table_rename::rename_view(cassie, &statement.table, table)?;
+        return Ok(output);
     }
-    let output = empty_command("ALTER TABLE", controls)?;
+    if statement.if_exists && !cassie.catalog.exists(&statement.table) {
+        return empty_command(tag, controls);
+    }
+    let output = empty_command(tag, controls)?;
     let row_type_identity = cassie
         .catalog
         .get_collection(&statement.table)
@@ -597,6 +441,7 @@ fn execute_alter_table_operations(
             cassie,
             session,
             &AlterTableStatement {
+                view: statement.view,
                 table: statement.table.clone(),
                 if_exists: statement.if_exists,
                 operation: operation.clone(),

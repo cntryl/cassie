@@ -509,7 +509,9 @@ impl AdapterTransaction {
 }
 
 impl Midge {
-    pub(super) fn has_active_transactional_ddl_scope(&self) -> bool {
+    /// Whether this thread stages its schema changes for a transaction.
+    #[must_use]
+    pub fn has_active_transactional_ddl_scope(&self) -> bool {
         ACTIVE_STORAGE_SCOPE.with(|current| {
             current
                 .borrow()

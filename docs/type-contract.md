@@ -681,7 +681,7 @@ Authored, not yet executed (compilation is deferred to the assembled batch):
   `CREATE SEQUENCE` and `CREATE TYPE`, and `CREATE DOMAIN` collides with tables, views,
   composite types and other domains; a domain may share a sequence or index name.
   `ALTER TABLE/MATERIALIZED VIEW ... RENAME TO` or `ALTER TABLE ... SET SCHEMA` onto a domain
-  name is `42710` (`ALTER VIEW` is not implemented and stays `0A000`), onto a composite type name `42P07`; `ALTER SEQUENCE` and `ALTER INDEX`
+  name is `42710`, and so is `ALTER VIEW ... RENAME TO`; onto a composite type name `42P07`; `ALTER SEQUENCE` and `ALTER INDEX`
   renames onto a domain name are accepted, as in PostgreSQL.
 - `ALTER TYPE <domain> RENAME TO | SET SCHEMA` and `DROP TYPE <domain>` act on the domain
   (`ALTER TYPE <domain> ADD ATTRIBUTE ...` is `42P01`, `OWNER TO` is `0A000`);

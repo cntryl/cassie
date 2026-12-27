@@ -479,7 +479,7 @@ fn should_list_tables_with_their_details() {
         Some("root"),
         Some("permanent"),
         Some("heap"),
-        None,
+        Some("0 bytes"),
         None,
     ];
     assert_eq!(listed, rows(&[&table]));
@@ -502,7 +502,7 @@ fn should_list_indexes_with_their_details() {
         Some("items"),
         Some("permanent"),
         Some("btree"),
-        None,
+        Some("0 bytes"),
         None,
     ];
     assert_eq!(listed, rows(&[&index]));
@@ -524,7 +524,7 @@ fn should_print_the_result_of_a_size_function() {
     let sizes = answers(statements.into());
 
     // Assert
-    assert_eq!(sizes, vec![rows(&[&[None]]); 3]);
+    assert_eq!(sizes, vec![rows(&[&[Some("0 bytes")]]); 3]);
 }
 
 /// A `reg*` result is an object identifier wherever one is expected.

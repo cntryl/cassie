@@ -399,6 +399,7 @@ fn expression(
             types.untyped,
         )?;
     }
+    super::catalog_vectors::convert(expr, types);
     if let Expr::Function(function) = expr {
         return function_arguments(function, types, catalog, context, parameters);
     }
@@ -416,6 +417,7 @@ fn function_arguments(
     context: &BindingContext,
     parameters: &[i32],
 ) -> Result<(), CassieError> {
+    super::catalog_vectors::convert_argument(function, types);
     typed_function_arguments(function, types, catalog, context, parameters, None)?;
     super::character_comparison::qualify_search(function, types);
     Ok(())
@@ -557,7 +559,7 @@ pub(super) fn cast_input(expr: &mut Expr, target: &DataType, types: &ResultTypes
 }
 
 fn expression_needed(expr: &Expr) -> bool {
-    expr.any_descendant_or_self(&mut|expr| {
+    super::catalog_vectors::are_read(expr) || expr.any_descendant_or_self(&mut|expr| {
         matches!(expr,Expr::Function(function) if function.name.eq_ignore_ascii_case(crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION))
             || matches!(expr,Expr::Subquery(subquery) if matches!(subquery.kind,crate::sql::ast::SubqueryKind::Array))
             || expr.subquery_statement().is_some_and(statement_needed)
@@ -630,7 +632,9 @@ fn source_needed(source: &QuerySource) -> bool {
         QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
             source_needed(source)
         }
-        QuerySource::Join { left, right, .. } => source_needed(left) || source_needed(right),
+        QuerySource::Join {
+            left, right, on, ..
+        } => source_needed(left) || source_needed(right) || super::catalog_vectors::are_read(on),
         QuerySource::Subquery { select, .. } => needed(select),
         QuerySource::Values { rows } => rows.iter().flatten().any(expression_needed),
         _ => false,

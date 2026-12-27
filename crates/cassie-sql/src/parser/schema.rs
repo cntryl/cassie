@@ -359,6 +359,7 @@ pub(super) fn parse_alter_table_statement(sql: &str) -> Result<ParsedStatement, 
     Ok(ParsedStatement {
         raw_sql: trimmed.to_string(),
         statement: QueryStatement::AlterTable(AlterTableStatement {
+            view: false,
             table,
             if_exists,
             operation,

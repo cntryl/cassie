@@ -357,7 +357,7 @@ fn execute_schema_object_group(
             super::schema_command::drop_database(cassie, session, statement, controls),
         )),
         LogicalCommand::CreateView(statement) => Some(CommandExecution::invalidating(
-            super::schema_command::create_view(cassie, session, statement, controls),
+            super::stored_views::create_view(cassie, session, statement, controls),
         )),
         LogicalCommand::DropView(statement) => Some(CommandExecution::invalidating(
             super::schema_command::drop_view(cassie, statement, controls),

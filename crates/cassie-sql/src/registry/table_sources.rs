@@ -48,6 +48,8 @@ pub fn array_splitter(name: &str) -> Option<&'static str> {
     match lower.strip_prefix("pg_catalog.").unwrap_or(&lower) {
         "string_to_table" => Some("string_to_array"),
         "regexp_split_to_table" => Some("regexp_split_to_array"),
+        "generate_subscripts" => Some("_cassie_subscripts"),
+        "information_schema._pg_expandarray" => Some("_cassie_expand_array"),
         _ => None,
     }
 }

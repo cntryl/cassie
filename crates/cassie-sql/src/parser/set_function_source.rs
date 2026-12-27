@@ -60,7 +60,16 @@ pub(super) fn parse(raw: &str) -> Result<Option<QuerySource>, SqlError> {
         .ok_or_else(|| SqlError::new("invalid UNNEST table-function call".into()))?;
     let tail = lexical::trim_separators(&raw[close + 1..]);
     let ordinal_end = lexical::pattern_end(tail, 0, "with ordinality");
-    let with_ordinality = ordinal_end.is_some();
+    // `_pg_expandarray` returns the elements as `x` and their positions as `n`.
+    let is_numbered = function
+        .name
+        .eq_ignore_ascii_case("information_schema._pg_expandarray");
+    if is_numbered && ordinal_end.is_some() {
+        return Err(SqlError::unsupported(
+            "WITH ORDINALITY is not supported for _pg_expandarray".into(),
+        ));
+    }
+    let with_ordinality = is_numbered || ordinal_end.is_some();
     let tail = ordinal_end.map_or(tail, |end| &tail[end..]);
     if let Some(record) = crate::registry::table_sources::record_source(&function.name) {
         return super::record_function_source::parse(function, record, tail, with_ordinality)
@@ -68,7 +77,11 @@ pub(super) fn parse(raw: &str) -> Result<Option<QuerySource>, SqlError> {
     }
     let own_name = table_function_name(&function.name);
     let splits = crate::registry::table_sources::array_splitter(&function.name).is_some();
-    crate::registry::table_sources::expand_splitter(&mut function);
+    if is_numbered {
+        "unnest".clone_into(&mut function.name);
+    } else {
+        crate::registry::table_sources::expand_splitter(&mut function);
+    }
     let json = crate::registry::table_sources::json_element_source(&function.name);
     let unnest = crate::registry::table_sources::is_unnest(&function.name);
     let default_name = if let Some(json) = json {
@@ -106,7 +119,9 @@ pub(super) fn parse(raw: &str) -> Result<Option<QuerySource>, SqlError> {
         source => (Box::new(source), default_name.clone(), Vec::new(), false),
     };
     for index in column_aliases.len()..count + usize::from(with_ordinality) {
-        column_aliases.push(if index < count {
+        column_aliases.push(if is_numbered {
+            if index == 0 { "x" } else { "n" }.to_owned()
+        } else if index < count {
             if let Some(json) = json {
                 json.column_name(index).to_owned()
             } else if count == 1 && explicit_alias {

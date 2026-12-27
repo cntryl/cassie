@@ -487,6 +487,14 @@ impl Analyzer<'_> {
                         })
                 }
             }
+            FunctionReturnType::NumberedElements => OutputType::fixed(
+                arguments
+                    .first()
+                    .and_then(|argument| {
+                        super::super::array_outputs::numbered_elements(&argument.data_type)
+                    })
+                    .unwrap_or(DataType::Text),
+            ),
             FunctionReturnType::FirstNonNullArgument => {
                 let mut output = OutputType::common_result(&arguments)?;
                 if output.candidates == [DataType::Null] {

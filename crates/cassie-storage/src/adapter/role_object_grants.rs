@@ -237,7 +237,9 @@ fn validate_identity(grant: &RoleObjectGrantMeta) -> Result<(), CassieError> {
 
 fn validate_target_identity(target: &RoleGrantTarget) -> Result<(), CassieError> {
     let object_id = match target {
-        RoleGrantTarget::Schema(object_id) | RoleGrantTarget::Table(object_id) => *object_id,
+        RoleGrantTarget::Schema(object_id)
+        | RoleGrantTarget::Table(object_id)
+        | RoleGrantTarget::View(object_id) => *object_id,
     };
     if object_id == 0 {
         return Err(CassieError::Unsupported(
@@ -258,7 +260,7 @@ fn validate_privileges(
     }
     let supported = privileges.iter().all(|privilege| match target {
         RoleGrantTarget::Schema(_) => *privilege == RoleObjectPrivilege::Usage,
-        RoleGrantTarget::Table(_) => matches!(
+        RoleGrantTarget::Table(_) | RoleGrantTarget::View(_) => matches!(
             privilege,
             RoleObjectPrivilege::Select
                 | RoleObjectPrivilege::Insert

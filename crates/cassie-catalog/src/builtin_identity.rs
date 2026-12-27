@@ -29,6 +29,17 @@ pub struct BuiltinTypeRow {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuiltinTypeIo {
+    /// `typinput`, `typoutput`, `typreceive`, `typsend`, `typmodin`, `typmodout`,
+    /// `typanalyze` and `typsubscript`.
+    pub functions: [u32; 8],
+    pub is_preferred: bool,
+    pub storage: char,
+    pub is_by_value: bool,
+    pub alignment: char,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuiltinProcRow {
     pub oid: u32,
     pub name: String,
@@ -129,6 +140,32 @@ impl BuiltinIdentities {
 pub fn builtin_identities() -> &'static BuiltinIdentities {
     static IDENTITIES: OnceLock<BuiltinIdentities> = OnceLock::new();
     IDENTITIES.get_or_init(load)
+}
+
+/// The functions and the storage of a built-in type.
+#[must_use]
+pub fn builtin_type_io(oid: u32) -> Option<&'static BuiltinTypeIo> {
+    static TYPES: OnceLock<HashMap<u32, BuiltinTypeIo>> = OnceLock::new();
+    TYPES
+        .get_or_init(|| {
+            rows(include_str!("builtin_identity/pg_type_io.tsv"))
+                .map(|fields| {
+                    let mut functions = [0; 8];
+                    for (function, field) in functions.iter_mut().zip(&fields[1..9]) {
+                        *function = number(field);
+                    }
+                    let metadata = BuiltinTypeIo {
+                        functions,
+                        is_preferred: fields[9] == "1",
+                        storage: character(fields[10]),
+                        is_by_value: fields[11] == "1",
+                        alignment: character(fields[12]),
+                    };
+                    (number(fields[0]), metadata)
+                })
+                .collect()
+        })
+        .get(&oid)
 }
 
 /// PostgreSQL's built-in array identity for a registered element type, when one

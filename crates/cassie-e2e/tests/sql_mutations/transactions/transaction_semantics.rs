@@ -114,7 +114,6 @@ fn should_reject_unselected_ddl_in_active_transaction() {
     // Arrange
     with_source_table("transaction_semantics_ddl", |cassie, session| {
         for sql in [
-            "CREATE VIEW transaction_semantics_new_view AS SELECT title FROM transaction_semantics_source",
             "CREATE ROLLUP transaction_semantics_new_rollup ON transaction_semantics_source USING time_bucket('1 hour', event_at) GROUP BY tenant AGGREGATES COUNT(*) AS total",
             "CREATE MATERIALIZED PROJECTION transaction_semantics_new_projection AS SELECT title FROM transaction_semantics_source",
         ] {
@@ -123,10 +122,6 @@ fn should_reject_unselected_ddl_in_active_transaction() {
 
         // Act
         // Assert
-        assert!(cassie
-            .catalog
-            .get_view("transaction_semantics_new_view")
-            .is_none());
         assert!(cassie
             .catalog
             .get_rollup("transaction_semantics_new_rollup")
@@ -280,7 +275,7 @@ fn should_preserve_staged_data_after_ddl_rejection() {
         let error = cassie
             .execute_sql(
                 session,
-                "CREATE VIEW transaction_semantics_rejected_view AS \
+                "CREATE MATERIALIZED PROJECTION transaction_semantics_rejected AS \
                  SELECT title FROM transaction_semantics_source",
                 vec![],
             )
@@ -302,7 +297,7 @@ fn should_preserve_staged_data_after_ddl_rejection() {
         assert_eq!(rows.rows(), [] as [std::vec::Vec<cassie::types::Value>; 0]);
         assert!(cassie
             .catalog
-            .get_view("transaction_semantics_rejected_view")
+            .get_materialized_projection("transaction_semantics_rejected")
             .is_none());
     });
 }

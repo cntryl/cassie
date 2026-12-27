@@ -63,7 +63,7 @@ fn resolved_table_privilege(
         return Ok(());
     }
 
-    let Some(collection) = catalog.get_collection(&resolved) else {
+    let Some(target) = catalog.relation_grant_target(&resolved) else {
         return Err(CassieError::InsufficientPrivilege);
     };
     let database = crate::catalog::relation_database_name(&resolved)
@@ -84,20 +84,16 @@ fn resolved_table_privilege(
     let Some(role) = session.catalog_role(catalog) else {
         return Err(CassieError::InsufficientPrivilege);
     };
-    let schema_usage = catalog.get_role_object_grant(
-        &database_meta.physical_family,
-        role.object_id,
-        &RoleGrantTarget::Schema(schema.object_id),
-    );
-    if !schema_usage.is_some_and(|grant| grant.grants(RoleObjectPrivilege::Usage)) {
-        return Err(CassieError::InsufficientPrivilege);
-    }
-    let table_grant = catalog.get_role_object_grant(
-        &database_meta.physical_family,
-        role.object_id,
-        &RoleGrantTarget::Table(collection.storage_id),
-    );
-    if table_grant.is_some_and(|grant| grant.grants(privilege)) {
+    let holds = |target: &RoleGrantTarget, privilege| {
+        catalog.role_holds(
+            &database_meta.physical_family,
+            role.object_id,
+            target,
+            privilege,
+        )
+    };
+    let usage = RoleGrantTarget::Schema(schema.object_id);
+    if holds(&usage, RoleObjectPrivilege::Usage) && holds(&target, privilege) {
         Ok(())
     } else {
         Err(CassieError::InsufficientPrivilege)
@@ -115,68 +111,15 @@ pub fn relation_readable(
     if !session_is_unprivileged(catalog, session) {
         return true;
     }
-    relation_readable_with_seen(
+    // A view needs a grant of its own; the tables behind it need none.
+    resolved_table_privilege(
         catalog,
         default_database,
         session,
         relation,
-        &mut std::collections::HashSet::new(),
+        RoleObjectPrivilege::Select,
     )
-}
-
-fn relation_readable_with_seen(
-    catalog: &crate::catalog::Catalog,
-    default_database: &str,
-    session: &CassieSession,
-    relation: &str,
-    seen: &mut std::collections::HashSet<String>,
-) -> bool {
-    if !seen.insert(relation.to_ascii_lowercase()) {
-        return true;
-    }
-    if catalog.get_collection(relation).is_some() {
-        return resolved_table_privilege(
-            catalog,
-            default_database,
-            session,
-            relation,
-            RoleObjectPrivilege::Select,
-        )
-        .is_ok();
-    }
-    let Some(view) = catalog.get_view(relation) else {
-        return false;
-    };
-    let Some((_, context)) = session.object_lookup_context() else {
-        return false;
-    };
-    let Ok(parsed) = crate::sql::parse_statement_in_catalog(catalog, &context, &view.query) else {
-        return false;
-    };
-    let crate::sql::ast::QueryStatement::Select(select) = parsed.statement else {
-        return false;
-    };
-    let mut graph_tables = Vec::new();
-    for name in crate::sql::binder::select_referenced_graphs(&select) {
-        let Ok(path) = crate::sql::ast::IdentifierPath::parse(&name) else {
-            return false;
-        };
-        let Ok(graph) = crate::sql::binder::resolve_graph(catalog, &context, &path) else {
-            return false;
-        };
-        graph_tables.extend(graph.mapped_tables().into_iter().map(str::to_owned));
-    }
-    let direct_readable = crate::sql::binder::select_referenced_relations(&select)
-        .iter()
-        .all(|name| {
-            crate::sql::binder::normalize_relation_name(name, &context).is_ok_and(|name| {
-                relation_readable_with_seen(catalog, default_database, session, &name, seen)
-            })
-        });
-    direct_readable
-        && graph_tables.iter().all(|table| {
-            relation_readable_with_seen(catalog, default_database, session, table, seen)
-        })
+    .is_ok()
 }
 
 /// Read authority of `session` on `table` for a function that looks a row up

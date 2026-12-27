@@ -7,10 +7,24 @@ use cassie_core::types::DataType;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound(serialize = "", deserialize = ""))]
 pub struct AlterTableStatement<A = ()> {
+    /// Written as `ALTER VIEW`, which takes only a view.
+    #[serde(default)]
+    pub view: bool,
     pub table: IdentifierPath,
     #[serde(default)]
     pub if_exists: bool,
     pub operation: AlterTableOperation<A>,
+}
+
+impl<A> AlterTableStatement<A> {
+    #[must_use]
+    pub const fn command_tag(&self) -> &'static str {
+        if self.view {
+            "ALTER VIEW"
+        } else {
+            "ALTER TABLE"
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

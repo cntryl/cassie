@@ -63,9 +63,14 @@ pub(super) fn bind_create_view(
     }
     catalog.reject_composite_relation_name(&name)?;
     catalog.reject_domain_relation_name(&name)?;
+    let replaced = catalog.get_view(&name).filter(|_| statement.or_replace);
     if !statement.if_not_exists
+        && replaced.is_none()
         && (catalog.relation_exists(&name) || virtual_views::schema(&name).is_some())
     {
+        if statement.or_replace {
+            return Err(not_a_view(&name));
+        }
         return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
             "42P07",
             format!("relation '{name}' already exists"),
@@ -109,10 +114,82 @@ pub(super) fn bind_create_view(
     let body =
         super::view_stars::written_out(&body, &written, &schema, catalog, context).unwrap_or(body);
     validate_and_rename_view_schema(&mut schema, &statement.column_names)?;
+    if let Some(replaced) = &replaced {
+        check_replaced_columns(&replaced.schema, &schema)?;
+        reject_own_name(&name, &bound, catalog, context)?;
+    }
 
     statement.name = name;
     statement.query = super::definition_sql(&body, catalog, context);
     Ok(statement)
+}
+
+fn not_a_view(name: &str) -> CassieError {
+    let name = local_name(name);
+    cassie_runtime::DiagnosticError::new("42809", format!("\"{name}\" is not a view")).into()
+}
+
+/// A replaced view keeps its columns, with their names and types; new ones may
+/// follow them.
+fn check_replaced_columns(stored: &Schema, replacing: &Schema) -> Result<(), CassieError> {
+    let refuse =
+        |message: String| Err(cassie_runtime::DiagnosticError::new("42P16", message).into());
+    if replacing.fields.len() < stored.fields.len() {
+        return refuse("cannot drop columns from view".to_owned());
+    }
+    for (stored, replacing) in stored.fields.iter().zip(&replacing.fields) {
+        if stored.name != replacing.name {
+            return refuse(format!(
+                "cannot change name of view column \"{}\" to \"{}\"",
+                stored.name, replacing.name
+            ));
+        }
+        if stored.data_type != replacing.data_type {
+            return refuse(format!(
+                "cannot change data type of view column \"{}\" from {} to {}",
+                stored.name,
+                stored.data_type.type_name(),
+                replacing.data_type.type_name()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A view cannot come to read itself, directly or through another view.
+fn reject_own_name(
+    name: &str,
+    query: &crate::sql::ast::SelectStatement,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    let mut waiting = super::select_referenced_relations(query);
+    let mut seen = HashSet::new();
+    while let Some(relation) = waiting.pop() {
+        let relation = resolve_relation_name(&relation, catalog, context).unwrap_or(relation);
+        if relation == name {
+            return Err(cassie_runtime::DiagnosticError::new(
+                "42P17",
+                format!(
+                    "infinite recursion detected in rules for relation \"{}\"",
+                    local_name(name)
+                ),
+            )
+            .into());
+        }
+        let Some(view) = catalog.get_view(&relation) else {
+            continue;
+        };
+        if !seen.insert(relation) {
+            continue;
+        }
+        let parsed = crate::sql::parse_statement_in_catalog(catalog, context, &view.query)
+            .map_err(|error| CassieError::InvalidQuery(error.to_string()))?;
+        if let QueryStatement::Select(select) = parsed.statement {
+            waiting.extend(super::select_referenced_relations(&select));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_and_rename_view_schema(
@@ -552,6 +629,23 @@ pub(super) fn bind_alter_table(
     bind_alter_table_with_schema(statement, catalog, context, None)
 }
 
+/// A view has only a new name to get, and `ALTER VIEW` changes nothing else.
+fn check_altered_kind(
+    statement: &AlterTableStatement,
+    table: &str,
+    catalog: &Catalog,
+) -> Result<(), CassieError> {
+    if statement.view && catalog.relation_exists(table) {
+        return Err(not_a_view(table));
+    }
+    if virtual_views::schema(table).is_some() || catalog.get_view(table).is_some() {
+        return Err(CassieError::Planner(format!(
+            "relation '{table}' is a view"
+        )));
+    }
+    Ok(())
+}
+
 fn bind_alter_table_with_schema(
     mut statement: AlterTableStatement,
     catalog: &Catalog,
@@ -579,12 +673,14 @@ fn bind_alter_table_with_schema(
             "ALTER TABLE requires a table name".into(),
         ));
     }
-    if virtual_views::schema(&table).is_some() || catalog.get_view(&table).is_some() {
-        return Err(CassieError::Planner(format!(
-            "relation '{table}' is a view"
-        )));
+    if let (Some(_), AlterTableOperation::RenameTo { table: next }) =
+        (catalog.get_view(&table), &mut statement.operation)
+    {
+        *next = rename_target_in_source_schema(&table, next.trim(), context)?;
+        statement.table = canonical_relation_path(&table)?;
+        return Ok(statement);
     }
-
+    check_altered_kind(&statement, &table, catalog)?;
     let Some(catalog_schema) = catalog.get_schema(&table) else {
         if statement.if_exists {
             statement.table = canonical_relation_path(&table)?;
@@ -626,6 +722,7 @@ fn bind_alter_table_with_schema(
             };
             let bound = bind_alter_table_with_schema(
                 AlterTableStatement {
+                    view: statement.view,
                     table: source_table.clone(),
                     if_exists: statement.if_exists,
                     operation,

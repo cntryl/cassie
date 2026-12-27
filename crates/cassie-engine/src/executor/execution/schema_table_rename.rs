@@ -533,6 +533,55 @@ pub(super) fn alter_table_rename_table(
         .map_err(QueryError::from)
 }
 
+/// `ALTER VIEW ... RENAME TO`: the view keeps its identity, and the views that
+/// read it follow.
+pub(super) fn rename_view(cassie: &Cassie, view: &str, next_view: &str) -> Result<(), QueryError> {
+    let mut renamed = cassie
+        .catalog
+        .get_view(view)
+        .ok_or_else(|| cassie_runtime::CassieError::CollectionNotFound(view.to_owned()))?;
+    let previous = renamed.name.clone();
+    cassie.catalog.reject_relation_move_target(next_view)?;
+    if cassie.catalog.relation_exists(next_view) {
+        return Err(cassie_runtime::CassieError::CatalogObjectAlreadyExists {
+            kind: cassie_runtime::CatalogObjectKind::Relation,
+            name: next_view.to_owned(),
+        }
+        .into());
+    }
+    let rewritten = prepare_table_view_renames(cassie, &previous, next_view)?;
+    next_view.clone_into(&mut renamed.name);
+    let prepublication = cassie.catalog.detached_transaction_snapshot();
+    prepublication.unregister_view(&previous);
+    prepublication.register_view(renamed.clone());
+    let dependents = Dependents::validate(
+        cassie,
+        &prepublication,
+        rewritten,
+        "view",
+        Some((&previous, next_view)),
+    )?;
+    cassie
+        .midge
+        .delete_view(&previous)
+        .map_err(QueryError::from)?;
+    for view in std::iter::once(&renamed).chain(&dependents.views) {
+        cassie.midge.put_view(view).map_err(QueryError::from)?;
+    }
+    for projection in &dependents.projections {
+        cassie
+            .midge
+            .put_projection_metadata(projection)
+            .map_err(QueryError::from)?;
+    }
+    cassie.catalog.unregister_view(&previous);
+    cassie.catalog.register_view(renamed);
+    dependents.publish(cassie);
+    cassie
+        .bump_schema_epoch_and_invalidate_query_cache()
+        .map_err(QueryError::from)
+}
+
 fn prepare_table_view_renames(
     cassie: &Cassie,
     table: &str,
@@ -542,6 +591,7 @@ fn prepare_table_view_renames(
         .catalog
         .get_collection(table)
         .map(|collection| collection.name)
+        .or_else(|| cassie.catalog.get_view(table).map(|view| view.name))
         .ok_or_else(|| QueryError::General(format!("table '{table}' does not exist")))?;
     let mut rewritten = Vec::new();
     let mut views = cassie.catalog.list_views();

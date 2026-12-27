@@ -89,3 +89,14 @@ pub(crate) fn result_type(id: FunctionId, arguments: &[DataType]) -> Option<Data
         element
     })))
 }
+
+/// The type of the array of rows that `_pg_expandarray` makes from an array.
+pub(crate) fn numbered_elements(argument: &DataType) -> Option<DataType> {
+    let DataType::Array(element) = argument.flattened() else {
+        return None;
+    };
+    let row = crate::types::composite::CompositeType::numbered_element(element.as_ref().clone());
+    Some(DataType::Array(Box::new(DataType::Composite(
+        crate::types::composite::CompositeRef::new(row),
+    ))))
+}

@@ -74,5 +74,6 @@ UNNEST, ordinality and user-selected INT4/INT8/NUMERIC/TIMESTAMP/TIMESTAMPTZ
 series signatures. It defines aliases, lateral scope, strict NULL behavior,
 step/bound errors, exact identities and lazy consumer/resource boundaries.
 Implementation is consolidated in the [query/array closeout](query-array-closeout-2026-11-05.md),
-which records its integrated qualification. `generate_subscripts`, generic `ROWS FROM`
-and projection-list SRFs are not selected by this approval.
+which records its integrated qualification. Generic `ROWS FROM`
+and projection-list SRFs are not selected by this approval. `generate_subscripts`
+came later with #2474.

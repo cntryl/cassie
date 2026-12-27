@@ -507,23 +507,19 @@ fn should_restore_previous_defaults_after_transaction_rollback() {
 }
 
 #[test]
-fn should_reject_versioned_view_creation_inside_transactions() {
+fn should_roll_back_a_versioned_view_with_its_transaction() {
     // Arrange
     let fixture = sql_fixture("null_safe_view_transaction_scope", &[]);
     fixture.execute("BEGIN").expect("view transaction boundary");
     let create = "CREATE VIEW transaction_view AS SELECT NULL IS NOT DISTINCT FROM NULL AS same";
     // Act
-    let view = fixture.execute(create);
-    fixture
-        .execute("ROLLBACK")
-        .expect("recover after unsupported DDL");
+    fixture.execute(create).expect("view in a transaction");
+    let staged = fixture.rows("SELECT same FROM transaction_view");
+    fixture.execute("ROLLBACK").expect("roll the view back");
     fixture.execute(create).expect("view name was not reserved");
     let rows = fixture.rows("SELECT same FROM transaction_view");
     // Assert
-    assert!(matches!(
-        view.expect_err("existing active-transaction view exclusion"),
-        CassieError::Unsupported(_)
-    ));
+    assert_eq!(staged, vec![vec![Value::Bool(true)]]);
     assert_eq!(rows, vec![vec![Value::Bool(true)]]);
 }
 

@@ -115,6 +115,7 @@ pub use retention::{
 };
 pub use roles::{
     normalize_role_name, RoleGrantTarget, RoleMeta, RoleObjectGrantMeta, RoleObjectPrivilege,
+    PUBLIC_ROLE_ID,
 };
 pub use rollups::{
     output_collection_name, RollupAggregateMeta, RollupDefinition, RollupMeta, RollupRefreshCursor,

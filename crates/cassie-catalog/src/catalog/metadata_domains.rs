@@ -2,7 +2,8 @@ use super::Catalog;
 use crate::catalog::{
     local_name, name_matches, normalize_role_name, parse_name, ExtensionMeta, FunctionMeta,
     MaintenanceDebtMeta, NamespaceMeta, ParsedName, ProcedureMeta, ProjectionKind, ProjectionMeta,
-    RetentionPolicyMeta, RoleGrantTarget, RoleMeta, RoleObjectGrantMeta, RollupMeta, ViewMeta,
+    RetentionPolicyMeta, RoleGrantTarget, RoleMeta, RoleObjectGrantMeta, RoleObjectPrivilege,
+    RollupMeta, ViewMeta, PUBLIC_ROLE_ID,
 };
 use std::collections::BTreeSet;
 
@@ -604,6 +605,34 @@ impl Catalog {
             .read()
             .get(&probe.catalog_key())
             .cloned()
+    }
+
+    /// Whether the role or `PUBLIC` was granted `privilege` on `target`.
+    #[must_use]
+    pub fn role_holds(
+        &self,
+        database_family: &str,
+        role_id: u64,
+        target: &RoleGrantTarget,
+        privilege: RoleObjectPrivilege,
+    ) -> bool {
+        [role_id, PUBLIC_ROLE_ID].into_iter().any(|role_id| {
+            self.get_role_object_grant(database_family, role_id, target)
+                .is_some_and(|grant| grant.grants(privilege))
+        })
+    }
+
+    /// What a grant on the table, view or materialized view `relation` names.
+    #[must_use]
+    pub fn relation_grant_target(&self, relation: &str) -> Option<RoleGrantTarget> {
+        if let Some(table) = self.get_collection(relation) {
+            return (table.storage_id != 0).then_some(RoleGrantTarget::Table(table.storage_id));
+        }
+        if self.get_view(relation).is_none() && !self.is_sql_materialized_view(relation) {
+            return None;
+        }
+        crate::object_identity::stored_relation_oid(self, relation)
+            .map(|oid| RoleGrantTarget::View(u64::from(oid)))
     }
 
     #[must_use]

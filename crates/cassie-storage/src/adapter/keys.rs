@@ -292,6 +292,10 @@ impl Midge {
         key_encoding::schema_cleanup_key(collection, cleanup_id)
     }
 
+    pub(super) fn schema_cleanup_name_prefix(collection: &str) -> Vec<u8> {
+        key_encoding::schema_cleanup_name_prefix(collection)
+    }
+
     pub(super) fn schema_cleanup_prefix() -> Vec<u8> {
         key_encoding::schema_cleanup_prefix()
     }

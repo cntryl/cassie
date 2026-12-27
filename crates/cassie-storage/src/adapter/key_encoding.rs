@@ -452,6 +452,10 @@ pub(super) fn schema_cleanup_key(collection: &str, cleanup_id: &str) -> Vec<u8> 
     scoped_key(FAMILY_SCHEMA_CLEANUP, collection, &[cleanup_id.as_bytes()])
 }
 
+pub(super) fn schema_cleanup_name_prefix(collection: &str) -> Vec<u8> {
+    scoped_prefix(FAMILY_SCHEMA_CLEANUP, collection, &[])
+}
+
 pub(super) fn schema_cleanup_prefix() -> Vec<u8> {
     prefix(FAMILY_SCHEMA_CLEANUP, &[])
 }

@@ -93,6 +93,8 @@ pub(crate) fn transactional_ddl_supported(catalog: &Catalog, statement: &QuerySt
         | QueryStatement::Extension(_)
         | QueryStatement::Type(_)
         | QueryStatement::PropertyGraph(_)
+        | QueryStatement::CreateView(_)
+        | QueryStatement::DropView(_)
         | QueryStatement::CreateMaterializedView(_)
         | QueryStatement::RefreshMaterializedView(_)
         | QueryStatement::DropMaterializedView(_)

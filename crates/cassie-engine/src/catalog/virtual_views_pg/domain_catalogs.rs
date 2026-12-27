@@ -12,7 +12,7 @@ fn visible(catalog: &Catalog, current_database: Option<&str>) -> Vec<DomainTypeM
 }
 
 /// Replaces the value of column `name` in `row`.
-fn replace(
+pub(super) fn replace(
     row: &mut VirtualRow,
     name: &str,
     value: (crate::types::ColumnName, crate::types::Value),

@@ -311,14 +311,8 @@ fn schema_oid_privilege(
     let Some(database) = catalog.get_database(&context.database) else {
         return false;
     };
-    let grant = catalog.get_role_object_grant(
-        &database.physical_family,
-        role.object_id,
-        &RoleGrantTarget::Schema(namespace.object_id),
-    );
-    requested
-        .iter()
-        .any(|privilege| requested_object_grant(grant.as_ref(), *privilege))
+    let target = RoleGrantTarget::Schema(namespace.object_id);
+    holds_requested(catalog, &database.physical_family, role, &target, requested)
 }
 
 fn table_privilege(
@@ -343,36 +337,29 @@ fn table_oid_privilege(
     if role.is_admin || oid < FIRST_NORMAL_OBJECT_ID {
         return true;
     }
-    let Some(table) = catalog
-        .list_collections_canonical()
-        .into_iter()
-        .find(|table| {
-            crate::catalog::object_identity::stored_relation_oid(catalog, &table.name) == Some(oid)
-        })
+    let Some(target) = ObjectScope::new(catalog, context.lookup_scope())
+        .relation_canonical_name(oid)
+        .and_then(|relation| catalog.relation_grant_target(&relation))
     else {
         return false;
     };
     let Some(database) = catalog.get_database(&context.database) else {
         return false;
     };
-    let grant = catalog.get_role_object_grant(
-        &database.physical_family,
-        role.object_id,
-        &RoleGrantTarget::Table(table.storage_id),
-    );
-    requested
-        .iter()
-        .any(|privilege| requested_object_grant(grant.as_ref(), *privilege))
+    holds_requested(catalog, &database.physical_family, role, &target, requested)
 }
 
-fn requested_object_grant(
-    grant: Option<&crate::catalog::RoleObjectGrantMeta>,
-    requested: RequestedPrivilege,
+fn holds_requested(
+    catalog: &Catalog,
+    database_family: &str,
+    role: &RoleMeta,
+    target: &RoleGrantTarget,
+    requested: &[RequestedPrivilege],
 ) -> bool {
-    match (grant, requested) {
-        (Some(grant), RequestedPrivilege::Object(privilege)) => grant.grants(privilege),
-        _ => false,
-    }
+    requested.iter().any(|requested| {
+        matches!(requested, RequestedPrivilege::Object(privilege)
+            if catalog.role_holds(database_family, role.object_id, target, *privilege))
+    })
 }
 
 fn resolve_object_oid(

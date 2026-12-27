@@ -112,14 +112,20 @@ impl CassieSession {
         // state under the same mutex, so a new transaction never captures the
         // previous transaction's `SET LOCAL` values.
         let session_state = self.session_state_snapshot();
+        // A BEGIN in a transaction block keeps the block, with a warning on the wire.
+        let is_repeated = transaction.status == SessionTransactionStatus::InTransaction
+            && !transaction.implicit
+            && !implicit;
         if transaction.status == SessionTransactionStatus::Failed
-            || (transaction.status != SessionTransactionStatus::Idle && !transaction.implicit)
+            || (transaction.status != SessionTransactionStatus::Idle
+                && !transaction.implicit
+                && !is_repeated)
         {
             return Err(CassieError::Unsupported(
                 "transaction already in progress".to_string(),
             ));
         }
-        if transaction.implicit {
+        if transaction.implicit || is_repeated {
             if transaction.has_query {
                 let current_isolation = transaction
                     .isolation

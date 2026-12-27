@@ -190,7 +190,7 @@ fn should_rollback_relhasindex_history_with_transactional_index_ddl() {
     assert_eq!(tables_relation.rows(), vec![vec![Value::Bool(false)]]);
 }
 
-const PG_CLASS_COLUMN_NAMES: [&str; 24] = [
+const PG_CLASS_COLUMN_NAMES: [&str; 36] = [
     "oid",
     "relname",
     "relkind",
@@ -215,9 +215,21 @@ const PG_CLASS_COLUMN_NAMES: [&str; 24] = [
     "reloftype",
     "relreplident",
     "relpartbound",
+    "tableoid",
+    "relfilenode",
+    "relpages",
+    "relallvisible",
+    "relallfrozen",
+    "relisshared",
+    "relnatts",
+    "relhassubclass",
+    "relispopulated",
+    "relrewrite",
+    "relfrozenxid",
+    "relminmxid",
 ];
 
-const PG_TYPE_COLUMN_NAMES: [&str; 20] = [
+const PG_TYPE_COLUMN_NAMES: [&str; 33] = [
     "oid",
     "typname",
     "typnamespace",
@@ -238,4 +250,17 @@ const PG_TYPE_COLUMN_NAMES: [&str; 20] = [
     "typowner",
     "typacl",
     "tableoid",
+    "typispreferred",
+    "typisdefined",
+    "typsubscript",
+    "typinput",
+    "typoutput",
+    "typreceive",
+    "typsend",
+    "typmodin",
+    "typmodout",
+    "typanalyze",
+    "typstorage",
+    "typndims",
+    "typdefaultbin",
 ];

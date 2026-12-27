@@ -23,6 +23,9 @@ pub(super) fn admit(
             | "array_fill"
             | "array_to_string"
             | "string_to_array"
+            | "_cassie_subscripts"
+            | "_cassie_expand_array"
+            | "_cassie_catalog_vector"
             | "array_dims"
             | "array_lower"
             | "array_upper"
@@ -48,9 +51,18 @@ pub(super) fn admit(
     let mut bytes = args.iter().try_fold(1024, |bytes, value| {
         add(bytes, mul(value_clone_bytes(value)?, 4)?)
     })?;
-    if matches!(name, "_cassie_array_value" | "string_to_array") {
+    if matches!(
+        name,
+        "_cassie_array_value" | "string_to_array" | "_cassie_catalog_vector"
+    ) {
         if let Some(Value::String(text)) = args.first() {
             bytes = add(bytes, mul(text.len(), 128)?)?;
+        }
+    }
+    if name == "_cassie_expand_array" {
+        if let Some(Value::Array(array)) = args.first() {
+            // Each element gets a row with its two columns.
+            bytes = add(bytes, mul(array.elements().len(), 512)?)?;
         }
     }
     if name == "array_fill" && !args.iter().skip(1).any(Value::is_null) {

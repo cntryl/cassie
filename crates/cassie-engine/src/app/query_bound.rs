@@ -471,9 +471,9 @@ impl Cassie {
             session.prune_transaction_sequence_cursors(controls)?;
         }
         if let QueryStatement::AlterTable(statement) = &parsed.statement {
-            if statement.if_exists && !self.catalog.exists(statement.table.as_str()) {
+            if statement.if_exists && !self.catalog.relation_exists(statement.table.as_str()) {
                 let mut result = QueryResult::try_builder(controls)?;
-                result.try_set_command("ALTER TABLE")?;
+                result.try_set_command(statement.command_tag())?;
                 return result.finish().map(PreparedPortalOutput::Fitted);
             }
         }

@@ -102,7 +102,8 @@ survey labels are narrower historical observations, not whole-family parity.
 | JSON functions, SQL/JSON constructors and query functions | Absent | #810 |
 | JSON table functions, JSON_TABLE | Selected FROM-source forms implemented and awaiting the integration gate (see [feature support](feature-support.md)); SELECT-list use unselected | #829 |
 | Selected UNNEST, generate_series and WITH ORDINALITY | Absent; selected finite contract in [table sources](set-returning-sources.md) | #808 |
-| generate_subscripts, generic ROWS FROM and projection-list SRFs | Unselected neighboring forms; former grouping under #808 was planning inventory | Separate scope decision required; not #808 acceptance |
+| `generate_subscripts` | Supported in FROM and in the SELECT list | #2474 |
+| Generic ROWS FROM and projection-list SRFs | Unselected neighboring forms; former grouping under #808 was planning inventory | Separate scope decision required; not #808 acceptance |
 | bytea, hashing, encoding, UUID functions | Absent | #816 |
 | Text search functions (`to_tsvector`, `@@`, `ts_rank`, …) | Absent (Cassie `search()` instead) | #799 |
 | Sequence functions (nextval, currval, setval, lastval) | DEFAULT-only nextval | #841 |
@@ -111,7 +112,8 @@ survey labels are narrower historical observations, not whole-family parity.
 | CREATE/DROP TABLE, VIEW, SEQUENCE, DATABASE, SCHEMA, INDEX | Supported | — |
 | ALTER TABLE single action | Supported | #839 (multi-action, ALTER TYPE, rename/move) |
 | ALTER TABLE ADD COLUMN IF NOT EXISTS | Supported for the selected single-action form; an existing field is preserved, and literal defaults are applied to historical rows with rollback/restart coverage | #839 |
-| CREATE OR REPLACE VIEW, ALTER VIEW, updatable views | Absent | #839 |
+| CREATE OR REPLACE VIEW, CREATE RECURSIVE VIEW, ALTER VIEW ... RENAME TO, CREATE/DROP VIEW in a transaction | Supported | #2573, #2586 |
+| Other ALTER VIEW forms, writes through a view | Absent | #839 |
 | Multi-name DROP, CASCADE/RESTRICT, IF EXISTS everywhere | Partial | #839 |
 | CREATE TABLE AS, SELECT INTO | Supported; SELECT INTO is read as CREATE TABLE AS | #826, #2160 |
 | CREATE TABLE LIKE, UNLOGGED | Absent | #826 |

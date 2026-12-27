@@ -117,7 +117,7 @@ fn should_offer_the_catalog_types_as_well_as_views_that_clients_use() {
         sql(r#"SELECT NULL::"char""#).returns(&["NULL"]),
         sql(
             "SELECT column_name FROM information_schema.constraint_column_usage \
-             WHERE table_name = 'kk'",
+             WHERE table_name = 'kk' AND constraint_name = 'kk_pkey'",
         )
         .returns(&["id"]),
         sql("SELECT count(*) > 0 FROM pg_language").returns(&["t"]),
@@ -208,6 +208,212 @@ fn should_answer_the_statements_that_dashboards_as_well_as_monitors_send() {
         sql("SELECT count(*) FROM pg_locks").succeeds(),
         sql("SELECT count(*) FROM pg_stat_database").succeeds(),
         sql("GRANT SELECT ON raw TO PUBLIC").completes("GRANT"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+const TWO_TABLES: [&str; 5] = [
+    "CREATE TABLE p (id INT PRIMARY KEY, n TEXT UNIQUE)",
+    "CREATE TABLE c (a INT, b INT REFERENCES p (id) ON DELETE CASCADE ON UPDATE SET NULL, \
+     CONSTRAINT ab CHECK (a > b))",
+    "CREATE INDEX c_i ON c (b, a DESC)",
+    "CREATE TABLE own (indkey TEXT, indclass INT[])",
+    "INSERT INTO own VALUES ('1 2', '{4,5}')",
+];
+
+/// Refs #2474.
+#[test]
+fn should_read_the_key_columns_of_an_index_as_an_array() {
+    // Arrange
+    let mut database = Database::with(&TWO_TABLES);
+    let index = "FROM pg_index WHERE indexrelid = 'c_i'::regclass";
+    let script = [
+        sql(&format!("SELECT indkey, indclass, indoption {index}")).returns(&["2 1|1978 1978|0 3"]),
+        sql(&format!(
+            "SELECT array_length(indkey, 1), array_lower(indkey, 1), indkey[0], indkey[1] {index}"
+        ))
+        .returns(&["2|0|2|1"]),
+        sql(&format!("SELECT unnest(indkey) {index}")).returns(&["2", "1"]),
+        sql(&format!("SELECT generate_subscripts(indkey, 1) {index}")).returns(&["0", "1"]),
+        sql(&format!(
+            "SELECT (information_schema._pg_expandarray(indkey)).n, \
+             (information_schema._pg_expandarray(indkey)).x {index}"
+        ))
+        .returns(&["1|2", "2|1"]),
+        sql("SELECT k.i, a.attname FROM pg_index ix, unnest(ix.indkey) \
+             WITH ORDINALITY AS k(attnum, i), pg_attribute a \
+             WHERE ix.indexrelid = 'c_i'::regclass AND a.attrelid = ix.indrelid \
+             AND a.attnum = k.attnum ORDER BY 1")
+        .returns(&["1|b", "2|a"]),
+        // A table can have columns with these names.
+        sql("SELECT indkey, indclass[1], 5 = ANY (indclass) FROM own").returns(&["1 2|4|t"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2473.
+#[test]
+fn should_describe_foreign_keys_as_well_as_the_columns_of_constraints() {
+    // Arrange
+    let mut database = Database::with(&TWO_TABLES);
+    let script = [
+        sql(
+            "SELECT conname, confupdtype, confdeltype, confmatchtype FROM pg_constraint \
+             WHERE conrelid = 'c'::regclass ORDER BY conname",
+        )
+        .returns(&["ab| | | ", "c_b_fkey|n|c|s"]),
+        sql("SELECT table_name, column_name, constraint_name \
+             FROM information_schema.constraint_column_usage \
+             WHERE table_name IN ('p', 'c') AND constraint_name NOT LIKE '%not_null' \
+             ORDER BY constraint_name, column_name")
+        .returns(&[
+            "c|a|ab",
+            "c|b|ab",
+            "p|id|c_b_fkey",
+            "p|n|p_n_key",
+            "p|id|p_pkey",
+        ]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2473.
+#[test]
+fn should_tell_which_views_have_updatable_columns() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE p (id INT PRIMARY KEY, n TEXT)",
+        "CREATE VIEW plain AS SELECT id, upper(n) AS u FROM p",
+        "CREATE VIEW nested AS SELECT * FROM plain WHERE id > 1",
+        "CREATE VIEW counted AS SELECT count(*) AS c FROM p",
+        "CREATE VIEW apart AS SELECT DISTINCT id FROM p",
+        "CREATE VIEW joined AS SELECT p.id FROM p JOIN p AS q ON q.id = p.id",
+        "CREATE MATERIALIZED VIEW kept AS SELECT id FROM p",
+        "CREATE VIEW of_kept AS SELECT id FROM kept",
+    ]);
+    let script = [
+        sql(
+            "SELECT table_name, is_updatable FROM information_schema.views \
+             WHERE table_schema = 'public' ORDER BY 1",
+        )
+        .returns(&[
+            "apart|NO",
+            "counted|NO",
+            "joined|NO",
+            "nested|YES",
+            "of_kept|NO",
+            "plain|YES",
+        ]),
+        sql(
+            "SELECT table_name, column_name, is_updatable FROM information_schema.columns \
+             WHERE table_name IN ('plain', 'nested') ORDER BY 1, 2",
+        )
+        .returns(&["nested|id|YES", "nested|u|NO", "plain|id|YES", "plain|u|NO"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2474.
+#[test]
+fn should_measure_a_table_apart_from_its_indexes() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE m (id INT PRIMARY KEY, n TEXT)",
+        "CREATE INDEX m_n ON m (n)",
+        "INSERT INTO m SELECT i, 'row ' || i FROM generate_series(1, 20) AS i",
+        "CREATE VIEW mv AS SELECT id FROM m",
+    ]);
+    let script = [
+        sql(
+            "SELECT pg_relation_size('m') > 0, pg_indexes_size('m') > 0, \
+             pg_relation_size('m_n') > 0, pg_relation_size('mv')",
+        )
+        .returns(&["t|t|t|0"]),
+        sql(
+            "SELECT pg_total_relation_size('m') = pg_table_size('m') + pg_indexes_size('m'), \
+             pg_relation_size('m', 'fsm'), pg_relation_size(4000000000::oid)",
+        )
+        .returns(&["t|0|NULL"]),
+        sql("SELECT pg_relation_size('m', 'other')").fails("22023"),
+        sql("SELECT pg_relation_size('missing')").fails("42P01"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2473.
+#[test]
+fn should_list_the_columns_of_an_index() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE kk (id INT PRIMARY KEY, b TEXT, c NUMERIC(5, 2), v VARCHAR(9))",
+        "CREATE INDEX kb ON kk (b, v, lower(b), (id + 1), lower(v)) INCLUDE (c)",
+    ]);
+    let script = [
+        sql(
+            "SELECT attnum, attname, format_type(atttypid, atttypmod), attnotnull, \
+             pg_get_indexdef(attrelid, attnum, true) \
+             FROM pg_attribute WHERE attrelid = 'kb'::regclass ORDER BY attnum",
+        )
+        .returns(&[
+            "1|b|text|f|b",
+            "2|v|character varying(9)|f|v",
+            "3|lower|text|f|lower(b)",
+            "4|expr|integer|f|(id + 1)",
+            "5|lower1|text|f|lower(v)",
+            "6|c|numeric(5,2)|f|c",
+        ]),
+        sql("SELECT attname FROM pg_attribute WHERE attrelid = 'kk_pkey'::regclass")
+            .returns(&["id"]),
+        sql("SELECT pg_tablespace_location(1663)").returns(&[""]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2586. dbt sends its own `BEGIN` after the one of its driver.
+#[test]
+fn should_keep_the_transaction_when_begin_is_repeated() {
+    // Arrange
+    let mut database = Database::with(&["CREATE TABLE r (id INT)"]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("INSERT INTO r VALUES (1)").completes("INSERT 0 1"),
+        sql("BEGIN")
+            .notifies("WARNING 25001: there is already a transaction in progress")
+            .completes("BEGIN"),
+        sql("BEGIN ISOLATION LEVEL REPEATABLE READ").fails("25001"),
+        sql("BEGIN").fails("25P02"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("SELECT count(*) FROM r").returns(&["0"]),
     ];
 
     // Act

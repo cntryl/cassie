@@ -822,6 +822,8 @@ pub struct CreateViewStatement {
     #[serde(default)]
     pub column_names: Vec<String>,
     pub if_not_exists: bool,
+    #[serde(default)]
+    pub or_replace: bool,
     pub query: String,
 }
 

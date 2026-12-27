@@ -42,6 +42,7 @@ pub use retention::{
 };
 pub use role::{
     normalize_role_name, quoted_legacy_role_name, RoleGrantTarget, RoleMeta, RoleObjectGrantMeta,
+    PUBLIC_ROLE_ID,
 };
 pub use sequence::{
     SequenceCursor, SequenceError, SequenceMeta, SequenceOwner, SequenceParameters,

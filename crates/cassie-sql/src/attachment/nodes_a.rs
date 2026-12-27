@@ -120,6 +120,7 @@ impl MapAttachment for AlterTableStatement<()> {
     type Rebound<B> = AlterTableStatement<B>;
     fn rebind_attachment<B>(self) -> Self::Rebound<B> {
         AlterTableStatement {
+            view: self.view,
             table: self.table,
             if_exists: self.if_exists,
             operation: self.operation.rebind_attachment::<B>(),

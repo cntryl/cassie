@@ -6,7 +6,7 @@ use crate::catalog::Catalog;
 use crate::object_identity::{normal_oid, ObjectScope};
 use crate::virtual_views::VirtualRow;
 use crate::LookupScope;
-use cassie_core::types::{DataType, ObjectIdKind, Value};
+use cassie_core::types::{DataType, ObjectIdKind, SqlArray, Value};
 
 /// The languages of `pg_language`, with PostgreSQL's object identifiers.
 const INTERNAL: i64 = 12;
@@ -61,6 +61,30 @@ fn execution(volatility: Option<char>, source: String) -> VirtualRow {
     ]
 }
 
+/// The columns about the arguments of a routine.
+fn arguments(types: &[u32], names: &[String], returns_set: bool) -> VirtualRow {
+    let listed = types
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let names = if names.iter().all(String::is_empty) {
+        Value::Null
+    } else {
+        SqlArray::from_elements(names.iter().cloned().map(Value::String).collect())
+            .map_or(Value::Null, Value::Array)
+    };
+    vec![
+        ("proretset".into(), Value::Bool(returns_set)),
+        (
+            "pronargs".into(),
+            Value::Int64(i64::try_from(types.len()).unwrap_or(i64::MAX)),
+        ),
+        ("proargtypes".into(), Value::String(listed)),
+        ("proargnames".into(), names),
+    ]
+}
+
 #[must_use]
 pub fn language_schema() -> Vec<(String, DataType)> {
     vec![
@@ -100,6 +124,11 @@ pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow
                 ("prolang".into(), Value::Int64(INTERNAL)),
             ];
             row.extend(execution(None, procedure.name.clone()));
+            row.extend(arguments(
+                &procedure.argument_types,
+                &[],
+                procedure.returns_set,
+            ));
             row
         })
         .collect::<Vec<_>>();
@@ -116,13 +145,13 @@ pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow
         else {
             continue;
         };
-        for object_id in [
-            extension.digest_text_object_id,
-            extension.digest_bytea_object_id,
-        ]
-        .into_iter()
-        .flatten()
-        {
+        for (object_id, input) in [
+            (extension.digest_text_object_id, 25),
+            (extension.digest_bytea_object_id, 17),
+        ] {
+            let Some(object_id) = object_id else {
+                continue;
+            };
             let Some(oid) = normal_oid(object_id) else {
                 continue;
             };
@@ -135,6 +164,7 @@ pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow
                 ("prolang".into(), Value::Int64(C)),
             ];
             row.extend(execution(Some('i'), "pg_digest".to_owned()));
+            row.extend(arguments(&[input, 25], &[], false));
             rows.push(row);
         }
     }
@@ -159,6 +189,13 @@ pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow
             ("prolang".into(), Value::Int64(SQL)),
         ];
         row.extend(execution(Some(routine.volatility), routine.body));
+        // An argument with a default value is not supported.
+        row.push(("pronargdefaults".into(), Value::Int64(0)));
+        row.extend(arguments(
+            &routine.argument_types,
+            &routine.argument_names,
+            false,
+        ));
         rows.push(row);
     }
     rows

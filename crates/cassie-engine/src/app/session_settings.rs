@@ -122,6 +122,11 @@ pub(crate) const SETTINGS: &[SettingSpec] = &[
         kind: SettingKind::Mutable,
     },
     SettingSpec {
+        name: "max_index_keys",
+        default: "32",
+        kind: SettingKind::Fixed,
+    },
+    SettingSpec {
         name: "max_identifier_length",
         default: "63",
         kind: SettingKind::Fixed,

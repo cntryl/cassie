@@ -40,24 +40,6 @@ async fn prepared_session(form: &Form) -> CancelSession {
 async fn run_explicit(form: &Form) {
     let label = format!("{} (explicit)", form.name);
     let mut session = prepared_session(form).await;
-    if !form.explicit {
-        // Unselected for staging: the block rejects it deterministically and recovers.
-        assert_eq!(ready_status(&session.owner("BEGIN").await), Some(b'T'));
-        let rejected = session.owner_prepare("form_ddl_rejected", form.ddl).await;
-        assert_eq!(
-            wire::error_code(&rejected).as_deref(),
-            Some("0A000"),
-            "{label}"
-        );
-        assert_eq!(ready_status(&session.owner("ROLLBACK").await), Some(b'I'));
-        assert_eq!(
-            scalar(&session.owner(form.probe).await).as_deref(),
-            Some(form.before),
-            "{label}: rejected form changed nothing"
-        );
-        session.finish().await;
-        return;
-    }
     for attempt in ["ROLLBACK", "COMMIT"] {
         assert_eq!(ready_status(&session.owner("BEGIN").await), Some(b'T'));
         let name = format!("form_ddl_{}", attempt.to_lowercase());

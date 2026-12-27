@@ -318,7 +318,12 @@ run against these additions:
   follows the search path.
 - `pg_conversion` is empty. `pg_available_extensions()` returns name, default
   version and comment.
-- `pg_table_size` returns NULL: relation sizes are not tracked.
+- `pg_table_size`, `pg_relation_size`, `pg_indexes_size` and
+  `pg_total_relation_size` take a name or an OID and sum the live key and value
+  bytes of the rows, the indexes or both, in the units of `pg_database_size`
+  (#2474). Each call scans that part of the database's Midge family. A view and a
+  catalog have size 0, and an unknown OID gives NULL. The forks `fsm`, `vm` and
+  `init` of `pg_relation_size` are always 0.
 - For the list commands with `+`, `pg_proc` also has `proowner`, `provolatile`,
   `proparallel`, `prosecdef`, `proleakproof`, `prosrc` and `proacl`, and
   `pg_type` has `typowner`, `typacl` and `tableoid`. `provolatile` and
@@ -336,9 +341,57 @@ session has dropped or renamed since. Its stored row layout is gone then, so
 its columns are numbered by position, which differs from the numbers above when
 the table had lost a column before (#2281).
 
-`pg_index.indkey` and `indoption` remain `text` in Cassie; PostgreSQL 18.6
-defines both as `int2vector`. Cassie does not provide generic `int2vector`
+`pg_index.indkey`, `indoption`, `indclass` and `indcollation` and
+`pg_proc.proargtypes` are `text` in Cassie; PostgreSQL defines them as
+`int2vector` and `oidvector`. Where a query needs an array, Cassie reads them as
+one whose subscripts start at 0: after `= ANY`, with a subscript, and as the first
+argument of `unnest`, `array_position`, `generate_subscripts`, `array_length` and
+the other functions that read an array (#2474). This works for the column itself,
+not for an expression over it or for the output column of a subquery, which pgJDBC
+subscripts in `getIndexInfo`. The foreign-key query of pgJDBC exceeds the query
+memory budget. Cassie does not provide generic `int2vector`
 support (#2283).
+
+### Columns that clients select (#2473, #2474, #2586)
+
+The catalogs that Cassie has also have the other columns of PostgreSQL 19, so a
+query that lists them binds. A column either follows from the catalog, has the one
+value that Cassie implies, or is NULL:
+
+- From the catalog: `pg_attribute.attlen`, `attndims`, `attbyval` and `attalign`;
+  the input and output functions of `pg_type`; `confupdtype`, `confdeltype` and
+  `confmatchtype`; `indclass` and `indcollation` (0 for an expression and for an
+  access method without a class of PostgreSQL); `relnatts`; the arguments of
+  `pg_proc`; and in `information_schema` the radix, the octet length, the domain,
+  the identity sequence, `nulls_distinct` and `is_updatable`.
+- One value: `relpages` and `relfilenode` are 0, no constraint is deferrable, every
+  index is live and immediate, `datallowconn` is true and `datistemplate` false.
+- NULL because Cassie does not record it: transaction ids, options, `conbin`, and
+  strictness, cost, volatility and parallel safety of built-in functions.
+- `pg_attribute` has a row for each column of an index, so `\d` of an index in psql
+  lists them. An expression is called after its function, or `expr`.
+- `attndims` is 1 for every array. `relnatts` does not count dropped columns.
+- `is_updatable` and `is_insertable_into` of a view say what PostgreSQL says about
+  its query. Cassie does not write through views, whatever they say.
+- `pg_class.tableoid` and `pg_extension.tableoid` are ordinary columns, so
+  `SELECT *` lists them.
+
+These relations are new:
+
+- `information_schema.constraint_column_usage`, for the administrator, who owns
+  every table.
+- `pg_rewrite` has the `_RETURN` rule of each view, without its text.
+- `pg_stat_all_tables`, `pg_stat_user_tables`, `pg_statio_all_tables` and
+  `pg_statio_user_tables` have one row for each table and materialized view, and
+  `pg_stat_database` one for each database. Cassie does not count what they
+  report, so every counter is NULL. The `sys` variants are empty.
+- `pg_tablespace_location` is empty for the two tablespaces.
+- `pg_locks` is empty: Cassie takes no locks that a session could see there.
+- `pg_get_keywords()` returns the keywords of PostgreSQL 19.
+
+`"char"` is accepted as a type name and behaves as `char(1)`, with its OID. The
+domains of `information_schema`, such as `sql_identifier`, are accepted as names
+of their base types.
 
 ### Constraint rows (#2084)
 
@@ -398,7 +451,7 @@ Table/view/sequence discovery reads real current-database catalog objects.
 Create/drop/restart, database isolation, index presence and supported serial
 allocation probes qualify the selected rows. Ordinary column identity and
 generation fields report NO/NULL/NEVER. Empty stand-ins for dependency,
-rewrite, statistics, operator-family or built-in text-search catalogs are
+operator-family or built-in text-search catalogs are
 omitted: implemented objects require their actual semantic rows. The finite
 `pg_depend` sequence-ownership and extension-membership rows and `pg_shdepend`
 database CONNECT grant rows documented below are derived only from existing catalog metadata.

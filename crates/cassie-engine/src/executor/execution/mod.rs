@@ -226,6 +226,7 @@ pub(crate) use plan_inspection::{plan_needs_user_functions, plan_uses_function_i
 mod aggregate_accel;
 mod aggregate_exec;
 mod statement_snapshot;
+mod stored_views;
 mod window_exec;
 
 #[cfg(test)]

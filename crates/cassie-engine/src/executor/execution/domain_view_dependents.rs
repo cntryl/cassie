@@ -140,11 +140,7 @@ pub(super) fn drop_dependent_views(
     domain: &DomainTypeMeta,
 ) -> Result<(), QueryError> {
     for view in cascade_dependents(cassie, domain) {
-        cassie
-            .midge
-            .defer_drop_view(&view.name, cassie.runtime.schema_epoch())
-            .map_err(|error| QueryError::General(error.to_string()))?;
-        cassie.catalog.unregister_view(&view.name);
+        super::stored_views::forget(cassie, &view.name)?;
     }
     Ok(())
 }

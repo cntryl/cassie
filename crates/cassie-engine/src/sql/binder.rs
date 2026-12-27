@@ -70,6 +70,8 @@ mod boolean_bindings;
 #[path = "binder/boolean_contexts.rs"]
 mod boolean_contexts;
 mod bytea_functions;
+mod catalog_vectors;
+pub(crate) use catalog_vectors::array_type as catalog_vector_type;
 mod character_comparison;
 #[path = "binder/comments.rs"]
 mod comments;

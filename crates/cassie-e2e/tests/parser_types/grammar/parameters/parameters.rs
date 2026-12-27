@@ -120,31 +120,20 @@ fn should_bind_selected_bpchar_type_spelling() {
     );
 }
 
+/// Refs #2474.
 #[test]
-fn should_reject_unselected_postgres_char_type_spelling() {
+fn should_accept_the_quoted_char_type_as_one_character() {
     // Arrange
     let fixture = sql_fixture("issue-796-unselected-type-names", &[]);
-    let cases = ["SELECT NULL::\"char\""];
 
     // Act
-    let failures = cases
-        .iter()
-        .filter_map(|sql| match fixture.execute(sql) {
-            Err(cassie_runtime::CassieError::Unsupported(_)) => None,
-            Err(error) => Some(format!("{sql}: expected unsupported type, got {error}")),
-            Ok(result) => Some(format!(
-                "{sql}: expected unsupported type, got {:?} / {}",
-                result.rows(),
-                result.columns()[0].type_oid
-            )),
-        })
-        .collect::<Vec<_>>();
+    let rows = fixture.rows("SELECT NULL::\"char\", 'a'::\"char\", 'b'::pg_catalog.\"char\"");
 
     // Assert
-    assert!(
-        failures.is_empty(),
-        "unselected PostgreSQL type spellings were not rejected:\n{}",
-        failures.join("\n")
+    let text = |value: &str| cassie::types::Value::String(value.to_owned());
+    assert_eq!(
+        rows,
+        vec![vec![cassie::types::Value::Null, text("a"), text("b")]]
     );
 }
 

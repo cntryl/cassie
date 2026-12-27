@@ -1,6 +1,6 @@
 //! Conditional expression type policy and typed AST normalization.
 
-use cassie_core::types::{extended::ExtendedType, DataType};
+use cassie_core::types::{extended::ExtendedType, DataType, ObjectIdKind};
 use cassie_sql::ast::{CastIdentity, Expr, FunctionCall};
 use cassie_sql::definition_guard::original_operand;
 
@@ -76,7 +76,20 @@ pub fn common_case_type(left: DataType, right: DataType) -> Option<DataType> {
     if let Some(common) = common_temporal(&left, &right) {
         return Some(common);
     }
-    None
+    common_oid(&left, &right)
+}
+
+/// An integer converts to `oid` next to one, and so does a name of an object.
+fn common_oid(left: &DataType, right: &DataType) -> Option<DataType> {
+    let is_oid = |kind: &DataType| *kind == DataType::ObjectId(ObjectIdKind::Oid);
+    let converts = |kind: &DataType| {
+        matches!(
+            kind,
+            DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::ObjectId(_)
+        )
+    };
+    ((is_oid(left) && converts(right)) || (is_oid(right) && converts(left)))
+        .then_some(DataType::ObjectId(ObjectIdKind::Oid))
 }
 
 /// A character type without its length. Each of them converts to each other, so

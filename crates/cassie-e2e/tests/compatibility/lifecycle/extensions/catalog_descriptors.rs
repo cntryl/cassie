@@ -39,6 +39,9 @@ fn should_describe_selected_extension_catalog_fields() {
                 ("extnamespace".to_owned(), 26),
                 ("extrelocatable".to_owned(), 16),
                 ("extversion".to_owned(), 25),
+                ("tableoid".to_owned(), 26),
+                ("extconfig".to_owned(), 1028),
+                ("extcondition".to_owned(), 1009),
             ]
         );
         assert_eq!(

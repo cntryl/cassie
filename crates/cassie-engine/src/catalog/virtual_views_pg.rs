@@ -30,6 +30,8 @@ mod composite_catalogs;
 mod domain_catalogs;
 #[path = "virtual_views_pg/enum_catalogs.rs"]
 pub(super) mod enum_catalogs;
+#[path = "virtual_views_pg/index_attributes.rs"]
+mod index_attributes;
 #[path = "virtual_views_pg/index_definitions.rs"]
 mod index_definitions;
 pub(super) use index_definitions::{
@@ -376,6 +378,7 @@ pub(super) fn pg_attribute(
         catalog,
         current_database,
     ));
+    rows.extend(index_attributes::rows(catalog, current_database));
     rows.sort_by_key(row_sort_key);
     Ok(rows)
 }
@@ -680,7 +683,7 @@ fn relation_has_indexes(catalog: &Catalog, name: &str) -> bool {
     catalog.has_relation_index_history(name)
 }
 
-fn sorted_indexes(catalog: &Catalog) -> Vec<IndexMeta> {
+pub(super) fn sorted_indexes(catalog: &Catalog) -> Vec<IndexMeta> {
     let mut indexes = catalog.logical_indexes_snapshot();
     indexes.sort_by_key(|index| {
         (
@@ -781,11 +784,11 @@ fn index_keys(numbers: &ColumnNumbers<'_>, index: &IndexMeta) -> String {
         .join(" ")
 }
 
-fn index_key_count(index: &IndexMeta) -> usize {
+pub(super) fn index_key_count(index: &IndexMeta) -> usize {
     index.normalized_fields().len() + index.normalized_expressions().len()
 }
 
-fn index_attribute_count(index: &IndexMeta) -> usize {
+pub(super) fn index_attribute_count(index: &IndexMeta) -> usize {
     index_key_count(index) + index.normalized_include_fields().len()
 }
 

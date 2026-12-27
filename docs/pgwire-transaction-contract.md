@@ -892,7 +892,7 @@ in extended Describe/Execute.
 | --- | --- |
 | Idle, BEGIN | Start explicit READ COMMITTED transaction, `T`. |
 | Implicit, BEGIN | Promote the same stage to explicit: retain writes, conflict intents and original rollback snapshot, `T`. |
-| Explicit Active, BEGIN | Preserve unsupported nested BEGIN: `0A000`, `E`. |
+| Explicit Active, BEGIN | Keep the transaction and, for a Simple Query, warn with `25001`, as PostgreSQL does (#2586); `T`. Characteristics that no longer can change give `25001`, `E`. |
 | Active implicit, COMMIT/ROLLBACK | Finish current segment and clear its portals. Later eligible statements start a new implicit segment. |
 | Explicit Active, COMMIT/ROLLBACK | Finish the block and clear its portals. Later eligible work may start a new implicit segment. |
 | Explicit Failed, ROLLBACK | Discard writes, restore session snapshot, release owned resources, `I`. |

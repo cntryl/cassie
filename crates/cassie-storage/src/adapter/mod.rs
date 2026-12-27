@@ -396,6 +396,8 @@ pub(crate) fn check_field_drop_failure_point() -> Result<(), CassieError> {
 }
 
 mod capacity;
+mod relation_sizes;
+pub use relation_sizes::RelationParts;
 mod cardinality_stats;
 mod column_batches;
 mod vector_values;
@@ -534,6 +536,7 @@ pub use streaming_scans::{
 pub mod time_series_indexes;
 mod truncation_log;
 mod vector_indexes;
+mod view_cleanup;
 pub use vector_indexes::PersistedIvfFlatTrainingSnapshot;
 mod verification;
 #[cfg(test)]

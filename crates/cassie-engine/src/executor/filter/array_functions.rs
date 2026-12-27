@@ -5,6 +5,8 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 #[path = "array_admission.rs"]
 mod admission;
+#[path = "catalog_arrays.rs"]
+mod catalog_arrays;
 #[path = "array_edits.rs"]
 mod edits;
 #[path = "array_enum_search.rs"]
@@ -32,6 +34,9 @@ pub(super) fn evaluate(
         "array_fill" => Some(array_fill(args)),
         "array_to_string" => Some(array_to_string(args)),
         "string_to_array" => Some(string_to_array(args)),
+        "_cassie_subscripts" => Some(catalog_arrays::subscripts(args)),
+        "_cassie_expand_array" => Some(catalog_arrays::expand(args)),
+        "_cassie_catalog_vector" => Some(catalog_arrays::vector(args)),
         "array_dims" => Some(array_dims(args)),
         "array_lower" => Some(array_bound(args, false)),
         "array_upper" => Some(array_bound(args, true)),

@@ -12,6 +12,7 @@ pub(super) type SchemaFactory = cassie_catalog::virtual_views::SchemaFactory;
 pub(super) enum Descriptor {
     Factory(SchemaFactory),
     Empty(virtual_views_empty::Fields),
+    Columns(Vec<(String, DataType)>),
 }
 
 fn timestamptz() -> DataType {
@@ -23,6 +24,7 @@ impl Descriptor {
         match self {
             Self::Factory(factory) => factory(),
             Self::Empty(fields) => virtual_views_empty::build_fields(fields),
+            Self::Columns(columns) => columns,
         }
     }
 }
@@ -38,6 +40,7 @@ pub(super) fn lookup(name: &str) -> Option<Descriptor> {
         .or_else(|| virtual_views_timezones::schema_factory(name).map(Descriptor::Factory))
         .or_else(|| virtual_views_session_objects::schema_factory(name).map(Descriptor::Factory))
         .or_else(|| virtual_views_property_graphs::schema_factory(name).map(Descriptor::Factory))
+        .or_else(|| super::virtual_views_completion::schema(name).map(Descriptor::Columns))
 }
 
 fn information_schema_schema(name: &str) -> Option<SchemaFactory> {

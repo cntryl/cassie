@@ -114,6 +114,7 @@ fn connection_function(id: FunctionId) -> bool {
             | FunctionId::HasSchemaPrivilege
             | FunctionId::HasTablePrivilege
             | FunctionId::PgDatabaseSize
+            | FunctionId::PgRelationSize
     )
 }
 

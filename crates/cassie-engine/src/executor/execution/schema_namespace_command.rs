@@ -157,11 +157,7 @@ fn drop_cascaded_objects(
         .filter(|view| object_in_schema(&view.name, schema))
         .collect::<Vec<_>>();
     for view in schema_views {
-        cassie
-            .midge
-            .defer_drop_view(&view.name, cassie.runtime.schema_epoch())
-            .map_err(|error| QueryError::General(error.to_string()))?;
-        cassie.catalog.unregister_view(&view.name);
+        crate::executor::execution::stored_views::forget(cassie, &view.name)?;
     }
 
     let schema_collections = cassie

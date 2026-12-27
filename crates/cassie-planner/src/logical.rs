@@ -803,6 +803,7 @@ fn validate_alter_command<A: Clone>(
             }
             for operation in operations {
                 validate_alter_command(&AlterTableStatement {
+                    view: statement.view,
                     table: statement.table.clone(),
                     if_exists: statement.if_exists,
                     operation: operation.clone(),

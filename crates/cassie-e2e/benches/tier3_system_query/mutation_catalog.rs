@@ -44,7 +44,7 @@ impl Write {
             Self::InsertSelect => {
                 format!("INSERT INTO target SELECT i, 0 FROM generate_series(1, {rows}) AS g(i)")
             }
-            Self::Delete => "DELETE FROM target".to_owned(),
+            Self::Delete => format!("DELETE FROM target WHERE id <= {rows}"),
             Self::Update => "UPDATE target SET v = v + 1 WHERE id = 1".to_owned(),
         }
     }
@@ -67,11 +67,32 @@ impl Fixture {
     fn open(tables: usize) -> Self {
         let mut config = CassieRuntimeConfig::default();
         config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
+        config.storage_memory_budget_bytes = Some(2 * 1024 * 1024 * 1024);
+        config.storage_memtable_size_bytes = Some(512 * 1024 * 1024);
         let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
         cassie.startup().expect("start fixture");
         let session = cassie.create_session("benchmark", None);
         let fixture = Self { cassie, session };
         fixture.execute("CREATE TABLE target (id INT PRIMARY KEY, v INT NOT NULL)");
+        // Keep the representative 100k source separate from the writable keys.
+        for range in super::workloads::bench_document_write_batch_ranges(super::FIXTURE_ROWS) {
+            let count = range.len();
+            let documents = range
+                .map(|ordinal| {
+                    let id = ordinal + 1_001;
+                    (
+                        Some(format!("catalog-{id}")),
+                        serde_json::json!({"id": id, "v": 0}),
+                    )
+                })
+                .collect();
+            let written = fixture
+                .cassie
+                .midge
+                .put_fresh_documents("target", documents)
+                .expect("seed the representative mutation fixture");
+            assert_eq!(written.len(), count);
+        }
         for id in 1..tables {
             fixture.execute(&format!(
                 "CREATE TABLE other_{id} (id INT PRIMARY KEY, v INT NOT NULL)"
@@ -87,14 +108,14 @@ impl Fixture {
     }
 
     fn reset(&self, operation: Write, rows: usize) {
-        self.execute("DELETE FROM target");
+        self.execute("DELETE FROM target WHERE id <= 1000");
         if matches!(operation, Write::Delete | Write::Update) {
             self.execute(&Write::InsertSelect.sql(rows));
         }
     }
 
     fn check(&self, operation: Write, rows: usize) {
-        let result = self.execute("SELECT id, v FROM target ORDER BY id");
+        let result = self.execute("SELECT id, v FROM target WHERE id <= 1000 ORDER BY id");
         if matches!(operation, Write::Delete) {
             assert!(result.rows().is_empty());
             return;
@@ -133,8 +154,8 @@ pub(super) fn run(runner: &mut CassieStressRunner) {
                 let case = StressCase::new(operation.name(), &scale).runtime_contract(
                     FixtureDeclaration::new(
                         FixtureClass::Representative,
-                        rows,
-                        format!("tier3_system_query/{}/{scale}", operation.name()),
+                        super::FIXTURE_ROWS,
+                        format!("tier3_system_query/mutation_catalog/{scale}"),
                     ),
                     OperationUnit::Row,
                 );

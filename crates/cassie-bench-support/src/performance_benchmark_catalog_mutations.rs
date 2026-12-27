@@ -286,7 +286,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_insert",
         "1-tables-1-rows",
-        1,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -295,7 +295,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_insert_select",
         "1-tables-1-rows",
-        1,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -304,7 +304,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_delete",
         "1-tables-1-rows",
-        1,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -313,7 +313,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_update",
         "1-tables-1-rows",
-        1,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -322,7 +322,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_insert",
         "1-tables-100-rows",
-        100,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -331,7 +331,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_insert_select",
         "1-tables-100-rows",
-        100,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -340,7 +340,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_delete",
         "1-tables-100-rows",
-        100,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -349,7 +349,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_insert",
         "1-tables-1000-rows",
-        1000,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -358,7 +358,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_insert_select",
         "1-tables-1000-rows",
-        1000,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -367,7 +367,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_delete",
         "1-tables-1000-rows",
-        1000,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -376,7 +376,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_insert",
         "200-tables-1-rows",
-        1,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -385,7 +385,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_insert_select",
         "200-tables-1-rows",
-        1,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -394,7 +394,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_delete",
         "200-tables-1-rows",
-        1,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -403,7 +403,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_insert",
         "200-tables-100-rows",
-        100,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -412,7 +412,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_insert_select",
         "200-tables-100-rows",
-        100,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -421,7 +421,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_delete",
         "200-tables-100-rows",
-        100,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -430,7 +430,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_insert",
         "200-tables-1000-rows",
-        1000,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -439,7 +439,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_insert_select",
         "200-tables-1000-rows",
-        1000,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -448,7 +448,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_delete",
         "200-tables-1000-rows",
-        1000,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -457,7 +457,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_insert",
         "900-tables-1-rows",
-        1,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -466,7 +466,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_delete",
         "900-tables-1-rows",
-        1,
+        100_000,
         "row",
         "mutation",
         "write_path"
@@ -475,7 +475,7 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
         "tier3_system_query",
         "mutation_catalog_update",
         "900-tables-1-rows",
-        1,
+        100_000,
         "row",
         "mutation",
         "write_path"

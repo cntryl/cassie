@@ -58,20 +58,34 @@ fn across_a_restart(
 #[test]
 fn should_keep_every_digit_of_a_numeric_default_after_a_restart() {
     // Arrange
-    let setup = ["CREATE TABLE nd (id INT, a NUMERIC DEFAULT 12345678901234567890.123)"];
-    let after = ["INSERT INTO nd (id) VALUES (1)"];
+    let setup = [
+        "CREATE DOMAIN dn AS NUMERIC DEFAULT 12345678901234567890.123",
+        "CREATE TABLE nd (id INT, a NUMERIC DEFAULT 12345678901234567890.123, \
+         b NUMERIC(30,3) DEFAULT 12345678901234567890.123, c NUMERIC, \
+         d NUMERIC DEFAULT 12345678901234567890.123, e dn, \
+         na NUMERIC[] DEFAULT ARRAY[12345678901234567890.123])",
+        "INSERT INTO nd (id) VALUES (1)",
+    ];
+    let after = [
+        "ALTER TABLE nd ALTER COLUMN c SET DEFAULT 12345678901234567890.123",
+        "UPDATE nd SET a = DEFAULT WHERE id = 1",
+        "UPDATE nd SET c = DEFAULT WHERE id = 1",
+        "INSERT INTO nd (id) VALUES (2)",
+    ];
 
     // Act
     let stored = across_a_restart(
         "numeric-default-restart",
         &setup,
         &after,
-        "SELECT CAST(a AS TEXT) FROM nd",
+        "SELECT CAST(a AS TEXT), CAST(b AS TEXT), CAST(c AS TEXT), CAST(d AS TEXT), \
+         CAST(e AS TEXT), CAST(na[1] AS TEXT) FROM nd ORDER BY id",
     );
 
     // Assert
-    let exact = Value::String("12345678901234567890.123".to_owned());
-    assert_eq!(stored, Ok(vec![vec![exact]]));
+    let exact = || Value::String("12345678901234567890.123".to_owned());
+    let row = || vec![exact(), exact(), exact(), exact(), exact(), exact()];
+    assert_eq!(stored, Ok(vec![row(), row()]));
 }
 
 /// Refs #2609.
@@ -127,5 +141,46 @@ fn should_open_stored_views_and_functions_over_ambiguous_names_after_a_restart()
             Value::Int64(6),
             Value::Int64(10)
         ]])
+    );
+}
+
+/// Refs #2449.
+#[test]
+fn should_keep_a_domain_over_an_altered_enum_after_a_restart() {
+    // Arrange
+    let setup = [
+        "CREATE TYPE mood AS ENUM ('sad', 'ok')",
+        "CREATE DOMAIN good AS mood DEFAULT 'ok' CHECK (VALUE <> 'sad')",
+        "CREATE TABLE e (id INT PRIMARY KEY, g good)",
+        "INSERT INTO e (id) VALUES (1)",
+        "ALTER TYPE mood ADD VALUE 'great'",
+        "ALTER TYPE mood RENAME VALUE 'ok' TO 'fine'",
+        "ALTER TYPE mood RENAME TO temper",
+    ];
+    let after = [
+        "INSERT INTO e VALUES (2, 'great')",
+        "ALTER TYPE temper ADD VALUE 'best'",
+        "INSERT INTO e VALUES (3, 'best')",
+        "INSERT INTO e (id) VALUES (4)",
+    ];
+
+    // Act
+    let stored = across_a_restart(
+        "enum-domain-restart",
+        &setup,
+        &after,
+        "SELECT CAST(g AS TEXT), CAST(pg_typeof(g) AS TEXT) FROM e ORDER BY id",
+    );
+
+    // Assert
+    let row = |label: &str| {
+        vec![
+            Value::String(label.to_owned()),
+            Value::String("good".to_owned()),
+        ]
+    };
+    assert_eq!(
+        stored,
+        Ok(vec![row("fine"), row("great"), row("best"), row("fine")])
     );
 }

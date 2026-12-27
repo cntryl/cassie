@@ -15,7 +15,8 @@ use std::collections::HashMap;
 
 use super::composite_alter::ColumnRetype;
 use super::{Catalog, ViewMeta};
-use cassie_core::types::{DataType, EnumRef};
+use cassie_core::catalog::domain_type::DomainTypeMeta;
+use cassie_core::types::{DataType, DomainRef, DomainType, EnumRef};
 
 /// `data_type` with every embedded copy of an enum in `replacements` swapped
 /// for the replacement, or `None` when nothing in it changes.
@@ -31,8 +32,18 @@ fn rebuild_data_type(
         DataType::Array(inner) => {
             rebuild_data_type(inner, replacements).map(|element| DataType::Array(Box::new(element)))
         }
+        DataType::Domain(domain) => rebuild_data_type(&domain.base, replacements)
+            .map(|base| DataType::Domain(rebased_domain(domain, base))),
         _ => None,
     }
+}
+
+/// `domain` as it is embedded in a column, over the new `base`.
+fn rebased_domain(domain: &DomainRef, base: DataType) -> DomainRef {
+    DomainRef::new(DomainType {
+        base,
+        ..(**domain).clone()
+    })
 }
 
 impl Catalog {
@@ -44,7 +55,23 @@ impl Catalog {
         EnumPropagation {
             columns: self.retyped_enum_columns(&replacements),
             views: self.retyped_enum_views(&replacements),
+            domains: self.retyped_enum_domains(&replacements),
         }
+    }
+
+    fn retyped_enum_domains(&self, replacements: &HashMap<u32, EnumRef>) -> Vec<DomainTypeMeta> {
+        self.list_domain_types()
+            .into_iter()
+            .filter_map(|domain| {
+                let base = rebuild_data_type(&domain.base, replacements)?;
+                let revision = domain.revision.saturating_add(1);
+                Some(DomainTypeMeta {
+                    base,
+                    revision,
+                    ..domain
+                })
+            })
+            .collect()
     }
 
     fn retyped_enum_columns(&self, replacements: &HashMap<u32, EnumRef>) -> Vec<ColumnRetype> {
@@ -52,6 +79,11 @@ impl Catalog {
         for schema in self.state.schemas().read().values() {
             for field in &schema.fields {
                 if let Some(data_type) = rebuild_data_type(&field.data_type, replacements) {
+                    // The stored schema keeps the domain of the column.
+                    let data_type = match &field.domain {
+                        Some(domain) => DataType::Domain(rebased_domain(domain, data_type)),
+                        None => data_type,
+                    };
                     columns.push(ColumnRetype {
                         table: schema.collection.clone(),
                         column: field.name.clone(),
@@ -90,6 +122,9 @@ impl Catalog {
         for view in propagation.views {
             self.register_view(view);
         }
+        for domain in propagation.domains {
+            self.register_domain_type(domain);
+        }
     }
 
     /// Replaces table and view column descriptors that differ from the
@@ -106,8 +141,13 @@ impl Catalog {
         }
         let columns = self.retyped_enum_columns(&replacements);
         let views = self.retyped_enum_views(&replacements);
-        let changed = columns.len() + views.len();
-        self.apply_enum_propagation(EnumPropagation { columns, views });
+        let domains = self.retyped_enum_domains(&replacements);
+        let changed = columns.len() + views.len() + domains.len();
+        self.apply_enum_propagation(EnumPropagation {
+            columns,
+            views,
+            domains,
+        });
         changed
     }
 }

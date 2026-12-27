@@ -57,6 +57,26 @@ impl DomainColumns {
         }
     }
 
+    /// Adds the domains of another image of a row, such as the proposed row of
+    /// an upsert.
+    pub(super) fn add_image(&mut self, qualifier: &str, fields: &[cassie_catalog::FieldMeta]) {
+        for field in fields {
+            if let Some(domain) = &field.domain {
+                let key = ColumnIdentifierPath::from_field_name(&field.name).lookup_key();
+                self.0.insert(format!("{qualifier}.{key}"), domain.clone());
+            }
+        }
+    }
+
+    /// Adds the columns of an enclosing query that no column of this one hides.
+    pub(super) fn add_outer(&mut self, outer: &Self, is_hidden: impl Fn(&str) -> bool) {
+        for (name, domain) in &outer.0 {
+            if !is_hidden(name) {
+                self.0.entry(name.clone()).or_insert_with(|| domain.clone());
+            }
+        }
+    }
+
     pub(super) fn get(&self, name: &str) -> Option<&DomainRef> {
         if self.0.is_empty() {
             return None;

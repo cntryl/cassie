@@ -285,6 +285,13 @@ retain the `time`/`timestamp` identities, including their precision typmods.
 `REAL` is float4, and `NUMERIC` is exact decimal; neither is an alias for
 bare Cassie's float8 `FLOAT` carrier.
 
+NUMERIC defaults retain the digits of their exact decimal literal. A default
+stored with rounded digits by an earlier release remains rounded across a
+restart and upgrade until reset. Set a column default again with
+`ALTER TABLE ... ALTER COLUMN ... SET DEFAULT <exact numeric literal>`; set a
+domain default again with
+`ALTER DOMAIN <domain> SET DEFAULT <exact numeric literal>`.
+
 ## Carriers, codecs and persistence
 
 Extended values remain native in the evaluator and use family-specific ordering
@@ -1033,11 +1040,14 @@ Supported:
 - `enum_first`, `enum_last` and `enum_range` (one and two argument forms).
 - `t[]` columns, literals and parameters.
 - `pg_type`/`pg_enum` rows and `regtype` resolution.
+- Domains over an enum. A domain follows `ALTER TYPE` on its enum: new labels, renamed labels
+  (also in its `CHECK` constraints and default) and a new type name. An unknown label in a
+  `CHECK` or default fails with `22P02`, and `DROP TYPE` is refused while a domain uses the enum.
 
 Not part of v0.4.0, rejected deterministically with `0A000`:
 
 - `DROP TYPE ... CASCADE` when dependents exist. This matches composite and domain types.
-- Enums as composite fields or as domain base types.
+- Enums as composite fields.
 - Enum values in COPY.
 - `ALTER TABLE ... ALTER COLUMN ... TYPE` to an enum or enum array type.
 - Range types over enums.

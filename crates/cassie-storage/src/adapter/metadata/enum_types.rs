@@ -113,6 +113,13 @@ impl Midge {
             tx.put(Self::view_key(&view.name), value, None)
                 .map_err(CassieError::from)?;
         }
+        for domain in &propagation.domains {
+            let value = serde_json::to_vec(domain).map_err(|error| {
+                CassieError::Parse(format!("serialize domain type metadata: {error}"))
+            })?;
+            tx.put(key_encoding::domain_type_key(&domain.name), value, None)
+                .map_err(CassieError::from)?;
+        }
         let value = serde_json::to_vec(metadata).map_err(|error| {
             CassieError::Parse(format!("serialize enum type metadata: {error}"))
         })?;

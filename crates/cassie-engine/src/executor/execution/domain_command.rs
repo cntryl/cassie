@@ -134,7 +134,6 @@ fn validate_base(base: &DataType) -> Result<(), QueryError> {
     };
     match base {
         DataType::Composite(_) => unsupported("composite types"),
-        DataType::Enum(_) => unsupported("enum types"),
         DataType::Domain(_) => unsupported("domains"),
         DataType::JsonPath | DataType::Null => unsupported("pseudo-types"),
         DataType::Array(inner)
@@ -191,8 +190,13 @@ fn bind_default(
                 }
                 _ => literal,
             };
+            let state = if matches!(base, DataType::Enum(_)) {
+                "22P02"
+            } else {
+                "42804"
+            };
             let coerced = crate::catalog::coerce_default_literal(base, literal)
-                .map_err(|message| diagnostic("42804", message))?;
+                .map_err(|message| diagnostic(state, message))?;
             Ok(Some(DomainDefault {
                 sql: definition.sql.clone(),
                 value: Some(coerced),
@@ -207,7 +211,7 @@ fn bind_default(
 fn validate_check_expression(sql: &str, base: &DataType) -> Result<(), QueryError> {
     use crate::sql::ast::Expr;
 
-    let expression = crate::sql::parser::parse_expression(sql)
+    let expression = crate::executor::filter::parse_check(sql, base)
         .map_err(|error| diagnostic("42601", error.to_string()))?;
     let mut problem: Option<(&'static str, &'static str)> = None;
     let flagged = expression.any_descendant_or_self(&mut |node| {
@@ -240,7 +244,10 @@ fn validate_check_expression(sql: &str, base: &DataType) -> Result<(), QueryErro
     });
     match problem {
         Some((state, message)) if flagged => Err(diagnostic(state, message.to_owned())),
-        _ => super::domain_check_definition::validate(&expression, sql, base),
+        _ => {
+            super::domain_check_definition::validate(&expression, sql, base)?;
+            super::enum_domains::validate_labels(sql, base)
+        }
     }
 }
 

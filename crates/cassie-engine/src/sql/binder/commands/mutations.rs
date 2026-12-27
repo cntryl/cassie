@@ -5,7 +5,7 @@
 //! source column under its qualified `relation.column` name; its expressions are
 //! validated against the target joined to that source.
 
-use super::super::boolean_bindings::{row_image_fields, source_types};
+use super::super::boolean_bindings::source_types;
 use super::super::boolean_contexts::{resolve_nested_source, retain_resolved_relations};
 use super::super::outer_refs::untyped_nulls;
 use super::super::sequence_relations::{truncated_relation, written_relation};
@@ -132,9 +132,16 @@ pub(super) struct JoinedScope {
 }
 
 impl JoinedScope {
-    pub(super) fn with_extra_fields(self, fields: Vec<FieldSchema>) -> Self {
+    pub(super) fn with_row_images(
+        self,
+        schema: &CollectionSchema,
+        aliases: Option<&crate::sql::ast::ReturningAliases>,
+        merge: bool,
+    ) -> Self {
         Self {
-            types: self.types.with_extra_fields(fields),
+            types: super::super::boolean_bindings::with_row_images(
+                self.types, schema, aliases, merge,
+            ),
             ambiguous: self.ambiguous,
             sources: self.sources,
             ctes: self.ctes,
@@ -694,11 +701,7 @@ pub(in crate::sql::binder) fn bind_merge(
         images.as_ref(),
         (catalog, context),
     )?;
-    let scope = scope.with_extra_fields(row_image_fields(
-        &schema,
-        statement.returning_aliases.as_ref(),
-        true,
-    ));
+    let scope = scope.with_row_images(&schema, statement.returning_aliases.as_ref(), true);
     let relations = super::ambiguity::Relations::new(catalog, context);
     super::ambiguity::check_expr(&statement.on, &scope.ambiguous, &relations)?;
     super::super::boolean_contexts::validate_predicate(

@@ -8,7 +8,10 @@ use super::calculation_types::Calculation;
 use super::inference::infer_parameter_type_from_expected_expr;
 use super::{ParameterInference, UNKNOWN_PARAMETER_TYPE_OID};
 use crate::catalog::Catalog;
-use crate::sql::ast::{Expr, FunctionCall, ARRAY_CONSTRUCTOR_FUNCTION};
+use crate::sql::ast::{
+    Expr, FunctionCall, QueryStatement, SelectItem, SubqueryExpr, SubqueryKind,
+    ARRAY_CONSTRUCTOR_FUNCTION,
+};
 use crate::sql::{binder, FieldTypeMap};
 use crate::types::{extended::ExtendedType, DataType};
 use cassie_binder::conditional::common_case_type;
@@ -112,18 +115,62 @@ fn element_type(
         Expr::NumericLiteral(_) => Some(DataType::Extended(ExtendedType::Numeric(None))),
         Expr::Param(index) => inference.data_type_for_oid(*inference.oids.get(*index)?),
         Expr::Collate { expr, .. } => element_type(expr, field_types, catalog, inference),
-        _ => {
-            let column = |name: &str| crate::sql::field_type_for_column(field_types, name).cloned();
-            Calculation {
-                catalog,
-                scope: inference.scope,
-                parameter_types: &inference.oids,
-                column: &column,
-            }
-            .oid(element)
-            .and_then(|oid| inference.data_type_for_oid(oid))
-            .or_else(|| binder::known_expr_type(element, field_types))
-            .map(|data_type| data_type.flattened().clone())
-        }
+        Expr::Subquery(subquery) => subquery_type(subquery, field_types, catalog, inference)
+            .or_else(|| calculated_type(element, field_types, catalog, inference)),
+        _ => calculated_type(element, field_types, catalog, inference),
     }
+}
+
+/// The type of a scalar subquery that gives a literal or a column.
+fn subquery_type(
+    subquery: &SubqueryExpr,
+    outer: &FieldTypeMap,
+    catalog: &Catalog,
+    inference: &ParameterInference,
+) -> Option<DataType> {
+    let QueryStatement::Select(select) = &subquery.query.statement else {
+        return None;
+    };
+    if !matches!(subquery.kind, SubqueryKind::Scalar) {
+        return None;
+    }
+    let column;
+    let output = match select.projection.as_slice() {
+        [SelectItem::Expr { expr, .. }] => expr,
+        [SelectItem::Column { name, .. }] => {
+            column = Expr::Column(name.clone());
+            &column
+        }
+        _ => return None,
+    };
+    let fields = crate::sql::source_field_type_map_with_parameters(
+        &select.source,
+        &select.ctes,
+        catalog,
+        &inference.oids,
+    );
+    // A name that the subquery's own source does not have is an outer column.
+    let is_outer = matches!(output, Expr::Column(name)
+        if crate::sql::field_type_for_column(&fields, name).is_none());
+    let fields = if is_outer { outer } else { &fields };
+    element_type(output, fields, catalog, inference)
+}
+
+fn calculated_type(
+    element: &Expr,
+    field_types: &FieldTypeMap,
+    catalog: &Catalog,
+    inference: &ParameterInference,
+) -> Option<DataType> {
+    let column = |name: &str| crate::sql::field_type_for_column(field_types, name).cloned();
+    Calculation {
+        catalog,
+        scope: inference.scope,
+        parameter_types: &inference.oids,
+        column: &column,
+    }
+    .oid(element)
+    .and_then(|oid| inference.data_type_for_oid(oid))
+    .or_else(|| binder::known_expr_type(element, field_types))
+    .map(|data_type| data_type.flattened().clone())
 }

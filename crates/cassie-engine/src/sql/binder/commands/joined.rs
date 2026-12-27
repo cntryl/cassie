@@ -1,7 +1,6 @@
 //! `UPDATE ... FROM`, `DELETE ... USING`, tuple-subquery assignments and
 //! `RETURNING` row images bind against the target joined to its source.
 
-use super::super::boolean_bindings::row_image_fields;
 use super::super::outer_refs::untyped_nulls;
 use super::super::{coalesce_results::ResultTypes, BindingContext, Catalog, HashSet};
 use super::mutations::{
@@ -62,11 +61,7 @@ pub(super) fn bind_joined_update(
         images.as_ref(),
         (catalog, context),
     )?;
-    let scope = scope.with_extra_fields(row_image_fields(
-        &schema,
-        statement.returning_aliases.as_ref(),
-        false,
-    ));
+    let scope = scope.with_row_images(&schema, statement.returning_aliases.as_ref(), false);
     let mut columns = statement
         .row_subqueries
         .iter()
@@ -134,11 +129,7 @@ pub(super) fn bind_joined_delete(
         images.as_ref(),
         (catalog, context),
     )?;
-    let scope = scope.with_extra_fields(row_image_fields(
-        &schema,
-        statement.returning_aliases.as_ref(),
-        false,
-    ));
+    let scope = scope.with_row_images(&schema, statement.returning_aliases.as_ref(), false);
     bind_predicate(
         statement.filter.as_mut(),
         &scope,

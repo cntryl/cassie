@@ -223,8 +223,8 @@ impl Catalog {
     }
 
     /// Table columns, materialized views and views that keep the enum type
-    /// `oid` alive. Composite fields and domain bases cannot hold an enum in
-    /// v0.4. A view counts when one of its output columns has the type; a view
+    /// `oid` alive, with the domains over it. Composite fields cannot hold an
+    /// enum in v0.4. A view counts when one of its output columns has the type; a view
     /// that only casts to it internally is found from its definition by the
     /// `DROP TYPE` command.
     #[must_use]
@@ -233,7 +233,8 @@ impl Catalog {
         for schema in self.state.schemas().read().values() {
             let relation = dependent_relation(&schema.collection);
             for field in &schema.fields {
-                if data_type_depends_on_enum(&field.data_type, oid) {
+                // A column of a domain depends on the domain.
+                if field.domain.is_none() && data_type_depends_on_enum(&field.data_type, oid) {
                     dependents.push(EnumDependent {
                         owner: schema.collection.clone(),
                         phrase: format!("column {} of {relation}", field.name),
@@ -253,6 +254,15 @@ impl Catalog {
                     owner: view.name.clone(),
                     phrase: format!("view {}", local_name(&view.name)),
                     array: matches!(field.data_type, DataType::Array(_)),
+                });
+            }
+        }
+        for domain in self.list_domain_types() {
+            if data_type_depends_on_enum(&domain.base, oid) {
+                dependents.push(EnumDependent {
+                    phrase: format!("type {}", domain.local_name()),
+                    owner: domain.name,
+                    array: false,
                 });
             }
         }

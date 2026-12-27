@@ -202,7 +202,11 @@ fn alter(
             validate_label(to)?;
             let next = current.with_renamed_value(from, to).map_err(alter_error)?;
             let views = super::enum_views::rename_label(cassie, scope.session, current, from, to);
-            publish_with_views(cassie, current, &next, views)?;
+            let mut propagation = cassie.catalog.propagate_enum_change(&next.descriptor());
+            for domain in &mut propagation.domains {
+                super::enum_domains::rename_label(domain, current, from, to);
+            }
+            publish_group(cassie, current, &next, views, propagation)?;
         }
         TypeAlteration::RenameAttribute { .. }
         | TypeAlteration::AddAttribute { .. }
@@ -326,8 +330,23 @@ fn publish_with_views(
     next: &EnumTypeMeta,
     rewritten: Vec<super::enum_views::RewrittenView>,
 ) -> Result<(), QueryError> {
+    let propagation = cassie.catalog.propagate_enum_change(&next.descriptor());
+    publish_group(cassie, current, next, rewritten, propagation)
+}
+
+fn publish_group(
+    cassie: &Cassie,
+    current: &EnumTypeMeta,
+    next: &EnumTypeMeta,
+    rewritten: Vec<super::enum_views::RewrittenView>,
+    mut propagation: crate::catalog::enum_reconcile::EnumPropagation,
+) -> Result<(), QueryError> {
     let renamed = !current.name.eq_ignore_ascii_case(&next.name);
-    let mut propagation = cassie.catalog.propagate_enum_change(&next.descriptor());
+    if current.local_name() != next.local_name() {
+        for domain in &mut propagation.domains {
+            super::enum_domains::rename_type(domain, current, &next.local_name());
+        }
+    }
     for view in rewritten {
         if let Some(embedded) = propagation
             .views

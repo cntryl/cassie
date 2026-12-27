@@ -13,6 +13,8 @@ use crate::support_pgwire as wire;
 
 #[path = "read_model_answers/budgets.rs"]
 mod budgets;
+#[path = "read_model_answers/retry.rs"]
+mod retry;
 
 const UNMATCHED: &str =
     "SELECT i.id FROM invoice i LEFT JOIN team t ON i.team_id = t.id AND i.tenant = t.tenant
@@ -50,6 +52,10 @@ fn fixture(storage: &str) -> Cassie {
 }
 
 fn fixture_with_budget(storage: &str, shared_budget: Option<NonZeroUsize>) -> Cassie {
+    fixture_from_config(storage, fixture_config(shared_budget))
+}
+
+fn fixture_config(shared_budget: Option<NonZeroUsize>) -> CassieRuntimeConfig {
     let mut config = crate::support_sql::with_test_root_password(
         CassieRuntimeConfig::from_env().expect("configuration"),
     );
@@ -63,6 +69,10 @@ fn fixture_with_budget(storage: &str, shared_budget: Option<NonZeroUsize>) -> Ca
         config.limits.query_memory_budget_bytes = budget.get();
         config.limits.shared_query_memory_budget_bytes = Some(budget);
     }
+    config
+}
+
+fn fixture_from_config(storage: &str, config: CassieRuntimeConfig) -> Cassie {
     let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
     cassie.startup().expect("startup");
     let session = cassie.create_session("tester", None);

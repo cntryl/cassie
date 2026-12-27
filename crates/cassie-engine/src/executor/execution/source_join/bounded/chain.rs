@@ -21,6 +21,9 @@ use cassie_runtime::request::ExplainPhase;
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::{DocumentRef, PreparedScalarIndexScan, RowTraversal};
 
+#[cfg(any(test, feature = "transport-test-hooks"))]
+use crate::app::transport::portal::test_hooks::{take_join_retry_probe, JoinRetryProbe};
+
 use super::super::super::source_collection::qualification_scratch;
 use super::super::super::source_rows::RowQualifier;
 use super::super::super::source_rows::TerminalDistinctKey;
@@ -318,6 +321,8 @@ struct Chain<'a> {
     probes: Vec<Probe<'a>>,
     /// The fields joined rows keep for the phases after `WHERE`.
     output: Option<ChainOutput>,
+    #[cfg(any(test, feature = "transport-test-hooks"))]
+    retry_probe: Option<JoinRetryProbe>,
 }
 
 impl<'a> Chain<'a> {
@@ -393,6 +398,8 @@ impl<'a> Chain<'a> {
             anchor,
             probes,
             output: None,
+            #[cfg(any(test, feature = "transport-test-hooks"))]
+            retry_probe: None,
         })
     }
 
@@ -652,6 +659,10 @@ fn execute_driver(
     let mut output = JoinRows::with_combiner(env.controls, combiner(chain.output.as_ref()))?;
     let mut counts = ReadCounts::default();
     let mut consume = |row: BatchRow| {
+        #[cfg(any(test, feature = "transport-test-hooks"))]
+        if let Some(probe) = &chain.retry_probe {
+            probe.before_next_row(env.controls, output.len())?;
+        }
         let probes = chain.probes.as_slice();
         match &mut traversal {
             Traversal::Paths(directories) => {
@@ -782,6 +793,11 @@ impl Chain<'_> {
         #[cfg(test)]
         let _pressure = control_tests::at(env.controls, control_tests::Step::Retry)?;
         env.controls.check_interruption()?;
+        #[cfg(any(test, feature = "transport-test-hooks"))]
+        if let Some(probe) = &self.retry_probe {
+            probe.before_retry(env.controls);
+            env.controls.check_interruption()?;
+        }
         Ok(())
     }
 
@@ -803,6 +819,10 @@ impl Chain<'_> {
         let mut reuse_started = self.probes.iter().any(Probe::unique_key).then_some(false);
         if reuse_started.is_none() && self.optional_anchor().is_none() {
             return self.try_driver(env, plan, &mut locators, None);
+        }
+        #[cfg(any(test, feature = "transport-test-hooks"))]
+        {
+            self.retry_probe = take_join_retry_probe(env.cassie);
         }
 
         // Each serial attempt owns its IDs, optional probe directories and

@@ -10,6 +10,9 @@ use crate::app::Cassie;
 use crate::runtime::RuntimeState;
 use cassie_runtime::controls::QueryExecutionControls;
 
+mod join_retry;
+pub use join_retry::{at_next_join_retry, JoinRetryArm, JoinRetryEvent};
+pub(crate) use join_retry::{take_join_retry_probe, JoinRetryProbe};
 mod page_pause;
 pub use page_pause::at_next_cursor_page;
 pub(crate) use page_pause::before_cursor_page;

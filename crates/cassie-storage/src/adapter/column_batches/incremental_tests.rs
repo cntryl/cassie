@@ -245,7 +245,7 @@ fn should_repopulate_an_empty_column_index_incrementally() {
     let after = manifest(&midge);
 
     // Assert
-    assert!(empty.segments.is_empty());
+    assert_eq!(empty.segments, [] as [super::ColumnBatchSegmentMeta; 0]);
     assert_eq!(empty.source_row_count, 0);
     assert_eq!(metric(&midge, "full_rebuilds"), rebuilds);
     assert_eq!(after.source_row_count, 1);
@@ -293,7 +293,7 @@ fn should_preserve_same_generation_replacement_column_debt() {
     let generation = midge.collection_generation(COLLECTION).unwrap();
     BEFORE_COLUMN_PUBLISH.with(|slot| {
         slot.replace(Some(Box::new(move |midge| {
-            replace_debt_with_legacy_format(midge, generation)
+            replace_debt_with_legacy_format(midge, generation);
         })));
     });
 

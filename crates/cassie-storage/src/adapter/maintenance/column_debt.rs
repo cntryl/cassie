@@ -68,23 +68,19 @@ impl ColumnChanges {
 
     fn extend(
         schema: &RowSchema,
-        previous: Option<Self>,
+        previous: Option<&Self>,
         generation: u64,
         new_ids: &[String],
     ) -> Option<Self> {
         if new_ids.is_empty() || schema.relation_id == 0 {
             return None;
         }
-        let base_generation = previous
-            .as_ref()
-            .map_or(generation.checked_sub(1)?, |previous| {
-                previous.base_generation
-            });
+        let base_generation = previous.map_or(generation.checked_sub(1)?, |previous| {
+            previous.base_generation
+        });
         let mut ids = BTreeSet::new();
         let mut bytes = 0usize;
-        let old_ids = previous
-            .as_ref()
-            .map_or(&[][..], |previous| previous.ids.as_slice());
+        let old_ids = previous.map_or(&[][..], |previous| previous.ids.as_slice());
         for id in old_ids.iter().chain(new_ids) {
             if ids.insert(id.as_str()) {
                 bytes = bytes.checked_add(id.len())?;
@@ -118,7 +114,7 @@ impl Midge {
                 .checked_sub(1)
                 .and_then(|prior| ColumnChanges::from_debt(raw, collection, prior, &schema))
                 .and_then(|prior| {
-                    ColumnChanges::extend(&schema, Some(prior), generation, changed_ids)
+                    ColumnChanges::extend(&schema, Some(&prior), generation, changed_ids)
                 }),
             None => ColumnChanges::extend(&schema, None, generation, changed_ids),
         };

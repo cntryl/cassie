@@ -6,6 +6,7 @@ use std::collections::{HashMap, VecDeque};
 
 use cassie_runtime::CassieError;
 
+use super::bulk_ingest::CopyIngestOptions;
 use super::{Cassie, CassieSession};
 use crate::catalog::{SequenceError, SequenceMeta};
 use cassie_storage::adapter::Midge;
@@ -54,6 +55,12 @@ impl SequenceBlocks {
             });
             Some(Self(()))
         })
+    }
+
+    /// The same for the rows of a `COPY`. With a `DEFAULT` marker, the number of
+    /// values is not known.
+    pub(super) fn for_copy(rows: usize, options: &CopyIngestOptions<'_>) -> Option<Self> {
+        Self::start(options.default_marker.map_or(rows, |_| 1))
     }
 
     /// Tells how many rows are left, the current one included.

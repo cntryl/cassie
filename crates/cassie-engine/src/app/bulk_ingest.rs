@@ -2,6 +2,7 @@ use cassie_storage::adapter::QueryStorageRequest;
 use std::collections::BTreeSet;
 use std::time::Instant;
 
+use super::sequence_blocks::SequenceBlocks;
 use super::{Cassie, CassieSession, StatementMutationBatch, Uuid};
 use crate::sql::ast::CopyStatement;
 use crate::types::DataType;
@@ -392,11 +393,9 @@ impl Cassie {
 
         validate_copy_default_markers(&statement.table, columns, &rows, options, self)?;
         let row_count = rows.len();
-        let _sequence_blocks = super::sequence_blocks::SequenceBlocks::start(
-            options.default_marker.map_or(row_count, |_| 1),
-        );
+        let _blocks = SequenceBlocks::for_copy(row_count, &options);
         for (row_index, row) in rows.into_iter().enumerate() {
-            super::sequence_blocks::SequenceBlocks::rows_left(row_count - row_index);
+            SequenceBlocks::rows_left(row_count - row_index);
             check_copy_cancellation(cancellation)?;
             let input = match convert_copy_row(columns, row, row_index + 1, options, controls)? {
                 CopyRowOutcome::Accepted(input) => input,

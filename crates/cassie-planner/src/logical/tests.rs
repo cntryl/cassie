@@ -5,6 +5,30 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct RuntimeAttachment(u8);
 
+/// Refs #2546.
+#[test]
+fn should_require_standalone_owner_confirmation() {
+    // Arrange
+    let standalone = cassie_sql::parse_statement("ALTER TABLE items OWNER TO root")
+        .expect("parse owner confirmation")
+        .statement;
+    let mut nested = standalone.clone();
+    let QueryStatement::AlterTable(statement) = &mut nested else {
+        panic!("expected ALTER TABLE statement");
+    };
+    statement.operation = cassie_sql::ast::AlterTableOperation::Multiple {
+        operations: vec![statement.operation.clone()],
+    };
+
+    // Act
+    let standalone_plan = plan(&standalone);
+    let nested_plan = plan(&nested);
+
+    // Assert
+    assert!(standalone_plan.is_ok());
+    assert!(matches!(nested_plan, Err(LogicalPlanError::Unsupported(_))));
+}
+
 #[test]
 fn should_preserve_generic_attachment_shape_when_constructing_a_plan() {
     // Arrange

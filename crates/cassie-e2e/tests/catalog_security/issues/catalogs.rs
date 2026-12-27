@@ -80,6 +80,41 @@ fn should_validate_restore_owner_confirmation_targets() {
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2546.
+#[test]
+fn should_emit_restore_owner_skip_notices_for_missing_relations() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA restore_scope",
+        "CREATE SEQUENCE restore_scope.owner_probe_present",
+        "SET search_path TO restore_scope",
+    ]);
+    let missing = r#"NOTICE 00000: relation "owner_probe_absent" does not exist, skipping"#;
+    let script = [
+        sql("ALTER TABLE IF EXISTS owner_probe_absent OWNER TO absent_role")
+            .notifies(missing)
+            .completes("ALTER TABLE"),
+        sql("ALTER VIEW IF EXISTS owner_probe_absent OWNER TO absent_role")
+            .notifies(missing)
+            .completes("ALTER VIEW"),
+        sql("ALTER SEQUENCE IF EXISTS owner_probe_absent OWNER TO absent_role")
+            .notifies(missing)
+            .completes("ALTER SEQUENCE"),
+        sql("ALTER TABLE IF EXISTS owner_probe_present OWNER TO root")
+            .checks_notices()
+            .completes("ALTER TABLE"),
+        sql("ALTER SEQUENCE IF EXISTS owner_probe_present OWNER TO root")
+            .checks_notices()
+            .completes("ALTER SEQUENCE"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 /// Refs #2161.
 #[test]
 fn should_hide_the_internal_table_of_a_materialized_view() {

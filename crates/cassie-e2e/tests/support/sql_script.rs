@@ -184,9 +184,15 @@ impl Step {
 
     /// Expects this notice or warning, as `NOTICE 00000: message`.
     #[must_use]
-    pub fn notifies(mut self, notice: &str) -> Self {
+    pub fn notifies(self, notice: &str) -> Self {
+        self.checks_notices().expect(notice.to_owned())
+    }
+
+    /// Includes notices and warnings in the response comparison.
+    #[must_use]
+    pub fn checks_notices(mut self) -> Self {
         self.details.push(Detail::Notices);
-        self.expect(notice.to_owned())
+        self
     }
 
     /// Expects these column names in the row description.

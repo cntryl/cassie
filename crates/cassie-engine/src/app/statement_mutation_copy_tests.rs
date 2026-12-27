@@ -87,7 +87,14 @@ fn should_publish_acknowledged_copy_epoch_before_unavailable_finishing() {
         cassie.runtime.data_epoch(),
         cassie.midge.data_epoch().expect("source epoch")
     );
-    assert!(cassie.catalog.get_cardinality_stats(&table).is_none());
+    // The planner's row count moves with the commit, not with the finish.
+    assert_eq!(
+        cassie
+            .catalog
+            .get_cardinality_stats(&table)
+            .map(|stats| stats.row_count),
+        Some(2)
+    );
     assert!(cassie
         .midge
         .get_cardinality_stats(&table)

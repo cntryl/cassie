@@ -15,6 +15,28 @@ incomplete state, invalid list bounds, unsupported training versions, and public
 manifest publication, proves the partial training remains unpublished, retries successfully, and
 proves deletion removes normalized-vector and membership sidecars.
 
+## Decision To Keep IVFFlat
+
+Measured on 2026-12-27 for #2043, once, on a development machine with a debug-profile
+build and local storage. This is not release evidence. The table has 100,000 clustered
+vectors with 64 dimensions, L2 distance, top 20, 20 queries and 316 lists.
+
+| Search | Median | Recall@20 |
+| --- | ---: | ---: |
+| Exact | 42 ms | 1.000 |
+| IVFFlat, 1 probe | 7 ms | 0.583 |
+| IVFFlat, 4 probes | 14 ms | 0.965 |
+| IVFFlat, 12 probes | 43 ms | 1.000 |
+| HNSW, defaults | 13 ms | 1.000 |
+
+IVFFlat stays: with 4 probes it takes a third of the time of an exact search, and it
+builds in 4.5 s where HNSW needs 13.8 s. An earlier run (#1365) had found it 37 times
+slower than an exact search. HNSW is the better choice when search time matters most.
+
+After 4,759 rows were added in seven batches to 20,000 rows (141 lists, 8 probes),
+recall@20 was 0.983 and 0.965 in two runs. A fresh build of the same rows had 0.985 and
+0.998. The centroids depend on the row ids, so the values differ from run to run.
+
 ## Representative Matrix
 
 All representative fixtures use the deterministic modular three-dimensional `bench_documents`

@@ -444,7 +444,9 @@ Current IVFFlat support:
   Changed collection batches commit normalized-vector sidecars and training state together.
 - SQL and REST top-k searches over compatible L2 vector-distance shapes probe trained lists, then
   fetch row vectors and re-rank exactly before returning visible rows.
-- Document writes and deletes refresh IVFFlat training state for affected collections. IVFFlat
+- Document writes and deletes move the changed rows between the IVFFlat lists. The index is
+  trained again as the table grows; see
+  [IVFFlat write maintenance](vector-index-publication.md#ivfflat-write-maintenance). IVFFlat
   implements the declared candidate-selection and source-row reranking contract;
   unsupported shapes fall back to the exact row/vector path. Candidate exhaustion, resource
   bounds and recall retain their [Performance Contracts](performance-contracts.md) requirements.

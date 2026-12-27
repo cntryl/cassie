@@ -147,11 +147,28 @@ where
             .map(|node| (node.vector.clone(), node.magnitude)))
     }
 
+    /// Number of records that changed since the last [`Self::take_changes`].
+    #[must_use]
+    pub fn changed_nodes(&self) -> usize {
+        self.dirty.len()
+    }
+
+    /// Number of records that the run keeps in memory.
+    #[must_use]
+    pub fn cached_nodes(&self) -> usize {
+        self.cache.len()
+    }
+
     /// Ends the run and returns what must be written.
-    pub fn finish(self) -> MaintainedGraph {
+    pub fn finish(mut self) -> MaintainedGraph {
+        self.take_changes()
+    }
+
+    /// Returns what must be written so far. The run continues from there.
+    pub fn take_changes(&mut self) -> MaintainedGraph {
         let mut puts = Vec::new();
         let mut deletes = Vec::new();
-        for id in self.dirty {
+        for id in std::mem::take(&mut self.dirty) {
             match self.cache.get(&id) {
                 Some(Some(node)) => puts.push(node.clone()),
                 _ => deletes.push(id),
@@ -160,11 +177,11 @@ where
         MaintainedGraph {
             puts,
             deletes,
-            entry_point: self.entry_point,
+            entry_point: self.entry_point.clone(),
             max_layer: self.max_layer,
             row_count: self.row_count,
             source_fingerprint: self.source_fingerprint,
-            nodes_read: self.nodes_read,
+            nodes_read: std::mem::take(&mut self.nodes_read),
             layer_counts: self.layer_counts,
         }
     }

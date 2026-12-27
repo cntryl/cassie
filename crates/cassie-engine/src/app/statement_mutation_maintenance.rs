@@ -8,7 +8,9 @@ use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
 impl Cassie {
-    pub(super) fn invalidate_acknowledged_copy_hints(&self, committed: &CommittedWriteBatch) {
+    /// Counts the rows of a committed COPY for the planner, also when the work
+    /// that follows the commit is canceled.
+    pub(super) fn count_acknowledged_copy_rows(&self, committed: &CommittedWriteBatch) {
         // A known source commit has already published its epoch. This small
         // ownership check cannot be skipped by canceled ancillary controls.
         let _catalog = self.catalog_publication.read();
@@ -21,7 +23,8 @@ impl Cassie {
             for changed in &committed.changed_collections {
                 match self.midge.current_row_schema_identity(&changed.collection) {
                     Ok(Some(identity)) if identity == changed.relation_id => {
-                        self.catalog.clear_cardinality_stats(&changed.collection);
+                        self.catalog
+                            .adjust_row_cardinality(&changed.collection, changed.row_delta);
                     }
                     Ok(_) => {}
                     Err(_) => self.runtime.record_cardinality_unavailable(),
@@ -70,8 +73,10 @@ impl Cassie {
                 }
                 // Field and index statistics keep their sampled row count,
                 // so readers that compare it with this count see them as stale.
-                self.catalog
-                    .adjust_row_cardinality(collection, committed.row_delta);
+                if !copy_finish {
+                    self.catalog
+                        .adjust_row_cardinality(collection, committed.row_delta);
+                }
                 // A load in batches reads the table again each time it has
                 // doubled, not after each batch.
                 if copy_finish && self.catalog.has_outgrown_statistics(collection) {

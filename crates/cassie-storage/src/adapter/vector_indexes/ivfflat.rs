@@ -8,6 +8,8 @@ use super::{
 use crate::adapter::{StorageRequestContext, UnrepairedIndex};
 use std::collections::BTreeMap;
 
+#[path = "ivfflat/maintain.rs"]
+mod maintain;
 #[path = "ivfflat/restart.rs"]
 pub(super) mod restart;
 pub(super) use restart::visit_source_vectors;

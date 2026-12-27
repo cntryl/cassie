@@ -18,8 +18,14 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+#[path = "incremental/steps.rs"]
+mod steps;
+
+use steps::{steps_are_cheaper, HnswSteps};
+
 use super::codec::{
-    decode_hnsw_node, decode_vector_index_state, encode_hnsw_node, PersistedHnswManifest,
+    decode_hnsw_node, decode_vector_index_state, encode_hnsw_node, encode_vector_index_state,
+    PersistedHnswManifest, PersistedVectorIndexState,
 };
 use super::vector_retrieval::HnswSourceSummary;
 use super::{
@@ -33,16 +39,16 @@ use crate::vector::hnsw::{
     HNSW_GRAPH_VERSION,
 };
 
-/// Largest number of documents one commit maintains node by node. A larger
-/// batch is repaired like a damaged graph, because inserting thousands of nodes
-/// one by one costs more than rebuilding and cannot fit one transaction.
+/// Largest number of documents one commit maintains inside its transaction. A
+/// larger batch is applied after the commit in steps, or by a full rebuild when
+/// that is cheaper.
 const INCREMENTAL_DOCUMENT_LIMIT: usize = 128;
 
 /// Largest estimated rebuilt graph a commit writes inside its own
 /// transaction. A larger one is rebuilt after the commit.
 const IN_COMMIT_REBUILD_MAX_BYTES: usize = 256 * 1024;
 
-type Deltas = [(String, Option<NormalizedVectorRecord>)];
+pub(super) type Deltas = [(String, Option<NormalizedVectorRecord>)];
 
 /// Maintenance-only extension of the JSON summary. Ordinary index reads still
 /// decode the unchanged three source fields, as do older releases.
@@ -127,6 +133,8 @@ pub(in crate::adapter) struct DeferredVectorRebuild {
     collection: String,
     field: String,
     generation: u64,
+    /// The changes that the index lacks. Without them it is built again.
+    steps: Option<Box<HnswSteps>>,
 }
 
 /// Maintenance a batch staged, applied to the metrics only once it commits.
@@ -144,9 +152,65 @@ pub(in crate::adapter) struct VectorBatchWork {
     pub(in crate::adapter) write_memory: Vec<QueryMemoryReservation>,
 }
 
+/// Loads the nodes that the maintenance of a stored graph visits.
+type NodeLoader<'a> = Box<
+    dyn FnMut(&str) -> Result<Option<crate::embeddings::HnswGraphNode>, MaintainError<CassieError>>
+        + 'a,
+>;
+
+/// Starts the maintenance of the graph that `reader` has.
+fn graph_maintainer<'a>(
+    reader: &'a AdapterTransaction,
+    (relation_id, field_id): (u64, u32),
+    index: &VectorIndexRecord,
+    manifest: &PersistedHnswManifest,
+    layer_counts: Option<HnswLayerCounts>,
+) -> GraphMaintainer<NodeLoader<'a>, CassieError> {
+    let load: NodeLoader<'a> = Box::new(move |id: &str| {
+        let key = key_encoding::hnsw_graph_node_key(relation_id, field_id, id);
+        let Some(raw) = reader
+            .get(&key)
+            .map_err(CassieError::from)
+            .map_err(MaintainError::Store)?
+        else {
+            return Ok(None);
+        };
+        decode_hnsw_node(&raw, id)
+            .map(Some)
+            .map_err(|_| MaintainError::<CassieError>::Inconsistent("invalid-node"))
+    });
+    GraphMaintainer::new(
+        MaintainerSeed {
+            entry_point: manifest.entry_point.clone(),
+            max_layer: manifest.max_layer,
+            row_count: manifest.row_count,
+            source_fingerprint: manifest.source_fingerprint,
+            metric: manifest.metric,
+            options: index.metadata.hnsw.clone().unwrap_or_default(),
+        },
+        load,
+    )
+    .with_layer_counts(layer_counts)
+}
+
+fn update_manifest(
+    manifest: &mut PersistedHnswManifest,
+    maintained: &crate::vector::hnsw::MaintainedGraph,
+) {
+    manifest.version = HNSW_GRAPH_VERSION;
+    manifest.source_fingerprint = maintained.source_fingerprint;
+    manifest.row_count = maintained.row_count;
+    manifest.entry_point.clone_from(&maintained.entry_point);
+    manifest.max_layer = maintained.max_layer;
+}
+
 enum Incremental {
     Applied(VectorMaintenanceTally),
-    Rebuild { rows_hint: Option<usize> },
+    Rebuild {
+        rows_hint: Option<usize>,
+    },
+    /// Too much for one transaction, but cheaper than a full rebuild.
+    Steps(Box<HnswSteps>),
 }
 
 impl Midge {
@@ -182,7 +246,7 @@ impl Midge {
     }
 
     /// The complete eligible population of `index` after `deltas` apply.
-    fn vector_population_after(
+    pub(super) fn vector_population_after(
         &self,
         index: &VectorIndexRecord,
         deltas: &Deltas,
@@ -218,32 +282,13 @@ impl Midge {
                     deltas,
                     (target_generation, outcome),
                 )?,
-                VectorIndexType::IvfFlat => {
-                    let records = self.vector_population_after(index, deltas)?;
-                    let state = VectorIndexState {
-                        built_generation: 0,
-                        hnsw_graph: None,
-                        ivfflat_training: Some(Self::build_ivfflat_training_from_records(
-                            index, &records,
-                        )),
-                    };
-                    Self::write_vector_index_state_to_tx(
-                        tx,
-                        row_schema.relation_id,
-                        field_id,
-                        &state,
-                    )?;
-                    if let Some(training) = state.ivfflat_training.as_ref() {
-                        Self::write_vector_source_summary_to_tx(
-                            tx,
-                            row_schema.relation_id,
-                            field_id,
-                            0,
-                            training.source_fingerprint,
-                            training.row_count,
-                        )?;
-                    }
-                }
+                VectorIndexType::IvfFlat => self.maintain_ivfflat_in_tx(
+                    tx,
+                    (row_schema.relation_id, field_id),
+                    index,
+                    deltas,
+                    target_generation,
+                )?,
                 VectorIndexType::BruteForce => {}
             }
         }
@@ -258,20 +303,17 @@ impl Midge {
         deltas: &Deltas,
         (target_generation, outcome): (u64, &mut VectorMaintenanceOutcome),
     ) -> Result<(), CassieError> {
-        let rows_hint = match Self::apply_hnsw_deltas(tx, ids, index, deltas, target_generation)? {
-            Incremental::Applied(tally) => {
-                outcome.tallies.push(tally);
-                return Ok(());
-            }
-            Incremental::Rebuild { rows_hint } => rows_hint,
-        };
+        let (rows_hint, steps) =
+            match Self::apply_hnsw_deltas(tx, ids, index, deltas, target_generation)? {
+                Incremental::Applied(tally) => {
+                    outcome.tallies.push(tally);
+                    return Ok(());
+                }
+                Incremental::Rebuild { rows_hint } => (rows_hint, None),
+                Incremental::Steps(steps) => (Some(steps.row_count()), Some(steps)),
+            };
         let options = index.metadata.hnsw.clone().unwrap_or_default();
-        let node_bytes = index
-            .metadata
-            .dimensions
-            .saturating_mul(4)
-            .saturating_add(options.m.saturating_mul(32))
-            .saturating_add(256);
+        let node_bytes = steps::estimated_node_bytes(index.metadata.dimensions, options.m);
         let too_large = |rows: usize| rows.saturating_mul(node_bytes) > IN_COMMIT_REBUILD_MAX_BYTES;
         let records = if rows_hint.is_some_and(|rows| too_large(rows.saturating_add(deltas.len())))
         {
@@ -291,6 +333,7 @@ impl Midge {
                 collection: index.collection.clone(),
                 field: index.field.clone(),
                 generation: target_generation,
+                steps,
             });
             return Ok(());
         };
@@ -364,39 +407,24 @@ impl Midge {
         let current = manifest.version == HNSW_GRAPH_VERSION
             && manifest.metric == index.metadata.metric
             && manifest.dimensions == index.metadata.dimensions;
-        if !current || deltas.len() > INCREMENTAL_DOCUMENT_LIMIT {
+        let is_large = deltas.len() > INCREMENTAL_DOCUMENT_LIMIT;
+        if !current || is_large && !steps_are_cheaper(deltas.len(), manifest.row_count) {
             return Ok(Incremental::Rebuild { rows_hint });
         }
         let ids = (relation_id, field_id);
         let layer_counts =
             HnswMaintenanceSummary::load_layer_counts(tx, ids, generation, &manifest)?;
+        if is_large {
+            return Ok(Incremental::Steps(Box::new(HnswSteps {
+                index: index.clone(),
+                ids,
+                manifest,
+                layer_counts,
+                deltas: deltas.to_vec(),
+            })));
+        }
         let (maintained, documents) = {
-            let reader: &AdapterTransaction = tx;
-            let mut maintainer = GraphMaintainer::new(
-                MaintainerSeed {
-                    entry_point: manifest.entry_point.clone(),
-                    max_layer: manifest.max_layer,
-                    row_count: manifest.row_count,
-                    source_fingerprint: manifest.source_fingerprint,
-                    metric: manifest.metric,
-                    options: index.metadata.hnsw.clone().unwrap_or_default(),
-                },
-                |id| {
-                    let key =
-                        super::super::key_encoding::hnsw_graph_node_key(relation_id, field_id, id);
-                    let Some(raw) = reader
-                        .get(&key)
-                        .map_err(CassieError::from)
-                        .map_err(MaintainError::Store)?
-                    else {
-                        return Ok(None);
-                    };
-                    decode_hnsw_node(&raw, id)
-                        .map(Some)
-                        .map_err(|_| MaintainError::<CassieError>::Inconsistent("invalid-node"))
-                },
-            )
-            .with_layer_counts(layer_counts);
+            let mut maintainer = graph_maintainer(tx, ids, index, &manifest, layer_counts);
             match Self::apply_deltas_to_maintainer(&mut maintainer, deltas) {
                 Ok(documents) => (maintainer.finish(), documents),
                 Err(MaintainError::Inconsistent(reason)) => {
@@ -418,60 +446,71 @@ impl Midge {
             nodes_deleted: maintained.deletes.len(),
             full_rebuild: false,
         };
-        Self::write_maintained_graph(tx, ids, &manifest, maintained)?;
+        Self::write_maintained_graph(tx, ids, &manifest, &maintained)?;
         Ok(Incremental::Applied(tally))
     }
 
     /// Stages the changed nodes and the new manifest and summary.
     fn write_maintained_graph(
         tx: &mut crate::adapter::AdapterTransaction,
-        (relation_id, field_id): (u64, u32),
+        ids: (u64, u32),
         manifest: &PersistedHnswManifest,
-        maintained: crate::vector::hnsw::MaintainedGraph,
+        maintained: &crate::vector::hnsw::MaintainedGraph,
+    ) -> Result<(), CassieError> {
+        Self::stage_changed_nodes(tx, ids, maintained)?;
+        let mut manifest = manifest.clone();
+        update_manifest(&mut manifest, maintained);
+        Self::stage_graph_header(tx, ids, (0, manifest), maintained.layer_counts)?;
+        check_document_write_failure_point(DocumentWriteFailurePoint::VectorState)
+    }
+
+    fn stage_changed_nodes(
+        tx: &mut AdapterTransaction,
+        (relation_id, field_id): (u64, u32),
+        maintained: &crate::vector::hnsw::MaintainedGraph,
     ) -> Result<(), CassieError> {
         for node in &maintained.puts {
             tx.put(
-                super::super::key_encoding::hnsw_graph_node_key(relation_id, field_id, &node.id),
+                key_encoding::hnsw_graph_node_key(relation_id, field_id, &node.id),
                 encode_hnsw_node(node)?,
                 None,
             )
             .map_err(CassieError::from)?;
         }
         for id in &maintained.deletes {
-            tx.delete(super::super::key_encoding::hnsw_graph_node_key(
-                relation_id,
-                field_id,
-                id,
-            ))
-            .map_err(CassieError::from)?;
+            tx.delete(key_encoding::hnsw_graph_node_key(relation_id, field_id, id))
+                .map_err(CassieError::from)?;
         }
-        let header = HnswGraphState {
-            version: HNSW_GRAPH_VERSION,
-            source_fingerprint: maintained.source_fingerprint,
-            row_count: maintained.row_count,
-            dimensions: manifest.dimensions,
-            metric: manifest.metric,
-            entry_point: maintained.entry_point,
-            max_layer: maintained.max_layer,
-            nodes: Vec::new(),
+        Ok(())
+    }
+
+    /// Stages the manifest that makes the graph usable, and its summary.
+    fn stage_graph_header(
+        tx: &mut AdapterTransaction,
+        (relation_id, field_id): (u64, u32),
+        (built_generation, manifest): (u64, PersistedHnswManifest),
+        hnsw_layer_counts: Option<HnswLayerCounts>,
+    ) -> Result<(), CassieError> {
+        let summary = HnswMaintenanceSummary {
+            source: HnswSourceSummary {
+                built_generation,
+                source_fingerprint: manifest.source_fingerprint,
+                row_count: manifest.row_count,
+            },
+            hnsw_layer_counts,
         };
-        let state = VectorIndexState {
-            built_generation: 0,
-            hnsw_graph: Some(header),
+        let state = PersistedVectorIndexState {
+            built_generation,
+            hnsw_graph: Some(manifest),
             ivfflat_training: None,
         };
-        Self::write_vector_index_manifest_to_tx(tx, relation_id, field_id, &state)?;
-        HnswMaintenanceSummary {
-            source: HnswSourceSummary {
-                built_generation: 0,
-                source_fingerprint: maintained.source_fingerprint,
-                row_count: maintained.row_count,
-            },
-            hnsw_layer_counts: maintained.layer_counts,
-        }
-        .stage(tx, (relation_id, field_id))?;
-        check_document_write_failure_point(DocumentWriteFailurePoint::VectorState)?;
-        Ok(())
+        tx.put(
+            Self::vector_index_state_key(relation_id, field_id),
+            encode_vector_index_state(&state)?,
+            None,
+        )
+        .map_err(CassieError::from)?;
+        summary.stage(tx, (relation_id, field_id))
     }
 
     fn apply_deltas_to_maintainer<L>(
@@ -543,6 +582,10 @@ impl Midge {
             self.vector_index_maintenance_metrics.record_commit(tally);
         }
         for deferred in &outcome.deferred {
+            if let Some(tally) = self.apply_deferred_steps(deferred) {
+                self.vector_index_maintenance_metrics.record_commit(&tally);
+                continue;
+            }
             self.vector_index_maintenance_metrics.record_deferred();
             self.repair_vector_maintenance_debt(
                 &deferred.collection,

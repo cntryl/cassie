@@ -320,7 +320,7 @@ impl Cassie {
             BTreeMap::from([(collection.to_owned(), report)]),
             false,
         );
-        self.invalidate_acknowledged_copy_hints(&committed);
+        self.count_acknowledged_copy_rows(&committed);
         committed.copy_finish = true;
         self.finish_staged_write_batches(committed, controls);
     }

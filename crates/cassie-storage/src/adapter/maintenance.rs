@@ -8,7 +8,7 @@ pub(super) use hash_debt::ObservedHashDebt;
 #[cfg(feature = "replay-benchmark-observation")]
 use super::native_metrics::HashCommitStage;
 use super::transactions::{ExpectedStorageValue, HashStageTransaction};
-use super::verification::{BufferedSqlHashFinish, HashDebtCleanup, HashRefreshError};
+use super::verification::{BufferedHashFinish, HashDebtCleanup, HashRefreshError};
 
 use super::{
     check_column_batch_maintenance_failure_point, check_projection_hash_maintenance_failure_point,
@@ -291,33 +291,64 @@ impl Midge {
         let _source = super::commit_source::CommitSourceScope::enter(
             super::commit_source::CommitSource::HashMaintenance,
         );
-        let gate = replayable_relation.map(|_| self.collection_write_gate(collection));
+        let native_buffered = !self.has_staged_transactional_ddl_scope()
+            && self.write_options_buffered().policy() == cntryl_midge::DurabilityPolicy::Buffered;
+        let gate = native_buffered.then(|| self.collection_write_gate(collection));
         let _guard = gate.as_ref().map(|gate| gate.lock());
-        let finish = if let Some(relation) = replayable_relation {
+        let finish = if native_buffered {
             let tx = self.begin_data_readonly_tx_for(collection)?;
             if Self::load_collection_generation_from_tx(&tx, collection)? != target_generation {
                 return Ok(());
             }
-            let Some(debt) = ObservedHashDebt::read(&tx, collection, target_generation)? else {
-                // Another finisher has already published these rows.
-                return Ok(());
-            };
-            Some(BufferedSqlHashFinish {
-                relation,
-                debt: Some(debt),
-            })
+            match ObservedHashDebt::read(&tx, collection, target_generation)? {
+                Some(debt) => {
+                    // Direct maintenance must never clear an opaque or differently owned marker.
+                    if replayable_relation.is_none() && debt.owned_bytes().is_none() {
+                        return Ok(());
+                    }
+                    let relation = match replayable_relation {
+                        Some(relation) => relation,
+                        None => {
+                            Self::load_row_schema_from_tx(&tx, collection)?
+                                .ok_or_else(|| {
+                                    CassieError::CollectionNotFound(collection.to_owned())
+                                })?
+                                .relation_id
+                        }
+                    };
+                    Some(BufferedHashFinish {
+                        relation,
+                        coalesce: replayable_relation.is_some(),
+                        debt: Some(debt),
+                    })
+                }
+                // Another SQL finisher has already published these rows.
+                None if replayable_relation.is_some() => return Ok(()),
+                None => None,
+            }
         } else {
             None
         };
         let refresh = check_projection_hash_maintenance_failure_point()
             .map_err(HashRefreshError::from)
             .and_then(|()| {
-                self.refresh_projection_hashes_after_write_inner(collection, row_delta, finish)
+                self.refresh_projection_hashes_after_write_inner(
+                    collection,
+                    row_delta,
+                    finish.as_ref(),
+                )
             });
         match refresh {
-            Ok(HashDebtCleanup::Separate) => {
-                self.clear_maintenance_debt(collection, PROJECTION_HASH_ARTIFACT, target_generation)
-            }
+            Ok(HashDebtCleanup::Separate) => self.clear_maintenance_debt_inner(
+                collection,
+                PROJECTION_HASH_ARTIFACT,
+                target_generation,
+                false,
+                finish
+                    .as_ref()
+                    .and_then(|finish| finish.debt.as_ref())
+                    .and_then(ObservedHashDebt::owned_bytes),
+            ),
             Ok(HashDebtCleanup::Consumed(marker)) => self.clear_maintenance_debt_inner(
                 collection,
                 PROJECTION_HASH_ARTIFACT,

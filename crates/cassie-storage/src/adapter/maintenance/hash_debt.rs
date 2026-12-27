@@ -96,11 +96,16 @@ impl ObservedHashDebt {
         self.marker.as_ref()?.pending_row_delta
     }
 
+    pub(super) fn owned_bytes(&self) -> Option<&[u8]> {
+        self.marker.as_ref().map(|_| self.raw.as_slice())
+    }
+
     pub(in crate::adapter) fn stage(
         &self,
         tx: &mut HashStageTransaction,
         collection: &str,
         stale: bool,
+        coalesce: bool,
     ) -> Result<HashDebtCleanup, CassieError> {
         let key = Midge::maintenance_debt_key(collection, PROJECTION_HASH_ARTIFACT);
         // Midge also checks the key's sequence, so an identical replacement conflicts.
@@ -109,7 +114,7 @@ impl ObservedHashDebt {
         let Some(marker) = &self.marker else {
             return Ok(HashDebtCleanup::Unmatched);
         };
-        if stale && !marker.overlapping {
+        if stale && (!coalesce || !marker.overlapping) {
             // A primary arriving before the separate clear starts from this
             // published count. Its own delta must not include the old one.
             let consumed = PendingHashDebt {

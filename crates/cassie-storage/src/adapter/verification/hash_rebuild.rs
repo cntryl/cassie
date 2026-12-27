@@ -3,9 +3,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ops::ControlFlow;
 
-use crate::adapter::maintenance::ObservedHashDebt;
 #[cfg(feature = "replay-benchmark-observation")]
 use crate::adapter::native_metrics::HashCommitStage;
+use crate::adapter::{key_encoding, maintenance::ObservedHashDebt};
 
 use super::hash_metadata::{HashChanges, HashPublication};
 use super::storage::{
@@ -19,8 +19,9 @@ use super::{
 
 const EAGER_HASH_REBUILD_ROW_LIMIT: u64 = 512;
 
-pub(in crate::adapter) struct BufferedSqlHashFinish {
+pub(in crate::adapter) struct BufferedHashFinish {
     pub(in crate::adapter) relation: u64,
+    pub(in crate::adapter) coalesce: bool,
     pub(in crate::adapter) debt: Option<ObservedHashDebt>,
 }
 
@@ -90,11 +91,12 @@ impl Midge {
         collection: &str,
         replayable_relation: Option<u64>,
     ) -> Result<RootHashRecord, CassieError> {
-        let finish = replayable_relation.map(|relation| BufferedSqlHashFinish {
+        let finish = replayable_relation.map(|relation| BufferedHashFinish {
             relation,
+            coalesce: true,
             debt: None,
         });
-        self.rebuild_projection_hashes_with_finish(collection, finish)
+        self.rebuild_projection_hashes_with_finish(collection, finish.as_ref())
             .map(|(root, _)| root)
             .map_err(CassieError::from)
     }
@@ -102,16 +104,13 @@ impl Midge {
     fn rebuild_projection_hashes_with_finish(
         &self,
         collection: &str,
-        finish: Option<BufferedSqlHashFinish>,
+        finish: Option<&BufferedHashFinish>,
     ) -> Result<(RootHashRecord, HashDebtCleanup), HashRefreshError> {
         let collection = self.canonical_collection_name(collection);
         let write_gate = self.collection_write_gate(&collection);
         let _write_guard = write_gate.lock();
         let row_schema = self.row_schema(&collection)?;
-        if finish
-            .as_ref()
-            .is_some_and(|finish| finish.relation != row_schema.relation_id)
-        {
+        if finish.is_some_and(|finish| finish.relation != row_schema.relation_id) {
             return Err(CassieError::Execution(
                 "projection relation changed before hash rebuild".to_owned(),
             )
@@ -154,7 +153,7 @@ impl Midge {
             ranges: changed_ranges,
         };
         let contents = (records.as_slice(), ranges.as_slice());
-        if let Some(finish) = &finish {
+        if let Some(finish) = finish {
             // A write that has removed the root leaves nothing to read until this
             // one commit replaces all hashes. A root that is still there goes
             // first, so that a failure cannot leave it beside newer rows.
@@ -180,7 +179,7 @@ impl Midge {
 
         self.store_hash_changes(&collection, &changes)?;
         // Publish the root and metadata after all derived batches are visible.
-        if let Some(finish) = &finish {
+        if let Some(finish) = finish {
             if let Some(cleanup) = self.publish_buffered_hashes(
                 &collection,
                 finish,
@@ -354,10 +353,10 @@ impl Midge {
         &self,
         collection: &str,
         row_delta: i64,
-        finish: Option<BufferedSqlHashFinish>,
+        finish: Option<&BufferedHashFinish>,
     ) -> Result<HashDebtCleanup, HashRefreshError> {
         let metadata = self.projection_metadata(collection)?;
-        let current_rows = if let Some(finish) = &finish {
+        let current_rows = if let Some(finish) = finish {
             let trusted = finish
                 .debt
                 .as_ref()
@@ -386,10 +385,13 @@ impl Midge {
         };
         if current_rows <= EAGER_HASH_REBUILD_ROW_LIMIT {
             return self
-                .rebuild_projection_hashes_with_finish(collection, finish)
+                .rebuild_projection_hashes_with_finish(
+                    collection,
+                    finish.filter(|finish| finish.coalesce),
+                )
                 .map(|(_, cleanup)| cleanup);
         }
-        if let Some(finish) = &finish {
+        if let Some(finish) = finish {
             if let Some(cleanup) = self.publish_buffered_hashes(
                 collection,
                 finish,
@@ -406,8 +408,9 @@ impl Midge {
     /// authoritative row keys on one snapshot without materializing payloads.
     fn count_visible_hash_rows(&self, collection: &str, relation: u64) -> Result<u64, CassieError> {
         let tx = self.begin_data_readonly_tx_for(collection)?;
-        let schema = Self::load_row_schema_from_tx(&tx, collection)?;
-        if schema.is_none_or(|schema| schema.relation_id != relation) {
+        let schema = Self::load_row_schema_from_tx(&tx, collection)?
+            .ok_or_else(|| CassieError::CollectionNotFound(collection.to_owned()))?;
+        if schema.relation_id != relation {
             return Err(CassieError::Execution(
                 "projection relation changed before counting rows".to_owned(),
             ));
@@ -415,16 +418,47 @@ impl Midge {
         let column_store = Self::load_collection_metadata_from_tx(&tx, collection)?
             .is_some_and(|metadata| metadata.storage_mode.uses_column_store_storage());
         let prefix = if column_store {
+            Self::reject_row_store_keys_for_column_authority(&tx, collection, &schema)?;
             Self::column_store_row_prefix(relation)
         } else {
             Self::row_prefix(relation)
         };
-        tx.try_fold_scan(&Query::new().prefix(prefix.into()), 0_u64, |count, _, _| {
+        let increment = |count: u64| {
             let next = count.checked_add(1).ok_or_else(|| {
                 CassieError::ResourceLimit("projection row count exceeds u64".to_owned())
             })?;
             Ok(ControlFlow::Continue(next))
-        })
+        };
+        let rows = tx.try_fold_scan::<_, CassieError>(
+            &Query::new().prefix(prefix.clone().into()),
+            0_u64,
+            |count, key, _| {
+                if key_encoding::has_utf8_suffix_after_prefix(key, &prefix) {
+                    increment(count)
+                } else {
+                    Ok(ControlFlow::Continue(count))
+                }
+            },
+        )?;
+        if column_store {
+            return Ok(rows);
+        }
+        // Modern rows shadow legacy documents. Probe only the matching modern
+        // key and keep no per-row set or decoded payloads.
+        let legacy = Self::doc_prefix(collection);
+        tx.try_fold_scan(
+            &Query::new().prefix(legacy.clone().into()),
+            rows,
+            |count, key, _| {
+                let Some(id) = key_encoding::utf8_suffix_after_prefix(key, &legacy) else {
+                    return Ok(ControlFlow::Continue(count));
+                };
+                if id.is_empty() || tx.get(&Self::row_key(relation, &id))?.is_some() {
+                    return Ok(ControlFlow::Continue(count));
+                }
+                increment(count)
+            },
+        )
     }
 }
 

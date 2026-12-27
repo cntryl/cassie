@@ -13,7 +13,7 @@ mod encoding;
 mod hash_metadata;
 #[path = "verification/hash_rebuild.rs"]
 mod hash_rebuild;
-pub(super) use hash_rebuild::{BufferedSqlHashFinish, HashDebtCleanup, HashRefreshError};
+pub(super) use hash_rebuild::{BufferedHashFinish, HashDebtCleanup, HashRefreshError};
 #[path = "verification/row_record.rs"]
 mod row_record;
 #[path = "verification/snapshot.rs"]

@@ -6,7 +6,7 @@ use crate::adapter::native_metrics::HashCommitStage;
 use crate::adapter::transactions::HashStageTransaction;
 
 use super::{
-    hash_algorithm_metadata, BufferedSqlHashFinish, CassieError, HashDebtCleanup, HashRefreshError,
+    hash_algorithm_metadata, BufferedHashFinish, CassieError, HashDebtCleanup, HashRefreshError,
     Midge, ProjectionMeta, RangeHashRecord, RootHashRecord, RowHashRecord,
 };
 
@@ -152,7 +152,7 @@ impl Midge {
     pub(super) fn publish_buffered_hashes(
         &self,
         collection: &str,
-        finish: &BufferedSqlHashFinish,
+        finish: &BufferedHashFinish,
         publication: HashPublication<'_>,
     ) -> Result<Option<HashDebtCleanup>, HashRefreshError> {
         let tx = self.begin_data_rw_tx_for(collection)?;
@@ -190,10 +190,9 @@ impl Midge {
             .map_err(HashRefreshError::PreserveDebt)?;
         let cleanup = match &finish.debt {
             None => HashDebtCleanup::Separate,
-            Some(debt) if debt.generation == generation => {
-                debt.stage(&mut tx, collection, stale)
-                    .map_err(HashRefreshError::PreserveDebt)?
-            }
+            Some(debt) if debt.generation == generation => debt
+                .stage(&mut tx, collection, stale, finish.coalesce)
+                .map_err(HashRefreshError::PreserveDebt)?,
             Some(_) => {
                 return Err(HashRefreshError::PreserveDebt(CassieError::Execution(
                     "projection generation changed before hash publication".to_owned(),

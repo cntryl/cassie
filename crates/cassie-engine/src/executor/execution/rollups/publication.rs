@@ -6,6 +6,9 @@ use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::time_series_indexes::RollupSourceRead;
 use cassie_storage::adapter::{DocumentWriteBatchOptions, DocumentWriteOp, QueryStorageRequest};
 
+#[cfg(any(test, feature = "transport-test-hooks"))]
+use crate::executor::{observe_rollup_publication, RollupPublicationCheckpoint};
+
 use super::{
     aggregate_data_type, create_rollup_collection, ensure_current_rollup_format, matching, now_ms,
     rollup_payload, rollup_schema, same_rollup_definition, Cassie, FunctionMeta, QueryError,
@@ -41,6 +44,8 @@ pub(super) fn publish_rollup_rows(
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {
     let output_collection = meta.output_collection.clone();
+    #[cfg(any(test, feature = "transport-test-hooks"))]
+    observe_rollup_publication(RollupPublicationCheckpoint::OutputGate, source.generation());
     // Gate only the output. Source writes must keep committing while a
     // publication is in flight; the generation checks mark it stale instead.
     cassie.midge.with_transaction_write_gates(
@@ -92,10 +97,18 @@ fn publish_rollup_rows_gated(
 
     let building = meta.clone();
     let source_generation = source.generation();
-    crate::executor::pause_before_rollup_output_replace(&meta.name, source_generation);
+    #[cfg(any(test, feature = "transport-test-hooks"))]
+    observe_rollup_publication(
+        RollupPublicationCheckpoint::ReplaceOutput,
+        source_generation,
+    );
     controls.check_interruption()?;
     create_rollup_collection(cassie, &meta)?;
-    crate::executor::pause_before_rollup_ready_metadata(&meta.name, source_generation);
+    #[cfg(any(test, feature = "transport-test-hooks"))]
+    observe_rollup_publication(
+        RollupPublicationCheckpoint::ReadyMetadata,
+        source_generation,
+    );
     let generation_after_publication = cassie
         .midge
         .committed_collection_generation(&meta.source_collection)

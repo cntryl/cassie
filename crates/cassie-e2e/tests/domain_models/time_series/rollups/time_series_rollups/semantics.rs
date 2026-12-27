@@ -269,106 +269,152 @@ fn should_not_rewrite_to_a_rollup_after_a_grouped_column_name_is_reused() {
             });
 }
 
+/// Refs #2052.
 #[test]
 fn should_serialize_concurrent_rollup_publication_after_source_change() {
-    // Arrange
-    let _rollup_guard = ROLLUP_FAILPOINT_GUARD.lock().unwrap();
-    let (cassie, source, rollup, initial_generation) = create_rollup_publication_fixture();
-    let updated_generation = initial_generation.saturating_add(1);
+    use cassie::executor::{
+        set_rollup_publication_observer,
+        RollupPublicationCheckpoint::{OutputGate, ReadyMetadata, ReplaceOutput},
+    };
 
-    let first_paused = std::sync::Arc::new(std::sync::Barrier::new(2));
-    let first_resume = std::sync::Arc::new(std::sync::Barrier::new(2));
-    let newer_paused = std::sync::Arc::new(std::sync::Barrier::new(2));
-    let newer_resume = std::sync::Arc::new(std::sync::Barrier::new(2));
-    cassie::executor::set_rollup_publication_before_replace_barriers(
-        Some(rollup.clone()),
-        initial_generation,
-        Some(std::sync::Arc::clone(&first_paused)),
-        Some(std::sync::Arc::clone(&first_resume)),
-    );
-    cassie::executor::set_rollup_publication_before_ready_barriers(
-        Some(rollup.clone()),
-        updated_generation,
-        Some(std::sync::Arc::clone(&newer_paused)),
-        Some(std::sync::Arc::clone(&newer_resume)),
-    );
+    // Arrange
+    let (cassie, source, rollup, initial_generation) = create_rollup_publication_fixture();
+    let updated_generation = initial_generation + 1;
+    let metadata = || cassie.catalog.get_rollup(&rollup).expect("rollup metadata");
+    let output = metadata().output_collection;
+    let output_identity = || {
+        cassie
+            .midge
+            .current_row_schema_identity(&output)
+            .expect("read rollup output identity")
+    };
+    let initial_output = output_identity().expect("initial output");
+    let session = cassie.create_session("verify", None);
+    let query = hourly_query("rollup_publication_events");
+    let read = || cassie.execute_sql(&session, &query, vec![]).unwrap();
 
     // Act
-    let first_cassie = std::sync::Arc::clone(&cassie);
-    let (first_finished_sender, first_finished_receiver) = std::sync::mpsc::channel();
-    let first = std::thread::spawn(move || {
-        let session = first_cassie.create_session("first refresh", None);
-        let result =
-            first_cassie.execute_sql(&session, "REFRESH ROLLUP rollup_publication_hourly", vec![]);
-        first_finished_sender
-            .send(())
-            .expect("signal first refresh completion");
-        result
-    });
-    first_paused.wait();
+    let (first_result, writer_result, unchanged, before_ready, during_ready) = std::thread::scope(
+        |scope| {
+            let (old_replace, pause_old_replace) = rollup_publication_pause();
+            let (new_pinned, pause_new_pinned) = rollup_publication_pause();
+            let (new_ready, pause_new_ready) = rollup_publication_pause();
 
-    let writer_cassie = std::sync::Arc::clone(&cassie);
-    let writer = std::thread::spawn(move || {
-        let session = writer_cassie.create_session("source writer", None);
-        writer_cassie.execute_sql(
-            &session,
-            "INSERT INTO rollup_publication_events VALUES ('a', '2026-01-01T00:15:00Z', 100)",
-            vec![],
-        )
-    });
-    let generation_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while cassie.midge.collection_generation(&source).unwrap() < updated_generation
-        && std::time::Instant::now() < generation_deadline
-    {
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    let observed_generation = cassie.midge.collection_generation(&source).unwrap();
-    if observed_generation < updated_generation {
-        first_resume.wait();
-        let _ = first.join().expect("first refresh thread");
-        let _ = writer.join().expect("source writer thread");
-        panic!("source write did not advance the collection generation");
-    }
+            let engine = &*cassie;
+            let first = scope.spawn(move || {
+                let mut pause = Some(pause_old_replace);
+                set_rollup_publication_observer(move |checkpoint, generation| {
+                    if let Some(pause) = pause.take_if(|_| {
+                        (checkpoint, generation) == (ReplaceOutput, initial_generation)
+                    }) {
+                        pause();
+                    }
+                });
+                let session = engine.create_session("first refresh", None);
+                engine.execute_sql(&session, "REFRESH ROLLUP rollup_publication_hourly", vec![])
+            });
+            old_replace.wait("older refresh reached replacement with fenced Building");
+            let building = metadata();
+            assert_eq!(building.state, RollupState::Building);
 
-    let release_first = std::sync::Arc::clone(&first_resume);
-    let releaser = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(250));
-        release_first.wait();
-    });
-    newer_paused.wait();
-    releaser.join().expect("first refresh release thread");
-    first_finished_receiver
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .expect("older refresh should finish before the newer publication resumes");
-    newer_resume.wait();
-    let first_result = first.join().expect("first refresh thread");
-    let writer_result = writer.join().expect("source writer thread");
-    let session = cassie.create_session("verify", None);
-    let selected = cassie
-        .execute_sql(&session, &hourly_query("rollup_publication_events"), vec![])
-        .unwrap();
-    let metadata = cassie.catalog.get_rollup(&rollup).expect("rollup metadata");
+            let writer = scope.spawn(move || {
+                let mut pinned = Some(pause_new_pinned);
+                let mut ready = Some(pause_new_ready);
+                set_rollup_publication_observer(move |checkpoint, generation| {
+                    let pause = match (checkpoint, generation) {
+                        (OutputGate, observed) if observed == updated_generation => pinned.take(),
+                        (ReadyMetadata, observed) if observed == updated_generation => ready.take(),
+                        _ => None,
+                    };
+                    if let Some(pause) = pause {
+                        pause();
+                    }
+                });
+                let session = engine.create_session("source writer", None);
+                engine.execute_sql(
+                    &session,
+                    "INSERT INTO rollup_publication_events VALUES ('a', '2026-01-01T00:15:00Z', 100)",
+                    vec![],
+                )
+            });
+            new_pinned.wait("newer writer pinned Building before waiting for the output gate");
+            old_replace.release();
+            let first_result = first.join().expect("older refresh thread");
+            let unchanged = metadata() == building && output_identity() == Some(initial_output);
+            let before_ready = read();
+            new_pinned.release();
+            new_ready.wait("newer publication reached the Ready checkpoint");
+            let during_ready = read();
+            new_ready.release();
+            (
+                first_result,
+                writer.join().expect("source writer thread"),
+                unchanged,
+                before_ready,
+                during_ready,
+            )
+        },
+    );
+    let selected = read();
 
     // Assert
     assert!(
         first_result.is_err(),
-        "older refresh should detect the newer source generation"
+        "older refresh must reject the newer source"
     );
     writer_result.expect("source write and maintenance refresh should succeed");
-    assert_eq!(metadata.state, RollupState::Ready);
-    assert_eq!(
-        metadata.refresh_cursor.source_generation,
-        updated_generation
+    assert!(
+        unchanged,
+        "the expired refresh must preserve Building and its existing output"
     );
-    assert_eq!(
-        selected.rows(),
-        vec![vec![
-            Value::String("2026-01-01T00:00:00Z".to_string()),
-            Value::String("a".to_string()),
-            Value::Int64(2),
-            Value::Int64(101),
-        ]]
-    );
+    assert!(metadata().is_fresh(updated_generation));
+    assert!(!cassie.midge.has_rollup_maintenance_debt(&source).unwrap());
+    let expected = [vec![
+        Value::String("2026-01-01T00:00:00Z".to_string()),
+        Value::String("a".to_string()),
+        Value::Int64(2),
+        Value::Int64(101),
+    ]];
+    for result in [before_ready, during_ready, selected] {
+        assert_eq!(result.rows(), &expected);
+    }
+}
+
+const ROLLUP_CHECKPOINT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+struct RollupPublicationPause {
+    reached: std::sync::mpsc::Receiver<()>,
+    resume: std::sync::mpsc::Sender<()>,
+}
+
+impl RollupPublicationPause {
+    fn wait(&self, failure: &str) {
+        self.reached
+            .recv_timeout(ROLLUP_CHECKPOINT_TIMEOUT)
+            .expect(failure);
+    }
+
+    fn release(self) {
+        self.resume.send(()).expect("release rollup checkpoint");
+    }
+}
+
+fn rollup_publication_pause() -> (RollupPublicationPause, impl FnOnce() + Send) {
+    let (reached, observed) = std::sync::mpsc::channel();
+    let (resume, released) = std::sync::mpsc::channel();
+    let wait = move || {
+        if reached.send(()).is_ok() {
+            // A dropped controller also releases this worker during unwinding.
+            let _ = released.recv_timeout(ROLLUP_CHECKPOINT_TIMEOUT * 3);
+        }
+    };
+    (
+        RollupPublicationPause {
+            reached: observed,
+            resume,
+        },
+        wait,
+    )
 }
 
 #[test]

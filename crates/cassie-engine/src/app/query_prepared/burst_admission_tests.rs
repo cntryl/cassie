@@ -170,7 +170,7 @@ fn should_restore_worker_capacity_when_an_assigned_write_is_canceled() {
 
     // Assert
     assert!(matches!(result, Err(CassieError::QueryCanceled)));
-    assert!(readback.rows().is_empty());
+    assert_eq!(readback.rows(), []);
     assert_eq!(cassie.runtime.queued_statement_count(), 0);
     assert_eq!(cassie.runtime.snapshot().runtime.running_queries, 0);
 }

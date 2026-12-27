@@ -150,3 +150,47 @@ pub(super) fn encode_failure(
     .map(Some)
     .map_err(|error| CassieError::Parse(error.to_string()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        encode_failure, ColumnChanges, ColumnDebt, MaintenanceDebt, COLUMN_BATCH_ARTIFACT,
+        MAX_DEBT_BYTES, PROOF_VERSION,
+    };
+
+    /// Refs #2050.
+    #[test]
+    fn should_drop_column_proof_when_failure_metadata_exceeds_the_encoded_cap() {
+        // Arrange
+        let mut marker = ColumnDebt {
+            common: MaintenanceDebt::new("postgres.public.items", COLUMN_BATCH_ARTIFACT, 2),
+            column_changes: Some(ColumnChanges {
+                version: PROOF_VERSION,
+                relation_id: 42,
+                schema_version: 1,
+                base_generation: 1,
+                ids: vec![String::new()],
+            }),
+        };
+        let framing_bytes = serde_json::to_vec(&marker).unwrap().len();
+        marker.column_changes.as_mut().unwrap().ids[0] = "a".repeat(MAX_DEBT_BYTES - framing_bytes);
+        let prior = serde_json::to_vec(&marker).unwrap();
+        assert_eq!(prior.len(), MAX_DEBT_BYTES);
+        marker.common.retry_count = 1;
+        marker.common.last_error =
+            Some("column_batch maintenance failed (details redacted)".into());
+
+        // Act
+        let encoded = encode_failure(marker.common, Some(&prior))
+            .unwrap()
+            .unwrap();
+        let saved: ColumnDebt = serde_json::from_slice(&encoded).unwrap();
+
+        // Assert
+        assert!(encoded.len() <= MAX_DEBT_BYTES);
+        assert!(saved.column_changes.is_none());
+        assert_eq!(saved.common.target_generation, 2);
+        assert_eq!(saved.common.retry_count, 1);
+        assert!(saved.common.last_error.is_some());
+    }
+}

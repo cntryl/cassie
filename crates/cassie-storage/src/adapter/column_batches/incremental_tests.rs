@@ -3,13 +3,17 @@ use std::collections::BTreeMap;
 use cassie_core::types::{DataType, FieldSchema, Schema};
 use serde_json::json;
 
-use super::{ColumnBatchMetadata, ColumnBatchScanDecision, IndexKind, IndexMeta, Midge};
+use super::{
+    CassieError, ColumnBatchMetadata, ColumnBatchScanDecision, ColumnBatchScanFallbackReason,
+    IndexKind, IndexMeta, Midge,
+};
 use crate::adapter::documents::{
     DocumentWriteBatchOptions, DocumentWriteBatchReport, DocumentWriteOp,
 };
 
 const COLLECTION: &str = "public.incremental_column_rows";
 const INDEX: &str = "incremental_body";
+const SECOND_INDEX: &str = "incremental_body_second";
 
 fn seed(midge: &Midge, rows: usize) -> IndexMeta {
     midge
@@ -32,10 +36,14 @@ fn seed(midge: &Midge, rows: usize) -> IndexMeta {
                 .collect(),
         )
         .unwrap();
+    create_index(midge, INDEX)
+}
+
+fn create_index(midge: &Midge, name: &str) -> IndexMeta {
     let index = IndexMeta {
         definition_semantics_version: 1,
         collection: midge.canonical_collection_name(COLLECTION),
-        name: INDEX.to_owned(),
+        name: name.to_owned(),
         field: "body".to_owned(),
         fields: vec!["body".to_owned()],
         expressions: Vec::new(),
@@ -46,12 +54,16 @@ fn seed(midge: &Midge, rows: usize) -> IndexMeta {
         options: BTreeMap::from([("segment_size".to_owned(), "2".to_owned())]),
     };
     midge.put_index(&index).unwrap();
-    midge.get_index(COLLECTION, INDEX).unwrap().unwrap()
+    midge.get_index(COLLECTION, name).unwrap().unwrap()
 }
 
 fn manifest(midge: &Midge) -> ColumnBatchMetadata {
+    index_manifest(midge, INDEX)
+}
+
+fn index_manifest(midge: &Midge, index: &str) -> ColumnBatchMetadata {
     midge
-        .get_column_batch_metadata(COLLECTION, INDEX)
+        .get_column_batch_metadata(COLLECTION, index)
         .unwrap()
         .unwrap()
 }
@@ -246,10 +258,18 @@ type BeforeColumnPublish = Box<dyn FnOnce(&Midge)>;
 thread_local! {
     static BEFORE_COLUMN_PUBLISH: std::cell::RefCell<Option<BeforeColumnPublish>> =
         const { std::cell::RefCell::new(None) };
+    static AFTER_COLUMN_REBUILD: std::cell::RefCell<Option<BeforeColumnPublish>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 pub(super) fn before_column_publish(midge: &Midge) {
     if let Some(callback) = BEFORE_COLUMN_PUBLISH.with(|slot| slot.borrow_mut().take()) {
+        callback(midge);
+    }
+}
+
+pub(super) fn after_column_rebuild(midge: &Midge) {
+    if let Some(callback) = AFTER_COLUMN_REBUILD.with(|slot| slot.borrow_mut().take()) {
         callback(midge);
     }
 }
@@ -315,6 +335,139 @@ fn should_rebuild_when_legacy_column_debt_cannot_prove_all_changes() {
     // Assert
     assert_eq!(metric(&midge, "full_rebuilds"), rebuilds + 1);
     assert_eq!(bodies(&midge), ["first", "old", "second", "old"]);
+    assert!(!midge.has_column_batch_maintenance_debt(COLLECTION).unwrap());
+}
+
+/// Refs #2050.
+#[test]
+fn should_rebuild_a_stale_column_manifest_with_no_debt_marker() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    let index = seed(&midge, 2);
+    let rebuilds = metric(&midge, "full_rebuilds");
+    let report = defer_write(&midge, "row-000", "new");
+    let generation = midge.collection_generation(COLLECTION).unwrap();
+    let mut tx = midge.begin_data_rw_tx_for(&index.collection).unwrap();
+    tx.delete(Midge::maintenance_debt_key(
+        &index.collection,
+        "column_batch",
+    ))
+    .unwrap();
+    tx.commit(midge.write_options_buffered()).unwrap();
+    assert!(manifest(&midge).built_generation < generation);
+
+    // Act
+    finish_write(&midge, &report);
+
+    // Assert
+    assert_eq!(metric(&midge, "full_rebuilds"), rebuilds + 1);
+    assert_eq!(manifest(&midge).built_generation, generation);
+    assert_eq!(bodies(&midge), ["new", "old"]);
+}
+
+/// Refs #2050.
+#[test]
+fn should_keep_replacement_debt_when_only_one_index_rebuilt() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    let index = seed(&midge, 2);
+    create_index(&midge, SECOND_INDEX);
+    let before = manifest(&midge).built_generation;
+    let report = defer_write(&midge, "row-000", "new");
+    let generation = midge.collection_generation(COLLECTION).unwrap();
+    replace_debt_with_legacy_format(&midge, generation);
+    AFTER_COLUMN_REBUILD.with(|slot| {
+        slot.replace(Some(Box::new(move |midge| {
+            midge
+                .record_column_batch_failure(
+                    &index.collection,
+                    generation,
+                    &CassieError::Execution("replacement debt".into()),
+                )
+                .unwrap();
+        })));
+    });
+
+    // Act
+    let attempt =
+        midge.complete_column_batch_maintenance(COLLECTION, generation, Some(&report.changed_ids));
+    let first = manifest(&midge).built_generation;
+    let second = index_manifest(&midge, SECOND_INDEX).built_generation;
+    let debt = midge
+        .maintenance_debt_for(COLLECTION, "column_batch")
+        .unwrap();
+    let while_pending = midge
+        .scan_column_batch_projected_rows(COLLECTION, 2, &["body".into()], None, None, None)
+        .unwrap();
+    finish_write(&midge, &report);
+
+    // Assert
+    assert!(matches!(
+        attempt,
+        Err(CassieError::Native(
+            cntryl_midge::MidgeError::WriteConflict(_)
+        ))
+    ));
+    assert_eq!(first.min(second), before);
+    assert_eq!(first.max(second), generation);
+    assert_eq!(debt.unwrap().retry_count, 1);
+    assert!(matches!(
+        while_pending,
+        ColumnBatchScanDecision::Fallback(ColumnBatchScanFallbackReason::MaintenancePending)
+    ));
+    assert_eq!(manifest(&midge).built_generation, generation);
+    assert_eq!(
+        index_manifest(&midge, SECOND_INDEX).built_generation,
+        generation
+    );
+    assert_eq!(bodies(&midge), ["new", "old"]);
+    assert!(!midge.has_column_batch_maintenance_debt(COLLECTION).unwrap());
+}
+
+/// Refs #2050.
+#[test]
+fn should_keep_column_debt_when_rebuilt_manifest_no_longer_matches_definition() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    seed(&midge, 2);
+    let report = defer_write(&midge, "row-000", "new");
+    let generation = midge.collection_generation(COLLECTION).unwrap();
+    replace_debt_with_legacy_format(&midge, generation);
+    AFTER_COLUMN_REBUILD.with(|slot| {
+        slot.replace(Some(Box::new(|midge| {
+            midge
+                .update_index_metadata(
+                    COLLECTION,
+                    INDEX,
+                    |index| {
+                        index.options.insert("segment_size".into(), "4".into());
+                        Ok(())
+                    },
+                    |_| {},
+                )
+                .unwrap();
+        })));
+    });
+
+    // Act
+    let attempt =
+        midge.complete_column_batch_maintenance(COLLECTION, generation, Some(&report.changed_ids));
+    let published = manifest(&midge);
+    let pending = midge.has_column_batch_maintenance_debt(COLLECTION).unwrap();
+    finish_write(&midge, &report);
+
+    // Assert
+    assert!(matches!(
+        attempt,
+        Err(CassieError::Native(
+            cntryl_midge::MidgeError::WriteConflict(_)
+        ))
+    ));
+    assert!(pending);
+    assert_eq!(published.built_generation, generation);
+    assert_eq!(published.segment_size, 2);
+    assert_eq!(manifest(&midge).segment_size, 4);
+    assert_eq!(bodies(&midge), ["new", "old"]);
     assert!(!midge.has_column_batch_maintenance_debt(COLLECTION).unwrap());
 }
 

@@ -15,6 +15,9 @@ fn should_detect_a_slow_statement_regardless_of_its_sampling_decision() {
 
     // Assert
     assert_eq!(sampled, [Crossing::None, Crossing::Event, Crossing::Event]);
-    assert_eq!(unsampled, [Crossing::None, Crossing::LinkedRoot, Crossing::LinkedRoot]);
+    assert_eq!(
+        unsampled,
+        [Crossing::None, Crossing::LinkedRoot, Crossing::LinkedRoot]
+    );
     assert_eq!(disabled, Crossing::None);
 }

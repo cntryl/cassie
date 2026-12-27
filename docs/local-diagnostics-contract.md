@@ -139,6 +139,21 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
 CASSIE_OTEL_SAMPLE_RATIO=0.1
 ```
 
+Set `CASSIE_OTEL_SLOW_STATEMENT_MS` to a positive integer to observe slow
+Simple Query statements and extended Execute. The threshold is inclusive.
+The duration begins before worker admission and includes statement output and
+the implicit completion held by the statement, where applicable. The same
+elapsed value feeds `cassie.pgwire.observed_statement.duration` and the
+threshold decision. `cassie.pgwire.slow_statements` counts crossings
+independently of trace sampling. Sampled statements receive a
+`cassie.query.slow` event. Unsampled statements with a valid trace context
+receive a single independently sampled `cassie.pgwire.slow_statement` root
+linked to the original context. The original trace retains its sampling
+decision. Both paths omit SQL, parameters, object names and row values. When
+a fitted Simple Query SELECT reports observed source work, the diagnostic
+includes its read and memory summary. Slow observation is disabled when the
+variable is absent. The existing bounded exporter can drop spans under pressure.
+
 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and
 `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` override the shared endpoint for their
 respective signals when set.

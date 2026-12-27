@@ -30,7 +30,8 @@ pub(super) async fn handle_execute(
     max_rows: i32,
 ) -> Result<(), ExtendedQueryError> {
     let trace = statement_trace::execute_statement_span();
-    record_operation(state, &portal_name, &trace);
+    let operation = record_operation(state, &portal_name, &trace);
+    let mut slow = crate::trace_context::slow_statement::SlowStatement::start(operation);
     let mut failure = FailureEvent::start(
         runtime,
         || super::frontend::portal_shape(state, &portal_name),
@@ -74,18 +75,25 @@ pub(super) async fn handle_execute(
         }
         trace.record("otel.status_code", "ERROR");
         trace.record("db.response.status_code", error.pg_error.code);
+        if let Some(slow) = &mut slow {
+            slow.set_status(error.pg_error.code);
+        }
     }
     state
         .commit_trace
-        .statement_finished(trace, session, result.is_ok());
+        .statement_finished_observed(trace, slow, session, result.is_ok());
     result
 }
 
 /// Names the portal's operation on its span, and links an explicit `COMMIT` to
 /// the statements it publishes.
-fn record_operation(state: &mut SessionState, portal_name: &str, trace: &tracing::Span) {
-    if trace.is_disabled() {
-        return;
+fn record_operation(
+    state: &mut SessionState,
+    portal_name: &str,
+    trace: &tracing::Span,
+) -> &'static str {
+    if trace.is_disabled() && !crate::trace_context::slow_statement::SlowStatement::enabled() {
+        return "EXECUTE";
     }
     let Some(parsed) = state
         .portals
@@ -93,13 +101,12 @@ fn record_operation(state: &mut SessionState, portal_name: &str, trace: &tracing
         .and_then(|portal| state.statement_for_portal(portal))
         .and_then(|prepared| prepared.parsed.clone())
     else {
-        return;
+        return "EXECUTE";
     };
-    trace.record(
-        "db.operation.name",
-        statement_trace::operation_name(&parsed.statement),
-    );
+    let operation = statement_trace::operation_name(&parsed.statement);
+    trace.record("db.operation.name", operation);
     state.commit_trace.link_commit(trace, &parsed.statement);
+    operation
 }
 
 async fn trace_owner_matches(session: &CassieSession, expected: FailureAuthorityIdentity) -> bool {

@@ -91,9 +91,9 @@ pub(super) async fn run_batch(
             let _ = write_error_response(write_half, &cassie_pg_error(&error)).await;
             break;
         }
-        let trace = statement_trace::simple_statement_span(statement_trace::operation_name(
-            &parsed.statement,
-        ));
+        let operation_name = statement_trace::operation_name(&parsed.statement);
+        let mut slow = crate::trace_context::slow_statement::SlowStatement::start(operation_name);
+        let trace = statement_trace::simple_statement_span(operation_name);
         if standalone && !trace.is_disabled() {
             if let Some(parent) = trace_parent::leading_remote_parent(&frontend_sql) {
                 let _ = trace.set_parent(parent);
@@ -113,6 +113,8 @@ pub(super) async fn run_batch(
                 parsed: &parsed,
                 notice,
                 trace: &trace,
+                observe_slow: slow.is_some(),
+                slow: slow.as_mut(),
                 finishes_query: index + 1 == statement_count,
             },
         )
@@ -124,7 +126,7 @@ pub(super) async fn run_batch(
         }
         state
             .commit_trace
-            .statement_finished(trace, session, succeeded);
+            .statement_finished_observed(trace, slow, session, succeeded);
         match result? {
             StatementOutcome::Succeeded(completion) => {
                 active = completion.map(|completion| *completion);
@@ -196,6 +198,8 @@ struct SimpleStatement<'a> {
     parsed: &'a ParsedStatement,
     notice: Option<WireNotice>,
     trace: &'a tracing::Span,
+    observe_slow: bool,
+    slow: Option<&'a mut crate::trace_context::slow_statement::SlowStatement>,
     finishes_query: bool,
 }
 
@@ -232,6 +236,7 @@ async fn execute_simple_statement(
     )
     .await;
     let notice = statement.notice.take();
+    let mut slow = statement.slow.take();
     let (phase, query_result) = match admission {
         Ok(admission) => (
             "execute",
@@ -257,6 +262,44 @@ async fn execute_simple_statement(
         };
     transactions::clear_owned_idle_portals(runtime, state, session);
 
+    if query_result.is_err() {
+        runtime.record_pgwire_protocol_error();
+    }
+    let completion = complete_simple_statement(
+        &cassie,
+        write_half,
+        session,
+        (query_result, notice),
+        (&cancellation_handle, trace, &failure, phase),
+        (
+            registration,
+            matches!(&parsed.statement, QueryStatement::Select(_)),
+        ),
+        slow.as_deref_mut(),
+    )
+    .await;
+    if let (Some(slow), Ok((_, Some(status)))) = (slow, &completion) {
+        slow.set_status(status);
+    }
+    completion.map(|(result, _)| result)
+}
+
+type SimpleResult = Result<(sorted_portal::Output, SimpleCompletion), CassieError>;
+
+async fn complete_simple_statement(
+    cassie: &Arc<Cassie>,
+    write_half: &mut (impl AsyncWrite + Unpin),
+    session: &CassieSession,
+    (query_result, notice): (SimpleResult, Option<WireNotice>),
+    (cancellation_handle, trace, failure, phase): (
+        &cassie_runtime::controls::QueryCancellationHandle,
+        &tracing::Span,
+        &Option<FailureEvent>,
+        &'static str,
+    ),
+    (registration, select): (Option<crate::runtime::PgwireQueryCancellationGuard>, bool),
+    slow: Option<&mut crate::trace_context::slow_statement::SlowStatement>,
+) -> Result<(StatementOutcome, Option<&'static str>), ()> {
     match query_result {
         Ok((result, (controls, committed))) => {
             if let Some(notice) = notice {
@@ -264,50 +307,55 @@ async fn execute_simple_statement(
                     .await
                     .map_err(|_| ())?;
             }
+            let observed_rows = match (&slow, select, &result) {
+                (Some(_), true, sorted_portal::Output::Fitted(result)) => Some(result.row_count()),
+                _ => None,
+            };
             let holds_tag = registration.is_some() || matches!(committed, Some(Err(_)));
             let completion = write_statement_result(
-                &cassie,
+                cassie,
                 write_half,
                 session,
                 result,
                 holds_tag,
-                (
-                    &cancellation_handle,
-                    &controls,
-                    matches!(&parsed.statement, QueryStatement::Select(_)).then_some(trace),
-                ),
+                (cancellation_handle, &controls, select.then_some(trace)),
             )
             .await;
             match completion {
                 Ok(completion) => {
+                    if let (Some(slow), Some(rows)) = (slow, observed_rows) {
+                        slow.record_scan(&controls, rows);
+                    }
+                    let status = committed
+                        .as_ref()
+                        .and_then(|outcome| outcome.as_ref().err())
+                        .map(|error| cassie_pg_error(error).code);
                     report_worker_commit(write_half, session, committed).await?;
-                    Ok(StatementOutcome::Succeeded(registration.map(
-                        |registration| {
+                    Ok((
+                        StatementOutcome::Succeeded(registration.map(|registration| {
                             Box::new(transactions::ActiveQuery {
                                 registration,
                                 controls,
                                 completion: completion.map(Box::new),
                             })
-                        },
-                    )))
+                        })),
+                        status,
+                    ))
                 }
                 Err(error) => {
                     let error = error.ok_or(())?;
                     transactions::fail_owned_transaction(session).await;
-                    write_statement_error(write_half, trace, (&failure, session, "result"), &error)
+                    write_statement_error(write_half, trace, (failure, session, "result"), &error)
                         .await
+                        .map(|outcome| (outcome, Some(error.code)))
                 }
             }
         }
         Err(error) => {
-            runtime.record_pgwire_protocol_error();
-            write_statement_error(
-                write_half,
-                trace,
-                (&failure, session, phase),
-                &cassie_pg_error(&error),
-            )
-            .await
+            let error = cassie_pg_error(&error);
+            write_statement_error(write_half, trace, (failure, session, phase), &error)
+                .await
+                .map(|outcome| (outcome, Some(error.code)))
         }
     }
 }
@@ -326,6 +374,7 @@ async fn run_simple_worker(
         statement.trace,
         &statement.parsed.statement,
         admission.as_ref(),
+        statement.observe_slow,
     );
     let SimpleStatement {
         sql,

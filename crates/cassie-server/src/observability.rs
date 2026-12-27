@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use cassie::trace_context::{finish_span, TRACE_TARGET};
+use cassie::trace_context::{finish_span, slow_statement, TRACE_TARGET};
 use opentelemetry::trace::TracerProvider;
 use opentelemetry_otlp::{SpanExporter, WithExportConfig, WithTonicConfig};
 use opentelemetry_sdk::trace;
@@ -132,6 +132,8 @@ impl ExportStatus {
 
 pub(super) fn init() -> Option<trace::SdkTracerProvider> {
     let read = |key: &str| std::env::var(key).ok();
+    let slow_threshold =
+        slow_statement::configure(read("CASSIE_OTEL_SLOW_STATEMENT_MS").as_deref());
     let configured = TraceConfig::from_env_reader(read).and_then(|config| {
         config
             .map(|config| Ok((build_provider(&config)?, config.storage_spans)))
@@ -157,6 +159,9 @@ pub(super) fn init() -> Option<trace::SdkTracerProvider> {
         None
     };
     status.report();
+    if let Err(reason) = slow_threshold {
+        tracing::warn!(reason, "slow statement diagnostics disabled");
+    }
     provider
 }
 
@@ -210,11 +215,33 @@ fn build_provider(config: &TraceConfig) -> Result<trace::SdkTracerProvider, &'st
         .build();
     Ok(trace::SdkTracerProvider::builder()
         .with_resource(identity::resource())
-        .with_sampler(trace::Sampler::ParentBased(Box::new(
+        .with_sampler(SlowStatementSampler(trace::Sampler::ParentBased(Box::new(
             trace::Sampler::TraceIdRatioBased(config.sample_ratio),
-        )))
+        ))))
         .with_span_processor(batch)
         .build())
+}
+
+#[derive(Debug, Clone)]
+struct SlowStatementSampler(trace::Sampler);
+
+impl trace::ShouldSample for SlowStatementSampler {
+    fn should_sample(
+        &self,
+        parent_context: Option<&opentelemetry::Context>,
+        trace_id: opentelemetry::trace::TraceId,
+        name: &str,
+        span_kind: &opentelemetry::trace::SpanKind,
+        attributes: &[opentelemetry::KeyValue],
+        links: &[opentelemetry::trace::Link],
+    ) -> trace::SamplingResult {
+        let sampler = if name == slow_statement::ROOT_NAME {
+            &trace::Sampler::AlwaysOn
+        } else {
+            &self.0
+        };
+        sampler.should_sample(parent_context, trace_id, name, span_kind, attributes, links)
+    }
 }
 
 fn trace_layer<S>(tracer: trace::SdkTracer, storage: bool) -> impl tracing_subscriber::Layer<S>

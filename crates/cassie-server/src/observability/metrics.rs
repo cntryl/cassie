@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cassie::runtime::{RuntimeMetricsSnapshot, RuntimeState};
+use cassie::trace_context::slow_statement;
 use opentelemetry::metrics::{AsyncInstrument, MeterProvider as _};
 use opentelemetry_otlp::{MetricExporter, WithExportConfig, WithTonicConfig};
 use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider, Temporality};
@@ -38,7 +39,26 @@ pub(crate) fn init(runtime: &Arc<RuntimeState>) -> Option<SdkMeterProvider> {
                 .transpose()
         });
     match configured {
-        Ok(provider) => provider,
+        Ok(provider) => {
+            if let Some(provider) = &provider {
+                let meter = provider.meter("cassie");
+                let duration = meter
+                    .f64_histogram("cassie.pgwire.observed_statement.duration")
+                    .with_description(
+                        "Elapsed pgwire statement time when slow observation is enabled",
+                    )
+                    .with_unit("ms")
+                    .build();
+                slow_statement::install_duration_metric(duration);
+                meter
+                    .u64_observable_counter("cassie.pgwire.slow_statements")
+                    .with_description("Completed pgwire statements at or above the slow threshold")
+                    .with_unit("{statement}")
+                    .with_callback(|observer| observer.observe(slow_statement::crossings(), &[]))
+                    .build();
+            }
+            provider
+        }
         Err(reason) => {
             tracing::warn!(reason, "OTLP metrics export disabled");
             None

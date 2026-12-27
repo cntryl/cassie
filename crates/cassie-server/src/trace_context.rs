@@ -8,6 +8,9 @@ use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 /// Target of the spans this server creates for export.
 pub const TRACE_TARGET: &str = "cassie::otel";
 
+/// Opt-in pgwire statement duration and slow-query diagnostics.
+pub mod slow_statement;
+
 /// Runs `operation` under the span that is current here, on whichever thread
 /// eventually calls it, so the storage work it performs becomes a child.
 pub(crate) fn in_current_span<T>(operation: impl FnOnce() -> T) -> impl FnOnce() -> T {

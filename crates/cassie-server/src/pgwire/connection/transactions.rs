@@ -150,35 +150,40 @@ pub(super) async fn commit_implicit_sync(
 }
 
 /// Ends the statement span an implicit commit ran under.
-pub(super) fn finish_commit_trace(trace: Option<tracing::Span>, error: Option<&CassieError>) {
+pub(super) fn finish_commit_trace(
+    trace: Option<super::statement_trace::CompletedStatement>,
+    error: Option<&CassieError>,
+) {
     let Some(trace) = trace else {
         return;
     };
-    if let Some(error) = error {
-        trace.record("otel.status_code", "ERROR");
-        trace.record(
-            "db.response.status_code",
-            super::cassie_pg_error(error).code,
-        );
+    let status = error.map(|error| super::cassie_pg_error(error).code);
+    if let Some(status) = status {
+        let span = trace.span();
+        span.record("otel.status_code", "ERROR");
+        span.record("db.response.status_code", status);
     }
-    crate::trace_context::finish_span(trace);
+    trace.finish(status);
 }
 
 /// Sends the tag a commit held back within its statement span, then ends the
 /// span, so that the write is a child of the statement as for every other tag.
 async fn write_held_tag(
     write_half: &mut (impl AsyncWrite + Unpin),
-    trace: Option<tracing::Span>,
+    trace: Option<super::statement_trace::CompletedStatement>,
     completion: Option<Box<OwnedFrameStorage>>,
 ) -> Result<(), std::io::Error> {
     let mut written = Ok(());
     if let Some(completion) = completion {
         written = super::response_write::write_terminal(write_half, completion.bytes())
-            .instrument(trace.clone().unwrap_or_else(tracing::Span::current))
+            .instrument(trace.as_ref().map_or_else(
+                tracing::Span::current,
+                super::statement_trace::CompletedStatement::span,
+            ))
             .await;
     }
     if let (Some(trace), Err(_)) = (&trace, &written) {
-        trace.record("otel.status_code", "ERROR");
+        trace.span().record("otel.status_code", "ERROR");
     }
     finish_commit_trace(trace, None);
     written
@@ -214,7 +219,10 @@ pub(super) async fn finish_query(
             }
         };
         let result = commit
-            .instrument(trace.clone().unwrap_or_else(tracing::Span::current))
+            .instrument(trace.as_ref().map_or_else(
+                tracing::Span::current,
+                super::statement_trace::CompletedStatement::span,
+            ))
             .await;
         failed = result.err();
     }

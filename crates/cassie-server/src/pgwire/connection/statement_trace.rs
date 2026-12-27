@@ -5,7 +5,7 @@ use crate::sql::ast::{
     DomainAction, ExtensionAction, QueryStatement, SessionObjectStatement, TransactionAction,
     TypeAction,
 };
-use crate::trace_context::finish_span;
+use crate::trace_context::{finish_span, slow_statement::SlowStatement};
 use cassie_runtime::controls::QueryExecutionControls;
 use opentelemetry::trace::{SpanContext, TraceContextExt as _};
 use tracing::Span;
@@ -40,12 +40,13 @@ pub(super) fn observe_simple_scan(
     trace: &Span,
     statement: &QueryStatement,
     admission: Option<&crate::runtime::PgwireQueryAdmission>,
+    observe_slow: bool,
 ) {
-    if !matches!(statement, QueryStatement::Select(_)) || trace.is_disabled() {
+    if !matches!(statement, QueryStatement::Select(_)) || (!observe_slow && trace.is_disabled()) {
         return;
     }
     if let Some(admission) =
-        admission.filter(|_| trace.context().span().span_context().is_sampled())
+        admission.filter(|_| observe_slow || trace.context().span().span_context().is_sampled())
     {
         admission.observe_source_reads();
     }
@@ -95,12 +96,34 @@ pub(super) fn execute_statement_span() -> Span {
     )
 }
 
+#[derive(Debug)]
+pub(super) struct CompletedStatement {
+    span: Span,
+    slow: Option<SlowStatement>,
+}
+
+impl CompletedStatement {
+    pub(super) fn span(&self) -> Span {
+        self.span.clone()
+    }
+
+    pub(super) fn finish(mut self, status: Option<&'static str>) {
+        if let Some(mut slow) = self.slow.take() {
+            if let Some(status) = status {
+                slow.set_status(status);
+            }
+            slow.finish(&self.span);
+        }
+        finish_span(self.span);
+    }
+}
+
 /// Spans of the statements the open transaction will commit.
 #[derive(Debug, Default)]
 pub(super) struct CommitTrace {
     /// The last statement of an implicit transaction, held open so its commit
     /// runs beneath it.
-    awaiting: Option<Span>,
+    awaiting: Option<CompletedStatement>,
     /// Earlier statements the same commit serves.
     earlier: Vec<SpanContext>,
 }
@@ -120,30 +143,40 @@ impl CommitTrace {
         session: &CassieSession,
         succeeded: bool,
     ) {
-        if span.is_disabled() {
+        self.statement_finished_observed(span, None, session, succeeded);
+    }
+
+    pub(super) fn statement_finished_observed(
+        &mut self,
+        span: Span,
+        slow: Option<SlowStatement>,
+        session: &CassieSession,
+        succeeded: bool,
+    ) {
+        if span.is_disabled() && slow.is_none() {
             return;
         }
         if let Some(previous) = self.awaiting.take() {
-            self.remember(&previous);
-            finish_span(previous);
+            self.remember(&previous.span);
+            previous.finish(None);
         }
         if succeeded && session.is_transaction_active() && !session.is_transaction_failed() {
             if session.is_implicit_transaction() {
-                self.awaiting = Some(span);
+                self.awaiting = Some(CompletedStatement { span, slow });
                 return;
             }
             self.remember(&span);
         } else {
             self.earlier.clear();
         }
-        finish_span(span);
+        CompletedStatement { span, slow }.finish(None);
     }
 
     /// The span an implicit commit belongs under, linked to the statements
     /// that share it. The caller finishes it after the commit.
-    pub(super) fn take_for_commit(&mut self) -> Option<Span> {
+    pub(super) fn take_for_commit(&mut self) -> Option<CompletedStatement> {
         let span = self.awaiting.take()?;
-        self.link_earlier(&span);
+        self.link_earlier(&span.span);
         Some(span)
     }
 

@@ -117,6 +117,7 @@ for Collector and transport setup.
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | HTTP(S) gRPC origin | Unset | Trace-specific Collector address. |
 | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | HTTP(S) gRPC origin | Unset | Metrics-specific Collector address. |
 | `CASSIE_OTEL_SAMPLE_RATIO` | Number from 0 through 1 | `1` | Fraction sampled of server traces that have no parent. A caller's sampling decision wins. |
+| `CASSIE_OTEL_SLOW_STATEMENT_MS` | Positive integer milliseconds | Unset | Observe slow pgwire Simple Query statements and extended Execute. |
 | `CASSIE_OTEL_STORAGE_SPANS` | `true` or `false` | `true` | Exports the storage engine's spans. |
 | `OTEL_RESOURCE_ATTRIBUTES` | `key=value` pairs separated by commas | Unset | Sets `service.version`, `service.instance.id` and `deployment.environment.name`. Other keys are ignored. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | OTLP metadata header settings | Unset | Shared gRPC export headers. Supply credentials from deployment secrets. |

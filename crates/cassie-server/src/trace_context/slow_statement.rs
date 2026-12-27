@@ -1,0 +1,190 @@
+//! Bounded, sampling-independent slow statement evidence.
+
+use cassie_runtime::controls::QueryExecutionControls;
+use opentelemetry::metrics::Histogram;
+use opentelemetry::trace::TraceContextExt as _;
+use opentelemetry::KeyValue;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+use tracing::Span;
+use tracing_opentelemetry::OpenTelemetrySpanExt as _;
+
+use super::finish_span;
+
+#[cfg(test)]
+#[path = "slow_statement_tests.rs"]
+mod tests;
+
+/// Fixed diagnostic root name used by the trace sampler.
+pub const ROOT_NAME: &str = "cassie.pgwire.slow_statement";
+static THRESHOLD: OnceLock<Option<Duration>> = OnceLock::new();
+static DURATION: OnceLock<Histogram<f64>> = OnceLock::new();
+static CROSSINGS: AtomicU64 = AtomicU64::new(0);
+
+/// Installs the server process policy. Absence disables observation.
+///
+/// # Errors
+/// Returns an error for a threshold other than a positive integer in milliseconds.
+pub fn configure(value: Option<&str>) -> Result<(), &'static str> {
+    let threshold = value.map(parse_threshold).transpose()?;
+    let _ = THRESHOLD.set(threshold);
+    Ok(())
+}
+
+fn parse_threshold(value: &str) -> Result<Duration, &'static str> {
+    let millis = value
+        .parse::<u64>()
+        .ok()
+        .filter(|millis| *millis > 0)
+        .ok_or("CASSIE_OTEL_SLOW_STATEMENT_MS must be a positive integer")?;
+    Ok(Duration::from_millis(millis))
+}
+
+/// Installs the shared pgwire completion histogram when metrics export is enabled.
+pub fn install_duration_metric(instrument: Histogram<f64>) {
+    let _ = DURATION.set(instrument);
+}
+
+/// Number of threshold crossings independent of trace sampling.
+#[must_use]
+pub fn crossings() -> u64 {
+    CROSSINGS.load(Ordering::Relaxed)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Crossing {
+    None,
+    Event,
+    LinkedRoot,
+}
+
+fn classification(threshold: Option<Duration>, elapsed: Duration, sampled: bool) -> Crossing {
+    if threshold.is_none_or(|threshold| elapsed < threshold) {
+        Crossing::None
+    } else if sampled {
+        Crossing::Event
+    } else {
+        Crossing::LinkedRoot
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct SlowStatement {
+    started: Instant,
+    operation: &'static str,
+    status: Option<&'static str>,
+    scan: Option<ScanSummary>,
+}
+
+#[derive(Debug)]
+struct ScanSummary {
+    path: &'static str,
+    storage: &'static str,
+    source_rows: i64,
+    returned_rows: i64,
+    peak_bytes: i64,
+    budget_bytes: i64,
+}
+
+impl ScanSummary {
+    fn attributes(&self) -> [KeyValue; 6] {
+        [
+            KeyValue::new("cassie.query.source_path", self.path),
+            KeyValue::new("cassie.query.source_storage", self.storage),
+            KeyValue::new("cassie.query.source_rows", self.source_rows),
+            KeyValue::new("db.response.returned_rows", self.returned_rows),
+            KeyValue::new("cassie.query.memory_peak_bytes", self.peak_bytes),
+            KeyValue::new("cassie.query.memory_budget_bytes", self.budget_bytes),
+        ]
+    }
+}
+
+impl SlowStatement {
+    pub(crate) fn start(operation: &'static str) -> Option<Self> {
+        THRESHOLD.get().copied().flatten().map(|_| Self {
+            started: Instant::now(),
+            operation,
+            status: None,
+            scan: None,
+        })
+    }
+
+    pub(crate) fn enabled() -> bool {
+        THRESHOLD.get().copied().flatten().is_some()
+    }
+
+    pub(crate) fn record_scan(&mut self, controls: &QueryExecutionControls, returned_rows: usize) {
+        self.scan = controls
+            .statement_work()
+            .read_counts()
+            .source()
+            .map(|source| ScanSummary {
+                path: source.path.as_str(),
+                storage: source.storage_mode.as_str(),
+                source_rows: i64::try_from(source.rows).unwrap_or(i64::MAX),
+                returned_rows: i64::try_from(returned_rows).unwrap_or(i64::MAX),
+                peak_bytes: i64::try_from(controls.peak_query_memory_bytes()).unwrap_or(i64::MAX),
+                budget_bytes: i64::try_from(controls.query_memory_budget_bytes).unwrap_or(i64::MAX),
+            });
+    }
+
+    pub(crate) fn set_status(&mut self, status: &'static str) {
+        self.status = Some(status);
+    }
+
+    pub(crate) fn finish(self, statement: &Span) {
+        let elapsed = self.started.elapsed();
+        let millis = elapsed.as_secs_f64() * 1_000.0;
+        if let Some(instrument) = DURATION.get() {
+            instrument.record(millis, &[]);
+        }
+        let context = statement.context();
+        let original = context.span();
+        let span_context = original.span_context();
+        let crossing = classification(
+            THRESHOLD.get().copied().flatten(),
+            elapsed,
+            span_context.is_sampled(),
+        );
+        if crossing == Crossing::None {
+            return;
+        }
+        CROSSINGS.fetch_add(1, Ordering::Relaxed);
+        if crossing == Crossing::Event {
+            let mut attributes = vec![
+                KeyValue::new("db.system.name", "cassie"),
+                KeyValue::new("db.operation.name", self.operation),
+                KeyValue::new("cassie.query.duration_ms", millis),
+            ];
+            if let Some(status) = self.status {
+                attributes.push(KeyValue::new("db.response.status_code", status));
+            }
+            if let Some(scan) = &self.scan {
+                attributes.extend(scan.attributes());
+            }
+            original.add_event("cassie.query.slow", attributes);
+        } else if span_context.is_valid() {
+            let root = tracing::info_span!(
+                target: "cassie::otel",
+                parent: None,
+                "cassie.pgwire.slow_statement",
+                otel.kind = "internal",
+                db.system.name = "cassie",
+                db.operation.name = self.operation,
+                db.response.status_code = tracing::field::Empty,
+                cassie.query.duration_ms = millis,
+            );
+            root.add_link(span_context.clone());
+            if let Some(status) = self.status {
+                root.record("db.response.status_code", status);
+            }
+            if let Some(scan) = self.scan {
+                for attribute in scan.attributes() {
+                    root.set_attribute(attribute.key, attribute.value);
+                }
+            }
+            finish_span(root);
+        }
+    }
+}

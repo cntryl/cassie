@@ -494,3 +494,51 @@ fn should_bound_shutdown_when_the_collector_does_not_respond() {
         assert!(matches!(complete, Ok(Ok(()))));
     });
 }
+
+/// Refs #1614.
+#[test]
+fn should_export_a_linked_slow_root_at_zero_sampling_ratio() {
+    use opentelemetry::trace::TraceContextExt as _;
+    use tracing_opentelemetry::OpenTelemetrySpanExt as _;
+
+    // Arrange
+    let _lock = subscriber_test_lock();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("loopback collector runtime");
+
+    // Act
+    let (spans, original_ids) = runtime.block_on(export_traces(0.0, false, async {
+        let statement = tracing::info_span!(
+            target: "cassie::otel", parent: None, "pgwire.simple_query"
+        );
+        let context = statement.context();
+        let original = context.span();
+        let original_context = original.span_context();
+        assert!(original_context.is_valid());
+        assert!(!original_context.is_sampled());
+        let diagnostic = tracing::info_span!(
+            target: "cassie::otel", parent: None, "cassie.pgwire.slow_statement"
+        );
+        diagnostic.add_link(original_context.clone());
+        finish_span(diagnostic);
+        let ids = (
+            original_context.trace_id().to_bytes(),
+            original_context.span_id().to_bytes(),
+        );
+        finish_span(statement);
+        ids
+    }));
+
+    // Assert
+    assert_eq!(spans.len(), 1, "{spans:?}");
+    let root = &spans[0];
+    assert_eq!(root.name, slow_statement::ROOT_NAME);
+    assert_eq!(root.parent_span_id, [] as [u8; 0]);
+    let [link] = root.links.as_slice() else {
+        panic!("expected one link to the statement");
+    };
+    assert_eq!(link.trace_id, original_ids.0);
+    assert_eq!(link.span_id, original_ids.1);
+}

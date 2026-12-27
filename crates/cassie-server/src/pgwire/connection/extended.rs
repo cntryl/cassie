@@ -223,7 +223,10 @@ pub(super) async fn handle_sync(
             session,
         );
         let committed = commit
-            .instrument(trace.clone().unwrap_or_else(tracing::Span::current))
+            .instrument(trace.as_ref().map_or_else(
+                tracing::Span::current,
+                super::statement_trace::CompletedStatement::span,
+            ))
             .await;
         super::transactions::finish_commit_trace(trace, committed.as_ref().err());
         if let Err(error) = committed {

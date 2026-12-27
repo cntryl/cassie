@@ -1,5 +1,7 @@
 //! Selected `pg_depend` rows: sequence ownership, composites and extension membership.
 
+use std::collections::HashMap;
+
 use crate::catalog::{relation_belongs_to_database, Catalog, SequenceMeta};
 use cassie_core::types::{DataType, ObjectIdKind};
 
@@ -91,8 +93,12 @@ fn composite_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<Virt
         || catalog.list_composite_types(),
         |database| catalog.list_composite_types_for_database(database),
     );
+    let visible: HashMap<_, _> = composites
+        .iter()
+        .map(|metadata| (metadata.name.as_str(), metadata))
+        .collect();
     let mut rows = Vec::new();
-    for metadata in composites {
+    for metadata in &composites {
         let relation_oid = i64::from(metadata.relation_oid());
         let type_oid = i64::from(metadata.type_oid());
         let array_oid = i64::from(metadata.array_oid());
@@ -113,19 +119,38 @@ fn composite_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<Virt
 
         let positions = metadata.descriptor().physical_positions();
         for (field, position) in metadata.fields.iter().zip(positions) {
-            let field_type = &field.data_type;
-            if matches!(field_type, DataType::Composite(_))
-                || matches!(field_type, DataType::Array(element) if matches!(element.as_ref(), DataType::Composite(_)))
-            {
-                let ordinal = i64::try_from(position + 1).unwrap_or(i64::MAX);
-                rows.push(composite_dependency(
-                    PG_CLASS_OID,
-                    relation_oid,
-                    ordinal,
-                    field_type.type_oid(),
-                    "n",
-                ));
+            let (reference, is_array) = match &field.data_type {
+                DataType::Composite(reference) => (reference, false),
+                DataType::Array(element) => match element.as_ref() {
+                    DataType::Composite(reference) => (reference, true),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            let Some(target) = visible.get(reference.qualified_name.as_str()) else {
+                continue;
+            };
+            // An old or foreign descriptor need not resolve to a pg_type row
+            // in the owning type's database, even if its numeric OID is reused.
+            if target.database != metadata.database || target.type_oid() != reference.oid {
+                continue;
             }
+            let target_oid = if is_array {
+                target.array_oid()
+            } else {
+                target.type_oid()
+            };
+            if target_oid == 0 || i64::from(target_oid) != field.data_type.type_oid() {
+                continue;
+            }
+            let ordinal = i64::try_from(position + 1).unwrap_or(i64::MAX);
+            rows.push(composite_dependency(
+                PG_CLASS_OID,
+                relation_oid,
+                ordinal,
+                i64::from(target_oid),
+                "n",
+            ));
         }
     }
     rows

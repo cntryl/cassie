@@ -1,6 +1,7 @@
 use super::{performance_graph_topology, DeploymentProfile, PerformanceBenchmarkScenario};
 
 const GRAPH_TOPOLOGY_DEPLOYMENT_PROFILE_ID: &str = "local-dev-graph-topology-memory-64m";
+const COLUMN_STARTUP_DEPLOYMENT_PROFILE_ID: &str = "local-dev-column-startup-disk";
 
 const STANDARD_METRICS_CAPTURED: &[&str] = &[
     "p50_us",
@@ -33,6 +34,23 @@ const NATIVE_LINUX_PROFILE_NON_GOALS: &[&str] = &[
 ];
 
 pub const DEPLOYMENT_PROFILES: &[DeploymentProfile] = &[
+    DeploymentProfile {
+        profile_id: COLUMN_STARTUP_DEPLOYMENT_PROFILE_ID,
+        host_shape: "local developer workstation; record actual host and filesystem in artifacts",
+        storage_mode: "midge_disk_local",
+        data_shape: "fixed-width heap rows with 100 rows per column segment",
+        workload_mix: "reopen and validate an existing column index",
+        fixture_scale: "1k+100k",
+        benchmark_command: "STRESS_FILTER=startup_column_validation cargo bench --locked --bench tier5_scaling_lifecycle",
+        cache_evidence: "fresh engine on each reopen",
+        metrics_captured: &[
+            "p50_us",
+            "p95_us",
+            "column_batches.startup_validation",
+        ],
+        known_non_goals: LOCAL_PROFILE_NON_GOALS,
+        default_manual: true,
+    },
     DeploymentProfile {
         profile_id: GRAPH_TOPOLOGY_DEPLOYMENT_PROFILE_ID,
         host_shape: "local developer workstation; record actual host in artifacts",
@@ -155,6 +173,16 @@ pub(crate) fn required_deployment_profile_id(owner: &str) -> Option<&'static str
 pub fn deployment_profile_for_scenario(
     benchmark: &PerformanceBenchmarkScenario,
 ) -> Option<&'static DeploymentProfile> {
+    if benchmark.benchmark == "tier5_scaling_lifecycle"
+        && benchmark.workload == "startup_column_validation"
+        && matches!(
+            (benchmark.fixture_scale, benchmark.fixture_rows),
+            ("1k", 1_000) | ("100k", 100_000)
+        )
+        && super::validate_scenario_contract(benchmark).is_ok()
+    {
+        return deployment_profile_for_id(COLUMN_STARTUP_DEPLOYMENT_PROFILE_ID);
+    }
     if super::validate_scenario_contract(benchmark).is_ok()
         && performance_graph_topology::is_graph_topology_fixture(
             benchmark.benchmark,

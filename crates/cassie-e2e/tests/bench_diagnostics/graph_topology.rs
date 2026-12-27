@@ -162,6 +162,7 @@ fn should_resolve_a_memory_profile_for_every_registered_topology_scenario() {
     }
 }
 
+/// Refs #2041.
 #[test]
 fn should_reject_invalid_topology_catalog_contracts_without_relabeling_other_scales() {
     // Arrange
@@ -207,13 +208,23 @@ fn should_reject_invalid_topology_catalog_contracts_without_relabeling_other_sca
         scenario.declared_tier == crate::performance_benchmarks::BenchmarkTier::Tier5
             && scenario.benchmark != "tier5_scaling_graph"
     }) {
-        assert!([10_000, 100_000, 250_000].contains(&scenario.fixture_rows));
-        assert_ne!(
-            crate::performance_benchmarks::deployment_profile_for_scenario(scenario)
-                .unwrap()
-                .profile_id,
-            "local-dev-graph-topology-memory-64m"
-        );
+        match (
+            scenario.benchmark,
+            scenario.workload,
+            scenario.fixture_scale,
+        ) {
+            ("tier5_scaling_lifecycle", "startup_column_validation", "1k") => {
+                assert_eq!(scenario.fixture_rows, 1_000);
+            }
+            _ => assert!([10_000, 100_000, 250_000].contains(&scenario.fixture_rows)),
+        }
+        crate::performance_benchmarks::validate_scenario_contract(scenario).unwrap();
+        let profile = crate::performance_benchmarks::deployment_profile_for_scenario(scenario)
+            .unwrap_or_else(|| panic!("missing profile for {}", scenario.scenario_id));
+        assert_ne!(profile.profile_id, "local-dev-graph-topology-memory-64m");
+        if scenario.workload == "startup_column_validation" {
+            assert_eq!(profile.profile_id, "local-dev-column-startup-disk");
+        }
     }
 }
 

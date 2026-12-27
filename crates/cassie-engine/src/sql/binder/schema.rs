@@ -671,19 +671,8 @@ fn bind_alter_table_with_schema(
         return Ok(statement);
     }
     let source_table = statement.table.clone();
-    if let AlterTableOperation::RenameTo { table: next } = &mut statement.operation {
-        if let Some(sequence) =
-            super::schema_sequences::resolve_sequence_name(&source_table, catalog, context)?
-        {
-            statement.table = canonical_relation_path(&sequence)?;
-            *next = super::schema_sequences::bind_sequence_rename_target(
-                statement.table.as_str(),
-                next,
-                catalog,
-                context,
-            )?;
-            return Ok(statement);
-        }
+    if bind_alter_sequence_rename(&mut statement, catalog, context)? {
+        return Ok(statement);
     }
     let table = resolve_relation_path(&statement.table, catalog, context)?;
     if table.is_empty() {
@@ -774,6 +763,28 @@ fn bind_alter_table_with_schema(
         context,
     )?;
     Ok(statement)
+}
+
+fn bind_alter_sequence_rename(
+    statement: &mut AlterTableStatement,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<bool, CassieError> {
+    if let AlterTableOperation::RenameTo { table: next } = &mut statement.operation {
+        if let Some(sequence) =
+            super::schema_sequences::resolve_sequence_name(&statement.table, catalog, context)?
+        {
+            statement.table = canonical_relation_path(&sequence)?;
+            *next = super::schema_sequences::bind_sequence_rename_target(
+                statement.table.as_str(),
+                next,
+                catalog,
+                context,
+            )?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn bind_existing_alter_table(

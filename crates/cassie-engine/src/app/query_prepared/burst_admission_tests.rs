@@ -164,13 +164,13 @@ fn should_restore_worker_capacity_when_an_assigned_write_is_canceled() {
         (&cancellation, Some(admission)),
     );
     let observer = cassie.create_session("root", None);
-    let observed = cassie
+    let readback = cassie
         .execute_sql(&observer, "SELECT id FROM canceled_admission", vec![])
         .expect("the next independent query can acquire the worker");
 
     // Assert
     assert!(matches!(result, Err(CassieError::QueryCanceled)));
-    assert!(observed.rows().is_empty());
+    assert!(readback.rows().is_empty());
     assert_eq!(cassie.runtime.queued_statement_count(), 0);
     assert_eq!(cassie.runtime.snapshot().runtime.running_queries, 0);
 }

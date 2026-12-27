@@ -238,7 +238,7 @@ fn should_persist_altered_btree_storage_parameters_after_restart() {
     let introspection = restarted
         .execute_sql(
             &session,
-            "SELECT reloptions, pg_catalog.pg_get_indexdef(oid) \
+            "SELECT reloptions::text, pg_catalog.pg_get_indexdef(oid) \
              FROM pg_catalog.pg_class \
              WHERE oid = 'sql_btree_storage_parameters_restart_idx'::regclass",
             vec![],

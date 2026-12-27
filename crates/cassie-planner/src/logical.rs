@@ -796,24 +796,7 @@ fn validate_alter_command<A: Clone>(
     }
     match &statement.operation {
         AlterTableOperation::Multiple { operations } => {
-            if operations.is_empty() {
-                return Err(LogicalPlanError::Planner(
-                    "ALTER TABLE requires at least one action".into(),
-                ));
-            }
-            for operation in operations {
-                if matches!(operation, AlterTableOperation::ConfirmOwner { .. }) {
-                    return Err(LogicalPlanError::Unsupported(
-                        "OWNER TO must be a standalone operation".into(),
-                    ));
-                }
-                validate_alter_command(&AlterTableStatement {
-                    view: statement.view,
-                    table: statement.table.clone(),
-                    if_exists: statement.if_exists,
-                    operation: operation.clone(),
-                })?;
-            }
+            validate_alter_actions(statement, operations)?;
         }
         AlterTableOperation::AddColumn { field, .. } => {
             if field.trim().is_empty() {
@@ -895,6 +878,31 @@ fn validate_alter_command<A: Clone>(
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+fn validate_alter_actions<A: Clone>(
+    statement: &AlterTableStatement<A>,
+    operations: &[AlterTableOperation<A>],
+) -> Result<(), LogicalPlanError> {
+    if operations.is_empty() {
+        return Err(LogicalPlanError::Planner(
+            "ALTER TABLE requires at least one action".into(),
+        ));
+    }
+    for operation in operations {
+        if matches!(operation, AlterTableOperation::ConfirmOwner { .. }) {
+            return Err(LogicalPlanError::Unsupported(
+                "OWNER TO must be a standalone operation".into(),
+            ));
+        }
+        validate_alter_command(&AlterTableStatement {
+            view: statement.view,
+            table: statement.table.clone(),
+            if_exists: statement.if_exists,
+            operation: operation.clone(),
+        })?;
     }
     Ok(())
 }

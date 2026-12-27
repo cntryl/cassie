@@ -113,3 +113,62 @@ fn should_end_the_worker_wait_with_the_statement_timeout() {
     // Assert
     assert_eq!(outcome(&admission.worker), "refused 57014");
 }
+
+/// Refs #2070
+#[cfg(feature = "replay-benchmark-observation")]
+#[test]
+fn should_attribute_query_worker_waits_by_outcome() {
+    use std::future::{poll_fn, Future};
+    use std::pin::pin;
+    use std::task::Poll;
+
+    // Arrange
+    let (cassie, session, held) = fixture(&[]);
+    let parsed = crate::sql::parse_statement("SELECT 1").expect("statement");
+    let canceled = QueryCancellationHandle::new();
+    let surviving = QueryCancellationHandle::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .expect("runtime");
+
+    // Act
+    let outcomes = runtime.block_on(async {
+        let mut first =
+            pin!(cassie.prepare_pgwire_query_admission(&session, &parsed.statement, &canceled));
+        let mut second =
+            pin!(cassie.prepare_pgwire_query_admission(&session, &parsed.statement, &surviving));
+        assert!(poll_fn(|cx| Poll::Ready(first.as_mut().poll(cx)))
+            .await
+            .is_pending());
+        assert!(poll_fn(|cx| Poll::Ready(second.as_mut().poll(cx)))
+            .await
+            .is_pending());
+        tokio::time::advance(Duration::from_millis(2)).await;
+        canceled.cancel();
+        let refused = first.await.expect("canceled admission");
+        tokio::time::advance(Duration::from_millis(3)).await;
+        drop(held);
+        let granted = second.await.expect("queued admission");
+        let queued = outcome(&granted.worker);
+        drop(granted);
+        let immediate = cassie
+            .prepare_pgwire_query_admission(&session, &parsed.statement, &surviving)
+            .await
+            .expect("immediate admission");
+        (outcome(&refused.worker), queued, outcome(&immediate.worker))
+    });
+    let observed = cassie.runtime.snapshot().pgwire.query_worker_admission;
+
+    // Assert
+    assert_eq!(outcomes.0, "refused 57014");
+    assert_eq!(outcomes.1, "reserved");
+    assert_eq!(outcomes.2, "reserved");
+    assert_eq!(observed.immediate_grants, 1);
+    assert_eq!(observed.queued_grants, 1);
+    assert_eq!(observed.queued_grant_elapsed_ns, 5_000_000);
+    assert_eq!(observed.queued_cancellations, 1);
+    assert_eq!(observed.queued_cancellation_elapsed_ns, 2_000_000);
+    assert_eq!(observed.queued_deadlines, 0);
+}

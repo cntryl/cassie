@@ -136,6 +136,11 @@ impl super::Cassie {
             QueryStatement::Merge(merge) => {
                 self.authorize_merge_within(session, context, merge, names)
             }
+            QueryStatement::SessionObject(crate::sql::ast::SessionObjectStatement::LockTables(
+                tables,
+            )) => tables.iter().try_for_each(|table| {
+                self.require_table_privilege(session, context, table, RoleObjectPrivilege::Select)
+            }),
             QueryStatement::Show(_)
             | QueryStatement::Set(_)
             | QueryStatement::Transaction(_)

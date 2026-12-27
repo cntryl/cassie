@@ -57,6 +57,21 @@ pub(super) fn parse_alter_table_operation(
     if starts_with_keyword(raw, "set schema") {
         return parse_set_schema(raw);
     }
+    for (word, resets) in [("set", false), ("reset", true)] {
+        let list = pattern_end(raw, 0, word)
+            .map(|end| raw[end..].trim())
+            .and_then(|list| list.strip_prefix('(')?.strip_suffix(')'));
+        if let Some(list) = list {
+            let names = if resets {
+                super::schema_storage_parameters::reset(list)?
+            } else {
+                super::schema_storage_parameters::ignored(
+                    &super::schema_indexes::parse_index_option_assignments(list)?,
+                )?
+            };
+            return Ok(AlterTableOperation::IgnoredStorageParameters { names });
+        }
+    }
 
     Err(unsupported())
 }

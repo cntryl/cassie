@@ -44,7 +44,11 @@ impl Cassie {
                     return Err(CassieError::Unauthorized);
                 }
                 let operation = session.with_operation_failure_authority(authority);
-                let session = operation.with_statement_text(frontend_sql, controls)?;
+                let session = operation.with_statement(
+                    frontend_sql,
+                    controls,
+                    Some(&self.statement_resources),
+                )?;
                 if session.is_transaction_active() || session.is_transaction_failed() {
                     return Err(CassieError::Unsupported(
                         "indexed table setup requires an idle Simple Query".into(),

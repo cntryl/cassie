@@ -487,13 +487,7 @@ fn parse_index_key_modifiers(raw: &str) -> Result<ParsedIndexKeyModifiers<'_>, S
     let mut operator_class = None;
     if let Some((remainder, candidate)) = strip_trailing_operator_class(field) {
         field = remainder;
-        operator_class = Some(
-            if candidate.eq_ignore_ascii_case("pg_catalog.text_pattern_ops") {
-                "text_pattern_ops".to_string()
-            } else {
-                candidate
-            },
-        );
+        operator_class = Some(catalog_pattern_class(&candidate).map_or(candidate, str::to_owned));
     }
     if field.trim().is_empty() {
         return Err(SqlError::new(
@@ -519,6 +513,21 @@ fn strip_trailing_words<'a>(raw: &'a str, words: &[&str]) -> Option<&'a str> {
     Some(&raw[..end])
 }
 
+/// The local name of a pattern operator class that `candidate` qualifies.
+fn catalog_pattern_class(candidate: &str) -> Option<&'static str> {
+    let local = candidate
+        .get(..11)
+        .filter(|schema| schema.eq_ignore_ascii_case("pg_catalog."))
+        .and_then(|_| candidate.get(11..))?;
+    [
+        "text_pattern_ops",
+        "varchar_pattern_ops",
+        "bpchar_pattern_ops",
+    ]
+    .into_iter()
+    .find(|class| local.eq_ignore_ascii_case(class))
+}
+
 fn strip_trailing_operator_class(raw: &str) -> Option<(&str, String)> {
     let trimmed = raw.trim_end();
     let split = trimmed.rfind(char::is_whitespace)?;
@@ -526,9 +535,9 @@ fn strip_trailing_operator_class(raw: &str) -> Option<(&str, String)> {
     if candidate.is_empty() {
         return None;
     }
-    if candidate.eq_ignore_ascii_case("pg_catalog.text_pattern_ops") {
+    if let Some(class) = catalog_pattern_class(candidate) {
         let remainder = trimmed[..split].trim_end();
-        return (!remainder.is_empty()).then(|| (remainder, "text_pattern_ops".to_string()));
+        return (!remainder.is_empty()).then(|| (remainder, class.to_string()));
     }
     let path = IdentifierPath::parse(candidate).ok()?;
     if !path
@@ -649,7 +658,7 @@ pub(in crate::parser) fn parse_index_options(
     Ok((options, with_body[close + 1..].trim_start()))
 }
 
-fn parse_index_option_assignments(
+pub(in crate::parser) fn parse_index_option_assignments(
     body: &str,
 ) -> Result<std::collections::BTreeMap<String, String>, SqlError> {
     let mut options = std::collections::BTreeMap::new();

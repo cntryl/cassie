@@ -10,6 +10,7 @@ pub fn result_type(id: FunctionId) -> Option<crate::types::DataType> {
         super::session_catalog::FUNCTIONS,
         super::object_identity::FUNCTIONS,
         super::sequences::FUNCTIONS,
+        super::advisory::FUNCTIONS,
         super::runtime::FUNCTIONS,
     ]
     .into_iter()

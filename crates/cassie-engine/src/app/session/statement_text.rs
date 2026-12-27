@@ -1,5 +1,7 @@
 //! Immutable statement text belongs to one execution, never shared session state.
 use super::CassieSession;
+use crate::app::advisory_locks::StatementAdvisoryLocks;
+use crate::app::publication_intent::StatementResources;
 use crate::sql::ast::Expr;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
@@ -11,13 +13,35 @@ pub(super) struct StatementText {
     sql: String,
     controls: QueryExecutionControls,
     _memory: QueryMemoryReservation,
+    resources: Option<Arc<StatementResources>>,
+    in_transaction: bool,
+    advisory_locks: StatementAdvisoryLocks,
+}
+
+/// What a lock function needs from the statement that calls it.
+pub(in crate::app) struct AdvisoryStatement<'a> {
+    pub(in crate::app) controls: &'a QueryExecutionControls,
+    pub(in crate::app) resources: &'a StatementResources,
+    pub(in crate::app) in_transaction: bool,
+    pub(in crate::app) locks: &'a StatementAdvisoryLocks,
 }
 
 impl CassieSession {
+    #[cfg(test)]
     pub(crate) fn with_statement_text(
         &self,
         sql: &str,
         controls: &QueryExecutionControls,
+    ) -> Result<Self, CassieError> {
+        self.with_statement(sql, controls, None)
+    }
+
+    /// The session as one statement sees it.
+    pub(crate) fn with_statement(
+        &self,
+        sql: &str,
+        controls: &QueryExecutionControls,
+        resources: Option<&Arc<StatementResources>>,
     ) -> Result<Self, CassieError> {
         controls.check_interruption()?;
         crate::sql::parser::preflight_sql(sql).map_err(|error| crate::app::sql_error(&error))?;
@@ -38,12 +62,31 @@ impl CassieSession {
             sql: sql.to_owned(),
             controls: controls.clone(),
             _memory: memory,
+            resources: resources.map(Arc::clone),
+            in_transaction: self.transaction.lock().status != super::SessionTransactionStatus::Idle,
+            advisory_locks: StatementAdvisoryLocks::default(),
         }));
         Ok(session)
     }
 
     pub(crate) fn statement_execution_controls(&self) -> Option<&QueryExecutionControls> {
         self.statement_text.as_ref().map(|text| &text.controls)
+    }
+
+    pub(in crate::app) fn advisory_statement(&self) -> Result<AdvisoryStatement<'_>, CassieError> {
+        self.statement_text
+            .as_ref()
+            .and_then(|text| {
+                Some(AdvisoryStatement {
+                    controls: &text.controls,
+                    resources: text.resources.as_ref()?,
+                    in_transaction: text.in_transaction,
+                    locks: &text.advisory_locks,
+                })
+            })
+            .ok_or_else(|| {
+                CassieError::Unsupported("advisory locks need a SQL statement of a session".into())
+            })
     }
 
     pub(crate) fn check_statement_interruption(&self) -> Result<(), CassieError> {

@@ -62,6 +62,10 @@ pub enum AlterTableOperation<A = ()> {
     SetAccessMethod {
         access_method: String,
     },
+    /// `SET (...)` or `RESET (...)` of storage parameters that have no effect.
+    IgnoredStorageParameters {
+        names: Vec<String>,
+    },
     AlterColumnSetDefault {
         field: String,
         default_value: Option<serde_json::Value>,

@@ -203,7 +203,7 @@ mod schema;
 mod schema_sequences;
 #[path = "binder/sequence_relations.rs"]
 mod sequence_relations;
-pub(crate) use sequence_relations::sequence_named;
+pub(crate) use sequence_relations::{lockable_relation, sequence_named};
 #[path = "binder/vector_dependencies.rs"]
 mod vector_dependencies;
 #[path = "binder/whole_row.rs"]

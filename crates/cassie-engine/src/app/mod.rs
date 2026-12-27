@@ -144,6 +144,7 @@ pub use lifecycle::ServerOpenFailure;
 mod operational;
 mod portal_reads;
 pub(crate) use portal_reads::PortalReadSpec;
+pub(crate) mod advisory_locks;
 mod check_numbers;
 mod domain_enforcement;
 mod domain_scope;

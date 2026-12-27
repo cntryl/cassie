@@ -706,7 +706,7 @@ pub fn unsupported_sql_error(sql: &str) -> Option<CassieError> {
     let keyword = keyword.to_ascii_uppercase();
 
     match keyword.as_str() {
-        "COPY" | "LISTEN" | "NOTIFY" | "UNLISTEN" => Some(CassieError::Unsupported(format!(
+        "COPY" => Some(CassieError::Unsupported(format!(
             "{keyword} is not supported"
         ))),
         _ => None,

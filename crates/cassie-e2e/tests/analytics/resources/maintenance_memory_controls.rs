@@ -122,7 +122,7 @@ fn should_bound_rollup_projection_paths_before_output_build() {
 #[test]
 fn should_record_retention_error_when_source_scan_exceeds_memory() {
     // Arrange
-    let (cassie, path) = configured_cassie("retention-scan-budget", 512);
+    let (cassie, path) = configured_cassie("retention-scan-budget", 640);
     let session = cassie.create_session("tester", None);
     cassie
         .execute_sql(

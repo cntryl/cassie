@@ -235,7 +235,6 @@ fn should_reject_privilege_sql_statements() {
         "CREATE POLICY tenant_policy ON docs USING (tenant_id = current_user)",
         "ALTER TABLE docs ENABLE ROW LEVEL SECURITY",
         "SET ROLE analytics",
-        "SET SESSION AUTHORIZATION analytics",
     ];
 
     for statement in statements {

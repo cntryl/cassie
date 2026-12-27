@@ -485,6 +485,12 @@ fn unrecognized_statement(sql: &str, lower: &str) -> SqlError {
         .split(|character| !lexical::identifier_character(character))
         .next()
         .unwrap_or_default();
+    if matches!(word, "listen" | "notify") {
+        return SqlError::unsupported(format!(
+            "{} is not supported: Cassie delivers no notifications",
+            word.to_ascii_uppercase()
+        ));
+    }
     if matches!(
         word,
         "alter"
@@ -515,12 +521,9 @@ fn unrecognized_statement(sql: &str, lower: &str) -> SqlError {
             | "grant"
             | "import"
             | "insert"
-            | "listen"
             | "load"
-            | "lock"
             | "merge"
             | "move"
-            | "notify"
             | "plan"
             | "prepare"
             | "reassign"
@@ -539,7 +542,6 @@ fn unrecognized_statement(sql: &str, lower: &str) -> SqlError {
             | "start"
             | "table"
             | "truncate"
-            | "unlisten"
             | "update"
             | "vacuum"
             | "values"
@@ -783,6 +785,13 @@ fn parse_table_or_schema_statement(
 ) -> Result<Option<ParsedStatement>, SqlError> {
     if starts_statement(lower, "create table") {
         Ok(Some(parse_create_table_statement(trimmed)?))
+    } else if starts_statement(lower, "create unlogged table") {
+        // The word only turns off the write-ahead log of PostgreSQL.
+        let logged = format!("create{}", &trimmed["create unlogged".len()..]);
+        let mut parsed = parse_create_table_statement(&logged)
+            .map_err(|error| error.offset_position(" unlogged".len()))?;
+        trimmed.clone_into(&mut parsed.raw_sql);
+        Ok(Some(parsed))
     } else if creates_temporary_table(lower) {
         Err(SqlError::unsupported(
             "CREATE TEMPORARY TABLE is not supported: Cassie has no temporary table (TEMP)"
@@ -827,6 +836,10 @@ fn parse_session_statement(
         Ok(Some(parse_set_statement(trimmed)?))
     } else if starts_statement(lower, "reset") {
         Ok(Some(parse_reset_statement(trimmed)?))
+    } else if starts_statement(lower, "unlisten") {
+        Ok(Some(statements::parse_unlisten(trimmed)?))
+    } else if starts_statement(lower, "lock") {
+        Ok(Some(statements::parse_lock_table(trimmed)?))
     } else if statements::SESSION_OBJECT_KEYWORDS
         .iter()
         .any(|keyword| starts_statement(lower, keyword))

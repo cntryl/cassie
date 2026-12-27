@@ -256,7 +256,8 @@ impl Cassie {
                 {
                     return result.map(PreparedPortalOutput::Fitted);
                 }
-                let execution_session = session.with_statement_text(sql, controls)?;
+                let execution_session =
+                    session.with_statement(sql, controls, Some(&self.statement_resources))?;
                 self.execute_pgwire_statement_with_spill_offer(
                     &execution_session,
                     parsed,
@@ -318,7 +319,11 @@ impl Cassie {
                 if let Some(result) = self.quarantined_sql_result(session, sql, controls) {
                     return result;
                 }
-                let execution_session = session.with_statement_text(frontend_sql, controls)?;
+                let execution_session = session.with_statement(
+                    frontend_sql,
+                    controls,
+                    Some(&self.statement_resources),
+                )?;
                 #[cfg(test)]
                 authority_test_hooks::after_statement_text(self, session);
                 let session = &execution_session;

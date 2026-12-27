@@ -17,6 +17,13 @@ pub enum SessionObjectStatement<A = ()> {
     Fetch(FetchStatement),
     /// `CLOSE name`; `None` is `CLOSE ALL`.
     CloseCursor(Option<String>),
+    /// `UNLISTEN channel` or `UNLISTEN *`.
+    Unlisten,
+    /// `LOCK TABLE ... IN ACCESS SHARE MODE`.
+    LockTables(Vec<super::IdentifierPath>),
+    /// `SET SESSION AUTHORIZATION`; `None` is `DEFAULT`.
+    SetSessionAuthorization(Option<String>),
+    ResetSessionAuthorization,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +104,10 @@ impl<A> SessionObjectStatement<A> {
             Self::Fetch(_) => "FETCH",
             Self::CloseCursor(Some(_)) => "CLOSE CURSOR",
             Self::CloseCursor(None) => "CLOSE CURSOR ALL",
+            Self::Unlisten => "UNLISTEN",
+            Self::LockTables(_) => "LOCK TABLE",
+            Self::SetSessionAuthorization(_) => "SET",
+            Self::ResetSessionAuthorization => "RESET",
         }
     }
 }

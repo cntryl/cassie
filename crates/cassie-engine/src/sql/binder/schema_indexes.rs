@@ -727,17 +727,19 @@ fn validate_scalar_index_key_options(
             continue;
         };
         if !matches!(
-            operator_class.as_str(),
-            "text_pattern_ops" | "pg_catalog.text_pattern_ops"
+            operator_class
+                .strip_prefix("pg_catalog.")
+                .unwrap_or(operator_class),
+            "text_pattern_ops" | "varchar_pattern_ops" | "bpchar_pattern_ops"
         ) {
             return Err(CassieError::Unsupported(format!(
                 "btree operator class '{operator_class}' is not supported"
             )));
         }
         let Some(field) = fields.get(position) else {
-            return Err(CassieError::Unsupported(
-                "text_pattern_ops requires a scalar text field key".into(),
-            ));
+            return Err(CassieError::Unsupported(format!(
+                "{operator_class} requires a scalar text field key"
+            )));
         };
         let data_type = schema
             .fields
@@ -751,7 +753,7 @@ fn validate_scalar_index_key_options(
             )
         }) {
             return Err(CassieError::Unsupported(format!(
-                "text_pattern_ops requires a text, char, or varchar key field, got '{field}'"
+                "{operator_class} requires a text, char, or varchar key field, got '{field}'"
             )));
         }
     }

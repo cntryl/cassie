@@ -478,6 +478,7 @@ impl CassieSession {
         if let Some(waits) = self.transaction_unique_waits() {
             waits.release_owner(unique_owner_id);
         }
+        self.advisory_locks.truncate_transaction(0);
         self.end_transaction_objects(true);
         if let Some(state) = session_state {
             if locals.iter().any(|name| name == SEARCH_PATH) {
@@ -644,6 +645,7 @@ impl CassieSession {
         if let Some(waits) = self.transaction_unique_waits() {
             waits.release_owner(unique_owner_id);
         }
+        self.advisory_locks.truncate_transaction(0);
         if let Some(session_state) = session_state {
             self.restore_session_state(session_state);
         }

@@ -101,6 +101,8 @@ pub(crate) fn volatile_builtin(name: &str, id: FunctionId) -> bool {
     matches!(
         id,
         FunctionId::SetConfig
+            | FunctionId::AdvisoryWait
+            | FunctionId::AdvisoryAnswer
             | FunctionId::Nextval
             | FunctionId::Currval
             | FunctionId::Setval

@@ -75,6 +75,20 @@ pub(super) fn truncated_relation(
     })
 }
 
+/// Resolves a table or view that `LOCK TABLE` names.
+pub(crate) fn lockable_relation(
+    name: &IdentifierPath,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    let resolved = truncated_relation(name, catalog, context)?;
+    if catalog.relation_exists(&resolved) || super::virtual_views::schema(&resolved).is_some() {
+        Ok(())
+    } else {
+        Err(CassieError::CollectionNotFound(resolved))
+    }
+}
+
 /// `error`, or `42809` when `name` found no relation because it is a sequence.
 fn refused(
     error: CassieError,

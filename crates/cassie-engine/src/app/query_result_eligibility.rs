@@ -96,7 +96,10 @@ impl Cassie {
         if let Some(reason) = plan_dependence_including_views(plan, &self.catalog) {
             return Some(reason);
         }
-        if SESSION_MUTATING_FUNCTIONS.iter().any(|name| uses(name)) {
+        if SESSION_MUTATING_FUNCTIONS.iter().any(|name| uses(name))
+            || crate::sql::functions::advisory_function_names()
+                .any(|name| uses(name) || uses(&format!("pg_catalog.{name}")))
+        {
             return Some("session_mutating_function");
         }
         if STATEMENT_TEXT_FUNCTIONS.iter().any(|name| uses(name)) {

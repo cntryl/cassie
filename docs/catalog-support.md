@@ -841,7 +841,9 @@ use PostgreSQL array framing. `pg_client_encoding()` reports the validated
 UTF8 session setting. NAME values reuse the existing string row tag; no
 persistent row layout changes. Locale-sensitive catalog ordering and wider
 NAME[] bounds/assignment semantics remain pending.
-`SET ROLE` and `SET SESSION AUTHORIZATION` return `0A000`; authenticated role
+`SET ROLE` returns `0A000`. `SET SESSION AUTHORIZATION` accepts `DEFAULT` and the
+session's own role, and `RESET SESSION AUTHORIZATION` succeeds; neither changes
+anything. Another role is refused with `22023`. Authenticated role
 switching and restricted-role privilege matrices remain under #831.
 PostgreSQL backend-statistics reset helpers also return `0A000`: Midge does not
 maintain PostgreSQL backend statistics for Cassie to reset.
@@ -875,7 +877,8 @@ Operators create separate LOGIN roles directly, without memberships/inheritance.
 alone manages roles, grants and DDL. Select CONNECT, schema USAGE and table
 SELECT/INSERT/UPDATE/DELETE with explicit per-role grants/revocations; no PUBLIC
 defaults or grant options. Applications log in directly as their chosen actor; keep SET
-ROLE and SET SESSION AUTHORIZATION deterministically unsupported in this finite profile.
+ROLE deterministically unsupported in this finite profile. SET SESSION AUTHORIZATION
+accepts only the session's own role.
 Projector roles get required DML, reader roles SELECT only. Require SELECT for read
 columns/RETURNING/subqueries, USAGE for accessed schemas and the relevant write
 privilege for mutations/COPY. Privilege catalogs and has_* answers derive from the same

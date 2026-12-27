@@ -31,6 +31,9 @@ pub(in crate::parser) fn parse_show_statement(sql: &str) -> Result<ParsedStateme
 pub(in crate::parser) fn parse_reset_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
     let sql = sql.trim().trim_end_matches(';').trim();
     let variable = lexical::trim_separators(&sql[5..]);
+    if let Some(statement) = super::parse_reset_session_authorization(sql, variable) {
+        return Ok(statement);
+    }
     if variable.is_empty() || variable.split_whitespace().count() != 1 {
         return Err(SqlError::syntax(
             "RESET requires one parameter or ALL".into(),
@@ -47,11 +50,12 @@ pub(in crate::parser) fn parse_reset_statement(sql: &str) -> Result<ParsedStatem
 pub(in crate::parser) fn parse_set_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
     let sql = sql.trim().trim_end_matches(';').trim();
     let argument = lexical::trim_separators(&sql[3..]);
-    if lexical::pattern_end(argument, 0, "ROLE").is_some()
-        || lexical::pattern_end(argument, 0, "SESSION AUTHORIZATION").is_some()
-    {
+    if let Some(statement) = super::parse_session_authorization(sql, argument) {
+        return statement;
+    }
+    if lexical::pattern_end(argument, 0, "ROLE").is_some() {
         return Err(SqlError::unsupported(
-            "SET ROLE and SET SESSION AUTHORIZATION are not supported in this version".into(),
+            "SET ROLE is not supported in this version".into(),
         ));
     }
     if lexical::pattern_end(argument, 0, "LOCAL TRANSACTION").is_some()

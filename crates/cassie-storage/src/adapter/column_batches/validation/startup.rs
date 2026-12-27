@@ -34,6 +34,7 @@ pub(in crate::adapter) struct StartupValidationMetrics {
     segments_checked: usize,
     peak_segment_rows: usize,
     peak_source_rows: usize,
+    peak_cleanup_keys: usize,
     manifest_bytes: usize,
     schema_bytes: usize,
     workspace_peak_bytes: usize,
@@ -45,6 +46,7 @@ impl StartupValidationMetrics {
         self.segments_checked = self.segments_checked.saturating_add(check.segments_checked);
         self.peak_segment_rows = self.peak_segment_rows.max(check.peak_segment_rows);
         self.peak_source_rows = self.peak_source_rows.max(check.peak_source_rows);
+        self.peak_cleanup_keys = self.peak_cleanup_keys.max(check.peak_cleanup_keys);
         self.manifest_bytes = self.manifest_bytes.max(check.manifest_bytes);
         self.schema_bytes = self.schema_bytes.max(check.schema_bytes);
         self.workspace_peak_bytes = self.workspace_peak_bytes.max(check.workspace_peak_bytes);
@@ -66,16 +68,20 @@ impl Midge {
         }
         let index = Self::lookup_index_from_tx(&tx, collection, &expected.name)?;
         let schema = Self::row_schema_from_descriptor_tx(&tx, collection)?;
-        if index.as_ref() != Some(expected) || expected.relation_id() != Some(schema.relation_id) {
+        let relation = Self::load_collection_metadata_from_tx(&tx, collection)?;
+        if index.as_ref() != Some(expected)
+            || expected.relation_id() != Some(schema.relation_id)
+            || relation
+                .as_ref()
+                .is_some_and(|meta| meta.storage_id != schema.relation_id)
+        {
             return Err(CassieError::Parse(
                 "column index definition or relation changed before reconciliation".into(),
             ));
         }
         // Authoritative column tables have no heap cursor. Keep their existing
         // comparison and repair behavior separate from the derived heap audit.
-        if Self::load_collection_metadata_from_tx(&tx, collection)?
-            .is_some_and(|metadata| metadata.storage_mode.uses_column_store_storage())
-        {
+        if relation.is_some_and(|metadata| metadata.storage_mode.uses_column_store_storage()) {
             drop(tx);
             return match self.validate_column_batch_index(
                 collection,
@@ -101,13 +107,18 @@ impl Midge {
             Ok(metadata) => metadata,
             Err(reason) => return Ok(StartupCheck::Rebuild(reason)),
         };
-        drop(raw);
         let manifest_bytes = column_batch_metadata_retained_bytes(&metadata)?;
-        if manifest_bytes > manifest_memory.bytes() {
-            manifest_memory.try_grow(manifest_bytes - manifest_memory.bytes())?;
+        let retained = add(manifest_bytes, raw.len())?;
+        if retained > manifest_memory.bytes() {
+            manifest_memory.try_grow(retained - manifest_memory.bytes())?;
         } else {
-            manifest_memory.shrink_to(manifest_bytes);
+            manifest_memory.shrink_to(retained);
         }
+        let directory = controls.reserve_query_memory(
+            cassie_core::request::accounted::retained::hash_table_bytes::<u64>(
+                metadata.segments.len(),
+            )?,
+        )?;
         if let Err(reason) = self.validate_column_batch_contract(
             collection,
             expected,
@@ -117,19 +128,14 @@ impl Midge {
         )? {
             return Ok(StartupCheck::Rebuild(reason));
         }
+        drop(directory);
         let workspace = RequestMemory::with_shared_budget(
             controls.query_memory_budget_bytes(),
             controls.memory(),
         );
         let scratch = StorageRequestContext::new(None, controls.interruption(), &workspace);
-        let obsolete = match physical_keys::check(
-            &tx,
-            &metadata,
-            relation_id,
-            index_id,
-            controls,
-            &scratch,
-        )? {
+        let keys = physical_keys::Directory::new(&metadata, relation_id, index_id, controls)?;
+        let obsolete = match keys.check(&tx, &scratch)? {
             Ok(obsolete) => obsolete,
             Err(reason) => return Ok(StartupCheck::Rebuild(reason)),
         };
@@ -139,14 +145,14 @@ impl Midge {
                 Err(reason) => return Ok(StartupCheck::Rebuild(reason)),
             };
         check.manifest_bytes = manifest_bytes;
+        if obsolete {
+            check.peak_cleanup_keys = keys.cleanup(self, expected, &raw, controls, &scratch)?;
+        }
         check.workspace_peak_bytes = workspace.peak_bytes();
         self.column_batch_operational_metrics
             .lock()
             .startup_validation
             .record(&check);
-        if obsolete {
-            let _ = self.garbage_collect_column_batch_revisions(expected, &metadata);
-        }
         Ok(StartupCheck::Ready)
     }
 

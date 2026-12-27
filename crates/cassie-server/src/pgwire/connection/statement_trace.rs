@@ -209,6 +209,10 @@ fn session_object_operation(object: &SessionObjectStatement) -> &'static str {
         S::DeclareCursor(_) => "DECLARE",
         S::Fetch(_) => "FETCH",
         S::CloseCursor(_) => "CLOSE",
+        S::Unlisten => "UNLISTEN",
+        S::LockTables(_) => "LOCK TABLE",
+        S::SetSessionAuthorization(_) => "SET",
+        S::ResetSessionAuthorization => "RESET",
     }
 }
 

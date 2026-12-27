@@ -384,23 +384,25 @@ pub(super) fn reject_nondeterministic_select(
 ) -> Result<(), QueryError> {
     for function in functions_in_select(select) {
         let name = function.to_ascii_lowercase();
-        if matches!(
-            name.as_str(),
-            "version"
-                | "nextval"
-                | "currval"
-                | "setval"
-                | "lastval"
-                | "current_schema"
-                | "current_database"
-                | "current_user"
-                | "session_user"
-                | "current_role"
-                | "search"
-                | "search_score"
-                | "hybrid_score"
-                | "snippet"
-        ) {
+        if crate::sql::functions::advisory_function_names().any(|advisory| advisory == name)
+            || matches!(
+                name.as_str(),
+                "version"
+                    | "nextval"
+                    | "currval"
+                    | "setval"
+                    | "lastval"
+                    | "current_schema"
+                    | "current_database"
+                    | "current_user"
+                    | "session_user"
+                    | "current_role"
+                    | "search"
+                    | "search_score"
+                    | "hybrid_score"
+                    | "snippet"
+            )
+        {
             return Err(QueryError::General(format!(
                 "non-deterministic function '{function}' is not supported in materialized projections"
             )));

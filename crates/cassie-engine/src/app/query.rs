@@ -407,7 +407,8 @@ impl Cassie {
             return Err(CassieError::DeadlineExceeded);
         }
 
-        let execution_session = session.with_statement_text(sql, controls)?;
+        let execution_session =
+            session.with_statement(sql, controls, Some(&self.statement_resources))?;
         let session = &execution_session;
         self.runtime.record_sql_parse();
         let parsed = self.parse_statement_for_session(Some(session), sql)?;
@@ -494,7 +495,8 @@ impl Cassie {
             return Err(CassieError::DeadlineExceeded);
         }
 
-        let execution_session = session.with_statement_text(sql, controls)?;
+        let execution_session =
+            session.with_statement(sql, controls, Some(&self.statement_resources))?;
         let session = &execution_session;
         self.runtime.record_sql_parse();
         let (mut parsed, mut sql_fingerprint) =

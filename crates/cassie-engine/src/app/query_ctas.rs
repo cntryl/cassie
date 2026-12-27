@@ -138,6 +138,7 @@ impl Cassie {
                 fields,
                 if_not_exists: target.if_not_exists,
                 storage_mode: target.storage_mode,
+                ignored_parameters: Vec::new(),
                 as_query: None,
                 like: None,
             }),

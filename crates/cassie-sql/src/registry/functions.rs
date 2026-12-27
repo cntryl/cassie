@@ -1,3 +1,4 @@
+pub mod advisory;
 pub mod aggregate_core;
 pub mod any_value;
 pub mod arrays;
@@ -23,6 +24,7 @@ pub mod temporal;
 pub mod text;
 pub mod window;
 
+pub use advisory::advisory_function_names;
 pub use bytea::{
     bit_input_selection, has_distinct_builtin_arity, is_bytea_function, BitInputSelection,
 };
@@ -42,6 +44,8 @@ pub use window::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FunctionId {
+    AdvisoryWait,
+    AdvisoryAnswer,
     Encode,
     Decode,
     GetByte,
@@ -476,6 +480,7 @@ pub fn registry() -> Vec<ScalarFunction> {
         .chain(catalog::FUNCTIONS)
         .chain(object_identity::FUNCTIONS)
         .chain(sequences::FUNCTIONS)
+        .chain(advisory::FUNCTIONS)
         .chain(runtime::FUNCTIONS)
         .chain(json::FUNCTIONS)
         .chain(math::FUNCTIONS)
@@ -501,6 +506,7 @@ pub fn function(name: &str) -> Option<&'static ScalarFunction> {
         .chain(catalog::FUNCTIONS)
         .chain(object_identity::FUNCTIONS)
         .chain(sequences::FUNCTIONS)
+        .chain(advisory::FUNCTIONS)
         .chain(runtime::FUNCTIONS)
         .chain(json::FUNCTIONS)
         .chain(math::FUNCTIONS)
@@ -535,6 +541,7 @@ fn qualified_function(name: &str) -> Option<&'static ScalarFunction> {
                 .chain(catalog::FUNCTIONS)
                 .chain(object_identity::FUNCTIONS)
                 .chain(sequences::FUNCTIONS)
+                .chain(advisory::FUNCTIONS)
                 .chain(runtime::FUNCTIONS)
                 .chain(json::FUNCTIONS)
                 .chain(math::FUNCTIONS)

@@ -91,6 +91,9 @@ impl MapAttachment for AlterTableOperation<()> {
             Self::AlterColumnSetNotNull { field } => {
                 AlterTableOperation::<B>::AlterColumnSetNotNull { field }
             }
+            Self::IgnoredStorageParameters { names } => {
+                AlterTableOperation::<B>::IgnoredStorageParameters { names }
+            }
             Self::AlterColumnStorage { field, setting } => {
                 AlterTableOperation::<B>::AlterColumnStorage { field, setting }
             }
@@ -214,6 +217,7 @@ impl MapAttachment for CreateTableStatement<()> {
             fields: self.fields.rebind_attachment::<B>(),
             if_not_exists: self.if_not_exists,
             storage_mode: self.storage_mode,
+            ignored_parameters: self.ignored_parameters,
             as_query: self.as_query.rebind_attachment::<B>(),
             like: self.like,
         }

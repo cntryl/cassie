@@ -118,6 +118,7 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
             .or_else(|| runtime_information::evaluate(name, args, session))
             .or_else(|| super::object_ids::evaluate_lookup(name, args, session))
             .or_else(|| super::sequence_functions::evaluate(name, args, session))
+            .or_else(|| super::advisory_functions::evaluate(name, args, session))
             .or_else(|| super::comment_functions::evaluate(name, args, session))
             .or_else(|| evaluate_system_function(name, args, session))
             .or_else(|| {

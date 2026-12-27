@@ -62,6 +62,7 @@ impl CassieSession {
             publication_fence: Arc::clone(&self.publication_fence),
             transaction: Arc::new(Mutex::new(working_state)),
             transaction_unique_waits: Arc::clone(&self.transaction_unique_waits),
+            advisory_locks: Arc::clone(&self.advisory_locks),
             defer_unique_wait_duplicate: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             defer_foreign_keys: false,
             owns_transaction_lifecycle: false,

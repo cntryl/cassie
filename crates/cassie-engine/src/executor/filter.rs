@@ -108,6 +108,8 @@ pub(crate) mod extended_ops;
 pub(crate) mod hash_functions;
 use binary::binary_scalar;
 use text_output::cast_to_text;
+#[path = "filter/advisory_functions.rs"]
+mod advisory_functions;
 #[path = "filter/comment_functions.rs"]
 mod comment_functions;
 #[path = "filter/numeric_comparison.rs"]

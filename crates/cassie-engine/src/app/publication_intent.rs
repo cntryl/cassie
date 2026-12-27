@@ -98,6 +98,23 @@ impl Drop for StatementCatalogReadScope {
     }
 }
 
+/// What a waiting statement gives up, and must take again before it goes on.
+pub(crate) struct StatementResources {
+    pub(super) catalog_publication: Arc<RecursiveRwLock<()>>,
+    pub(super) publication_intent: Arc<PublicationIntent>,
+    pub(super) runtime: Arc<crate::runtime::RuntimeState>,
+    pub(super) midge: Arc<cassie_storage::adapter::Midge>,
+    pub(super) advisory_locks: Arc<super::advisory_locks::AdvisoryLocks>,
+}
+
+impl std::fmt::Debug for StatementResources {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StatementResources")
+            .finish_non_exhaustive()
+    }
+}
+
 impl Cassie {
     /// A row mutation inside a CALL or data-changing WITH query.
     pub(crate) fn has_enclosing_row_statement(&self) -> bool {
@@ -108,6 +125,17 @@ impl Cassie {
         })
     }
 
+    /// See [`StatementResources::wait_without`].
+    pub(crate) fn wait_without_statement_resources(
+        &self,
+        controls: &QueryExecutionControls,
+        wait: impl FnOnce() -> Result<(), CassieError>,
+    ) -> Result<bool, CassieError> {
+        self.statement_resources.wait_without(controls, wait)
+    }
+}
+
+impl StatementResources {
     /// Runs only the registry wait for another transaction, without this
     /// engine's statement readers and without the query worker: the owner may
     /// need either to end. Returns whether a containing command may still
@@ -116,7 +144,7 @@ impl Cassie {
     /// Afterwards the worker comes first and the readers second, as at the start
     /// of a statement. A schema change holds a worker while it waits for the
     /// readers to leave, so a reader must never wait for a worker.
-    pub(crate) fn wait_without_statement_resources(
+    pub(crate) fn wait_without(
         &self,
         controls: &QueryExecutionControls,
         wait: impl FnOnce() -> Result<(), CassieError>,
@@ -147,7 +175,7 @@ impl Cassie {
         };
         let guard = loop {
             controls.check_interruption()?;
-            self.check_storage_recovery_required()?;
+            self.midge.check_storage_recovery_required()?;
             if let Some(guard) = lock.try_read_arc_for(Duration::from_millis(2)) {
                 break guard;
             }

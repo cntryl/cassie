@@ -76,7 +76,8 @@ pub(in crate::sql::binder) fn validate_alter_schema(
         AlterTableOperation::SetAccessMethod { access_method } => {
             validate_alter_table_access_method(access_method)?;
         }
-        AlterTableOperation::RenameConstraint { .. } => {}
+        AlterTableOperation::RenameConstraint { .. }
+        | AlterTableOperation::IgnoredStorageParameters { .. } => {}
         AlterTableOperation::AlterColumnSetDefault { .. }
         | AlterTableOperation::AlterColumnDropDefault { .. }
         | AlterTableOperation::AlterColumnSetNotNull { .. }

@@ -67,6 +67,7 @@ fn parse_query_body(
         );
         return parse_query_body(&select, &select, withs, recursive);
     }
+    crate::parser::statements::refuse_row_locking(trimmed)?;
     if let Some((set_pos, set_len, set_operator)) = find_set_operation(trimmed) {
         return parse_set_select_statement(
             trimmed,

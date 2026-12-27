@@ -860,6 +860,7 @@ fn validate_alter_command<A: Clone>(
         AlterTableOperation::SetSchema { schema } => {
             validate_alter_set_schema(schema)?;
         }
+        AlterTableOperation::IgnoredStorageParameters { .. } => {}
         AlterTableOperation::SetAccessMethod { access_method } => {
             if !matches!(access_method.as_str(), "heap" | "columnar") {
                 return Err(LogicalPlanError::Unsupported(format!(

@@ -46,9 +46,9 @@ The default method is btree. The selected row-authoritative scalar forms are:
   unnamed `CREATE INDEX ON table (...)` forms.
 - Per-key `ASC`/`DESC` and `NULLS FIRST`/`LAST`. Defaults are omitted from the
   rendered definition. The metadata does not change the Midge key comparator.
-- The `text_pattern_ops` operator class on `TEXT`, `CHAR`, or `VARCHAR` field
-  keys. Its optional `pg_catalog.` qualifier is normalized. It is recorded in
-  the catalog but does not provide PostgreSQL pattern-operator acceleration.
+- The `text_pattern_ops`, `varchar_pattern_ops` and `bpchar_pattern_ops` operator
+  classes on `TEXT`, `CHAR`, or `VARCHAR` field keys. An optional `pg_catalog.`
+  qualifier is normalized. The class is recorded in the catalog but does not provide PostgreSQL pattern-operator acceleration.
 - `WITH (fillfactor = n, deduplicate_items = bool)`, where `n` is 10 through
   100 and `bool` accepts `on`/`true`/`yes`/`1` or `off`/`false`/`no`/`0`.
   `ALTER INDEX ... SET/RESET` supports these same two parameters. Cassie stores

@@ -22,7 +22,7 @@ use super::{
     write_error_response, AsyncWrite, AsyncWriteExt, Cassie, CassieSession, PgWireError,
 };
 use crate::runtime::RuntimeState;
-use crate::sql::ast::{ParsedStatement, QueryStatement, TransactionAction};
+use crate::sql::ast::{AlterTableOperation, ParsedStatement, QueryStatement, TransactionAction};
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
 use std::sync::Arc;
@@ -430,7 +430,41 @@ pub(super) fn statement_notice(
                 .enum_add_value_skip_notice(session, parsed)
                 .map(WireNotice::from)
         })
+        .or_else(|| ignored_parameter_notice(parsed))
         .or_else(|| transaction_block_warning(session, parsed, standalone))
+}
+
+/// Names the storage parameters that Cassie accepted without an effect.
+fn ignored_parameter_notice(parsed: &ParsedStatement) -> Option<WireNotice> {
+    fn names(operation: &AlterTableOperation) -> Vec<&str> {
+        match operation {
+            AlterTableOperation::IgnoredStorageParameters { names } => {
+                names.iter().map(String::as_str).collect()
+            }
+            AlterTableOperation::Multiple { operations } => {
+                operations.iter().flat_map(names).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+    let names = match &parsed.statement {
+        QueryStatement::CreateTable(statement) => statement
+            .ignored_parameters
+            .iter()
+            .map(String::as_str)
+            .collect(),
+        QueryStatement::AlterTable(statement) => names(&statement.operation),
+        _ => return None,
+    };
+    (!names.is_empty()).then(|| {
+        WireNotice::notice(
+            "00000",
+            format!(
+                "storage parameters without an effect in Cassie: {}",
+                names.join(", ")
+            ),
+        )
+    })
 }
 
 fn transaction_block_warning(

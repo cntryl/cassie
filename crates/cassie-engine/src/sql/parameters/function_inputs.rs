@@ -29,6 +29,13 @@ pub(super) fn parameter_signature(
         FunctionId::Greatest | FunctionId::Least => Some(FunctionInputSignature::CommonArguments),
         FunctionId::CurrentSetting => Some(FunctionInputSignature::Positional(&[25, 16])),
         FunctionId::SetConfig => Some(FunctionInputSignature::Positional(&[25, 25, 16])),
+        FunctionId::AdvisoryWait | FunctionId::AdvisoryAnswer => {
+            Some(FunctionInputSignature::Positional(if arity == 1 {
+                &[20]
+            } else {
+                &[23, 23]
+            }))
+        }
         FunctionId::Nextval => Some(FunctionInputSignature::Positional(&[2205])),
         FunctionId::HasTablePrivilege if arity == 3 => {
             Some(FunctionInputSignature::Positional(&[19, 25, 25]))

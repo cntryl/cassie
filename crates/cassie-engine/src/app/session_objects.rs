@@ -65,7 +65,44 @@ impl Cassie {
             SessionObjectStatement::CloseCursor(name) => {
                 Self::execute_close(session, name.as_deref(), call.controls)
             }
+            SessionObjectStatement::Unlisten
+            | SessionObjectStatement::ResetSessionAuthorization
+            | SessionObjectStatement::SetSessionAuthorization(None) => {
+                command_result(statement.command_name(), call.controls)
+            }
+            SessionObjectStatement::SetSessionAuthorization(Some(role)) => {
+                if role != &session.user {
+                    return Err(CassieError::InvalidParameterValue(format!(
+                        "cannot set session authorization to \"{role}\""
+                    )));
+                }
+                command_result(statement.command_name(), call.controls)
+            }
+            SessionObjectStatement::LockTables(tables) => {
+                self.execute_lock_tables(session, tables, call.controls)
+            }
         }
+    }
+
+    /// `LOCK TABLE ... IN ACCESS SHARE MODE`. Nothing in Cassie conflicts with
+    /// the mode except schema changes, which do not wait for readers.
+    fn execute_lock_tables(
+        &self,
+        session: &CassieSession,
+        tables: &[crate::sql::ast::IdentifierPath],
+        controls: &QueryExecutionControls,
+    ) -> Result<QueryResult, CassieError> {
+        if !session.is_transaction_active() || session.is_implicit_transaction() {
+            return Err(CassieError::Transaction {
+                kind: cassie_runtime::error::TransactionErrorKind::NoActiveTransaction,
+                message: "LOCK TABLE can only be used in transaction blocks".to_owned(),
+            });
+        }
+        let context = self.binding_context_for_session(Some(session));
+        for table in tables {
+            crate::sql::binder::lockable_relation(table, &self.catalog, &context)?;
+        }
+        command_result("LOCK TABLE", controls)
     }
 
     /// The result columns a session-object statement returns.

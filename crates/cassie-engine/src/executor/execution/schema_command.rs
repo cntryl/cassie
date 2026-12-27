@@ -532,6 +532,7 @@ fn execute_alter_table_operation(
             default_expression.clone(),
             default_sequence.clone(),
         ),
+        AlterTableOperation::IgnoredStorageParameters { .. } => Ok(()),
         operation @ (AlterTableOperation::AlterColumnDropDefault { .. }
         | AlterTableOperation::AlterColumnSetNotNull { .. }
         | AlterTableOperation::AlterColumnStorage { .. }

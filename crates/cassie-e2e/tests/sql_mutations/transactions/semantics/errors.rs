@@ -62,43 +62,24 @@ fn should_reject_savepoint_outside_transaction() {
     });
 }
 
+/// Refs #2584.
 #[test]
-fn should_reject_advisory_lock_sql() {
+fn should_take_an_advisory_lock_once_for_every_row() {
     // Arrange
-    let path = data_dir("transaction_advisory_lock");
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("runtime");
+    let cassie = crate::support_sql::new_in_memory_cassie().unwrap();
+    cassie.startup().unwrap();
+    let session = cassie.create_session("tester", None);
+    let run = |sql: &str| cassie.execute_sql(&session, sql, vec![]).unwrap();
+    run("CREATE TABLE locked (id INT)");
+    run("INSERT INTO locked VALUES (1), (2)");
 
-    runtime.block_on(async {
-        let cassie = crate::support_sql::new_in_memory_cassie().unwrap();
-        cassie.startup().unwrap();
-        let session = cassie.create_session("tester", None);
-        cassie
-            .execute_sql(
-                &session,
-                "CREATE TABLE transaction_advisory_lock (id INT)",
-                vec![],
-            )
-            .unwrap();
+    // Act
+    run("SELECT pg_advisory_lock(7) FROM locked");
+    let unlocked = [(); 3].map(|()| format!("{:?}", run("SELECT pg_advisory_unlock(7)").rows()));
 
-        // Act
-        let lock = cassie.execute_sql(
-            &session,
-            "SELECT pg_advisory_lock(1) FROM transaction_advisory_lock",
-            vec![],
-        );
-
-        // Assert
-        assert!(lock.is_err());
-        assert!(lock
-            .unwrap_err()
-            .to_string()
-            .contains("unsupported function"));
-
-        let _ = std::fs::remove_dir_all(path);
-    });
+    // Assert
+    let answers = unlocked.map(|rows| rows.contains("true"));
+    assert_eq!(answers, [true, true, false]);
 }
 
 #[test]

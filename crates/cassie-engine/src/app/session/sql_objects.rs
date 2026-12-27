@@ -299,6 +299,7 @@ impl CassieSession {
             let mut objects = self.session_objects.lock();
             objects.clear_cursors();
             objects.clear_prepared();
+            self.advisory_locks.release_session_locks();
             let mut settings = self.settings.lock();
             settings.reset_all();
             let search_path = settings

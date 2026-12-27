@@ -48,13 +48,15 @@ mod schema_references;
 mod schema_roles;
 #[path = "schema_sequences.rs"]
 mod schema_sequences;
+#[path = "schema_storage_parameters.rs"]
+mod schema_storage_parameters;
 #[path = "schema_table_constraints.rs"]
 mod schema_table_constraints;
 #[path = "sequence_options.rs"]
 mod sequence_options;
 use schema_fields::parse_field_definition_for_table;
 pub(super) use schema_identifiers::parse_relation_name;
-use schema_identifiers::parse_relation_path;
+pub(super) use schema_identifiers::parse_relation_path;
 pub(super) use schema_identifiers::{
     parse_column_identifier, parse_column_reference, parse_identifier,
 };
@@ -151,11 +153,9 @@ pub(super) fn parse_create_table_statement(sql: &str) -> Result<ParsedStatement,
     let storage_mode =
         schema_access_methods::reconcile_storage_selectors(using_mode, with_storage_mode)?;
 
-    if let Some(key) = options.keys().find(|key| key.as_str() != "storage") {
-        return Err(SqlError::new(format!(
-            "unsupported CREATE TABLE option '{key}'"
-        )));
-    }
+    let ignored_parameters = schema_storage_parameters::ignored(
+        options.iter().filter(|(key, _)| key.as_str() != "storage"),
+    )?;
 
     Ok(ParsedStatement {
         raw_sql: trimmed.to_string(),
@@ -164,6 +164,7 @@ pub(super) fn parse_create_table_statement(sql: &str) -> Result<ParsedStatement,
             fields,
             if_not_exists,
             storage_mode,
+            ignored_parameters,
             as_query: None,
             like,
         }),

@@ -271,15 +271,25 @@ impl Cassie {
             true
         });
         let catalog = Catalog::new();
+        let catalog_publication = Arc::new(parking_lot::RecursiveRwLock::new(()));
+        let publication_intent = Arc::<super::publication_intent::PublicationIntent>::default();
+        let statement_resources = Arc::new(super::publication_intent::StatementResources {
+            catalog_publication: Arc::clone(&catalog_publication),
+            publication_intent: Arc::clone(&publication_intent),
+            runtime: Arc::clone(&runtime),
+            midge: Arc::clone(&midge),
+            advisory_locks: Arc::default(),
+        });
         Ok(Self {
             midge,
             publication_catalog: catalog.clone(),
             metadata_write_catalog: catalog.clone(),
             catalog_owner: None,
             catalog,
-            catalog_publication: Arc::new(parking_lot::RecursiveRwLock::new(())),
+            catalog_publication,
             table_alteration: Arc::default(),
-            publication_intent: Arc::default(),
+            publication_intent,
+            statement_resources,
             transaction_unique_waits: Arc::new(super::TransactionUniqueWaits::default()),
             embedding_provider,
             runtime,

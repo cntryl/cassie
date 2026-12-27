@@ -578,6 +578,30 @@ count as current support evidence.
   EXTENSION pgcrypto` must publish and remove the corresponding dependency
   metadata transactionally. #843 remains v0.2 and #845's selected schema/table/column contract does not wait on #817, which moved to v0.3.0 on 2026-11-12.
 
+### Statements and options without an effect
+
+Tools send these for a PostgreSQL server. Cassie accepts them, so that the tool
+can go on:
+
+- `CREATE UNLOGGED TABLE` creates an ordinary table. Its rows are as durable as
+  those of any other table.
+- `CREATE TABLE ... WITH (...)` and `ALTER TABLE ... SET (...)` and `RESET (...)`
+  accept `fillfactor`, the `autovacuum_...` options and the other storage
+  parameters of a PostgreSQL table. The values are checked and then forgotten;
+  a notice names the parameters. An unknown parameter is refused with `22023`.
+- `UNLISTEN` succeeds, because no session listens.
+- `SET SESSION AUTHORIZATION DEFAULT` and `RESET SESSION AUTHORIZATION` succeed.
+
+### Locks
+
+| Statement | Behavior |
+| --- | --- |
+| `pg_advisory_lock`, `pg_advisory_xact_lock`, their `pg_try_...` and `..._shared` forms, `pg_advisory_unlock`, `pg_advisory_unlock_shared`, `pg_advisory_unlock_all` | As in PostgreSQL, for one `BIGINT` or two `INT` keys, per database. A lock lives in the memory of the server: it ends with its session, its transaction or the server. A wait ends at `lock_timeout` (`55P03`), at the statement timeout (`57014`), or when only advisory locks form a deadlock (`40P01`). A deadlock that also contains a row lock ends at one of the two timeouts. All sessions together hold at most 65,536 different locks. |
+| `LOCK TABLE ... IN ACCESS SHARE MODE` | Succeeds inside a transaction block for a table or view that the role may read. It holds nothing: readers and writers never wait for each other in Cassie, and a schema change does not wait for a reader. |
+| `LOCK TABLE` in any other mode, or without a mode | `0A000`. Cassie has no table lock that keeps other sessions out. Use an advisory lock that every writer takes. |
+| `SELECT ... FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE`, `FOR KEY SHARE`, with or without `NOWAIT` or `SKIP LOCKED` | `0A000`, naming the clause. No row lock mode is supported in a query; `UPDATE` and `DELETE` lock the rows that they change. |
+| `LISTEN`, `NOTIFY` | `0A000`. Cassie delivers no notifications. `pg_notify` does not exist (`42883`). |
+
 ### Scalar btree storage parameters
 
 Scalar btree indexes accept `fillfactor` values from 10 through 100 and

@@ -75,6 +75,7 @@ impl CassieSession {
             session_writes,
             unique_keys,
             row_keys,
+            advisory_locks: self.advisory_locks.transaction_length(),
         });
         Ok(())
     }
@@ -129,6 +130,8 @@ impl CassieSession {
         let restored_epoch = transaction.rollback_epoch;
         let unique_keys = transaction.savepoints[index].unique_keys.clone();
         let row_keys = transaction.savepoints[index].row_keys.clone();
+        self.advisory_locks
+            .truncate_transaction(transaction.savepoints[index].advisory_locks);
         transaction.conflict_intents = conflict_intents;
         transaction.catalog_overlay = catalog_overlay;
         transaction.catalog_base_version = catalog_base_version;
@@ -164,6 +167,12 @@ impl CassieSession {
     /// Releases what a failed transaction claimed. `ROLLBACK TO` can return to
     /// its last savepoint, so the claims made before that one stay.
     pub(super) fn release_failed_claims(&self, transaction: &super::SessionTransactionState) {
+        self.advisory_locks.truncate_transaction(
+            transaction
+                .savepoints
+                .last()
+                .map_or(0, |savepoint| savepoint.advisory_locks),
+        );
         let Some(waits) = self.transaction_unique_waits() else {
             return;
         };

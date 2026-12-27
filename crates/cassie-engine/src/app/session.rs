@@ -116,6 +116,8 @@ pub struct CassieSession {
     #[serde(skip)]
     transaction_unique_waits: Arc<Mutex<Option<Arc<super::TransactionUniqueWaits>>>>,
     #[serde(skip)]
+    pub(super) advisory_locks: Arc<super::advisory_locks::SessionAdvisoryLocks>,
+    #[serde(skip)]
     defer_unique_wait_duplicate: Arc<AtomicBool>,
     /// A statement fork or a modifying WITH body checks its references only
     /// after the complete statement has run.
@@ -241,6 +243,8 @@ struct SessionSavepoint {
     session_state: SessionStateSnapshot,
     unique_keys: BTreeSet<super::UniqueTransactionKey>,
     row_keys: BTreeSet<super::RowTransactionKey>,
+    /// How many advisory locks the transaction had taken.
+    advisory_locks: usize,
     session_writes: setting_writes::SessionWrites,
 }
 
@@ -398,6 +402,7 @@ impl CassieSession {
                 deferred_failure: DeferredFailure::None,
             })),
             transaction_unique_waits: Arc::default(),
+            advisory_locks: Arc::default(),
             defer_unique_wait_duplicate: Arc::new(AtomicBool::new(false)),
             defer_foreign_keys: false,
             owns_transaction_lifecycle: true,

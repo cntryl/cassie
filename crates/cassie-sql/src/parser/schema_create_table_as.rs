@@ -45,6 +45,7 @@ pub(super) fn parse_create_table_as_statement(
             fields: Vec::new(),
             if_not_exists,
             storage_mode,
+            ignored_parameters: Vec::new(),
             as_query: Some(crate::ast::CreateTableAsClause {
                 query: Box::new(query),
                 column_names,

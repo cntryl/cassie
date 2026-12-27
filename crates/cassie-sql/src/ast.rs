@@ -380,6 +380,9 @@ pub struct CreateTableStatement<A = ()> {
     pub fields: Vec<FieldDefinition<A>>,
     pub if_not_exists: bool,
     pub storage_mode: cassie_core::catalog::declarations::CollectionStorageMode,
+    /// Storage parameters of PostgreSQL that have no effect here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored_parameters: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub as_query: Option<CreateTableAsClause<A>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

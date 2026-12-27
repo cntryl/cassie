@@ -2,7 +2,7 @@ use super::SqlError;
 use crate::ast::IdentifierPath;
 use crate::column_identifier::ColumnIdentifierPath;
 
-pub(super) fn parse_relation_path(raw: &str) -> Result<IdentifierPath, SqlError> {
+pub(in crate::parser) fn parse_relation_path(raw: &str) -> Result<IdentifierPath, SqlError> {
     IdentifierPath::parse(raw).map_err(SqlError::new)
 }
 

@@ -88,14 +88,14 @@ fn should_report_the_active_query_given_a_running_statement_when_current_query_i
 #[test]
 fn should_reject_session_authorization_change() {
     // Arrange
-    let query = "SET SESSION AUTHORIZATION root".to_owned();
+    let query = "SET SESSION AUTHORIZATION analytics".to_owned();
 
     // Act
     let batches = run_queries("issue-817-session-authorization", vec![query]);
 
     // Assert
     assert_eq!(batches.len(), 1);
-    assert_eq!(wire::error_code(&batches[0]).as_deref(), Some("0A000"));
+    assert_eq!(wire::error_code(&batches[0]).as_deref(), Some("22023"));
     assert_eq!(
         wire::data_rows(&batches[0]),
         Vec::<Vec<Option<String>>>::new()

@@ -352,6 +352,10 @@ fn array_subscript_result_type(
     mut result: DataType,
     subscripts: &[crate::sql::ast::ArraySubscript],
 ) -> DataType {
+    if result == DataType::Name {
+        // Internal "char" bytes use a string carrier with a wire OID override.
+        return DataType::Text;
+    }
     let mut element_type = result.clone();
     while let DataType::Array(inner) = &element_type {
         element_type = (**inner).clone();

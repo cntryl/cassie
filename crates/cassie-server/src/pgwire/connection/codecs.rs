@@ -246,6 +246,12 @@ fn encode_special_binary_type(
         return Some(match value {
             Value::String(value) if value.is_empty() => Ok(vec![0]),
             Value::String(value) if value.len() == 1 => Ok(value.as_bytes().to_vec()),
+            Value::String(value) => value
+                .strip_prefix('\\')
+                .filter(|octal| octal.len() == 3)
+                .and_then(|octal| u8::from_str_radix(octal, 8).ok())
+                .filter(|byte| !byte.is_ascii())
+                .map_or_else(|| invalid_value("char"), |byte| Ok(vec![byte])),
             _ => invalid_value("char"),
         });
     }

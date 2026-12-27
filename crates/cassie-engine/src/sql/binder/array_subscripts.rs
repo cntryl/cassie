@@ -2,7 +2,7 @@
 
 use super::coalesce_results::ResultTypes;
 use super::{BindingContext, Catalog, DataType, Expr};
-use crate::sql::ast::ArraySubscript;
+use crate::sql::ast::{ArraySubscript, CastIdentity};
 use cassie_runtime::CassieError;
 
 pub(super) fn validate(
@@ -16,6 +16,37 @@ pub(super) fn validate(
     let array_type = types.expression_type(array);
     if array_type == Some(DataType::Jsonb) {
         return validate_jsonb(subscripts, types, catalog, context);
+    }
+    if array_type == Some(DataType::Name) {
+        let [ArraySubscript::Index(index)] = subscripts else {
+            return Err(cassie_runtime::DiagnosticError::new(
+                "0A000",
+                "slices of fixed-length arrays are not implemented",
+            )
+            .into());
+        };
+        super::boolean_contexts::validate_value(
+            index,
+            types,
+            Some(&DataType::Int),
+            catalog,
+            context,
+        )?;
+        if !matches!(
+            array,
+            Expr::Cast {
+                data_type: DataType::Name,
+                ..
+            }
+        ) {
+            *array = Expr::Cast {
+                expr: Box::new(std::mem::replace(array, Expr::Null)),
+                data_type: DataType::Name,
+                source_type: Some(DataType::Name),
+                identity: CastIdentity::Scalar,
+            };
+        }
+        return Ok(());
     }
     if let Some(data_type) = array_type
         .as_ref()

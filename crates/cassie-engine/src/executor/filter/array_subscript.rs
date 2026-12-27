@@ -1,7 +1,7 @@
 //! Runtime SQL array subscripting and slicing.
 use super::{eval_scalar_with_context, EvalContext, Expr, QueryError, RowAccess, ScalarValue};
 use crate::sql::ast::ArraySubscript;
-use crate::types::{ArrayDimension, SqlArray, Value};
+use crate::types::{ArrayDimension, DataType, SqlArray, Value};
 
 pub(super) fn evaluate<R: RowAccess + ?Sized>(
     row: &R,
@@ -10,6 +10,30 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
     context: EvalContext<'_>,
 ) -> Result<ScalarValue, QueryError> {
     let value = eval_scalar_with_context(row, array_expr, context)?;
+    if let (
+        Expr::Cast {
+            data_type: DataType::Name,
+            ..
+        },
+        ScalarValue::Str(name),
+        [ArraySubscript::Index(index)],
+    ) = (array_expr, &value, subscripts)
+    {
+        let ScalarValue::Int(index) = eval_scalar_with_context(row, index, context)? else {
+            return Ok(ScalarValue::Null);
+        };
+        return Ok(usize::try_from(index)
+            .ok()
+            .and_then(|index| name.as_bytes().get(index).copied())
+            .map_or(ScalarValue::Null, |byte| {
+                let text = if byte.is_ascii() {
+                    char::from(byte).to_string()
+                } else {
+                    format!("\\{byte:03o}")
+                };
+                ScalarValue::Str(text)
+            }));
+    }
     if let ScalarValue::Json(document) = value {
         return evaluate_json(row, &document, subscripts, context);
     }

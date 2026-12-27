@@ -190,6 +190,17 @@ pub(crate) fn apply_pg_type_kind_oid(
     projection: &[SelectItem],
     columns: &mut [ColumnMeta],
 ) {
+    for (item, column) in projection.iter().zip(columns.iter_mut()) {
+        if matches!(
+            item,
+            SelectItem::Expr {
+                expr: Expr::ArraySubscript { array, .. },
+                ..
+            } if matches!(array.as_ref(), Expr::Cast { data_type: DataType::Name, .. })
+        ) {
+            apply_internal_char_identity(column);
+        }
+    }
     if !query_source_contains_pg_type(source) {
         return;
     }

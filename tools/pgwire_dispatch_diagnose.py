@@ -49,6 +49,7 @@ def runtime_metrics(url: str) -> dict:
     with urlopen(url, timeout=5) as response:
         metrics = json.load(response)["pgwire"]
     return {
+        "messages": metrics["messages_total"],
         "workers": {label: totals["workers"]
                     for label, totals in metrics["worker_observations"].items()},
         "admission": metrics["query_worker_admission"],
@@ -71,7 +72,7 @@ def query(connection, protocol: str) -> None:
     result = pq.exec_(QUERY) if protocol == "simple" else pq.exec_params(QUERY, [])
     if result.status != ExecStatus.TUPLES_OK:
         raise ValueError(f"{protocol} request failed with libpq status {result.status}")
-    if (result.ntuples, result.nfields, result.get_value(0, 0)) != (1, 1, b"1"):
+    if (result.ntuples, result.nfields) != (1, 1) or result.get_value(0, 0) != b"1":
         raise ValueError(f"{protocol} request returned an unexpected result")
 
 
@@ -98,9 +99,18 @@ def measure(pool, connections, protocol: str, samples: int, tasks: Path, metrics
     after_switches = thread_switches(tasks)
     after_metrics = runtime_metrics(metrics_url)
     voluntary, involuntary = switch_delta(before_switches, after_switches)
+    requests = sum(map(len, latencies))
+    messages = counter_delta(before_metrics["messages"], after_metrics["messages"])
+    required = ("query",) if protocol == "simple" else ("parse", "bind", "execute", "sync")
+    forbidden = ("parse", "bind", "execute", "sync") if protocol == "simple" else ("query",)
+    if any(messages.get(label) != requests for label in required) or any(
+        messages.get(label, 0) for label in forbidden
+    ):
+        raise ValueError(f"{protocol} message counts disagree with {requests} requests: {messages}")
     return {
         "protocol": protocol,
-        "requests": sum(map(len, latencies)),
+        "requests": requests,
+        "frontend_messages": messages,
         "elapsed_ns": elapsed,
         "client_latencies_ns": latencies,
         "voluntary_switches": voluntary,
@@ -142,6 +152,7 @@ def main() -> None:
         connections = [stack.enter_context(Connection.connect(dsn, autocommit=True))
                        for _ in range(args.clients)]
         pool = stack.enter_context(ThreadPoolExecutor(max_workers=args.clients))
+        output = stack.enter_context(args.output.open("x"))
         for pair in range(args.pairs):
             protocols = args.protocols if pair % 2 == 0 else tuple(reversed(args.protocols))
             for protocol in protocols:
@@ -151,13 +162,13 @@ def main() -> None:
                               connections))
                 evidence = measure(pool, connections, protocol, args.requests, tasks, args.metrics_url)
                 evidence["pair"] = pair + 1
-                with args.output.open("a") as output:
-                    output.write(json.dumps({
-                        **evidence,
-                        "revision": args.revision,
-                        "server_pid": args.pid,
-                        "host": platform.uname()._asdict(),
-                    }) + "\n")
+                output.write(json.dumps({
+                    **evidence,
+                    "revision": args.revision,
+                    "server_pid": args.pid,
+                    "host": platform.uname()._asdict(),
+                }) + "\n")
+                output.flush()
 
 
 if __name__ == "__main__":

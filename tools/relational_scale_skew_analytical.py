@@ -26,6 +26,10 @@ from .relational_scale_skew import CASES, SCALES, Fanout, Fixture, GroupReport
 from .relational_scale_skew_indexed import answer as answer_cassie
 from .relational_scale_skew_indexed import load as load_cassie
 
+from .relational_scale_skew_timing import (
+    Timing, add_timing_arguments, arm_passed, sample_queries, timing_from_arguments, timing_profile,
+)
+
 
 def load_duckdb(connection, fixture: Fixture, duckdb_error: type[Exception]) -> dict:
     """Install the matched input using bounded insert batches and no copied oracle rows."""
@@ -52,7 +56,8 @@ def load_duckdb(connection, fixture: Fixture, duckdb_error: type[Exception]) -> 
     return {"status": "pass", "rows_loaded": rows_loaded}
 
 
-def answer_duckdb(connection, fixture: Fixture, duckdb_error: type[Exception]) -> dict:
+def answer_duckdb(connection, fixture: Fixture, duckdb_error: type[Exception],
+                  timing: Timing | None = None) -> dict:
     query = fixture.query("duckdb")
     try:
         rows = connection.execute(query, fixture.parameters).fetchall()
@@ -68,6 +73,11 @@ def answer_duckdb(connection, fixture: Fixture, duckdb_error: type[Exception]) -
         ).fetchall()
     except duckdb_error as error:
         result["plan_error"] = error_details(error)
+    if timing is not None and result["status"] == "pass" and result.get("plan"):
+        result["timing"] = sample_queries(
+            lambda: connection.execute(query, fixture.parameters).fetchall(),
+            fixture.expected, timing, duckdb_error,
+        )
     return result
 
 
@@ -85,7 +95,8 @@ def case_groups() -> dict:
     return groups
 
 
-def check(cassie, connect_duckdb, duckdb_error: type[Exception], scales: tuple[int, ...]) -> dict:
+def check(cassie, connect_duckdb, duckdb_error: type[Exception], scales: tuple[int, ...],
+          timing: Timing | None = None) -> dict:
     """Compare full ordered answers, retaining failures in either arm."""
     groups = case_groups()
     results = []
@@ -109,15 +120,15 @@ def check(cassie, connect_duckdb, duckdb_error: type[Exception], scales: tuple[i
                     fixture = case.fixture(scale)
                     arms = {name: {"status": "not_run"} for name in setup}
                     if setup["cassie"]["status"] == "pass":
-                        arms["cassie"] = answer_cassie(cassie, "cassie", fixture)
+                        arms["cassie"] = answer_cassie(cassie, "cassie", fixture, timing)
                     if setup["duckdb"]["status"] == "pass":
-                        arms["duckdb"] = answer_duckdb(duckdb, fixture, duckdb_error)
+                        arms["duckdb"] = answer_duckdb(duckdb, fixture, duckdb_error, timing)
                     pages.append({"input": label, **asdict(case), "sql": fixture.sql,
                                   "parameters": fixture.parameters, "expected": fixture.expected,
                                   "rows_expected": len(fixture.expected), "arms": arms})
         results.append({"rows": scale, "setup": loads, "cases": pages})
     passed = all(
-        arm["status"] == "pass" and arm.get("plan")
+        arm_passed(arm, timing)
         for result in results for page in result["cases"] for arm in page["arms"].values()
     )
     return {"scales": results, "pass": passed}
@@ -129,11 +140,15 @@ def main() -> int:
     parser.add_argument("--scale", type=int, action="append", choices=SCALES,
                         help="run this registered scale; repeatable, defaults to all")
     parser.add_argument("--output", type=Path, default=Path("target/scale-skew-analytical.json"))
+    add_timing_arguments(parser)
     args = parser.parse_args()
+    timing = timing_from_arguments(parser, args)
     scales = tuple(dict.fromkeys(args.scale)) if args.scale else SCALES
     duckdb_settings = {"threads": int(PROFILE.cpus), "memory_limit": f"{PROFILE.memory_mib}MiB"}
     report = {"profile": asdict(PROFILE), "selected_scales": scales, "host": platform.platform(),
               "duckdb_settings": duckdb_settings, "pass": False}
+    if timing is not None:
+        report["timing_profile"] = timing_profile(timing, "duckdb", asdict(PROFILE))
     try:
         import duckdb
 
@@ -149,7 +164,7 @@ def main() -> int:
             server = start(stack, "cassie", details["Id"], PROFILE)
             cursor = stack.enter_context(stack.enter_context(server.connect()).cursor())
             report.update(check(cursor, lambda: closing(duckdb.connect(config=duckdb_settings)),
-                                duckdb.Error, scales))
+                                duckdb.Error, scales, timing))
     except (Error, ImportError, OSError, RuntimeError, SubprocessError) as error:
         report.update(setup_error=error_details(error))
         report["pass"] = False

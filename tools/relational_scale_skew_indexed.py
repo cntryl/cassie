@@ -19,6 +19,10 @@ from .parity.docker import POSTGRES, POSTGRES_VERSION, build_cassie, docker, git
 from .parity.perf import INSERT_BATCH, difference
 from .relational_scale_skew import CASES, SCALES, Engine, Fixture, IndexedPage
 
+from .relational_scale_skew_timing import (
+    Timing, add_timing_arguments, arm_passed, sample_queries, timing_from_arguments, timing_profile,
+)
+
 
 def load(cursor: ClientCursor, engine: Engine, fixture: Fixture, scale: int) -> dict:
     """Build each scale once and stream the rows using bounded INSERT batches."""
@@ -54,7 +58,7 @@ def load(cursor: ClientCursor, engine: Engine, fixture: Fixture, scale: int) -> 
     return {"status": "pass", "rows_loaded": rows_loaded}
 
 
-def answer(cursor: ClientCursor, engine: Engine, fixture: Fixture) -> dict:
+def answer(cursor: ClientCursor, engine: Engine, fixture: Fixture, timing: Timing | None = None) -> dict:
     query = fixture.query(engine)
     try:
         cursor.execute(query, fixture.parameters)
@@ -70,10 +74,16 @@ def answer(cursor: ClientCursor, engine: Engine, fixture: Fixture) -> dict:
         result["plan"] = [line for (line,) in cursor.fetchall()]
     except Error as error:
         result["plan_error"] = error_details(error)
+    if timing is not None and result["status"] == "pass" and result.get("plan"):
+        def fetch():
+            cursor.execute(query, fixture.parameters)
+            return cursor.fetchall()
+
+        result["timing"] = sample_queries(fetch, fixture.expected, timing, Error)
     return result
 
 
-def check(cursors: dict[str, ClientCursor], scales: tuple[int, ...]) -> dict:
+def check(cursors: dict[str, ClientCursor], scales: tuple[int, ...], timing: Timing | None = None) -> dict:
     """Use identical schema and input for all nine indexed pages at each scale."""
     cases = [case for case in CASES if isinstance(case, IndexedPage)]
     results = []
@@ -85,14 +95,14 @@ def check(cursors: dict[str, ClientCursor], scales: tuple[int, ...]) -> dict:
             fixture = case.fixture(scale)
             arms = {}
             for engine, cursor in cursors.items():
-                arms[engine] = (answer(cursor, engine, fixture) if setup[engine]["status"] == "pass"
+                arms[engine] = (answer(cursor, engine, fixture, timing) if setup[engine]["status"] == "pass"
                                 else {"status": "not_run"})
             pages.append({**asdict(case), "sql": fixture.query("postgres"),
                           "parameters": fixture.parameters, "expected": fixture.expected,
                           "rows_expected": len(fixture.expected), "arms": arms})
         results.append({"rows": scale, "setup": setup, "cases": pages})
     passed = all(
-        arm["status"] == "pass" and arm.get("plan")
+        arm_passed(arm, timing)
         for result in results for page in result["cases"] for arm in page["arms"].values()
     )
     return {"scales": results, "pass": passed}
@@ -104,11 +114,15 @@ def main() -> int:
     parser.add_argument("--scale", type=int, action="append", choices=SCALES,
                         help="run this registered scale; repeatable, defaults to all")
     parser.add_argument("--output", type=Path, default=Path("target/scale-skew-indexed.json"))
+    add_timing_arguments(parser)
     args = parser.parse_args()
+    timing = timing_from_arguments(parser, args)
     scales = tuple(dict.fromkeys(args.scale)) if args.scale else SCALES
     report = {"profile": asdict(PROFILE), "selected_scales": scales, "host": platform.platform(),
               "postgres_image": POSTGRES, "expected_postgres_version": POSTGRES_VERSION,
               "pass": False}
+    if timing is not None:
+        report["timing_profile"] = timing_profile(timing, "postgres", asdict(PROFILE))
     try:
         report["revision"] = git("rev-parse", "HEAD")
         image = args.cassie_image or build_cassie()
@@ -120,7 +134,7 @@ def main() -> int:
         with ExitStack() as stack:
             _, cursors = servers(stack, details["Id"], PROFILE)
             report["postgres_version"] = cursors["postgres"].execute("SELECT version()").fetchone()[0]
-            report.update(check(cursors, scales))
+            report.update(check(cursors, scales, timing))
     except (Error, OSError, RuntimeError, SubprocessError) as error:
         report.update(setup_error=error_details(error))
         report["pass"] = False

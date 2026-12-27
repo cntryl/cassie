@@ -111,3 +111,31 @@ page plans after dropping the feed index. Checkpoint timing begins after
 the writer returns from COMMIT and includes all result rows. Pre-commit
 and missing-key checks use the other connection. The report describes
 the selected profiles and results without deciding the backlog issues.
+
+## Optional checked timing
+
+Correctness-only remains the default. Pass `--samples` greater than zero
+to time repeat queries against the same loaded relations. For example:
+
+```sh
+python -m tools.relational_scale_skew_indexed --scale 100000 --warmups 5 --samples 100
+python -m tools.relational_scale_skew_analytical --scale 100000 --warmups 5 --samples 100
+```
+
+Each arm first checks the rows and records its actual `EXPLAIN ANALYZE` plan.
+Samples time only a serial SELECT and its complete fetch. Warmups and sample
+results are checked against the independent ordered oracle outside the timed
+interval. Load, plan capture and comparisons between returned rows are outside
+the intervals. The report keeps raw successful durations in nanoseconds,
+separate warmup or sample failures, and nearest-rank p50, p95 and p99. Serial
+queries per second is the successful sample count divided by the sum of its
+fetch-inclusive intervals. It is absent when any sample or warmup fails and
+does not measure concurrent capacity.
+
+The reports identify each workload case and engine, image and host, profile,
+and the actual execution boundary. Cassie and PostgreSQL use separately
+limited containers. Analytical Cassie uses a container and DuckDB runs in the
+host process with its configured memory and thread limits. Their placements
+are unmatched. These runs do not measure native pressure or worker, candidate
+and memory counters beyond any information available in the retained plans.
+Independent dashboard controls and native pressure are separate evidence.

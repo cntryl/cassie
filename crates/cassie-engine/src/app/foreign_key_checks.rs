@@ -8,7 +8,6 @@ use super::{Cassie, CassieSession, FieldConstraint};
 use cassie_runtime::controls::{QueryExecutionControls, QueryMemoryReservation};
 use cassie_runtime::memory::retained::{add, mul};
 use cassie_runtime::CassieError;
-use cassie_storage::adapter::QueryStorageRequest;
 
 const REFERENCE_SCAN_BATCH_SIZE: usize = 1024;
 
@@ -304,16 +303,29 @@ impl Cassie {
                 crate::catalog::name_matches(&schema.collection, &reference.referenced_table)
             });
             let table = reference.referenced_table.as_str();
-            let schema = latest_schema.map(|(schema, _)| schema).or_else(|| {
-                schemas
-                    .entry(table)
-                    .or_insert_with(|| self.catalog.get_schema(table))
-                    .as_ref()
-            });
+            let schema = if let Some((schema, _)) = latest_schema {
+                Some(schema)
+            } else {
+                let entry = match schemas.entry(table) {
+                    std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        entry.insert(self.catalog.clone_schema_with_controls(table, &controls)?)
+                    }
+                };
+                entry.0.as_ref()
+            };
+            let mut value_bytes = mul(reference.values.len(), size_of::<serde_json::Value>())?;
+            for value in &reference.values {
+                value_bytes = add(
+                    value_bytes,
+                    cassie_runtime::accounted::json::retained_bytes(value)?,
+                )?;
+            }
+            let _values_memory = controls.reserve_query_memory(value_bytes)?;
             let Some(values) = Self::canonical_referenced_values_in(reference, schema) else {
                 continue;
             };
-            if self.extra_rows_hold_reference(reference, &values, extra_rows, latest_schema)? {
+            if Self::extra_rows_hold_reference(reference, &values, extra_rows, schema, &controls)? {
                 found[index] = true;
                 continue;
             }
@@ -357,7 +369,7 @@ impl Cassie {
         }
 
         for (table, mut pending) in pending_by_table {
-            let schema = schemas.get(table).and_then(Option::as_ref);
+            let schema = schemas.get(table).and_then(|(schema, _)| schema.as_ref());
             pending.check_table(self, session, table, schema, &mut found, &controls)?;
         }
 
@@ -365,33 +377,25 @@ impl Cassie {
     }
 
     fn extra_rows_hold_reference(
-        &self,
         reference: &ForeignKeyReference,
         values: &[serde_json::Value],
         extra_rows: &[(String, serde_json::Value)],
-        extra_schema: Option<(&cassie_catalog::CollectionSchema, &QueryExecutionControls)>,
+        schema: Option<&cassie_catalog::CollectionSchema>,
+        controls: &QueryExecutionControls,
     ) -> Result<bool, CassieError> {
         for (table, payload) in extra_rows {
-            if let Some((_, controls)) = extra_schema {
-                controls.check_interruption()?;
-            }
+            controls.check_interruption()?;
             if !crate::catalog::name_matches(table, &reference.referenced_table) {
                 continue;
             }
-            let stored = extra_schema
-                .is_none()
-                .then(|| self.catalog.get_schema(table))
-                .flatten();
-            let schema = extra_schema.map(|(schema, _)| schema).or(stored.as_ref());
-            let controls = extra_schema.map(|(_, controls)| controls);
             let mut holds = true;
             for (column, value) in reference.referenced_columns.iter().zip(values) {
                 let Some(held) = payload.get(column) else {
                     holds = false;
                     break;
                 };
-                if reference_key(schema, column, held, controls)?
-                    != reference_key(schema, column, value, controls)?
+                if reference_key(schema, column, held, Some(controls))?
+                    != reference_key(schema, column, value, Some(controls))?
                 {
                     holds = false;
                     break;
@@ -456,30 +460,20 @@ impl<'a> PendingReferences<'a> {
         found: &mut [bool],
         controls: &QueryExecutionControls,
     ) -> Result<(), CassieError> {
-        let staged = session.map_or_else(super::StagedWriteSnapshot::default, |session| {
-            session.staged_write_snapshot(table)
-        });
-        let rows = staged.ordered_changes();
-        for change in rows.values() {
-            controls.check_interruption()?;
-            if let super::TransactionRowChange::Upsert(payload) = change {
-                self.match_row(schema, payload, found, controls)?;
-            }
-        }
-        if !self.keys.is_empty() {
-            super::foreign_key_lookup::record_scan();
-            cassie.midge.scan_rows_until::<CassieError, _>(
-                table,
-                super::RowDecode::Full,
-                &controls.storage_request(),
-                |document| {
-                    super::foreign_key_lookup::record_row();
-                    if !rows.contains_key(&document.id) {
-                        self.match_row(schema, &document.payload, found, controls)?;
-                    }
-                    Ok(!self.keys.is_empty())
-                },
-            )?;
+        let Some(mut cursor) =
+            cassie.open_session_row_cursor(session, table, super::RowDecode::Full, controls)?
+        else {
+            return Err(CassieError::Execution(
+                "parent row cursor unavailable".to_owned(),
+            ));
+        };
+        super::foreign_key_lookup::record_scan();
+        while !self.keys.is_empty() {
+            let Some(document) = cursor.next_accounted_document(&cassie.midge, controls)? else {
+                break;
+            };
+            super::foreign_key_lookup::record_row();
+            self.match_row(schema, &document.document().payload, found, controls)?;
         }
         Ok(())
     }
@@ -720,7 +714,7 @@ pub(super) fn foreign_key_value_key(
 
 #[cfg(test)]
 mod tests {
-    use super::ForeignKeyReferences;
+    use super::{Cassie, ForeignKeyReferences};
     use crate::catalog::FieldConstraint;
     use crate::config::CassieRuntimeLimits;
     use crate::midge::adapter::PublicationControlScope;
@@ -838,12 +832,13 @@ mod tests {
         }
         let controls = controls(128 * 1024);
         let _scope = PublicationControlScope::enter(Some(&controls));
-        let before = cassie.midge.query_scans_opened_for_diagnostics();
+        let before = cassie.midge.query_scan_entries_for_diagnostics();
 
         // Act
-        let result =
-            cassie.validate_foreign_key_references(Some(&session), "children", &references);
-        let scans = cassie.midge.query_scans_opened_for_diagnostics() - before;
+        let (result, [probes, scans, decoded, _]) = Cassie::observe_foreign_key_work(|| {
+            cassie.validate_foreign_key_references(Some(&session), "children", &references)
+        });
+        let entries = cassie.midge.query_scan_entries_for_diagnostics() - before;
 
         // Assert
         let Err(CassieError::ForeignKeyViolation {
@@ -854,7 +849,8 @@ mod tests {
             panic!("expected the replaced key to be absent: {result:?}");
         };
         assert!(detail.contains("(parent_pid)=(1)"), "{detail}");
-        assert_eq!(scans, 1);
+        // A single logical scan can open several native read-ahead pages.
+        assert_eq!((probes, scans, decoded, entries), (0, 1, 2, 2));
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
 }

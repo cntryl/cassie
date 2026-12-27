@@ -392,9 +392,23 @@ fn should_handle_default_acl_input_boundaries() {
     // Arrange
     let mut database = Database::with(&[]);
     let script = [
+        sql(
+            "SELECT pg_catalog.acldefault('n', 10), acldefault('n', '10'), \
+             acldefault('n', 10::oid)",
+        )
+        .types(&[1009, 1009, 1009])
+        .returns(&["{root=UC/root}|{root=UC/root}|{root=UC/root}"]),
+        sql("SELECT acldefault('r', -1), acldefault('r', '-1')")
+            .returns(&["{4294967295=arwdDxtm/4294967295}|{4294967295=arwdDxtm/4294967295}"]),
         sql("SELECT acldefault(NULL::text, 10::oid), acldefault('n', NULL::oid)")
             .types(&[1009, 1009])
             .returns(&["NULL|NULL"]),
+        sql("SELECT pg_catalog.acldefault(NULL::text, 4294967296)").fails("22003"),
+        sql("SELECT acldefault(NULL::text, '4294967296')").fails("22003"),
+        sql("SELECT acldefault(NULL::text, true)").fails("42883"),
+        sql("SELECT acldefault('z', NULL::oid)")
+            .types(&[1009])
+            .returns(&["NULL"]),
         sql("SELECT acldefault('z', 10::oid)")
             .fails("XX000")
             .with_error_field('M', "unrecognized object type abbreviation: z"),

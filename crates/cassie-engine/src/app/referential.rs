@@ -325,14 +325,14 @@ impl Cassie {
                     .collect::<Option<Vec<_>>>();
                 let (Some(old_values), Some(old_key)) = (
                     old_values,
-                    row_key(schema.as_ref(), &targets, &committed.payload),
+                    row_key(schema.as_ref(), &targets, &committed.payload)?,
                 ) else {
                     continue;
                 };
                 let key_removed = match change {
                     TransactionRowChange::Delete => true,
                     TransactionRowChange::Upsert(payload) => {
-                        row_key(schema.as_ref(), &targets, payload).as_ref() != Some(&old_key)
+                        row_key(schema.as_ref(), &targets, payload)?.as_ref() != Some(&old_key)
                     }
                 };
                 if key_removed {
@@ -395,7 +395,7 @@ impl Cassie {
         )?;
         for document in batches.into_iter().flatten() {
             for columns in &scanned {
-                if let Some(key) = row_key(schema.as_ref(), columns, &document.payload) {
+                if let Some(key) = row_key(schema.as_ref(), columns, &document.payload)? {
                     remaining.insert((columns.clone(), key))?;
                 }
             }
@@ -416,11 +416,11 @@ impl Cassie {
             .into_iter()
             .map(|(field, _)| field)
             .collect::<Vec<_>>();
-        let references = |payload: &serde_json::Value| {
-            values
-                .get(&typed_row_key(&parent_types, &child_fields, payload)?)
-                .cloned()
-        };
+        let references =
+            |payload: &serde_json::Value| -> Result<Option<Vec<serde_json::Value>>, CassieError> {
+                let key = typed_row_key(&parent_types, &child_fields, payload)?;
+                Ok(key.and_then(|key| values.get(&key).cloned()))
+            };
         // The storage overlay hides every committed row of a truncated
         // relation. Only writes made after the truncate can still reference us.
         if self
@@ -429,13 +429,14 @@ impl Cassie {
             .is_some_and(|id| session.has_truncated(id))
         {
             let staged = session.exact_current_write_snapshot(child_table);
-            return Ok(staged
-                .ordered_changes()
-                .values()
-                .find_map(|change| match change {
-                    TransactionRowChange::Upsert(payload) => references(payload),
-                    TransactionRowChange::Delete => None,
-                }));
+            for change in staged.ordered_changes().values() {
+                if let TransactionRowChange::Upsert(payload) = change {
+                    if let Some(value) = references(payload)? {
+                        return Ok(Some(value));
+                    }
+                }
+            }
+            return Ok(None);
         }
         match crate::executor::index_finds_reference(
             self,
@@ -453,10 +454,12 @@ impl Cassie {
             child_table,
             REFERENCE_SCAN_BATCH_SIZE,
         )?;
-        Ok(batches
-            .into_iter()
-            .flatten()
-            .find_map(|document| references(&document.payload)))
+        for document in batches.into_iter().flatten() {
+            if let Some(value) = references(&document.payload)? {
+                return Ok(Some(value));
+            }
+        }
+        Ok(None)
     }
 }
 

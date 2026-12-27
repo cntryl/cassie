@@ -155,18 +155,10 @@ fn reference_key(
     value: &serde_json::Value,
     controls: Option<&QueryExecutionControls>,
 ) -> Result<SemanticKey, CassieError> {
-    if schema.is_some_and(|schema| {
-        schema.fields.iter().any(|field| {
-            field.name == column && field.data_type.flattened() == &crate::types::DataType::Jsonb
-        })
-    }) {
-        let key = JsonbKey::from_json(value, controls)?;
-        Ok(SemanticKey::from_semantic_values(vec![
-            SemanticValue::Jsonb(key),
-        ]))
-    } else {
-        Ok(column_value_key(schema, column, value))
-    }
+    let data_type = schema
+        .and_then(|schema| schema.fields.iter().find(|field| field.name == column))
+        .map(|field| &field.data_type);
+    key_for_type_with_controls(data_type, value, controls)
 }
 
 impl Cassie {
@@ -531,15 +523,16 @@ pub(crate) fn row_key(
     schema: Option<&cassie_catalog::CollectionSchema>,
     columns: &[impl AsRef<str>],
     row: &serde_json::Value,
-) -> Option<crate::types::semantic::SemanticKey> {
-    let keys = columns
-        .iter()
-        .map(|column| {
-            let column = column.as_ref();
-            Some(column_value_key(schema, column, row.get(column)?))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(crate::types::semantic::SemanticKey::joined(keys))
+) -> Result<Option<SemanticKey>, CassieError> {
+    let mut keys = Vec::with_capacity(columns.len());
+    for column in columns {
+        let column = column.as_ref();
+        let Some(value) = row.get(column) else {
+            return Ok(None);
+        };
+        keys.push(column_value_key(schema, column, value)?);
+    }
+    Ok(Some(SemanticKey::joined(keys)))
 }
 
 /// The match key of a value stored in `column`: `numeric`, `real` and
@@ -549,11 +542,13 @@ pub(crate) fn column_value_key(
     schema: Option<&cassie_catalog::CollectionSchema>,
     column: &str,
     value: &serde_json::Value,
-) -> crate::types::semantic::SemanticKey {
-    let data_type = schema
-        .and_then(|schema| schema.fields.iter().find(|field| field.name == column))
-        .map(|field| &field.data_type);
-    key_for_type(data_type, value)
+) -> Result<SemanticKey, CassieError> {
+    reference_key(
+        schema,
+        column,
+        value,
+        PublicationControlScope::current_query_controls().as_ref(),
+    )
 }
 
 /// Constraint metadata already holds the declared names, including embedded
@@ -588,13 +583,15 @@ pub(crate) fn typed_row_key(
     types: &[Option<crate::types::DataType>],
     fields: &[impl AsRef<str>],
     row: &serde_json::Value,
-) -> Option<crate::types::semantic::SemanticKey> {
-    let keys = types
-        .iter()
-        .zip(fields)
-        .map(|(data_type, field)| Some(key_for_type(data_type.as_ref(), row.get(field.as_ref())?)))
-        .collect::<Option<Vec<_>>>()?;
-    Some(crate::types::semantic::SemanticKey::joined(keys))
+) -> Result<Option<SemanticKey>, CassieError> {
+    let mut keys = Vec::with_capacity(fields.len());
+    for (data_type, field) in types.iter().zip(fields) {
+        let Some(value) = row.get(field.as_ref()) else {
+            return Ok(None);
+        };
+        keys.push(key_for_type(data_type.as_ref(), value)?);
+    }
+    Ok(Some(SemanticKey::joined(keys)))
 }
 
 /// What a child's value is in the type of the column it refers to.
@@ -649,8 +646,26 @@ fn referenced_form(parent: &crate::types::DataType, value: &serde_json::Value) -
 pub(crate) fn key_for_type(
     data_type: Option<&crate::types::DataType>,
     value: &serde_json::Value,
-) -> crate::types::semantic::SemanticKey {
+) -> Result<SemanticKey, CassieError> {
+    key_for_type_with_controls(
+        data_type,
+        value,
+        PublicationControlScope::current_query_controls().as_ref(),
+    )
+}
+
+fn key_for_type_with_controls(
+    data_type: Option<&crate::types::DataType>,
+    value: &serde_json::Value,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<SemanticKey, CassieError> {
     use crate::types::extended::{index_key, ExtendedType};
+    if data_type.is_some_and(|kind| kind.flattened() == &crate::types::DataType::Jsonb) {
+        let key = JsonbKey::from_json(value, controls)?;
+        return Ok(SemanticKey::from_semantic_values(vec![
+            SemanticValue::Jsonb(key),
+        ]));
+    }
     let carrier = data_type.and_then(|data_type| match data_type.flattened() {
         crate::types::DataType::Timestamp => {
             cassie_storage::adapter::canonical_field_value(data_type, value)
@@ -672,7 +687,7 @@ pub(crate) fn key_for_type(
             Referenced::Unchanged | Referenced::NoKey => None,
         },
     });
-    foreign_key_value_key(carrier.as_ref().unwrap_or(value))
+    Ok(foreign_key_value_key(carrier.as_ref().unwrap_or(value)))
 }
 
 pub(super) fn foreign_key_value_key(

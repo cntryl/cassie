@@ -361,7 +361,7 @@ fn assert_referenced_values_can_change(
         if matches!(
             ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref()),
             ForeignKeyAction::NoAction
-        ) && keeps_equal_key(scope.cassie, &parent, after)
+        ) && keeps_equal_key(scope.cassie, &parent, after)?
         {
             continue;
         }
@@ -701,18 +701,19 @@ fn keeps_equal_key(
     cassie: &Cassie,
     parent: &ParentKey<'_>,
     after: &serde_json::Map<String, serde_json::Value>,
-) -> bool {
+) -> Result<bool, cassie_runtime::CassieError> {
     let schema = cassie.catalog.get_schema(parent.table);
-    parent
-        .columns
-        .iter()
-        .zip(&parent.values)
-        .all(|(column, old)| {
-            after.get(*column).is_some_and(|new| {
-                column_value_key(schema.as_ref(), column, new)
-                    == column_value_key(schema.as_ref(), column, old)
-            })
-        })
+    for (column, old) in parent.columns.iter().zip(&parent.values) {
+        let Some(new) = after.get(*column) else {
+            return Ok(false);
+        };
+        if column_value_key(schema.as_ref(), column, new)?
+            != column_value_key(schema.as_ref(), column, old)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn referenced_row_error(

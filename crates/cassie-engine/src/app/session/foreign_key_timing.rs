@@ -202,7 +202,7 @@ impl Cassie {
             .map(|(field, _)| field)
             .collect::<Vec<_>>();
         let key = |row: &serde_json::Value| row_key(schema.as_ref(), &fields, row);
-        Ok(key(&stored.payload) == key(payload))
+        Ok(key(&stored.payload)? == key(payload)?)
     }
 
     /// Runs `SET CONSTRAINTS`. A key that becomes immediate is checked for the

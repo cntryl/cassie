@@ -106,13 +106,15 @@ impl ChildRows {
                 return true;
             }
             let schema = cassie.catalog.get_schema(&reference.child_table);
-            let Some(key) = referenced_key(
+            let key = match referenced_key(
                 schema.as_ref(),
                 &reference.child_fields,
                 &rows.parent_types,
                 payload,
-            ) else {
-                return true;
+            ) {
+                Ok(Some(key)) => key,
+                Ok(None) => return true,
+                Err(_) => return false,
             };
             // Without memory for the row, the table is read again.
             !rows.covers(&key) || rows.add(key, id).is_ok()
@@ -167,19 +169,19 @@ fn referenced_key(
     fields: &[impl AsRef<str>],
     parent_types: &[Option<DataType>],
     payload: &serde_json::Value,
-) -> Option<SemanticKey> {
-    let keys = fields
-        .iter()
-        .zip(parent_types)
-        .map(|(field, data_type)| {
-            let field = field.as_ref();
-            let value = payload.get(field);
-            value
-                .filter(|_| !crate::app::field_value_is_sql_null(value, schema, field))
-                .map(|value| key_for_type(data_type.as_ref(), value))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(SemanticKey::joined(keys))
+) -> Result<Option<SemanticKey>, CassieError> {
+    let mut keys = Vec::with_capacity(fields.len());
+    for (field, data_type) in fields.iter().zip(parent_types) {
+        let field = field.as_ref();
+        let value = payload.get(field);
+        let Some(value) =
+            value.filter(|_| !crate::app::field_value_is_sql_null(value, schema, field))
+        else {
+            return Ok(None);
+        };
+        keys.push(key_for_type(data_type.as_ref(), value)?);
+    }
+    Ok(Some(SemanticKey::joined(keys)))
 }
 
 /// Reads the rows of `child_table` that hold `only`, or all of them.
@@ -204,7 +206,7 @@ fn scan(
     }
     let schema = cassie.catalog.get_schema(child_table);
     let mut visit = |id: &str, payload: &serde_json::Value| -> Result<(), QueryError> {
-        let Some(key) = referenced_key(schema.as_ref(), fields, parent_types, payload) else {
+        let Some(key) = referenced_key(schema.as_ref(), fields, parent_types, payload)? else {
             return Ok(());
         };
         if only.is_none_or(|only| *only == key) {
@@ -273,7 +275,8 @@ pub(super) fn referencing_rows(
         parent_types
             .iter()
             .zip(&parent.values)
-            .map(|(data_type, value)| key_for_type(data_type.as_ref(), value)),
+            .map(|(data_type, value)| key_for_type(data_type.as_ref(), value))
+            .collect::<Result<Vec<_>, _>>()?,
     );
     let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
     let mut ids = match indexed_ids(
@@ -307,7 +310,7 @@ pub(super) fn referencing_rows(
             .cassie
             .get_document_for_session(scope.session, child_table, &id)?;
         if let Some(row) = row {
-            let held = referenced_key(child_schema.as_ref(), &fields, &parent_types, &row.payload);
+            let held = referenced_key(child_schema.as_ref(), &fields, &parent_types, &row.payload)?;
             if held.as_ref() == Some(&key) {
                 rows.push(row);
             }
@@ -357,18 +360,13 @@ pub(crate) fn index_finds_reference<'a>(
         };
         for id in ids {
             controls.check_interruption()?;
-            let references = cassie
-                .get_document_for_session(Some(session), child_table, &id)?
-                .is_some_and(|row| {
-                    crate::app::foreign_key_checks::typed_row_key(
-                        parent_types,
-                        fields,
-                        &row.payload,
-                    )
-                    .as_ref()
-                        == Some(key)
-                });
-            if references {
+            let Some(row) = cassie.get_document_for_session(Some(session), child_table, &id)?
+            else {
+                continue;
+            };
+            let held =
+                crate::app::foreign_key_checks::typed_row_key(parent_types, fields, &row.payload)?;
+            if held.as_ref() == Some(key) {
                 return Ok(IndexedReference::Held(values.clone()));
             }
         }

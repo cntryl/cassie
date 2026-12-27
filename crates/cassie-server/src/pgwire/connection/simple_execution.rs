@@ -127,7 +127,7 @@ pub(super) async fn run_batch(
             .statement_finished(trace, session, succeeded);
         match result? {
             StatementOutcome::Succeeded(completion) => {
-                active = completion;
+                active = completion.map(|completion| *completion);
                 implicit_owner = (index + 1 < statement_count && session.is_implicit_transaction())
                     .then(|| session.clone());
             }
@@ -200,7 +200,7 @@ struct SimpleStatement<'a> {
 }
 
 enum StatementOutcome {
-    Succeeded(Option<transactions::ActiveQuery>),
+    Succeeded(Option<Box<transactions::ActiveQuery>>),
     Failed,
 }
 
@@ -231,14 +231,10 @@ async fn execute_simple_statement(
         &cancellation_handle,
     )
     .await;
-    let phase = if admission.is_ok() {
-        "execute"
-    } else {
-        "admission"
-    };
     let notice = statement.notice.take();
-    let query_result = match admission {
-        Ok(admission) => {
+    let (phase, query_result) = match admission {
+        Ok(admission) => (
+            "execute",
             run_simple_worker(
                 &cassie,
                 state,
@@ -246,9 +242,9 @@ async fn execute_simple_statement(
                 statement,
                 (&cancellation_handle, admission),
             )
-            .await
-        }
-        Err(error) => Err(error),
+            .await,
+        ),
+        Err(error) => ("admission", Err(error)),
     };
     #[cfg(test)]
     super::wire_failure_test_hooks::after_worker(&cassie, session);
@@ -286,10 +282,12 @@ async fn execute_simple_statement(
                 Ok(completion) => {
                     report_worker_commit(write_half, session, committed).await?;
                     Ok(StatementOutcome::Succeeded(registration.map(
-                        |registration| transactions::ActiveQuery {
-                            registration,
-                            controls,
-                            completion: completion.map(Box::new),
+                        |registration| {
+                            Box::new(transactions::ActiveQuery {
+                                registration,
+                                controls,
+                                completion: completion.map(Box::new),
+                            })
                         },
                     )))
                 }

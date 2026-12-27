@@ -47,41 +47,29 @@ pub(super) fn execute_decoded_operation(
     let force_null = operation.force_null_indices(&copy_force_selection(&request.force_null))?;
     let force_not_null =
         operation.force_not_null_indices(&copy_force_selection(&request.force_not_null))?;
-    let _decoded_rows_memory;
-    let rows;
-    (rows, _decoded_rows_memory) = match request.format {
-        CopyWireFormat::Csv => {
-            let (rows, memory) = crate::app::parse_copy_csv_payload_controlled(
-                payload,
-                crate::app::CopyCsvOptions {
-                    delimiter: request.csv_delimiter(),
-                    quote: request.quote,
-                    escape: request.escape,
-                    null_marker: request.null_marker(),
-                    force_null: &force_null,
-                    force_not_null: &force_not_null,
-                },
-                request.null_marker().is_empty(),
-                controls,
-            )?;
-            (rows, Some(memory))
-        }
-        CopyWireFormat::Text => {
-            let (rows, memory) = input::parse_text_payload(
-                payload,
-                request.text_delimiter(),
-                request.null_marker(),
-                controls,
-            )?;
-            (rows, Some(memory))
-        }
-        CopyWireFormat::Binary => {
-            let decoded = operation.with_binary_columns(controls, |columns| {
-                input::parse_binary_payload_with_columns(payload, columns, controls)
-            })?;
-            let (rows, memory) = decoded?;
-            (rows, Some(memory))
-        }
+    let (rows, _decoded_rows_memory) = match request.format {
+        CopyWireFormat::Csv => crate::app::parse_copy_csv_payload_controlled(
+            payload,
+            crate::app::CopyCsvOptions {
+                delimiter: request.csv_delimiter(),
+                quote: request.quote,
+                escape: request.escape,
+                null_marker: request.null_marker(),
+                force_null: &force_null,
+                force_not_null: &force_not_null,
+            },
+            request.null_marker().is_empty(),
+            controls,
+        )?,
+        CopyWireFormat::Text => input::parse_text_payload(
+            payload,
+            request.text_delimiter(),
+            request.null_marker(),
+            controls,
+        )?,
+        CopyWireFormat::Binary => operation.with_binary_columns(controls, |columns| {
+            input::parse_binary_payload_with_columns(payload, columns, controls)
+        })??,
     };
     tracing::debug!(
         phase = "decode",

@@ -186,6 +186,58 @@ pub(super) fn pause_after_debt_read() {
 
 /// Refs #1630.
 #[test]
+fn should_preserve_opaque_hash_debt_across_a_native_row_write() {
+    use crate::adapter::{DocumentWriteBatchOptions, DocumentWriteOp};
+
+    // Arrange
+    let (midge, collection, _) = rollup_fixture();
+    let relation = midge.row_schema(&collection).unwrap().relation_id;
+    let key = Midge::maintenance_debt_key(&collection, super::PROJECTION_HASH_ARTIFACT);
+    let opaque = b"invalid hash debt".to_vec();
+    let mut tx = midge.begin_data_rw_tx_for(&collection).unwrap();
+    tx.put(key.clone(), opaque.clone(), None).unwrap();
+    tx.commit(midge.write_options_buffered()).unwrap();
+    let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+    options.refresh_after_commit = false;
+
+    // Act
+    let report = midge
+        .apply_document_write_batch_with_options(
+            &collection,
+            vec![DocumentWriteOp::Put {
+                id: "additional".into(),
+                payload: serde_json::json!({"value": 2}),
+            }],
+            &options,
+        )
+        .unwrap();
+    let tx = midge.begin_data_readonly_tx_for(&collection).unwrap();
+    let primary_debt = tx.get(&key).unwrap();
+    let primary_root = tx.get(&Midge::root_hash_key(&collection)).unwrap();
+    drop(tx);
+    midge
+        .refresh_replayable_sql_maintenance_after_commit(
+            &collection,
+            report.row_delta,
+            &report.changed_ids,
+            relation,
+        )
+        .unwrap();
+
+    // Assert
+    assert_eq!(primary_debt.as_deref(), Some(opaque.as_slice()));
+    assert!(primary_root.is_none());
+    let tx = midge.begin_data_readonly_tx_for(&collection).unwrap();
+    assert_eq!(tx.get(&key).unwrap().as_deref(), Some(opaque.as_slice()));
+    assert!(midge
+        .projection_manifest_snapshot(&collection, true)
+        .is_err());
+    assert!(midge.root_hash(&collection).unwrap().is_none());
+    assert_eq!(midge.scan_documents(&collection).unwrap().len(), 2);
+}
+
+/// Refs #1630.
+#[test]
 fn should_consume_the_stale_delta_before_a_new_writer_replaces_its_debt() {
     use crate::adapter::{DocumentWriteBatchOptions, DocumentWriteOp};
     use std::sync::Arc;

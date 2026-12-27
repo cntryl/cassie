@@ -49,17 +49,15 @@ impl Cassie {
             }
             options.rollup_change_fields = fields.into_iter().collect();
         }
-        if self
+        if !self
             .catalog
-            .list_projection_metadata()
-            .into_iter()
-            .filter_map(|projection| projection.materialized)
-            .any(|materialized| {
+            .materialized_projection_names_using(|materialized| {
                 materialized
                     .source_collections
                     .iter()
                     .any(|source| source.eq_ignore_ascii_case(&collection))
             })
+            .is_empty()
         {
             options.record_materialized_projection_maintenance_debt = true;
         }

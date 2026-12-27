@@ -14,6 +14,14 @@ const MAX_RELATIONS: usize = 1_024;
 type QueryIndexes = Arc<[IndexMeta]>;
 type NotNullFields = Arc<BTreeSet<String>>;
 
+/// Only binding data belongs here. A stale mark can change a projection's
+/// status without changing its definition or output ownership.
+#[derive(Debug, Default)]
+pub(crate) struct MaterializedNames {
+    pub(crate) names: Vec<String>,
+    pub(crate) outputs: HashMap<String, String>,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct DerivedMemo {
     entries: RwLock<Entries>,
@@ -23,6 +31,8 @@ pub(super) struct DerivedMemo {
 struct Entries {
     revision: u64,
     references: Option<Arc<ReferenceDirectory>>,
+    materialized: Option<Arc<MaterializedNames>>,
+    raw_indexes: HashMap<String, QueryIndexes>,
     query_indexes: HashMap<String, QueryIndexes>,
     not_null_fields: HashMap<String, NotNullFields>,
 }
@@ -31,6 +41,8 @@ impl Entries {
     fn reset_to(&mut self, revision: u64) {
         self.revision = revision;
         self.references = None;
+        self.materialized = None;
+        self.raw_indexes.clear();
         self.query_indexes.clear();
         self.not_null_fields.clear();
     }
@@ -42,10 +54,38 @@ impl DerivedMemo {
         revision: u64,
         derive: impl FnOnce() -> ReferenceDirectory,
     ) -> Arc<ReferenceDirectory> {
+        self.directory(
+            revision,
+            |entries| &entries.references,
+            |entries| &mut entries.references,
+            derive,
+        )
+    }
+
+    pub(super) fn materialized(
+        &self,
+        revision: u64,
+        derive: impl FnOnce() -> MaterializedNames,
+    ) -> Arc<MaterializedNames> {
+        self.directory(
+            revision,
+            |entries| &entries.materialized,
+            |entries| &mut entries.materialized,
+            derive,
+        )
+    }
+
+    fn directory<T>(
+        &self,
+        revision: u64,
+        get: impl Fn(&Entries) -> &Option<Arc<T>>,
+        set: impl Fn(&mut Entries) -> &mut Option<Arc<T>>,
+        derive: impl FnOnce() -> T,
+    ) -> Arc<T> {
         {
             let entries = self.entries.read();
             if entries.revision == revision {
-                if let Some(found) = &entries.references {
+                if let Some(found) = get(&entries) {
                     return Arc::clone(found);
                 }
             }
@@ -56,9 +96,24 @@ impl DerivedMemo {
             entries.reset_to(revision);
         }
         if entries.revision == revision {
-            entries.references = Some(Arc::clone(&derived));
+            *set(&mut entries) = Some(Arc::clone(&derived));
         }
         derived
+    }
+
+    pub(super) fn raw_indexes(
+        &self,
+        revision: u64,
+        relation: &str,
+        derive: impl FnOnce() -> Vec<IndexMeta>,
+    ) -> QueryIndexes {
+        self.memoized(
+            revision,
+            relation,
+            |entries| &entries.raw_indexes,
+            |entries| &mut entries.raw_indexes,
+            || derive().into(),
+        )
     }
 
     pub(super) fn query_indexes(

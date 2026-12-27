@@ -18,20 +18,11 @@ pub(super) fn mark_source_projections_stale(
     let canonical_source = cassie.midge.canonical_collection_name(&source);
     let affected = cassie
         .catalog
-        .list_projection_metadata()
-        .into_iter()
-        .filter(|projection| {
-            projection
-                .materialized
-                .as_ref()
-                .is_some_and(|materialized| {
-                    cassie
-                        .midge
-                        .materialized_projection_uses_source(materialized, &canonical_source)
-                })
-        })
-        .map(|projection| projection.collection)
-        .collect::<Vec<_>>();
+        .materialized_projection_names_using(|materialized| {
+            cassie
+                .midge
+                .materialized_projection_uses_source(materialized, &canonical_source)
+        });
     if affected.is_empty() {
         return Ok(());
     }

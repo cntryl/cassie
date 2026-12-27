@@ -301,21 +301,26 @@ impl Catalog {
         let lookup_collection = self
             .materialized_view_output_collection(collection)
             .unwrap_or_else(|| collection.to_string());
-        let mut out = self
-            .state
-            .objects()
-            .indexes
-            .read()
-            .values()
-            .filter(|index| {
-                #[cfg(test)]
-                super::derived_memo_tests::record_index_visit();
-                name_matches(&index.collection, &lookup_collection)
+        self.state
+            .revisions()
+            .raw_indexes(&lookup_collection, || {
+                let mut out = self
+                    .state
+                    .objects()
+                    .indexes
+                    .read()
+                    .values()
+                    .filter(|index| {
+                        #[cfg(test)]
+                        super::derived_memo_tests::record_index_visit();
+                        name_matches(&index.collection, &lookup_collection)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                out.sort_by_key(|index| index.name.to_ascii_lowercase());
+                out
             })
-            .cloned()
-            .collect::<Vec<_>>();
-        out.sort_by_key(|index| index.name.to_ascii_lowercase());
-        out
+            .to_vec()
     }
 
     #[must_use]

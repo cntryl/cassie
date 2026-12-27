@@ -5,6 +5,7 @@ use crate::catalog::{
     ProjectionKind, ProjectionMeta, RetentionPolicyMeta, RoleGrantTarget, RoleMeta,
     RoleObjectGrantMeta, RoleObjectPrivilege, RollupMeta, ViewMeta, PUBLIC_ROLE_ID,
 };
+use crate::revisions::MaterializedNames;
 use std::collections::BTreeSet;
 
 impl Catalog {
@@ -124,10 +125,8 @@ impl Catalog {
     }
 
     pub fn register_projection_metadata(&self, metadata: ProjectionMeta) {
-        self.state
-            .projections()
-            .write()
-            .insert(metadata.collection.clone(), metadata);
+        let mut projections = self.state.projections().write();
+        projections.insert(metadata.collection.clone(), metadata);
         self.bump_version();
     }
 
@@ -174,26 +173,71 @@ impl Catalog {
 
     #[must_use]
     pub fn list_projection_metadata(&self) -> Vec<ProjectionMeta> {
-        let projections = self.state.projections().read();
-        #[cfg(test)]
-        super::derived_memo_tests::record_projection_visits(projections.len());
-        let mut out = projections.values().cloned().collect::<Vec<_>>();
-        drop(projections);
+        let mut out = self
+            .state
+            .projections()
+            .read()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
         out.sort_by_key(|projection| projection.collection.to_ascii_lowercase());
         out
     }
 
+    /// Resolve the projection identities once per binding revision. Only
+    /// names are retained, so maintenance updates stay visible to callers.
+    fn materialized_names(
+        &self,
+        projections: &std::collections::HashMap<String, ProjectionMeta>,
+    ) -> std::sync::Arc<MaterializedNames> {
+        self.state.revisions().materialized(|| {
+            #[cfg(test)]
+            super::derived_memo_tests::record_projection_visits(projections.len());
+            let mut names = MaterializedNames::default();
+            for (key, projection) in projections {
+                if projection.kind == ProjectionKind::Materialized
+                    || projection.materialized.is_some()
+                {
+                    names.names.push(key.clone());
+                }
+                if projection.kind == ProjectionKind::Materialized {
+                    for version in &projection.versions {
+                        names
+                            .outputs
+                            .entry(version.output_collection.clone())
+                            .or_insert_with(|| key.clone());
+                    }
+                }
+            }
+            names
+        })
+    }
+
     /// Names of materialized projections whose source declarations match this write.
+    /// The predicate only inspects the definition. No storage operation runs
+    /// until this method has released the catalog read guard.
     #[must_use]
     pub fn materialized_projection_names_using(
         &self,
         matches: impl Fn(&MaterializedProjectionMeta) -> bool,
     ) -> Vec<String> {
-        self.list_projection_metadata()
-            .into_iter()
-            .filter(|projection| projection.materialized.as_ref().is_some_and(&matches))
-            .map(|projection| projection.collection)
-            .collect()
+        let projections = self.state.projections().read();
+        let names = self.materialized_names(&projections);
+        let mut affected = names
+            .names
+            .iter()
+            .filter_map(|name| {
+                let projection = projections.get(name)?;
+                projection
+                    .materialized
+                    .as_ref()
+                    .filter(|definition| matches(definition))?;
+                Some(projection.collection.clone())
+            })
+            .collect::<Vec<_>>();
+        drop(projections);
+        affected.sort_by_key(|name| name.to_ascii_lowercase());
+        affected
     }
 
     /// The projections `keep` accepts, cloned and ordered as
@@ -222,12 +266,12 @@ impl Catalog {
         projections
             .get(name)
             .or_else(|| {
-                projections
-                    .iter()
-                    .find(|(stored, metadata)| {
+                let names = self.materialized_names(&projections);
+                names.names.iter().find_map(|stored| {
+                    projections.get(stored).filter(|metadata| {
                         metadata.kind == ProjectionKind::Materialized && name_matches(stored, name)
                     })
-                    .map(|(_, metadata)| metadata)
+                })
             })
             .filter(|metadata| metadata.kind == ProjectionKind::Materialized)
             .cloned()
@@ -240,24 +284,15 @@ impl Catalog {
 
     #[must_use]
     pub fn materialized_projection_for_output(&self, output: &str) -> Option<ProjectionMeta> {
-        self.state
-            .projections()
-            .read()
-            .values()
-            .find(|projection| {
-                #[cfg(test)]
-                super::derived_memo_tests::record_projection_visits(1);
-                projection.kind == ProjectionKind::Materialized
-                    && projection
-                        .versions
-                        .iter()
-                        .any(|version| version.output_collection == output)
-            })
-            .cloned()
+        let projections = self.state.projections().read();
+        let names = self.materialized_names(&projections);
+        let owner = names.outputs.get(output)?;
+        projections.get(owner).cloned()
     }
 
     pub fn unregister_projection_metadata(&self, collection: &str) {
-        self.state.projections().write().remove(collection);
+        let mut projections = self.state.projections().write();
+        projections.remove(collection);
         self.bump_version();
     }
 

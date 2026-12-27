@@ -16,6 +16,7 @@ use cassie_sql::catalog_declarations::IndexMeta;
 mod derived_memo;
 use crate::catalog::metadata::ReferenceDirectory;
 use derived_memo::DerivedMemo;
+pub(crate) use derived_memo::MaterializedNames;
 
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,22 @@ impl CatalogRevisions {
         derive: impl FnOnce() -> ReferenceDirectory,
     ) -> Arc<ReferenceDirectory> {
         self.derived.references(self.binding_revision(), derive)
+    }
+
+    pub(crate) fn materialized(
+        &self,
+        derive: impl FnOnce() -> MaterializedNames,
+    ) -> Arc<MaterializedNames> {
+        self.derived.materialized(self.binding_revision(), derive)
+    }
+
+    pub(crate) fn raw_indexes(
+        &self,
+        relation: &str,
+        derive: impl FnOnce() -> Vec<IndexMeta>,
+    ) -> Arc<[IndexMeta]> {
+        self.derived
+            .raw_indexes(self.binding_revision(), relation, derive)
     }
 
     fn new(version: u64, bindings: u64) -> Self {

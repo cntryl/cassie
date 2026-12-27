@@ -12,6 +12,7 @@ from pathlib import Path
 import platform
 from threading import Event
 from time import perf_counter_ns
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
@@ -115,18 +116,28 @@ def client_samples(connection, protocol: str, samples: int, start: Event) -> lis
     return result
 
 
-def measure(pool, connections, protocol: str, samples: int, tasks: Path, metrics_url: str, metrics_token: str) -> dict:
+def measure(pool, connections, protocol: str, samples: int, tasks: Path, metrics_url: str,
+            metrics_token: str, boundary: dict) -> dict:
     start = Event()
+    boundary["phase"] = "metrics_before"
     before_metrics = runtime_metrics(metrics_url, metrics_token)
+    boundary["phase"] = "process_before"
     before_switches = thread_switches(tasks)
-    pending = [pool.submit(client_samples, connection, protocol, samples, start)
-               for connection in connections]
-    beginning = perf_counter_ns()
-    start.set()
+    boundary["phase"] = "execution"
+    try:
+        pending = [pool.submit(client_samples, connection, protocol, samples, start)
+                   for connection in connections]
+        beginning = perf_counter_ns()
+        boundary["measurement_start_ns"] = beginning
+    finally:
+        start.set()
     latencies = [future.result() for future in pending]
     elapsed = perf_counter_ns() - beginning
+    boundary["phase"] = "process_after"
     after_switches = thread_switches(tasks)
+    boundary["phase"] = "metrics_after"
     after_metrics = runtime_metrics(metrics_url, metrics_token)
+    boundary["phase"] = "observation_validation"
     voluntary, involuntary = switch_delta(before_switches, after_switches)
     requests = sum(map(len, latencies))
     messages = counter_delta(before_metrics["messages"], after_metrics["messages"])
@@ -148,6 +159,32 @@ def measure(pool, connections, protocol: str, samples: int, tasks: Path, metrics
         "completed_blocking_workers": counter_delta(before_metrics["workers"], after_metrics["workers"]),
         "query_worker_admission": counter_delta(before_metrics["admission"], after_metrics["admission"]),
     }
+
+
+def failure_category(error: Exception) -> str:
+    # Exception text can include connection details or request headers.
+    if isinstance(error, HTTPError):
+        return "metrics_http_error"
+    if isinstance(error, URLError):
+        return "metrics_connection_error"
+    if isinstance(error, OSError):
+        return "os_error"
+    if isinstance(error, (ValueError, KeyError)):
+        return "invalid_result_or_observation"
+    return "driver_error"
+
+
+def record_arm(output, identity: dict, run) -> bool:
+    boundary = {"phase": "setup", "measurement_start_ns": None}
+    try:
+        evidence = run(boundary)
+    except Exception as error:
+        row = {**identity, **boundary, "status": "failed", "error": failure_category(error)}
+    else:
+        row = {**identity, **boundary, **evidence, "status": "passed"}
+    output.write(json.dumps(row) + "\n")
+    output.flush()
+    return row["status"] == "passed"
 
 
 def positive(text: str) -> int:
@@ -184,28 +221,35 @@ def main() -> None:
 
     tasks = Path(f"/proc/{args.pid}/task")
     with ExitStack() as stack:
-        connections = [stack.enter_context(Connection.connect(dsn, autocommit=True))
-                       for _ in range(args.clients)]
-        pool = stack.enter_context(ThreadPoolExecutor(max_workers=args.clients))
         output = stack.enter_context(args.output.open("x"))
+        connections = []
+        pool = stack.enter_context(ThreadPoolExecutor(max_workers=args.clients))
+
+        def run(protocol, boundary):
+            if not connections:
+                connections.extend(stack.enter_context(Connection.connect(dsn, autocommit=True))
+                                   for _ in range(args.clients))
+            boundary["phase"] = "warmup"
+            warm = Event()
+            warm.set()
+            list(pool.map(lambda conn: client_samples(conn, protocol, args.warmup, warm),
+                          connections))
+            return measure(pool, connections, protocol, args.requests, tasks, args.metrics_url,
+                           metrics_token, boundary)
+
         for pair in range(args.pairs):
             protocols = args.protocols if pair % 2 == 0 else tuple(reversed(args.protocols))
-            for protocol in protocols:
-                warm = Event()
-                warm.set()
-                list(pool.map(lambda conn: client_samples(conn, protocol, args.warmup, warm),
-                              connections))
-                evidence = measure(
-                    pool, connections, protocol, args.requests, tasks, args.metrics_url, metrics_token
-                )
-                evidence["pair"] = pair + 1
-                output.write(json.dumps({
-                    **evidence,
+            for arm, protocol in enumerate(protocols, start=1):
+                identity = {
+                    "pair": pair + 1,
+                    "arm": arm,
+                    "protocol": protocol,
                     "revision": args.revision,
                     "server_pid": args.pid,
                     "host": platform.uname()._asdict(),
-                }) + "\n")
-                output.flush()
+                }
+                if not record_arm(output, identity, lambda boundary: run(protocol, boundary)):
+                    raise SystemExit("diagnostic arm failed; see the JSONL output")
 
 
 if __name__ == "__main__":

@@ -32,7 +32,11 @@ pairs. Repeat with `--protocols simple simple` and with
 For a contention diagnostic, repeat with `--clients 16` and one server query
 worker. The client requests are closed loop after per-arm warmup. Output is
 one JSON object per completed arm with raw per-client latency samples and
-elapsed time. Use a fresh output file for each run.
+elapsed time. A failed arm records its pair, ordinal, protocol, stage, and
+sanitized error category. The monotonic measurement start time is included
+once execution starts. Earlier results remain available in the same file,
+and the driver exits on the first failed arm. Use a fresh output file for
+each run.
 
 Runtime counters and OS counters cover different boundaries. Simple requests
 can start the COPY classifier `pgwire_copy_parse` and the actual

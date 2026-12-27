@@ -4,8 +4,15 @@ use super::super::clauses::{find_top_level_keyword, split_top_level};
 use super::super::expr::{parse_expression, parse_order_by, split_csv};
 use super::super::lexical;
 use super::WindowSpec;
-use crate::ast::{WindowFrame, WindowFrameBound, WindowFrameExclusion, WindowFrameUnit};
+use crate::ast::{
+    Expr, RangeOffset, RangeOffsets, WindowFrame, WindowFrameBound, WindowFrameExclusion,
+    WindowFrameUnit,
+};
 use crate::parser::SqlError;
+use cassie_core::types::extended::numeric;
+use cassie_core::types::extended::temporal::{parse_interval, TemporalSession};
+use cassie_core::types::extended::ExtendedType;
+use cassie_core::types::DataType;
 
 pub(super) fn require_groups_order(spec: WindowSpec) -> Result<WindowSpec, SqlError> {
     let (_, order, frame) = &spec;
@@ -78,8 +85,7 @@ pub(super) fn parse_window_spec(raw: &str) -> Result<WindowSpec, SqlError> {
 }
 
 fn parse_window_frame(raw: &str, unit: WindowFrameUnit) -> Result<WindowFrame, SqlError> {
-    let lower = raw.to_ascii_lowercase();
-    let (bounds, exclusion) = split_window_exclusion(&lower)?;
+    let (bounds, exclusion) = split_window_exclusion(raw)?;
     let bounds = lexical::trim_separators(bounds);
     let (start_raw, end_raw) = if let Some(end) = lexical::pattern_end(bounds, 0, "between") {
         let body = lexical::trim_separators(&bounds[end..]);
@@ -90,14 +96,20 @@ fn parse_window_frame(raw: &str, unit: WindowFrameUnit) -> Result<WindowFrame, S
     } else {
         (bounds.trim(), "current row")
     };
-    let start = parse_window_bound(start_raw, "starting")?;
-    let end = parse_window_bound(end_raw, "ending")?;
+    let (start, start_offset) = parse_window_bound(start_raw, "starting", unit)?;
+    let (end, end_offset) = parse_window_bound(end_raw, "ending", unit)?;
     validate_window_bound_order(start, end)?;
     Ok(WindowFrame {
         unit,
         start,
         end,
         exclusion,
+        offsets: (start_offset.is_some() || end_offset.is_some()).then(|| {
+            Box::new(RangeOffsets {
+                start: start_offset,
+                end: end_offset,
+            })
+        }),
     })
 }
 
@@ -108,7 +120,8 @@ fn split_window_exclusion(raw: &str) -> Result<(&str, WindowFrameExclusion), Sql
     let keyword = lexical::without_comments(&raw[position + "exclude".len()..])
         .split_whitespace()
         .collect::<Vec<_>>()
-        .join(" ");
+        .join(" ")
+        .to_ascii_lowercase();
     let exclusion = match keyword.as_str() {
         "no others" => WindowFrameExclusion::NoOthers,
         "current row" => WindowFrameExclusion::CurrentRow,
@@ -123,48 +136,128 @@ fn split_window_exclusion(raw: &str) -> Result<(&str, WindowFrameExclusion), Sql
     Ok((raw[..position].trim(), exclusion))
 }
 
-fn parse_window_bound(raw: &str, position: &str) -> Result<WindowFrameBound, SqlError> {
-    let keyword = lexical::without_comments(raw)
+fn parse_window_bound(
+    raw: &str,
+    position: &str,
+    unit: WindowFrameUnit,
+) -> Result<(WindowFrameBound, Option<RangeOffset>), SqlError> {
+    let text = lexical::without_comments(raw);
+    let keyword = text
         .split_whitespace()
         .collect::<Vec<_>>()
-        .join(" ");
-    let raw = keyword.as_str();
-    match raw {
-        "unbounded preceding" => Ok(WindowFrameBound::UnboundedPreceding),
-        "current row" => Ok(WindowFrameBound::CurrentRow),
-        "unbounded following" => Ok(WindowFrameBound::UnboundedFollowing),
-        _ => {
-            let (value, bound) = if let Some(value) = raw.strip_suffix(" preceding") {
-                (value, true)
-            } else if let Some(value) = raw.strip_suffix(" following") {
-                (value, false)
+        .join(" ")
+        .to_ascii_lowercase();
+    match keyword.as_str() {
+        "unbounded preceding" => return Ok((WindowFrameBound::UnboundedPreceding, None)),
+        "current row" => return Ok((WindowFrameBound::CurrentRow, None)),
+        "unbounded following" => return Ok((WindowFrameBound::UnboundedFollowing, None)),
+        _ => {}
+    }
+    let (value, bound): (_, fn(u64) -> WindowFrameBound) =
+        if let Some(value) = lexical::strip_keyword_suffix(text.trim(), " preceding") {
+            (value.trim(), WindowFrameBound::Preceding)
+        } else if let Some(value) = lexical::strip_keyword_suffix(text.trim(), " following") {
+            (value.trim(), WindowFrameBound::Following)
+        } else {
+            return Err(SqlError::unsupported(format!(
+                "invalid window frame bound '{keyword}'"
+            )));
+        };
+    if value.starts_with('-') {
+        return Err(negative_offset(position, unit));
+    }
+    if value.eq_ignore_ascii_case("null") {
+        return Err(SqlError::diagnostic(
+            "22004",
+            format!("frame {position} offset must not be null"),
+        ));
+    }
+    if let Ok(value) = value.parse::<u64>() {
+        return Ok((bound(value), None));
+    }
+    let offset = range_offset(value, position, unit)?;
+    match (&offset, unit) {
+        (RangeOffset::Number(number), _) if number.parse::<u64>().is_ok() => {
+            Ok((bound(number.parse::<u64>().unwrap_or(u64::MAX)), None))
+        }
+        (_, WindowFrameUnit::Range) => Ok((bound(0), Some(offset))),
+        // A count of rows or groups is rounded to a whole number.
+        (RangeOffset::Number(number), _) => numeric::parse_with_typmod(number, Some(WHOLE))
+            .ok()
+            .and_then(|number| number.to_string().parse::<u64>().ok())
+            .map(|number| (bound(number), None))
+            .ok_or_else(|| SqlError::diagnostic("22003", "bigint out of range".into())),
+        (RangeOffset::Interval(_), unit) => {
+            let mode = if unit == WindowFrameUnit::Rows {
+                "ROWS"
             } else {
-                return Err(SqlError::unsupported(format!(
-                    "invalid window frame bound '{raw}'"
-                )));
+                "GROUPS"
             };
-            if value.trim_start().starts_with('-') {
-                return Err(SqlError::diagnostic(
-                    "22013",
-                    format!("frame {position} offset must not be negative"),
-                ));
-            }
-            if value.trim() == "null" {
-                return Err(SqlError::diagnostic(
-                    "22004",
-                    format!("frame {position} offset must not be null"),
-                ));
-            }
-            let value = value.trim().parse::<u64>().map_err(|_| {
-                SqlError::unsupported(format!("invalid window frame offset '{value}'"))
-            })?;
-            Ok(if bound {
-                WindowFrameBound::Preceding(value)
-            } else {
-                WindowFrameBound::Following(value)
-            })
+            Err(SqlError::diagnostic(
+                "42804",
+                format!("argument of {mode} must be type bigint, not type interval"),
+            ))
         }
     }
+}
+
+/// `NUMERIC(20, 0)`, wide enough for each `BIGINT`.
+const WHOLE: numeric::NumericTypmod = numeric::NumericTypmod {
+    precision: 20,
+    scale: 0,
+};
+
+fn negative_offset(position: &str, unit: WindowFrameUnit) -> SqlError {
+    SqlError::diagnostic(
+        "22013",
+        if unit == WindowFrameUnit::Range {
+            "invalid preceding or following size in window function".to_owned()
+        } else {
+            format!("frame {position} offset must not be negative")
+        },
+    )
+}
+
+/// The constant offset `raw`: a number, or an interval written as a literal, a
+/// quoted text or a cast of one.
+fn range_offset(raw: &str, position: &str, unit: WindowFrameUnit) -> Result<RangeOffset, SqlError> {
+    let unsupported = || SqlError::unsupported(format!("invalid window frame offset '{raw}'"));
+    let number = |text: &str| numeric::parse_text(text).ok().map(|_| text.to_owned());
+    let (text, data_type) = match number(raw) {
+        Some(text) => (text, None),
+        None => match parse_expression(raw)? {
+            Expr::StringLiteral(text) => (text, None),
+            Expr::Cast {
+                expr, data_type, ..
+            } => match *expr {
+                Expr::StringLiteral(text) => (text, Some(data_type)),
+                Expr::IntegerLiteral(value) => (value.to_string(), Some(data_type)),
+                _ => return Err(unsupported()),
+            },
+            _ => return Err(unsupported()),
+        },
+    };
+    let interval = matches!(
+        data_type,
+        Some(DataType::Extended(ExtendedType::Interval { .. }))
+    );
+    if !interval {
+        if let Some(text) = number(text.trim()) {
+            if text.starts_with('-') {
+                return Err(negative_offset(position, unit));
+            }
+            return Ok(RangeOffset::Number(text));
+        }
+        if data_type.is_some() {
+            return Err(unsupported());
+        }
+    }
+    let span = parse_interval(&text, -1, &TemporalSession::default())
+        .map_err(|error| SqlError::diagnostic(error.sqlstate, error.to_string()))?;
+    if span.order_key() < 0 {
+        return Err(negative_offset(position, unit));
+    }
+    Ok(RangeOffset::Interval(text))
 }
 
 /// Applies PostgreSQL's frame-clause rules (SQLSTATE 42P20). An offset start may

@@ -38,6 +38,12 @@ pub(super) fn name_added_constraint(
         .map(|column| column_name(column))
         .collect::<Vec<_>>()
         .join("_");
+    // The name of a CHECK over several columns has none of them.
+    let over_columns = additions
+        .iter()
+        .filter_map(|addition| addition.check.as_ref())
+        .any(|check| check.columns().len() > 1);
+    let columns = if over_columns { String::new() } else { columns };
     let relation = local_name(table);
     let mut label = kind.to_owned();
     let mut number = 0_usize;

@@ -246,7 +246,7 @@ impl References {
                 self.source(left)?;
                 self.source(right)?;
                 self.expression(on)?;
-                using.iter().try_for_each(|name| self.column(name))?;
+                using.names().try_for_each(|name| self.column(name))?;
             }
             QuerySource::SingleRow => {}
         }
@@ -267,7 +267,7 @@ impl References {
         self.join_conditions(left)?;
         self.join_conditions(right)?;
         self.expression(on)?;
-        using.iter().try_for_each(|name| self.column(name))
+        using.names().try_for_each(|name| self.column(name))
     }
 
     fn relation(&mut self, name: &str) {

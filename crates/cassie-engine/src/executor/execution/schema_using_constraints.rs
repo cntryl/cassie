@@ -9,7 +9,7 @@ use crate::catalog::FieldConstraint;
 use crate::executor::QueryError;
 use crate::sql::ast::AlterTableOperation;
 use crate::sql::binder::assignment_casts::{foreign_key_comparable, incomparable_foreign_key};
-use crate::sql::binder::retype_check_bounds;
+use crate::sql::binder::{retype_check_bounds, retype_check_expressions};
 use crate::types::{DataType, FieldSchema};
 use cassie_catalog::CollectionSchema;
 use cassie_ddl::constraint_lifecycle::dropped_constraint_name;
@@ -25,6 +25,15 @@ pub(super) struct Retyped {
     /// The constraints of the column, each CHECK bound typed for the new type,
     /// as if the constraint had been created on it.
     pub(super) constraints: Vec<FieldConstraint>,
+}
+
+/// Whether `constraint` is of the column `field` or has a CHECK that reads it.
+pub(super) fn has_rule_of(constraint: &FieldConstraint, field: &str) -> bool {
+    constraint.field == field
+        || constraint
+            .check
+            .as_ref()
+            .is_some_and(|check| check.expression_reads(field))
 }
 
 impl Retyped {
@@ -159,14 +168,27 @@ impl Context<'_> {
             }
         }
         let mut constraints = self.cassie.catalog.get_constraints(table);
-        constraints.retain(|constraint| constraint.field == field);
+        constraints.retain(|constraint| has_rule_of(constraint, field));
         let column = FieldSchema {
             name: field.to_owned(),
             data_type: base.clone(),
             nullable: true,
         };
         let context = self.cassie.binding_context_for_session(self.session);
-        retype_check_bounds(&mut constraints, &previous, &column, &context)?;
+        for constraint in &mut constraints {
+            if constraint.field == field {
+                let constraint = std::slice::from_mut(constraint);
+                retype_check_bounds(constraint, &previous, &column, &context)?;
+            }
+        }
+        let catalog = &self.cassie.catalog;
+        retype_check_expressions(
+            &mut constraints,
+            field,
+            (schema, &altered),
+            catalog,
+            &context,
+        )?;
         Ok(Retyped {
             column: FieldSchema {
                 data_type: data_type.clone(),
@@ -189,7 +211,7 @@ impl Context<'_> {
         let mut changed = false;
         for (constraint, next) in constraints
             .iter_mut()
-            .filter(|constraint| constraint.field == field)
+            .filter(|constraint| has_rule_of(constraint, field))
             .zip(&retyped.constraints)
         {
             changed |= constraint.check != next.check;

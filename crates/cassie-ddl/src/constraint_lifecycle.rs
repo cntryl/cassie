@@ -359,6 +359,17 @@ pub fn drop_column_constraints<A>(field: &str, constraints: &mut Vec<FieldConstr
         .retain(|constraint| !ColumnIdentifierPath::same_stored_field(&constraint.field, field));
     let mut changed = constraints.len() != before;
     for constraint in constraints.iter_mut() {
+        // A CHECK over several columns goes with each of them.
+        if constraint
+            .check
+            .as_ref()
+            .is_some_and(|check| check.expression_reads(field))
+        {
+            constraint.check = None;
+            constraint.check_name = None;
+            constraint.check_oid = None;
+            changed = true;
+        }
         if constraint.primary_key && of_dropped_key(constraint.primary_key_name.as_deref()) {
             constraint.primary_key = false;
             constraint.primary_key_name = None;

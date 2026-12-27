@@ -550,7 +550,12 @@ impl Policy {
                         "bound CHECK comparisons require versioned definition semantics".into(),
                     ));
                 }
-                if self.0 == 1
+                if check.operator == ConstraintOperator::Expression {
+                    let expression = check.bound_expression.as_deref().ok_or_else(|| {
+                        DefinitionError::Unsupported("a CHECK must keep its expression".into())
+                    })?;
+                    self.expression(expression)?;
+                } else if self.0 == 1
                     && (check.bound_expression.is_some()
                         || matches!(
                             check.operator,

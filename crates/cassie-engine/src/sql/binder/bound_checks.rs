@@ -71,7 +71,7 @@ pub(super) fn prepare(
         };
         let mut expression = Expr::Binary {
             left: Box::new(left),
-            op: operator(&check.operator),
+            op: operator(&check.operator)?,
             right: Box::new(right),
         };
         boolean_contexts::validate_predicate(&mut expression, &types, "CHECK", &catalog, &context)?;
@@ -101,8 +101,13 @@ pub(super) fn prepare(
     Ok(())
 }
 
-fn operator(operator: &ConstraintOperator) -> BinaryOp {
-    match operator {
+fn operator(operator: &ConstraintOperator) -> Result<BinaryOp, CassieError> {
+    Ok(match operator {
+        ConstraintOperator::Expression => {
+            return Err(CassieError::Unsupported(
+                "CHECK must retain its comparison".into(),
+            ))
+        }
         ConstraintOperator::Eq => BinaryOp::Eq,
         ConstraintOperator::NotEq => BinaryOp::NotEq,
         ConstraintOperator::Lt => BinaryOp::Lt,
@@ -112,7 +117,7 @@ fn operator(operator: &ConstraintOperator) -> BinaryOp {
         ConstraintOperator::Like => BinaryOp::Like,
         ConstraintOperator::IsDistinctFrom => BinaryOp::IsDistinctFrom,
         ConstraintOperator::IsNotDistinctFrom => BinaryOp::IsNotDistinctFrom,
-    }
+    })
 }
 
 fn literal(value: &serde_json::Value) -> Result<Expr, CassieError> {

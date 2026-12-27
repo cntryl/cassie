@@ -29,17 +29,14 @@ pub(super) fn parse_check_constraint(raw: &str) -> Result<ConstraintCheck, SqlEr
     crate::definition_guard::expression_sql(inner)
         .map_err(|error| SqlError::unsupported(error.to_string()))?;
 
-    let (left, op, right, value_cast) = parse_simple_comparison(inner).ok_or_else(|| {
-        non_finite_identifier(inner)
-            .unwrap_or_else(|| SqlError::unsupported("unsupported CHECK expression".to_string()))
-    })?;
-
-    if left.starts_with('(') {
-        return Err(SqlError::unsupported(
-            "a CHECK constraint on a field of a composite column is not supported".to_string(),
-        ));
+    if let Some(error) = non_finite_identifier(inner) {
+        return Err(error);
     }
-    let (field, field_cast) = resolve_check_field(&left)?;
+    let simple = parse_simple_comparison(inner)
+        .and_then(|(left, op, right, cast)| Some((resolve_check_field(&left)?, op, right, cast)));
+    let Some(((field, field_cast), op, right, value_cast)) = simple else {
+        return parse_check_expression(inner);
+    };
 
     Ok(ConstraintCheck {
         field,
@@ -51,48 +48,68 @@ pub(super) fn parse_check_constraint(raw: &str) -> Result<ConstraintCheck, SqlEr
     })
 }
 
-/// Resolves the checked column. A double-quoted identifier keeps its exact
+/// Reads a rule that is more than one column compared with one literal. It
+/// belongs to the first column that it reads.
+fn parse_check_expression(sql: &str) -> Result<ConstraintCheck, SqlError> {
+    let expression = crate::parser::window_scope::refused("in check constraints", || {
+        crate::parser::parse_expression(sql)
+    })?;
+    if expression.any_descendant_or_self(&mut |part| {
+        matches!(
+            part,
+            crate::ast::Expr::Exists(_) | crate::ast::Expr::Subquery(_)
+        )
+    }) {
+        return Err(SqlError::unsupported(
+            "cannot use subquery in check constraint".into(),
+        ));
+    }
+    let mut check = ConstraintCheck {
+        field: String::new(),
+        field_cast: None,
+        value_cast: None,
+        operator: ConstraintOperator::Expression,
+        value: Value::Null,
+        bound_expression: Some(Box::new(expression)),
+    };
+    check.field = check
+        .columns()
+        .first()
+        .ok_or_else(|| {
+            SqlError::unsupported("a CHECK constraint must read a column of its table".into())
+        })?
+        .to_string();
+    Ok(check)
+}
+
+/// Resolves the checked column of a simple comparison, or `None` when the left
+/// side is more than one column. A double-quoted identifier keeps its exact
 /// spelling through the shared column identifier rules; an unquoted name keeps
 /// the historical identifier-or-dotted-path check.
-fn resolve_check_field(
-    left: &str,
-) -> Result<(String, Option<cassie_core::types::DataType>), SqlError> {
+fn resolve_check_field(left: &str) -> Option<(String, Option<cassie_core::types::DataType>)> {
     if left.contains("::") {
         if let Ok(expression) = crate::parser::parse_expression(left) {
-            return match expression {
-                crate::ast::Expr::Cast {
-                    expr, data_type, ..
-                } => match *expr {
-                    crate::ast::Expr::Column(field) => Ok((field, Some(data_type))),
-                    _ => Err(SqlError::unsupported(
-                        "a CHECK constraint cast must read one column".to_string(),
-                    )),
-                },
-                _ => Err(SqlError::new(
-                    "CHECK expression field must be an identifier".to_string(),
-                )),
+            let crate::ast::Expr::Cast {
+                expr, data_type, ..
+            } = expression
+            else {
+                return None;
+            };
+            return match *expr {
+                crate::ast::Expr::Column(field) => Some((field, Some(data_type))),
+                _ => None,
             };
         }
     }
     if left.starts_with('"') {
-        let path = crate::column_identifier::ColumnIdentifierPath::parse_sql(left)
-            .map_err(SqlError::new)?;
-        if path.is_qualified() {
-            return Err(SqlError::unsupported(
-                "a CHECK constraint must name a single column of this table".to_string(),
-            ));
-        }
-        return Ok((path.lookup_key(), None));
+        let path = crate::column_identifier::ColumnIdentifierPath::parse_sql(left).ok()?;
+        return (!path.is_qualified()).then(|| (path.lookup_key(), None));
     }
-    if !left
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
-    {
-        return Err(SqlError::new(
-            "CHECK expression field must be an identifier".to_string(),
-        ));
-    }
-    Ok((left.to_string(), None))
+    let is_name = !left.starts_with(|c: char| c.is_ascii_digit())
+        && left
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
+    is_name.then(|| (left.to_string(), None))
 }
 
 /// SQL reads an unquoted `NaN`, `Infinity` or `inf` (optionally signed) as a

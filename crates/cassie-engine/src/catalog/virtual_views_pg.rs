@@ -32,7 +32,9 @@ mod domain_catalogs;
 pub(super) mod enum_catalogs;
 #[path = "virtual_views_pg/index_definitions.rs"]
 mod index_definitions;
-pub(super) use index_definitions::{index_definition_by_name, index_definition_by_oid};
+pub(super) use index_definitions::{
+    format_index_expression as format_expression, index_definition_by_name, index_definition_by_oid,
+};
 #[path = "virtual_views_pg/type_rows.rs"]
 mod type_rows;
 use type_rows::{builtin_type_rows, type_row_with_oid};

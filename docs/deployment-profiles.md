@@ -49,6 +49,30 @@ credential sources are in [Environment Variables](environment-variables.md).
 - Runtime, fixtures, workload, and toolchain: the same contract as `native-linux-amd64-disk`, executed natively rather than through emulation.
 - Status: required release-architecture rehearsal profile; evidence remains pending until a retained operational and benchmark bundle exists.
 
+## Process memory
+
+The query and storage budgets bound the memory that Cassie accounts for. The process needs more:
+the allocator, caches, connections and the native buffers of the storage engine are outside of
+them. These figures were measured on 2026-12-26 in a Linux container over cloud storage, for the
+retry storm of issue #1652. They describe one host and are no guarantee.
+
+| Work | Anonymous memory | Highest use of the container |
+|---|---|---|
+| 8 rounds of 4,080 commits from 680 clients, default storage budget (192 MiB) | 149 to 219 MiB per round, 191 MiB at rest | 359 MiB |
+| The same with a storage budget of 64 MiB | 148 to 186 MiB, 174 MiB at rest | 312 MiB |
+| One `string_agg` with a result of 11 MB | 296 MiB, then 211 MiB | 400 MiB |
+
+- Memory levels off after the first rounds and does not grow with the number of commits. No commit
+  failed and the container was not stopped for memory.
+- Give the process at least 512 MiB with the default budgets. A smaller storage budget lowers the
+  use only a little.
+- A statement that needs more than `CASSIE_QUERY_MEMORY_BUDGET_BYTES` is refused with `54000` or
+  `53200`; a sort of 400,000 rows over a budget of 64 MiB was refused without growth. A single
+  large value is copied into the answer, so its statement can use several times its size.
+- During a burst of new connections, those over the limit of pending handshakes are closed. Clients
+  have to retry with a delay.
+- `/metrics` reports accounted memory. Watch the memory of the container for the whole process.
+
 ## Diagnostic smoke profiles
 
 `local-dev-fallback-2k`, `local-dev-fallback-10k`, `local-dev-fallback-100k`, and

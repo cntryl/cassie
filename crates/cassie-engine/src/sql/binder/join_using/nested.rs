@@ -34,7 +34,7 @@ fn query(
     };
     let visible = outer
         .iter()
-        .filter(|column| !local_fields.contains(&column.name))
+        .filter(|column| column.join_name.is_some() || !local_fields.contains(&column.name))
         .cloned()
         .collect::<Vec<_>>();
     lower_clauses(select, &visible, scope, false)?;

@@ -96,7 +96,7 @@ fn should_store_doubled_quote_default_as_one_quote() {
 }
 
 #[test]
-fn should_reject_check_comparing_against_a_non_constant() {
+fn should_enforce_check_comparing_against_a_non_constant() {
     // Arrange
     let (cassie, session, path) = open(
         "check_non_constant_operand",
@@ -125,16 +125,18 @@ fn should_reject_check_comparing_against_a_non_constant() {
         vec![],
     );
 
+    let refused = [
+        "INSERT INTO check_columns VALUES (1, 2, 1)",
+        "INSERT INTO check_quoted_column VALUES (2, 1)",
+        "INSERT INTO check_concat VALUES ('a')",
+        "INSERT INTO check_alter_target VALUES (2, 1)",
+    ]
+    .map(|sql| cassie.execute_sql(&session, sql, vec![]).is_err());
+
     // Assert
-    assert!(
-        column_reference.is_err(),
-        "a CHECK whose right side is a column must not be stored as a string"
-    );
-    assert!(quoted_column.is_err(), "a quoted identifier is a column");
-    assert!(concatenation.is_err(), "an expression is not a constant");
-    assert!(altered.is_err(), "ADD CONSTRAINT must reject it too");
-    assert!(!cassie.catalog.exists("check_columns"));
-    assert!(!cassie.catalog.exists("check_quoted_column"));
-    assert!(!cassie.catalog.exists("check_concat"));
+    for accepted in [column_reference, quoted_column, concatenation, altered] {
+        accepted.expect("a CHECK over other columns or an expression");
+    }
+    assert_eq!(refused, [true; 4]);
     let _ = std::fs::remove_dir_all(path);
 }

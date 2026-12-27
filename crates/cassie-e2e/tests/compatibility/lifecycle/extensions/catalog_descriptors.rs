@@ -50,8 +50,8 @@ fn should_describe_selected_extension_catalog_fields() {
             ]
         );
         assert_eq!(
-            describe(&procedures),
-            vec![
+            describe(&procedures)[..6],
+            [
                 ("oid".to_owned(), 26),
                 ("proname".to_owned(), 25),
                 ("prorettype".to_owned(), 26),

@@ -523,17 +523,15 @@ impl Cassie {
             }
 
             if let Some(check) = &constraint.check {
-                if !Self::satisfies_column_check(schema, existing, check)? {
+                let value_of = |field: &str| object.get(field);
+                if !Self::row_satisfies_check(schema, &constraint.field, check, value_of)? {
                     return Err(CassieError::CheckViolation {
                         table: collection.to_string(),
                         column: check.field.clone(),
-                        constraint: constraint.check_name.clone().unwrap_or_else(|| {
-                            crate::catalog::generated_constraint_name(
-                                collection,
-                                &check.field,
-                                "CHECK",
-                            )
-                        }),
+                        constraint: constraint
+                            .check_name
+                            .clone()
+                            .unwrap_or_else(|| constraint.generated_check_name(collection)),
                     });
                 }
             }
@@ -549,7 +547,9 @@ impl Cassie {
     ) -> Result<bool, CassieError> {
         if matches!(
             check.operator,
-            ConstraintOperator::IsDistinctFrom | ConstraintOperator::IsNotDistinctFrom
+            ConstraintOperator::IsDistinctFrom
+                | ConstraintOperator::IsNotDistinctFrom
+                | ConstraintOperator::Expression
         ) {
             if let Some(expression) = check.bound_expression.as_deref() {
                 return super::null_safe_checks::evaluate(
@@ -576,7 +576,9 @@ impl Cassie {
             return Ok(true);
         }
         Ok(match check.operator {
-            ConstraintOperator::IsDistinctFrom | ConstraintOperator::IsNotDistinctFrom => {
+            ConstraintOperator::IsDistinctFrom
+            | ConstraintOperator::IsNotDistinctFrom
+            | ConstraintOperator::Expression => {
                 unreachable!("null-safe checks handled above")
             }
             ConstraintOperator::Eq => crate::app::check_numbers::values_equal(value, &check.value),

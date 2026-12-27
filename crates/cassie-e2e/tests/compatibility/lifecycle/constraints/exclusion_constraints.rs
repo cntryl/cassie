@@ -95,34 +95,34 @@ fn should_reject_not_enforced_check_until_supported() {
 }
 
 #[test]
-fn should_reject_check_predicates_comparing_multiple_columns_until_supported() {
+fn should_enforce_check_predicates_comparing_multiple_columns() {
     // Arrange
     let runtime = current_thread_runtime();
     runtime.block_on(async {
         let server = CompatibilityServer::start("multicolumn_check_constraint").await;
         let (client, connection) = server.connect().await;
-        let create_error = client
+        client
             .batch_execute(
                 "CREATE TABLE compat_multicolumn_check (left_value INT, right_value INT, \
                    CONSTRAINT compat_column_order CHECK (left_value > right_value))",
             )
             .await
-            .expect_err("general multi-column CHECK expressions remain unsupported");
+            .expect("a CHECK over two columns");
 
         // Act
-        let relation_exists: bool = client
-            .query_one(
-                "SELECT EXISTS (SELECT 1 FROM information_schema.tables \
-                 WHERE table_name = 'compat_multicolumn_check')",
-                &[],
-            )
+        let refused = client
+            .batch_execute("INSERT INTO compat_multicolumn_check VALUES (1, 2)")
             .await
-            .expect("check that rejected DDL did not publish a relation")
-            .get(0);
+            .expect_err("a row that breaks the rule");
+        let unknown = client
+            .batch_execute("INSERT INTO compat_multicolumn_check VALUES (1, NULL)")
+            .await;
 
         // Assert
-        assert_eq!(db_error(&create_error).code().code(), "0A000");
-        assert!(!relation_exists);
+        let refused = db_error(&refused);
+        assert_eq!(refused.code().code(), "23514");
+        assert_eq!(refused.constraint(), Some("compat_column_order"));
+        unknown.expect("an unknown result accepts the row");
 
         drop(client);
         server.shutdown(connection).await;

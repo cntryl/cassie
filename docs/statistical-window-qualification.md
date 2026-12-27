@@ -70,7 +70,7 @@ predicate must not be duplicated for paired arguments.
 
 Existing partition/order, ROWS/RANGE/GROUPS, named-window and exclusion selection
 is reused. DISTINCT and aggregate-local ORDER BY on window aggregates continue
-to reject with 0A000, matching PostgreSQL 18.6. This bundle selects no new frame
+to reject with 0A000, matching PostgreSQL 18.6. That bundle selected no new frame
 syntax, aggregate names, persistent types or Midge capabilities.
 
 The scalar frame fold must pre-admit argument evaluation and numeric transition

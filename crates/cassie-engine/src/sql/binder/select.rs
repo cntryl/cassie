@@ -50,6 +50,8 @@ pub(super) fn bind_select_with_lateral_fields(
     )?;
 
     super::values::validate_aliases(&select.source)?;
+    super::aliases::join_using::resolve_natural(&mut select.source, catalog, &scope, context)?;
+    super::aliases::join_using::refuse_repeated_names(&select.source, catalog, &scope)?;
     cte_columns::preserve_implicit_qualifiers(&mut select.source, &scope);
     super::quoted_relations::alias_quoted_tables(&mut select, catalog, &scope, context);
     super::aliases::allocate_scope(&mut select, catalog, &scope, context)?;

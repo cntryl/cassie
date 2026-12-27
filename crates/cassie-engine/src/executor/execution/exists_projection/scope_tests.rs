@@ -42,7 +42,7 @@ fn should_release_denied_joined_qualifier_name_cross_product_scope() {
         right: Box::new(right),
         kind: crate::sql::ast::JoinKind::Cross,
         on: crate::sql::ast::Expr::BoolLiteral(true),
-        using: Vec::new(),
+        using: Box::default(),
     };
     let ctes = CteContext::new();
     let functions = std::collections::HashMap::new();

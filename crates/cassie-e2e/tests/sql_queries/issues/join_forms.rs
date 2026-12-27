@@ -151,3 +151,45 @@ fn should_join_using_between_tables_with_column_alias_lists() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2207, #2254.
+#[test]
+fn should_read_the_merged_columns_of_joined_joins() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE a (k INT, x INT)",
+        "CREATE TABLE b (k BIGINT, y INT)",
+        "CREATE TABLE c (k INT, z INT)",
+        "INSERT INTO a VALUES (1, 10), (2, 20)",
+        "INSERT INTO b VALUES (2, 200), (3, 300)",
+        "INSERT INTO c VALUES (3, 3000), (1, 1000)",
+        "CREATE VIEW v AS SELECT * FROM a NATURAL FULL JOIN b",
+    ]);
+    let script = [
+        sql("SELECT * FROM a FULL JOIN b USING (k) FULL JOIN c USING (k) ORDER BY k").returns(&[
+            "1|10|NULL|1000",
+            "2|20|200|NULL",
+            "3|NULL|300|3000",
+        ]),
+        sql("SELECT k, count(*) FROM a FULL JOIN b USING (k) WHERE k > 1 GROUP BY k ORDER BY k")
+            .returns(&["2|1", "3|1"]),
+        sql("SELECT u.*, w.k FROM a JOIN b USING (k) AS u LEFT JOIN c USING (k) AS w")
+            .returns(&["2|2"]),
+        sql("SELECT * FROM v ORDER BY k").returns(&["1|10|NULL", "2|20|200", "3|NULL|300"]),
+        sql("SELECT * FROM a JOIN c ON a.k = c.k NATURAL JOIN b").fails("42702"),
+        sql("SELECT x FROM a JOIN b USING (k) AS a").fails("42712"),
+        sql("SELECT x FROM a l JOIN b USING (k) AS l").fails("42712"),
+        sql("SELECT x FROM a JOIN b USING (k) u").fails("42601"),
+        sql("SELECT * FROM a FULL JOIN b USING (k) ORDER BY 1 DESC").returns(&[
+            "3|NULL|300",
+            "2|20|200",
+            "1|10|NULL",
+        ]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

@@ -91,6 +91,7 @@ metadata_heap!(C; cassie_sql::declarations::ConstraintCheck<C::ExpressionAttachm
 });
 
 unit_enum_heap!(cassie_sql::declarations::ConstraintOperator {
+    Expression,
     Eq,
     NotEq,
     Lt,

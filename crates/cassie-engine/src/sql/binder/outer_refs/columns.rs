@@ -147,10 +147,14 @@ impl Sources<'_> {
                 self.relations(left, found);
                 let start = found.len();
                 self.relations(right, found);
-                for relation in &mut found[start..] {
-                    relation
-                        .columns
-                        .retain(|column| !using.iter().any(|key| column.is_named(key)));
+                let (left, right) = found.split_at_mut(start);
+                let left = left.iter().flat_map(|relation| &relation.columns);
+                let left = left.map(|column| column.name.clone()).collect::<Vec<_>>();
+                for relation in right {
+                    relation.columns.retain(|column| {
+                        !(using.names().any(|key| column.is_named(key))
+                            || using.natural && left.contains(&column.name))
+                    });
                 }
             }
             QuerySource::TableSample { source, .. } => self.relations(source, found),
@@ -191,19 +195,36 @@ impl Sources<'_> {
             self.relations(source, &mut relations);
             return relations.into_iter().flat_map(listed_columns).collect();
         };
-        let position = |listed: &Listed| using.iter().position(|key| listed.column.is_named(key));
-        let (mut keys, others): (Vec<_>, Vec<_>) = self
-            .listed(left)
+        let left = self.listed(left);
+        let right = self.listed(right);
+        let common = left
+            .iter()
+            .filter(|item| {
+                let mut right = right.iter();
+                using.natural && right.any(|other| other.column.name == item.column.name)
+            })
+            .map(|item| item.column.name.clone())
+            .collect::<Vec<_>>();
+        let position = |listed: &Listed| {
+            using
+                .names()
+                .position(|key| listed.column.is_named(key))
+                .or_else(|| common.iter().position(|name| *name == listed.column.name))
+        };
+        let (mut keys, others): (Vec<_>, Vec<_>) = left
             .into_iter()
             .partition(|listed| position(listed).is_some());
         keys.sort_by_key(position);
         for listed in &mut keys {
             listed.key = true;
         }
-        let right = self.listed(right).into_iter();
         keys.into_iter()
             .chain(others)
-            .chain(right.filter(|listed| position(listed).is_none()))
+            .chain(
+                right
+                    .into_iter()
+                    .filter(|listed| position(listed).is_none()),
+            )
             .collect()
     }
 

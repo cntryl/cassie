@@ -356,7 +356,7 @@ fn should_admit_combined_known_cte_templates_before_copying_backing() {
             right: Box::new(QuerySource::Cte("d".into())),
             kind: JoinKind::Inner,
             on: Expr::BoolLiteral(true),
-            using: Vec::new(),
+            using: Box::default(),
         };
         let functions = HashMap::new();
         let limits = crate::config::CassieRuntimeLimits::default();

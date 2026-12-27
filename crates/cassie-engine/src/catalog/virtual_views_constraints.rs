@@ -1,3 +1,6 @@
+#[path = "virtual_views_checks.rs"]
+mod checks;
+
 use std::collections::BTreeSet;
 
 use crate::app::CassieSession;
@@ -537,36 +540,10 @@ fn render_constraint_definition(
     match kind {
         ConstraintKind::PrimaryKey => Some(format!("PRIMARY KEY ({fields})")),
         ConstraintKind::Unique => Some(format!("UNIQUE ({fields})")),
-        ConstraintKind::Check => members.first().and_then(|constraint| {
-            constraint.check.as_ref().map(|check| {
-                let operator = match check.operator {
-                    crate::catalog::ConstraintOperator::Eq => "=",
-                    crate::catalog::ConstraintOperator::NotEq => "<>",
-                    crate::catalog::ConstraintOperator::Lt => "<",
-                    crate::catalog::ConstraintOperator::Lte => "<=",
-                    crate::catalog::ConstraintOperator::Gt => ">",
-                    crate::catalog::ConstraintOperator::Gte => ">=",
-                    crate::catalog::ConstraintOperator::Like => "LIKE",
-                    crate::catalog::ConstraintOperator::IsDistinctFrom => "IS DISTINCT FROM",
-                    crate::catalog::ConstraintOperator::IsNotDistinctFrom => "IS NOT DISTINCT FROM",
-                };
-                let field = format_constraint_identifier(&check.field);
-                let field = check.field_cast.as_ref().map_or(field.clone(), |cast| {
-                    format!("({field})::{}", constraint_type_sql(cast))
-                });
-                let value = check.value_cast.as_ref().map_or_else(
-                    || constraint_value_sql(&check.value),
-                    |cast| {
-                        format!(
-                            "{}::{}",
-                            constraint_value_sql(&check.value),
-                            constraint_type_sql(cast)
-                        )
-                    },
-                );
-                format!("CHECK (({field} {operator} {value}))")
-            })
-        }),
+        ConstraintKind::Check => members
+            .first()
+            .and_then(|constraint| constraint.check.as_ref())
+            .map(checks::definition),
         ConstraintKind::ForeignKey => members.first().and_then(|constraint| {
             Some(format!(
                 "FOREIGN KEY ({fields}) REFERENCES {}({}){}",
@@ -711,9 +688,9 @@ fn pg_constraint_row(
         domain: 0,
         index,
         namespace: super::virtual_views_pg::namespace_oid(catalog, &namespace),
-        key: members
-            .iter()
-            .map(|constraint| field_number(numbers, collection, &constraint.field))
+        key: checks::key_fields(members, constraint_type)
+            .into_iter()
+            .map(|field| field_number(numbers, collection, field))
             .collect(),
         referenced: referenced_table.map_or(0, |table| {
             super::virtual_views_pg::relation_oid(catalog, table)

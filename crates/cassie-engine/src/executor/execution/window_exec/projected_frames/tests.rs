@@ -58,6 +58,7 @@ fn current_row() -> WindowFrame {
         start: WindowFrameBound::CurrentRow,
         end: WindowFrameBound::CurrentRow,
         exclusion: WindowFrameExclusion::NoOthers,
+        offsets: None,
     }
 }
 

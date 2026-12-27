@@ -323,7 +323,7 @@ fn should_use_the_decimal_type_of_a_mixed_expression_in_writes() {
     assert!(differences.is_empty(), "{differences}");
 }
 
-/// Refs #2516 for the check and #2007 for the defaults.
+/// Refs #2007. The check of #2516 works.
 #[test]
 fn should_use_the_decimal_type_of_a_mixed_expression_in_checks_as_well_as_defaults() {
     // Arrange

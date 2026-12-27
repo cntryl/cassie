@@ -312,6 +312,10 @@ run against these additions:
 - `pg_cast` and `pg_transform` expose empty registries for catalog clients.
   Cassie has no SQL-defined casts or transforms. Built-in conversions are
   resolved by the binder and are not catalog objects.
+- The `pg_ts_parser`, `pg_ts_template`, `pg_ts_dict`, `pg_ts_config`,
+  `pg_seclabels` and `pg_amproc` registries expose empty schemas for clients.
+  Cassie full-text indexes use their own analyzer configuration, and their
+  PostgreSQL text search analogues are outside the export surface.
 - `pg_conversion` is empty. `pg_available_extensions()` returns name, default
   version and comment.
 - `pg_table_size`, `pg_relation_size`, `pg_indexes_size` and

@@ -27,6 +27,74 @@ const REGISTRIES: &[(&str, Fields)] = &[
         ],
     ),
     (
+        "pg_catalog.pg_amproc",
+        &[
+            ("oid", 26),
+            ("amprocfamily", 26),
+            ("amproclefttype", 26),
+            ("amprocrighttype", 26),
+            ("amprocnum", 21),
+            ("amproc", 24),
+        ],
+    ),
+    (
+        "pg_catalog.pg_ts_parser",
+        &[
+            ("oid", 26),
+            ("prsname", 19),
+            ("prsnamespace", 26),
+            ("prsstart", 24),
+            ("prstoken", 24),
+            ("prsend", 24),
+            ("prsheadline", 24),
+            ("prslextype", 24),
+        ],
+    ),
+    (
+        "pg_catalog.pg_ts_template",
+        &[
+            ("oid", 26),
+            ("tmplname", 19),
+            ("tmplnamespace", 26),
+            ("tmplinit", 24),
+            ("tmpllexize", 24),
+        ],
+    ),
+    (
+        "pg_catalog.pg_ts_dict",
+        &[
+            ("oid", 26),
+            ("dictname", 19),
+            ("dictnamespace", 26),
+            ("dictowner", 26),
+            ("dicttemplate", 26),
+            ("dictinitoption", 25),
+        ],
+    ),
+    (
+        "pg_catalog.pg_ts_config",
+        &[
+            ("oid", 26),
+            ("cfgname", 19),
+            ("cfgnamespace", 26),
+            ("cfgowner", 26),
+            ("cfgparser", 26),
+        ],
+    ),
+    (
+        "pg_catalog.pg_seclabels",
+        &[
+            ("objoid", 26),
+            ("classoid", 26),
+            ("objsubid", 23),
+            ("objtype", 25),
+            ("objnamespace", 26),
+            ("objname", 25),
+            ("provider", 25),
+            ("label", 25),
+        ],
+    ),
+    (
         "pg_catalog.pg_conversion",
         &[
             ("oid", 26),
@@ -350,7 +418,22 @@ fn carrier(name: &str, oid: u32) -> DataType {
         1034 if name == "initprivs" => DataType::Array(Box::new(DataType::Text)),
         1028 => DataType::Array(Box::new(DataType::ObjectId(ObjectIdKind::Oid))),
         1005 => DataType::Array(Box::new(DataType::SmallInt)),
-        24 if matches!(name, "castfunc" | "rngcanonical" | "rngsubdiff") => {
+        19 if matches!(name, "prsname" | "tmplname" | "dictname" | "cfgname") => DataType::Name,
+        24 if matches!(
+            name,
+            "amproc"
+                | "castfunc"
+                | "rngcanonical"
+                | "rngsubdiff"
+                | "prsstart"
+                | "prstoken"
+                | "prsend"
+                | "prsheadline"
+                | "prslextype"
+                | "tmplinit"
+                | "tmpllexize"
+        ) =>
+        {
             DataType::ObjectId(ObjectIdKind::RegProc)
         }
         // Opaque catalog identities have no admitted value here because these

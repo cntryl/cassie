@@ -193,15 +193,14 @@ fn aliased_field_type_map(
         }
     }
     if let Some(field) = virtual_tableoid::source_field(source) {
-        fields.insert(
-            format!("{visible_qualifier}.{}", field.name),
-            field.data_type.clone(),
-        );
+        fields
+            .entry(format!("{visible_qualifier}.{}", field.name))
+            .or_insert_with(|| field.data_type.clone());
         fields.insert(
             format!("{qualifier}.{}", field.name),
             field.data_type.clone(),
         );
-        fields.insert(field.name, field.data_type);
+        fields.entry(field.name).or_insert(field.data_type);
     }
     fields
 }

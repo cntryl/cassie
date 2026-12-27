@@ -389,6 +389,14 @@ fn alias_fields(
                 // The column list names a declared field `id`. Keep
                 // the physical key reachable only through `_id`.
                 field.visible.clone_from(&field.physical);
+            } else if field.hidden
+                && field.physical == virtual_tableoid::NAME
+                && listed.iter().any(|name| {
+                    crate::sql::ColumnIdentifierPath::reference_field_key(name)
+                        == virtual_tableoid::NAME
+                })
+            {
+                field.lookup_visible = false;
             } else if !field.hidden {
                 if let Some(name) = listed.get(visible_index) {
                     field.visible = super::super::commands::stored_spelling(name);

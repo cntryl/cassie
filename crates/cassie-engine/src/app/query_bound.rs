@@ -125,6 +125,7 @@ impl Cassie {
         )
     }
 
+    #[cfg(test)]
     pub(super) fn execute_pgwire_statement_core_for_operation(
         &self,
         session: &CassieSession,
@@ -686,11 +687,11 @@ impl Cassie {
 
         controls.check_interruption()?;
 
-        let offer = offer.filter(|_| {
+        let offer = offer.filter(|offer| {
             output_columns
                 .as_ref()
                 .is_some_and(|columns| columns.len() == 2)
-                && sorted::eligible(self, session, &physical, controls)
+                && sorted::eligible(self, session, &physical, controls, offer)
         });
         let execution = self.execute_bound_plan_with_feedback(
             session,
@@ -855,7 +856,7 @@ impl Cassie {
         };
         let fitting = || {
             if offer.is_some() {
-                crate::executor::sort::workspace::classify(controls, fitting)
+                sorted::fitting_attempt(controls, physical.logical.order.len() == 2, fitting)
             } else {
                 fitting()
             }

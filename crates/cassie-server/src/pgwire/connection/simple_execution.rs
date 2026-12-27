@@ -8,6 +8,7 @@ mod admission_tests;
 #[path = "simple_execution_tests.rs"]
 mod result_error_tests;
 
+use super::extended::sorted_portal;
 use super::failure_event::FailureEvent;
 use super::failure_fingerprint::statement_shape;
 use super::result_frames::OwnedFrameStorage;
@@ -245,16 +246,24 @@ async fn execute_simple_statement(
         Ok(admission) => {
             let execution_session = session.clone();
             session.note_operation_worker_started();
-            run_pgwire_blocking(Arc::clone(&cassie), "pgwire_simple_query", move |cassie| {
-                let _input_memory = input_memory;
-                execute_on_worker(
-                    &cassie,
-                    &execution_session,
-                    (&sql, &frontend_sql),
-                    (&cancellation_handle, admission),
-                    finishes_query,
-                )
-            })
+            let offer = sorted_portal::offer_for_query(&cassie, state, parsed, false, false);
+            let worker_cancel = cancellation_handle.clone();
+            sorted_portal::run_prepared(
+                &cassie,
+                "pgwire_simple_query",
+                offer,
+                &cancellation_handle,
+                move |cassie, offer| {
+                    let _input_memory = input_memory;
+                    execute_on_worker(
+                        &cassie,
+                        &execution_session,
+                        (&sql, &frontend_sql),
+                        (&worker_cancel, admission),
+                        (finishes_query, offer),
+                    )
+                },
+            )
             .await
         }
         Err(error) => Err(error),
@@ -271,14 +280,23 @@ async fn execute_simple_statement(
     transactions::clear_owned_idle_portals(runtime, state, session);
 
     match query_result {
-        Ok((result, controls, committed)) => {
+        Ok((result, (controls, committed))) => {
             if let Some(notice) = notice {
                 write_wire_notice(write_half, &notice)
                     .await
                     .map_err(|_| ())?;
             }
             let holds_tag = registration.is_some() || matches!(committed, Some(Err(_)));
-            match write_statement_result(write_half, result, holds_tag).await {
+            let completion = write_statement_result(
+                &cassie,
+                write_half,
+                session,
+                result,
+                holds_tag,
+                (&cancellation_handle, &controls),
+            )
+            .await;
+            match completion {
                 Ok(completion) => {
                     report_worker_commit(write_half, session, committed).await?;
                     Ok(StatementOutcome::Succeeded(registration.map(
@@ -290,9 +308,7 @@ async fn execute_simple_statement(
                     )))
                 }
                 Err(error) => {
-                    let Some(error) = result_pg_error(&error) else {
-                        return Err(());
-                    };
+                    let error = error.ok_or(())?;
                     transactions::fail_owned_transaction(session).await;
                     write_statement_error(write_half, trace, (&failure, session, "result"), &error)
                         .await
@@ -315,9 +331,11 @@ async fn execute_simple_statement(
 /// A statement's result and controls, plus the outcome of its implicit
 /// COMMIT when that ran on the same worker.
 type WorkerOutcome = (
-    cassie_runtime::QueryResult,
-    cassie_runtime::controls::QueryExecutionControls,
-    Option<Result<(), CassieError>>,
+    crate::app::transport::portal::sorted::PreparedPortalOutput,
+    (
+        cassie_runtime::controls::QueryExecutionControls,
+        Option<Result<(), CassieError>>,
+    ),
 );
 
 /// Executes one admitted statement. When it finishes the query and its
@@ -331,30 +349,60 @@ fn execute_on_worker(
         &cassie_runtime::controls::QueryCancellationHandle,
         Option<crate::runtime::PgwireQueryAdmission>,
     ),
-    finishes_query: bool,
+    (finishes_query, offer): (
+        bool,
+        Option<crate::app::transport::portal::sorted::SortSpillOffer>,
+    ),
 ) -> Result<WorkerOutcome, CassieError> {
+    use crate::app::transport::portal::sorted::PreparedPortalOutput;
+
     let (result, controls) =
-        cassie.execute_admitted_pgwire_sql_retaining_controls(session, query, admission)?;
-    session.statement_completed(result.affected_rows());
+        cassie.execute_admitted_pgwire_sql_with_spill(session, query, admission, offer)?;
+    if let PreparedPortalOutput::Fitted(result) = &result {
+        session.statement_completed(result.affected_rows());
+    }
     let committed = (finishes_query && transactions::commits_on_statement_worker(session))
         .then(|| cassie.commit_transaction_with_controls(session, &controls));
     cassie.end_temporary_transaction(session);
-    Ok((result, controls, committed))
+    Ok((result, (controls, committed)))
 }
 
-/// Writes a statement's result. With `holds_tag` the encoded command tag comes
-/// back instead of being sent, because a failed COMMIT publishes only the error.
+/// A failed COMMIT publishes only the error, so keep the tag until its outcome.
 async fn write_statement_result(
+    cassie: &Arc<Cassie>,
     write_half: &mut (impl AsyncWrite + Unpin),
-    result: cassie_runtime::QueryResult,
+    session: &CassieSession,
+    result: sorted_portal::Output,
     holds_tag: bool,
-) -> std::io::Result<Option<OwnedFrameStorage>> {
+    (cancellation, controls): (
+        &cassie_runtime::controls::QueryCancellationHandle,
+        &cassie_runtime::controls::QueryExecutionControls,
+    ),
+) -> Result<Option<OwnedFrameStorage>, Option<Box<PgWireError>>> {
+    let tag = match result {
+        sorted_portal::Output::Fitted(result) => {
+            if !holds_tag {
+                return write_simple_query_result(write_half, result)
+                    .await
+                    .map(|()| None)
+                    .map_err(|error| result_pg_error(&error).map(Box::new));
+            }
+            write_simple_query_rows(write_half, &result)
+                .await
+                .map_err(|error| result_pg_error(&error).map(Box::new))?
+        }
+        sorted_portal::Output::Spilled(reader) => {
+            sorted_portal::write_simple(cassie, write_half, session, reader, cancellation, controls)
+                .await?
+        }
+    };
     if holds_tag {
-        return write_simple_query_rows(write_half, &result).await.map(Some);
+        return Ok(Some(tag));
     }
-    write_simple_query_result(write_half, result)
+    super::response_write::write_terminal(write_half, tag.bytes())
         .await
         .map(|()| None)
+        .map_err(|_| None)
 }
 
 /// Reports a failed COMMIT that ran on the statement worker in place of the

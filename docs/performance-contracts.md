@@ -80,7 +80,7 @@ queries. The cumulative
 `query.peak_accounted_memory_bytes` keeps the largest observed individual-query
 peak, including later frontend buffer growth observed through that tracker.
 
-`CASSIE_QUERY_MEMORY_BUDGET_BYTES` configures the per-query accounted-memory budget (default `268435456`, 256 MiB); the unreleased temporary-spill name is not accepted. `CASSIE_MAX_RESULT_ROWS` sets an optional result-row limit; without it, only the memory budget bounds a result. Cassie does not promise disk spilling: operators either stay within accounted memory or fail with `54000`.
+`CASSIE_QUERY_MEMORY_BUDGET_BYTES` configures the per-query accounted-memory budget (default `268435456`, 256 MiB); the unreleased temporary-spill name is not accepted. `CASSIE_MAX_RESULT_ROWS` sets an optional result-row limit; without it, only the memory budget bounds a result. Operators stay within accounted memory or fail with `54000`. The [opt-in local pgwire sort path](pgwire-transaction-contract.md#local-paged-order-by-spill) also admits bounded ordered scratch for specific scans.
 
 Eligible single-table RowStore projections with a positive `LIMIT`, unaliased
 projections, and direct `BIGINT` or `BOOLEAN` order keys use the statement's

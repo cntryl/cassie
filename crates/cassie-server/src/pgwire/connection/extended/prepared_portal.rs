@@ -71,6 +71,7 @@ pub(super) async fn execute_prepared_portal(
                     session,
                     portal,
                     max_rows,
+                    describe: !portal.described && !prepared.described,
                 },
                 owner,
                 &cancellation_handle,
@@ -163,8 +164,12 @@ async fn run_prepared_portal(
     let bound_read = state.portal_reads.get(portal_name);
     let offer = sorted_portal::offer(cassie, state, session, portal, max_rows, &parsed);
     let worker_cancel = cancellation_handle.clone();
-    let (output, controls) =
-        sorted_portal::run_prepared(cassie, offer, &cancellation_handle, move |cassie, offer| {
+    let (output, controls) = sorted_portal::run_prepared(
+        cassie,
+        "pgwire_extended_query",
+        offer,
+        &cancellation_handle,
+        move |cassie, offer| {
             let _bound = crate::app::BoundReadScope::enter(bound_read);
             let prepared = execution_prepared;
             cassie.execute_admitted_portal_retaining_controls(
@@ -175,9 +180,10 @@ async fn run_prepared_portal(
                 (ExecutionMode::ExtendedQuery, offer),
                 (&worker_cancel, admission),
             )
-        })
-        .await
-        .map_err(|error| ExtendedQueryError::cassie(&error))?;
+        },
+    )
+    .await
+    .map_err(|error| ExtendedQueryError::cassie(&error))?;
     Ok(PreparedPortalExecution {
         cancellation_handle,
         cancellation,

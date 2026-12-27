@@ -18,6 +18,117 @@ const QUERY: &str = "SELECT account, message FROM event_sort ORDER BY rank DESC 
 const ROWS: usize = 24;
 type Frame = (u8, Vec<u8>);
 
+/// Refs #1674.
+#[test]
+fn should_match_fitting_two_key_rows_on_both_wire_protocols() {
+    run_test(async {
+        // Arrange
+        let mut config = Server::config(None);
+        config.limits.execution_result_cache_enabled =
+            crate::config::ExecutionResultCacheEnabled::disabled();
+        let server = Server::bind_with(config, |directory, config| {
+            Cassie::new_local_with_data_dir_and_config(directory, config)
+        })
+        .await;
+        let mut client = server.connect().await;
+        client
+            .simple(b"CREATE TABLE pairs (id INT, payload TEXT)\0")
+            .await;
+        assert_complete(&client.through_ready().await, b"CREATE TABLE\0");
+        client.simple("INSERT INTO pairs VALUES (2, 'a'), (-1, 'a'), (NULL, 'a'), (1, 'aa'), (3, NULL), (2, 'a'), (-2, '雪')\0".as_bytes()).await;
+        assert_complete(&client.through_ready().await, b"INSERT 0 7\0");
+
+        // Act
+        let mut results = Vec::new();
+        for query in [
+            b"SELECT id, payload FROM pairs ORDER BY payload, id\0".as_slice(),
+            b"SELECT id, payload FROM pairs ORDER BY payload DESC NULLS LAST, id DESC NULLS FIRST\0",
+        ] {
+            client.simple(query).await;
+            let fitting = client.through_ready().await;
+            let pressure = refuse_next_local_sort_workspace(&server.cassie);
+            let mut retry =
+                crate::app::transport::portal::test_hooks::pause_before_sort_retry(&server.cassie);
+            client.simple(query).await;
+            retry.wait().await;
+            retry.release();
+            let simple = client.through_ready().await;
+            drop(pressure);
+            let pressure = refuse_next_local_sort_workspace(&server.cassie);
+            let mut retry =
+                crate::app::transport::portal::test_hooks::pause_before_sort_retry(&server.cassie);
+            client.extended(query).await;
+            retry.wait().await;
+            retry.release();
+            let extended = client.through_ready().await;
+            drop(pressure);
+            results.push((fitting, simple, extended));
+        }
+
+        // Assert
+        for (fitting, simple, extended) in results {
+            assert_complete(&fitting, b"SELECT 7\0");
+            assert_eq!(rows(&fitting).len(), 7);
+            assert_eq!(simple, fitting);
+            assert_eq!(&extended[2..], fitting);
+        }
+        assert_eq!(server.run_count(), 0);
+        assert!(server
+            .cassie
+            .runtime()
+            .try_acquire_pgwire_sort_spill()
+            .is_ok());
+        server.stop().await;
+    });
+}
+
+/// Refs #1674.
+#[test]
+fn should_continue_a_two_key_named_portal_on_its_original_snapshot() {
+    run_test(async {
+        // Arrange
+        let server = Server::bind(None).await;
+        let mut client = server.connect().await;
+        let mut other = server.connect().await;
+        let query = b"SELECT account, message FROM event_sort ORDER BY message, account\0";
+        other.simple(query).await;
+        let expected = rows(&other.through_ready().await);
+        client.simple(b"BEGIN\0").await;
+        assert_complete(&client.through_ready().await, b"BEGIN\0");
+        let mut parse = STATEMENT.to_vec();
+        parse.extend_from_slice(query);
+        parse.extend_from_slice(&[0; 2]);
+        client.send(b'P', &parse).await;
+        let mut bind = PORTAL.to_vec();
+        bind.extend_from_slice(STATEMENT);
+        bind.extend_from_slice(&[0; 6]);
+        client.send(b'B', &bind).await;
+        client.send(b'S', &[]).await;
+        let ready = client.through_ready().await;
+        assert_eq!(
+            ready.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+            *b"12Z"
+        );
+
+        // Act
+        let _pressure = refuse_next_local_sort_workspace(&server.cassie);
+        let first = execute(&mut client, 1).await;
+        other
+            .simple(b"INSERT INTO event_sort VALUES (999, 'after', 17)\0")
+            .await;
+        assert_complete(&other.through_ready().await, b"INSERT 0 1\0");
+        let rest = execute(&mut client, 0).await;
+
+        // Assert
+        assert_eq!(first[0].0, b'T');
+        assert_eq!(first[first.len() - 2].0, b's');
+        assert_complete(&rest, b"SELECT 23\0");
+        assert_eq!([rows(&first), rows(&rest)].concat(), expected);
+        assert_eq!(server.run_count(), 0);
+        server.stop().await;
+    });
+}
+
 #[test]
 fn should_continue_one_spilled_named_portal_after_an_independent_commit() {
     run_test(async {

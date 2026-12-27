@@ -372,6 +372,30 @@ impl Cassie {
         query: (&str, &str),
         admission: (&QueryCancellationHandle, Option<PgwireQueryAdmission>),
     ) -> Result<(QueryResult, QueryExecutionControls), CassieError> {
+        let (output, controls) =
+            self.execute_admitted_pgwire_sql_with_spill(session, query, admission, None)?;
+        Ok((output.fitted()?, controls))
+    }
+
+    /// A simple query can offer ordered scratch under its original statement admission.
+    ///
+    /// # Errors
+    /// Returns the original SQL errors or native scratch admission and staging errors.
+    #[doc(hidden)]
+    pub fn execute_admitted_pgwire_sql_with_spill(
+        &self,
+        session: &CassieSession,
+        query: (&str, &str),
+        admission: (&QueryCancellationHandle, Option<PgwireQueryAdmission>),
+        offer: Option<super::transport::portal::sorted::SortSpillOffer>,
+    ) -> Result<
+        (
+            super::transport::portal::sorted::PreparedPortalOutput,
+            QueryExecutionControls,
+        ),
+        CassieError,
+    > {
+        use super::transport::portal::sorted::PreparedPortalOutput;
         let (cancellation, admission) = admission;
         let admission = self.matching_pgwire_admission(cancellation, admission, || {
             crate::sql::parser::parse_statement(query.0)
@@ -380,13 +404,13 @@ impl Cassie {
         self.execute_pgwire_operation_retaining_controls(
             session,
             (cancellation, admission),
-            QueryResult::row_count,
+            PreparedPortalOutput::row_count,
             |controls, authority| {
                 let operation_session = session.with_operation_failure_authority(authority);
                 let session = &operation_session;
                 let (sql, frontend_sql) = query;
                 if let Some(result) = self.quarantined_sql_result(session, sql, controls) {
-                    return result;
+                    return result.map(PreparedPortalOutput::Fitted);
                 }
                 let execution_session = session.with_statement(
                     frontend_sql,
@@ -415,13 +439,13 @@ impl Cassie {
                 self.runtime.record_sql_parse();
                 let (parsed, sql_fingerprint) =
                     self.parse_statement_with_fingerprint_for_session(Some(session), sql)?;
-                self.execute_pgwire_statement_core_for_operation(
+                self.execute_pgwire_statement_with_spill_offer(
                     session,
                     parsed,
                     sql_fingerprint,
                     (Vec::new(), &[]),
                     ExecutionMode::SimpleQuery,
-                    (controls, authority),
+                    (controls, authority, offer),
                 )
             },
         )

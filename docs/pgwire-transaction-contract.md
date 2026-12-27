@@ -965,7 +965,16 @@ cumulative resource limits. Explicit Sync retains live transaction portals.
 
 Persisted local instances can opt in to ordered scratch with the three
 [`CASSIE_PGWIRE_SORT_SPILL_*` settings](environment-variables.md).
-A named portal can use the path on its first positively paged Execute inside
+A simple query, an unnamed unlimited Execute, or a named positively paged
+Execute can spill a direct integer and text projection from a single RowStore
+scan ordered by the text column and then the integer column. The input, keys
+or sort workspace may reach the local query budget. The retry requires a
+matching local memory refusal, a pinned source and no staged changes. It
+builds ordered runs a row at a time and sends the result in bounded pages.
+The direction and NULL placement of each key are independent. Index order,
+limited queries and other shapes keep their normal paths.
+
+A named portal can also use the path on its first positively paged Execute inside
 an explicit READ COMMITTED transaction. The supported query uses a single
 RowStore collection scan, projects a direct non-null BIGINT and a direct
 non-null TEXT field, and orders by a different direct nullable BIGINT field.
@@ -973,8 +982,9 @@ The original plan and statement snapshot determine the source, output
 descriptor, null placement, direction, and tie order. Bind-held views and
 transaction overlays use their existing execution paths.
 
-Cassie runs the ordinary fitting sort first. Only a refusal from the request's
-local sort workspace can open native scratch. Fitting queries keep their
+Cassie runs the ordinary fitting sort first. For the single-key shape, only a
+refusal from the request's local sort workspace can open native scratch.
+Fitting queries keep their
 existing single source pass when scratch capacity is full. An admitted retry
 rereads the pinned source and stages the entire result before it sends the
 first row. The usual result row limit applies. A valid suspended portal keeps

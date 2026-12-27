@@ -31,6 +31,7 @@ use cassie_storage::adapter::RowTraversal;
 
 #[cfg(test)]
 mod accounting_tests;
+mod pair;
 
 /// Transport-owned capacity and publication of the native cancellation handle.
 #[doc(hidden)]
@@ -39,6 +40,7 @@ pub struct SortSpillOffer {
     pub connection_slots: Arc<Semaphore>,
     pub native_cancel: oneshot::Sender<SortSpillStageCancellation>,
     pub binary_id: bool,
+    pub named_paged: bool,
     pub frame_limit: usize,
 }
 
@@ -112,6 +114,7 @@ pub struct SortedPortal {
     reader: OrderedScratchReader,
     columns: Vec<ColumnMeta>,
     remaining: usize,
+    two_keys: bool,
     ownership: Arc<Ownership>,
     _descriptor_memory: QueryMemoryReservation,
     initial_memory: Option<ActiveSortSpillMemory>,
@@ -223,8 +226,17 @@ impl SortedPortal {
                         "ordered scratch ended before its staged row count".into(),
                     )
                 })?;
-            let (id, payload) = record
-                .value()
+            let mut value = record.value();
+            let flags = if self.two_keys {
+                let (flags, rest) = value.split_first().ok_or_else(|| {
+                    CassieError::Execution("missing ordered scratch null flags".into())
+                })?;
+                value = rest;
+                *flags
+            } else {
+                0
+            };
+            let (id, payload) = value
                 .split_at_checked(8)
                 .ok_or_else(|| CassieError::Execution("invalid ordered scratch row".into()))?;
             let id = i64::from_be_bytes(id.try_into().expect("eight byte sort payload header"));
@@ -234,7 +246,17 @@ impl SortedPortal {
             let (mut text, _text_memory) = owned_memory::try_reserve_vec(payload.len(), &memory)?;
             text.extend_from_slice(payload.as_bytes());
             let payload = String::from_utf8(text).expect("validated ordered scratch text");
-            result.try_push_row(&[Value::Int64(id), Value::String(payload)])?;
+            let id = if flags & 1 == 0 {
+                Value::Int64(id)
+            } else {
+                Value::Null
+            };
+            let payload = if flags & 2 == 0 {
+                Value::String(payload)
+            } else {
+                Value::Null
+            };
+            result.try_push_row(&[id, payload])?;
             self.remaining -= 1;
         }
         if self.remaining == 0
@@ -258,11 +280,9 @@ pub(crate) fn eligible(
     session: &CassieSession,
     plan: &PhysicalPlan,
     controls: &QueryExecutionControls,
+    offer: &SortSpillOffer,
 ) -> bool {
     let logical = &plan.logical;
-    let [id, payload, score] = plan.read.projected_scan_fields.as_slice() else {
-        return false;
-    };
     let [SelectItem::Column {
         name: first,
         alias: None,
@@ -270,13 +290,6 @@ pub(crate) fn eligible(
         name: second,
         alias: None,
     }] = logical.projection.as_slice()
-    else {
-        return false;
-    };
-    let [OrderExpr {
-        expr: Expr::Column(order),
-        ..
-    }] = logical.order.as_slice()
     else {
         return false;
     };
@@ -304,14 +317,30 @@ pub(crate) fn eligible(
         && plan.read.column_batch_index.is_none()
         && plan.read.scan_limit.is_none()
         && !plan.top_k.enabled
-        && first == id
+        && cassie.catalog.collection_storage_mode(&plan.collection)
+            == Some(CollectionStorageMode::RowStore)
+        && (pair::eligible(cassie, plan, first, second)
+            || (offer.named_paged && single_key(cassie, plan, first, second)))
+}
+
+fn single_key(cassie: &Cassie, plan: &PhysicalPlan, first: &str, second: &str) -> bool {
+    let logical = &plan.logical;
+    let [id, payload, score] = plan.read.projected_scan_fields.as_slice() else {
+        return false;
+    };
+    let [OrderExpr {
+        expr: Expr::Column(order),
+        ..
+    }] = logical.order.as_slice()
+    else {
+        return false;
+    };
+    first == id
         && second == payload
         && order == score
         && id != payload
         && id != score
         && payload != score
-        && cassie.catalog.collection_storage_mode(&plan.collection)
-            == Some(CollectionStorageMode::RowStore)
         && declared_shape(cassie, &plan.collection, [id, payload, score])
 }
 
@@ -334,6 +363,42 @@ fn declared_shape(cassie: &Cassie, collection: &str, fields: [&str; 3]) -> bool 
                 .is_some_and(|field| field.not_null || field.primary_key);
             required == (index < 2)
         })
+}
+
+/// The two-key scan can reach the local query cap while collecting input or
+/// keys. Only retry the actual failed local lease, never a shared refusal,
+/// result cap, unrelated resource error or an interrupted statement.
+pub(crate) fn fitting_attempt(
+    controls: &QueryExecutionControls,
+    two_keys: bool,
+    fit: impl FnOnce() -> Result<QueryResult, crate::executor::QueryError>,
+) -> Result<QueryResult, crate::executor::QueryError> {
+    use crate::executor::QueryError;
+    let denial = two_keys.then(|| {
+        let observation = Arc::new(cassie_core::request::MemoryDenialObservation::default());
+        controls.request_memory().observe_denials(&observation);
+        observation
+    });
+    let result = crate::executor::sort::workspace::classify(controls, fit);
+    if let (Err(error), Some(denial)) = (&result, denial.and_then(|d| d.snapshot())) {
+        if denial.current.is_some() {
+            let expected = cassie_runtime::controls::memory_budget_error(denial.error);
+            let refused = match (error, expected) {
+                (
+                    QueryError::Cassie(CassieError::ResourceLimit(actual)),
+                    CassieError::ResourceLimit(expected),
+                )
+                | (QueryError::General(actual), CassieError::ResourceLimit(expected)) => {
+                    actual == &expected
+                }
+                _ => false,
+            };
+            if refused {
+                return Err(QueryError::SortRunWorkspaceRefused(denial.error));
+            }
+        }
+    }
+    result
 }
 
 pub(crate) fn matches_pinned_source(
@@ -434,6 +499,7 @@ pub(crate) fn stage(
         reader,
         columns,
         remaining: rows,
+        two_keys: plan.logical.order.len() == 2,
         ownership: owner,
         _descriptor_memory: descriptor,
         initial_memory: Some(active),
@@ -462,7 +528,7 @@ fn stage_rows(
     let mut rows = 0;
     let transfer = controls.reserve_query_memory(0)?;
     let wire = Encoding {
-        order: &plan.logical.order[0],
+        order: &plan.logical.order,
         fields: &plan.read.projected_scan_fields,
         connection,
         binary_id,
@@ -550,7 +616,7 @@ struct Encoded {
 }
 
 struct Encoding<'a> {
-    order: &'a OrderExpr,
+    order: &'a [OrderExpr],
     fields: &'a [String],
     connection: &'a QueryExecutionControls,
     binary_id: bool,
@@ -564,6 +630,9 @@ impl Encoding<'_> {
         controls: &QueryExecutionControls,
         transfer: &QueryMemoryReservation,
     ) -> Result<Encoded, CassieError> {
+        if self.order.len() == 2 {
+            return pair::encode(self, row, controls, transfer);
+        }
         let [(identity, _), (id_name, Value::Int64(id)), (payload_name, Value::String(payload)), (score_name, score)] =
             row.entries()
         else {
@@ -593,7 +662,7 @@ impl Encoding<'_> {
         let (tie, _tie_memory) = tie::serialize(row, controls)
             .map_err(CassieError::from)?
             .into_parts();
-        let header = key_header(score, self.order);
+        let header = key_header(score, &self.order[0]);
         let key_bytes = add(header.len(), tie.len())?;
         let bytes = add(key_bytes, add(8, payload.len())?)?;
         let admission = TransferAdmission::reserve(bytes, transfer, self.connection)?;

@@ -51,3 +51,31 @@ or during query execution.
 The fixture supplies inputs and expectations. Matched load, query admission,
 actual access paths and counters, and timings are separate qualification work.
 The fixture regression command is `python -m unittest tools.test_relational_scale_skew`.
+
+## Indexed correctness driver
+
+Run from a clean checkout with the parity client's Python dependencies and Docker
+available. The default builds Cassie from the current commit and checks all
+27 indexed cases. An existing Cassie image can be selected explicitly.
+
+```sh
+python -m tools.relational_scale_skew_indexed --scale 100000
+python -m tools.relational_scale_skew_indexed --output target/scale-skew-indexed.json
+```
+
+The driver reuses the parity server controls and pinned PostgreSQL 19.0 image.
+Each server gets 2 CPUs and 4 GiB. Cassie uses a fresh local volume, a 256 MiB
+statement memory limit, a 30-second statement timeout, and a disabled result
+cache. PostgreSQL uses a fresh volume, the C locale, and a 30-second statement
+timeout. Each scale has its own schema. Both arms maintain the composite
+index during identical streaming loads in batches of at most 250 rows.
+PostgreSQL collects statistics after loading.
+
+The JSON report keeps source and image identities, selected scales, setup
+phase failures with the amount loaded, and a result for each query and arm.
+It retains the oracle, full ordered answer and first difference, and the raw
+`EXPLAIN ANALYZE` text or failure. The command succeeds when every selected arm
+matches the oracle and returns an execution plan. Setup, query and plan
+errors remain separate. The driver supplies indexed correctness and execution
+path evidence. The fixed dashboard, DuckDB reports and fanouts, and timed
+comparisons have separate qualification.

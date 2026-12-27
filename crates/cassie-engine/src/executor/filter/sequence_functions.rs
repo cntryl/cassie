@@ -4,6 +4,7 @@
 //! search path, or an OID. Values persist atomically in storage; `currval`
 //! and `lastval` read the calling session's history, as in PostgreSQL.
 use super::{CassieSession, QueryError, Value};
+use crate::app::embedding_requests::{redrawn_sequence_value, remember_sequence_value};
 use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::SequenceError;
 use crate::types::ObjectIdKind;
@@ -76,12 +77,17 @@ fn nextval(args: &[Value], session: &CassieSession) -> Result<Value, CassieError
         .sequence_context()
         .ok_or_else(|| CassieError::Execution("nextval requires storage".into()))?;
     session.admit_sequence_projection_effect()?;
+    if let Some(value) = redrawn_sequence_value(&sequence) {
+        session.record_sequence_value(&sequence, identity, value, true)?;
+        return Ok(Value::Int64(value));
+    }
     let value = midge.with_sequence_update_gate(&sequence, || {
         let (value, updated) = midge.update_sequence_retrying(&sequence, |metadata| {
             metadata.advance().map_err(Into::into)
         })?;
         let history = session.record_sequence_value(&sequence, identity, value, true);
         if !midge.is_private_sequence(&updated)? {
+            remember_sequence_value(&sequence, value);
             session.publish_sequence_metadata(&updated);
         }
         history?;
@@ -124,6 +130,12 @@ fn setval(args: &[Value], session: &CassieSession) -> Result<Value, CassieError>
         .sequence_context()
         .ok_or_else(|| CassieError::Execution("setval requires storage".into()))?;
     session.admit_sequence_projection_effect()?;
+    if redrawn_sequence_value(&sequence) == Some(value) {
+        if is_called {
+            session.record_sequence_value(&sequence, identity, value, false)?;
+        }
+        return Ok(Value::Int64(value));
+    }
     let value = midge.with_sequence_update_gate(&sequence, || {
         let (value, updated) = midge.update_sequence_retrying(&sequence, |metadata| {
             metadata.assign(value, is_called).map_err(Into::into)
@@ -134,6 +146,7 @@ fn setval(args: &[Value], session: &CassieSession) -> Result<Value, CassieError>
             Ok(())
         };
         if !midge.is_private_sequence(&updated)? {
+            remember_sequence_value(&sequence, value);
             session.publish_sequence_metadata(&updated);
         }
         history?;

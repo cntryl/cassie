@@ -818,84 +818,21 @@ fn renamed_scoped_relation_name(
     relation_name.to_string()
 }
 
-type CollectionRenamePrefix = (Vec<u8>, Vec<u8>, bool);
+type CollectionRenamePrefix = (Vec<u8>, Vec<u8>);
 
-fn collection_rename_prefixes(
-    current_name: &str,
-    next_name: &str,
-    relation_id: u64,
-) -> [CollectionRenamePrefix; 14] {
+/// The prefixes of the records that are stored by the name of their table. Rows,
+/// index entries and column data are stored by relation id and stay in place.
+fn collection_rename_prefixes(current_name: &str, next_name: &str) -> [CollectionRenamePrefix; 6] {
+    use super::key_encoding as keys;
+
+    let both = |prefix: fn(&str) -> Vec<u8>| (prefix(current_name), prefix(next_name));
     [
-        (
-            Midge::row_prefix(relation_id),
-            Midge::row_prefix(relation_id),
-            false,
-        ),
-        (
-            Midge::doc_prefix(current_name),
-            Midge::doc_prefix(next_name),
-            false,
-        ),
-        (
-            Midge::scalar_index_collection_prefix(relation_id),
-            Midge::scalar_index_collection_prefix(relation_id),
-            false,
-        ),
-        (
-            Midge::time_series_index_collection_prefix(relation_id),
-            Midge::time_series_index_collection_prefix(relation_id),
-            false,
-        ),
-        (
-            Midge::fulltext_index_collection_prefix(relation_id),
-            Midge::fulltext_index_collection_prefix(relation_id),
-            false,
-        ),
-        (
-            Midge::normalized_vector_collection_prefix(relation_id),
-            Midge::normalized_vector_collection_prefix(relation_id),
-            false,
-        ),
-        (
-            Midge::vector_index_state_prefix(relation_id),
-            Midge::vector_index_state_prefix(relation_id),
-            false,
-        ),
-        (
-            super::key_encoding::unique_constraint_reservation_prefix(current_name),
-            super::key_encoding::unique_constraint_reservation_prefix(next_name),
-            false,
-        ),
-        (
-            super::key_encoding::unique_index_reservation_prefix(current_name),
-            super::key_encoding::unique_index_reservation_prefix(next_name),
-            false,
-        ),
-        (
-            super::key_encoding::generated_unique_index_reservations_prefix(current_name),
-            super::key_encoding::generated_unique_index_reservations_prefix(next_name),
-            false,
-        ),
-        (
-            Midge::column_store_collection_prefix(relation_id),
-            Midge::column_store_collection_prefix(relation_id),
-            false,
-        ),
-        (
-            Midge::column_batch_collection_prefix(relation_id),
-            Midge::column_batch_collection_prefix(relation_id),
-            false,
-        ),
-        (
-            Midge::row_hash_prefix(current_name),
-            Midge::row_hash_prefix(next_name),
-            false,
-        ),
-        (
-            Midge::range_hash_prefix(current_name),
-            Midge::range_hash_prefix(next_name),
-            false,
-        ),
+        both(Midge::doc_prefix),
+        both(keys::unique_constraint_reservation_prefix),
+        both(keys::unique_index_reservation_prefix),
+        both(keys::generated_unique_index_reservations_prefix),
+        both(Midge::row_hash_prefix),
+        both(Midge::range_hash_prefix),
     ]
 }
 
@@ -903,32 +840,28 @@ pub(super) fn rename_collection_prefixed_data(
     data_tx: &mut crate::adapter::AdapterTransaction,
     current_name: &str,
     next_name: &str,
-    relation_id: u64,
 ) -> Result<(), CassieError> {
-    for (current_prefix, next_prefix, _is_normalized_vector) in
-        collection_rename_prefixes(current_name, next_name, relation_id)
-    {
-        let documents = collect_scan(
+    for (current_prefix, next_prefix) in collection_rename_prefixes(current_name, next_name) {
+        let entries = collect_scan(
             data_tx
                 .scan(&Query::new().prefix(current_prefix.clone().into()))
                 .map_err(CassieError::from)?,
         )?;
-        let mut entries = Vec::new();
-        for (key, value) in documents {
-            entries.push((key, value));
+        if entries.is_empty() {
+            continue;
         }
-
+        let end = cntryl_lexkey::LexKey::prefix_end(&current_prefix);
+        data_tx
+            .delete_range(current_prefix.clone(), end)
+            .map_err(CassieError::from)?;
         for (key, value) in entries {
             let Some(id) = key.strip_prefix(current_prefix.as_slice()) else {
                 continue;
             };
-            let id = id.to_vec();
-            let next_key = [next_prefix.as_slice(), id.as_slice()].concat();
-            let next_value = value;
-            data_tx.delete(key).map_err(CassieError::from)?;
+            let next_key = [next_prefix.as_slice(), id].concat();
             if data_tx.get(&next_key).map_err(CassieError::from)?.is_none() {
                 data_tx
-                    .put(next_key, next_value, None)
+                    .put(next_key, value, None)
                     .map_err(CassieError::from)?;
             }
         }

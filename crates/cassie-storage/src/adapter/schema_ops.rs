@@ -652,12 +652,7 @@ impl Midge {
             next_name,
             relation_id,
         )?;
-        schema_ops_helpers::rename_collection_prefixed_data(
-            &mut data_tx,
-            current_name,
-            next_name,
-            relation_id,
-        )?;
+        schema_ops_helpers::rename_collection_prefixed_data(&mut data_tx, current_name, next_name)?;
         Self::rename_collection_maintenance_debt_in_tx(&mut data_tx, current_name, next_name)?;
         if let Some(generation) = data_tx
             .get(&Self::collection_generation_key(current_name))

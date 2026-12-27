@@ -68,6 +68,62 @@ fn should_keep_all_peers_in_a_running_total_over_partitions_as_well_as_null_keys
     assert!(differences.is_empty(), "{differences}");
 }
 
+/// Refs #2005. The answers are those of `PostgreSQL`.
+#[test]
+fn should_continue_every_aggregate_over_rows_as_well_as_range_and_group_frames() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE p (id INT PRIMARY KEY, part INT, k INT, n NUMERIC, t TEXT)",
+        "INSERT INTO p VALUES (1,1,1,1.5,'c'),(2,1,1,2,'b'),(3,1,NULL,4,'z'),(4,1,NULL,8,'a'),\
+         (5,1,2,16,NULL),(6,2,NULL,NULL,'q'),(7,2,3,32,'m')",
+    ]);
+    let script = [
+        sql(
+            "SELECT id, min(t) OVER w, max(n) OVER w, count(*) OVER w FROM p \
+             WINDOW w AS (PARTITION BY part ORDER BY k RANGE UNBOUNDED PRECEDING) ORDER BY id",
+        )
+        .returns(&[
+            "1|b|2|2", "2|b|2|2", "3|a|16|5", "4|a|16|5", "5|b|16|3", "6|m|32|2", "7|m|32|1",
+        ]),
+        sql(
+            "SELECT id, sum(n) OVER w, string_agg(t, ',') OVER w FROM p \
+             WINDOW w AS (PARTITION BY part ORDER BY k DESC NULLS FIRST, id \
+             ROWS UNBOUNDED PRECEDING) ORDER BY id",
+        )
+        .returns(&[
+            "1|29.5|z,a,c",
+            "2|31.5|z,a,c,b",
+            "3|4|z",
+            "4|12|z,a",
+            "5|28|z,a",
+            "6|NULL|q",
+            "7|32|q,m",
+        ]),
+        sql(
+            "SELECT id, count(n) OVER w, bool_or(k = 2) OVER w::text, sum(n) OVER w FROM p \
+             WINDOW w AS (PARTITION BY part ORDER BY k NULLS FIRST GROUPS UNBOUNDED PRECEDING) \
+             ORDER BY id",
+        )
+        .returns(&[
+            "1|4|false|15.5",
+            "2|4|false|15.5",
+            "3|2|NULL|12",
+            "4|2|NULL|12",
+            "5|5|true|31.5",
+            "6|0|NULL|NULL",
+            "7|1|false|32",
+        ]),
+        sql("SELECT sum(n) OVER (PARTITION BY part ORDER BY k) FROM p WHERE id > 100")
+            .returns_nothing(),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
 fn orders() -> Database {
     Database::with(&[
         "CREATE TABLE o (id INT PRIMARY KEY, tenant INT NOT NULL, status TEXT)",

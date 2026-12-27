@@ -122,6 +122,7 @@ impl Cassie {
             controls,
         );
         check_publication_controls(Some(controls))?;
+        super::embedding_requests::ensure_embeddings_are_ready()?;
         if batch.session().defer_foreign_keys
             && !original.is_some_and(|session| session.defer_foreign_keys)
         {

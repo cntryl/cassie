@@ -20,6 +20,25 @@ impl Cassie {
         index: &VectorIndexRecord,
         sql_index: Option<&crate::catalog::IndexMeta>,
     ) -> Result<(), CassieError> {
+        let requests = super::vector_write::requests::EmbeddingRequests::start();
+        loop {
+            let result = self.build_vector_index_with_backfill(index, sql_index);
+            let controls = crate::midge::adapter::PublicationControlScope::current_query_controls();
+            let again = result.is_err()
+                && requests.as_ref().map_or(Ok(false), |requests| {
+                    requests.request_missing(self, controls.as_ref())
+                })?;
+            if !again {
+                return result;
+            }
+        }
+    }
+
+    fn build_vector_index_with_backfill(
+        &self,
+        index: &VectorIndexRecord,
+        sql_index: Option<&crate::catalog::IndexMeta>,
+    ) -> Result<(), CassieError> {
         let collections = self.referential_write_collections(&index.collection);
         self.midge.with_collection_write_gates(&collections, || {
             if let Some(metadata) = sql_index {
@@ -120,6 +139,7 @@ impl Cassie {
             )?;
             rows.push((document.id, payload));
         }
+        super::vector_write::requests::ensure_embeddings_are_ready()?;
         Ok(rows)
     }
 }

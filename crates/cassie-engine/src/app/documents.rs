@@ -51,9 +51,27 @@ impl Cassie {
             session.ensure_transaction_writable()?;
         }
         let collections = self.referential_write_collections(collection);
-        self.midge.with_collection_write_gates(&collections, || {
-            self.write_document_for_session_with_held_collection_gates(session, collection, request)
-        })
+        let requests = super::embedding_requests::EmbeddingRequests::for_write(self, collection);
+        let Some(requests) = requests else {
+            return self.midge.with_collection_write_gates(&collections, || {
+                self.write_document_for_session_with_held_collection_gates(
+                    session, collection, request,
+                )
+            });
+        };
+        let controls = crate::midge::adapter::PublicationControlScope::current_query_controls();
+        loop {
+            let result = self.midge.with_collection_write_gates(&collections, || {
+                self.write_document_for_session_with_held_collection_gates(
+                    session,
+                    collection,
+                    request.clone(),
+                )
+            });
+            if result.is_ok() || !requests.request_missing(self, controls.as_ref())? {
+                return result;
+            }
+        }
     }
 
     fn write_document_for_session_with_held_collection_gates(
@@ -92,6 +110,7 @@ impl Cassie {
             }
         }
 
+        super::embedding_requests::ensure_embeddings_are_ready()?;
         let options = self.document_write_options(collection);
         let (row_id, stats, row_delta) = self
             .midge

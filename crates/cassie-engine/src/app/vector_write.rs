@@ -1,7 +1,12 @@
 use crate::embeddings::{Embedding, VectorIndexRecord};
 
 use super::Cassie;
+use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
+
+#[path = "vector_write/requests.rs"]
+pub(crate) mod requests;
+use requests::Lookup;
 
 impl Cassie {
     pub(crate) fn apply_vector_indexes(
@@ -52,17 +57,16 @@ impl Cassie {
         let source = source_value
             .as_str()
             .map_or_else(|| source_value.to_string(), str::to_string);
-        let embeddings = self
-            .embedding_provider
-            .embed_documents(&[source])
-            .map_err(CassieError::from)?;
-        let [embedding]: [Embedding; 1] =
-            embeddings.try_into().map_err(|batch: Vec<Embedding>| {
-                CassieError::InvalidEmbedding(format!(
-                    "expected one document embedding, provider returned {}",
-                    batch.len()
-                ))
-            })?;
+        let embedding = match requests::look_up(&source) {
+            Lookup::Ready(embedding) => embedding,
+            Lookup::Requested => requests::placeholder(index),
+            Lookup::Direct => {
+                let controls =
+                    crate::midge::adapter::PublicationControlScope::current_query_controls();
+                self.request_embeddings(&[source], controls.as_ref())?
+                    .remove(0)
+            }
+        };
         Self::validate_embedding_payload(index, &embedding)?;
         Ok(serde_json::Value::Array(
             embedding
@@ -71,6 +75,31 @@ impl Cassie {
                 .map(serde_json::Value::from)
                 .collect(),
         ))
+    }
+
+    /// One embedding for each of `texts`. The provider divides them into requests
+    /// of its batch size.
+    fn request_embeddings(
+        &self,
+        texts: &[String],
+        controls: Option<&QueryExecutionControls>,
+    ) -> Result<Vec<Embedding>, CassieError> {
+        let provider = &self.embedding_provider;
+        let embeddings = match controls {
+            Some(controls) => {
+                provider.embed_documents_with_interruption(texts, controls.interruption())
+            }
+            None => provider.embed_documents(texts),
+        }
+        .map_err(CassieError::from)?;
+        if embeddings.len() != texts.len() {
+            return Err(CassieError::InvalidEmbedding(format!(
+                "expected {} document embeddings, provider returned {}",
+                texts.len(),
+                embeddings.len()
+            )));
+        }
+        Ok(embeddings)
     }
 
     /// Drops derived embeddings that an UPDATE made stale.

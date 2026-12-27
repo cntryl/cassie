@@ -406,6 +406,15 @@ CREATE INDEX ON documents USING vector (embedding)
 WITH (source_field = body, metric = l2, index_type = hnsw, m = 16, ef_construction = 64, ef_search = 40);
 ```
 
+A write that gives a row a text in `source_field` but no vector asks the embedding provider for the
+vector. A statement asks for the texts of all its rows together, and the provider divides them into
+requests of its batch size. The statement first runs once to find the texts, gives its write locks
+back during the request, and then runs again, so other sessions can write to the table in the
+meantime. A text that another session changed during the request is requested again. After four such
+rounds the statement requests the rest while it holds the locks. A failed or canceled request
+publishes nothing. `COPY` does this for each of its batches and `CREATE INDEX` for the rows that
+exist already. Volatile functions such as `random()` run once in each round; sequence values are kept.
+
 Supported option families:
 
 - `index_type = bruteforce|hnsw|ivfflat`

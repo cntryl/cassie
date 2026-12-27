@@ -624,7 +624,7 @@ mod tests {
 
     /// Refs #1872.
     #[test]
-    fn should_charge_a_wide_parent_key_once_and_release_it_on_memory_denial() {
+    fn should_bound_wide_parent_key_memory_at_admission() {
         // Arrange
         let constraints = [reference_constraint()];
         let payload = serde_json::json!({"parent_pid": "x".repeat(4096)});

@@ -121,7 +121,7 @@ fn should_check_distinct_jsonb_numbers_before_publishing_returning_rows() {
 
 /// Refs #1872.
 #[test]
-fn should_use_index_column_order_and_see_a_staged_replacement_until_rollback() {
+fn should_resolve_the_reordered_composite_key_after_a_staged_replacement() {
     // Arrange
     let (cassie, session) = memory_fixture();
     for sql in [
@@ -166,6 +166,74 @@ fn should_use_index_column_order_and_see_a_staged_replacement_until_rollback() {
         returned.rows(),
         [[Value::Int64(1)], [Value::Int64(2)], [Value::Int64(3)]]
     );
+}
+
+fn jsonb_parents() -> (Cassie, CassieSession) {
+    let (cassie, session) = memory_fixture();
+    for sql in [
+        "CREATE TABLE p (id INT PRIMARY KEY, k JSONB UNIQUE)",
+        "CREATE TABLE c (k JSONB REFERENCES p(k) DEFERRABLE)",
+        "INSERT INTO p VALUES (1, '1.0000000000000000001'), (2, '1.0000000000000000002')",
+        "INSERT INTO c VALUES ('1.0000000000000000001')",
+    ] {
+        run(&cassie, &session, sql);
+    }
+    (cassie, session)
+}
+
+/// Refs #1872.
+#[test]
+fn should_reject_a_jsonb_parent_update_that_changes_the_exact_key() {
+    // Arrange
+    let (cassie, session) = jsonb_parents();
+    run(
+        &cassie,
+        &session,
+        "UPDATE p SET k = '1.00000000000000000010' WHERE id = 1",
+    );
+
+    // Act
+    let result = cassie.execute_sql(
+        &session,
+        "UPDATE p SET k = '1.0000000000000000003' WHERE id = 1",
+        vec![],
+    );
+
+    // Assert
+    assert_eq!(result.unwrap_err().sql_state(), "23503");
+}
+
+/// Refs #1872.
+#[test]
+fn should_allow_deleting_a_jsonb_parent_with_a_distinct_exact_key() {
+    // Arrange
+    let (cassie, session) = jsonb_parents();
+
+    // Act
+    let deleted = cassie.execute_sql(&session, "DELETE FROM p WHERE id = 2", vec![]);
+
+    // Assert
+    assert_eq!(deleted.unwrap().command(), "DELETE 1");
+}
+
+/// Refs #1872.
+#[test]
+fn should_recheck_the_exact_jsonb_parent_key_at_deferred_commit() {
+    // Arrange
+    let (cassie, session) = jsonb_parents();
+    for sql in [
+        "BEGIN",
+        "SET CONSTRAINTS ALL DEFERRED",
+        "UPDATE p SET k = '1.0000000000000000003' WHERE id = 1",
+    ] {
+        run(&cassie, &session, sql);
+    }
+
+    // Act
+    let result = cassie.execute_sql(&session, "COMMIT", vec![]);
+
+    // Assert
+    assert_eq!(result.unwrap_err().sql_state(), "23503");
 }
 
 /// Refs #1872.

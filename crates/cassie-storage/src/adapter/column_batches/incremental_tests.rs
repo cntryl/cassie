@@ -240,3 +240,157 @@ fn should_publish_an_empty_index_and_then_repopulate_it_incrementally() {
     assert_eq!(after.segments[0].segment_id, before.next_segment_id);
     assert_eq!(bodies(&midge), ["new"]);
 }
+
+type BeforeColumnPublish = Box<dyn FnOnce(&Midge)>;
+
+thread_local! {
+    static BEFORE_COLUMN_PUBLISH: std::cell::RefCell<Option<BeforeColumnPublish>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn before_column_publish(midge: &Midge) {
+    if let Some(callback) = BEFORE_COLUMN_PUBLISH.with(|slot| slot.borrow_mut().take()) {
+        callback(midge);
+    }
+}
+
+fn replace_debt_with_legacy_format(midge: &Midge, generation: u64) {
+    let collection = midge.canonical_collection_name(COLLECTION);
+    let mut tx = midge.begin_data_rw_tx_for(&collection).unwrap();
+    Midge::record_column_batch_maintenance_debt_in_tx(&mut tx, &collection, generation).unwrap();
+    tx.commit(midge.write_options_buffered()).unwrap();
+}
+
+/// Refs #2050.
+#[test]
+fn should_preserve_same_generation_replacement_column_debt() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    seed(&midge, 4);
+    let before = manifest(&midge);
+    let rebuilds = metric(&midge, "full_rebuilds");
+    let report = defer_write(&midge, "row-000", "new");
+    let generation = midge.collection_generation(COLLECTION).unwrap();
+    BEFORE_COLUMN_PUBLISH.with(|slot| {
+        slot.replace(Some(Box::new(move |midge| {
+            replace_debt_with_legacy_format(midge, generation)
+        })));
+    });
+
+    // Act
+    let attempt =
+        midge.complete_column_batch_maintenance(COLLECTION, generation, Some(&report.changed_ids));
+    let after_attempt = manifest(&midge);
+    let pending = midge.has_column_batch_maintenance_debt(COLLECTION).unwrap();
+    finish_write(&midge, &report);
+
+    // Assert
+    assert!(matches!(
+        attempt,
+        Err(crate::adapter::CassieError::Native(
+            cntryl_midge::MidgeError::WriteConflict(_)
+        ))
+    ));
+    assert_eq!(after_attempt.built_generation, before.built_generation);
+    assert!(pending);
+    assert_eq!(metric(&midge, "full_rebuilds"), rebuilds + 1);
+    assert_eq!(bodies(&midge), ["new", "old", "old", "old"]);
+    assert!(!midge.has_column_batch_maintenance_debt(COLLECTION).unwrap());
+}
+
+/// Refs #2050.
+#[test]
+fn should_rebuild_when_legacy_column_debt_cannot_prove_all_changes() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    seed(&midge, 4);
+    let rebuilds = metric(&midge, "full_rebuilds");
+    defer_write(&midge, "row-000", "first");
+    replace_debt_with_legacy_format(&midge, midge.collection_generation(COLLECTION).unwrap());
+    let second = defer_write(&midge, "row-002", "second");
+
+    // Act
+    finish_write(&midge, &second);
+
+    // Assert
+    assert_eq!(metric(&midge, "full_rebuilds"), rebuilds + 1);
+    assert_eq!(bodies(&midge), ["first", "old", "second", "old"]);
+    assert!(!midge.has_column_batch_maintenance_debt(COLLECTION).unwrap());
+}
+
+/// Refs #2050.
+#[test]
+fn should_recover_complete_column_revisions_after_unknown_commit() {
+    for applied in [false, true] {
+        // Arrange
+        let directory = std::env::temp_dir().join(format!(
+            "cassie-column-publication-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let lease = std::time::Duration::from_secs(2);
+        let midge = Midge::new_local_short_lease_for_test(&directory, "postgres", lease).unwrap();
+        let index = seed(&midge, 4);
+        let before = manifest(&midge);
+        let (relation, storage) = Midge::column_batch_storage_ids(&index).unwrap();
+        let segment = &before.segments[0];
+        let retired = Midge::column_batch_row_ids_key(
+            relation,
+            storage,
+            segment.segment_id,
+            segment.revision,
+        );
+        let first = defer_write(&midge, "row-000", "first");
+        defer_write(&midge, "row-002", "second");
+        let generation = midge.collection_generation(COLLECTION).unwrap();
+        if applied {
+            crate::adapter::inject_native_commit_unknown_after_success();
+        } else {
+            crate::adapter::inject_native_commit_unknown_before_commit();
+        }
+
+        // Act
+        let attempt = midge.complete_column_batch_maintenance(
+            COLLECTION,
+            generation,
+            Some(&first.changed_ids),
+        );
+        drop(midge);
+        let reopened =
+            Midge::new_local_short_lease_for_test(&directory, "postgres", lease).unwrap();
+        let pending = reopened
+            .has_column_batch_maintenance_debt(COLLECTION)
+            .unwrap();
+        let recovered_generation = manifest(&reopened).built_generation;
+        let retired_visible = reopened
+            .begin_data_readonly_tx_for(&index.collection)
+            .unwrap()
+            .get(&retired)
+            .unwrap()
+            .is_some();
+        reopened.retry_maintenance_debt().unwrap();
+
+        // Assert
+        assert!(matches!(
+            attempt,
+            Err(crate::adapter::CassieError::Native(
+                cntryl_midge::MidgeError::OutcomeUnknown(_)
+            ))
+        ));
+        assert_eq!(pending, !applied);
+        assert_eq!(retired_visible, !applied);
+        assert_eq!(
+            recovered_generation,
+            if applied {
+                generation
+            } else {
+                before.built_generation
+            }
+        );
+        assert_eq!(bodies(&reopened), ["first", "old", "second", "old"]);
+        assert!(!reopened
+            .has_column_batch_maintenance_debt(COLLECTION)
+            .unwrap());
+        drop(reopened);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+}

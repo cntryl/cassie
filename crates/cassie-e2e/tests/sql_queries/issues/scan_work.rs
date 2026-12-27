@@ -496,7 +496,7 @@ fn should_not_read_rows_for_a_plain_explain() {
 
 fn observed_reads() -> SqlFixture {
     let mut config = cassie::config::CassieRuntimeConfig::from_env().expect("runtime config");
-    config.password = crate::support_sql::test_root_password();
+    crate::support_sql::test_root_password().clone_into(&mut config.password);
     config.limits.parallel_scan_workers = 1;
     config.limits.execution_result_cache_enabled =
         cassie::config::ExecutionResultCacheEnabled::disabled();

@@ -656,7 +656,9 @@ async fn write_ready_for_query_inner(
     session: &CassieSession,
     after_snapshot: impl FnOnce(),
 ) -> io::Result<()> {
-    let status = match session.ready_for_query_status() {
+    let status = session.ready_for_query_status();
+    session.statement_ended(status);
+    let status = match status {
         crate::app::SessionTransactionStatus::Idle => b'I',
         crate::app::SessionTransactionStatus::InTransaction => b'T',
         crate::app::SessionTransactionStatus::Failed => b'E',

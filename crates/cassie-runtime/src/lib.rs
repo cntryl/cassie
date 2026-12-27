@@ -1,5 +1,6 @@
 //! Shared request controls, query diagnostics, query results and cache state.
 pub mod accounted;
+pub mod backend_wait;
 pub mod cache;
 mod column;
 pub mod controls;

@@ -223,6 +223,7 @@ async fn execute_simple_statement(
     let registration = state.backend_registration.as_ref().ok_or(())?;
     let cancellation = registration.begin_query();
     let cancellation_handle = cancellation.handle();
+    session.statement_started(&parsed.statement, &sql);
     let failure = FailureEvent::start(
         runtime,
         || statement_shape(parsed),
@@ -334,6 +335,7 @@ fn execute_on_worker(
 ) -> Result<WorkerOutcome, CassieError> {
     let (result, controls) =
         cassie.execute_admitted_pgwire_sql_retaining_controls(session, query, admission)?;
+    session.statement_completed(result.affected_rows());
     let committed = (finishes_query && transactions::commits_on_statement_worker(session))
         .then(|| cassie.commit_transaction_with_controls(session, &controls));
     cassie.end_temporary_transaction(session);

@@ -150,7 +150,8 @@ survey labels are narrower historical observations, not whole-family parity.
 | pg_catalog database/namespace/class/attribute/index/attrdef/constraint/roles/settings/type | Supported | #817 (column completeness) |
 | pg_proc, pg_depend, pg_sequence | Absent | #817 |
 | pg_enum | Real rows for named enums authored under #827 (not yet qualified) | #827 |
-| Client-introspection relations (pg_description, pg_inherits, pg_am, pg_trigger, pg_policy, pg_tables, pg_views, pg_stat_activity, information_schema routines/parameters/…) | Absent | #817 |
+| Client-introspection relations (pg_description, pg_inherits, pg_am, pg_trigger, pg_policy, pg_tables, pg_views, information_schema routines/parameters/…) | Absent | #817 |
+| pg_stat_activity, pg_blocking_pids, pg_stat_statements | Supported with documented limits | #2073 |
 | pg_extension, pg_available_extensions | Absent | #843 |
 | **Cross-cutting** | | |
 | Implicit coercion and unknown-literal resolution | Implicit | #793 |

@@ -137,6 +137,7 @@ async fn execute(
     let (portal, suspended) = take_portal_execution(state, portal_name)
         .ok_or_else(|| missing_portal_error(portal_name))?;
 
+    show_resumed_statement(state, session, &portal);
     if let Some(owner) = state.sorted_portal.take(portal_name) {
         return resume_admitted_sorted_portal(
             cassie,
@@ -185,6 +186,16 @@ async fn execute(
     .await
 }
 
+/// Shows the statement of a portal that a further Execute continues. A portal
+/// that starts now replaces this.
+fn show_resumed_statement(state: &SessionState, session: &CassieSession, portal: &PortalExecution) {
+    if let Ok(prepared) = prepared_for_portal(state, portal) {
+        if let Some(parsed) = prepared.parsed.as_deref() {
+            session.statement_resumed(&parsed.statement, &prepared.query);
+        }
+    }
+}
+
 async fn execute_fresh_portal(
     cassie: Arc<Cassie>,
     runtime: &RuntimeState,
@@ -204,6 +215,7 @@ async fn execute_fresh_portal(
             .await
             .map_err(|error| ExtendedQueryError::write_failed(&error));
     };
+    session.statement_started(&parsed.statement, &prepared.query);
     let standalone = transaction_boundary::admit_statement(
         Arc::clone(&cassie),
         state,

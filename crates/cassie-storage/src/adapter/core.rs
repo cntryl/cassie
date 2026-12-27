@@ -270,6 +270,9 @@ impl Midge {
             return Ok(());
         }
         let schema = self.ensure_families_ready()?.schema.id();
+        let _wait = cassie_runtime::backend_wait::wait(
+            cassie_runtime::backend_wait::WaitKind::StorageWrite,
+        );
         let _cleared = self
             .engine
             .wait_for_write_stall_clear(schema, SCHEMA_WRITE_ADMISSION_WAIT)
@@ -961,7 +964,7 @@ impl Midge {
             .iter()
             .map(|collection| self.collection_write_gate(collection))
             .collect::<Vec<_>>();
-        let _guards = gates.iter().map(|gate| gate.lock()).collect::<Vec<_>>();
+        let _guards = super::collection_gates::lock_all(&gates);
         operation()
     }
 

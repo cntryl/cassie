@@ -284,6 +284,9 @@ fn evaluate_system_function(
         | "pg_catalog.has_table_privilege" => {
             Some(privilege_functions::evaluate(name, args, session))
         }
+        "pg_blocking_pids" | "pg_catalog.pg_blocking_pids" => {
+            Some(crate::app::session_activity::blocking_pids(args, session))
+        }
         "pg_backend_pid" | "pg_catalog.pg_backend_pid" => Some(
             require_zero_args(name, args)
                 .map(|()| Value::Int64(i64::from(session.map_or(0, CassieSession::backend_pid)))),

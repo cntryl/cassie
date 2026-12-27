@@ -176,6 +176,7 @@ pub(super) const SIGNATURES: &[(&str, &str)] = &[
     ("pg_advisory_xact_lock_shared", "int8|int4 int4"),
     ("pg_available_extensions", ""),
     ("pg_backend_pid", ""),
+    ("pg_blocking_pids", "int4"),
     ("pg_char_to_encoding", "name"),
     ("pg_client_encoding", ""),
     ("pg_column_compression", "any"),

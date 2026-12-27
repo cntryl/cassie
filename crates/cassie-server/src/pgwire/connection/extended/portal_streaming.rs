@@ -288,7 +288,10 @@ async fn execute_offset_portal_page(
     })
     .await;
     let result = match result {
-        Ok((result, _)) => result,
+        Ok((result, _)) => {
+            request.session.statement_completed(result.affected_rows());
+            result
+        }
         Err(error) => {
             request.state.clear_portal_execution(request.portal_name);
             return Err(ExtendedQueryError::cassie(&error));
@@ -364,6 +367,7 @@ async fn execute_cursor_portal_page(
             return Err(ExtendedQueryError::cassie(&error));
         }
     };
+    request.session.statement_completed(result.affected_rows());
     cassie.runtime().record_query_peak_memory(peak_bytes);
     let active_cancellation = Some(cancellation.handle());
     let portal_name = request.portal_name.to_string();

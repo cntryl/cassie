@@ -92,6 +92,22 @@ pub(super) const FUNCTIONS: &[ScalarFunction] = &[
         bypass_arity_validation: false,
     },
     ScalarFunction {
+        id: FunctionId::PgBlockingPids,
+        name: "pg_blocking_pids",
+        arity: FunctionArity::Exact(1),
+        return_type: FunctionReturnType::IntArray,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    },
+    ScalarFunction {
+        id: FunctionId::PgBlockingPids,
+        name: "pg_catalog.pg_blocking_pids",
+        arity: FunctionArity::Exact(1),
+        return_type: FunctionReturnType::IntArray,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    },
+    ScalarFunction {
         id: FunctionId::PgBackendPid,
         name: "pg_backend_pid",
         arity: FunctionArity::Exact(0),

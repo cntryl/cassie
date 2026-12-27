@@ -124,7 +124,11 @@ impl RuntimeState {
     pub(super) fn release_query_worker(&self) {
         let returns = &self.worker_returns;
         let mut state = returns.state.lock();
-        if !state.new_statement_next || state.queued_statements == 0 {
+        // A read of the activity can run beside a full set of workers. Its extra
+        // worker is not for another statement.
+        let within_limit = self.active_query_permits.load(Ordering::SeqCst)
+            <= self.limits.max_query_workers.max(1) as u64;
+        if within_limit && (!state.new_statement_next || state.queued_statements == 0) {
             if let Some(ticket) = state.returning.pop_front() {
                 // The worker stays counted. Only its owner changes.
                 state.handed.push(ticket);

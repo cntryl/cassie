@@ -162,7 +162,17 @@ impl RuntimeState {
     }
 
     pub(crate) fn try_reserve_query_worker(self: &Arc<Self>) -> Option<QueryWorkerPermit> {
-        let limit = self.limits.max_query_workers.max(1) as u64;
+        self.try_reserve_query_worker_within(0)
+    }
+
+    /// Reserves a worker for a read of the server's activity. One such read
+    /// runs beside a full set of workers.
+    pub(crate) fn try_reserve_activity_reader(self: &Arc<Self>) -> Option<QueryWorkerPermit> {
+        self.try_reserve_query_worker_within(1)
+    }
+
+    fn try_reserve_query_worker_within(self: &Arc<Self>, extra: u64) -> Option<QueryWorkerPermit> {
+        let limit = self.limits.max_query_workers.max(1) as u64 + extra;
         let mut active = self.active_query_permits.load(Ordering::SeqCst);
         loop {
             if active >= limit {

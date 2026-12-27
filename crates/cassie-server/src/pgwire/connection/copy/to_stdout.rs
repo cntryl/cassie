@@ -78,6 +78,7 @@ pub(super) async fn handle_simple_copy_to_stdout(
             return SimpleCopyOutcome::ConnectionClosed;
         }
     }
+    session.statement_completed(result.affected_rows());
     let command = format!("COPY {}", result.row_count());
     if write_copy_done(write_half).await.is_err()
         || write_command_complete(write_half, &command).await.is_err()

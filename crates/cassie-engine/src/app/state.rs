@@ -74,6 +74,7 @@ pub struct Cassie {
     pub(crate) statement_resources: Arc<super::publication_intent::StatementResources>,
     pub(crate) temporary_schemas: Arc<super::temporary_tables::TemporarySchemas>,
     pub(crate) transaction_unique_waits: Arc<super::TransactionUniqueWaits>,
+    pub(crate) activity: Arc<super::session_activity::ActivityRegistry>,
     pub embedding_provider: Arc<dyn EmbeddingProvider>,
     pub(crate) runtime: Arc<RuntimeState>,
     pub(super) feedback_persistence_lock: Arc<Mutex<()>>,

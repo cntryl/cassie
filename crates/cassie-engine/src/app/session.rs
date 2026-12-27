@@ -83,7 +83,7 @@ use crate::catalog::{Catalog, DEFAULT_SCHEMA};
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::{AddedColumnValues, StorageOverlay};
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize)]
@@ -110,7 +110,7 @@ pub struct CassieSession {
     #[serde(skip)]
     settings: Arc<Mutex<SessionSettings>>,
     #[serde(skip)]
-    backend_pid: Arc<AtomicI32>,
+    backend: Arc<super::session_activity::SessionBackend>,
     #[serde(skip)]
     transaction: Arc<Mutex<SessionTransactionState>>,
     /// Serializes staged-storage-plus-catalog publication against readers.
@@ -379,7 +379,7 @@ impl CassieSession {
             temporary: Arc::default(),
             search_path: Arc::new(Mutex::new(vec![DEFAULT_SCHEMA.to_string()])),
             settings: Arc::new(Mutex::new(SessionSettings::default())),
-            backend_pid: Arc::new(AtomicI32::new(0)),
+            backend: Arc::default(),
             sequence_values: Arc::default(),
             publication_fence: Arc::default(),
             transaction: Arc::new(Mutex::new(SessionTransactionState {
@@ -551,14 +551,8 @@ impl CassieSession {
         self.apply_session_write(&[name], || self.settings.lock().set(name, value))
     }
 
-    #[doc(hidden)]
-    pub fn set_backend_pid(&self, process_id: i32) {
-        self.backend_pid.store(process_id, Ordering::Relaxed);
-    }
-
-    #[must_use]
-    pub fn backend_pid(&self) -> i32 {
-        self.backend_pid.load(Ordering::Relaxed)
+    pub(crate) fn backend(&self) -> &Arc<super::session_activity::SessionBackend> {
+        &self.backend
     }
 
     #[doc(hidden)]

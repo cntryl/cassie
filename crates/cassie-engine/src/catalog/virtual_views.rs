@@ -76,6 +76,8 @@ pub(crate) use virtual_views_pg::without_outer_parentheses;
 
 #[path = "view_updates.rs"]
 mod view_updates;
+#[path = "virtual_views_activity.rs"]
+mod virtual_views_activity;
 #[path = "virtual_views_completion.rs"]
 mod virtual_views_completion;
 #[path = "virtual_views_constraints.rs"]
@@ -196,6 +198,9 @@ fn own_rows(
     if let Some(rows) =
         virtual_views_session_objects::rows(catalog, name, current_database, session)
     {
+        return Some(Ok(rows));
+    }
+    if let Some(rows) = virtual_views_activity::rows(catalog, name, current_database, session) {
         return Some(Ok(rows));
     }
     if let Some(rows) =

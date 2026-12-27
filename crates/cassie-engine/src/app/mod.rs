@@ -70,14 +70,17 @@ pub use cassie_catalog::catalog::copy_decode;
 pub mod enum_parameters;
 mod error_conversions;
 pub(crate) use error_conversions::sql_error;
+mod activity_read;
 mod feedback_pending;
 pub mod network_sessions;
 mod session;
+pub(crate) mod session_activity;
 mod session_objects;
 mod session_schema;
 mod session_sequences;
 mod session_settings;
 mod state;
+mod statement_display;
 pub mod transport;
 mod vector_backfill;
 mod vector_write;
@@ -93,7 +96,6 @@ use session::foreign_key_timing;
 pub(crate) use session::is_projection_write_mode;
 pub use session::CassieSession;
 pub(crate) use session::PrivateOutputs;
-#[doc(hidden)]
 pub use session::{BoundReadScope, BoundReadView, IdleTimeoutKind, SessionTransactionStatus};
 pub(crate) use session::{
     CollectionChanges, CommandCatalogScope, ConflictIntents, CopyBindingContext,
@@ -107,6 +109,8 @@ pub(crate) use session::{
     CursorOptions, SessionCursor, SessionPrepared, MAX_CURSORS_PER_SESSION,
     MAX_PREPARED_PER_SESSION,
 };
+#[doc(hidden)]
+pub use session_activity::ActivityRegistration;
 #[doc(hidden)]
 pub use session_settings::{all as all_session_settings, SettingKind, SettingSpec};
 pub use skip_notice::SkipNotice;

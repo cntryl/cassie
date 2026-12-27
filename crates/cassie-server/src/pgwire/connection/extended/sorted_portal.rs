@@ -243,6 +243,9 @@ pub(super) async fn write_execute(
     .await;
     let result = match result {
         Ok(sent) => {
+            request
+                .session
+                .statement_completed(u64::try_from(sent).unwrap_or(u64::MAX));
             let suspended = request.max_rows > 0 && sent == request.max_rows;
             send_terminal(write_half, sent, suspended, controls)
                 .await

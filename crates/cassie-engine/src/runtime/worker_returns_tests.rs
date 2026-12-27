@@ -160,3 +160,26 @@ fn should_keep_the_worker_limit_while_many_statements_return() {
     );
     assert_eq!(runtime.active_query_permits.load(Ordering::SeqCst), 0);
 }
+
+/// Refs #2073.
+#[test]
+fn should_not_hand_the_worker_of_an_activity_reader_to_a_statement() {
+    // Arrange
+    let runtime = runtime(1);
+    let busy = runtime.try_reserve_query_worker().expect("sole worker");
+    let reader = runtime.try_reserve_activity_reader();
+    let second_reader = runtime.try_reserve_activity_reader();
+    runtime.worker_returns.state.lock().returning.push_back(7);
+    let handed = || runtime.worker_returns.state.lock().handed.clone();
+
+    // Act
+    assert!(reader.is_some() && second_reader.is_none());
+    drop(reader);
+    let after_reader = handed();
+    drop(busy);
+    let after_statement = handed();
+
+    // Assert
+    assert_eq!(after_reader, Vec::<u64>::new());
+    assert_eq!(after_statement, [7]);
+}

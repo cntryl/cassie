@@ -187,6 +187,7 @@ fn should_show_a_checkpoint_as_well_as_its_order_together_from_another_session()
         sql("BEGIN").completes("BEGIN"),
         sql(insert).completes("INSERT 0 1"),
         sql(advance).completes("UPDATE 1"),
+        sql(read).returns(&["1|200001|event-1"]),
         on("b", read).returns(&["0|NULL|NULL"]),
         sql("ROLLBACK").completes("ROLLBACK"),
         on("b", read).returns(&["0|NULL|NULL"]),

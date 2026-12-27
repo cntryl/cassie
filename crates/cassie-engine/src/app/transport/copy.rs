@@ -722,4 +722,94 @@ mod tests {
             .execute_sql(&session, "ROLLBACK", Vec::new())
             .expect("rollback");
     }
+
+    /// Refs #2546.
+    #[test]
+    fn should_discard_staged_copy_rows_when_enum_input_exhausts_memory() {
+        use crate::types::Value;
+        use cassie_runtime::controls::QueryCancellationHandle;
+        use std::time::Duration;
+
+        // Arrange
+        let mut config = CassieRuntimeConfig::default();
+        config.limits.query_memory_budget_bytes = 256 * 1024;
+        let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
+        cassie.startup().expect("startup");
+        let session = cassie.create_session("tester", None);
+        for statement in [
+            "CREATE TYPE copy_budget_state AS ENUM ('open')",
+            "CREATE TABLE copy_enum_budget (id INT PRIMARY KEY, state copy_budget_state)",
+            "INSERT INTO copy_enum_budget VALUES (1, 'open')",
+        ] {
+            cassie
+                .execute_sql(&session, statement, Vec::new())
+                .expect("fixture");
+        }
+        let mut cancellation = QueryCancellationHandle::new();
+        let paused = cancellation.pause_after_copy_row_staged();
+        let operation = CopyFromOperation::bind(
+            &cassie,
+            &session,
+            "COPY copy_enum_budget FROM STDIN",
+            &CopyForceSelection::None,
+            &CopyForceSelection::None,
+            Some(cancellation),
+        )
+        .expect("admitted COPY");
+        let controls = operation.controls().clone();
+
+        // Act
+        let result = std::thread::scope(|scope| {
+            let session = &session;
+            let worker = scope.spawn(move || {
+                operation.with_publication_scope(|active| {
+                    operation.execute_decoded_rows_with_controls(
+                        session,
+                        vec![
+                            vec![Some("2".to_owned()), None],
+                            vec![Some("3".to_owned()), Some("x".repeat(4096))],
+                        ],
+                        &CopyExecutionOptions {
+                            header: CopyHeaderMode::None,
+                            text_input: true,
+                            where_clause: None,
+                            default_marker: None,
+                            on_error_ignore: true,
+                            reject_limit: None,
+                        },
+                        None,
+                        active,
+                    )
+                })
+            });
+            let staged = paused
+                .recv_timeout(Duration::from_secs(5))
+                .expect("first row staged");
+            assert_eq!(staged, 1);
+            let remaining = controls
+                .query_memory_budget_bytes
+                .checked_sub(controls.current_query_memory_bytes())
+                .expect("remaining budget");
+            let pressure = controls
+                .reserve_query_memory(remaining)
+                .expect("occupy budget");
+            paused.send().expect("resume COPY");
+            let result = worker.join().expect("COPY worker");
+            drop(pressure);
+            result
+        });
+        let visible = cassie
+            .execute_sql(&session, "SELECT id FROM copy_enum_budget", Vec::new())
+            .expect("read committed rows");
+
+        // Assert
+        assert!(matches!(
+            result,
+            Err(super::CopyOperationError::Cassie(
+                cassie_runtime::CassieError::ResourceLimit(_)
+            ))
+        ));
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+        assert_eq!(visible.rows(), [[Value::Int64(1)]]);
+    }
 }

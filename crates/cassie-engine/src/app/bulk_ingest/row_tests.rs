@@ -222,3 +222,138 @@ fn should_hold_a_skipped_copy_field_until_its_diagnostic_is_dropped() {
     drop(diagnostic);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+fn enum_column() -> CopyColumn {
+    use crate::types::{EnumMember, EnumRef, EnumType};
+    column(
+        "state",
+        DataType::Enum(EnumRef::new(EnumType {
+            oid: 16_400,
+            array_oid: 16_401,
+            name: "copy_state".to_owned(),
+            qualified_name: "postgres.public.copy_state".to_owned(),
+            revision: 1,
+            members: vec![EnumMember {
+                member_id: 16_402,
+                label: "open".to_owned(),
+                sort_order: 1.0,
+                uncommitted: false,
+            }],
+        })),
+    )
+}
+
+const IGNORE_ENUM_ERRORS: CopyIngestOptions<'static> = CopyIngestOptions {
+    allow_scalar_enum: true,
+    default_marker: None,
+    on_error_ignore: true,
+    reject_limit: None,
+};
+
+/// Refs #2546.
+#[test]
+fn should_retain_memory_for_the_skipped_enum_label_diagnostic() {
+    // Arrange
+    let controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+    let label = "x".repeat(512);
+    let fields = [enum_column()];
+
+    // Act
+    let outcome = convert_copy_row(
+        &fields,
+        vec![Some(label.clone())],
+        1,
+        IGNORE_ENUM_ERRORS,
+        &controls,
+    )
+    .expect("known input error should be skippable");
+
+    // Assert
+    let CopyRowOutcome::Skipped(skipped) = outcome else {
+        panic!("invalid enum label should be skipped");
+    };
+    let (state, message) = state_and_message(skipped.error());
+    assert_eq!(state, "22P02");
+    assert_eq!(
+        message,
+        format!("invalid input value for enum copy_state: \"{label}\"")
+    );
+    assert_eq!(skipped.value, label);
+    assert!(
+        controls.current_query_memory_bytes()
+            >= skipped.value.capacity()
+                + message.len()
+                + cassie_runtime::accounted::json::JSON_MAP_ENTRY_BYTES
+                + skipped.column.len(),
+        "both owned strings should remain charged"
+    );
+    drop(skipped);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+/// Refs #2546.
+#[test]
+fn should_release_partial_row_after_enum_input_diagnostic_denial() {
+    // Arrange
+    let label = "x".repeat(512);
+    let fields = [column("a", DataType::Int), enum_column()];
+    let row = || vec![Some("1".to_owned()), Some(label.clone())];
+    let controls = |budget| {
+        QueryExecutionControls::from_limits(
+            &CassieRuntimeLimits {
+                query_memory_budget_bytes: budget,
+                ..CassieRuntimeLimits::default()
+            },
+            Instant::now(),
+        )
+    };
+    let ample = controls(16 * 1024);
+    let baseline =
+        convert_copy_row(&fields, row(), 1, IGNORE_ENUM_ERRORS, &ample).expect("measure admission");
+    drop(baseline);
+    let needed = ample.peak_query_memory_bytes();
+    let admitted = controls(needed);
+    let denied = controls(needed - 1);
+
+    // Act
+    let accepted = convert_copy_row(&fields, row(), 1, IGNORE_ENUM_ERRORS, &admitted);
+    let refused = convert_copy_row(&fields, row(), 1, IGNORE_ENUM_ERRORS, &denied);
+
+    // Assert
+    assert!(matches!(accepted, Ok(CopyRowOutcome::Skipped(_))));
+    assert!(matches!(refused, Err(CassieError::ResourceLimit(_))));
+    assert_eq!(denied.current_query_memory_bytes(), 0);
+}
+
+/// Refs #2546.
+#[test]
+fn should_admit_fail_fast_enum_diagnostic_before_copying_label() {
+    // Arrange
+    let label = "x".repeat(512);
+    let controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits {
+            query_memory_budget_bytes: label.len() - 1,
+            ..CassieRuntimeLimits::default()
+        },
+        Instant::now(),
+    );
+    let fields = [enum_column()];
+
+    // Act
+    let rejected = convert_copy_row(
+        &fields,
+        vec![Some(label)],
+        1,
+        CopyIngestOptions {
+            on_error_ignore: false,
+            ..IGNORE_ENUM_ERRORS
+        },
+        &controls,
+    );
+
+    // Assert
+    assert!(matches!(rejected, Err(CassieError::ResourceLimit(_))));
+    assert_eq!(controls.peak_query_memory_bytes(), 0);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

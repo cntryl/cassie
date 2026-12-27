@@ -150,6 +150,80 @@ fn should_leave_only_rows_readable_between_hash_publications() {
 
 /// Refs #1630.
 #[test]
+fn should_count_both_committed_rows_when_the_later_hash_refresh_runs_first() {
+    use crate::catalog::ProjectionVerificationState;
+
+    for initial in [511, 512] {
+        // Arrange
+        let (midge, collection, relation, _) = fixture();
+        midge
+            .put_documents(
+                &collection,
+                (1..initial)
+                    .map(|id| (Some(format!("seed-{id}")), serde_json::json!({"value": 1})))
+                    .collect(),
+            )
+            .unwrap();
+        let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+        options.refresh_after_commit = false;
+        let insert = |id: &str| {
+            midge
+                .apply_document_write_batch_with_options(
+                    &collection,
+                    vec![DocumentWriteOp::Put {
+                        id: id.to_owned(),
+                        payload: serde_json::json!({"value": 2}),
+                    }],
+                    &options,
+                )
+                .unwrap()
+        };
+        let earlier = insert("early");
+        let later = insert("late");
+        let debt = midge
+            .maintenance_debt_for(&collection, PROJECTION_HASH_ARTIFACT)
+            .unwrap()
+            .unwrap();
+
+        // Act
+        // Both primary writes have committed. The first writer has yet to finish maintenance.
+        midge
+            .refresh_replayable_sql_maintenance_after_commit(
+                &collection,
+                later.row_delta,
+                &later.changed_ids,
+                relation,
+            )
+            .unwrap();
+        let metadata = midge.projection_metadata(&collection).unwrap().unwrap();
+        let root = midge.root_hash(&collection).unwrap();
+        let count = midge.scan_documents(&collection).unwrap().len();
+
+        // Assert
+        assert_eq!([earlier.row_delta, later.row_delta], [1, 1]);
+        assert_eq!(
+            debt.target_generation,
+            midge.collection_generation(&collection).unwrap()
+        );
+        assert_eq!(count, initial + 2);
+        assert_eq!(
+            metadata.hashes.root.row_count,
+            u64::try_from(count).unwrap()
+        );
+        assert_eq!(
+            metadata.hashes.root.state,
+            ProjectionVerificationState::Stale,
+            "{initial} previously covered rows, {count} committed rows"
+        );
+        assert!(root.is_none());
+        assert!(!midge
+            .has_projection_hash_maintenance_debt(&collection)
+            .unwrap());
+    }
+}
+
+/// Refs #1630.
+#[test]
 fn should_preserve_a_root_replaced_before_primary_debt_publication() {
     // Arrange
     let (midge, collection, _, generation) = fixture();

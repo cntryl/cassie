@@ -1,5 +1,7 @@
 #[path = "virtual_views_checks.rs"]
 mod checks;
+#[path = "virtual_views_foreign_keys.rs"]
+mod foreign_keys;
 
 use std::collections::BTreeSet;
 
@@ -8,6 +10,8 @@ use crate::catalog::{
     local_name, relation_belongs_to_database, relation_schema_name, Catalog, DomainTypeMeta,
     FieldConstraint, IndexKind, RoleObjectPrivilege,
 };
+use cassie_core::catalog::foreign_key::ForeignKeyTiming;
+
 use crate::types::{ColumnName, DataType, SqlArray, Value};
 
 use super::virtual_views_pg::column_numbers::ColumnNumbers;
@@ -205,14 +209,18 @@ pub(super) fn key_column_usage(
                 ));
             }
             if constraint.references_table.is_some() && constraint.references_field.is_some() {
-                let ordinal = constraint.foreign_key_ordinal.unwrap_or(1);
-                rows.push(key_column_usage_row(
-                    &collection.name,
-                    &constraint.field,
-                    &constraint_name(&collection.name, constraint, ConstraintKind::ForeignKey),
-                    ordinal,
-                    Some(ordinal),
-                ));
+                let name = foreign_key_name(&collection.name, constraint);
+                let columns = constraint.foreign_key_columns();
+                let index = foreign_keys::index_columns(catalog, constraint);
+                for ((field, target), ordinal) in columns.into_iter().zip(1..) {
+                    rows.push(key_column_usage_row(
+                        &collection.name,
+                        field,
+                        &name,
+                        ordinal,
+                        foreign_keys::position(&index, target),
+                    ));
+                }
             }
         }
     }
@@ -253,7 +261,11 @@ pub(super) fn referential_constraints(
                 ),
                 string(
                     "unique_constraint_name",
-                    referenced_unique_constraint_name(catalog, &constraint),
+                    foreign_keys::constraint_of_index(
+                        catalog,
+                        referenced_table,
+                        referenced_unique_constraint_name(catalog, &constraint),
+                    ),
                 ),
                 string("match_option", "NONE"),
                 string(
@@ -393,6 +405,7 @@ fn push_domain_constraints(
                 referenced: 0,
                 referenced_key: None,
                 validated: check.validated,
+                timing: ForeignKeyTiming::NotDeferrable,
             }));
         }
     }
@@ -528,15 +541,14 @@ fn render_constraint_definition(
     name: &str,
 ) -> Option<String> {
     let members = constraint_members(constraints, collection, kind, name);
-    let fields = members
-        .iter()
-        .map(|constraint| format_constraint_identifier(&constraint.field))
-        .collect::<Vec<_>>();
-    let fields = fields
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
+    let fields = match (kind, members.first()) {
+        (ConstraintKind::ForeignKey, Some(key)) => foreign_keys::fields(key),
+        _ => members
+            .iter()
+            .map(|constraint| constraint.field.as_str())
+            .collect(),
+    };
+    let fields = identifier_list(&fields);
     match kind {
         ConstraintKind::PrimaryKey => Some(format!("PRIMARY KEY ({fields})")),
         ConstraintKind::Unique => Some(format!("UNIQUE ({fields})")),
@@ -548,16 +560,16 @@ fn render_constraint_definition(
             Some(format!(
                 "FOREIGN KEY ({fields}) REFERENCES {}({}){}",
                 format_constraint_identifier(&local_name(constraint.references_table.as_deref()?)),
-                members
-                    .iter()
-                    .filter_map(|member| member.references_field.as_deref())
-                    .map(format_constraint_identifier)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                referential_actions(constraint)
+                identifier_list(&foreign_keys::targets(constraint)),
+                foreign_keys::clauses(constraint)
             ))
         }),
     }
+}
+
+fn identifier_list(names: &[&str]) -> String {
+    let names = names.iter().map(|name| format_constraint_identifier(name));
+    names.collect::<Vec<_>>().join(", ")
 }
 
 fn format_constraint_identifier(name: &str) -> String {
@@ -587,23 +599,6 @@ fn constraint_type_sql(data_type: &DataType) -> String {
         DataType::Text => "text".to_owned(),
         _ => data_type.type_name(),
     }
-}
-
-/// The `ON UPDATE` and `ON DELETE` clauses of a foreign key, `NO ACTION` omitted.
-fn referential_actions(constraint: &FieldConstraint) -> String {
-    let mut clauses = String::new();
-    for (event, action) in [
-        ("UPDATE", &constraint.foreign_key_on_update),
-        ("DELETE", &constraint.foreign_key_on_delete),
-    ] {
-        let action = action
-            .as_deref()
-            .filter(|action| !action.eq_ignore_ascii_case("NO ACTION"));
-        if let Some(action) = action {
-            clauses.extend([" ON ", event, " ", action]);
-        }
-    }
-    clauses
 }
 
 fn constraint_value_sql(value: &serde_json::Value) -> String {
@@ -680,6 +675,7 @@ fn pg_constraint_row(
         _ => None,
     }
     .map_or(0, |index| super::virtual_views_pg::index_oid(&index));
+    let key = members.first().filter(|_| constraint_type == "f");
     let namespace = crate::catalog::RelationId::parse_canonical(collection).map_or_else(
         || relation_schema_name(collection),
         |relation| crate::catalog::canonical_schema_name(&relation.database, &relation.schema),
@@ -699,16 +695,16 @@ fn pg_constraint_row(
         referenced: referenced_table.map_or(0, |table| {
             super::virtual_views_pg::relation_oid(catalog, table)
         }),
-        referenced_key: referenced_table.and_then(|table| {
-            members
-                .iter()
-                .map(|constraint| {
-                    let field = constraint.references_field.as_deref()?;
-                    field_number(numbers, table, field)
-                })
-                .collect()
-        }),
-        validated: true,
+        referenced_key: referenced_table
+            .zip(members.first())
+            .and_then(|(table, key)| {
+                foreign_keys::targets(key)
+                    .into_iter()
+                    .map(|field| field_number(numbers, table, field))
+                    .collect()
+            }),
+        validated: !key.is_some_and(|key| key.foreign_key_not_valid()),
+        timing: key.map_or_else(ForeignKeyTiming::default, |key| key.foreign_key_timing()),
     })
 }
 
@@ -747,6 +743,7 @@ struct ConstraintCells<'a> {
     referenced: i64,
     referenced_key: Option<Vec<i64>>,
     validated: bool,
+    timing: ForeignKeyTiming,
 }
 
 fn constraint_cells(cells: &ConstraintCells<'_>) -> VirtualRow {
@@ -766,8 +763,14 @@ fn constraint_cells(cells: &ConstraintCells<'_>) -> VirtualRow {
         key_value("confkey", cells.referenced_key.as_deref()),
         bool_value("conenforced", true),
         bool_value("convalidated", cells.validated),
-        bool_value("condeferrable", false),
-        bool_value("condeferred", false),
+        bool_value(
+            "condeferrable",
+            cells.timing != ForeignKeyTiming::NotDeferrable,
+        ),
+        bool_value(
+            "condeferred",
+            cells.timing == ForeignKeyTiming::InitiallyDeferred,
+        ),
         int_value("conparentid", 0),
         bool_value("conperiod", false),
         int_value("contypid", cells.domain),
@@ -892,6 +895,10 @@ fn referenced_unique_constraint_name(catalog: &Catalog, constraint: &FieldConstr
     let Some(field) = constraint.references_field.as_deref() else {
         return String::new();
     };
+    if constraint.is_composite_foreign_key() {
+        return foreign_keys::referenced_index(catalog, table, constraint)
+            .map_or_else(String::new, |index| index.name);
+    }
 
     let candidates = catalog.get_constraints(table);
     // As in `field_number`: a column stored exactly so is the only one named.

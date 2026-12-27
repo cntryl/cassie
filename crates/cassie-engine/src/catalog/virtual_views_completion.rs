@@ -1,5 +1,6 @@
 //! The columns of the catalog views that depend on what the catalog holds, and the
 //! views that are made from the rows of others.
+use cassie_core::catalog::foreign_key::ForeignKeyTiming;
 use std::collections::{HashMap, HashSet};
 
 use cassie_catalog::builtin_identity::{builtin_identities, builtin_type_io};
@@ -205,6 +206,24 @@ impl View<'_> {
     fn describe_constraints(&self, rows: &mut [VirtualRow]) {
         let relations = self.relations();
         for row in rows {
+            let timing = relation_of(row)
+                .and_then(|key| relations.get(&key))
+                .zip(string_of(row, "constraint_name"))
+                .and_then(|(relation, name)| {
+                    let constraints = self.catalog.get_constraints(relation).into_iter();
+                    constraints
+                        .filter(|constraint| constraint.references_table.is_some())
+                        .find(|key| key.foreign_key_constraint_name(relation) == name)
+                })
+                .map_or_else(ForeignKeyTiming::default, |key| key.foreign_key_timing());
+            row.push(yes_or_no(
+                "is_deferrable",
+                timing != ForeignKeyTiming::NotDeferrable,
+            ));
+            row.push(yes_or_no(
+                "initially_deferred",
+                timing == ForeignKeyTiming::InitiallyDeferred,
+            ));
             let distinct = (string_of(row, "constraint_type") == Some("UNIQUE")).then(|| {
                 let index = relation_of(row)
                     .and_then(|key| relations.get(&key))

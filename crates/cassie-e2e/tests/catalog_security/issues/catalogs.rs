@@ -413,13 +413,9 @@ fn should_accept_the_default_constraint_clauses_in_every_place() {
         sql("ALTER TABLE late ADD CONSTRAINT late_fk FOREIGN KEY (pid) REFERENCES p(id) NOT DEFERRABLE INITIALLY IMMEDIATE")
             .completes("ALTER TABLE"),
         sql("INSERT INTO late VALUES (9)").fails("23503"),
-        // Refused by Cassie on purpose: it has no deferred checks.
-        sql("CREATE TABLE c3 (pid INT REFERENCES p(id) DEFERRABLE)")
-            .fails("0A000")
-            .with_error_field(
-                'M',
-                "unsupported feature: DEFERRABLE and INITIALLY on a foreign key are not supported",
-            ),
+        sql("CREATE TABLE c3 (pid INT REFERENCES p(id) DEFERRABLE)").completes("CREATE TABLE"),
+        // Refused by Cassie on purpose: it checks a unique key at once.
+        sql("CREATE TABLE c4 (u INT UNIQUE DEFERRABLE)").fails("0A000"),
     ];
 
     // Act

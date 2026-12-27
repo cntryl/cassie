@@ -4,7 +4,9 @@ use super::schema_identifiers::{
     parse_column_identifier, parse_column_identifier_list, parse_identifier,
 };
 use super::schema_indexes::{parse_index_include_fields, parse_index_options};
-use super::schema_references::{parse_references_target, take_foreign_key_actions};
+use super::schema_references::{
+    declare_foreign_key, parse_references_target, take_foreign_key_clauses,
+};
 use super::{
     parse_check_constraint, starts_with_keyword, AlterTableOperation, FieldConstraint,
     FieldDefinition, SqlError,
@@ -292,27 +294,21 @@ fn parse_table_constraint_body(
             ));
         }
         let reference = references["references".len()..].trim_start();
-        let (table, field, rest) = parse_references_target(reference)?;
-        let rest = strip_explicit_immediate_timing(rest, allow_explicit_immediate_timing);
+        let (table, targets, rest) = parse_references_target(reference)?;
+        let rest = crate::parser::lexical::without_comments(rest);
         let mut options = super::tokenize_schema_field(&rest).into_iter().peekable();
-        let (on_delete, on_update) = take_foreign_key_actions(&mut options)?;
+        let clauses = take_foreign_key_clauses(&mut options, true)?;
         if let Some(option) = options.next() {
             return Err(SqlError::new(format!(
                 "unsupported FOREIGN KEY option '{option}'"
             )));
         }
-        if fields.len() != 1 {
-            return Err(SqlError::new(
-                "FOREIGN KEY supports exactly one source column".into(),
-            ));
-        }
-        let mut constraint = FieldConstraint::new(fields[0].clone());
-        constraint.references_table = Some(table);
-        constraint.references_field = field;
+        let Some(first) = fields.first() else {
+            return Err(SqlError::syntax("FOREIGN KEY requires a column".into()));
+        };
+        let mut constraint = FieldConstraint::new(first.clone());
         constraint.foreign_key_name = constraint_name.map(str::to_string);
-        constraint.foreign_key_ordinal = Some(1);
-        constraint.foreign_key_on_delete = Some(on_delete);
-        constraint.foreign_key_on_update = Some(on_update);
+        declare_foreign_key(&mut constraint, &fields, (table, targets), clauses)?;
         return Ok(vec![constraint]);
     }
 

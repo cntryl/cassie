@@ -5,7 +5,7 @@ use cassie_mutations::write::referential_action::{
 };
 
 use super::{check_timeout, Cassie, CassieSession, QueryError};
-use crate::app::foreign_key_checks::column_value_key;
+use crate::app::foreign_key_checks::{column_value_key, stored_field_type};
 use cassie_runtime::controls::QueryExecutionControls;
 use child_rows::{referencing_rows, ParentKey};
 
@@ -26,9 +26,15 @@ pub(super) struct ReferentialScope<'a> {
 }
 
 impl ReferentialScope<'_> {
-    fn defers_no_action(&self) -> bool {
-        self.session
-            .is_some_and(|session| session.defer_foreign_keys)
+    /// Whether a later check refuses what this key of `child_table` forbids.
+    fn defers_no_action(
+        &self,
+        child_table: &str,
+        constraint: &crate::catalog::FieldConstraint,
+    ) -> bool {
+        self.session.is_some_and(|session| {
+            session.defer_foreign_keys || session.defers_foreign_key(child_table, constraint)
+        })
     }
 
     fn changed_by_earlier_query(&self, table: &str, id: &str) -> bool {
@@ -43,16 +49,6 @@ impl ReferentialScope<'_> {
             session.record_cascaded_row(table, id);
         }
     }
-}
-
-fn stored_value_is_sql_null(
-    cassie: &Cassie,
-    collection: &str,
-    field: &str,
-    value: &serde_json::Value,
-) -> bool {
-    let schema = cassie.catalog.get_schema(collection);
-    crate::app::field_value_is_sql_null(Some(value), schema.as_ref(), field)
 }
 
 pub(super) fn delete_document_with_referential_actions(
@@ -142,30 +138,13 @@ fn preflight_update_actions(
 
     for (child_table, constraint) in referencing_constraints(scope, table)? {
         check_timeout(scope.controls)?;
-        let Some(reference_field) = constraint.references_field.as_deref() else {
-            continue;
-        };
-        let old_value = before.get(reference_field);
-        let new_value = after.get(reference_field);
-        if old_value == new_value {
+        if !changes_key(&constraint, before, after) {
             continue;
         }
-        let Some(old_value) = old_value else {
+        let Some(parent) = parent_key(scope.cassie, table, &constraint, before) else {
             continue;
         };
-        if stored_value_is_sql_null(scope.cassie, table, reference_field, old_value) {
-            continue;
-        }
-        let child_rows = referencing_rows(
-            scope,
-            &child_table,
-            &constraint,
-            &ParentKey {
-                table,
-                column: reference_field,
-                value: old_value,
-            },
-        )?;
+        let child_rows = referencing_rows(scope, &child_table, &constraint, &parent)?;
         if child_rows.is_empty() {
             continue;
         }
@@ -198,25 +177,10 @@ fn find_delete_restriction(
 
     for (child_table, constraint) in referencing_constraints(scope, table)? {
         check_timeout(scope.controls)?;
-        let Some(reference_field) = constraint.references_field.as_deref() else {
+        let Some(parent) = parent_key(scope.cassie, table, &constraint, object) else {
             continue;
         };
-        let Some(parent_value) = object.get(reference_field) else {
-            continue;
-        };
-        if stored_value_is_sql_null(scope.cassie, table, reference_field, parent_value) {
-            continue;
-        }
-        let child_rows = referencing_rows(
-            scope,
-            &child_table,
-            &constraint,
-            &ParentKey {
-                table,
-                column: reference_field,
-                value: parent_value,
-            },
-        )?;
+        let child_rows = referencing_rows(scope, &child_table, &constraint, &parent)?;
         let child_rows = without_deleted_row(child_rows, &child_table, table, row_id);
         if child_rows.is_empty() {
             continue;
@@ -237,14 +201,13 @@ fn find_delete_restriction(
                 }
             }
             ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault => {}
-            ForeignKeyAction::NoAction if scope.defers_no_action() => {}
+            ForeignKeyAction::NoAction if scope.defers_no_action(&child_table, &constraint) => {}
             refused @ (ForeignKeyAction::NoAction | ForeignKeyAction::Restrict) => {
                 return Ok(Some(referenced_row_error(
                     refused,
                     &constraint.foreign_key_constraint_name(&child_table),
                     &child_table,
-                    table,
-                    (reference_field, parent_value),
+                    &parent,
                 )));
             }
         }
@@ -271,25 +234,10 @@ fn collect_delete_action_collections(
 
     for (child_table, constraint) in referencing_constraints(scope, table)? {
         check_timeout(scope.controls)?;
-        let Some(reference_field) = constraint.references_field.as_deref() else {
+        let Some(parent) = parent_key(scope.cassie, table, &constraint, object) else {
             continue;
         };
-        let Some(parent_value) = object.get(reference_field) else {
-            continue;
-        };
-        if stored_value_is_sql_null(scope.cassie, table, reference_field, parent_value) {
-            continue;
-        }
-        let child_rows = referencing_rows(
-            scope,
-            &child_table,
-            &constraint,
-            &ParentKey {
-                table,
-                column: reference_field,
-                value: parent_value,
-            },
-        )?;
+        let child_rows = referencing_rows(scope, &child_table, &constraint, &parent)?;
         if child_rows.is_empty() {
             continue;
         }
@@ -345,26 +293,11 @@ fn apply_delete_actions(
 
     for (child_table, constraint) in referencing_constraints(scope, table)? {
         check_timeout(scope.controls)?;
-        let Some(reference_field) = constraint.references_field.as_deref() else {
+        let Some(parent) = parent_key(scope.cassie, table, &constraint, object) else {
             continue;
         };
-        let Some(parent_value) = object.get(reference_field) else {
-            continue;
-        };
-        if stored_value_is_sql_null(scope.cassie, table, reference_field, parent_value) {
-            continue;
-        }
 
-        let child_rows = referencing_rows(
-            scope,
-            &child_table,
-            &constraint,
-            &ParentKey {
-                table,
-                column: reference_field,
-                value: parent_value,
-            },
-        )?;
+        let child_rows = referencing_rows(scope, &child_table, &constraint, &parent)?;
         let child_rows = without_deleted_row(child_rows, &child_table, table, row_id);
         if child_rows.is_empty() {
             continue;
@@ -388,28 +321,16 @@ fn apply_delete_actions(
             }
             ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault => {
                 let action = ForeignKeyAction::parse(constraint.foreign_key_on_delete.as_deref());
-                let value = stored_by_action(scope, &child_table, &constraint, action);
-                let update = if matches!(action, ForeignKeyAction::SetNull) {
-                    ChildReferenceUpdate::SqlNull
-                } else {
-                    ChildReferenceUpdate::Value(&value)
-                };
-                set_child_reference_values(
-                    scope,
-                    &child_table,
-                    &constraint.field,
-                    child_rows,
-                    update,
-                )?;
+                let updates = stored_by_action(scope, &child_table, &constraint, action);
+                set_child_reference_values(scope, &child_table, child_rows, &updates)?;
             }
-            ForeignKeyAction::NoAction if scope.defers_no_action() => {}
+            ForeignKeyAction::NoAction if scope.defers_no_action(&child_table, &constraint) => {}
             refused @ (ForeignKeyAction::NoAction | ForeignKeyAction::Restrict) => {
                 return Err(referenced_row_error(
                     refused,
                     &constraint.foreign_key_constraint_name(&child_table),
                     &child_table,
-                    table,
-                    (reference_field, parent_value),
+                    &parent,
                 ));
             }
         }
@@ -431,40 +352,20 @@ fn assert_referenced_values_can_change(
 
     for (child_table, constraint) in referencing_constraints(scope, table)? {
         check_timeout(scope.controls)?;
-        let Some(reference_field) = constraint.references_field.as_deref() else {
-            continue;
-        };
-        let old_value = before.get(reference_field);
-        let new_value = after.get(reference_field);
-        if old_value == new_value {
+        if !changes_key(&constraint, before, after) {
             continue;
         }
-        let Some(old_value) = old_value else {
+        let Some(parent) = parent_key(scope.cassie, table, &constraint, before) else {
             continue;
         };
-        if stored_value_is_sql_null(scope.cassie, table, reference_field, old_value) {
-            continue;
-        }
         if matches!(
             ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref()),
             ForeignKeyAction::NoAction
-        ) && new_value.is_some_and(|new_value| {
-            let schema = scope.cassie.catalog.get_schema(table);
-            column_value_key(schema.as_ref(), reference_field, new_value)
-                == column_value_key(schema.as_ref(), reference_field, old_value)
-        }) {
+        ) && keeps_equal_key(scope.cassie, &parent, after)
+        {
             continue;
         }
-        let child_rows = referencing_rows(
-            scope,
-            &child_table,
-            &constraint,
-            &ParentKey {
-                table,
-                column: reference_field,
-                value: old_value,
-            },
-        )?;
+        let child_rows = referencing_rows(scope, &child_table, &constraint, &parent)?;
         if child_rows.is_empty() {
             continue;
         }
@@ -473,14 +374,13 @@ fn assert_referenced_values_can_change(
             ForeignKeyAction::Cascade
             | ForeignKeyAction::SetNull
             | ForeignKeyAction::SetDefault => {}
-            ForeignKeyAction::NoAction if scope.defers_no_action() => {}
+            ForeignKeyAction::NoAction if scope.defers_no_action(&child_table, &constraint) => {}
             refused @ (ForeignKeyAction::NoAction | ForeignKeyAction::Restrict) => {
                 return Err(referenced_row_error(
                     refused,
                     &constraint.foreign_key_constraint_name(&child_table),
                     &child_table,
-                    table,
-                    (reference_field, old_value),
+                    &parent,
                 ));
             }
         }
@@ -502,69 +402,26 @@ fn apply_referenced_update_actions(
 
     for (child_table, constraint) in referencing_constraints(scope, table)? {
         check_timeout(scope.controls)?;
-        let Some(reference_field) = constraint.references_field.as_deref() else {
-            continue;
-        };
-        let old_value = before.get(reference_field);
-        let new_value = after.get(reference_field);
-        if old_value == new_value {
+        if !changes_key(&constraint, before, after) {
             continue;
         }
-        let Some(old_value) = old_value else {
+        let Some(parent) = parent_key(scope.cassie, table, &constraint, before) else {
             continue;
         };
-        if stored_value_is_sql_null(scope.cassie, table, reference_field, old_value) {
-            continue;
-        }
-        let child_rows = referencing_rows(
-            scope,
-            &child_table,
-            &constraint,
-            &ParentKey {
-                table,
-                column: reference_field,
-                value: old_value,
-            },
-        )?;
+        let child_rows = referencing_rows(scope, &child_table, &constraint, &parent)?;
         if child_rows.is_empty() {
             continue;
         }
 
         match ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref()) {
             ForeignKeyAction::Cascade => {
-                if let Some(new_value) = new_value {
-                    set_child_reference_values(
-                        scope,
-                        &child_table,
-                        &constraint.field,
-                        child_rows,
-                        ChildReferenceUpdate::Value(new_value),
-                    )?;
-                } else {
-                    set_child_reference_values(
-                        scope,
-                        &child_table,
-                        &constraint.field,
-                        child_rows,
-                        ChildReferenceUpdate::SqlNull,
-                    )?;
-                }
+                let updates = cascaded_values(scope, (&child_table, &constraint), table, after)?;
+                set_child_reference_values(scope, &child_table, child_rows, &updates)?;
             }
             ForeignKeyAction::SetNull | ForeignKeyAction::SetDefault => {
                 let action = ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref());
-                let value = stored_by_action(scope, &child_table, &constraint, action);
-                let update = if matches!(action, ForeignKeyAction::SetNull) {
-                    ChildReferenceUpdate::SqlNull
-                } else {
-                    ChildReferenceUpdate::Value(&value)
-                };
-                set_child_reference_values(
-                    scope,
-                    &child_table,
-                    &constraint.field,
-                    child_rows,
-                    update,
-                )?;
+                let updates = stored_by_action(scope, &child_table, &constraint, action);
+                set_child_reference_values(scope, &child_table, child_rows, &updates)?;
             }
             ForeignKeyAction::NoAction | ForeignKeyAction::Restrict => {}
         }
@@ -681,24 +538,15 @@ fn without_deleted_row(
         .collect()
 }
 
-#[derive(Clone, Copy)]
-enum ChildReferenceUpdate<'a> {
-    Value(&'a serde_json::Value),
-    SqlNull,
-}
-
+/// Gives the columns of `updates` new values in every one of `child_rows`.
+/// `None` is SQL NULL.
 fn set_child_reference_values(
     scope: &ReferentialScope<'_>,
     child_table: &str,
-    child_field: &str,
     child_rows: Vec<cassie_storage::adapter::DocumentRef>,
-    update: ChildReferenceUpdate<'_>,
+    updates: &[(&str, Option<serde_json::Value>)],
 ) -> Result<(), QueryError> {
-    let sql_null = serde_json::Value::Null;
-    let (value, set_sql_null) = match update {
-        ChildReferenceUpdate::Value(value) => (value, false),
-        ChildReferenceUpdate::SqlNull => (&sql_null, true),
-    };
+    let child_schema = scope.cassie.catalog.get_schema(child_table);
     for child in child_rows {
         check_timeout(scope.controls)?;
         if scope.changed_by_earlier_query(child_table, &child.id) {
@@ -708,30 +556,33 @@ fn set_child_reference_values(
             child.payload.as_object().cloned().ok_or_else(|| {
                 QueryError::General("stored row payload must be object".to_string())
             })?;
-        let child_schema = scope.cassie.catalog.get_schema(child_table);
-        let json_field = child_schema
-            .as_ref()
-            .and_then(|schema| schema.fields.iter().find(|field| field.name == child_field));
-        if set_sql_null
-            && json_field.is_some_and(|field| {
+        for (child_field, value) in updates {
+            let field = child_schema.as_ref().and_then(|schema| {
+                schema
+                    .fields
+                    .iter()
+                    .find(|field| field.name == *child_field)
+            });
+            // A JSON column holds `null` as a value, so SQL NULL is its absence.
+            let absent_when_null = field.is_some_and(|field| {
                 matches!(
                     field.data_type,
                     crate::types::DataType::Json | crate::types::DataType::Jsonb
                 )
-            })
-        {
-            if let Some(field_name) = json_field.map(|field| field.name.as_str()) {
-                payload.remove(field_name);
+            });
+            if value.is_none() && absent_when_null {
+                payload.remove(*child_field);
+            } else {
+                let value = value.clone().unwrap_or(serde_json::Value::Null);
+                payload.insert((*child_field).to_string(), value);
             }
-        } else if let Some(field_name) = json_field.map(|field| field.name.as_str()) {
-            payload.insert(field_name.to_string(), value.clone());
-        } else {
-            payload.insert(child_field.to_string(), value.clone());
         }
         let mut payload = serde_json::Value::Object(payload);
-        scope
-            .cassie
-            .discard_stale_vector_embeddings(child_table, &mut payload, [child_field]);
+        scope.cassie.discard_stale_vector_embeddings(
+            child_table,
+            &mut payload,
+            updates.iter().map(|(field, _)| *field),
+        );
         let payload = scope
             .cassie
             .prepare_document_write_for_session(
@@ -748,39 +599,130 @@ fn set_child_reference_values(
     Ok(())
 }
 
-/// The value that `SET NULL` or `SET DEFAULT` stores in the referencing column.
-/// Its default may be held by another record of the column than the one with
-/// this key.
-fn stored_by_action(
+/// The values that `SET NULL` or `SET DEFAULT` stores in the referencing
+/// columns. The default of a column may be held by another record of it than the
+/// one with this key.
+fn stored_by_action<'a>(
     scope: &ReferentialScope<'_>,
     child_table: &str,
-    constraint: &crate::catalog::FieldConstraint,
+    constraint: &'a crate::catalog::FieldConstraint,
     action: ForeignKeyAction,
-) -> serde_json::Value {
-    let default_value = matches!(action, ForeignKeyAction::SetDefault)
-        .then(|| {
-            constraint.default_value.clone().or_else(|| {
-                scope
-                    .cassie
-                    .catalog
-                    .get_constraints(child_table)
-                    .into_iter()
-                    .filter(|other| other.field == constraint.field)
-                    .find_map(|other| other.default_value)
+) -> Vec<(&'a str, Option<serde_json::Value>)> {
+    let fields = constraint.foreign_key_columns().into_iter();
+    if !matches!(action, ForeignKeyAction::SetDefault) {
+        return fields.map(|(field, _)| (field, None)).collect();
+    }
+    let constraints = scope.cassie.catalog.get_constraints(child_table);
+    fields
+        .map(|(field, _)| {
+            let default_value = constraints
+                .iter()
+                .filter(|other| other.field == field)
+                .find_map(|other| other.default_value.as_ref());
+            (field, Some(action.update_value(default_value)))
+        })
+        .collect()
+}
+
+/// The values that `CASCADE` stores in the referencing columns: those of the
+/// parent row `after`, assigned to the types of the child's columns.
+fn cascaded_values<'a>(
+    scope: &ReferentialScope<'_>,
+    (child_table, constraint): (&str, &'a crate::catalog::FieldConstraint),
+    table: &str,
+    after: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Vec<(&'a str, Option<serde_json::Value>)>, QueryError> {
+    let catalog = &scope.cassie.catalog;
+    constraint
+        .foreign_key_columns()
+        .into_iter()
+        .map(|(field, target)| {
+            let types = (
+                stored_field_type(catalog, table, target),
+                stored_field_type(catalog, child_table, field),
+            );
+            let value = match (after.get(target), types) {
+                (Some(value), (Some(from), Some(to))) if from != to && !value.is_null() => {
+                    let value = crate::executor::scan::try_json_to_typed_value(value, &from)?;
+                    let stored =
+                        super::dml::value_to_json_for_field(field, &value, &to, scope.session)?;
+                    Some(stored)
+                }
+                (value, _) => value.cloned(),
+            };
+            Ok((field, value))
+        })
+        .collect()
+}
+
+/// The key of the row `object` of `table` that `constraint` refers to. `None`
+/// when it has a NULL, so that nothing can refer to it.
+fn parent_key<'a>(
+    cassie: &Cassie,
+    table: &'a str,
+    constraint: &'a crate::catalog::FieldConstraint,
+    object: &'a serde_json::Map<String, serde_json::Value>,
+) -> Option<ParentKey<'a>> {
+    let columns = constraint
+        .foreign_key_columns()
+        .into_iter()
+        .map(|(_, target)| target)
+        .collect::<Vec<_>>();
+    let schema = cassie.catalog.get_schema(table);
+    let values = columns
+        .iter()
+        .map(|column| {
+            let value = object.get(*column);
+            value.filter(|_| !crate::app::field_value_is_sql_null(value, schema.as_ref(), column))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!values.is_empty()).then_some(ParentKey {
+        table,
+        columns,
+        values,
+    })
+}
+
+/// Whether an update writes another value in a column that `constraint` refers
+/// to.
+fn changes_key(
+    constraint: &crate::catalog::FieldConstraint,
+    before: &serde_json::Map<String, serde_json::Value>,
+    after: &serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    constraint
+        .foreign_key_columns()
+        .iter()
+        .any(|(_, target)| before.get(*target) != after.get(*target))
+}
+
+/// Whether the new values are equal to the old ones, such as `1.0` and `1.00`.
+fn keeps_equal_key(
+    cassie: &Cassie,
+    parent: &ParentKey<'_>,
+    after: &serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let schema = cassie.catalog.get_schema(parent.table);
+    parent
+        .columns
+        .iter()
+        .zip(&parent.values)
+        .all(|(column, old)| {
+            after.get(*column).is_some_and(|new| {
+                column_value_key(schema.as_ref(), column, new)
+                    == column_value_key(schema.as_ref(), column, old)
             })
         })
-        .flatten();
-    action.update_value(default_value.as_ref())
 }
 
 fn referenced_row_error(
     action: ForeignKeyAction,
     constraint_name: &str,
     child_table: &str,
-    table: &str,
-    (reference_field, value): (&str, &serde_json::Value),
+    parent: &ParentKey<'_>,
 ) -> QueryError {
-    let message = referenced_row_message(constraint_name, child_table, table, reference_field);
+    let columns = parent.columns.join(", ");
+    let message = referenced_row_message(constraint_name, child_table, parent.table, &columns);
     let state = if action == ForeignKeyAction::Restrict {
         "23001"
     } else {
@@ -788,7 +730,7 @@ fn referenced_row_error(
     };
     QueryError::Cassie(
         cassie_runtime::DiagnosticError::new(state, message)
-            .with_detail(referenced_key_detail(reference_field, value, child_table))
+            .with_detail(referenced_key_detail(&columns, &parent.values, child_table))
             .with_constraint(child_table, constraint_name)
             .into(),
     )

@@ -45,7 +45,9 @@ impl Probe {
         add(self.table.capacity(), field_bytes)
     }
 
-    fn child_action(&self, constraint: &FieldConstraint) -> Option<Action> {
+    /// What a change of the parent does to the rows that refer to it. An action
+    /// writes every column of the key.
+    fn child_actions(&self, constraint: &FieldConstraint) -> Vec<Action> {
         let foreign_action = match self.action {
             Action::Delete => ForeignKeyAction::parse(constraint.foreign_key_on_delete.as_deref()),
             Action::Update(_) => {
@@ -53,14 +55,18 @@ impl Probe {
             }
         };
         match (&self.action, foreign_action) {
-            (Action::Delete, ForeignKeyAction::Cascade) => Some(Action::Delete),
+            (Action::Delete, ForeignKeyAction::Cascade) => vec![Action::Delete],
             (
                 _,
                 ForeignKeyAction::Cascade
                 | ForeignKeyAction::SetNull
                 | ForeignKeyAction::SetDefault,
-            ) => Some(Action::Update(constraint.field.clone())),
-            (_, ForeignKeyAction::NoAction | ForeignKeyAction::Restrict) => None,
+            ) => constraint
+                .foreign_key_columns()
+                .into_iter()
+                .map(|(field, _)| Action::Update(field.to_owned()))
+                .collect(),
+            (_, ForeignKeyAction::NoAction | ForeignKeyAction::Restrict) => Vec::new(),
         }
     }
 }
@@ -145,9 +151,9 @@ impl ReferenceProof {
                 controls,
                 |child, constraint| {
                     if constraint
-                        .references_field
-                        .as_deref()
-                        .is_some_and(|field| probe.references(field))
+                        .foreign_key_columns()
+                        .iter()
+                        .any(|(_, field)| probe.references(field))
                     {
                         let bytes = add(
                             child.name.capacity(),
@@ -188,10 +194,10 @@ impl ReferenceProof {
             proof.memory.absorb(retained);
             // Exact spelling breaks the catalog visitor's case-folded ties.
             incoming.sort_unstable_by(|left, right| left.key().cmp(&right.key()));
-            // Child UPDATE enters update_existing_row again for its one changed
-            // field. Child DELETE only walks further for a delete cascade.
+            // Child UPDATE enters update_existing_row again for the changed
+            // fields. Child DELETE only walks further for a delete cascade.
             for edge in &incoming {
-                if let Some(action) = probe.child_action(&edge.constraint) {
+                for action in probe.child_actions(&edge.constraint) {
                     schedule(
                         &mut scheduled,
                         &mut pending,

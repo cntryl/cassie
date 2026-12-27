@@ -29,7 +29,7 @@ pub(super) fn parameter_signature(
         FunctionId::Greatest | FunctionId::Least => Some(FunctionInputSignature::CommonArguments),
         FunctionId::CurrentSetting => Some(FunctionInputSignature::Positional(&[25, 16])),
         FunctionId::SetConfig => Some(FunctionInputSignature::Positional(&[25, 25, 16])),
-        FunctionId::AdvisoryWait | FunctionId::AdvisoryAnswer => {
+        FunctionId::AdvisoryWait | FunctionId::AdvisoryRelease | FunctionId::AdvisoryAnswer => {
             Some(FunctionInputSignature::Positional(if arity == 1 {
                 &[20]
             } else {

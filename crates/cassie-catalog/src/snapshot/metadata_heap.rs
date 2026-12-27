@@ -158,10 +158,22 @@ metadata_heap!(C; cassie_sql::declarations::FieldConstraint<C::ExpressionAttachm
     check,
     references_table,
     references_field,
+    foreign_key_terms,
     identity,
     identity_options,
     storage,
     compression,
+});
+
+metadata_heap!(cassie_core::catalog::foreign_key::ForeignKeyColumn {
+    field,
+    references_field,
+});
+
+metadata_heap!(cassie_core::catalog::foreign_key::ForeignKeyTerms {
+    further_columns,
+    timing,
+    not_valid,
 });
 
 metadata_heap!(cassie_core::catalog::storage_metadata::FieldHeavyHitter { value, count });
@@ -803,6 +815,12 @@ metadata_heap!(cassie_core::catalog::enum_type::EnumTypeMeta {
     owner_oid,
     revision,
     members,
+});
+
+unit_enum_heap!(cassie_core::catalog::foreign_key::ForeignKeyTiming {
+    NotDeferrable,
+    Deferrable,
+    InitiallyDeferred
 });
 
 unit_enum_heap!(cassie_core::catalog::column_storage::ColumnStorage {

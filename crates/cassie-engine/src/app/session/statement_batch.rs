@@ -172,6 +172,11 @@ impl CassieSession {
             sealed_for_commit: false,
             commit_thread: None,
             deferred_failure: DeferredFailure::None,
+            constraint_timing: if active {
+                current.constraint_timing.clone()
+            } else {
+                super::foreign_key_timing::ConstraintTiming::immediate(current.generation)
+            },
         })
     }
 

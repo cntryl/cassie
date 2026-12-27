@@ -625,12 +625,14 @@ impl Cassie {
         &self,
         session: Option<&CassieSession>,
         collection: &str,
-        payload: &serde_json::Value,
+        row: (Option<&str>, &serde_json::Value),
         constraints: &[FieldConstraint],
     ) -> Result<(), CassieError> {
+        let checks = crate::app::foreign_key_timing::KeyChecks::Immediate;
+        let keys = self.keys_to_check(session, collection, constraints, row, checks)?;
         let mut references = crate::app::foreign_key_checks::ForeignKeyReferences::default();
         let schema = self.catalog.get_schema(collection);
-        references.collect(collection, constraints, payload, schema.as_ref())?;
+        references.collect(collection, &keys, row.1, schema.as_ref())?;
         self.validate_foreign_key_references(session, collection, &references)
     }
 }

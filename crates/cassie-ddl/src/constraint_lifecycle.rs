@@ -370,6 +370,11 @@ pub fn drop_column_constraints<A>(field: &str, constraints: &mut Vec<FieldConstr
             constraint.check_oid = None;
             changed = true;
         }
+        // So does a foreign key.
+        if constraint.foreign_key_uses(field) {
+            constraint.clear_foreign_key();
+            changed = true;
+        }
         if constraint.primary_key && of_dropped_key(constraint.primary_key_name.as_deref()) {
             constraint.primary_key = false;
             constraint.primary_key_name = None;
@@ -450,15 +455,35 @@ pub fn referenced_constraint_dependency<A>(
     relations.into_iter().find_map(|relation| {
         relation.constraints.iter().find_map(|constraint| {
             if references_table(constraint, table)
+                && !constraint.is_composite_foreign_key()
                 && fields
                     .iter()
-                    .any(|field| references_field(constraint, field))
+                    .any(|field| constraint.foreign_key_refers_to(field))
             {
                 Some(foreign_key_dependency(&relation.collection, constraint))
             } else {
                 None
             }
         })
+    })
+}
+
+/// Finds an inbound foreign key over exactly the columns `fields`, in any order.
+#[must_use]
+pub fn referenced_composite_dependency<A>(
+    table: &str,
+    fields: &[String],
+    relations: impl IntoIterator<Item = ConstraintRelation<A>>,
+) -> Option<ForeignKeyDependency> {
+    relations.into_iter().find_map(|relation| {
+        let constraint = relation.constraints.iter().find(|constraint| {
+            references_table(constraint, table)
+                && constraint.foreign_key_columns().len() == fields.len()
+                && fields
+                    .iter()
+                    .all(|field| constraint.foreign_key_refers_to(field))
+        })?;
+        Some(foreign_key_dependency(&relation.collection, constraint))
     })
 }
 
@@ -490,9 +515,9 @@ pub fn referenced_column_dependency<A>(
     relations.into_iter().find_map(|relation| {
         relation.constraints.iter().find_map(|constraint| {
             let declared_on_dropped_column = relation.collection.eq_ignore_ascii_case(table)
-                && ColumnIdentifierPath::same_stored_field(&constraint.field, field);
+                && constraint.foreign_key_uses(field);
             if references_table(constraint, table)
-                && references_field(constraint, field)
+                && constraint.foreign_key_refers_to(field)
                 && !declared_on_dropped_column
             {
                 Some(foreign_key_dependency(&relation.collection, constraint))
@@ -504,7 +529,6 @@ pub fn referenced_column_dependency<A>(
 }
 
 /// Finds an inbound foreign key that depends solely on the supplied unique index.
-/// Only a single-column index can back a foreign key in this path.
 #[must_use]
 pub fn referenced_unique_index_dependency<A>(
     table: &str,
@@ -512,10 +536,10 @@ pub fn referenced_unique_index_dependency<A>(
     has_alternative_unique_key: bool,
     relations: impl IntoIterator<Item = ConstraintRelation<A>>,
 ) -> Option<ForeignKeyDependency> {
-    if fields.len() != 1 || has_alternative_unique_key {
+    if fields.is_empty() || has_alternative_unique_key {
         return None;
     }
-    referenced_constraint_dependency(table, fields, relations)
+    referenced_composite_dependency(table, fields, relations)
 }
 
 /// Foreign keys to remove for a CASCADE drop of a relation or referenced field.
@@ -529,11 +553,9 @@ pub fn foreign_keys_to_drop_for_target<A>(
     for relation in relations {
         for constraint in &relation.constraints {
             if references_table(constraint, table)
-                && field.is_none_or(|field| references_field(constraint, field))
+                && field.is_none_or(|field| constraint.foreign_key_refers_to(field))
                 && !(relation.collection.eq_ignore_ascii_case(table)
-                    && field.is_some_and(|field| {
-                        ColumnIdentifierPath::same_stored_field(&constraint.field, field)
-                    }))
+                    && field.is_some_and(|field| constraint.foreign_key_uses(field)))
             {
                 dependents.push((
                     relation.collection.clone(),
@@ -552,9 +574,7 @@ pub fn clear_foreign_keys_on_column<A>(
 ) -> bool {
     let mut changed = false;
     for constraint in constraints.iter_mut() {
-        if ColumnIdentifierPath::same_stored_field(&constraint.field, field)
-            && constraint.references_table.is_some()
-        {
+        if constraint.foreign_key_uses(field) {
             constraint.clear_foreign_key();
             changed = true;
         }
@@ -592,9 +612,8 @@ pub fn rewrite_referenced_field<A>(
 ) -> bool {
     let mut changed = false;
     for constraint in constraints {
-        if references_table(constraint, table) && references_field(constraint, from) {
-            constraint.references_field = Some(to.to_string());
-            changed = true;
+        if references_table(constraint, table) {
+            changed |= constraint.rename_foreign_key_target(from, to);
         }
     }
     changed
@@ -631,13 +650,6 @@ fn references_table<A>(constraint: &FieldConstraint<A>, table: &str) -> bool {
         .references_table
         .as_deref()
         .is_some_and(|target| target.eq_ignore_ascii_case(table))
-}
-
-fn references_field<A>(constraint: &FieldConstraint<A>, field: &str) -> bool {
-    constraint
-        .references_field
-        .as_deref()
-        .is_some_and(|target| ColumnIdentifierPath::same_stored_field(target, field))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

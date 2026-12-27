@@ -22,6 +22,90 @@ pub(super) fn reject_referenced_constraint_drop(
     Ok(())
 }
 
+/// Refuses to drop a key over several columns while a FOREIGN KEY needs it.
+pub(super) fn reject_referenced_composite_drop(
+    cassie: &Cassie,
+    table: &str,
+    name: &str,
+    plan: &ddl::ConstraintDropPlan<crate::sql::SubqueryOutcome>,
+) -> Result<(), QueryError> {
+    let fields = plan.constrained_unique_fields.as_slice();
+    if fields.len() < 2
+        || cassie
+            .catalog
+            .has_unique_key_over(table, fields, plan.dropped_index.as_deref())
+    {
+        return Ok(());
+    }
+    let relations = relation_constraint_sets(cassie, None);
+    if let Some(dependency) = ddl::referenced_composite_dependency(table, fields, relations) {
+        return Err(still_referenced(format!(
+            "cannot drop constraint '{name}' because foreign key on '{}' depends on it",
+            dependency.collection
+        )));
+    }
+    Ok(())
+}
+
+/// `VALIDATE CONSTRAINT`: checks the rows that a `NOT VALID` foreign key skipped.
+/// A constraint that covers every row already stays as it is.
+pub(super) fn validate_constraint(
+    cassie: &Cassie,
+    session: Option<&crate::app::CassieSession>,
+    table: &str,
+    name: &str,
+) -> Result<(), QueryError> {
+    let held = cassie.catalog.get_constraints(table);
+    let mut gated = vec![table.to_owned()];
+    gated.extend(
+        held.iter()
+            .filter(|constraint| constraint.foreign_key_constraint_name(table) == name)
+            .filter_map(|constraint| constraint.references_table.clone()),
+    );
+    cassie.midge.with_collection_write_gates(&gated, || {
+        let mut constraints = cassie.catalog.get_constraints(table);
+        let local = crate::catalog::local_name(table);
+        let Some(named) = constraints
+            .iter_mut()
+            .find(|constraint| constraint.holds_name(table, name))
+        else {
+            return Err(QueryError::Cassie(
+                cassie_runtime::DiagnosticError::new(
+                    "42704",
+                    format!("constraint \"{name}\" of relation \"{local}\" does not exist"),
+                )
+                .into(),
+            ));
+        };
+        if named.references_table.is_none() || named.foreign_key_constraint_name(table) != name {
+            let is_key = [&named.primary_key_name, &named.unique_name]
+                .into_iter()
+                .flatten()
+                .any(|key| key == name);
+            if !is_key {
+                return Ok(());
+            }
+            return Err(QueryError::Cassie(
+                cassie_runtime::DiagnosticError::new(
+                    "42809",
+                    format!("cannot validate constraint \"{name}\" of relation \"{local}\""),
+                )
+                .with_detail(
+                    "This operation is not supported for this type of constraint.".to_owned(),
+                )
+                .into(),
+            ));
+        }
+        if !named.foreign_key_not_valid() {
+            return Ok(());
+        }
+        named.mark_foreign_key_valid();
+        let key = named.clone();
+        cassie.validate_existing_foreign_key_rows(session, table, &[key])?;
+        save_constraints(cassie, table, constraints)
+    })
+}
+
 fn still_referenced(message: String) -> QueryError {
     QueryError::Cassie(cassie_runtime::DiagnosticError::new("2BP01", message).into())
 }
@@ -91,7 +175,10 @@ pub(super) fn reject_referenced_unique_index_drop(
         [field] => cassie
             .catalog
             .has_unique_key_on(table, field, Some(&index.name)),
-        _ => false,
+        [] => false,
+        fields => cassie
+            .catalog
+            .has_unique_key_over(table, fields, Some(&index.name)),
     };
     let relations = relation_constraint_sets(cassie, None);
     let Some(dependency) = ddl::referenced_unique_index_dependency(
@@ -102,7 +189,7 @@ pub(super) fn reject_referenced_unique_index_drop(
     ) else {
         return Ok(());
     };
-    Err(QueryError::General(format!(
+    Err(still_referenced(format!(
         "cannot drop index '{}' because foreign key constraint '{}' on '{}' depends on it",
         index.name, dependency.constraint_name, dependency.collection
     )))
@@ -130,6 +217,7 @@ pub(super) fn reject_referenced_column_drop(
             if relation.collection.eq_ignore_ascii_case(table) {
                 relation.constraints.retain(|constraint| {
                     !crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
+                        && !constraint.foreign_key_uses(field)
                 });
             }
             relation

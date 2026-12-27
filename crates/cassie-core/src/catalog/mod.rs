@@ -4,6 +4,7 @@ pub mod controlled_name;
 pub mod declarations;
 pub mod domain_type;
 pub mod enum_type;
+pub mod foreign_key;
 pub mod graph_schema;
 pub mod identifier;
 pub mod object_comment;

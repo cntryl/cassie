@@ -58,18 +58,17 @@ impl KeyChanges {
         let mut old = serde_json::Map::new();
         let mut new = serde_json::Map::new();
         for (_, constraint) in super::referencing_constraints(scope, table)? {
-            let Some(field) = constraint.references_field else {
-                continue;
-            };
-            let (old_value, new_value) = (before.get(&field), after.get(&field));
-            if old_value == new_value {
+            if !super::changes_key(&constraint, before, after) {
                 continue;
             }
-            if let Some(value) = old_value {
-                old.insert(field.clone(), value.clone());
-            }
-            if let Some(value) = new_value {
-                new.insert(field, value.clone());
+            // A column that stays is still part of the key that changes.
+            for (_, field) in constraint.foreign_key_columns() {
+                if let Some(value) = before.get(field) {
+                    old.insert(field.to_owned(), value.clone());
+                }
+                if let Some(value) = after.get(field) {
+                    new.insert(field.to_owned(), value.clone());
+                }
             }
         }
         // Nothing references a key that was not there before.

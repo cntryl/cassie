@@ -56,12 +56,17 @@ pub fn referenced_row_message(
     )
 }
 
-/// The detail of a refused change of a parent key.
+/// The detail of a refused change of a parent key. `columns` is a list with `, `
+/// between the names.
 #[must_use]
-pub fn referenced_key_detail(column: &str, value: &serde_json::Value, child_table: &str) -> String {
+pub fn referenced_key_detail(
+    columns: &str,
+    values: &[&serde_json::Value],
+    child_table: &str,
+) -> String {
     format!(
         "{} is still referenced from table \"{}\".",
-        cassie_runtime::key_text(column, &[value]),
+        cassie_runtime::key_text(columns, values),
         cassie_core::catalog::scope::local_name(child_table)
     )
 }

@@ -282,6 +282,9 @@ pub struct FieldConstraint<A = ()> {
     pub references_table: Option<String>,
     #[serde(default)]
     pub references_field: Option<String>,
+    /// The key's further columns, its timing and `NOT VALID`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foreign_key_terms: Option<cassie_core::catalog::foreign_key::ForeignKeyTerms>,
     #[serde(default)]
     pub identity: Option<cassie_core::catalog::declarations::IdentityGeneration>,
     #[serde(default)]
@@ -326,6 +329,7 @@ impl<A: std::fmt::Debug> PartialEq for FieldConstraint<A> {
             && self.check == other.check
             && self.references_table == other.references_table
             && self.references_field == other.references_field
+            && self.foreign_key_terms == other.foreign_key_terms
             && self.identity == other.identity
             && self.identity_options == other.identity_options
             && self.storage == other.storage
@@ -368,6 +372,7 @@ impl<A> FieldConstraint<A> {
             check: None,
             references_table: None,
             references_field: None,
+            foreign_key_terms: None,
             identity: None,
             identity_options: None,
             storage: None,
@@ -393,7 +398,7 @@ impl<A> FieldConstraint<A> {
     /// Follows a rename of the column stored as `current`, returning whether
     /// this record names it.
     pub fn rename_column(&mut self, current: &str, next: &str) -> bool {
-        let mut changed = false;
+        let mut changed = self.rename_further_key_column(current, next);
         for covered in &mut self.constraint_index_include_fields {
             if covered == current {
                 next.clone_into(covered);
@@ -452,9 +457,9 @@ impl<A> FieldConstraint<A> {
 
     #[must_use]
     pub fn foreign_key_constraint_name(&self, collection: &str) -> String {
-        self.foreign_key_name
-            .clone()
-            .unwrap_or_else(|| generated_constraint_name(collection, &self.field, "FOREIGN KEY"))
+        self.foreign_key_name.clone().unwrap_or_else(|| {
+            generated_constraint_name(collection, &self.foreign_key_label(), "FOREIGN KEY")
+        })
     }
 
     #[must_use]
@@ -510,6 +515,7 @@ impl<A> FieldConstraint<A> {
     pub fn clear_foreign_key(&mut self) {
         self.references_table = None;
         self.references_field = None;
+        self.foreign_key_terms = None;
         self.foreign_key_name = None;
         self.foreign_key_oid = None;
         self.foreign_key_ordinal = None;
@@ -655,6 +661,7 @@ fn take_further_foreign_key<A>(
     let mut further = FieldConstraint::new(addition.field.clone());
     further.references_table = addition.references_table.take();
     further.references_field = addition.references_field.take();
+    further.foreign_key_terms = addition.foreign_key_terms.take();
     further.foreign_key_name = addition.foreign_key_name.take();
     further.foreign_key_oid = addition.foreign_key_oid.take();
     further.foreign_key_ordinal = addition.foreign_key_ordinal.take();
@@ -822,7 +829,8 @@ fn name_new_foreign_keys<A>(
             }
             continue;
         }
-        let generated = generated_constraint_name(collection, &addition.field, "FOREIGN KEY");
+        let generated =
+            generated_constraint_name(collection, &addition.foreign_key_label(), "FOREIGN KEY");
         addition.foreign_key_name = (0..=existing.len() + index)
             .map(|number| {
                 if number == 0 {
@@ -842,6 +850,7 @@ fn declares_key<A>(entry: &FieldConstraint<A>, addition: &FieldConstraint<A>) ->
     same_column(entry, addition)
         && entry.references_table == addition.references_table
         && entry.references_field == addition.references_field
+        && entry.foreign_key_terms == addition.foreign_key_terms
         && entry.foreign_key_on_delete == addition.foreign_key_on_delete
         && entry.foreign_key_on_update == addition.foreign_key_on_update
         && addition.foreign_key_name.is_some()
@@ -935,6 +944,7 @@ fn merge_constraint<A>(existing: &mut FieldConstraint<A>, next: FieldConstraint<
     if next.references_table.is_some() {
         existing.references_table = next.references_table;
         existing.references_field = next.references_field;
+        existing.foreign_key_terms = next.foreign_key_terms;
     }
     if next.foreign_key_name.is_some() {
         existing.foreign_key_name = next.foreign_key_name;

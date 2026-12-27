@@ -605,3 +605,75 @@ fn should_keep_an_equal_key_after_a_restart() {
     drop(reopened);
     let _ = std::fs::remove_dir_all(path);
 }
+
+/// Refs #2519, #2595 and #2603.
+#[test]
+fn should_keep_the_terms_of_a_key_after_a_restart() {
+    // Arrange
+    use_local_storage();
+    let path = data_dir("keys-terms-restart");
+    let cassie = Cassie::new_with_data_dir(&path).expect("cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    for sql in [
+        "CREATE TABLE p (a INT, b INT, PRIMARY KEY (a, b))",
+        "CREATE TABLE c (a INT, b INT)",
+        "INSERT INTO c VALUES (9, 9)",
+        "ALTER TABLE c ADD CONSTRAINT k FOREIGN KEY (a, b) REFERENCES p \
+         DEFERRABLE INITIALLY DEFERRED NOT VALID",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect(sql);
+    }
+    drop(session);
+    drop(cassie);
+
+    // Act
+    let reopened = Cassie::new_with_data_dir(&path).expect("reopen");
+    reopened.startup().expect("restart");
+    let session = reopened.create_session("tester", None);
+    let definition = reopened
+        .execute_sql(
+            &session,
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'k'",
+            vec![],
+        )
+        .expect("definition");
+    let orphan = reopened.execute_sql(&session, "INSERT INTO c VALUES (1, 2)", vec![]);
+
+    // Assert
+    assert_eq!(
+        definition.rows(),
+        vec![vec![Value::String(
+            "FOREIGN KEY (a, b) REFERENCES p(a, b) DEFERRABLE INITIALLY DEFERRED NOT VALID"
+                .to_string()
+        )]]
+    );
+    assert!(orphan.is_err());
+    drop(session);
+    drop(reopened);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+/// Refs #2603.
+#[test]
+fn should_check_a_key_over_two_columns_of_an_ingested_document() {
+    // Arrange
+    let fixture = sql_fixture(
+        "keys-ingested",
+        &[
+            "CREATE TABLE p (a INT, b INT, PRIMARY KEY (a, b))",
+            "INSERT INTO p VALUES (1, 1), (2, 2)",
+            "CREATE TABLE c (a INT, b INT, FOREIGN KEY (a, b) REFERENCES p)",
+        ],
+    );
+    let collection = super::support_sql::canonical_test_collection(&fixture.cassie, "c");
+    let document = |a: i64, b: i64| serde_json::json!({"a": a, "b": b});
+
+    // Act
+    let orphan = fixture.cassie.ingest_document(&collection, document(1, 2));
+    let child = fixture.cassie.ingest_document(&collection, document(2, 2));
+
+    // Assert
+    assert!(orphan.is_err());
+    assert!(child.is_ok(), "{child:?}");
+}

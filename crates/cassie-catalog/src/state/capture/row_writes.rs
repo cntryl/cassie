@@ -303,20 +303,27 @@ impl<A: Clone> CatalogReadGuards<'_, A> {
         else {
             return Ok(false);
         };
-        let Some(field) = &constraint.references_field else {
+        let columns = constraint.foreign_key_columns();
+        if columns.is_empty() {
             return before.exact_eq(after, controls);
-        };
-        let key = |schema: &crate::CollectionSchema| {
-            schema
-                .fields
-                .iter()
-                .find(|candidate| candidate.name == *field)
-                .cloned()
-        };
-        match (key(before), key(after)) {
-            (Some(before), Some(after)) => before.exact_eq(&after, controls),
-            _ => Ok(false),
         }
+        for (_, field) in columns {
+            let key = |schema: &crate::CollectionSchema| {
+                schema
+                    .fields
+                    .iter()
+                    .find(|candidate| candidate.name == field)
+                    .cloned()
+            };
+            let same = match (key(before), key(after)) {
+                (Some(before), Some(after)) => before.exact_eq(&after, controls)?,
+                _ => false,
+            };
+            if !same {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 

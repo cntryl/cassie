@@ -444,6 +444,7 @@ impl MapAttachment for SessionObjectStatement<()> {
             Self::SetSessionAuthorization(value0) => {
                 SessionObjectStatement::<B>::SetSessionAuthorization(value0)
             }
+            Self::SetConstraints(value0) => SessionObjectStatement::<B>::SetConstraints(value0),
             Self::ResetSessionAuthorization => {
                 SessionObjectStatement::<B>::ResetSessionAuthorization
             }
@@ -610,6 +611,7 @@ impl MapAttachment for FieldConstraint<()> {
             check: self.check.rebind_attachment::<B>(),
             references_table: self.references_table,
             references_field: self.references_field,
+            foreign_key_terms: self.foreign_key_terms,
             identity: self.identity,
             identity_options: self.identity_options,
             storage: self.storage,

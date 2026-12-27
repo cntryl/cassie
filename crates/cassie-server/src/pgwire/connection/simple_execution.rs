@@ -486,6 +486,12 @@ fn transaction_block_warning(
         QueryStatement::Set(statement) if statement.local && standalone => Some(
             WireNotice::warning("25P01", "SET LOCAL can only be used in transaction blocks"),
         ),
+        QueryStatement::SessionObject(crate::sql::ast::SessionObjectStatement::SetConstraints(
+            _,
+        )) if standalone => Some(WireNotice::warning(
+            "25P01",
+            "SET CONSTRAINTS can only be used in transaction blocks",
+        )),
         QueryStatement::Transaction(statement)
             if !statement.chain
                 && (matches!(statement.action, TransactionAction::Rollback)

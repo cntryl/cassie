@@ -28,13 +28,13 @@ impl<'a> ReferenceLookups<'a> {
         }
     }
 
-    /// Whether `table` holds `value`, already in the stored form of `column`.
+    /// Whether `table` holds `values`, already in the stored form of `columns`.
     /// `None` when no unique rule can answer, so the caller scans.
     pub(super) fn holds(
         &mut self,
         table: &'a str,
-        column: &str,
-        value: &serde_json::Value,
+        columns: &[String],
+        values: &[serde_json::Value],
     ) -> Result<Option<bool>, CassieError> {
         let rules = match self.rules.entry(table) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -42,13 +42,20 @@ impl<'a> ReferenceLookups<'a> {
                 entry.insert(self.cassie.unique_rules(self.session, table)?)
             }
         };
-        let Some(rule) = rules.iter().find(|rule| rule.compares_plain_column(column)) else {
+        let rule = rules.iter().find(|rule| match columns {
+            [column] => rule.compares_plain_column(column),
+            _ => rule.compares_columns(columns),
+        });
+        let Some(rule) = rule else {
             return Ok(None);
         };
-        let candidate = serde_json::Value::Object(serde_json::Map::from_iter([(
-            column.to_owned(),
-            value.clone(),
-        )]));
+        let candidate = serde_json::Value::Object(
+            columns
+                .iter()
+                .cloned()
+                .zip(values.iter().cloned())
+                .collect(),
+        );
         let Some(key) = rule.key_of(&candidate)? else {
             return Ok(None);
         };

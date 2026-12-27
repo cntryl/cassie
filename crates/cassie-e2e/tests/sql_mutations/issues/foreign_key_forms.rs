@@ -1,4 +1,4 @@
-//! Foreign key forms that are open issues: deferred checks, `NOT VALID` and keys
+//! Foreign key forms: deferred checks, `NOT VALID` and keys
 //! over several columns. Expected results are those of `PostgreSQL`.
 
 use crate::support_sql_fixture::sql_fixture;
@@ -321,6 +321,209 @@ fn should_match_a_time_stamp_to_a_date_key_only_at_midnight() {
             "2026-01-01 00:00:00",
             "infinity",
         ]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2603.
+#[test]
+fn should_match_a_key_over_reordered_columns_of_other_types() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE p (a NUMERIC, b TIMESTAMP, \"C\" TEXT, UNIQUE (\"C\", a, b))",
+        "INSERT INTO p VALUES (1.0, '2024-01-01', 'x'), (2, '2024-01-02', 'y')",
+        "CREATE TABLE c (id INT, a INT, b DATE, c TEXT, FOREIGN KEY (a, b, c) REFERENCES p (a, b, \"C\") ON UPDATE CASCADE)",
+        "CREATE INDEX c_c ON c (c)",
+    ]);
+    let script = [
+        sql("INSERT INTO c VALUES (1, 1, '2024-01-01', 'x'), (2, 2, '2024-01-02', 'y')").completes("INSERT 0 2"),
+        sql("INSERT INTO c VALUES (3, 1, '2024-01-02', 'x')").fails("23503"),
+        sql("UPDATE p SET a = 7.00, \"C\" = 'z' WHERE \"C\" = 'x'").completes("UPDATE 1"),
+        sql("SELECT id, a, b, c FROM c ORDER BY id").returns(&["1|7|2024-01-01|z", "2|2|2024-01-02|y"]),
+        sql("DELETE FROM p WHERE \"C\" = 'z'").fails("23503"),
+        sql("SELECT column_name, position_in_unique_constraint FROM information_schema.key_column_usage WHERE table_name = 'c' ORDER BY ordinal_position").returns(&["a|2", "b|3", "c|1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2603.
+#[test]
+fn should_keep_a_key_over_two_columns_through_changes_of_both_tables() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE hd (tenant TEXT, oid INT, PRIMARY KEY (tenant, oid))",
+        "INSERT INTO hd VALUES ('b', 2)",
+        "CREATE TABLE ln (tenant TEXT, oid INT, CONSTRAINT nk FOREIGN KEY (tenant, oid) REFERENCES hd)",
+        "INSERT INTO ln VALUES ('b', 2)",
+    ]);
+    let script = [
+        sql("ALTER TABLE hd DROP CONSTRAINT hd_pkey").fails("2BP01"),
+        sql("ALTER TABLE hd DROP COLUMN oid").fails("2BP01"),
+        sql("DROP TABLE hd").fails("2BP01"),
+        sql("ALTER TABLE hd RENAME COLUMN oid TO \"Order\"").completes("ALTER TABLE"),
+        sql("ALTER TABLE ln RENAME COLUMN tenant TO firm").completes("ALTER TABLE"),
+        sql("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'nk'")
+            .returns(&["FOREIGN KEY (firm, oid) REFERENCES hd(tenant, \"Order\")"]),
+        sql("INSERT INTO ln VALUES ('b', 3)").fails("23503"),
+        sql("DELETE FROM hd").fails("23503"),
+        sql("ALTER TABLE ln DROP COLUMN oid").completes("ALTER TABLE"),
+        sql("SELECT count(*) FROM pg_constraint WHERE conname = 'nk'").returns(&["0"]),
+        sql("DELETE FROM hd").completes("DELETE 1"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2603.
+#[test]
+fn should_set_every_column_of_a_key_with_set_null_as_well_as_set_default() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE hd (tenant TEXT, oid INT, PRIMARY KEY (tenant, oid))",
+        "INSERT INTO hd VALUES ('a', 5), ('b', 1), ('b', 2)",
+        "CREATE TABLE sn (id INT, tenant TEXT DEFAULT 'b', oid INT DEFAULT 2, FOREIGN KEY (oid, tenant) REFERENCES hd (oid, tenant) ON DELETE SET NULL ON UPDATE SET DEFAULT)",
+        "INSERT INTO sn VALUES (1, 'b', 1), (2, 'a', 5)",
+    ]);
+    let script = [
+        sql("UPDATE hd SET oid = 6 WHERE tenant = 'a'").completes("UPDATE 1"),
+        sql("DELETE FROM hd WHERE tenant = 'b' AND oid = 1").completes("DELETE 1"),
+        sql("SELECT id, tenant, oid FROM sn ORDER BY id").returns(&["1|NULL|NULL", "2|b|2"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2603.
+#[test]
+fn should_refuse_a_key_over_columns_that_are_no_key_of_the_other_table() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE hd (tenant TEXT, oid INT, note TEXT, PRIMARY KEY (tenant, oid))",
+    ]);
+    let script = [
+        sql("CREATE TABLE e (a TEXT, b INT, FOREIGN KEY (a, b) REFERENCES hd (tenant))")
+            .fails("42830"),
+        sql("CREATE TABLE e (a TEXT, b TEXT, FOREIGN KEY (a, b) REFERENCES hd (tenant, note))")
+            .fails("42830"),
+        sql("CREATE TABLE e (a TEXT, b TEXT, FOREIGN KEY (a, b) REFERENCES hd (tenant, tenant))")
+            .fails("42830"),
+        sql("CREATE TABLE e (a TEXT, b TEXT, FOREIGN KEY (a, b) REFERENCES hd)").fails("42804"),
+        sql("CREATE TABLE e (a TEXT, FOREIGN KEY (a, x) REFERENCES hd)").fails("42703"),
+        sql("CREATE TABLE e (a TEXT, FOREIGN KEY (a) REFERENCES hd)").fails("42830"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2519.
+#[test]
+fn should_defer_the_refusal_of_a_removed_parent() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE a (id INT PRIMARY KEY)",
+        "CREATE TABLE b (id INT, a_id INT CONSTRAINT bk REFERENCES a DEFERRABLE)",
+        "INSERT INTO a VALUES (7)",
+        "INSERT INTO b VALUES (1, 7)",
+    ]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("DELETE FROM a").fails("23503"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("BEGIN").completes("BEGIN"),
+        sql("SET CONSTRAINTS bk DEFERRED").completes("SET CONSTRAINTS"),
+        sql("DELETE FROM a").completes("DELETE 1"),
+        sql("INSERT INTO a VALUES (7)").completes("INSERT 0 1"),
+        sql("COMMIT").completes("COMMIT"),
+        sql("BEGIN").completes("BEGIN"),
+        sql("SET CONSTRAINTS ALL DEFERRED").completes("SET CONSTRAINTS"),
+        sql("DELETE FROM a").completes("DELETE 1"),
+        sql("COMMIT").fails("23503"),
+        sql("SELECT count(*) FROM a").returns(&["1"]),
+        sql("BEGIN").completes("BEGIN"),
+        sql("DELETE FROM a").fails("23503"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2519.
+#[test]
+fn should_restore_the_constraint_timing_with_a_savepoint() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE a (id INT PRIMARY KEY)",
+        "CREATE TABLE b (id INT, a_id INT CONSTRAINT bk REFERENCES a DEFERRABLE INITIALLY DEFERRED, x INT CONSTRAINT nk REFERENCES a)",
+    ]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("SAVEPOINT s").completes("SAVEPOINT"),
+        sql("SET CONSTRAINTS ALL IMMEDIATE").completes("SET CONSTRAINTS"),
+        sql("ROLLBACK TO s").completes("ROLLBACK"),
+        sql("INSERT INTO b VALUES (4, 44)").completes("INSERT 0 1"),
+        sql("DELETE FROM b").completes("DELETE 1"),
+        sql("COMMIT").completes("COMMIT"),
+        sql("BEGIN").completes("BEGIN"),
+        sql("SET CONSTRAINTS nothere DEFERRED").fails("42704"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("BEGIN").completes("BEGIN"),
+        sql("SET CONSTRAINTS nk DEFERRED").fails("42809"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2595.
+#[test]
+fn should_change_other_columns_of_a_row_that_a_not_valid_key_skipped() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE t (id INT PRIMARY KEY)",
+        "CREATE TABLE f (id INT, t_id INT, note TEXT)",
+        "INSERT INTO f VALUES (1, 99, 'old')",
+        "ALTER TABLE f ADD CONSTRAINT fk FOREIGN KEY (t_id) REFERENCES t NOT VALID",
+    ]);
+    let script = [
+        sql("UPDATE f SET note = 'new'").completes("UPDATE 1"),
+        sql("BEGIN").completes("BEGIN"),
+        sql("UPDATE f SET note = 'newer'").completes("UPDATE 1"),
+        sql("COMMIT").completes("COMMIT"),
+        sql("UPDATE f SET t_id = 98").fails("23503"),
+        sql("ALTER TABLE f ALTER COLUMN t_id TYPE BIGINT").completes("ALTER TABLE"),
+        sql("SELECT t_id, note FROM f").returns(&["99|newer"]),
+        sql("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'fk'")
+            .returns(&["FOREIGN KEY (t_id) REFERENCES t(id) NOT VALID"]),
     ];
 
     // Act

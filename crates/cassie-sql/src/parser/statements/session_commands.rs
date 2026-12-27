@@ -2,7 +2,10 @@
 //! `UNLISTEN`, `LOCK TABLE ... IN ACCESS SHARE MODE` and
 //! `SET SESSION AUTHORIZATION`.
 
-use crate::ast::{IdentifierPath, ParsedStatement, QueryStatement, SessionObjectStatement};
+use crate::ast::{
+    IdentifierPath, ParsedStatement, QueryStatement, SessionObjectStatement,
+    SetConstraintsStatement,
+};
 use crate::parser::{expr::split_csv, lexical, schema::parse_relation_path, SqlError};
 
 fn parsed(sql: &str, statement: SessionObjectStatement) -> ParsedStatement {
@@ -41,6 +44,47 @@ pub(in crate::parser) fn parse_session_authorization(
         sql,
         SessionObjectStatement::SetSessionAuthorization(role),
     )))
+}
+
+/// `SET CONSTRAINTS {ALL | name, ...} {DEFERRED | IMMEDIATE}`, from the text
+/// after `SET`.
+pub(in crate::parser) fn parse_set_constraints(
+    sql: &str,
+    argument: &str,
+) -> Option<Result<ParsedStatement, SqlError>> {
+    let end = lexical::pattern_end(argument, 0, "CONSTRAINTS")?;
+    let argument = lexical::without_comments(&argument[end..]);
+    Some(
+        set_constraints(argument.trim())
+            .map(|statement| parsed(sql, SessionObjectStatement::SetConstraints(statement))),
+    )
+}
+
+fn set_constraints(argument: &str) -> Result<SetConstraintsStatement, SqlError> {
+    let split = argument
+        .rfind(char::is_whitespace)
+        .map(|at| (argument[..at].trim(), argument[at..].trim()));
+    let deferred = match split {
+        Some((_, mode)) if mode.eq_ignore_ascii_case("deferred") => true,
+        Some((_, mode)) if mode.eq_ignore_ascii_case("immediate") => false,
+        _ => {
+            return Err(SqlError::syntax(
+                "SET CONSTRAINTS requires DEFERRED or IMMEDIATE".into(),
+            ))
+        }
+    };
+    let list = split.map_or("", |(list, _)| list);
+    let names = if list.eq_ignore_ascii_case("all") {
+        None
+    } else {
+        Some(
+            split_csv(list)
+                .into_iter()
+                .map(|name| parse_relation_path(name.trim()))
+                .collect::<Result<Vec<_>, _>>()?,
+        )
+    };
+    Ok(SetConstraintsStatement { names, deferred })
 }
 
 /// `RESET SESSION AUTHORIZATION`, from the text after `RESET`.

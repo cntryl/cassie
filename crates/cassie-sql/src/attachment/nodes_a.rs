@@ -53,6 +53,9 @@ impl MapAttachment for AlterTableOperation<()> {
                 constraint_name,
                 index_name,
             },
+            Self::ValidateConstraint { name } => {
+                AlterTableOperation::<B>::ValidateConstraint { name }
+            }
             Self::DropConstraint { name, if_exists } => {
                 AlterTableOperation::<B>::DropConstraint { name, if_exists }
             }

@@ -1,5 +1,5 @@
 use crate::types::semantic_index::{KeyedMap, KeyedSet};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::{Cassie, CassieSession, FieldConstraint};
 use cassie_runtime::controls::QueryExecutionControls;
@@ -9,16 +9,16 @@ const REFERENCE_SCAN_BATCH_SIZE: usize = 1024;
 
 #[derive(Debug, Clone)]
 struct ForeignKeyReference {
-    column: String,
-    constraint_name: Option<String>,
+    columns: Vec<String>,
+    constraint_name: String,
     referenced_table: String,
-    referenced_column: String,
-    value: serde_json::Value,
+    referenced_columns: Vec<String>,
+    values: Vec<serde_json::Value>,
 }
 
 /// Distinct FOREIGN KEY references gathered from one or more child payloads.
 ///
-/// Each (referenced table, referenced column, value) is kept once, in the order
+/// Each (referenced table, referenced columns, values) is kept once, in the order
 /// it was first seen, so a batch of child rows checks every parent key only once.
 #[derive(Debug, Default)]
 pub(crate) struct ForeignKeyReferences {
@@ -41,34 +41,52 @@ impl ForeignKeyReferences {
             CassieError::InvalidVector("document payload must be a JSON object".to_string())
         })?;
         for constraint in constraints {
-            let (Some(table), Some(field)) = (
-                constraint.references_table.as_deref(),
-                constraint.references_field.as_deref(),
-            ) else {
+            let Some(table) = constraint.references_table.as_deref() else {
                 continue;
             };
-            let Some(value) = object.get(&constraint.field) else {
+            let columns = constraint.foreign_key_columns();
+            // A key with a NULL in one of its columns refers to nothing.
+            let values = columns
+                .iter()
+                .map(|(field, _)| {
+                    let value = object.get(*field);
+                    value.filter(|_| !super::field_value_is_sql_null(value, schema, field))
+                })
+                .collect::<Option<Vec<_>>>();
+            let Some(values) = values.filter(|values| !values.is_empty()) else {
                 continue;
             };
-            if super::field_value_is_sql_null(Some(value), schema, &constraint.field) {
-                continue;
-            }
-            let value_key = column_value_key(schema, &constraint.field, value);
             if crate::catalog::name_matches(table, collection)
-                && object.get(field).is_some_and(|own| {
-                    column_value_key(schema, field, own) == column_value_key(schema, field, value)
+                && columns.iter().zip(&values).all(|((_, field), value)| {
+                    object.get(*field).is_some_and(|own| {
+                        column_value_key(schema, field, own)
+                            == column_value_key(schema, field, value)
+                    })
                 })
             {
                 continue;
             }
-            let key = (table.to_string(), field.to_string(), value_key);
+            let value_key = crate::types::semantic::SemanticKey::joined(
+                columns
+                    .iter()
+                    .zip(&values)
+                    .map(|((field, _), value)| column_value_key(schema, field, value)),
+            );
+            let targets = columns
+                .iter()
+                .map(|(_, field)| (*field).to_string())
+                .collect::<Vec<_>>();
+            let key = (table.to_string(), targets.join("\0"), value_key);
             if self.seen.insert(key)? {
                 self.references.push(ForeignKeyReference {
-                    column: constraint.field.clone(),
-                    constraint_name: constraint.foreign_key_name.clone(),
+                    columns: columns
+                        .iter()
+                        .map(|(field, _)| (*field).to_string())
+                        .collect(),
+                    constraint_name: constraint.foreign_key_constraint_name(collection),
                     referenced_table: table.to_string(),
-                    referenced_column: field.to_string(),
-                    value: value.clone(),
+                    referenced_columns: targets,
+                    values: values.into_iter().cloned().collect(),
                 });
             }
         }
@@ -100,7 +118,8 @@ impl Cassie {
         )
     }
 
-    /// Validates the rows that `session` sees against FOREIGN KEY constraints,
+    /// Validates the rows that `session` sees against FOREIGN KEY constraints
+    /// that are not `NOT VALID`,
     /// treating `added` as the value each row will hold for a column being added.
     pub(crate) fn validate_existing_foreign_key_rows_after_added_column(
         &self,
@@ -109,12 +128,17 @@ impl Cassie {
         constraints: &[FieldConstraint],
         added: Option<super::existing_constraint_checks::AddedColumnDefault<'_>>,
     ) -> Result<(), CassieError> {
-        if constraints
+        let constraints = constraints
             .iter()
-            .all(|constraint| constraint.references_table.is_none())
-        {
+            .filter(|constraint| {
+                constraint.references_table.is_some() && !constraint.foreign_key_not_valid()
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if constraints.is_empty() {
             return Ok(());
         }
+        let constraints = constraints.as_slice();
 
         let mut references = ForeignKeyReferences::default();
         let schema = self.catalog.get_schema(collection);
@@ -143,39 +167,42 @@ impl Cassie {
         self.validate_foreign_key_references(session, collection, &references)
     }
 
-    /// The child's value in the stored form of the referenced column, so it
-    /// compares equal to parent keys the row encoder canonicalized on write
+    /// The child's values in the stored form of the referenced columns, so they
+    /// compare equal to parent keys the row encoder canonicalized on write
     /// (for example TIMESTAMP text or a whole-number FLOAT). `None` when no
-    /// value of the referenced column equals it.
-    fn canonical_referenced_value_in(
+    /// value of a referenced column equals the child's.
+    fn canonical_referenced_values_in(
         reference: &ForeignKeyReference,
         schema: Option<&cassie_catalog::CollectionSchema>,
-    ) -> Option<serde_json::Value> {
-        let field = schema.and_then(|schema| {
-            schema
-                .fields
-                .iter()
-                .find(|field| field.name == reference.referenced_column)
-        });
-        let Some(field) = field else {
-            return Some(reference.value.clone());
-        };
-        match referenced_form(&field.data_type, &reference.value) {
-            Referenced::Value(value) => Some(value),
-            Referenced::NoKey => None,
-            Referenced::Unchanged => Some(
-                cassie_storage::adapter::canonical_field_value(&field.data_type, &reference.value)
-                    .unwrap_or_else(|| reference.value.clone()),
-            ),
-        }
+    ) -> Option<Vec<serde_json::Value>> {
+        reference
+            .referenced_columns
+            .iter()
+            .zip(&reference.values)
+            .map(|(column, value)| {
+                let field = schema
+                    .and_then(|schema| schema.fields.iter().find(|field| field.name == *column));
+                let Some(field) = field else {
+                    return Some(value.clone());
+                };
+                match referenced_form(&field.data_type, value) {
+                    Referenced::Value(value) => Some(value),
+                    Referenced::NoKey => None,
+                    Referenced::Unchanged => Some(
+                        cassie_storage::adapter::canonical_field_value(&field.data_type, value)
+                            .unwrap_or_else(|| value.clone()),
+                    ),
+                }
+            })
+            .collect()
     }
 
     /// Checks that every collected reference has a matching referenced row.
     ///
-    /// A reference to a column that is a unique index's whole key is proved by
-    /// one exact lookup. The rest are grouped by referenced table and keyed by
-    /// (referenced column, value), so each parent row costs one lookup per
-    /// distinct referenced column. Each referenced table is scanned at most once.
+    /// A reference to the columns of a unique index is proved by one exact
+    /// lookup. The rest are grouped by referenced table and keyed by (referenced
+    /// columns, values), so each parent row costs one lookup per distinct list of
+    /// referenced columns. Each referenced table is scanned at most once.
     /// The scan loads the whole table, so stopping once every key is found only
     /// saves comparisons, not I/O. The first missing reference, in collection
     /// order, is reported.
@@ -199,10 +226,7 @@ impl Cassie {
         if references.is_empty() {
             return Ok(());
         }
-        let mut pending_by_table = BTreeMap::<
-            &str,
-            KeyedMap<(&str, crate::types::semantic::SemanticKey), Vec<usize>>,
-        >::new();
+        let mut pending_by_table = BTreeMap::<&str, PendingReferences<'_>>::new();
         let mut found = vec![false; references.len()];
         let mut lookups = super::foreign_key_lookup::ReferenceLookups::new(self, session);
         for (index, reference) in references.references.iter().enumerate() {
@@ -216,10 +240,10 @@ impl Cassie {
             let schema = latest_schema
                 .map(|(schema, _)| schema)
                 .or(stored_schema.as_ref());
-            let Some(value) = Self::canonical_referenced_value_in(reference, schema) else {
+            let Some(values) = Self::canonical_referenced_values_in(reference, schema) else {
                 continue;
             };
-            if self.extra_rows_hold_reference(reference, &value, extra_rows, latest_schema)? {
+            if self.extra_rows_hold_reference(reference, &values, extra_rows, latest_schema)? {
                 found[index] = true;
                 continue;
             }
@@ -232,8 +256,8 @@ impl Cassie {
             }
             if let Some(held) = lookups.holds(
                 &reference.referenced_table,
-                &reference.referenced_column,
-                &value,
+                &reference.referenced_columns,
+                &values,
             )? {
                 found[index] = held;
                 continue;
@@ -241,44 +265,43 @@ impl Cassie {
             let referenced_schema = self.catalog.get_schema(&reference.referenced_table);
             let pending = match pending_by_table.entry(reference.referenced_table.as_str()) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::btree_map::Entry::Vacant(entry) => entry.insert(KeyedMap::new(
-                    session.and_then(CassieSession::statement_execution_controls),
-                )?),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(PendingReferences {
+                        columns: Vec::new(),
+                        keys: KeyedMap::new(
+                            session.and_then(CassieSession::statement_execution_controls),
+                        )?,
+                    })
+                }
             };
-            pending
-                .entry((
-                    reference.referenced_column.as_str(),
-                    column_value_key(
-                        referenced_schema.as_ref(),
-                        &reference.referenced_column,
-                        &value,
-                    ),
-                ))?
-                .or_default()
-                .push(index);
+            let columns = pending.position_of(&reference.referenced_columns);
+            let key = crate::types::semantic::SemanticKey::joined(
+                reference
+                    .referenced_columns
+                    .iter()
+                    .zip(&values)
+                    .map(|(column, value)| {
+                        column_value_key(referenced_schema.as_ref(), column, value)
+                    }),
+            );
+            pending.keys.entry((columns, key))?.or_default().push(index);
         }
 
         for (table, mut pending) in pending_by_table {
-            let columns = pending
-                .keys()
-                .map(|(column, _)| *column)
-                .collect::<BTreeSet<_>>();
             let table_schema = self.catalog.get_schema(table);
             let batches =
                 self.scan_documents_batched_for_session(session, table, REFERENCE_SCAN_BATCH_SIZE)?;
             'documents: for document in batches.into_iter().flatten() {
-                for column in &columns {
-                    let Some(value) = document.payload.get(*column) else {
+                for (position, columns) in pending.columns.iter().enumerate() {
+                    let Some(key) = row_key(table_schema.as_ref(), columns, &document.payload)
+                    else {
                         continue;
                     };
-                    if let Some(hits) = pending.remove(&(
-                        *column,
-                        column_value_key(table_schema.as_ref(), column, value),
-                    )) {
+                    if let Some(hits) = pending.keys.remove(&(position, key)) {
                         for index in hits {
                             found[index] = true;
                         }
-                        if pending.is_empty() {
+                        if pending.keys.is_empty() {
                             break 'documents;
                         }
                     }
@@ -292,7 +315,7 @@ impl Cassie {
     fn extra_rows_hold_reference(
         &self,
         reference: &ForeignKeyReference,
-        value: &serde_json::Value,
+        values: &[serde_json::Value],
         extra_rows: &[(String, serde_json::Value)],
         extra_schema: Option<(&cassie_catalog::CollectionSchema, &QueryExecutionControls)>,
     ) -> Result<bool, CassieError> {
@@ -303,17 +326,22 @@ impl Cassie {
             if !crate::catalog::name_matches(table, &reference.referenced_table) {
                 continue;
             }
-            let Some(held) = payload.get(&reference.referenced_column) else {
-                continue;
-            };
             let stored = extra_schema
                 .is_none()
                 .then(|| self.catalog.get_schema(table))
                 .flatten();
             let schema = extra_schema.map(|(schema, _)| schema).or(stored.as_ref());
-            if column_value_key(schema, &reference.referenced_column, held)
-                == column_value_key(schema, &reference.referenced_column, value)
-            {
+            let holds = reference
+                .referenced_columns
+                .iter()
+                .zip(values)
+                .all(|(column, value)| {
+                    payload.get(column).is_some_and(|held| {
+                        column_value_key(schema, column, held)
+                            == column_value_key(schema, column, value)
+                    })
+                });
+            if holds {
                 return Ok(true);
             }
         }
@@ -333,28 +361,57 @@ impl Cassie {
         else {
             return Ok(());
         };
+        let columns = missing.columns.join(", ");
         Err(CassieError::ForeignKeyViolation {
             table: collection.to_string(),
-            column: missing.column.clone(),
-            constraint: missing.constraint_name.clone().unwrap_or_else(|| {
-                crate::catalog::generated_constraint_name(
-                    collection,
-                    &missing.column,
-                    "FOREIGN KEY",
-                )
-            }),
+            constraint: missing.constraint_name.clone(),
             referenced_table: missing.referenced_table.as_str().into(),
-            referenced_column: missing.referenced_column.as_str().into(),
+            referenced_column: missing.referenced_columns.join(", ").into(),
             detail: Some(
                 format!(
                     "{} is not present in table \"{}\".",
-                    cassie_runtime::key_text(&missing.column, &[&missing.value]),
+                    cassie_runtime::key_text(&columns, &missing.values.iter().collect::<Vec<_>>()),
                     crate::catalog::local_name(&missing.referenced_table)
                 )
                 .into_boxed_str(),
             ),
+            column: columns,
         })
     }
+}
+
+/// References to one table that no index can prove.
+struct PendingReferences<'a> {
+    /// The lists of columns that they refer to.
+    columns: Vec<&'a [String]>,
+    /// The references by the position of their columns and their values.
+    keys: KeyedMap<(usize, crate::types::semantic::SemanticKey), Vec<usize>>,
+}
+
+impl<'a> PendingReferences<'a> {
+    fn position_of(&mut self, columns: &'a [String]) -> usize {
+        let known = self.columns.iter().position(|known| *known == columns);
+        known.unwrap_or_else(|| {
+            self.columns.push(columns);
+            self.columns.len() - 1
+        })
+    }
+}
+
+/// The match key of what `row` holds in `columns`. `None` when it lacks one.
+pub(crate) fn row_key(
+    schema: Option<&cassie_catalog::CollectionSchema>,
+    columns: &[impl AsRef<str>],
+    row: &serde_json::Value,
+) -> Option<crate::types::semantic::SemanticKey> {
+    let keys = columns
+        .iter()
+        .map(|column| {
+            let column = column.as_ref();
+            Some(column_value_key(schema, column, row.get(column)?))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(crate::types::semantic::SemanticKey::joined(keys))
 }
 
 /// The match key of a value stored in `column`: `numeric`, `real` and
@@ -384,6 +441,32 @@ pub(crate) fn stored_field_type(
         .into_iter()
         .find(|entry| entry.name == field)
         .map(|entry| entry.data_type)
+}
+
+pub(crate) fn stored_field_types(
+    catalog: &crate::catalog::Catalog,
+    table: &str,
+    fields: &[impl AsRef<str>],
+) -> Vec<Option<crate::types::DataType>> {
+    fields
+        .iter()
+        .map(|field| stored_field_type(catalog, table, field.as_ref()))
+        .collect()
+}
+
+/// The match key of what a referencing `row` holds in `fields`, in the `types`
+/// of the referenced columns. `None` when it lacks one of them.
+pub(crate) fn typed_row_key(
+    types: &[Option<crate::types::DataType>],
+    fields: &[impl AsRef<str>],
+    row: &serde_json::Value,
+) -> Option<crate::types::semantic::SemanticKey> {
+    let keys = types
+        .iter()
+        .zip(fields)
+        .map(|(data_type, field)| Some(key_for_type(data_type.as_ref(), row.get(field.as_ref())?)))
+        .collect::<Option<Vec<_>>>()?;
+    Some(crate::types::semantic::SemanticKey::joined(keys))
 }
 
 /// What a child's value is in the type of the column it refers to.

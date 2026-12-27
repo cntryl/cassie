@@ -37229,8 +37229,8 @@
       }
     },
     {
-      "id": "tests/compatibility/lifecycle/constraints/constraint_lifecycle.rs::should_reject_check_validation_without_mutating_catalog",
-      "name": "should_reject_check_validation_without_mutating_catalog",
+      "id": "tests/compatibility/lifecycle/constraints/constraint_lifecycle.rs::should_accept_validation_of_a_check_that_is_already_checked",
+      "name": "should_accept_validation_of_a_check_that_is_already_checked",
       "current_file": "tests/compatibility/lifecycle/constraints/constraint_lifecycle.rs",
       "line": 64,
       "end_line": 97,
@@ -37241,7 +37241,7 @@
       "instances": [
         {
           "suite": "compatibility",
-          "name": "compatibility::lifecycle::exclusion_constraints::constraint_lifecycle::should_reject_check_validation_without_mutating_catalog"
+          "name": "compatibility::lifecycle::exclusion_constraints::constraint_lifecycle::should_accept_validation_of_a_check_that_is_already_checked"
         }
       ],
       "attributes": [

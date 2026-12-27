@@ -388,6 +388,7 @@ fn is_void_function(function: &FunctionCall) -> bool {
         matches!(
             metadata.id,
             crate::sql::functions::FunctionId::AdvisoryWait
+                | crate::sql::functions::FunctionId::AdvisoryRelease
                 | crate::sql::functions::FunctionId::PgSleep
                 | crate::sql::functions::FunctionId::PgSleepFor
                 | crate::sql::functions::FunctionId::PgSleepUntil

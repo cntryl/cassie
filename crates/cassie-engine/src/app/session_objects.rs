@@ -78,6 +78,10 @@ impl Cassie {
                 }
                 command_result(statement.command_name(), call.controls)
             }
+            SessionObjectStatement::SetConstraints(constraints) => {
+                self.execute_set_constraints(session, constraints)?;
+                command_result(statement.command_name(), call.controls)
+            }
             SessionObjectStatement::LockTables(tables) => {
                 self.execute_lock_tables(session, tables, call.controls)
             }

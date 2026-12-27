@@ -339,6 +339,7 @@ pub(super) fn alter_table_drop_constraint(
     let Some(plan) = plan else {
         return Ok(());
     };
+    super::schema_foreign_keys::reject_referenced_composite_drop(cassie, table, name, &plan)?;
     // A foreign key depends on the primary key of a column that also has a
     // UNIQUE constraint, so only the latter can go.
     let mut depended = plan.constrained_unique_fields.clone();

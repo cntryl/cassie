@@ -77,12 +77,12 @@ pub(super) struct Preview<'a> {
 
 /// Whether `constraint` is a foreign key of `table` from or to its column `field`.
 pub(super) fn key_joins(constraint: &FieldConstraint, table: &str, field: &str) -> bool {
-    let referenced = constraint.references_field.as_deref() == Some(field)
+    let referenced = constraint.foreign_key_refers_to(field)
         && constraint
             .references_table
             .as_deref()
             .is_some_and(|parent| crate::catalog::name_matches(parent, table));
-    constraint.references_table.is_some() && (constraint.field == field || referenced)
+    constraint.foreign_key_uses(field) || referenced
 }
 
 /// Takes the CHECKs of `field` from `retyped`, which has the same records of it.
@@ -168,6 +168,7 @@ impl<'a> Preview<'a> {
         let mut keys = self.constraints.clone();
         keys.retain(|constraint| {
             constraint.references_table.is_some()
+                && !constraint.foreign_key_not_valid()
                 && !self
                     .kept_keys
                     .contains(&constraint.foreign_key_constraint_name(self.table))

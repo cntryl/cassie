@@ -96,12 +96,24 @@ impl Midge {
     ) -> Result<Option<DocumentRef>, CassieError> {
         let collection = self.canonical_collection_name(collection);
         let row_schema = self.row_schema(&collection)?;
-        if self.collection_uses_column_store(&collection)? {
-            let tx = self.begin_data_readonly_tx_for(&collection)?;
+        let column_store = self.collection_uses_column_store(&collection)?;
+        let tx = self.begin_data_readonly_tx_for(&collection)?;
+        self.document_from_tx(&tx, &collection, id, &row_schema, column_store)
+    }
+
+    pub(super) fn document_from_tx(
+        &self,
+        tx: &super::AdapterTransaction,
+        collection: &str,
+        id: &str,
+        row_schema: &RowSchema,
+        column_store: bool,
+    ) -> Result<Option<DocumentRef>, CassieError> {
+        if column_store {
             let Some(payload) =
-                Self::load_column_store_document_from_tx(&tx, &collection, id, &row_schema)?
+                Self::load_column_store_document_from_tx(tx, collection, id, row_schema)?
             else {
-                Self::reject_orphan_column_store_fields(&tx, &collection, id, &row_schema)?;
+                Self::reject_orphan_column_store_fields(tx, collection, id, row_schema)?;
                 return Ok(None);
             };
             return Ok(Some(DocumentRef {
@@ -110,21 +122,20 @@ impl Midge {
             }));
         }
 
-        let tx = self.begin_data_readonly_tx_for(&collection)?;
         let payload = match tx
             .get(&Self::row_key(row_schema.relation_id, id))
             .map_err(CassieError::from)?
         {
             Some(payload) => Some(payload),
             None => tx
-                .get(&Self::doc_key(&collection, id))
+                .get(&Self::doc_key(collection, id))
                 .map_err(CassieError::from)?,
         };
 
         let Some(payload) = payload else {
             return Ok(None);
         };
-        let payload = super::decode_row_with_hooks(&row_schema, &payload, &self.value_hooks())?;
+        let payload = super::decode_row_with_hooks(row_schema, &payload, &self.value_hooks())?;
 
         Ok(Some(DocumentRef {
             id: id.to_string(),

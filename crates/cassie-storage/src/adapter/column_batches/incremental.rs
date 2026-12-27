@@ -5,165 +5,162 @@ use super::{
     ColumnBatchSegmentMeta, IndexMeta, Midge, CURRENT_COLUMN_BATCH_METADATA_FORMAT_VERSION,
     CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION,
 };
-use crate::column_batch_format_v1::encode_manifest;
+use crate::adapter::AdapterTransaction;
+use crate::column_batch_format_v1::{decode_manifest, encode_manifest};
+use crate::row_blob::RowSchema;
 
-struct WorkingSegment {
-    metadata: ColumnBatchSegmentMeta,
-    rows: Option<Vec<ColumnBatchRow>>,
-    is_new: bool,
+mod segments;
+use segments::{
+    allocate_segment, compact_touched_ranges, split_oversized_segments, WorkingSegment,
+};
+
+pub(super) struct IncrementalWork {
+    manifest_read_bytes: usize,
+    chunk_reads: usize,
+    chunk_read_bytes: usize,
+    retired_keys: usize,
+    splits: usize,
+    compactions: usize,
+    encoded: Vec<storage_v1::EncodedSegment>,
 }
 
-impl WorkingSegment {
-    fn row_id_start(&self) -> Option<&str> {
-        self.rows
-            .as_ref()
-            .and_then(|rows| rows.first())
-            .map_or(self.metadata.row_id_start.as_deref(), |row| {
-                Some(row.row_id.as_str())
-            })
+impl IncrementalWork {
+    fn new(manifest_read_bytes: usize) -> Self {
+        Self {
+            manifest_read_bytes,
+            chunk_reads: 0,
+            chunk_read_bytes: 0,
+            retired_keys: 0,
+            splits: 0,
+            compactions: 0,
+            encoded: Vec::new(),
+        }
     }
+
+    fn load(
+        &mut self,
+        tx: &AdapterTransaction,
+        index: &IndexMeta,
+        segment: &ColumnBatchSegmentMeta,
+        fields: &BTreeSet<String>,
+    ) -> Result<Option<Vec<ColumnBatchRow>>, CassieError> {
+        let Ok(loaded) = storage_v1::load_segment(tx, index, segment, fields)? else {
+            return Ok(None);
+        };
+        self.chunk_reads = self.chunk_reads.saturating_add(loaded.chunks_read);
+        self.chunk_read_bytes = self.chunk_read_bytes.saturating_add(loaded.encoded_bytes);
+        Ok(Some(loaded.rows))
+    }
+
+    pub(super) fn record(self, midge: &Midge) {
+        let source_rows = self
+            .encoded
+            .iter()
+            .map(|segment| segment.metadata.row_count)
+            .sum();
+        if self.encoded.is_empty() {
+            midge.record_empty_column_batch_maintenance();
+        } else {
+            midge.record_column_batch_build(&self.encoded, false, self.splits, source_rows);
+        }
+        midge.record_column_batch_orphan_cleanup(self.retired_keys);
+        let mut metrics = midge.column_batch_operational_metrics.lock();
+        metrics.compactions = metrics
+            .compactions
+            .saturating_add(metric_count(self.compactions));
+        metrics.maintenance_manifest_read_bytes = metrics
+            .maintenance_manifest_read_bytes
+            .saturating_add(metric_count(self.manifest_read_bytes));
+        metrics.maintenance_chunk_reads = metrics
+            .maintenance_chunk_reads
+            .saturating_add(metric_count(self.chunk_reads));
+        metrics.maintenance_chunk_read_bytes = metrics
+            .maintenance_chunk_read_bytes
+            .saturating_add(metric_count(self.chunk_read_bytes));
+    }
+}
+
+fn metric_count(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
+}
+
+pub(super) struct ChangedRows<'a> {
+    pub(super) base_generation: u64,
+    pub(super) target_generation: u64,
+    pub(super) ids: &'a [String],
 }
 
 impl Midge {
-    pub(crate) fn refresh_column_batches_incrementally(
+    pub(super) fn stage_incremental_column_index(
         &self,
-        collection: &str,
-        target_generation: u64,
-        changed_ids: &[String],
-    ) -> Result<(), CassieError> {
-        let collection = self.canonical_collection_name(collection);
-        for index in self.visible_column_indexes(&collection)? {
-            let refreshed = !changed_ids.is_empty()
-                && self
-                    .try_refresh_column_batch_index(&index, target_generation, changed_ids)
-                    .unwrap_or(false);
-            if !refreshed {
-                self.rebuild_column_batches_for_index(&index)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn try_refresh_column_batch_index(
-        &self,
+        tx: &mut AdapterTransaction,
         index: &IndexMeta,
-        target_generation: u64,
-        changed_ids: &[String],
-    ) -> Result<bool, CassieError> {
-        let Some(metadata) = self.get_column_batch_metadata(&index.collection, &index.name)? else {
-            return Ok(false);
+        row_schema: &RowSchema,
+        changed: &ChangedRows<'_>,
+    ) -> Result<Option<IncrementalWork>, CassieError> {
+        let (relation_id, index_id) = Self::column_batch_storage_ids(index)?;
+        let manifest_key = Self::column_batch_metadata_key(relation_id, index_id);
+        let Some(raw) = tx.get(&manifest_key).map_err(CassieError::from)? else {
+            return Ok(None);
+        };
+        let Ok(metadata) = decode_manifest(&raw) else {
+            return Ok(None);
         };
         if metadata.metadata_format_version != CURRENT_COLUMN_BATCH_METADATA_FORMAT_VERSION
             || metadata.summary_format_version != CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION
-            || metadata.schema_version != self.row_schema(&index.collection)?.schema_version
-            || metadata.built_generation.checked_add(1) != Some(target_generation)
-            || metadata.segments.is_empty()
+            || metadata.collection != index.collection
+            || metadata.index_name != index.name
+            || index.relation_id() != Some(row_schema.relation_id)
+            || metadata.schema_version != row_schema.schema_version
+            || metadata.fields != index.normalized_fields()
+            || metadata.segment_size != super::column_index_segment_size(index)?
+            || metadata.built_generation != changed.base_generation
+            || super::validation::invalid_segment_manifest_reason(&metadata).is_some()
         {
-            return Ok(false);
-        }
-        let changed_ids = changed_ids
-            .iter()
-            .cloned()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        if changed_ids.is_empty() {
-            return Ok(false);
-        }
-        let mut changes_by_segment = BTreeMap::<usize, Vec<String>>::new();
-        for id in &changed_ids {
-            let position = segment_position(metadata.segments.as_slice(), id);
-            changes_by_segment
-                .entry(position)
-                .or_default()
-                .push(id.clone());
+            return Ok(None);
         }
 
-        let tx = self.begin_data_readonly_tx_for(&index.collection)?;
-        let all_fields = metadata.fields.iter().cloned().collect::<BTreeSet<_>>();
-        let mut segments = Vec::with_capacity(metadata.segments.len());
-        for (position, segment) in metadata.segments.iter().enumerate() {
-            let rows = if changes_by_segment.contains_key(&position) {
-                let Ok(loaded) = storage_v1::load_segment(&tx, index, segment, &all_fields)? else {
-                    return Ok(false);
-                };
-                Some(loaded.rows)
-            } else {
-                None
-            };
-            segments.push(WorkingSegment {
-                metadata: segment.clone(),
-                rows,
-                is_new: false,
-            });
-        }
-        drop(tx);
-
-        for (position, ids) in changes_by_segment {
-            let rows = segments[position]
-                .rows
-                .as_mut()
-                .expect("changed segment rows were loaded");
-            let mut rows_by_id = std::mem::take(rows)
-                .into_iter()
-                .map(|row| (row.row_id.clone(), row))
-                .collect::<BTreeMap<_, _>>();
-            for id in ids {
-                if let Some(document) = self.get_document(&index.collection, &id)? {
-                    rows_by_id.insert(
-                        id.clone(),
-                        ColumnBatchRow {
-                            row_id: id,
-                            values: column_values(&document.payload, &metadata.fields),
-                        },
-                    );
-                } else {
-                    rows_by_id.remove(&id);
-                }
-            }
-            *rows = rows_by_id.into_values().collect();
-        }
-        segments.retain(|segment| segment.rows.as_ref().is_none_or(|rows| !rows.is_empty()));
-        if segments.is_empty() {
-            return self.publish_empty_manifest(index, metadata, target_generation);
-        }
-        split_oversized_segments(
-            &mut segments,
-            metadata.segment_size,
-            metadata.next_segment_id,
-        )?;
-        segments.sort_by(|left, right| left.row_id_start().cmp(&right.row_id_start()));
-        publish_incremental_segments(self, index, metadata, target_generation, segments)
-    }
-
-    fn publish_empty_manifest(
-        &self,
-        index: &IndexMeta,
-        mut metadata: ColumnBatchMetadata,
-        target_generation: u64,
-    ) -> Result<bool, CassieError> {
-        metadata.manifest_revision = metadata
+        let mut work = IncrementalWork::new(raw.len());
+        let column_store = Self::load_collection_metadata_from_tx(tx, &index.collection)?
+            .is_some_and(|metadata| metadata.storage_mode.uses_column_store_storage());
+        let mut refresh = Refresh {
+            midge: self,
+            tx,
+            index,
+            row_schema,
+            column_store,
+            fields: metadata.fields.iter().cloned().collect(),
+            work: &mut work,
+        };
+        let mut next_segment_id = metadata.next_segment_id;
+        let Some(segments) =
+            refresh.update_segments(&metadata, changed.ids, &mut next_segment_id)?
+        else {
+            return Ok(None);
+        };
+        let published =
+            encode_changed_segments(segments, &metadata.fields, row_schema, &mut work.encoded)?;
+        let mut updated = metadata.clone();
+        updated.manifest_revision = metadata
             .manifest_revision
             .checked_add(1)
-            .ok_or_else(|| CassieError::ResourceLimit("manifest revision overflow".to_string()))?;
-        metadata.built_generation = target_generation;
-        metadata.source_row_count = 0;
-        metadata.segments.clear();
-        let (relation_id, index_id) = Self::column_batch_storage_ids(index)?;
-        let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
-        tx.set_conflict_policy(cntryl_midge::ConflictPolicy::AbortOnWriteConflict);
-        fence_generation(&mut tx, &index.collection, target_generation)?;
-        tx.put(
-            Self::column_batch_metadata_key(relation_id, index_id),
-            encode_manifest(&metadata)?,
-            None,
-        )
-        .map_err(CassieError::from)?;
-        tx.commit(self.write_options_buffered())
+            .ok_or_else(|| CassieError::ResourceLimit("manifest revision overflow".to_owned()))?;
+        updated.built_generation = changed.target_generation;
+        updated.next_segment_id = next_segment_id;
+        updated.source_row_count = published.iter().map(|segment| segment.row_count).sum();
+        updated.segments = published;
+        if tx.publishes_natively() {
+            tx.assert_value(manifest_key.clone(), Some(raw.to_vec()))
+                .map_err(CassieError::from)?;
+        }
+        for segment in &work.encoded {
+            storage_v1::write_segment(tx, relation_id, index_id, segment)?;
+        }
+        work.retired_keys =
+            retire_superseded_chunks(tx, relation_id, index_id, &metadata, &updated)?;
+        tx.put(manifest_key, encode_manifest(&updated)?, None)
             .map_err(CassieError::from)?;
-        self.record_empty_column_batch_maintenance();
-        let _ = self.garbage_collect_column_batch_revisions(index, &metadata);
-        Ok(true)
+        Ok(Some(work))
     }
 
     pub(super) fn garbage_collect_column_batch_revisions(
@@ -194,224 +191,185 @@ impl Midge {
         self.record_column_batch_orphan_cleanup(removed);
         Ok(removed)
     }
+}
 
-    fn compact_column_batch_index(
-        &self,
-        index: &IndexMeta,
+struct Refresh<'a> {
+    midge: &'a Midge,
+    tx: &'a AdapterTransaction,
+    index: &'a IndexMeta,
+    row_schema: &'a RowSchema,
+    column_store: bool,
+    fields: BTreeSet<String>,
+    work: &'a mut IncrementalWork,
+}
+
+impl Refresh<'_> {
+    fn update_segments(
+        &mut self,
         metadata: &ColumnBatchMetadata,
-    ) -> Result<bool, CassieError> {
-        let ideal_segments = metadata.source_row_count.div_ceil(metadata.segment_size);
-        if metadata.segments.len() <= ideal_segments.saturating_mul(2) {
-            return Ok(false);
+        changed_ids: &[String],
+        next_segment_id: &mut u64,
+    ) -> Result<Option<Vec<WorkingSegment>>, CassieError> {
+        let mut changes_by_segment = BTreeMap::<usize, Vec<&str>>::new();
+        for id in changed_ids {
+            let position = metadata.segments.partition_point(|segment| {
+                segment
+                    .row_id_end
+                    .as_deref()
+                    .is_some_and(|end| end <= id.as_str())
+            });
+            changes_by_segment.entry(position).or_default().push(id);
         }
-        let mut documents = self.scan_documents(&index.collection)?;
-        documents.sort_by(|left, right| left.id.cmp(&right.id));
-        let row_schema = self.row_schema(&index.collection)?;
-        let mut next_segment_id = metadata.next_segment_id;
-        let mut encoded = Vec::new();
-        for (position, chunk) in documents.chunks(metadata.segment_size).enumerate() {
-            let next_position = position
-                .checked_add(1)
-                .and_then(|position| position.checked_mul(metadata.segment_size))
-                .ok_or_else(|| {
-                    CassieError::ResourceLimit("column compaction range overflow".to_string())
-                })?;
-            let rows = storage_v1::rows_for_segment(chunk, metadata.fields.as_slice());
-            encoded.push(storage_v1::encode_segment(
-                next_segment_id,
-                1,
-                rows.as_slice(),
-                metadata.fields.as_slice(),
-                &row_schema,
-                documents
-                    .get(next_position)
-                    .map(|document| document.id.clone()),
-            )?);
-            next_segment_id = next_segment_id.checked_add(1).ok_or_else(|| {
-                CassieError::ResourceLimit("column segment id overflow".to_string())
-            })?;
-        }
-        let mut compacted = metadata.clone();
-        compacted.manifest_revision = compacted
-            .manifest_revision
-            .checked_add(1)
-            .ok_or_else(|| CassieError::ResourceLimit("manifest revision overflow".to_string()))?;
-        compacted.next_segment_id = next_segment_id;
-        compacted.segments = encoded
+
+        let mut segments = metadata
+            .segments
             .iter()
-            .map(|segment| segment.metadata.clone())
-            .collect();
-        let (relation_id, index_id) = Self::column_batch_storage_ids(index)?;
-        let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
-        tx.set_conflict_policy(cntryl_midge::ConflictPolicy::AbortOnWriteConflict);
-        fence_generation(&mut tx, &index.collection, metadata.built_generation)?;
-        for segment in &encoded {
-            storage_v1::write_segment(&mut tx, relation_id, index_id, segment)?;
+            .cloned()
+            .map(WorkingSegment::unchanged)
+            .collect::<Vec<_>>();
+        if segments.is_empty() {
+            let rows = self.refresh_rows(
+                Vec::new(),
+                changed_ids.iter().map(String::as_str),
+                &metadata.fields,
+            )?;
+            if !rows.is_empty() {
+                segments.push(WorkingSegment::new(
+                    allocate_segment(next_segment_id)?,
+                    rows,
+                ));
+            }
+        } else {
+            for (position, ids) in changes_by_segment {
+                let Some(segment) = segments.get_mut(position) else {
+                    return Ok(None);
+                };
+                let Some(previous) = segment.previous.as_ref() else {
+                    return Ok(None);
+                };
+                let Some(rows) = self
+                    .work
+                    .load(self.tx, self.index, previous, &self.fields)?
+                else {
+                    return Ok(None);
+                };
+                segment.rows = Some(self.refresh_rows(rows, ids.into_iter(), &metadata.fields)?);
+            }
+            segments.retain(|segment| segment.row_count() != 0);
+            if !compact_touched_ranges(&mut segments, metadata.segment_size, self)? {
+                return Ok(None);
+            }
         }
-        tx.put(
-            Self::column_batch_metadata_key(relation_id, index_id),
-            encode_manifest(&compacted)?,
-            None,
-        )
-        .map_err(CassieError::from)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
-        self.record_column_batch_compaction();
-        let _ = self.garbage_collect_column_batch_revisions(index, &compacted);
-        Ok(true)
+
+        self.work.splits =
+            split_oversized_segments(&mut segments, metadata.segment_size, next_segment_id)?;
+        Ok(Some(segments))
+    }
+
+    fn refresh_rows<'a>(
+        &self,
+        rows: Vec<ColumnBatchRow>,
+        ids: impl Iterator<Item = &'a str>,
+        fields: &[String],
+    ) -> Result<Vec<ColumnBatchRow>, CassieError> {
+        let mut rows = rows
+            .into_iter()
+            .map(|row| (row.row_id.clone(), row))
+            .collect::<BTreeMap<_, _>>();
+        for id in ids {
+            if let Some(document) = self.midge.document_from_tx(
+                self.tx,
+                &self.index.collection,
+                id,
+                self.row_schema,
+                self.column_store,
+            )? {
+                rows.insert(
+                    id.to_owned(),
+                    ColumnBatchRow {
+                        row_id: document.id,
+                        values: column_values(&document.payload, fields),
+                    },
+                );
+            } else {
+                rows.remove(id);
+            }
+        }
+        Ok(rows.into_values().collect())
     }
 }
 
-fn segment_position(segments: &[ColumnBatchSegmentMeta], id: &str) -> usize {
-    segments
-        .iter()
-        .position(|segment| segment.row_id_end.as_deref().is_none_or(|end| id < end))
-        .unwrap_or_else(|| segments.len().saturating_sub(1))
-}
-
-fn split_oversized_segments(
-    segments: &mut Vec<WorkingSegment>,
-    segment_size: usize,
-    mut next_segment_id: u64,
-) -> Result<(), CassieError> {
-    let maximum = segment_size
-        .checked_mul(2)
-        .ok_or_else(|| CassieError::ResourceLimit("column segment size overflow".to_string()))?;
-    let mut position = 0usize;
-    while position < segments.len() {
-        let oversized = segments[position]
-            .rows
-            .as_ref()
-            .is_some_and(|rows| rows.len() > maximum);
-        if !oversized {
-            position = position.saturating_add(1);
-            continue;
-        }
-        let rows = segments[position]
-            .rows
-            .as_mut()
-            .expect("oversized segment has loaded rows");
-        let right_rows = rows.split_off(rows.len() / 2);
-        let mut right_metadata = segments[position].metadata.clone();
-        right_metadata.segment_id = next_segment_id;
-        right_metadata.revision = 0;
-        next_segment_id = next_segment_id
-            .checked_add(1)
-            .ok_or_else(|| CassieError::ResourceLimit("column segment id overflow".to_string()))?;
-        segments.insert(
-            position.saturating_add(1),
-            WorkingSegment {
-                metadata: right_metadata,
-                rows: Some(right_rows),
-                is_new: true,
-            },
-        );
-    }
-    Ok(())
-}
-
-fn publish_incremental_segments(
-    midge: &Midge,
-    index: &IndexMeta,
-    mut metadata: ColumnBatchMetadata,
-    target_generation: u64,
+fn encode_changed_segments(
     segments: Vec<WorkingSegment>,
-) -> Result<bool, CassieError> {
-    let original_next_segment_id = metadata.next_segment_id;
-    let row_schema = midge.row_schema(&index.collection)?;
+    fields: &[String],
+    row_schema: &RowSchema,
+    encoded: &mut Vec<storage_v1::EncodedSegment>,
+) -> Result<Vec<ColumnBatchSegmentMeta>, CassieError> {
     let next_starts = segments
         .iter()
         .skip(1)
-        .map(|segment| segment.row_id_start().map(str::to_string))
+        .map(|segment| segment.row_id_start().map(str::to_owned))
         .chain(std::iter::once(None))
         .collect::<Vec<_>>();
-    let mut encoded = Vec::new();
     let mut published = Vec::with_capacity(segments.len());
-    for (mut segment, row_id_end) in segments.into_iter().zip(next_starts) {
-        if let Some(rows) = segment.rows.take() {
-            let revision = if segment.is_new {
-                1
-            } else {
-                segment.metadata.revision.checked_add(1).ok_or_else(|| {
-                    CassieError::ResourceLimit("column segment revision overflow".to_string())
-                })?
-            };
-            let encoded_segment = storage_v1::encode_segment(
-                segment.metadata.segment_id,
-                revision,
-                rows.as_slice(),
-                metadata.fields.as_slice(),
-                &row_schema,
-                row_id_end,
+    for (segment, row_id_end) in segments.into_iter().zip(next_starts) {
+        if let Some(rows) = segment.rows {
+            let revision = segment
+                .previous
+                .map_or(Some(1), |previous| previous.revision.checked_add(1))
+                .ok_or_else(|| {
+                    CassieError::ResourceLimit("column segment revision overflow".to_owned())
+                })?;
+            let replacement = storage_v1::encode_segment(
+                segment.id, revision, &rows, fields, row_schema, row_id_end,
             )?;
-            published.push(encoded_segment.metadata.clone());
-            encoded.push(encoded_segment);
-        } else {
-            segment.metadata.row_id_end = row_id_end;
-            published.push(segment.metadata);
+            published.push(replacement.metadata.clone());
+            encoded.push(replacement);
+        } else if let Some(mut previous) = segment.previous {
+            previous.row_id_end = row_id_end;
+            published.push(previous);
         }
     }
-    metadata.manifest_revision = metadata
-        .manifest_revision
-        .checked_add(1)
-        .ok_or_else(|| CassieError::ResourceLimit("manifest revision overflow".to_string()))?;
-    metadata.next_segment_id = published
-        .iter()
-        .map(|segment| segment.segment_id)
-        .max()
-        .map_or(0, |segment_id| segment_id.saturating_add(1));
-    metadata.built_generation = target_generation;
-    metadata.source_row_count = published.iter().map(|segment| segment.row_count).sum();
-    metadata.segments = published;
-    let splits = metadata
-        .segments
-        .iter()
-        .filter(|segment| segment.segment_id >= original_next_segment_id)
-        .count();
-
-    let (relation_id, index_id) = Midge::column_batch_storage_ids(index)?;
-    let mut tx = midge.begin_data_rw_tx_for(&index.collection)?;
-    tx.set_conflict_policy(cntryl_midge::ConflictPolicy::AbortOnWriteConflict);
-    fence_generation(&mut tx, &index.collection, target_generation)?;
-    for segment in &encoded {
-        storage_v1::write_segment(&mut tx, relation_id, index_id, segment)?;
-    }
-    tx.put(
-        Midge::column_batch_metadata_key(relation_id, index_id),
-        encode_manifest(&metadata)?,
-        None,
-    )
-    .map_err(CassieError::from)?;
-    tx.commit(midge.write_options_buffered())
-        .map_err(CassieError::from)?;
-    let maintenance_source_rows = encoded
-        .iter()
-        .map(|segment| segment.metadata.row_count)
-        .sum();
-    midge.record_column_batch_build(encoded.as_slice(), false, splits, maintenance_source_rows);
-    let _ = midge.garbage_collect_column_batch_revisions(index, &metadata);
-    let _ = midge.compact_column_batch_index(index, &metadata);
-    Ok(true)
+    Ok(published)
 }
 
-fn fence_generation(
-    tx: &mut crate::adapter::AdapterTransaction,
-    collection: &str,
-    target_generation: u64,
-) -> Result<(), CassieError> {
-    let key = Midge::collection_generation_key(collection);
-    let raw = tx
-        .get(&key)
-        .map_err(CassieError::from)?
-        .ok_or_else(|| CassieError::Execution("missing collection generation".to_string()))?;
-    let bytes: [u8; 8] = raw
-        .as_ref()
-        .try_into()
-        .map_err(|_| CassieError::Parse("invalid persisted collection generation".to_string()))?;
-    if u64::from_be_bytes(bytes) != target_generation {
-        return Err(CassieError::Execution(
-            "column batch maintenance generation changed".to_string(),
-        ));
+fn retire_superseded_chunks(
+    tx: &mut AdapterTransaction,
+    relation_id: u64,
+    index_id: u64,
+    old: &ColumnBatchMetadata,
+    new: &ColumnBatchMetadata,
+) -> Result<usize, CassieError> {
+    let retained = new
+        .segments
+        .iter()
+        .map(|segment| (segment.segment_id, segment.revision))
+        .collect::<BTreeSet<_>>();
+    let mut retired = 0usize;
+    for segment in &old.segments {
+        let id = segment.segment_id;
+        let revision = segment.revision;
+        if retained.contains(&(id, revision)) {
+            continue;
+        }
+        tx.delete(Midge::column_batch_row_ids_key(
+            relation_id,
+            index_id,
+            id,
+            revision,
+        ))
+        .map_err(CassieError::from)?;
+        for field in segment.field_chunks.keys() {
+            tx.delete(Midge::column_batch_field_key(
+                relation_id,
+                index_id,
+                id,
+                revision,
+                field,
+            ))
+            .map_err(CassieError::from)?;
+        }
+        retired = retired.saturating_add(1 + segment.field_chunks.len());
     }
-    tx.put(key, raw.to_vec(), None).map_err(CassieError::from)
+    Ok(retired)
 }

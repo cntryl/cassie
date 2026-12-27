@@ -179,6 +179,9 @@ struct ColumnBatchOperationalMetrics {
     compactions: u64,
     maintenance_bytes: u64,
     maintenance_source_rows: u64,
+    maintenance_manifest_read_bytes: u64,
+    maintenance_chunk_reads: u64,
+    maintenance_chunk_read_bytes: u64,
     orphan_revisions_cleaned: u64,
     write_amplification_buckets: [u64; 3],
 }

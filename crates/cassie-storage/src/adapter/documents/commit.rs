@@ -126,6 +126,9 @@ impl Midge {
                 collection,
                 generation,
                 reports.get(collection).map(|report| report.row_delta),
+                reports
+                    .get(collection)
+                    .map(|report| report.changed_ids.as_slice()),
                 (column_indexed.contains(collection), options.commit),
             )?;
             if options.record_rollup_maintenance_debt {

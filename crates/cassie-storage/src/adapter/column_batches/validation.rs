@@ -669,7 +669,7 @@ fn stored_fields(fields: &[String]) -> BTreeSet<String> {
         .collect()
 }
 
-fn invalid_segment_manifest_reason(
+pub(super) fn invalid_segment_manifest_reason(
     metadata: &ColumnBatchMetadata,
 ) -> Option<ColumnBatchScanFallbackReason> {
     if metadata.segments.iter().any(|segment| {

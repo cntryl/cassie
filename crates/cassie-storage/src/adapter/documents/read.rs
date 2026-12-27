@@ -260,6 +260,45 @@ impl Midge {
         })
     }
 
+    pub(in crate::adapter) fn scan_documents_from_tx(
+        &self,
+        tx: &crate::adapter::AdapterTransaction,
+        collection: &str,
+        row_schema: &RowSchema,
+    ) -> Result<Vec<DocumentRef>, CassieError> {
+        let column_store = Self::load_collection_metadata_from_tx(tx, collection)?
+            .is_some_and(|metadata| metadata.storage_mode.uses_column_store_storage());
+        let batch_size = 1_024;
+        let batches = if column_store {
+            self.scan_column_store_rows_batched(
+                tx,
+                ColumnStoreScanRequest {
+                    traversal: super::super::RowTraversal::from_limit(None),
+                    collection,
+                    row_schema,
+                    batch_size,
+                    projection: None,
+                    filter: None,
+                    limit: usize::MAX,
+                },
+            )?
+        } else {
+            self.scan_row_blobs_batched(RowBlobScanRequest {
+                collection,
+                row_schema,
+                tx,
+                batch_size,
+                projection: None,
+                filter: None,
+                include_historical_aliases: false,
+                limit: usize::MAX,
+                scan_started: Instant::now(),
+                row_decode: Duration::ZERO,
+            })?
+        };
+        Ok(batches.0.into_iter().flatten().collect())
+    }
+
     fn scan_row_blobs_batched(
         &self,
         request: RowBlobScanRequest<'_>,

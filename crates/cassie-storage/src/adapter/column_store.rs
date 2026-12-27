@@ -774,7 +774,7 @@ impl Midge {
         Self::save_collection_metadata_to_tx(tx, &renamed)
     }
 
-    fn collection_metadata_key(name: &str) -> Vec<u8> {
+    pub(super) fn collection_metadata_key(name: &str) -> Vec<u8> {
         key_encoding::collection_metadata_key(name)
     }
 

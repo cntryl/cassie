@@ -678,6 +678,7 @@ fn should_preserve_a_root_replaced_before_primary_debt_publication() {
         &collection,
         generation + 1,
         Some(0),
+        None,
         (false, options),
     )
     .unwrap();

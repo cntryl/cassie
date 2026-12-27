@@ -15,6 +15,7 @@ mod filters;
 mod incremental;
 #[cfg(test)]
 mod incremental_tests;
+mod maintenance;
 mod output;
 mod rebuild;
 #[cfg(test)]
@@ -718,6 +719,9 @@ impl Midge {
             "compactions": metrics.compactions,
             "maintenance_bytes": metrics.maintenance_bytes,
             "maintenance_source_rows": metrics.maintenance_source_rows,
+            "maintenance_manifest_read_bytes": metrics.maintenance_manifest_read_bytes,
+            "maintenance_chunk_reads": metrics.maintenance_chunk_reads,
+            "maintenance_chunk_read_bytes": metrics.maintenance_chunk_read_bytes,
             "orphan_revisions_cleaned": metrics.orphan_revisions_cleaned,
             "write_amplification_buckets": {
                 "one_segment": metrics.write_amplification_buckets[0],
@@ -725,11 +729,6 @@ impl Midge {
                 "more_than_two_segments": metrics.write_amplification_buckets[2],
             },
         })
-    }
-
-    fn record_column_batch_compaction(&self) {
-        let mut metrics = self.column_batch_operational_metrics.lock();
-        metrics.compactions = metrics.compactions.saturating_add(1);
     }
 }
 

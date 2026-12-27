@@ -657,6 +657,20 @@ The versions of a transaction's staged rows share every row that they have in co
 
 Time-series index records and column metadata and summaries are latest-only derived sidecars. Startup audits their version, generation, counts, checksums, and source membership as applicable and rebuilds the complete sidecar when state is missing, malformed, old, or inconsistent. Cassie does not read incompatible derived formats through a compatibility branch; authoritative Midge row records remain the recovery source.
 
+**Heap column index writes (#2050).** The row commit records up to 256 changed
+row IDs in a versioned column debt entry of at most 64 KiB. Contiguous commits
+merge that coverage while they share a relation and schema identity. Maintenance
+reads the previous manifest and the changed ranges. An eligible delete can merge
+its range with one adjacent range that fits the target segment size. Publication
+writes the replacements and deletes the exact superseded chunks in the same
+transaction, preserving chunks for readers with older snapshots. The transaction
+checks the source generation, schema, index definitions, previous manifests and
+observed debt before making the replacement set visible and clearing the debt.
+Missing or incompatible coverage, including old debt entries, uses an exact
+rebuild with the same generation and debt checks. Recovery still audits old orphan
+keys at startup. The column metrics report manifest bytes separately from chunk
+reads and chunk bytes on successful incremental publication.
+
 Adding, dropping or renaming a column leaves every full-text, time-series and vector index current. The startup repair of a time-series or `IVFFlat` sidecar is admitted against the query memory budget. A check or repair that the budget refuses does not stop startup: the index is left unused, so that queries read the rows, and `pg_catalog.pg_maintenance_debt` and a warning name it (`time_series_repair:<index>`, `ivfflat_repair:<column>`). Writes do not maintain a time-series index that is behind its table. Drop and create the index again to use it. A larger `CASSIE_QUERY_MEMORY_BUDGET_BYTES` does not help a large table: the repair is one transaction, and a transaction may hold at most 64 MiB. Every other repair error still stops startup. `RESTORE` checks the time-series indexes of an image in the same way: the data is restored, and an index that the budget refuses is left unused and named.
 
 **Heap column index startup (#2041).** Startup verifies each derived heap column index against one snapshot of its owning database family. It compares ordered source rows with one decoded segment at a time. The cursor has bounded read-ahead and decodes one source row at a time. The schema and manifest are charged separately. A valid checksum alone cannot prove equality to the heap. Unexpected active keys trigger repair. Obsolete revisions are removed in generation-fenced batches of at most 64 keys. The `column_batches.startup_validation` metrics report rows, segments and peak workspace charges. The Tier 5 `startup_column_validation` benchmark compares fixed-width fixtures at 1,000 and 100,000 rows.

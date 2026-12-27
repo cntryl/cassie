@@ -413,14 +413,62 @@ impl Midge {
 
         let mut index = index.clone();
         index.collection = self.canonical_collection_name(&index.collection);
-        let fields = index.normalized_fields();
-        let segment_size = column_index_segment_size(&index)?;
         let mut documents = self.scan_documents(&index.collection)?;
         documents.sort_by(|left, right| left.id.cmp(&right.id));
-
         let row_schema = self.row_schema(&index.collection)?;
-        let schema_version = row_schema.schema_version;
         let built_generation = self.collection_generation(&index.collection)?;
+        let (metadata, encoded_segments) = Self::encode_rebuilt_column_batches(
+            &index,
+            &documents,
+            &row_schema,
+            built_generation,
+            force_plain,
+        )?;
+        self.write_rebuilt_column_batches(&index, &metadata, &encoded_segments, target)?;
+        self.record_column_batch_build(&encoded_segments, true, 0, metadata.source_row_count);
+        Ok(metadata)
+    }
+
+    pub(super) fn stage_rebuilt_column_index(
+        tx: &mut crate::adapter::AdapterTransaction,
+        index: &IndexMeta,
+        documents: &[super::DocumentRef],
+        row_schema: &crate::row_blob::RowSchema,
+        built_generation: u64,
+    ) -> Result<Vec<storage_v1::EncodedSegment>, CassieError> {
+        let (metadata, encoded) = Self::encode_rebuilt_column_batches(
+            index,
+            documents,
+            row_schema,
+            built_generation,
+            false,
+        )?;
+        let (relation_id, index_id) = Self::column_batch_storage_ids(index)?;
+        let key = Self::column_batch_metadata_key(relation_id, index_id);
+        let old_manifest = tx.get(&key).map_err(CassieError::from)?;
+        if tx.publishes_natively() {
+            tx.assert_value(key.clone(), old_manifest.map(|raw| raw.to_vec()))
+                .map_err(CassieError::from)?;
+        }
+        Self::delete_keys_with_prefix(tx, Self::column_batch_index_prefix(relation_id, index_id))?;
+        for segment in &encoded {
+            storage_v1::write_segment(tx, relation_id, index_id, segment)?;
+        }
+        tx.put(key, encode_manifest(&metadata)?, None)
+            .map_err(CassieError::from)?;
+        Ok(encoded)
+    }
+
+    fn encode_rebuilt_column_batches(
+        index: &IndexMeta,
+        documents: &[super::DocumentRef],
+        row_schema: &crate::row_blob::RowSchema,
+        built_generation: u64,
+        force_plain: bool,
+    ) -> Result<(ColumnBatchMetadata, Vec<storage_v1::EncodedSegment>), CassieError> {
+        let fields = index.normalized_fields();
+        let segment_size = column_index_segment_size(index)?;
+        let schema_version = row_schema.schema_version;
         let source_row_count = documents.len();
         let mut encoded_segments = Vec::new();
         for (position, chunk) in documents.chunks(segment_size).enumerate() {
@@ -442,7 +490,7 @@ impl Midge {
                     1,
                     rows.as_slice(),
                     fields.as_slice(),
-                    &row_schema,
+                    row_schema,
                     row_id_end,
                 )?
             } else {
@@ -451,7 +499,7 @@ impl Midge {
                     1,
                     rows.as_slice(),
                     fields.as_slice(),
-                    &row_schema,
+                    row_schema,
                     row_id_end,
                 )?
             };
@@ -478,9 +526,7 @@ impl Midge {
             segment_size,
             segments,
         };
-        self.write_rebuilt_column_batches(&index, &metadata, &encoded_segments, target)?;
-        self.record_column_batch_build(encoded_segments.as_slice(), true, 0, source_row_count);
-        Ok(metadata)
+        Ok((metadata, encoded_segments))
     }
 
     fn write_rebuilt_column_batches(

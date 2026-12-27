@@ -2,7 +2,9 @@ use std::cell::Cell;
 
 use serde::{Deserialize, Serialize};
 
+mod column_debt;
 mod hash_debt;
+pub(super) use column_debt::ColumnChanges;
 pub(super) use hash_debt::ObservedHashDebt;
 
 #[cfg(feature = "replay-benchmark-observation")]
@@ -15,7 +17,7 @@ use super::{
     collect_scan, AdapterCommitError, AdapterTransaction, CassieError, Midge, Query,
 };
 
-const COLUMN_BATCH_ARTIFACT: &str = "column_batch";
+pub(super) const COLUMN_BATCH_ARTIFACT: &str = "column_batch";
 pub(super) const PROJECTION_HASH_ARTIFACT: &str = "projection_hash";
 pub(crate) const ROLLUP_ARTIFACT: &str = "rollup";
 pub(crate) const MATERIALIZED_PROJECTION_ARTIFACT: &str = "materialized_projection";
@@ -107,6 +109,7 @@ impl Midge {
         collection: &str,
         generation: u64,
         row_delta: Option<i64>,
+        changed_ids: Option<&[String]>,
         (has_column_index, commit): (bool, cntryl_midge::WriteOptions),
     ) -> Result<(), CassieError> {
         let native_buffered =
@@ -120,6 +123,8 @@ impl Midge {
             // Midge check every row of a large commit.
             tx.assert_expected_value(column_debt, &ExpectedStorageValue::Missing)
                 .map_err(CassieError::from)?;
+        } else if let (true, Some(ids)) = (has_column_index, changed_ids) {
+            Self::record_column_row_changes_in_tx(tx, collection, generation, ids)?;
         } else {
             Self::record_column_batch_maintenance_debt_in_tx(tx, collection, generation)?;
         }
@@ -241,37 +246,26 @@ impl Midge {
         let _source = super::commit_source::CommitSourceScope::enter(
             super::commit_source::CommitSource::ColumnMaintenance,
         );
-        let rebuild = check_column_batch_maintenance_failure_point().and_then(|()| {
-            changed_ids.map_or_else(
-                || {
-                    self.rebuild_column_batches_for_collection(collection)
-                        .map(|_| ())
-                },
-                |changed_ids| {
-                    self.refresh_column_batches_incrementally(
-                        collection,
-                        target_generation,
-                        changed_ids,
-                    )
-                },
-            )
-        });
-        if let Err(error) = rebuild {
+        let result = check_column_batch_maintenance_failure_point()
+            .and_then(|()| self.finish_column_batch_debt(collection, changed_ids.is_some()));
+        if let Err(ref error) = result {
+            if matches!(
+                error,
+                CassieError::Native(
+                    cntryl_midge::MidgeError::OutcomeUnknown(_)
+                        | cntryl_midge::MidgeError::WriteConflict(_)
+                )
+            ) {
+                return result;
+            }
             self.record_maintenance_failure(
                 collection,
                 COLUMN_BATCH_ARTIFACT,
                 target_generation,
-                &error,
+                error,
             )?;
-            return Err(error);
         }
-        self.clear_maintenance_debt_inner(
-            collection,
-            COLUMN_BATCH_ARTIFACT,
-            target_generation,
-            true,
-            None,
-        )
+        result
     }
 
     pub(super) fn complete_projection_hash_maintenance(
@@ -476,7 +470,12 @@ impl Midge {
             #[cfg(feature = "replay-benchmark-observation")]
             (artifact == PROJECTION_HASH_ARTIFACT).then_some(HashCommitStage::DebtFailure),
         );
-        let Some(encoded) = hash_debt::encode_failure(debt, previous.as_deref())? else {
+        let encoded = if artifact == COLUMN_BATCH_ARTIFACT {
+            column_debt::encode_failure(debt, previous.as_deref())?
+        } else {
+            hash_debt::encode_failure(debt, previous.as_deref())?
+        };
+        let Some(encoded) = encoded else {
             return Ok(());
         };
         tx.put(key, encoded, None).map_err(CassieError::from)?;

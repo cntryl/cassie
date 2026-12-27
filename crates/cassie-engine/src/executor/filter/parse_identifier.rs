@@ -53,13 +53,11 @@ fn quoted_identifier(input: &str) -> Result<(String, &str), &'static str> {
     let mut component = String::new();
     let mut chars = input.char_indices().peekable();
     while let Some((index, ch)) = chars.next() {
-        if ch == '"' {
-            if chars.next_if(|(_, next)| *next == '"').is_none() {
-                if component.is_empty() {
-                    return Err("Quoted identifier must not be empty.");
-                }
-                return Ok((component, &input[index + 1..]));
+        if ch == '"' && chars.next_if(|(_, next)| *next == '"').is_none() {
+            if component.is_empty() {
+                return Err("Quoted identifier must not be empty.");
             }
+            return Ok((component, &input[index + 1..]));
         }
         component.push(ch);
     }

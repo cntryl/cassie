@@ -302,56 +302,69 @@ fn should_preserve_a_root_replaced_before_terminal_hash_publication() {
 /// Refs #1630.
 #[test]
 fn should_batch_hash_changes_above_the_publication_limit() {
-    // Arrange
-    let (midge, collection, relation, _) = fixture();
-    let create_row = |id: String| DocumentWriteOp::Put {
-        id,
-        payload: serde_json::json!({"value": 1}),
-    };
-    midge
-        .apply_document_write_batch(
-            &collection,
-            (1..500).map(|i| create_row(format!("old-{i}"))).collect(),
-        )
-        .unwrap();
-    let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
-    options.refresh_after_commit = false;
-    let replace = |count: usize, prefix: &str| {
-        let old = midge.list_row_hashes(&collection).unwrap();
-        let mut writes = Vec::with_capacity(2 * count);
-        for (i, row) in old.into_iter().take(count).enumerate() {
-            writes.push(DocumentWriteOp::Delete { id: row.row_id });
-            writes.push(create_row(format!("{prefix}-{i}")));
-        }
-        let report = midge
-            .apply_document_write_batch_with_options(&collection, writes, &options)
+    for (obsolete, expected_commits) in [(998, 1), (999, 5)] {
+        // Arrange
+        let (midge, collection, relation, _) = fixture();
+        let old_range = midge.list_range_hashes(&collection).unwrap().remove(0);
+        let report = update_row(&midge, &collection).unwrap();
+        let expected = midge
+            .compute_expected_row_hash(&collection, "row", &serde_json::json!({"value": 2}))
             .unwrap();
-        assert_eq!(report.row_delta, 0);
+        let (live_key, _) = expected.stored_entry().unwrap();
+        assert!(read_key(&midge, &collection, &live_key).is_some());
+
+        // The primary write already maintained the live hash. Simulate a damaged
+        // hash set with that hash missing, obsolete hashes and one stale range.
+        let mut tx = midge.begin_data_rw_tx_for(&collection).unwrap();
+        tx.delete(live_key).unwrap();
+        for id in 0..obsolete {
+            let record = midge
+                .compute_expected_row_hash(
+                    &collection,
+                    &format!("obsolete-{id}"),
+                    &serde_json::json!({"value": 1}),
+                )
+                .unwrap();
+            let (key, value) = record.stored_entry().unwrap();
+            tx.put(key, value, None).unwrap();
+        }
+        tx.commit(midge.write_options_buffered()).unwrap();
+        let stored = midge
+            .raw_scan_prefix_for_collection(&collection, &Midge::row_hash_prefix(&collection))
+            .unwrap();
+        assert_eq!(stored.len(), obsolete);
+        assert!(read_key(&midge, &collection, &Midge::root_hash_key(&collection)).is_none());
+
+        // Act
         let (result, native) = crate::adapter::observe_native_commits(|| {
-            midge.refresh_replayable_sql_maintenance_after_commit(&collection, 0, &[], relation)
+            midge.refresh_replayable_sql_maintenance_after_commit(
+                &collection,
+                report.row_delta,
+                &report.changed_ids,
+                relation,
+            )
         });
+
+        // Assert
         result.unwrap();
-        native
-    };
-
-    // Act
-    // Both ranges change. Each replaced row contributes one deletion and one new hash.
-    let at_limit = replace(499, "next");
-    let over_limit = replace(500, "final");
-
-    // Assert
-    assert_eq!(at_limit.succeeded, 1, "{at_limit:?}");
-    assert_eq!(over_limit.succeeded, 5, "{over_limit:?}");
-    let hashes = midge.list_row_hashes(&collection).unwrap();
-    assert_eq!(hashes.len(), 500);
-    assert!(hashes.iter().all(|row| row.row_id.starts_with("final-")));
-    assert_eq!(
-        midge.root_hash(&collection).unwrap().unwrap().row_count,
-        500
-    );
-    assert!(!midge
-        .has_projection_hash_maintenance_debt(&collection)
-        .unwrap());
+        assert_eq!(
+            native.succeeded,
+            expected_commits,
+            "{} pending changes: {native:?}",
+            obsolete + 2
+        );
+        let hashes = midge.list_row_hashes(&collection).unwrap();
+        assert_eq!(hashes.len(), 1);
+        assert_eq!(hashes[0].row_id, "row");
+        assert_eq!(hashes[0].digest, expected.digest);
+        let ranges = midge.list_range_hashes(&collection).unwrap();
+        assert_eq!(ranges.len(), 1);
+        assert_ne!(ranges[0].digest, old_range.digest);
+        assert_eq!(midge.root_hash(&collection).unwrap().unwrap().row_count, 1);
+        assert!(!midge
+            .has_projection_hash_maintenance_debt(&collection)
+            .unwrap());
+    }
 }
 
 #[cfg(feature = "replay-benchmark-observation")]

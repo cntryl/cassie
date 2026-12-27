@@ -576,3 +576,45 @@ fn should_reject_a_new_label_added_to_an_existing_enum_in_the_copy_transaction()
         assert_eq!(count, 0);
     });
 }
+
+/// Refs #2546.
+#[test]
+fn should_limit_scalar_enum_restore_to_unfiltered_text_copy() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("copy_text_enum_scope").await;
+        let (client, connection) = server.connect().await;
+        client.batch_execute(ENUM_COPY_SETUP).await.unwrap();
+
+        // Act
+        let (where_tag, _, where_error, where_command) = copy_from_stdin(
+            &server,
+            "COPY copy_restore_enum FROM STDIN WHERE (label > 'high')",
+            b"1\tlow\n",
+        )
+        .await;
+        let (csv_tag, _, csv_error, csv_command) = copy_from_stdin(
+            &server,
+            "COPY copy_restore_enum FROM STDIN WITH (FORMAT csv)",
+            b"2,low\n",
+        )
+        .await;
+        let count: i64 = client
+            .query_one("SELECT count(*) FROM copy_restore_enum", &[])
+            .await
+            .unwrap()
+            .get(0);
+        drop(client);
+        server.shutdown(connection).await;
+
+        // Assert
+        assert_eq!(where_tag, b'G');
+        assert_eq!(where_error.as_deref(), Some("0A000"));
+        assert_eq!(where_command, None);
+        assert_eq!(csv_tag, b'G');
+        assert_eq!(csv_error.as_deref(), Some("0A000"));
+        assert_eq!(csv_command, None);
+        assert_eq!(count, 0);
+    });
+}

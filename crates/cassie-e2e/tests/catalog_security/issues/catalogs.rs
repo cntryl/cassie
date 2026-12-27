@@ -47,6 +47,7 @@ fn should_validate_restore_owner_confirmation_targets() {
         sql("ALTER TABLE public.raw OWNER TO restore_reader").fails("0A000"),
         sql("ALTER VIEW public.raw_v OWNER TO restore_reader").fails("0A000"),
         sql("ALTER SEQUENCE public.probe_seq OWNER TO restore_reader").fails("0A000"),
+        sql("ALTER TABLE IF EXISTS public.probe_seq OWNER TO restore_reader").fails("0A000"),
         sql("ALTER VIEW IF EXISTS public.raw OWNER TO root").fails("42809"),
         sql("ALTER SEQUENCE IF EXISTS public.raw OWNER TO root").fails("42809"),
         sql("ALTER TABLE public.absent OWNER TO root").fails("42P01"),
@@ -62,6 +63,12 @@ fn should_validate_restore_owner_confirmation_targets() {
             .logged_in_as("restore_reader")
             .fails("42501"),
         on("reader", "ALTER SEQUENCE public.probe_seq OWNER TO root")
+            .logged_in_as("restore_reader")
+            .fails("42501"),
+        on("reader", "CREATE TEMP TABLE private_owner_check (id INT)")
+            .logged_in_as("restore_reader")
+            .completes("CREATE TABLE"),
+        on("reader", "ALTER TABLE private_owner_check OWNER TO root")
             .logged_in_as("restore_reader")
             .fails("42501"),
     ];

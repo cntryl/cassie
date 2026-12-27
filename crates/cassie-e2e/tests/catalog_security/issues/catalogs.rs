@@ -672,3 +672,26 @@ fn should_return_type_names_with_their_modifiers_from_format_type() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2546.
+#[test]
+fn should_filter_relation_options_as_text_arrays_for_pg_dump() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE dump_opts (id INT)",
+        "CREATE INDEX dump_opts_idx ON dump_opts (id) WITH (fillfactor = 81)",
+    ]);
+    let script = [sql(
+        "SELECT array_remove(array_remove(c.reloptions, 'check_option=local'), \
+                'check_option=cascaded')::text \
+         FROM pg_catalog.pg_class c WHERE c.relname IN ('dump_opts', 'dump_opts_idx') \
+         ORDER BY c.relname",
+    )
+    .returns(&["NULL", "{fillfactor=81}"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

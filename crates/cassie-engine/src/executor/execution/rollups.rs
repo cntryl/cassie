@@ -944,14 +944,6 @@ fn stable_rollup_row_id(
     row_identity::stable_row_id(meta, payload).map_err(QueryError::General)
 }
 
-fn stable_group_row_id(
-    meta: &RollupMeta,
-    bucket_seconds: i64,
-    partition: &str,
-) -> Result<String, QueryError> {
-    row_identity::stable_group_row_id(meta, bucket_seconds, partition).map_err(QueryError::General)
-}
-
 fn value_to_json(value: Value) -> Result<serde_json::Value, QueryError> {
     match value {
         Value::Null => Ok(serde_json::Value::Null),

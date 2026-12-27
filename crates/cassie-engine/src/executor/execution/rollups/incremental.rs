@@ -1,4 +1,5 @@
 use cassie_storage::adapter::QueryStorageRequest;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::mem::size_of;
 
@@ -124,23 +125,19 @@ fn try_refresh_rollup_inner(
 }
 
 fn matching_index(cassie: &Cassie, meta: &RollupMeta) -> Option<crate::catalog::IndexMeta> {
-    if !meta.bucket_width.trim().eq_ignore_ascii_case("1 day")
-        || meta.origin.is_some()
-        || meta.filter_expr.is_some()
-        || meta.group_keys.len() != 1
-    {
+    let width = bucket_seconds(meta)?;
+    if meta.origin.is_some() || meta.filter_expr.is_some() {
         return None;
     }
-    let group_key = &meta.group_keys[0];
+    match (width, meta.group_keys.len()) {
+        (maintenance::DAILY_BUCKET_SECONDS, 1) | (3_600, 1 | 2) => {}
+        _ => return None,
+    }
     let schema = cassie.midge.collection_schema(&meta.source_collection)?;
     let timestamp = schema
         .fields
         .iter()
         .find(|field| field.name.eq_ignore_ascii_case(&meta.timestamp_field))?;
-    let partition = schema
-        .fields
-        .iter()
-        .find(|field| field.name.eq_ignore_ascii_case(group_key))?;
     // NOT NULL is a catalog constraint; the stored field schema stays nullable.
     let not_null = cassie.catalog.not_null_fields(&meta.source_collection);
     let is_not_null = |name: &str| {
@@ -154,8 +151,13 @@ fn matching_index(cassie: &Cassie, meta: &RollupMeta) -> Option<crate::catalog::
             DataType::Timestamp
                 | DataType::Extended(crate::types::extended::ExtendedType::TimestampTz { .. })
         )
-        || !is_not_null(&partition.name)
-        || !matches!(&partition.data_type, DataType::Text)
+        || !meta.group_keys.iter().all(|group_key| {
+            schema.fields.iter().any(|field| {
+                field.name.eq_ignore_ascii_case(group_key)
+                    && is_not_null(&field.name)
+                    && field.data_type == DataType::Text
+            })
+        })
     {
         return None;
     }
@@ -166,15 +168,27 @@ fn matching_index(cassie: &Cassie, meta: &RollupMeta) -> Option<crate::catalog::
         .find(|index| {
             index.kind == IndexKind::TimeSeries
                 && index.field.eq_ignore_ascii_case(&meta.timestamp_field)
-                && index
-                    .options
-                    .get("bucket_width")
-                    .is_some_and(|width| width.trim().eq_ignore_ascii_case("1 day"))
-                && index
-                    .options
-                    .get("partition_by")
-                    .is_some_and(|partition| partition.trim().eq_ignore_ascii_case(group_key))
+                && index.options.get("bucket_width").is_some_and(|width| {
+                    width.trim().eq_ignore_ascii_case(meta.bucket_width.trim())
+                })
+                && index.options.get("partition_by").is_some_and(|partition| {
+                    let groups = partition.split(',').map(str::trim);
+                    groups.count() == meta.group_keys.len()
+                        && partition
+                            .split(',')
+                            .zip(&meta.group_keys)
+                            .all(|(actual, expected)| actual.trim().eq_ignore_ascii_case(expected))
+                })
         })
+}
+
+fn bucket_seconds(meta: &RollupMeta) -> Option<i64> {
+    let width = meta.bucket_width.trim();
+    if width.eq_ignore_ascii_case("1 day") {
+        Some(maintenance::DAILY_BUCKET_SECONDS)
+    } else {
+        width.eq_ignore_ascii_case("1 hour").then_some(3_600)
+    }
 }
 
 fn supported_aggregates(cassie: &Cassie, meta: &RollupMeta) -> Option<Vec<AggregateSpec>> {
@@ -194,10 +208,14 @@ fn supported_aggregates(cassie: &Cassie, meta: &RollupMeta) -> Option<Vec<Aggreg
     // The bounded accumulator stores sums in i64, while sum(bigint) is
     // numeric and can exceed i64 even when every source row is in range.
     if aggregates.iter().any(|aggregate| {
-        matches!(&aggregate.kind, AggregateKind::Sum(column)
-        if schema.fields.iter().any(|field| {
-            field.name.eq_ignore_ascii_case(column) && field.data_type == DataType::BigInt
-        }))
+        matches!(
+            &aggregate.kind,
+            AggregateKind::Min(_) | AggregateKind::Max(_)
+        ) && bucket_seconds(meta) != Some(maintenance::DAILY_BUCKET_SECONDS)
+            || matches!(&aggregate.kind, AggregateKind::Sum(column)
+            if schema.fields.iter().any(|field| {
+                field.name.eq_ignore_ascii_case(column) && field.data_type == DataType::BigInt
+            }))
     }) {
         return None;
     }
@@ -208,29 +226,32 @@ fn affected_groups(
     report: &RollupSourceChangeReport,
     meta: &RollupMeta,
 ) -> Option<maintenance::AffectedGroups> {
-    let group_key = &meta.group_keys[0];
+    let width = bucket_seconds(meta)?;
     let changes = report.rows.iter().map(|row| GroupChange {
         before: row.before.as_ref(),
         after: row.after.as_ref(),
     });
-    maintenance::affected_groups(changes, |payload| {
-        group_for_payload(payload, &meta.timestamp_field, group_key)
-    })
-    .ok()
+    maintenance::affected_groups(changes, |payload| group_for_payload(payload, meta, width)).ok()
 }
 
 fn group_for_payload(
     payload: &serde_json::Map<String, serde_json::Value>,
-    timestamp_field: &str,
-    group_key: &str,
+    meta: &RollupMeta,
+    width: i64,
 ) -> Option<GroupKey> {
-    let timestamp = payload.get(timestamp_field)?.as_str()?;
-    let partition = payload.get(group_key)?.as_str()?;
+    let timestamp = payload.get(&meta.timestamp_field)?.as_str()?;
     let timestamp = parse_timestamp_utc(timestamp).ok()?;
-    Some(maintenance::group_key(
-        timestamp.unix_timestamp(),
-        partition.to_owned(),
-    ))
+    let value = |field: &String| payload.get(field)?.as_str().map(str::to_owned);
+    let (partition, second_partition) = match meta.group_keys.as_slice() {
+        [first] => (value(first)?, None),
+        [first, second] => (value(first)?, Some(value(second)?)),
+        _ => return None,
+    };
+    Some(GroupKey {
+        bucket_seconds: timestamp.unix_timestamp().div_euclid(width) * width,
+        partition,
+        second_partition,
+    })
 }
 
 enum RecomputedGroup {
@@ -352,7 +373,7 @@ fn recompute_group(
     }
     let operation = if documents.is_empty() {
         if prior > 0 {
-            let id = super::stable_group_row_id(meta, group.bucket_seconds, &group.partition)?;
+            let id = group_row_id(meta, group)?;
             operation_memory.try_grow(id.capacity())?;
             Some(DocumentWriteOp::Delete { id })
         } else {
@@ -423,14 +444,14 @@ fn publish_selected_groups(
     );
     options.data_database = Some(database);
     options.additional_data_writes.push((key, Some(value)));
-    cassie
+    let report = cassie
         .midge
         .apply_document_write_batch_with_options(&meta.output_collection, operations, &options)
         .map_err(QueryError::from)?;
     cassie.catalog.register_rollup(updated);
     cassie
-        .refresh_cardinality_stats(&meta.output_collection)
-        .map_err(QueryError::from)?;
+        .catalog
+        .adjust_row_cardinality(&meta.output_collection, report.row_delta);
     cassie.runtime.record_rollup_refresh(meta.name.clone());
     Ok(Attempt::Refreshed(group_snapshots))
 }
@@ -441,7 +462,7 @@ fn prior_group_count(
     group: &GroupKey,
     aggregates: &[AggregateSpec],
 ) -> Result<Option<i64>, QueryError> {
-    let id = super::stable_group_row_id(meta, group.bucket_seconds, &group.partition)?;
+    let id = group_row_id(meta, group)?;
     let Some(document) = cassie
         .midge
         .get_document(&meta.output_collection, &id)
@@ -460,6 +481,22 @@ fn prior_group_count(
         .and_then(serde_json::Value::as_i64))
 }
 
+fn group_row_id(meta: &RollupMeta, group: &GroupKey) -> Result<String, QueryError> {
+    cassie_maintenance::rollups::row_identity::stable_group_values_row_id(
+        meta,
+        group.bucket_seconds,
+        group.values(),
+    )
+    .map_err(QueryError::General)
+}
+
+fn physical_partition(group: &GroupKey) -> Cow<'_, str> {
+    group.second_partition.as_ref().map_or_else(
+        || Cow::Borrowed(group.partition.as_str()),
+        |second| Cow::Owned(format!("{}\u{1f}{second}", group.partition)),
+    )
+}
+
 fn scan_selected_group(
     cassie: &Cassie,
     index: &crate::catalog::IndexMeta,
@@ -469,13 +506,13 @@ fn scan_selected_group(
 ) -> Result<SelectedGroupScan, QueryError> {
     let upper = group
         .bucket_seconds
-        .checked_add(maintenance::DAILY_BUCKET_SECONDS)
+        .checked_add(bucket_seconds(meta).expect("matched fixed UTC bucket"))
         .ok_or_else(|| QueryError::General("rollup bucket upper bound overflow".to_string()))?;
     let (hits, scan_memory) = match cassie
         .midge
         .scan_time_series_index_controlled(
             index,
-            Some(&group.partition),
+            Some(&physical_partition(group)),
             Some(group.bucket_seconds),
             Some(upper),
             &controls.storage_request(),
@@ -487,7 +524,8 @@ fn scan_selected_group(
             return Ok(SelectedGroupScan::Fallback(reason));
         }
     };
-    let mut fields = BTreeSet::from([meta.timestamp_field.clone(), meta.group_keys[0].clone()]);
+    let mut fields = BTreeSet::from([meta.timestamp_field.clone()]);
+    fields.extend(meta.group_keys.iter().cloned());
     for aggregate in &meta.aggregates {
         let Expr::Function(function) = crate::sql::parser::parse_expression(&aggregate.expression)
             .map_err(|error| QueryError::General(error.to_string()))?
@@ -511,7 +549,19 @@ fn scan_selected_group(
         )
         .map_err(QueryError::from)?
     {
-        ControlledTimeSeriesDocumentScanOutcome::Native(report) => {
+        ControlledTimeSeriesDocumentScanOutcome::Native(mut report) => {
+            report.documents.retain(|document| {
+                meta.group_keys
+                    .iter()
+                    .zip(group.values())
+                    .all(|(key, value)| {
+                        document
+                            .payload
+                            .get(key)
+                            .and_then(serde_json::Value::as_str)
+                            == Some(value)
+                    })
+            });
             let mut memory = scan_memory;
             memory.push(report.memory);
             Ok(SelectedGroupScan::Documents(report.documents, memory))
@@ -544,7 +594,7 @@ fn snapshot_group(group: &GroupKey) -> Result<RollupGroupSnapshot, QueryError> {
         .format(&time::format_description::well_known::Rfc3339)
         .map_err(|error| QueryError::General(error.to_string()))?;
     Ok(RollupGroupSnapshot {
-        device: group.partition.clone(),
+        device: physical_partition(group).into_owned(),
         bucket,
     })
 }

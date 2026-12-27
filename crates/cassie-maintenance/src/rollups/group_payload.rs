@@ -27,10 +27,9 @@ pub fn aggregate_group_payload<T>(
     let bucket = bucket_timestamp(group.bucket_seconds)?;
     let mut payload = serde_json::Map::new();
     payload.insert(meta.bucket_expr.clone(), serde_json::Value::String(bucket));
-    payload.insert(
-        meta.group_keys[0].clone(),
-        serde_json::Value::String(group.partition.clone()),
-    );
+    for (key, value) in meta.group_keys.iter().zip(group.values()) {
+        payload.insert(key.clone(), serde_json::Value::String(value.to_owned()));
+    }
     let count = i64::try_from(rows.len()).map_err(|_| "rollup count exceeds int8".to_string())?;
     let mut values = AggregateAccumulator::new(aggregates, count);
     for (index, aggregate) in aggregates.iter().enumerate() {

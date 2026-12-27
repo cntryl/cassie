@@ -116,13 +116,22 @@ pub fn fallback_reason(check: RefreshCheck) -> Option<FallbackReason> {
     }
 }
 
-/// One day/partition pair affected by a source change.
+/// One fixed UTC bucket and complete grouping tuple affected by a source change.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GroupKey {
-    /// Inclusive start of the UTC day, in Unix seconds.
+    /// Inclusive start of the bucket, in Unix seconds.
     pub bucket_seconds: i64,
-    /// Partition value copied from the changed source row.
+    /// First grouping value copied from the changed source row.
     pub partition: String,
+    /// Second grouping value, when the rollup has a composite partition.
+    pub second_partition: Option<String>,
+}
+
+impl GroupKey {
+    /// Group components in rollup definition order.
+    pub fn values(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.partition.as_str()).chain(self.second_partition.as_deref())
+    }
 }
 
 /// Before and after images of one changed row. The caller can borrow both
@@ -353,6 +362,7 @@ pub fn group_key(unix_seconds: i64, partition: String) -> GroupKey {
     GroupKey {
         bucket_seconds: daily_bucket_start(unix_seconds),
         partition,
+        second_partition: None,
     }
 }
 
@@ -452,6 +462,9 @@ fn add_group_delta(
         }
         let added_bytes = size_of::<GroupKey>()
             .checked_add(group.partition.capacity())
+            .and_then(|bytes| {
+                bytes.checked_add(group.second_partition.as_ref().map_or(0, String::capacity))
+            })
             .and_then(|bytes| bytes.checked_add(size_of::<i64>()))
             .and_then(|bytes| bytes.checked_add(3 * size_of::<usize>()))
             .ok_or(AffectedGroupError::InvalidOrOverLimit)?;
@@ -508,6 +521,7 @@ mod tests {
         let group = GroupKey {
             bucket_seconds: 1_767_225_600,
             partition: "device-1".to_owned(),
+            second_partition: None,
         };
         let changes = [GroupChange {
             before: Some(group.clone()),

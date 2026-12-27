@@ -50,16 +50,33 @@ pub fn stable_group_row_id(
     bucket_seconds: i64,
     partition: &str,
 ) -> Result<String, String> {
+    stable_group_values_row_id(meta, bucket_seconds, std::iter::once(partition))
+}
+
+/// Derives the stable row id for a bucket and its complete group tuple.
+/// # Errors
+/// Returns a message when the bucket cannot be formatted or the tuple does
+/// not supply the definition's group keys.
+pub fn stable_group_values_row_id<'a>(
+    meta: &RollupMeta,
+    bucket_seconds: i64,
+    mut partitions: impl Iterator<Item = &'a str>,
+) -> Result<String, String> {
     let bucket = bucket_timestamp(bucket_seconds)?;
     let mut payload = serde_json::Map::new();
     payload.insert(meta.bucket_expr.clone(), serde_json::Value::String(bucket));
-    let Some(group_key) = meta.group_keys.first() else {
-        return Err("incremental rollup has no group key".to_string());
-    };
-    payload.insert(
-        group_key.clone(),
-        serde_json::Value::String(partition.to_owned()),
-    );
+    let invalid_tuple =
+        || "incremental rollup group identity does not match its definition".to_string();
+    if meta.group_keys.is_empty() {
+        return Err(invalid_tuple());
+    }
+    for key in &meta.group_keys {
+        let value = partitions.next().ok_or_else(invalid_tuple)?;
+        payload.insert(key.clone(), serde_json::Value::String(value.to_owned()));
+    }
+    if partitions.next().is_some() {
+        return Err(invalid_tuple());
+    }
     stable_row_id(meta, &serde_json::Value::Object(payload))
 }
 

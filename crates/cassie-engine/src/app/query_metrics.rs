@@ -1,5 +1,6 @@
 use super::query_explain::{
     QueryPlanAnalyze, QueryPlanAnalyzeDiagnostics, QueryPlanOperatorActual,
+    QueryPlanOrderedJoinWork,
 };
 use crate::app::RuntimeFeedbackObservation;
 use cassie_runtime::controls::StatementReadCounts;
@@ -88,10 +89,37 @@ pub(crate) struct ExplainAnalyzeReport {
     pub(crate) result: QueryResult,
     pub(crate) elapsed_ms: u128,
     pub(crate) deltas: ExplainAnalyzeDeltas,
-    /// Column vector reader work of the statement.
+    /// Runtime-wide column vector reader work during the execution window.
     pub(crate) vector: cassie_storage::adapter::ColumnVectorReadSnapshot,
     pub(crate) column_vector_top_k: bool,
     pub(crate) reads: StatementReadCounts,
+}
+
+const STATEMENT_TIME_SCOPE: &str = "statement";
+const RUNTIME_WINDOW_SCOPE: &str = "runtime_window";
+const ORDERED_JOIN_OPERATOR: &str = "ordered_index_nested_loop";
+
+impl ExplainAnalyzeReport {
+    fn operator_actual_counts_scope(&self) -> &'static str {
+        if self.ordered_join.is_some() {
+            "ordered_join_legacy_mapping"
+        } else {
+            "plan_estimate_and_statement"
+        }
+    }
+
+    fn observed_operator_work(&self) -> Option<QueryPlanOrderedJoinWork> {
+        self.ordered_join.map(|counts| QueryPlanOrderedJoinWork {
+            operator: ORDERED_JOIN_OPERATOR,
+            order_index_entries: counts.order_index_entries,
+            order_rows: counts.order_rows,
+            dimension_probes: counts.dimension_probes,
+            dimension_base_fetches: counts.dimension_base_fetches,
+            intermediate_rows: counts.intermediate_rows,
+            fully_joined_rows: counts.fully_joined_rows,
+            joined_rows: counts.joined_rows,
+        })
+    }
 }
 
 pub(crate) struct ExplainAnalyzeDeltas {
@@ -111,7 +139,7 @@ pub(crate) struct ExplainAnalyzeDeltas {
     pub(crate) operator_switch_fallbacks: u64,
 }
 
-/// Counted graph reads of one statement.
+/// Runtime-wide graph read changes during the analyzed execution.
 pub(crate) struct GraphReadDeltas {
     pub(crate) index_entries: u64,
     pub(crate) row_fetches: u64,
@@ -311,6 +339,7 @@ pub(crate) fn append_explain_analyze(
             report.vector.row_documents_built,
         ))
     })?;
+    append_measurement_scopes(plan, report, controls)?;
     append_observed_reads(plan, report.reads, controls)?;
     if let Some(reason) = controls.hybrid_fallback() {
         plan.try_append(controls, |allocation| {
@@ -341,6 +370,29 @@ pub(crate) fn append_explain_analyze(
                 " actual_join_strategy=ordered_index_nested_loop order_index_entries={} order_entries_skipped={} order_rows={} order_base_fetches=0 dimension_probes={} dimension_base_fetches={} intermediate_rows={} joined_rows={}",
                 counts.order_index_entries, counts.order_index_entries.saturating_sub(counts.order_rows), counts.order_rows,
                 counts.dimension_probes, counts.dimension_base_fetches, counts.intermediate_rows, counts.joined_rows,
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+fn append_measurement_scopes(
+    plan: &mut super::query_explain::PlanText,
+    report: &ExplainAnalyzeReport,
+    controls: &cassie_runtime::controls::QueryExecutionControls,
+) -> Result<(), CassieError> {
+    plan.try_append(controls, |allocation| {
+        allocation.format(format_args!(
+            " operator_actual_counts_scope={} operator_elapsed_scope={STATEMENT_TIME_SCOPE} runtime_diagnostics_scope={RUNTIME_WINDOW_SCOPE}",
+            report.operator_actual_counts_scope(),
+        ))
+    })?;
+    if let Some(work) = report.observed_operator_work() {
+        plan.try_append(controls, |allocation| {
+            allocation.format(format_args!(
+                " observed_operator_work={}:order_index_entries:{},order_rows:{},dimension_probes:{},dimension_base_fetches:{},intermediate_rows:{},fully_joined_rows:{},joined_rows:{}",
+                work.operator, work.order_index_entries, work.order_rows, work.dimension_probes,
+                work.dimension_base_fetches, work.intermediate_rows, work.fully_joined_rows, work.joined_rows,
             ))
         })?;
     }
@@ -423,6 +475,10 @@ pub(crate) fn structured_analyze(
         actual_rows: report.result.row_count(),
         actual_ms: report.elapsed_ms,
         operator_actuals,
+        operator_actual_counts_scope: report.operator_actual_counts_scope(),
+        operator_elapsed_scope: STATEMENT_TIME_SCOPE,
+        runtime_diagnostics_scope: RUNTIME_WINDOW_SCOPE,
+        observed_operator_work: report.observed_operator_work(),
         diagnostics: structured_analyze_diagnostics(report),
         source_read: report.reads.source(),
         typed_aggregate: report.reads.typed_aggregate,

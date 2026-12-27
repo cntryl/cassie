@@ -111,10 +111,29 @@ pub struct QueryPlanAnalyze {
     pub actual_rows: usize,
     pub actual_ms: u128,
     pub operator_actuals: Vec<QueryPlanOperatorActual>,
+    pub operator_actual_counts_scope: &'static str,
+    pub operator_elapsed_scope: &'static str,
+    pub runtime_diagnostics_scope: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed_operator_work: Option<QueryPlanOrderedJoinWork>,
     pub diagnostics: QueryPlanAnalyzeDiagnostics,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_read: Option<cassie_runtime::controls::ObservedSourceRead>,
     pub typed_aggregate: cassie_runtime::controls::TypedAggregateCounts,
+}
+
+/// Work attributed to the ordered join as a whole, independent of legacy
+/// per-node row estimates and statement totals.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct QueryPlanOrderedJoinWork {
+    pub operator: &'static str,
+    pub order_index_entries: usize,
+    pub order_rows: usize,
+    pub dimension_probes: usize,
+    pub dimension_base_fetches: usize,
+    pub intermediate_rows: usize,
+    pub fully_joined_rows: usize,
+    pub joined_rows: usize,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]

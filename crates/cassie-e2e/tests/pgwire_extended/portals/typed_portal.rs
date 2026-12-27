@@ -1,6 +1,9 @@
 use crate::support_pgwire as wire;
 use crate::support_typed_portal::resume_after_change;
 
+#[path = "read_model_answers.rs"]
+mod read_model_answers;
+
 #[test]
 fn should_keep_typed_materialized_portals_on_their_original_concurrent_snapshot() {
     // Arrange

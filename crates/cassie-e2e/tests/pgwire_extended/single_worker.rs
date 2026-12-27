@@ -23,7 +23,7 @@ pub struct Connection {
 }
 
 impl Connection {
-    async fn open(server: &support::PgwireServer) -> Self {
+    pub(super) async fn open(server: &support::PgwireServer) -> Self {
         let socket = TcpStream::connect(server.addr).await.expect("connect");
         let (read_half, mut writer) = socket.into_split();
         let mut reader = BufReader::new(read_half);

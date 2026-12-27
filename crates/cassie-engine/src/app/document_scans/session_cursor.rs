@@ -343,7 +343,7 @@ mod tests {
 
     const TABLE: &str = "typed_session";
 
-    fn typed_fixture() -> Midge {
+    fn typed_table() -> Midge {
         let midge = Midge::new_in_memory("postgres").expect("memory fixture");
         midge.ensure_families_ready().expect("families");
         midge
@@ -358,6 +358,11 @@ mod tests {
                 },
             )
             .expect("table");
+        midge
+    }
+
+    fn typed_fixture() -> Midge {
+        let midge = typed_table();
         for (id, value) in [("b", "before"), ("c", "removed"), ("z", "last")] {
             midge
                 .put_document(
@@ -437,6 +442,82 @@ mod tests {
             assert_eq!(row.document().payload, serde_json::json!({"label":value}));
         }
         drop((cursor, first, rest));
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
+
+    /// Refs #1867
+    #[test]
+    fn should_keep_staged_insert_update_and_delete_across_the_full_typed_page_boundary() {
+        // Arrange
+        let _guard = query_scan_control_test_guard();
+        let midge = typed_table();
+        midge
+            .put_documents(
+                TABLE,
+                (0..=256)
+                    .map(|i| {
+                        (
+                            Some(format!("{i:04}")),
+                            serde_json::json!({"label": "persisted"}),
+                        )
+                    })
+                    .collect(),
+            )
+            .expect("persisted rows");
+        let controls =
+            QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+        let session = CassieSession::new("postgres".to_owned(), None);
+        session.begin_transaction(None).expect("transaction");
+        session
+            .stage_document_write(
+                TABLE,
+                "0254-a".to_owned(),
+                serde_json::json!({"label": "inserted"}),
+            )
+            .expect("stage insert");
+        session
+            .stage_document_delete(TABLE, "0255".to_owned())
+            .expect("stage delete");
+        session
+            .stage_document_write(
+                TABLE,
+                "0256".to_owned(),
+                serde_json::json!({"label": "updated"}),
+            )
+            .expect("stage update");
+        let mut cursor = typed_cursor(&midge, Some(&session), &controls);
+
+        // Act
+        let page = cursor
+            .next_typed_documents(&midge, 256, &controls)
+            .expect("full page");
+        session
+            .stage_document_delete(TABLE, "0256".to_owned())
+            .expect("later delete");
+        let next = cursor
+            .next_typed_documents(&midge, 256, &controls)
+            .expect("short page");
+        let end = cursor
+            .next_typed_documents(&midge, 256, &controls)
+            .expect("EOF");
+
+        // Assert
+        let expected = (0..=254)
+            .map(|i| format!("{i:04}"))
+            .chain(std::iter::once("0254-a".to_owned()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            page.iter().map(AccountedDocument::id).collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(page[255].document().payload["label"], "inserted");
+        assert_eq!(
+            next.iter().map(AccountedDocument::id).collect::<Vec<_>>(),
+            ["0256"]
+        );
+        assert_eq!(next[0].document().payload["label"], "updated");
+        assert!(end.is_empty());
+        drop((cursor, page, next, end));
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
 

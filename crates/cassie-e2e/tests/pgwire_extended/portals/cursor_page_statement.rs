@@ -184,28 +184,54 @@ fn should_time_out_a_paused_cursor_page() {
     assert_eq!(page, answer(Some("57014"), 0));
 }
 
+/// Refs #1867
 #[test]
-fn should_time_out_a_paused_cursor_page_given_an_earlier_page() {
+fn should_time_out_a_resumed_cursor_page_and_recover_at_its_savepoint() {
     // Arrange
     let scenario = async {
         let (cassie, server, mut connection) = start().await;
-        connection.statement(SHORT_TIMEOUT).await;
+        connection.statement("BEGIN").await;
+        connection.statement("SAVEPOINT before_portal").await;
         open_portal(&mut connection).await;
-        let first = next_page(&mut connection).await;
+        send_last_page(&mut connection).await;
+        let first = connection.ready().await;
+        assert!(first.iter().any(|(tag, _)| *tag == b's'));
+        connection.statement(SHORT_TIMEOUT).await;
         at_next_cursor_page(&cassie, pause_until_timed_out);
 
         // Act
         send_last_page(&mut connection).await;
         let second = connection.ready().await;
+        let worker_released = cassie.runtime().try_begin_running_query().is_some();
+        let recovered = connection
+            .statement("ROLLBACK TO SAVEPOINT before_portal")
+            .await;
+        connection.statement("SET statement_timeout = 0").await;
+        let following = connection
+            .statement("SELECT COUNT(*) FROM cursor_rows")
+            .await;
+        let ended = connection.statement("COMMIT").await;
+
+        // Assert
+        assert_eq!(summary(&first), answer(None, 1));
+        assert_eq!(summary(&second), answer(Some("57014"), 0));
+        assert_eq!(
+            second.last().map(|(_, body)| body.as_slice()),
+            Some(&b"E"[..])
+        );
+        assert!(worker_released);
+        assert_eq!(
+            recovered.last().map(|(_, body)| body.as_slice()),
+            Some(&b"T"[..])
+        );
+        assert_eq!(support::data_rows(&following), [vec![Some("3".to_owned())]]);
+        assert_eq!(
+            ended.last().map(|(_, body)| body.as_slice()),
+            Some(&b"I"[..])
+        );
         server.stop().await;
-        (summary(&first), summary(&second))
     };
-
-    let (first, second) = block_on(scenario);
-
-    // Assert
-    assert_eq!(first, answer(None, 1));
-    assert_eq!(second, answer(Some("57014"), 0));
+    block_on(scenario);
 }
 
 #[test]

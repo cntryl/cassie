@@ -162,6 +162,103 @@ fn should_preserve_authoritative_row_precedence_in_forward_order() {
     );
 }
 
+/// Refs #1867
+#[test]
+fn should_keep_null_projection_and_order_across_legacy_and_current_row_schemas() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let fixture = Fixture::new();
+    let midge = fixture.midge();
+    let collection = midge.canonical_collection_name(COLLECTION);
+    let legacy_key = Midge::doc_key(&collection, "b");
+    let legacy = midge
+        .raw_get(StorageFamily::Data, &legacy_key)
+        .expect("read legacy row");
+    assert!(legacy.is_some());
+    midge
+        .alter_collection_add_column(
+            COLLECTION,
+            FieldSchema {
+                name: "amount".to_owned(),
+                data_type: DataType::Int,
+                nullable: true,
+            },
+        )
+        .expect("new schema");
+    midge
+        .put_document(
+            COLLECTION,
+            Some("c".to_owned()),
+            serde_json::json!({"value": "snapshot-c","amount": 3}),
+        )
+        .expect("current row");
+    midge
+        .put_document(
+            COLLECTION,
+            Some("d".to_owned()),
+            serde_json::json!({"value": "current-d","amount": null}),
+        )
+        .expect("current null");
+    let start = OrderedRowBound {
+        id: "b".to_owned(),
+        inclusive: true,
+    };
+    let controls = controls();
+
+    // Act
+    let mut cursor = midge
+        .open_controlled_ordered_row_cursor(
+            OrderedRowScanRequest {
+                collection: COLLECTION,
+                decode: RowDecode::ProjectedHistorical(vec![
+                    "value".to_owned(),
+                    "amount".to_owned(),
+                ]),
+                start_bound: Some(&start),
+                end_bound: None,
+                reverse: true,
+                limit: Some(3),
+            },
+            &controls.context(),
+        )
+        .expect("ordered cursor");
+    let rows = std::iter::from_fn(|| {
+        cursor
+            .next_accounted_document(midge, &controls.context())
+            .expect("row")
+    })
+    .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(
+        midge
+            .raw_get(StorageFamily::Data, &legacy_key)
+            .expect("legacy still retained"),
+        legacy
+    );
+    let actual: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let payload = &row.document().payload;
+            (
+                row.id(),
+                payload["value"].as_str(),
+                payload["amount"].as_i64(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            ("d", Some("current-d"), None),
+            ("c", Some("snapshot-c"), Some(3)),
+            ("b", Some("legacy-b"), None),
+        ]
+    );
+    drop((rows, cursor));
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
 #[test]
 fn should_preserve_authoritative_row_precedence_in_reverse_order() {
     // Arrange

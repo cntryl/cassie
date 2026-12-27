@@ -95,6 +95,61 @@ fn should_share_storage_scans_between_rows_taken_one_at_a_time() {
     }
 }
 
+/// Refs #1867
+#[test]
+fn should_finish_an_empty_or_exact_storage_page_without_losing_rows() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    for mode in [
+        CollectionStorageMode::RowStore,
+        CollectionStorageMode::ColumnStore,
+    ] {
+        for row_count in [0, 256] {
+            let midge = fixture(mode, row_count, "row ");
+            let owner = TestRequest::default();
+            let mut source = cursor(&midge);
+            let scans = midge.query_scans_opened_for_diagnostics();
+            let reads = midge.query_scan_entries_for_diagnostics();
+
+            // Act
+            let page = source
+                .next_accounted_rows(&midge, 256, &owner.context())
+                .expect("page");
+            let page_scans = midge.query_scans_opened_for_diagnostics() - scans;
+            let next = source
+                .next_accounted_rows(&midge, 256, &owner.context())
+                .expect("EOF");
+            let end_scans = midge.query_scans_opened_for_diagnostics() - scans;
+
+            // Assert
+            let actual: Vec<_> = page
+                .iter()
+                .map(|row| {
+                    (
+                        row.id().to_owned(),
+                        row.document().payload["label"]
+                            .as_str()
+                            .expect("label")
+                            .to_owned(),
+                    )
+                })
+                .collect();
+            assert_eq!(actual, expected(0..row_count, "row "), "{mode:?}");
+            assert!(next.is_empty(), "{mode:?}");
+            if mode == CollectionStorageMode::RowStore {
+                assert_eq!(
+                    midge.query_scan_entries_for_diagnostics() - reads,
+                    u64::try_from(row_count).expect("page count")
+                );
+                assert_eq!(page_scans, 1);
+                assert_eq!(end_scans, if row_count == 0 { 1 } else { 2 });
+            }
+            drop((source, page, next));
+            assert_eq!(owner.current_query_memory_bytes(), 0);
+        }
+    }
+}
+
 #[test]
 fn should_continue_in_order_when_the_caller_changes_how_many_rows_it_takes() {
     // Arrange

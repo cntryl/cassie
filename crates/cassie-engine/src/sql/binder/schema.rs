@@ -48,9 +48,13 @@ use schema_alter_constraints::{
 pub(crate) use schema_using::{assigned_column, assigned_default};
 #[path = "schema_create_table.rs"]
 mod schema_create_table;
+#[path = "temporary_references.rs"]
+mod temporary_references;
+pub(crate) use schema_create_table::new_table_name;
 pub(super) use schema_create_table::{
     bind_create_table, canonical_relation_path, resolve_default_sequence,
 };
+pub(super) use temporary_references::check_view;
 
 pub(super) fn bind_create_view(
     mut statement: CreateViewStatement,
@@ -96,6 +100,7 @@ pub(super) fn bind_create_view(
         ));
     };
 
+    temporary_references::check_view(&select, catalog, context)?;
     let written = select.clone();
     let bound = bind_select(*select, catalog, &super::CteScope::default(), context)?;
     if select_contains_parameters(&bound) {

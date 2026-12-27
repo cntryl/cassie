@@ -290,6 +290,7 @@ impl Cassie {
             table_alteration: Arc::default(),
             publication_intent,
             statement_resources,
+            temporary_schemas: Arc::default(),
             transaction_unique_waits: Arc::new(super::TransactionUniqueWaits::default()),
             embedding_provider,
             runtime,
@@ -398,6 +399,7 @@ impl Cassie {
         self.runtime.mark_started();
         self.runtime.record_startup(started_at.elapsed());
         self.started.store(true, Ordering::SeqCst);
+        self.drop_temporary_tables_at_startup();
         Ok(())
     }
 

@@ -85,7 +85,9 @@ impl Cassie {
         // The nested CREATE TABLE has no AS clause, but its descriptor and
         // input were read from the surrounding catalog. Savepoint rollback
         // must discard this dependency marker together with the output.
-        session.mark_untracked_ddl_dependencies();
+        if statement.temporary.is_none() {
+            session.mark_untracked_ddl_dependencies();
+        }
         let result = scoped.execute_create_table_as_in_transaction(
             session,
             statement,
@@ -141,6 +143,7 @@ impl Cassie {
                 ignored_parameters: Vec::new(),
                 as_query: None,
                 like: None,
+                temporary: target.temporary,
             }),
         };
         self.execute_nested_create_table(

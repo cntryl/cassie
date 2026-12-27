@@ -401,7 +401,9 @@ fn evaluate_current_schemas(
                         .map(str::to_owned)
                         .collect()
                 } else {
-                    context.search_path
+                    let path = context.search_path.into_iter();
+                    path.filter(|schema| !crate::catalog::is_temporary_schema(schema))
+                        .collect()
                 }
             },
         );

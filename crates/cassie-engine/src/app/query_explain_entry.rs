@@ -226,7 +226,7 @@ impl Cassie {
             .record_adaptive_plan_decision(&physical.adaptive_plan);
         let feedback_keys = self.feedback_keys_for_plan(
             session.database.as_deref(),
-            &session.search_path(),
+            &session.cached_search_path(),
             physical,
         );
         self.observe_feedback_lookup(&feedback_keys);

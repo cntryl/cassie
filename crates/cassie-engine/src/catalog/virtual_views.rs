@@ -7,6 +7,7 @@ use crate::types::{DataType, Value};
 use cassie_storage::adapter::Midge;
 pub(crate) use virtual_views_pg::column_numbers::table_columns as numbered_table_columns;
 use virtual_views_pg::column_numbers::ColumnNumbers;
+pub(crate) use virtual_views_pg::temporary_schema_oids;
 
 pub use cassie_catalog::virtual_views::VirtualRow;
 
@@ -602,7 +603,7 @@ fn information_schema_tables(
             vec![
                 string("table_schema", relation_schema_name(&collection.name)),
                 string("table_name", local_name(&collection.name)),
-                string("table_type", "BASE TABLE"),
+                string("table_type", table_type(&collection.name)),
             ]
         })
         .collect::<Vec<_>>();
@@ -691,6 +692,14 @@ fn information_schema_schemata(
     rows.sort_by_key(row_sort_key);
     rows.dedup_by_key(|row| row_sort_key(row));
     rows
+}
+
+fn table_type(name: &str) -> &'static str {
+    if crate::catalog::is_temporary_schema(&relation_schema_name(name)) {
+        "LOCAL TEMPORARY"
+    } else {
+        "BASE TABLE"
+    }
 }
 
 fn information_schema_columns(

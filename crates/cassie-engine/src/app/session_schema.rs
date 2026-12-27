@@ -31,12 +31,24 @@ pub(crate) fn resolved_search_path(
     database: &str,
     session: &CassieSession,
 ) -> Vec<String> {
-    crate::sql::binder::effective_search_path(
-        catalog,
-        database,
-        &session.user,
-        &session.search_path(),
-    )
+    let written = session.search_path();
+    let mut path =
+        crate::sql::binder::effective_search_path(catalog, database, &session.user, &written);
+    if let Some(schema) = session.used_temporary_schema() {
+        // First, unless the path gives `pg_temp` another place.
+        let place = written.iter().position(|entry| entry == "pg_temp");
+        let place = place.map_or(0, |place| {
+            crate::sql::binder::effective_search_path(
+                catalog,
+                database,
+                &session.user,
+                &written[..place],
+            )
+            .len()
+        });
+        path.insert(place, schema.to_owned());
+    }
+    path
 }
 
 impl CassieSession {
@@ -46,11 +58,13 @@ impl CassieSession {
         &self,
         app: &super::Cassie,
     ) -> Result<(), cassie_runtime::CassieError> {
+        self.attach_temporary_schema(app);
         self.with_schema_attachment_guard(|| self.schema_context.replace_from(app))
     }
 
     /// Used only while a fresh session is constructed, before it is shared.
     pub(crate) fn attach_initial_schema_context(&mut self, app: &super::Cassie) {
+        self.attach_temporary_schema(app);
         self.schema_context = std::sync::Arc::new(OwnedSessionSchemaContext::initial(app));
     }
 
@@ -140,7 +154,7 @@ impl CassieSession {
                     self,
                 )
                 .into_iter()
-                .next()
+                .find(|schema| !crate::catalog::is_temporary_schema(schema))
             },
         )
     }

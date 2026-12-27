@@ -47,7 +47,7 @@ pub fn normalize_relation_path(
     path: &IdentifierPath,
     context: &BindingContext,
 ) -> Result<String, CassieError> {
-    let parsed = path.parsed_name().map_err(CassieError::Planner)?;
+    let parsed = own_temporary_name(path.parsed_name().map_err(CassieError::Planner)?, context)?;
     if !context.scopes_database_objects() {
         return match parsed {
             ParsedName::Unqualified(name) if requires_escaped_component(&name) => Ok(
@@ -93,6 +93,32 @@ pub fn normalize_relation_path(
             "cross-database relation references are not supported".to_string(),
         )),
     }
+}
+
+/// Reads `pg_temp` as the schema of the session's temporary tables and refuses the
+/// one of another session.
+fn own_temporary_name(
+    mut parsed: ParsedName,
+    context: &BindingContext,
+) -> Result<ParsedName, CassieError> {
+    if let ParsedName::SchemaQualified { schema, .. }
+    | ParsedName::DatabaseQualified { schema, .. } = &mut parsed
+    {
+        if schema == "pg_temp" {
+            let own = context.lookup_scope().named_schema("pg_temp");
+            own.clone_into(schema);
+        }
+        if let Some(own) = &context.temporary_schema {
+            if schema == "pg_temp" {
+                schema.clone_from(own);
+            } else if crate::catalog::is_temporary_schema(schema) && schema != own {
+                return Err(CassieError::Unsupported(
+                    "cannot access temporary tables of other sessions".to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(parsed)
 }
 
 fn requires_escaped_component(name: &str) -> bool {
@@ -278,7 +304,7 @@ pub fn resolve_relation_path(
     catalog: &crate::catalog::Catalog,
     context: &BindingContext,
 ) -> Result<String, CassieError> {
-    let parsed = path.parsed_name().map_err(CassieError::Planner)?;
+    let parsed = own_temporary_name(path.parsed_name().map_err(CassieError::Planner)?, context)?;
     let allow_raw_unqualified_fallback = !path
         .local_component()
         .is_some_and(|component| requires_escaped_component(component.value()));

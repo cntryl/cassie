@@ -27,6 +27,8 @@ pub struct BindingContext {
     /// The stored definitions of an earlier version that are being checked, the
     /// outermost first. Empty outside such a check.
     pub older_definitions: Vec<String>,
+    /// The schema of the session's temporary tables, also written as `pg_temp`.
+    pub temporary_schema: Option<String>,
 }
 
 impl Default for BindingContext {
@@ -50,6 +52,7 @@ impl BindingContext {
             unqualified_database: None,
             temporal: None,
             older_definitions: Vec::new(),
+            temporary_schema: None,
         }
     }
 
@@ -62,6 +65,7 @@ impl BindingContext {
             unqualified_database: None,
             temporal: None,
             older_definitions: Vec::new(),
+            temporary_schema: None,
         }
     }
 
@@ -72,6 +76,13 @@ impl BindingContext {
         session: Option<std::sync::Arc<cassie_core::types::extended::temporal::TemporalSession>>,
     ) -> Self {
         self.temporal = session;
+        self
+    }
+
+    /// Records the schema of the session's temporary tables.
+    #[must_use]
+    pub fn with_temporary_schema(mut self, schema: Option<&str>) -> Self {
+        self.temporary_schema = schema.map(str::to_owned);
         self
     }
 

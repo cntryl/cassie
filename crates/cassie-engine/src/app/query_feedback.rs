@@ -44,6 +44,7 @@ impl Cassie {
             cassie_binder::BindingContext::unscoped(database.to_string(), search_path)
         };
         context
+            .with_temporary_schema(session.and_then(CassieSession::temporary_schema))
             .with_unqualified_database(self.default_database.clone())
             .with_temporal_session(session.and_then(CassieSession::binding_temporal_session))
     }
@@ -452,7 +453,7 @@ impl Cassie {
             })?;
         Ok(crate::runtime::normalized_feedback_key(
             session.database.clone(),
-            session.search_path(),
+            session.cached_search_path(),
             self.runtime.schema_epoch(),
             &logical.collection,
             candidate.operator_family,

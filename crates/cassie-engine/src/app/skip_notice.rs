@@ -113,12 +113,8 @@ impl Cassie {
         let context = self.binding_context_for_session(Some(session));
         match &parsed.statement {
             QueryStatement::CreateTable(statement) if statement.if_not_exists => {
-                let name = crate::sql::binder::normalize_new_relation_path(
-                    &statement.table,
-                    &context,
-                    &self.catalog,
-                )
-                .ok()?;
+                let name =
+                    crate::sql::binder::new_table_name(statement, &self.catalog, &context).ok()?;
                 (session.transaction_relation_exists(&self.catalog, &name)
                     || self.catalog.composite_type_exists(&name))
                 .then(|| SkipNotice::relation(&name))

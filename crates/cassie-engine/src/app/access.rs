@@ -19,7 +19,7 @@ pub(crate) use table_privilege_checks::{
 mod graph_table;
 #[path = "access_query.rs"]
 mod query_privileges;
-use query_privileges::WithNames;
+use query_privileges::{takes_foreign_sequence, WithNames};
 
 impl CassieSession {
     #[doc(hidden)]
@@ -145,7 +145,7 @@ impl super::Cassie {
             | QueryStatement::Set(_)
             | QueryStatement::Transaction(_)
             | QueryStatement::SessionObject(_) => Ok(()),
-            _ => Err(CassieError::InsufficientPrivilege),
+            _ => self.authorize_temporary(session, context, statement, names),
         }
     }
 
@@ -367,7 +367,7 @@ impl super::Cassie {
         };
 
         for constraint in self.catalog.get_constraints(&resolved) {
-            if constraint.default_sequence.is_none() {
+            if !takes_foreign_sequence(&constraint, context) {
                 continue;
             }
             if overriding_user && constraint.identity.is_some() {
@@ -410,7 +410,7 @@ impl super::Cassie {
             .iter()
             .any(|constraint| {
                 names_column(&fields, field, &constraint.field)
-                    && constraint.default_sequence.is_some()
+                    && takes_foreign_sequence(constraint, context)
             })
         {
             return Err(CassieError::InsufficientPrivilege);

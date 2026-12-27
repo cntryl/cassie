@@ -72,6 +72,7 @@ pub struct Cassie {
     /// Lets a writer waiting for `catalog_publication` hold back new statements.
     pub(crate) publication_intent: Arc<super::publication_intent::PublicationIntent>,
     pub(crate) statement_resources: Arc<super::publication_intent::StatementResources>,
+    pub(crate) temporary_schemas: Arc<super::temporary_tables::TemporarySchemas>,
     pub(crate) transaction_unique_waits: Arc<super::TransactionUniqueWaits>,
     pub embedding_provider: Arc<dyn EmbeddingProvider>,
     pub(crate) runtime: Arc<RuntimeState>,

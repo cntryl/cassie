@@ -12,7 +12,7 @@ pub fn bind_create_table(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<crate::sql::ast::CreateTableStatement, CassieError> {
-    let name = normalize_new_relation_path(&statement.table, context, catalog)?;
+    let name = new_table_name(&statement, catalog, context)?;
     if name.is_empty() {
         return Err(CassieError::Planner(
             "CREATE TABLE requires a table name".into(),
@@ -71,9 +71,33 @@ pub fn bind_create_table(
         &own_unique_fields,
     )?;
 
+    for constraint in statement.fields.iter().flat_map(|field| &field.constraints) {
+        super::temporary_references::check_key(&name, constraint)?;
+    }
     requalify_serial_sequences(&mut statement, &name, catalog, context)?;
     statement.table = canonical_relation_path(&name)?;
     Ok(statement)
+}
+
+/// The stored name of a new table; a temporary one is in the session's schema.
+pub(crate) fn new_table_name(
+    statement: &crate::sql::ast::CreateTableStatement,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<String, CassieError> {
+    let written = statement
+        .table
+        .parsed_name()
+        .map_err(CassieError::Planner)?;
+    match (written, statement.temporary, &context.temporary_schema) {
+        (crate::catalog::ParsedName::Unqualified(name), Some(_), Some(schema)) => Ok(
+            crate::catalog::canonical_relation_name(&context.database, schema, &name),
+        ),
+        (_, Some(_), None) => Err(CassieError::Unsupported(
+            "temporary tables need a session".to_owned(),
+        )),
+        _ => normalize_new_relation_path(&statement.table, context, catalog),
+    }
 }
 
 /// Names the key column of each `REFERENCES` without a column list that points

@@ -339,6 +339,11 @@ async fn dispatch_session(
     // Rolls back an open transaction, so that nobody who waits for it waits for this client.
     state.cleanup_pgwire_objects(cassie.runtime());
     drop(state);
+    let _ = run_pgwire_blocking(Arc::clone(cassie), "pgwire_temporary_tables", |cassie| {
+        cassie.drop_abandoned_temporary_tables();
+        Ok(())
+    })
+    .await;
     if admission.refused() {
         server_stop::end_session(reader, write_half).await;
     }

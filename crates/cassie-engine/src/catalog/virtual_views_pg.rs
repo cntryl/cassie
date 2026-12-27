@@ -209,9 +209,42 @@ pub(super) fn pg_namespace(catalog: &Catalog, current_database: Option<&str>) ->
                 )
             }),
     );
+    rows.extend(
+        temporary_schemas(catalog, current_database)
+            .iter()
+            .map(|schema| namespace_row(catalog, schema, &local_name(schema), current_database)),
+    );
     rows.sort_by_key(row_sort_key);
     rows.dedup_by_key(|row| row_sort_key(row));
     rows
+}
+
+/// The schemas of temporary tables in `database` with their OIDs.
+pub(crate) fn temporary_schema_oids(catalog: &Catalog, database: &str) -> Vec<(String, i64)> {
+    temporary_schemas(catalog, Some(database))
+        .into_iter()
+        .map(|schema| {
+            let oid = namespace_oid(catalog, &schema);
+            (schema, oid)
+        })
+        .collect()
+}
+
+/// The schemas of temporary tables, which have no record of their own.
+fn temporary_schemas(
+    catalog: &Catalog,
+    current_database: Option<&str>,
+) -> std::collections::BTreeSet<String> {
+    catalog
+        .list_collections_canonical()
+        .iter()
+        .map(|table| relation_namespace(&table.name))
+        .filter(|schema| {
+            crate::catalog::is_temporary_schema(&local_name(schema))
+                && current_database
+                    .is_none_or(|database| schema_belongs_to_database(schema, database))
+        })
+        .collect()
 }
 
 pub(super) fn pg_class(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
@@ -586,6 +619,8 @@ fn class_row(
                 catalog
                     .get_sequence(name)
                     .map_or("p", |sequence| sequence.persistence.code())
+            } else if crate::catalog::is_temporary_schema(&local_name(&namespace)) {
+                "t"
             } else {
                 "p"
             },

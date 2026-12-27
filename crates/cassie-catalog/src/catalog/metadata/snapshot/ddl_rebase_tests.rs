@@ -203,3 +203,38 @@ fn should_retain_only_live_maintenance_for_unchanged_row_targets() {
     assert!(!changed_version);
     assert!(!staged_stats);
 }
+
+/// Refs #2585.
+#[test]
+fn should_rebase_temporary_tables_over_any_change_of_another_session() {
+    // Arrange
+    let owner = owner();
+    let changes: [fn(&Catalog); 3] = [
+        |catalog| add_table_and_index(catalog, "pg_temp_1", "t", "t_i", 0x4000_0303),
+        |catalog| {
+            add_table_and_index(catalog, "pg_temp_1", "t", "t_i", 0x4000_0303);
+            add_table_and_index(catalog, "public", "more", "more_i", 0x4000_0404);
+        },
+        // The index takes the OID that the other session published.
+        |catalog| add_table_and_index(catalog, "pg_temp_1", "t", "t_i", 0x4000_0202),
+    ];
+
+    // Act
+    let rebased = changes.map(|change| {
+        let live = Catalog::new();
+        live.state
+            .database_map()
+            .write()
+            .insert(owner.name.clone(), owner.clone());
+        add_table_and_index(&live, "public", "kept", "kept_i", 0x4000_0101);
+        let base = live.detached_transaction_snapshot();
+        let staged = base.detached_transaction_snapshot();
+        change(&staged);
+        add_table_and_index(&live, "public", "other", "other_i", 0x4000_0202);
+        live.can_rebase_temporary_tables(&base, &staged, &owner, &controls())
+            .expect("compare publications")
+    });
+
+    // Assert
+    assert_eq!(rebased, [true, false, false]);
+}

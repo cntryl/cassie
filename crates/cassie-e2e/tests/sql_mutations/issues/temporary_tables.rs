@@ -115,3 +115,166 @@ fn should_write_index_join_as_well_as_roll_back_a_temporary_table() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2585.
+#[test]
+fn should_apply_on_commit_after_each_kind_of_statement() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("CREATE TEMP TABLE d (i INT) ON COMMIT DELETE ROWS").completes("CREATE TABLE"),
+        sql("INSERT INTO d VALUES (1) RETURNING i").returns(&["1"]),
+        sql("SELECT count(*) FROM d").returns(&["0"]),
+        sql("COPY d FROM STDIN")
+            .copy_input("1\n")
+            .completes("COPY 1"),
+        sql("SELECT count(*) FROM d").returns(&["0"]),
+        sql("PREPARE q AS INSERT INTO d VALUES (3)").completes("PREPARE"),
+        sql("EXECUTE q").completes("INSERT 0 1"),
+        sql("SELECT count(*) FROM d").returns(&["0"]),
+        sql("BEGIN").completes("BEGIN"),
+        sql("INSERT INTO d VALUES (4)").completes("INSERT 0 1"),
+        sql("SELECT count(*) FROM d").returns(&["1"]),
+        sql("COMMIT AND CHAIN").completes("COMMIT"),
+        sql("SELECT count(*) FROM d").returns(&["0"]),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("CREATE TEMP TABLE g (i INT) ON COMMIT DROP").completes("CREATE TABLE"),
+        sql("SELECT * FROM g").fails("42P01"),
+        sql("BEGIN").completes("BEGIN"),
+        sql("CREATE TEMP TABLE g (i INT) ON COMMIT DROP").completes("CREATE TABLE"),
+        sql("ALTER TABLE g RENAME TO h").completes("ALTER TABLE"),
+        sql("COMMIT").completes("COMMIT"),
+        sql("SELECT * FROM h").fails("42P01"),
+        sql("CREATE TABLE p (i INT) ON COMMIT DROP").fails("42P16"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2585.
+#[test]
+fn should_keep_a_temporary_table_apart_from_permanent_objects() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE perm (id INT PRIMARY KEY)",
+        "INSERT INTO perm VALUES (1), (2)",
+    ]);
+    let script = [
+        sql("SELECT pg_my_temp_schema()").returns(&["0"]),
+        sql("CREATE TEMP TABLE perm (id INT PRIMARY KEY)").completes("CREATE TABLE"),
+        sql(
+            "SELECT (SELECT count(*) FROM perm), (SELECT count(*) FROM public.perm), \
+             (SELECT count(*) FROM pg_temp.perm)",
+        )
+        .returns(&["0|2|0"]),
+        sql("SELECT 'perm'::regclass, 'public.perm'::regclass, current_schema()")
+            .returns(&["perm|public.perm|public"]),
+        sql(
+            "SELECT table_type FROM information_schema.tables WHERE table_name = 'perm' \
+             ORDER BY 1",
+        )
+        .returns(&["BASE TABLE", "LOCAL TEMPORARY"]),
+        sql("SELECT count(*) FROM pg_namespace WHERE oid = pg_my_temp_schema()").returns(&["1"]),
+        on(
+            "b",
+            "SELECT count(*) FROM pg_namespace WHERE pg_is_other_temp_schema(oid)",
+        )
+        .returns(&["1"]),
+        on("b", "SELECT * FROM pg_temp.perm").fails("42P01"),
+        sql("CREATE TABLE child (i INT REFERENCES pg_temp.perm (id))").fails("42P16"),
+        sql("CREATE TEMP TABLE child (i INT REFERENCES public.perm (id))").fails("42P16"),
+        sql("CREATE TEMP TABLE child (i INT REFERENCES perm (id))").completes("CREATE TABLE"),
+        sql("CREATE VIEW v AS SELECT * FROM perm").fails("0A000"),
+        sql("CREATE TEMP TABLE public.other (i INT)").fails("42P16"),
+        sql("SET search_path = public, pg_temp").completes("SET"),
+        sql("SELECT count(*) FROM perm").returns(&["2"]),
+        sql("RESET search_path").completes("RESET"),
+        sql("DISCARD TEMP").completes("DISCARD TEMP"),
+        sql("SELECT count(*) FROM perm").returns(&["2"]),
+        sql("SELECT count(*) FROM pg_class WHERE relname = 'child'").returns(&["0"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2585.
+#[test]
+fn should_let_a_role_use_only_its_own_temporary_tables() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE shown (i INT)",
+        "INSERT INTO shown VALUES (1), (2)",
+        "CREATE TABLE hidden (i INT)",
+        "CREATE SEQUENCE hidden_numbers",
+    ]);
+    database.add_login("loader");
+    let script = [
+        sql("GRANT CONNECT ON DATABASE postgres TO loader").succeeds(),
+        sql("GRANT USAGE ON SCHEMA public TO loader").succeeds(),
+        sql("GRANT SELECT ON TABLE shown TO loader").succeeds(),
+        on("l", "CREATE TEMP TABLE t (id SERIAL PRIMARY KEY, i INT)")
+            .logged_in_as("loader")
+            .completes("CREATE TABLE"),
+        on("l", "INSERT INTO t (i) SELECT i FROM shown").completes("INSERT 0 2"),
+        on("l", "SELECT * FROM t JOIN shown USING (i) ORDER BY i").returns(&["1|1", "2|2"]),
+        on("l", "CREATE INDEX ti ON t (i)").completes("CREATE INDEX"),
+        on("l", "ALTER TABLE t ADD COLUMN n INT").completes("ALTER TABLE"),
+        on("l", "CREATE TEMP TABLE h AS SELECT * FROM hidden").fails("42501"),
+        on("l", "CREATE TEMP TABLE h (LIKE hidden)").fails("42501"),
+        on(
+            "l",
+            "CREATE TEMP TABLE n (i INT DEFAULT nextval('hidden_numbers'))",
+        )
+        .succeeds(),
+        on("l", "INSERT INTO n DEFAULT VALUES").fails("42501"),
+        on("l", "CREATE TABLE permanent (i INT)").fails("42501"),
+        on("l", "DROP TABLE shown").fails("42501"),
+        on("l", "TRUNCATE t, shown").fails("42501"),
+        on("l", "DROP TABLE t").completes("DROP TABLE"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2585. Loads that run at once each have a table of the same name.
+#[test]
+fn should_commit_a_temporary_load_beside_a_schema_change() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE target (id INT PRIMARY KEY, a INT)",
+        "INSERT INTO target VALUES (1, 0), (2, 0)",
+    ]);
+    let script = [
+        sql("BEGIN").completes("BEGIN"),
+        sql("CREATE TEMP TABLE s (LIKE target) ON COMMIT DROP").completes("CREATE TABLE"),
+        sql("INSERT INTO s VALUES (1, 10)").completes("INSERT 0 1"),
+        on("b", "BEGIN").completes("BEGIN"),
+        on("b", "CREATE TEMP TABLE s AS SELECT 2 AS id, 20 AS a").completes("SELECT 1"),
+        on("b", "UPDATE target t SET a = s.a FROM s WHERE s.id = t.id").completes("UPDATE 1"),
+        on("c", "CREATE TABLE other (i INT)").completes("CREATE TABLE"),
+        on("b", "COMMIT").completes("COMMIT"),
+        sql("UPDATE target t SET a = s.a FROM s WHERE s.id = t.id").completes("UPDATE 1"),
+        sql("COMMIT").completes("COMMIT"),
+        sql("SELECT id, a FROM target ORDER BY id").returns(&["1|10", "2|20"]),
+        sql("SELECT count(*) FROM pg_class WHERE relname = 's'").returns(&["1"]),
+        sql("SELECT count(*) FROM other").returns(&["0"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

@@ -23,6 +23,10 @@ pub(super) fn bind_create_materialized_projection_statement(
     catalog.reject_domain_relation_name(&statement.name)?;
     if !(statement.if_not_exists && catalog.is_materialized_projection(&statement.name)) {
         crate::sql::definition_guard::query_sql(&statement.query)?;
+        let query = crate::sql::parse_statement_in_catalog(catalog, context, &statement.query);
+        if let Ok(QueryStatement::Select(query)) = query.map(|query| query.statement) {
+            super::schema::check_view(&query, catalog, context)?;
+        }
     }
     Ok(parsed_statement(
         raw_sql,

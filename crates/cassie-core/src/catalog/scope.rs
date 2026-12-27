@@ -136,6 +136,14 @@ pub enum ParsedName {
     },
 }
 
+/// Whether a schema holds the temporary tables of a session: `pg_temp_N`.
+#[must_use]
+pub fn is_temporary_schema(schema: &str) -> bool {
+    schema.strip_prefix("pg_temp_").is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit())
+    })
+}
+
 #[must_use]
 pub fn canonical_schema_name(database: &str, schema: &str) -> String {
     format!(

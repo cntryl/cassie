@@ -571,7 +571,7 @@ impl Cassie {
                 parameter_type_oids,
                 mode,
                 session.database.clone(),
-                &session.search_path(),
+                &session.cached_search_path(),
             ))
         } else if is_prepared_dml {
             self.dml_plan_cache_key_from_fingerprint(
@@ -579,7 +579,7 @@ impl Cassie {
                 sql_fingerprint,
                 parameter_type_oids,
                 session.database.clone(),
-                &session.search_path(),
+                &session.cached_search_path(),
                 session,
             )
         } else {

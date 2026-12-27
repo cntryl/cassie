@@ -443,7 +443,7 @@ pub(super) fn bind_foreign_key_reference(
 
     constraint.references_table = Some(table);
     constraint.references_field = Some(reference_field);
-    Ok(())
+    super::temporary_references::check_key(owner, constraint)
 }
 
 /// Refuses a foreign key of the table `owner` between types that PostgreSQL

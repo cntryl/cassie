@@ -167,6 +167,7 @@ pub(super) fn parse_create_table_statement(sql: &str) -> Result<ParsedStatement,
             ignored_parameters,
             as_query: None,
             like,
+            temporary: None,
         }),
     })
 }

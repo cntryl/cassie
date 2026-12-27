@@ -206,6 +206,7 @@ mod snapshots;
 mod stale_check_repair;
 mod statement_mutation;
 mod table_alteration;
+mod temporary_tables;
 mod transaction_unique_waits;
 #[cfg(test)]
 pub(crate) use transaction_unique_waits::install_row_wait_observer;

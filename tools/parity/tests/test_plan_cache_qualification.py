@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from psycopg import OperationalError
 
@@ -66,7 +66,7 @@ class PlanCacheQualificationTests(TestCase):
     def test_fails_the_command_when_cleanup_fails_after_success(self):
         def start_with_failed_cleanup(stack, *_):
             stack.callback(Mock(side_effect=RuntimeError("container cleanup failed")))
-            return Mock()
+            return MagicMock()
 
         with TemporaryDirectory() as directory:
             output = Path(directory) / "receipt.json"

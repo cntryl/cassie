@@ -1,6 +1,6 @@
 //! Eager hash rebuilding and its terminal debt-publication disposition.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 #[cfg(feature = "replay-benchmark-observation")]
 use crate::adapter::native_metrics::HashCommitStage;
@@ -11,7 +11,7 @@ use super::storage::{
 use super::{
     build_range_hash_records, build_root_hash_record, check_projection_output_failure_point,
     compute_row_hash_record, row_record, CassieError, Midge, ProjectionOutputFailurePoint,
-    RootHashRecord, PROJECTION_OUTPUT_WRITE_BATCH_SIZE,
+    RangeHashRecord, RootHashRecord, RowHashRecord, PROJECTION_OUTPUT_WRITE_BATCH_SIZE,
 };
 
 const EAGER_HASH_REBUILD_ROW_LIMIT: u64 = 512;
@@ -46,6 +46,27 @@ impl From<HashRefreshError> for CassieError {
             HashRefreshError::RecordFailure(error) | HashRefreshError::PreserveDebt(error) => error,
         }
     }
+}
+
+/// Whether both records state the same hash, whenever each was computed.
+fn is_same_row_hash(stored: &RowHashRecord, computed: &RowHashRecord) -> bool {
+    *stored
+        == RowHashRecord {
+            computed_ms: stored.computed_ms,
+            ..computed.clone()
+        }
+}
+
+/// Whether the stored bytes state the same hash as `computed`, whenever each
+/// was computed.
+fn is_same_range_hash(stored: &[u8], computed: &RangeHashRecord) -> bool {
+    serde_json::from_slice::<RangeHashRecord>(stored).is_ok_and(|record| {
+        serde_json::to_vec(&RangeHashRecord {
+            computed_ms: record.computed_ms,
+            ..computed.clone()
+        })
+        .is_ok_and(|expected| expected == stored)
+    })
 }
 
 impl Midge {
@@ -119,47 +140,35 @@ impl Midge {
             &ranges,
         );
 
-        let existing =
-            self.raw_scan_prefix_for_collection(&collection, &Self::row_hash_prefix(&collection))?;
         let mut obsolete_keys = Vec::new();
-        for (key, _) in existing {
-            if row_record::row_id(&collection, &key).is_some_and(|id| !live_ids.contains(id)) {
-                obsolete_keys.push(key);
-            }
-        }
-        obsolete_keys.extend(
-            self.raw_scan_prefix_for_collection(
-                &collection,
-                &Self::range_hash_prefix(&collection),
-            )?
-            .into_iter()
-            .map(|(key, _)| key),
-        );
+        let changed_rows =
+            self.changed_row_hashes(&collection, &records, &live_ids, &mut obsolete_keys)?;
+        let changed_ranges = self.changed_range_hashes(&collection, &ranges, &mut obsolete_keys)?;
 
         // These publications are derived and rebuilt from rows. Each uses the
         // WAL-backed buffered policy; neither root nor metadata publication
         // promises that an acknowledged write survived a crash.
         let intermediate = self.write_options_buffered();
         self.delete_root_and_obsolete_hashes(&collection, &obsolete_keys, intermediate)?;
-        for range in write_ranges(records.len(), PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
+        for range in write_ranges(changed_rows.len(), PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
             let mut tx = self.begin_hash_stage_tx(
                 &collection,
                 #[cfg(feature = "replay-benchmark-observation")]
                 HashCommitStage::RowBatch,
             )?;
-            for record in &records[range] {
+            for record in &changed_rows[range] {
                 write_row_hash_record_to_tx(&mut tx, record)?;
             }
             tx.commit(intermediate).map_err(CassieError::from)?;
         }
         check_projection_output_failure_point(ProjectionOutputFailurePoint::AfterRowBatches)?;
-        for range in write_ranges(ranges.len(), PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
+        for range in write_ranges(changed_ranges.len(), PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
             let mut tx = self.begin_hash_stage_tx(
                 &collection,
                 #[cfg(feature = "replay-benchmark-observation")]
                 HashCommitStage::RangeBatch,
             )?;
-            for record in &ranges[range] {
+            for record in &changed_ranges[range] {
                 write_range_hash_record_to_tx(&mut tx, record)?;
             }
             tx.commit(intermediate).map_err(CassieError::from)?;
@@ -179,6 +188,73 @@ impl Midge {
             HashDebtCleanup::Separate
         };
         Ok((root, cleanup))
+    }
+
+    /// The row hashes that storage does not hold yet. Keys of rows outside
+    /// `live_ids` are added to `obsolete_keys`.
+    fn changed_row_hashes<'a>(
+        &self,
+        collection: &str,
+        records: &'a [RowHashRecord],
+        live_ids: &BTreeSet<String>,
+        obsolete_keys: &mut Vec<Vec<u8>>,
+    ) -> Result<Vec<&'a RowHashRecord>, CassieError> {
+        let keep_current = self.keeps_current_hashes();
+        let mut stored = HashMap::new();
+        for (key, value) in
+            self.raw_scan_prefix_for_collection(collection, &Self::row_hash_prefix(collection))?
+        {
+            let Some(row_id) = row_record::row_id(collection, &key) else {
+                continue;
+            };
+            if !live_ids.contains(row_id) {
+                obsolete_keys.push(key);
+            } else if keep_current {
+                if let Some(record) = row_record::decode(collection, row_id, &value) {
+                    stored.insert(record.row_id.clone(), record);
+                }
+            }
+        }
+        Ok(records
+            .iter()
+            .filter(|record| {
+                !stored
+                    .get(&record.row_id)
+                    .is_some_and(|stored| is_same_row_hash(stored, record))
+            })
+            .collect())
+    }
+
+    /// The range hashes that storage does not hold yet. Keys of ranges that
+    /// no longer exist are added to `obsolete_keys`.
+    fn changed_range_hashes<'a>(
+        &self,
+        collection: &str,
+        ranges: &'a [RangeHashRecord],
+        obsolete_keys: &mut Vec<Vec<u8>>,
+    ) -> Result<Vec<&'a RangeHashRecord>, CassieError> {
+        let keep_current = self.keeps_current_hashes();
+        let mut stored = self
+            .raw_scan_prefix_for_collection(collection, &Self::range_hash_prefix(collection))?
+            .into_iter()
+            .collect::<HashMap<_, _>>();
+        let mut changed = Vec::new();
+        for range in ranges {
+            let value = stored.remove(&Self::range_hash_key(collection, range.range_id));
+            let current =
+                keep_current && value.is_some_and(|value| is_same_range_hash(&value, range));
+            if !current {
+                changed.push(range);
+            }
+        }
+        obsolete_keys.extend(stored.into_keys());
+        Ok(changed)
+    }
+
+    /// A staged schema change can hold newer hashes than a scan returns, so
+    /// it stores every record again.
+    fn keeps_current_hashes(&self) -> bool {
+        !self.defers_schema_cleanup()
     }
 
     fn delete_root_and_obsolete_hashes(
@@ -245,3 +321,7 @@ impl Midge {
         Ok(HashDebtCleanup::Separate)
     }
 }
+
+#[cfg(test)]
+#[path = "hash_rebuild_tests.rs"]
+mod tests;

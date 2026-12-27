@@ -248,7 +248,7 @@ impl Settings {
         let storage = setting(
             "CASSIE_PROJECTION_BENCH_STORAGE",
             "local",
-            &["local", "memory"],
+            &["local", "memory", "cloud-simulated"],
         );
         let mode = setting(
             "CASSIE_PROJECTION_BENCH_MODE",
@@ -395,10 +395,17 @@ impl Fixture {
         let (cassie, target, shutdown, server) = if let Some(address) = remote {
             (None, address, None, None)
         } else {
-            let instance = Arc::new(if storage == "memory" {
-                Cassie::new_in_memory_with_config(config.clone())?
-            } else {
-                Cassie::new_local_with_data_dir_and_config(&path, config.clone())?
+            let instance = Arc::new(match storage {
+                "memory" => Cassie::new_in_memory_with_config(config.clone())?,
+                "cloud-simulated" => {
+                    let midge = cassie_storage::adapter::Midge::new_cloud_simulated_for_test(
+                        &path,
+                        &config.database,
+                        false,
+                    )?;
+                    Cassie::new_with_test_midge_and_config(Arc::new(midge), config.clone())?
+                }
+                _ => Cassie::new_local_with_data_dir_and_config(&path, config.clone())?,
             });
             instance.startup()?;
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;

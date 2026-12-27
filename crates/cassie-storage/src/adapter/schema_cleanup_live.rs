@@ -60,17 +60,17 @@ impl LivePendingSchemaCleanup {
 impl Midge {
     /// The commit generation a cleanup check would begin at, or `None` when a
     /// check at this generation already left nothing pending: no durable write
-    /// landed since, so no new marker can exist. Storage that admits writers in
-    /// other processes is always checked: their commits never advance this count.
+    /// landed since, so no new marker can exist. This holds for cloud storage and
+    /// writer handoff too: an open engine shows only the commits of its own
+    /// process, and a successor that wrote markers has fenced this one.
     #[doc(hidden)]
     #[must_use]
     pub fn schema_cleanup_check_generation(&self) -> Option<u64> {
         let generation = crate::adapter::transactions::native_commit_generation();
-        (self.publication.admits_shared_writers()
-            || self
-                .schema_cleanup_clean_generation
-                .load(std::sync::atomic::Ordering::Acquire)
-                != generation)
+        (self
+            .schema_cleanup_clean_generation
+            .load(std::sync::atomic::Ordering::Acquire)
+            != generation)
             .then_some(generation)
     }
 

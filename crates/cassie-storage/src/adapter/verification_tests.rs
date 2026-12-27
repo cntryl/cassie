@@ -236,7 +236,7 @@ fn should_reject_hash_reads_while_their_snapshot_contains_projection_debt() {
             serde_json::json!({"value": "one"}),
         )
         .unwrap();
-    assert!(!midge.list_range_hashes(&collection).unwrap().is_empty());
+    assert_eq!(midge.list_range_hashes(&collection).unwrap().len(), 1);
     let generation = midge.collection_generation(&collection).unwrap();
     let mut tx = midge.begin_data_rw_tx_for(&collection).unwrap();
     Midge::record_projection_hash_maintenance_debt_in_tx(&mut tx, &collection, generation).unwrap();

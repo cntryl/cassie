@@ -147,7 +147,7 @@ fn replayed(cassie: &Cassie, table: &str, events: &[(&str, Option<serde_json::Va
 
 /// Refs #2185.
 #[test]
-fn should_replay_an_event_with_nan_and_infinity_in_float_arrays() {
+fn should_replay_an_event_with_nonfinite_float_array_elements() {
     // Arrange
     let cassie = new_in_memory_cassie().expect("in-memory fixture");
     cassie.startup().expect("startup");

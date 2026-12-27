@@ -9,7 +9,7 @@ use cassie_runtime::CassieError;
 
 use super::workloads::{
     benchmark_data_dir, prepare_startup_context, publish_startup_cardinality, BenchContext,
-    ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES,
+    StartupFixture, ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES,
 };
 use crate::fixture_dir;
 
@@ -120,6 +120,47 @@ fn should_reopen_startup_cardinality_from_distinct_native_keys() {
         .unwrap()
         .is_some());
     reopened.cassie.shutdown();
+}
+
+/// Refs #2008.
+#[test]
+fn should_reopen_a_lifecycle_fixture_after_its_row_count_becomes_stale() {
+    // Arrange
+    let path = benchmark_data_dir("lifecycle-stale-cardinality");
+    let _directory = fixture_dir::FixtureDir::new(path.clone());
+    let context = start_local(&path);
+    prepare_startup_context(&context, 2).expect("seed lifecycle documents");
+    let midge = &context.cassie.midge;
+    let name = midge.canonical_collection_name(&context.collection);
+    let document = midge.get_document(&name, "doc-0").unwrap().unwrap();
+    midge
+        .put_document(&name, Some("doc-0".to_owned()), document.payload)
+        .expect("advance the native generation");
+    assert!(midge.get_cardinality_stats(&name).unwrap().is_none());
+
+    // Act
+    let fixture = StartupFixture::from_context(context, 2).expect("publish lifecycle count");
+    let reopened = start_local(&path);
+
+    // Assert
+    let stats = reopened
+        .cassie
+        .catalog
+        .get_cardinality_stats(&name)
+        .unwrap();
+    assert!(stats.hydrated);
+    assert_eq!(stats.row_count, 2);
+    assert_eq!(
+        stats.built_generation,
+        reopened.cassie.midge.collection_generation(&name).unwrap()
+    );
+    assert!(
+        stats.fields.is_empty(),
+        "the published count should avoid a rebuild"
+    );
+    reopened.cassie.shutdown();
+    drop(reopened);
+    fixture.cleanup().unwrap();
 }
 
 #[test]

@@ -454,10 +454,8 @@ pub fn lifecycle_disk_context_with_temp_budget(
     dataset_rows: usize,
     query_memory_budget_bytes: usize,
 ) -> Ready<Result<BenchContext, CassieError>> {
-    ready(context_with_index_options_and_runtime(
+    let context = super::empty_context::empty_context_with_config(
         label,
-        dataset_rows,
-        BenchIndexOptions::full(),
         BenchmarkStorageMode::Disk,
         |config| {
             config.limits.query_memory_budget_bytes = query_memory_budget_bytes;
@@ -468,7 +466,11 @@ pub fn lifecycle_disk_context_with_temp_budget(
             };
             config.limits.max_result_rows = dataset_rows.max(111_111);
         },
-    ))
+    );
+    ready(context.and_then(|context| {
+        super::lifecycle::prepare_startup_context(&context, dataset_rows)?;
+        Ok(context)
+    }))
 }
 
 pub fn replay_context(

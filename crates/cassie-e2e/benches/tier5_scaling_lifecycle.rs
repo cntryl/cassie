@@ -205,10 +205,13 @@ fn measure_scale(
     );
     drop(time_series_context);
     drop(replay_context);
-    let fixture = workloads::StartupFixture::from_context(context, rows);
-    if let Some(case) = cases.startup {
-        runner.measure_batch(base_evidence(case, &setup_time_ns), 1, || fixture.reopen());
-    }
+    let Some(case) = cases.startup else {
+        context.cassie.shutdown();
+        return None;
+    };
+    let fixture = workloads::StartupFixture::from_context(context, rows)
+        .expect("publish the lifecycle fixture count before reopen");
+    runner.measure_batch(base_evidence(case, &setup_time_ns), 1, || fixture.reopen());
     Some(fixture)
 }
 

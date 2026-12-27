@@ -95,7 +95,7 @@ mod tests {
     use crate::types::{DataType, Value};
 
     #[test]
-    fn should_align_wildcard_value_and_type_width_after_hiding_identity() {
+    fn should_match_wildcard_types_to_visible_values_after_hiding_identity() {
         // Arrange
         let mut row = BatchRow::new(vec![
             ("_id".into(), Value::String("row-1".to_owned())),

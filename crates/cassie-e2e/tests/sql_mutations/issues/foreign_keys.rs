@@ -555,7 +555,7 @@ fn should_see_staged_parents_until_a_savepoint_or_a_delete_takes_them() {
 
 /// Refs #2407.
 #[test]
-fn should_run_foreign_key_actions_of_quoted_uuid_and_text_columns_in_a_transaction() {
+fn should_enforce_foreign_keys_on_quoted_columns_of_mixed_types_in_a_transaction() {
     // Arrange
     let mut database = Database::with(&[
         r#"CREATE TABLE "Acc ount" ("Id.x" UUID PRIMARY KEY, "Na""me" TEXT UNIQUE)"#,

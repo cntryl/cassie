@@ -128,7 +128,7 @@ fn should_finish_a_window_through_the_index_when_a_foreign_key_keeps_the_oldest_
 /// Refs #2085. Partitions, whole pages and equal instants must not change what
 /// a window deletes.
 #[test]
-fn should_delete_the_same_rows_with_and_without_a_partitioned_time_series_index() {
+fn should_preserve_retention_results_when_a_partitioned_time_series_index_is_present() {
     // Arrange
     let mut outcomes = Vec::new();
     for index in [

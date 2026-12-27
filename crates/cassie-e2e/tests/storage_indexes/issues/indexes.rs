@@ -84,7 +84,7 @@ fn should_name_every_expression_in_a_duplicate_key_error() {
 
 /// Refs #2105.
 #[test]
-fn should_name_a_column_and_expression_in_a_duplicate_key_error() {
+fn should_name_both_parts_of_a_mixed_index_in_a_duplicate_key_error() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE mixed (account_id INT, email TEXT)",

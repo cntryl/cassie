@@ -9,7 +9,7 @@ use cassie_bench_support::{
 use cassie_core::{
     catalog::scope::{name_matches, RelationId},
     types::{
-        extended::numeric::Numeric,
+        extended::{numeric::Numeric, temporal},
         semantic::{compare_values, SemanticValue},
         ExtendedType, TypedValue, Value,
     },
@@ -259,17 +259,23 @@ fn verify_labels(rows: usize, result: &(Option<Value>, Option<Value>)) {
     );
 }
 
+fn timestamp(text: &str) -> Value {
+    let micros = temporal::parse_timestamptz(text, temporal::default_session(), None)
+        .expect("valid benchmark timestamp");
+    Value::Typed(TypedValue::TimestampTz(micros))
+}
+
 fn timestamps(rows: usize) -> Vec<Value> {
     // Repeated and unordered. Raw byte order reverses both extrema.
     let values = [
-        Value::from("2024-02-29T12:34:56.001Z"),
+        timestamp("2024-02-29T12:34:56.001Z"),
         Value::Null,
-        Value::from("2024-02-29T12:34:56.100000Z"),
-        Value::from("2024-02-29T12:34:56Z"),
-        Value::from("2024-02-29T12:34:56.25Z"),
+        timestamp("2024-02-29T12:34:56.100000Z"),
+        timestamp("2024-02-29T12:34:56Z"),
+        timestamp("2024-02-29T12:34:56.25Z"),
         Value::Null,
-        Value::from("2024-02-29T12:34:56.900000Z"),
-        Value::from("2024-02-29T12:34:56.1Z"),
+        timestamp("2024-02-29T12:34:56.900000Z"),
+        timestamp("2024-02-29T12:34:56.1Z"),
     ];
     values.into_iter().cycle().take(rows).collect()
 }
@@ -278,8 +284,8 @@ fn verify_timestamps(_: usize, result: &(Option<Value>, Option<Value>)) {
     assert_eq!(
         *result,
         (
-            Some(Value::from("2024-02-29T12:34:56Z")),
-            Some(Value::from("2024-02-29T12:34:56.900000Z")),
+            Some(timestamp("2024-02-29T12:34:56Z")),
+            Some(timestamp("2024-02-29T12:34:56.900000Z")),
         )
     );
 }

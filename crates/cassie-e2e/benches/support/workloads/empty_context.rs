@@ -50,7 +50,7 @@ pub fn empty_disk_context_with_temp_budget(
     ))
 }
 
-fn empty_context_with_config(
+pub(super) fn empty_context_with_config(
     label: &str,
     storage_mode: BenchmarkStorageMode,
     configure: impl FnOnce(&mut CassieRuntimeConfig),

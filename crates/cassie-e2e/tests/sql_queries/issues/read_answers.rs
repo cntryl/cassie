@@ -70,7 +70,7 @@ fn should_keep_all_peers_in_a_running_total_over_partitions_as_well_as_null_keys
 
 /// Refs #2005. The answers are those of `PostgreSQL`.
 #[test]
-fn should_continue_every_aggregate_over_rows_as_well_as_range_and_group_frames() {
+fn should_accumulate_aggregates_over_all_three_window_frame_modes() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE TABLE p (id INT PRIMARY KEY, part INT, k INT, n NUMERIC, t TEXT)",

@@ -335,7 +335,7 @@ fn should_end_a_canceled_bind_that_meets_an_index_build() {
 /// Refs #2001. A table and the log row that names it are published in turn, so
 /// a snapshot may see the newest table without its row but never the reverse.
 #[test]
-fn should_capture_data_and_catalog_at_one_boundary_beside_overlapping_readers() {
+fn should_capture_a_consistent_snapshot_for_overlapping_readers() {
     // Arrange
     const TABLES: i64 = 20;
     let cassie = limited_cassie(8);

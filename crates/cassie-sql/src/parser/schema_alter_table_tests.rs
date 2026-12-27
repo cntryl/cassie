@@ -1,6 +1,6 @@
 //! The word `COLUMN` in an `ALTER TABLE` action is optional (#2173).
 
-use crate::parser::{parse_statement, QueryStatement, SqlErrorKind};
+use crate::parser::{parse_statement, AlterTableOperation, QueryStatement, SqlErrorKind};
 
 /// The parsed action of `ALTER TABLE probe {action}` as text.
 fn parsed(action: &str) -> String {
@@ -46,29 +46,37 @@ fn should_parse_a_column_action_alike_with_either_spelling() {
 }
 
 #[test]
-fn should_read_a_name_that_begins_like_a_clause_as_a_column_name() {
+fn should_parse_clause_prefixes_as_column_names() {
     // Arrange
     let actions = [
-        ("ADD columns INT", "AddColumn { field: \"columns\""),
-        (
-            "ADD constraint_id INT",
-            "AddColumn { field: \"constraint_id\"",
-        ),
-        (
-            "DROP constraint_id",
-            "DropColumn { field: \"constraint_id\"",
-        ),
-        ("DROP COLUMN cascade", "DropColumn { field: \"cascade\""),
-        ("RENAME total TO sum", "RenameColumn { from: \"total\""),
-        ("RENAME columnar TO k", "RenameColumn { from: \"columnar\""),
+        ("ADD columns INT", "ADD", "columns"),
+        ("ADD constraint_id INT", "ADD", "constraint_id"),
+        ("DROP constraint_id", "DROP", "constraint_id"),
+        ("DROP COLUMN cascade", "DROP", "cascade"),
+        ("RENAME total TO sum", "RENAME", "total"),
+        ("RENAME columnar TO k", "RENAME", "columnar"),
     ];
 
     // Act
-    let parsed = actions.map(|(action, expected)| (action, parsed(action), expected));
+    let parsed =
+        actions.map(|(action, _, _)| parse_statement(&format!("ALTER TABLE probe {action}")));
 
     // Assert
-    for (action, actual, expected) in parsed {
-        assert!(actual.starts_with(expected), "{action}: {actual}");
+    for ((action, verb, column), result) in actions.into_iter().zip(parsed) {
+        let QueryStatement::AlterTable(table) = result.unwrap().statement else {
+            panic!("expected ALTER TABLE for {action}");
+        };
+        let (actual_verb, actual_column) = match table.operation {
+            AlterTableOperation::AddColumn { field, .. } => ("ADD", field),
+            AlterTableOperation::DropColumn { field, .. } => ("DROP", field),
+            AlterTableOperation::RenameColumn { from, .. } => ("RENAME", from),
+            other => panic!("{action}: {other:?}"),
+        };
+        assert_eq!(
+            (actual_verb, actual_column.as_str()),
+            (verb, column),
+            "{action}"
+        );
     }
 }
 

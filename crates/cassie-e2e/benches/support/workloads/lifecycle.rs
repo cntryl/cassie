@@ -38,25 +38,29 @@ impl StartupFixture {
         let cassie = Cassie::new_with_data_dir_and_config(&fixture.data_dir, config)?;
         let context = BenchContext::start(cassie, fixture.data_dir.clone())?;
         prepare_startup_context(&context, expected_rows)?;
-        let controls =
-            QueryExecutionControls::from_limits(&context.cassie.runtime().limits(), Instant::now());
-        publish_startup_cardinality(&context, expected_rows, &controls)?;
-        assert_persisted_boundaries(&context.cassie, expected_rows);
-        context.cassie.shutdown();
+        fixture.publish_and_close(context)?;
         Ok(fixture)
     }
 
-    #[must_use]
-    pub fn from_context(context: BenchContext, expected_rows: usize) -> Self {
-        assert_persisted_boundaries(&context.cassie, expected_rows);
-        let data_dir = context.data_dir.clone();
-        context.cassie.shutdown();
-        drop(context);
-        Self {
-            data_dir,
+    /// # Errors
+    /// Returns an error if the durable fixture count cannot be verified or published.
+    pub fn from_context(context: BenchContext, expected_rows: usize) -> Result<Self, CassieError> {
+        let fixture = Self {
+            data_dir: context.data_dir.clone(),
             expected_rows,
             cleaned: false,
-        }
+        };
+        fixture.publish_and_close(context)?;
+        Ok(fixture)
+    }
+
+    fn publish_and_close(&self, context: BenchContext) -> Result<(), CassieError> {
+        let controls =
+            QueryExecutionControls::from_limits(&context.cassie.runtime().limits(), Instant::now());
+        publish_startup_cardinality(&context, self.expected_rows, &controls)?;
+        assert_persisted_boundaries(&context.cassie, self.expected_rows);
+        context.cassie.shutdown();
+        Ok(())
     }
 
     #[must_use]

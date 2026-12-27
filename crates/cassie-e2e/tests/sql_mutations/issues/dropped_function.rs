@@ -89,7 +89,7 @@ fn should_refuse_a_waiting_write_whose_function_was_dropped_with_its_rights() {
 
 /// Refs #2126.
 #[test]
-fn should_keep_builtin_and_existing_function_results_after_a_wait() {
+fn should_keep_results_of_available_functions_after_a_wait() {
     // Arrange
     let expected_value: Rows = vec![vec![Some("9".to_owned())]];
 

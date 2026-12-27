@@ -373,7 +373,7 @@ fn should_refuse_only_the_casts_that_postgresql_refuses() {
 
 /// Refs #2607.
 #[test]
-fn should_convert_between_uuid_and_sixteen_bytes() {
+fn should_round_trip_a_uuid_through_sixteen_bytes() {
     // Arrange
     let mut database = Database::with(&[]);
     let script = [

@@ -59,7 +59,7 @@ fn should_read_a_listed_view_over_star_after_a_restart() {
 
 /// Refs #2401, #2508 and #2613.
 #[test]
-fn should_keep_the_original_materialized_view_columns_across_renames_and_restart() {
+fn should_keep_the_original_materialized_view_columns_after_renaming_then_restarting() {
     // Arrange
     let path = support::data_dir("matview-renamed-source-restart");
     let (cassie, session) = open(&path);

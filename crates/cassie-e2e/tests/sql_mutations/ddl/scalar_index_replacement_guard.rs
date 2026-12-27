@@ -3,7 +3,7 @@ use crate::support_sql_fixture::sql_fixture;
 
 /// Refs #2377.
 #[test]
-fn should_reinstate_the_same_staged_scalar_index_and_keep_it_after_cleanup() {
+fn should_preserve_the_reinstated_scalar_index_through_cleanup() {
     // Arrange
     let fixture = sql_fixture(
         "index-replacement-unchanged",

@@ -498,7 +498,7 @@ fn should_return_the_same_rows_from_unfiltered_hybrid_search_with_or_without_lim
 
 /// Refs #2488. Each query runs without an index, with HNSW and with `IVFFlat`.
 #[test]
-fn should_run_ranked_vector_and_hybrid_reads_whose_condition_has_a_subquery() {
+fn should_apply_subquery_conditions_to_ranked_searches() {
     // Arrange
     let mut database = Database::with(&[
         "CREATE EXTENSION IF NOT EXISTS vector",

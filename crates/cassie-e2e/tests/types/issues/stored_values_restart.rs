@@ -115,7 +115,7 @@ fn should_keep_special_double_precision_values_after_a_restart() {
 
 /// Refs #2357. The accepted spellings of the refused statements.
 #[test]
-fn should_open_stored_views_and_functions_over_ambiguous_names_after_a_restart() {
+fn should_resolve_ambiguous_names_in_stored_queries_after_a_restart() {
     // Arrange
     let setup = [
         "CREATE TABLE u (id INT PRIMARY KEY, n INT)",

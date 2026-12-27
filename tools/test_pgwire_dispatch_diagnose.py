@@ -39,15 +39,23 @@ class ThreadSwitchTests(unittest.TestCase):
 
 
 class MetricsAuthenticationTests(unittest.TestCase):
-    def test_sends_bearer_credential_to_the_metrics_route(self):
+    def test_sends_session_cookie_to_the_metrics_route(self):
         with patch("tools.pgwire_dispatch_diagnose.METRICS_OPENER") as opener:
             opener.open.return_value = BytesIO(
                 b'{"pgwire":{"messages_total":{},"worker_observations":{},"query_worker_admission":{}}}'
             )
             metrics = runtime_metrics("http://127.0.0.1:8080/metrics", "fixture-token")
         request = opener.open.call_args.args[0]
-        self.assertEqual(request.get_header("Authorization"), "Bearer fixture-token")
+        self.assertEqual(request.get_header("Cookie"), "cassie_session=fixture-token")
+        self.assertIsNone(request.get_header("Authorization"))
         self.assertEqual(metrics, {"messages": {}, "workers": {}, "admission": {}})
+
+    def test_rejects_invalid_cookie_octets_before_opening_a_connection(self):
+        with patch("tools.pgwire_dispatch_diagnose.METRICS_OPENER") as opener:
+            for token in ("", "foo; other=bar", "foo\r\nX-Bad: bar", "foo=bar", "föö"):
+                with self.subTest(token=token), self.assertRaisesRegex(ValueError, "session token"):
+                    runtime_metrics("http://127.0.0.1:8080/metrics", token)
+        opener.open.assert_not_called()
 
     def test_rejects_plain_http_to_a_nonlocal_metrics_endpoint(self):
         with self.assertRaisesRegex(ValueError, "loopback"):

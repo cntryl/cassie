@@ -4,6 +4,8 @@ use cassie::app::{Cassie, CassieSession};
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
 use cassie_storage::adapter::StorageFamily;
+#[cfg(feature = "replay-benchmark-observation")]
+use cassie_storage::adapter::{observe_native_commits, NativeCommitObservation};
 use cntryl_midge::{TransactionMode, WriteOptions};
 use std::path::{Path, PathBuf};
 
@@ -51,13 +53,22 @@ impl Store {
     }
 
     #[cfg(feature = "replay-benchmark-observation")]
-    /// Write-ahead log appends so far, one for each commit of a single session.
+    /// Engine-wide write-ahead log appends so far.
     fn appends(&self) -> u64 {
         self.cassie
             .midge
             .native_durability_metrics()
             .expect("storage metrics")
             .wal_append_count
+    }
+
+    #[cfg(feature = "replay-benchmark-observation")]
+    fn observe_write(&self, sql: &str) -> (NativeCommitObservation, u64) {
+        let before = self.appends();
+        let (_, native) = observe_native_commits(|| self.run(sql));
+        let appends = self.appends() - before;
+        println!("{sql}: foreground native commits {native:?}, engine WAL appends {appends}");
+        (native, appends)
     }
 
     fn data_entries(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
@@ -90,19 +101,92 @@ fn should_commit_a_single_row_write_at_most_twice() {
     ];
 
     // Act
-    let commits = writes.map(|sql| {
-        let before = store.appends();
-        store.run(sql);
-        store.appends() - before
-    });
+    let commits = writes.map(|sql| store.observe_write(sql));
 
     // Assert
-    assert!(
-        commits.iter().all(|count| (1..=2).contains(count)),
-        "commits of {writes:?}: {commits:?}"
-    );
+    for (sql, (native, appends)) in writes.into_iter().zip(commits) {
+        assert_eq!(native.attempted, 2, "{sql}: {native:?}");
+        assert_eq!(native.succeeded, 2, "{sql}: {native:?}");
+        assert_eq!(native.local_buffered_attempts, 2, "{sql}: {native:?}");
+        assert_eq!(native.primary_attempts, 1, "{sql}: {native:?}");
+        assert_eq!(native.hash_maintenance_attempts, 1, "{sql}: {native:?}");
+        assert_eq!(appends, 2, "{sql}: WAL appends");
+    }
     drop(store);
     let _ = std::fs::remove_dir_all(path);
+}
+
+#[cfg(feature = "replay-benchmark-observation")]
+/// Refs #1630.
+#[test]
+fn should_count_hash_publication_separately_for_each_written_table() {
+    // Arrange
+    let path = data_path("commits-per-table");
+    let store = Store::local(&path);
+    store.run("CREATE TABLE first_table (id INT PRIMARY KEY)");
+    store.run("CREATE TABLE second_table (id INT PRIMARY KEY)");
+    store.run("BEGIN");
+    store.run("INSERT INTO first_table VALUES (1)");
+    store.run("INSERT INTO second_table VALUES (1)");
+
+    // Act
+    let (native, appends) = store.observe_write("COMMIT");
+
+    // Assert
+    assert_eq!(native.primary_attempts, 1, "{native:?}");
+    assert_eq!(native.hash_maintenance_attempts, 2, "{native:?}");
+    assert_eq!(native.succeeded, 3, "{native:?}");
+    assert_eq!(appends, 3);
+    drop(store);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+/// Refs #1630.
+#[test]
+fn should_switch_hash_publication_at_the_resulting_row_limit() {
+    use cassie::catalog::ProjectionVerificationState::{Current, Stale};
+
+    // Arrange
+    let store = Store::in_memory();
+    store.run("CREATE TABLE bounded (id INT PRIMARY KEY)");
+    store.run("INSERT INTO bounded SELECT x FROM generate_series(1, 511) AS s(x)");
+    let table = "postgres.public.bounded";
+    let write = |sql: &str| {
+        #[cfg(feature = "replay-benchmark-observation")]
+        let (_, native) = observe_native_commits(|| store.run(sql));
+        #[cfg(not(feature = "replay-benchmark-observation"))]
+        store.run(sql);
+        let midge = &store.cassie.midge;
+        let root = midge.root_hash(table).unwrap().map(|root| root.row_count);
+        let metadata = midge.projection_metadata(table).unwrap().unwrap();
+        assert!(!midge.has_projection_hash_maintenance_debt(table).unwrap());
+        #[cfg(feature = "replay-benchmark-observation")]
+        {
+            let expected = if root.is_some() { 2 } else { 3 };
+            assert_eq!(native.succeeded, expected, "{sql}: {native:?}");
+            assert_eq!(native.primary_attempts, 1, "{sql}: {native:?}");
+            assert_eq!(
+                native.hash_maintenance_attempts,
+                expected - 1,
+                "{sql}: {native:?}"
+            );
+        }
+        (
+            root,
+            metadata.hashes.root.state,
+            metadata.hashes.root.row_count,
+        )
+    };
+
+    // Act
+    let at_limit = write("INSERT INTO bounded VALUES (512)");
+    let over_limit = write("INSERT INTO bounded VALUES (513)");
+    let back_at_limit = write("DELETE FROM bounded WHERE id = 513");
+
+    // Assert
+    assert_eq!(at_limit, (Some(512), Current, 512));
+    assert_eq!(over_limit, (None, Stale, 513));
+    assert_eq!(back_at_limit, (Some(512), Current, 512));
 }
 
 #[cfg(feature = "replay-benchmark-observation")]

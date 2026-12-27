@@ -15,10 +15,11 @@ pub mod vector_catalogs;
 
 /// `pg_am.oid` of the `columnar` table access method.
 pub const COLUMNAR_ACCESS_METHOD_OID: i64 = 9301;
+pub(super) const POSTGRES_ROLE_OID: i64 = 10;
 
 #[must_use]
 pub fn postgres_role_oid() -> i64 {
-    10
+    POSTGRES_ROLE_OID
 }
 
 /// `pg_namespace.oid`: the schema's stored identity. `schema` is canonical

@@ -512,10 +512,13 @@ fn index_column_definition(index: &IndexMeta, column: i64) -> String {
     if let Some(field) = fields.get(position) {
         return quote_identifier(field);
     }
+    let position = position - fields.len();
+    let expressions = index.normalized_expressions();
+    if let Some(expression) = expressions.get(position) {
+        return format_stored_expression(expression);
+    }
     index
-        .normalized_expressions()
-        .get(position.saturating_sub(fields.len()))
-        .map_or_else(String::new, |expression| {
-            format_stored_expression(expression)
-        })
+        .normalized_include_fields()
+        .get(position - expressions.len())
+        .map_or_else(String::new, |field| quote_identifier(field))
 }

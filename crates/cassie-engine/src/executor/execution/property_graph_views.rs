@@ -219,11 +219,7 @@ pub(super) fn drop_dependents(
     graphs: &[PropertyGraphMeta],
 ) -> Result<(), QueryError> {
     for view in cascade_dependents(cassie, graphs)? {
-        cassie
-            .midge
-            .defer_drop_view(&view.name, cassie.runtime.schema_epoch())
-            .map_err(|error| QueryError::General(error.to_string()))?;
-        cassie.catalog.unregister_view(&view.name);
+        super::stored_views::forget(cassie, &view.name)?;
     }
     Ok(())
 }

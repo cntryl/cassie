@@ -669,6 +669,7 @@ impl Midge {
         let mut metadata = metadata.clone();
         metadata.name = self.canonical_collection_name(&metadata.name);
         let mut tx = self.begin_data_rw_tx_for(&metadata.name)?;
+        Self::withdraw_view_cleanups(&mut tx, &metadata.name)?;
         let key = Self::view_key(&metadata.name);
         let value =
             serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))?;

@@ -476,7 +476,10 @@ fn transaction_block_warning(
     let in_block =
         session.is_transaction_failed() || (active && !session.is_implicit_transaction());
     if in_block {
-        return None;
+        let begins = matches!(&parsed.statement, QueryStatement::Transaction(statement)
+            if matches!(statement.action, TransactionAction::Begin));
+        return (begins && active)
+            .then(|| WireNotice::warning("25001", "there is already a transaction in progress"));
     }
     match &parsed.statement {
         QueryStatement::Set(statement) if statement.local && standalone => Some(

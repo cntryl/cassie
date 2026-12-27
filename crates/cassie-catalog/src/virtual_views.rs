@@ -2,11 +2,13 @@
 //! and `information_schema`). Engine-side dispatch stays in the engine.
 use cassie_core::types::{ColumnName, Value};
 
+pub mod completion;
 pub mod consistency;
 pub mod dependencies;
 pub mod empty;
 pub mod extension_dependencies;
 pub mod extensions;
+pub mod keywords;
 pub mod pg;
 pub mod procedures;
 pub mod projections;
@@ -15,6 +17,7 @@ pub mod repair;
 pub mod row;
 pub mod sequences;
 pub mod shared_dependencies;
+pub mod statistics;
 pub mod storage;
 pub mod timezones;
 

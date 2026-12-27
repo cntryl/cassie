@@ -613,9 +613,8 @@ fn should_reject_renaming_a_table_onto_a_domain_name_with_sqlstate_42710() {
 }
 
 #[test]
-fn should_reject_altering_a_view_with_sqlstate_0a000_until_alter_view_exists() {
-    // Arrange: Cassie has no ALTER VIEW, so a view rename onto a domain name is unreachable
-    // (PostgreSQL 18.6 would give 42710).
+fn should_reject_renaming_a_view_onto_a_domain_name_with_sqlstate_42710() {
+    // Arrange
     let fixture = fixture_with_posint("domain_rename_view_onto_domain");
     fixture.execute("CREATE VIEW vv AS SELECT 1 AS x").unwrap();
 
@@ -623,7 +622,7 @@ fn should_reject_altering_a_view_with_sqlstate_0a000_until_alter_view_exists() {
     let error = fixture.error("ALTER VIEW vv RENAME TO posint");
 
     // Assert
-    assert_eq!(error.sql_state(), "0A000");
+    assert_eq!(error.sql_state(), "42710");
 }
 
 #[test]

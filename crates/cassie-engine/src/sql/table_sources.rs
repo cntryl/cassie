@@ -20,7 +20,11 @@ pub(crate) fn unnest_columns(
 ) -> Result<Vec<(String, DataType)>, CassieError> {
     let mut columns = Vec::with_capacity(function.args.len() + usize::from(with_ordinality));
     for (index, argument) in function.args.iter().enumerate() {
-        let kind = match argument_type(argument) {
+        let vector = super::binder::catalog_vector_type(argument);
+        let kind = match argument_type(argument).map(|kind| match (kind, vector) {
+            (DataType::Text, Some(array)) => array,
+            (kind, _) => kind,
+        }) {
             Some(DataType::Array(element)) => scalar_element(*element),
             Some(DataType::Null) | None => DataType::Null,
             Some(_) => {

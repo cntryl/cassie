@@ -828,6 +828,10 @@ impl ConstraintKind {
     }
 }
 
+pub(super) fn foreign_key_name(collection: &str, constraint: &FieldConstraint) -> String {
+    constraint_name(collection, constraint, ConstraintKind::ForeignKey)
+}
+
 fn constraint_name(collection: &str, constraint: &FieldConstraint, kind: ConstraintKind) -> String {
     match kind {
         ConstraintKind::PrimaryKey => constraint

@@ -298,11 +298,6 @@ pub(in crate::parser) fn parse_object_privilege_statement(
     if role.is_empty() {
         return Err(SqlError::syntax(format!("{verb} requires one grantee")));
     }
-    if role.eq_ignore_ascii_case("public") {
-        return Err(SqlError::unsupported(
-            "PUBLIC object grants are not supported".to_string(),
-        ));
-    }
     let statement = DatabaseConnectPrivilegeStatement {
         database: String::new(),
         role,
@@ -384,7 +379,7 @@ fn parse_privilege_target(clause: &str, verb: &str) -> Result<ObjectPrivilegeTar
         }
         clause
     };
-    if tables.trim().is_empty() {
+    if tables.trim().is_empty() || tables.trim().eq_ignore_ascii_case("table") {
         return Err(missing());
     }
     // The names are read back as paths, so their quotes are kept.

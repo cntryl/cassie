@@ -155,7 +155,8 @@ pub enum FunctionId {
     PgTypeIsVisible,
     PgFunctionIsVisible,
     PgConversionIsVisible,
-    PgTableSize,
+    PgTablespaceLocation,
+    PgRelationSize,
     PgDatabaseSize,
     Length,
     Cardinality,
@@ -174,6 +175,9 @@ pub enum FunctionId {
     GraphPathToJsonb,
     ArrayToString,
     StringToArray,
+    ArraySubscripts,
+    ExpandArray,
+    CatalogVector,
     ArrayDims,
     ArrayLower,
     ArrayUpper,
@@ -312,6 +316,8 @@ pub enum FunctionReturnType {
     Timestamp,
     ObjectId(crate::types::ObjectIdKind),
     NameArray,
+    /// An array of rows, each an element of the argument and its position.
+    NumberedElements,
     /// Resolved from the argument types by [`math::result_type`].
     Math,
     Unknown,
@@ -337,7 +343,8 @@ impl FunctionReturnType {
             Self::Timestamp => DataType::Timestamp,
             Self::ObjectId(kind) => DataType::ObjectId(kind),
             Self::NameArray => DataType::Array(Box::new(DataType::Name)),
-            Self::FirstNonNullArgument
+            Self::NumberedElements
+            | Self::FirstNonNullArgument
             | Self::FirstComparedArgument
             | Self::NumericArgument
             | Self::SumArgument

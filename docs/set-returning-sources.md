@@ -137,10 +137,10 @@ statement on the same connection must recover according to its transaction state
 
 ## Unselected neighboring forms
 
-This selection does not include `generate_subscripts`, generic `ROWS FROM`,
+This selection does not include generic `ROWS FROM`,
 projection-list SRF expansion, new array element families or arbitrary extension
 functions. Their former gap-analysis grouping under #808 was planning inventory,
-not selected acceptance. They require a separate read-model scope decision and
+not selected acceptance. `generate_subscripts` came later with #2474. The others require a separate read-model scope decision and
 are not counted as completed by this issue.
 
 PostgreSQL 18.6 values, errors and descriptors are the semantic reference for

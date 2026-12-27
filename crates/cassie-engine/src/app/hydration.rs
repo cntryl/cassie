@@ -485,6 +485,7 @@ impl Cassie {
             .list_roles()
             .into_iter()
             .map(|role| role.object_id)
+            .chain([crate::catalog::PUBLIC_ROLE_ID])
             .collect::<BTreeSet<_>>();
         let database_names = self
             .catalog
@@ -494,6 +495,7 @@ impl Cassie {
             .collect::<std::collections::HashMap<_, _>>();
         let namespaces = self.catalog.list_namespaces();
         let collections = self.catalog.list_collections_canonical();
+        let views = self.view_grant_targets();
         let mut stale_roles = BTreeSet::new();
         let mut stale_targets = Vec::<(String, RoleGrantTarget)>::new();
 
@@ -518,6 +520,9 @@ impl Cassie {
                                 .is_some_and(|name| name.eq_ignore_ascii_case(database))
                     })
                 }
+                (RoleGrantTarget::View(_), Some(database)) => views
+                    .iter()
+                    .any(|(owner, target)| owner == database && target == &grant.target),
                 (_, None) => false,
             };
             if target_exists {
@@ -549,6 +554,23 @@ impl Cassie {
             self.runtime.record_storage_access("schema", false, true);
         }
         Ok(())
+    }
+
+    /// The database and the grant target of each view and materialized view.
+    fn view_grant_targets(&self) -> Vec<(String, RoleGrantTarget)> {
+        let views = self.catalog.list_views().into_iter().map(|view| view.name);
+        let materialized = self
+            .catalog
+            .list_projection_metadata()
+            .into_iter()
+            .map(|projection| projection.collection);
+        views
+            .chain(materialized)
+            .filter_map(|name| {
+                let target = self.catalog.relation_grant_target(&name)?;
+                Some((crate::catalog::relation_database_name(&name)?, target))
+            })
+            .collect()
     }
 
     fn persist_migrated_role(&self, role: &RoleMeta) -> Result<(), CassieError> {

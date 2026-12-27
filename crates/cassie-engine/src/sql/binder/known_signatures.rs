@@ -12,9 +12,10 @@ use cassie_runtime::{CassieError, DiagnosticError};
 /// Returns `42883` when the function is a built-in one and none of its overloads
 /// takes arguments of these types.
 pub(in crate::sql::binder) fn require(
-    function: &FunctionCall,
+    function: &mut FunctionCall,
     types: &ResultTypes,
 ) -> Result<(), CassieError> {
+    super::super::catalog_vectors::convert_argument(function, types);
     let name = function.name.to_ascii_lowercase();
     let name = name.strip_prefix("pg_catalog.").unwrap_or(&name);
     let Ok(position) = SIGNATURES.binary_search_by(|(known, _)| (*known).cmp(name)) else {

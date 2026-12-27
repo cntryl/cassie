@@ -59,11 +59,11 @@ fn should_parse_selected_schema_table_privilege_grant_forms() {
         "REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE public.authorization_documents FROM projector",
         "GRANT ALL ON TABLE public.authorization_documents TO reader",
         "GRANT SELECT ON ALL TABLES IN SCHEMA public TO reader",
+        "GRANT SELECT ON TABLE public.authorization_documents TO PUBLIC",
     ];
     let unsupported = [
         "GRANT TRUNCATE ON TABLE public.authorization_documents TO reader",
         "GRANT EXECUTE ON FUNCTION public.lookup(INTEGER) TO reader",
-        "GRANT SELECT ON TABLE public.authorization_documents TO PUBLIC",
         "GRANT SELECT ON TABLE public.authorization_documents TO reader WITH GRANT OPTION",
     ];
 
@@ -827,3 +827,63 @@ fn should_reject_sequence_helpers_for_non_admin_roles() {
 mod identifier_visibility;
 #[path = "object_privilege_grants/lifecycle.rs"]
 mod lifecycle;
+
+/// Refs #2058.
+#[test]
+fn should_keep_view_as_well_as_public_grants_after_restart() {
+    // Arrange
+    let directory = crate::support_catalog_directory::CatalogDirectory::new("view-grants-restart");
+    let config = crate::support_sql::with_test_root_password(CassieRuntimeConfig::default());
+    {
+        let cassie = Cassie::new_with_data_dir_and_config(&directory.0, config.clone())
+            .expect("local Cassie");
+        cassie.startup().expect("first startup");
+        let root = root_session(&cassie);
+        for sql in [
+            "CREATE TABLE base (id INT)",
+            "CREATE VIEW own_grant AS SELECT id FROM base",
+            "CREATE VIEW public_grant AS SELECT id FROM base",
+            "CREATE VIEW public_revoked AS SELECT id FROM base",
+            "CREATE VIEW made_again AS SELECT id FROM base",
+            "CREATE ROLE reader LOGIN PASSWORD 'reader-secret'",
+            "GRANT CONNECT ON DATABASE postgres TO reader",
+            "GRANT USAGE ON SCHEMA public TO PUBLIC",
+            "GRANT SELECT ON own_grant TO reader",
+            "GRANT SELECT ON own_grant TO PUBLIC",
+            "REVOKE SELECT ON own_grant FROM PUBLIC",
+            "GRANT SELECT ON public_grant TO PUBLIC",
+            "GRANT SELECT ON public_revoked TO PUBLIC",
+            "REVOKE SELECT ON public_revoked FROM PUBLIC",
+            "GRANT SELECT ON made_again TO reader",
+            "DROP VIEW made_again",
+            "CREATE VIEW made_again AS SELECT id FROM base",
+        ] {
+            cassie.execute_sql(&root, sql, Vec::new()).expect(sql);
+        }
+        cassie.shutdown();
+    }
+
+    // Act
+    let cassie =
+        Cassie::new_with_data_dir_and_config(&directory.0, config).expect("reopened Cassie");
+    cassie.startup().expect("second startup");
+    let reader = cassie
+        .authenticate_role("reader", Some("reader-secret"), Some("postgres".to_owned()))
+        .expect("reader login");
+    let readable = [
+        "own_grant",
+        "public_grant",
+        "public_revoked",
+        "made_again",
+        "base",
+    ]
+    .map(|name| {
+        cassie
+            .execute_sql(&reader, &format!("SELECT id FROM {name}"), Vec::new())
+            .is_ok()
+    });
+    cassie.shutdown();
+
+    // Assert
+    assert_eq!(readable, [true, true, false, false, false]);
+}

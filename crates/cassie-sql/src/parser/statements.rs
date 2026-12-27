@@ -23,13 +23,12 @@ pub use transaction::{parse_terminal_transaction_control, parse_transaction_mode
 
 use super::expr::{parse_expression, split_csv};
 use super::schema::{
-    parse_constraint_literal, parse_data_type, parse_if_exists, parse_if_not_exists,
-    starts_with_keyword, tokenize_schema_field,
+    parse_constraint_literal, parse_data_type, parse_if_not_exists, starts_with_keyword,
+    tokenize_schema_field,
 };
 use super::{
-    find_top_level_keyword, parse_statement, CallProcedureStatement, CreateFunctionStatement,
-    CreateProcedureStatement, CreateViewStatement, DataType, DropViewStatement, ExplainStatement,
-    FunctionArg, ParsedStatement, QueryStatement, SqlError, Value,
+    parse_statement, CallProcedureStatement, CreateFunctionStatement, CreateProcedureStatement,
+    DataType, ExplainStatement, FunctionArg, ParsedStatement, QueryStatement, SqlError, Value,
 };
 
 pub(super) fn parse_explain_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
@@ -243,97 +242,6 @@ pub(super) fn parse_create_procedure_statement(sql: &str) -> Result<ParsedStatem
             or_replace,
             args,
             body,
-        }),
-    })
-}
-
-pub(super) fn parse_create_view_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
-    let trimmed = sql.trim().trim_end_matches(';').trim();
-    let rest = trimmed[11..].trim();
-    let (if_not_exists, rest) = parse_if_not_exists(rest);
-
-    let as_pos = find_top_level_keyword(rest, 0, "as")
-        .ok_or_else(|| SqlError::new("CREATE VIEW requires AS clause".into()))?;
-    let target = rest[..as_pos].trim();
-    let column_list = super::lexical::find_top_level_span(target, 0, "(");
-    let (name, column_names) = if let Some((open, _)) = column_list {
-        let close = super::find_matching_paren(target, open)
-            .ok_or_else(|| SqlError::new("invalid CREATE VIEW column list".into()))?;
-        if !target[close + 1..].trim().is_empty() {
-            return Err(SqlError::new(
-                "unexpected tokens after CREATE VIEW column list".into(),
-            ));
-        }
-        (
-            target[..open].trim(),
-            super::schema::parse_column_declaration_list(&target[open + 1..close])?,
-        )
-    } else {
-        (target, Vec::new())
-    };
-    if name.is_empty() {
-        return Err(SqlError::new("CREATE VIEW requires a name".into()));
-    }
-    if super::schema::split_first_token(name).is_none_or(|(_, rest)| !rest.is_empty()) {
-        return Err(SqlError::new(
-            "CREATE VIEW supports only one view name".into(),
-        ));
-    }
-    if column_names.is_empty() && column_list.is_some() {
-        return Err(SqlError::new(
-            "CREATE VIEW column list cannot be empty".into(),
-        ));
-    }
-    let mut seen = std::collections::HashSet::new();
-    for column in &column_names {
-        if !seen.insert(crate::sql::ColumnIdentifierPath::stored_field_key(column)) {
-            return Err(SqlError::duplicate_column(column));
-        }
-    }
-
-    let body = rest[as_pos + 2..].trim();
-    if body.is_empty() {
-        return Err(SqlError::new("CREATE VIEW requires a query body".into()));
-    }
-
-    Ok(ParsedStatement {
-        raw_sql: trimmed.to_string(),
-        statement: QueryStatement::CreateView(CreateViewStatement {
-            name: name.to_string(),
-            column_names,
-            if_not_exists,
-            query: body.to_string(),
-        }),
-    })
-}
-
-pub(super) fn parse_drop_view_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
-    let trimmed = sql.trim().trim_end_matches(';').trim();
-    let rest = trimmed[10..].trim();
-    let (if_exists, rest) = parse_if_exists(rest);
-    // RESTRICT is the default behavior; the option is never part of a name.
-    let (cascade, rest) = match super::lexical::strip_keyword_suffix(rest, "cascade") {
-        Some(rest) => (true, rest),
-        None => (
-            false,
-            super::lexical::strip_keyword_suffix(rest, "restrict").unwrap_or(rest),
-        ),
-    };
-
-    let names = split_csv(rest);
-    if names.is_empty() || names.iter().any(|name| name.trim().is_empty()) {
-        return Err(SqlError::new("missing view name for DROP VIEW".into()));
-    }
-    let mut names = names.into_iter().map(|name| name.trim().to_owned());
-    let name = names.next().expect("validated DROP VIEW target list");
-
-    Ok(ParsedStatement {
-        raw_sql: trimmed.to_string(),
-        statement: QueryStatement::DropView(DropViewStatement {
-            name,
-            additional_names: names.collect(),
-            if_exists,
-            cascade,
         }),
     })
 }

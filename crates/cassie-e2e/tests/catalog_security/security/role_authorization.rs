@@ -47,6 +47,7 @@ fn catalog_visibility_roles(
         "GRANT USAGE ON SCHEMA public TO catalog_reader",
         "GRANT SELECT ON TABLE public.catalog_visible TO catalog_reader",
         "GRANT SELECT ON TABLE public.catalog_graph_visible TO catalog_reader",
+        "GRANT SELECT ON catalog_visible_view TO catalog_reader",
     ] {
         cassie.execute_sql(admin, sql, Vec::new()).expect("setup");
     }

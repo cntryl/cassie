@@ -178,9 +178,12 @@ pub(in crate::catalog) fn may_read(
         return false;
     };
     let granted = |target: RoleGrantTarget, privilege: RoleObjectPrivilege| {
-        catalog
-            .get_role_object_grant(&database.physical_family, role.object_id, &target)
-            .is_some_and(|grant| grant.grants(privilege))
+        catalog.role_holds(
+            &database.physical_family,
+            role.object_id,
+            &target,
+            privilege,
+        )
     };
     granted(
         RoleGrantTarget::Schema(schema.object_id),

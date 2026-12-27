@@ -39,7 +39,9 @@ impl PendingSchemaCleanup {
     }
 }
 
-fn decode_pending_schema_cleanup(raw: &[u8]) -> Result<PendingSchemaCleanup, CassieError> {
+pub(super) fn decode_pending_schema_cleanup(
+    raw: &[u8],
+) -> Result<PendingSchemaCleanup, CassieError> {
     serde_json::from_slice(raw)
         .map_err(|error| CassieError::Parse(format!("invalid pending schema cleanup: {error}")))
 }
@@ -278,18 +280,6 @@ impl Midge {
             .map_err(CassieError::from)
     }
 
-    /// # Errors
-    ///
-    /// Returns an error when validation, storage, or execution fails.
-    pub fn defer_drop_view(&self, view: &str, blocked_by_epoch: u64) -> Result<(), CassieError> {
-        let view = self.canonical_collection_name(view);
-        self.save_pending_schema_cleanup(&PendingSchemaCleanup {
-            cleanup_id: Uuid::new_v4().to_string(),
-            blocked_by_epoch,
-            action: PendingSchemaCleanupAction::View { view: view.clone() },
-        })
-    }
-
     ///
     /// # Errors
     /// Returns an error when pending cleanup records cannot be read or decoded.
@@ -334,7 +324,7 @@ impl Midge {
                 return self.complete_current_index_cleanup(cleanup, table, index);
             }
             PendingSchemaCleanupAction::View { view } => {
-                self.delete_view(view)?;
+                return self.complete_view_cleanup(cleanup, view);
             }
         }
 

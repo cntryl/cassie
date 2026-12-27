@@ -78,6 +78,21 @@ impl CompositeType {
         }
     }
 
+    /// The row of an array element `x` and its position `n`.
+    #[must_use]
+    pub fn numbered_element(element: DataType) -> Self {
+        Self::of_columns(vec![
+            CompositeField {
+                name: "x".to_owned(),
+                data_type: element,
+            },
+            CompositeField {
+                name: "n".to_owned(),
+                data_type: DataType::Int,
+            },
+        ])
+    }
+
     #[must_use]
     pub const fn is_anonymous(&self) -> bool {
         self.oid == RECORD_OID

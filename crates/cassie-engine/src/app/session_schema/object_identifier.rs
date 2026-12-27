@@ -85,11 +85,10 @@ fn usable(
     let Some(namespace) = catalog.get_namespace(&canonical) else {
         return false;
     };
-    catalog
-        .get_role_object_grant(
-            database_family,
-            role_id,
-            &RoleGrantTarget::Schema(namespace.object_id),
-        )
-        .is_some_and(|grant| grant.grants(RoleObjectPrivilege::Usage))
+    catalog.role_holds(
+        database_family,
+        role_id,
+        &RoleGrantTarget::Schema(namespace.object_id),
+        RoleObjectPrivilege::Usage,
+    )
 }

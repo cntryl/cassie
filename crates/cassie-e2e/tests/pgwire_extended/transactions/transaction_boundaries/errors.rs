@@ -24,8 +24,9 @@ fn should_reject_savepoints_in_an_implicit_segment() {
     );
 }
 
+/// Refs #2586. PostgreSQL warns and keeps the transaction.
 #[test]
-fn should_keep_nested_begin_rejected_inside_an_explicit_transaction() {
+fn should_keep_the_explicit_transaction_when_begin_is_repeated() {
     // Arrange
     let boundary = vec![wire::simple_query_frame("BEGIN")];
     let tail = vec![vec![wire::simple_query_frame("ROLLBACK")]];
@@ -39,10 +40,10 @@ fn should_keep_nested_begin_rejected_inside_an_explicit_transaction() {
     );
 
     // Assert
-    assert_eq!(wire::error_code(&result.boundary).as_deref(), Some("0A000"));
+    assert_eq!(wire::error_code(&result.boundary), None);
     assert_eq!(
         result.boundary.last().map(|frame| frame.1.as_slice()),
-        Some(&b"E"[..])
+        Some(&b"T"[..])
     );
     assert_eq!(
         result.tail[0].last().map(|frame| frame.1.as_slice()),

@@ -28,6 +28,10 @@ pub struct RoutineDescription {
     pub kind: char,
     /// `pg_get_function_arguments`: the name and type of each argument.
     pub arguments: String,
+    /// `pg_proc.proargtypes`.
+    pub argument_types: Vec<u32>,
+    /// `pg_proc.proargnames`; empty for an argument without a name.
+    pub argument_names: Vec<String>,
     pub return_type: u32,
     /// `pg_get_function_result`; `None` for a procedure.
     pub result: Option<String>,
@@ -149,6 +153,14 @@ impl ObjectScope<'_> {
             .filter_map(|(canonical, arguments, object_id, about)| {
                 let (result, volatility, body) = about;
                 let (schema, name) = self.routine_location(&canonical)?;
+                let argument_types = arguments
+                    .iter()
+                    .map(|argument| self.data_type_oid(&argument.data_type))
+                    .collect();
+                let argument_names = arguments
+                    .iter()
+                    .map(|argument| argument.name.clone())
+                    .collect();
                 let arguments = arguments
                     .iter()
                     .map(|argument| {
@@ -171,6 +183,8 @@ impl ObjectScope<'_> {
                         PROCEDURE_KIND
                     },
                     arguments,
+                    argument_types,
+                    argument_names,
                     return_type: result
                         .as_ref()
                         .map_or(VOID_TYPE_OID, |result| self.data_type_oid(result)),

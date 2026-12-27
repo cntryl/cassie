@@ -806,6 +806,17 @@ fn parse_grouped_join(
     Ok(source)
 }
 
+/// `pg_get_keywords()` reads the catalog relation that holds its rows.
+fn keyword_relation(function: &crate::ast::FunctionCall) -> Option<QuerySource> {
+    const RELATION: &str = "pg_catalog.pg_get_keywords";
+    let name = function.name.to_ascii_lowercase();
+    if !function.args.is_empty() || !matches!(name.as_str(), "pg_get_keywords" | RELATION) {
+        return None;
+    }
+    let (relation, _) = parse_relation_path_prefix(RELATION).ok()?;
+    Some(QuerySource::Collection(relation))
+}
+
 fn parse_non_subquery_source(raw: &str, lateral: bool) -> Result<QuerySource, SqlError> {
     if let Some(source) = graph_table_source::parse(raw, lateral)? {
         return Ok(source);
@@ -862,6 +873,9 @@ fn parse_non_subquery_source(raw: &str, lateral: bool) -> Result<QuerySource, Sq
         let ordinal_end = super::lexical::pattern_end(tail, 0, "with ordinality");
         let with_ordinality = ordinal_end.is_some();
         let tail = ordinal_end.map_or(tail, |end| super::lexical::trim_separators(&tail[end..]));
+        if let Some(relation) = keyword_relation(&function).filter(|_| !with_ordinality) {
+            return relation_alias::parse(relation, tail);
+        }
         let source = QuerySource::TableFunction {
             name: name.clone(),
             function,

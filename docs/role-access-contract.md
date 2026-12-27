@@ -5,7 +5,7 @@
 Cassie authenticates each network session as one fixed login role. Non-root
 roles use the existing password-backed role records and must have CONNECT on
 the selected database. `root` remains the administrator and bypasses object
-privileges. `SET ROLE`, role membership, `PUBLIC` grants, grant options,
+privileges. `SET ROLE`, role membership, grant options,
 ownership changes, row-level security, routines, sequences and default
 privileges are outside this profile and reject deterministically.
 
@@ -37,15 +37,29 @@ targets:
 - one schema, `ON SCHEMA s`;
 - one or more tables, with or without the word `TABLE`: `ON [TABLE] a, b`;
 - every table of one or more schemas, `ON ALL TABLES IN SCHEMA s, t`. It
-  covers the tables that exist when the statement runs, not later ones, views
-  or materialized views.
+  covers the tables, views and materialized views that exist when the statement
+  runs, not later ones.
+
+A table name can also be the name of a view or a materialized view. `PUBLIC` in
+the place of the role gives a schema or relation privilege to every role, those
+created later included (#2058). `REVOKE ... FROM PUBLIC` takes only that grant
+away; a role keeps what it was granted itself. Database CONNECT cannot be granted
+to `PUBLIC`.
+
+A role reads a view when it holds SELECT on the view, itself or through `PUBLIC`.
+It needs no right on the tables that the view reads, as in PostgreSQL, where the
+owner of the view needs them. A SELECT on those tables alone does not open the
+view. Versions before #2058 had no grants on views and let a role read a view
+when it could read every table behind it: after an upgrade, grant SELECT on each
+view that a role other than `root` reads. A rename or `CREATE OR REPLACE VIEW`
+keeps the grants of a view, and dropping it removes them.
 
 One statement may list several of the selected privileges, or say
 `ALL [PRIVILEGES]` for every selected privilege of the target (SELECT, INSERT,
 UPDATE and DELETE on tables; USAGE on a schema). All grant records that a
 statement changes are written in one Schema-family transaction; a missing
 table or schema refuses the statement before anything changes. Several roles,
-`PUBLIC`, `WITH GRANT OPTION`, other object kinds and unselected privilege
+`WITH GRANT OPTION`, other object kinds and unselected privilege
 names reject before publication. Database CONNECT remains in `RoleMeta`.
 
 Object grants use separate typed grant records in Cassie's existing Midge
@@ -107,7 +121,8 @@ and `pg_class.relacl` are TEXT arrays with one entry per grantee, such as
 table SELECT/INSERT/UPDATE/DELETE is `r`, `a`, `w`, `d`, and `root` is the
 grantor. Entries are sorted by grantee and privileges use `arwd` order; no
 direct grants returns SQL NULL. PostgreSQL types these columns `aclitem[]`.
-Default/PUBLIC grants and inherited grants are not claimed, and the owner has no
+A grant to `PUBLIC` has no name before the `=`, as in `{=r/root}`.
+Default privileges and inherited grants are not claimed, and the owner has no
 entry of its own.
 
 The selected `has_*` argument forms use role and object names. OID-valued role

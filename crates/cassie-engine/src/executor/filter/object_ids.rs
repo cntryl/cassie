@@ -84,6 +84,13 @@ pub(crate) fn evaluate_lookup(
             // oid input all the same.
             return Some(oid_argument(name, args).map(|_| Value::Null));
         }
+        "pg_tablespace_location" => {
+            // The two tablespaces of the catalog have no directory of their own.
+            return Some(oid_argument(name, args).map(|oid| match oid {
+                Some(1663 | 1664) => Value::String(String::new()),
+                _ => Value::Null,
+            }));
+        }
         function => {
             if let Some(property) = ObjectProperty::of_function(function) {
                 return Some(object_property(property, (name, args), session));
@@ -134,6 +141,27 @@ fn oid_argument(name: &str, args: &[Value]) -> Result<Option<u32>, QueryError> {
     Ok(Some(oid))
 }
 
+/// The relation that an OID or a name identifies.
+pub(super) fn relation_argument(
+    name: &str,
+    argument: &Value,
+    session: Option<&CassieSession>,
+) -> Result<Option<u32>, QueryError> {
+    if let Value::String(text) = argument {
+        return with_scope(session, |scope| {
+            scope.resolve_required(ObjectIdKind::RegClass, text)
+        })
+        .map(Some);
+    }
+    oid_argument(name, std::slice::from_ref(argument))
+}
+
+pub(super) fn relation_exists(oid: u32, session: &CassieSession) -> Result<bool, QueryError> {
+    with_scope(Some(session), |scope| {
+        Ok(scope.relation_is_visible(oid).is_some())
+    })
+}
+
 /// What a catalog function tells about one object.
 #[derive(Clone, Copy)]
 enum ObjectProperty {
@@ -141,8 +169,6 @@ enum ObjectProperty {
     RelationVisible,
     TypeVisible,
     RoutineVisible,
-    /// Relation sizes are not tracked, so an existing relation has none.
-    Size,
 }
 
 impl ObjectProperty {
@@ -152,14 +178,13 @@ impl ObjectProperty {
             "pg_table_is_visible" => Self::RelationVisible,
             "pg_type_is_visible" => Self::TypeVisible,
             "pg_function_is_visible" => Self::RoutineVisible,
-            "pg_table_size" => Self::Size,
             _ => return None,
         })
     }
 
     const fn kind(self) -> ObjectIdKind {
         match self {
-            Self::Publishable | Self::RelationVisible | Self::Size => ObjectIdKind::RegClass,
+            Self::Publishable | Self::RelationVisible => ObjectIdKind::RegClass,
             Self::TypeVisible => ObjectIdKind::RegType,
             Self::RoutineVisible => ObjectIdKind::RegProc,
         }
@@ -171,7 +196,6 @@ impl ObjectProperty {
             Self::RelationVisible => scope.relation_is_visible(oid),
             Self::TypeVisible => scope.type_is_visible(oid),
             Self::RoutineVisible => scope.routine_is_visible(oid),
-            Self::Size => None,
         }
     }
 }

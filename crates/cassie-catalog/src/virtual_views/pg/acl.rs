@@ -1,6 +1,6 @@
 use crate::catalog::{
     canonical_schema_name, Catalog, RoleGrantTarget, RoleObjectGrantMeta, RoleObjectPrivilege,
-    SchemaId,
+    SchemaId, PUBLIC_ROLE_ID,
 };
 use crate::object_identity::quote_identifier;
 use cassie_core::types::{SqlArray, Value};
@@ -36,7 +36,7 @@ pub fn table_acl(
     relation: &str,
     kind: &str,
 ) -> Value {
-    if kind != "r" {
+    if !matches!(kind, "r" | "v" | "m") {
         return Value::Null;
     }
     let Some(database_name) = current_database else {
@@ -45,15 +45,10 @@ pub fn table_acl(
     let Some(database) = catalog.get_database(database_name) else {
         return Value::Null;
     };
-    let Some(table) = catalog.get_collection(relation) else {
+    let Some(target) = catalog.relation_grant_target(relation) else {
         return Value::Null;
     };
-    acl_value(
-        catalog,
-        &database.physical_family,
-        &RoleGrantTarget::Table(table.storage_id),
-        false,
-    )
+    acl_value(catalog, &database.physical_family, &target, false)
 }
 
 fn acl_value(
@@ -66,6 +61,8 @@ fn acl_value(
         .list_roles()
         .into_iter()
         .map(|role| (role.object_id, role.name))
+        // An entry without a name is the one of PUBLIC.
+        .chain([(PUBLIC_ROLE_ID, String::new())])
         .collect::<HashMap<_, _>>();
     let mut entries = catalog
         .list_role_object_grants()
@@ -77,7 +74,12 @@ fn acl_value(
             if privileges.is_empty() {
                 return None;
             }
-            Some((grantee.clone(), quote_identifier(grantee), privileges))
+            let written = if grantee.is_empty() {
+                String::new()
+            } else {
+                quote_identifier(grantee)
+            };
+            Some((grantee.clone(), written, privileges))
         })
         .collect::<Vec<_>>();
     entries.sort_by(|left, right| left.0.cmp(&right.0));

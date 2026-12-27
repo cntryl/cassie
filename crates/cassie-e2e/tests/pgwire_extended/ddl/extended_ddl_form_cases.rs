@@ -8,8 +8,6 @@ pub struct Form {
     pub before: &'static str,
     pub after: &'static str,
     pub tag: &'static str,
-    /// Whether an explicit transaction stages this form; otherwise it is standalone only.
-    pub explicit: bool,
 }
 
 const SOURCE: &str = "CREATE TABLE src (id INT PRIMARY KEY, label TEXT DEFAULT 'x' NOT NULL)";
@@ -63,13 +61,7 @@ const fn form(
         before,
         after,
         tag,
-        explicit: true,
     }
-}
-
-const fn standalone(mut form: Form) -> Form {
-    form.explicit = false;
-    form
 }
 
 pub const FORMS: &[Form] = &[
@@ -310,14 +302,14 @@ pub const FORMS: &[Form] = &[
         ("2", "0"),
         "DROP TABLE",
     ),
-    standalone(form(
+    form(
         "DROP VIEW RESTRICT",
         &[SOURCE, "CREATE VIEW src_view AS SELECT id FROM src"],
         "DROP VIEW src_view RESTRICT",
         rel!("src_view"),
         ("1", "0"),
         "DROP VIEW",
-    )),
+    ),
     form(
         "DROP SCHEMA CASCADE",
         &[

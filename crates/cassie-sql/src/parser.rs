@@ -13,14 +13,13 @@ use crate::ast::{
     BinaryOp, CallProcedureStatement, CommonTableExpression, CreateDatabaseStatement,
     CreateFunctionStatement, CreateIndexStatement, CreateMaterializedProjectionStatement,
     CreateProcedureStatement, CreateRetentionPolicyStatement, CreateRollupStatement,
-    CreateSchemaStatement, CreateSequenceStatement, CreateTableStatement, CreateViewStatement,
-    DropDatabaseStatement, DropFunctionStatement, DropIndexStatement,
-    DropMaterializedProjectionStatement, DropProcedureStatement, DropRetentionPolicyStatement,
-    DropRollupStatement, DropSchemaStatement, DropSequenceStatement, DropTableStatement,
-    DropViewStatement, EnforceRetentionPolicyStatement, ExplainStatement, Expr, FieldDefinition,
-    FunctionArg, FunctionCall, InsertSource, JoinKind, NullsOrder, OrderExpr, ParsedStatement,
-    QuerySource, QueryStatement, RefreshRollupStatement, SelectItem, SortDirection,
-    VerifyProjectionStatement, Volatility, WindowFunctionCall,
+    CreateSchemaStatement, CreateSequenceStatement, CreateTableStatement, DropDatabaseStatement,
+    DropFunctionStatement, DropIndexStatement, DropMaterializedProjectionStatement,
+    DropProcedureStatement, DropRetentionPolicyStatement, DropRollupStatement, DropSchemaStatement,
+    DropSequenceStatement, DropTableStatement, EnforceRetentionPolicyStatement, ExplainStatement,
+    Expr, FieldDefinition, FunctionArg, FunctionCall, InsertSource, JoinKind, NullsOrder,
+    OrderExpr, ParsedStatement, QuerySource, QueryStatement, RefreshRollupStatement, SelectItem,
+    SortDirection, VerifyProjectionStatement, Volatility, WindowFunctionCall,
 };
 use crate::declarations::{ConstraintCheck, ConstraintOperator, FieldConstraint};
 use cassie_core::catalog::declarations::IndexKind;
@@ -348,6 +347,8 @@ mod schema;
 mod select_into;
 #[path = "parser/statements.rs"]
 mod statements;
+#[path = "parser/view_statements.rs"]
+mod view_statements;
 
 use clauses::{find_top_level_keyword, strip_parentheses};
 use copy::parse_copy_statement;
@@ -388,10 +389,9 @@ use schema::{
 use statements::{
     is_transaction_control_statement, is_unsupported_transaction_control_statement,
     parse_call_statement, parse_create_function_statement, parse_create_procedure_statement,
-    parse_create_view_statement, parse_drop_function_statement, parse_drop_procedure_statement,
-    parse_drop_view_statement, parse_explain_statement, parse_optional_role_password,
-    parse_reset_statement, parse_set_statement, parse_show_statement, parse_transaction_statement,
-    unsupported_privilege_statement,
+    parse_drop_function_statement, parse_drop_procedure_statement, parse_explain_statement,
+    parse_optional_role_password, parse_reset_statement, parse_set_statement, parse_show_statement,
+    parse_transaction_statement, unsupported_privilege_statement,
 };
 
 /// # Errors
@@ -708,8 +708,8 @@ fn parse_view_or_index_statement(
 ) -> Result<Option<ParsedStatement>, SqlError> {
     if starts_statement(lower, "create materialized view") {
         Ok(Some(parse_create_materialized_view_statement(trimmed)?))
-    } else if starts_statement(lower, "create view") {
-        Ok(Some(parse_create_view_statement(trimmed)?))
+    } else if view_statements::creates_view(trimmed) {
+        Ok(Some(view_statements::parse_create_view_statement(trimmed)?))
     } else if starts_statement(lower, "create materialized projection") {
         Ok(Some(parse_create_materialized_projection_statement(
             trimmed,
@@ -717,7 +717,7 @@ fn parse_view_or_index_statement(
     } else if starts_statement(lower, "drop materialized view") {
         Ok(Some(parse_drop_materialized_view_statement(trimmed)?))
     } else if starts_statement(lower, "drop view") {
-        Ok(Some(parse_drop_view_statement(trimmed)?))
+        Ok(Some(view_statements::parse_drop_view_statement(trimmed)?))
     } else if lexical::pattern_end(lower, 0, "alter materialized view").is_some() {
         Ok(Some(parse_rename_materialized_view_statement(trimmed)?))
     } else if starts_statement(lower, "refresh materialized view") {
@@ -747,9 +747,7 @@ fn parse_view_or_index_statement(
     } else if starts_statement(lower, "repair projection") {
         Ok(Some(parse_repair_projection_statement(trimmed)?))
     } else if starts_statement(lower, "alter view") {
-        Err(SqlError::unsupported(
-            "ALTER VIEW is not supported in this version".to_string(),
-        ))
+        Ok(Some(view_statements::parse_alter_view_statement(trimmed)?))
     } else if starts_statement(lower, "create rollup") {
         Ok(Some(parse_create_rollup_statement(trimmed)?))
     } else if starts_statement(lower, "refresh rollup") {

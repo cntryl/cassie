@@ -432,6 +432,7 @@ pub(super) fn setup_rest_schema_privileges(
         "GRANT CONNECT ON DATABASE postgres TO rest_acl_reader",
         "GRANT USAGE ON SCHEMA public TO rest_acl_reader",
         "GRANT SELECT ON TABLE public.rest_acl_visible TO rest_acl_reader",
+        "GRANT SELECT ON rest_acl_visible_view TO rest_acl_reader",
         "GRANT CONNECT ON DATABASE postgres TO rest_acl_connect_only",
     ] {
         cassie

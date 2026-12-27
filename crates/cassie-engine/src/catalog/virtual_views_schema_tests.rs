@@ -45,10 +45,17 @@ fn should_preserve_virtual_schema_dispatch_with_normalized_existence() {
 #[test]
 fn should_preserve_known_virtual_schema_column_types() {
     // Arrange
-    let expected = vec![
-        ("catalog_name".to_owned(), DataType::Text),
-        ("schema_name".to_owned(), DataType::Text),
-    ];
+    let expected = [
+        "catalog_name",
+        "schema_name",
+        "schema_owner",
+        "default_character_set_catalog",
+        "default_character_set_schema",
+        "default_character_set_name",
+        "sql_path",
+    ]
+    .map(|name| (name.to_owned(), DataType::Text))
+    .to_vec();
     // Act
     let actual = super::schema("information_schema.schemata");
     // Assert
@@ -60,6 +67,7 @@ fn should_retain_every_existing_virtual_schema_name() {
     // Arrange
     let names = [
         "information_schema.columns",
+        "information_schema.constraint_column_usage",
         "information_schema.key_column_usage",
         "information_schema.referential_constraints",
         "information_schema.schemata",
@@ -87,7 +95,17 @@ fn should_retain_every_existing_virtual_schema_name() {
         "pg_catalog.pg_index",
         "pg_catalog.pg_indexes",
         "pg_catalog.pg_init_privs",
+        "pg_catalog.pg_get_keywords",
         "pg_catalog.pg_language",
+        "pg_catalog.pg_locks",
+        "pg_catalog.pg_rewrite",
+        "pg_catalog.pg_stat_all_tables",
+        "pg_catalog.pg_stat_database",
+        "pg_catalog.pg_stat_sys_tables",
+        "pg_catalog.pg_stat_user_tables",
+        "pg_catalog.pg_statio_all_tables",
+        "pg_catalog.pg_statio_sys_tables",
+        "pg_catalog.pg_statio_user_tables",
         "pg_catalog.pg_largeobject",
         "pg_catalog.pg_largeobject_metadata",
         "pg_catalog.pg_maintenance_debt",

@@ -4,6 +4,8 @@
 //! a default and a `*` the repeated last argument.
 
 pub(super) const SIGNATURES: &[(&str, &str)] = &[
+    ("_cassie_expand_array", "anyarray"),
+    ("_cassie_subscripts", "anyarray int4|anyarray int4 bool"),
     ("abs", "float4|float8|int2|int4|int8|numeric"),
     ("acos", "float8"),
     ("acosd", "float8"),
@@ -181,7 +183,11 @@ pub(super) const SIGNATURES: &[(&str, &str)] = &[
     ("pg_column_toast_chunk_id", "any"),
     ("pg_conf_load_time", ""),
     ("pg_conversion_is_visible", "oid"),
+    ("pg_tablespace_location", "oid"),
     ("pg_database_size", "name|oid"),
+    ("pg_indexes_size", "regclass"),
+    ("pg_relation_size", "regclass|regclass text"),
+    ("pg_total_relation_size", "regclass"),
     ("pg_encoding_to_char", "int4"),
     ("pg_filenode_relation", "oid oid"),
     ("pg_function_is_visible", "oid"),

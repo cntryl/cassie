@@ -559,6 +559,7 @@ fn validate_expression(
     context: &BindingContext,
 ) -> Result<(), CassieError> {
     super::function_casts::lower_expression(expr, types)?;
+    super::catalog_vectors::convert(expr, types);
     super::typed_constants::rewrite(expr, types, catalog)?;
     match expr {
         Expr::RowCompare(comparison) => {

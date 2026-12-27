@@ -7,6 +7,7 @@ pub(in crate::adapter) fn role_object_grant_key(grant: &RoleObjectGrantMeta) -> 
     let (target_kind, object_id) = match &grant.target {
         RoleGrantTarget::Schema(object_id) => (b"schema".as_slice(), *object_id),
         RoleGrantTarget::Table(object_id) => (b"table".as_slice(), *object_id),
+        RoleGrantTarget::View(oid) => (b"view".as_slice(), *oid),
     };
     let object_id = object_id.to_be_bytes();
     key(

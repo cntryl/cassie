@@ -14,6 +14,15 @@ const INFORMATION_SCHEMA_TABLES: &[(&str, DataType)] = &[
     ("table_schema", DataType::Text),
     ("table_name", DataType::Text),
     ("table_type", DataType::Text),
+    ("table_catalog", DataType::Text),
+    ("self_referencing_column_name", DataType::Text),
+    ("reference_generation", DataType::Text),
+    ("user_defined_type_catalog", DataType::Text),
+    ("user_defined_type_schema", DataType::Text),
+    ("user_defined_type_name", DataType::Text),
+    ("is_insertable_into", DataType::Text),
+    ("is_typed", DataType::Text),
+    ("commit_action", DataType::Text),
 ];
 
 /// Borrow the stable table-discovery shape without materializing owned metadata.
@@ -62,11 +71,17 @@ pub(crate) fn format_stored_expression(expression: &str) -> String {
     virtual_views_pg::format_stored_expression(expression)
 }
 
+#[path = "view_updates.rs"]
+mod view_updates;
+#[path = "virtual_views_completion.rs"]
+mod virtual_views_completion;
 #[path = "virtual_views_constraints.rs"]
 mod virtual_views_constraints;
 use cassie_catalog::virtual_views::dependencies as virtual_views_dependencies;
 use cassie_catalog::virtual_views::empty as virtual_views_empty;
 use cassie_catalog::virtual_views::extensions as virtual_views_extensions;
+#[path = "virtual_views_operations.rs"]
+mod virtual_views_operations;
 #[path = "virtual_views_pg.rs"]
 mod virtual_views_pg;
 use cassie_catalog::virtual_views::procedures as virtual_views_procedures;
@@ -97,7 +112,9 @@ mod schema_tests;
 
 #[must_use]
 pub fn schema(name: &str) -> Option<Vec<(String, DataType)>> {
-    virtual_views_schema::lookup(&normalize_name(name)).map(virtual_views_schema::Descriptor::build)
+    let name = normalize_name(name);
+    virtual_views_schema::lookup(&name)
+        .map(|descriptor| virtual_views_completion::complete_schema(&name, descriptor.build()))
 }
 
 #[must_use]
@@ -144,32 +161,50 @@ fn rows_for_database(
     current_database: Option<&str>,
 ) -> Option<Result<Vec<VirtualRow>, cassie_runtime::CassieError>> {
     let name = normalize_name(name);
-    if name == "pg_catalog.pg_settings" {
-        return Some(Ok(pg_settings_rows(session)));
-    }
-    if let Some(rows) = virtual_views_session_objects::rows(name.as_str(), session) {
-        return Some(Ok(rows));
-    }
     let snapshot = session.and_then(|session| {
         session
             .current_command_catalog()
             .or_else(|| session.transaction_catalog_snapshot())
     });
     let catalog = snapshot.as_ref().map_or(catalog, |owner| owner.catalog());
+    let view = virtual_views_completion::View {
+        catalog,
+        midge,
+        name: &name,
+        session,
+        database: current_database,
+    };
+    let rows = view
+        .rows()
+        .or_else(|| own_rows(catalog, midge, &name, session, current_database))?;
+    Some(rows.map(|rows| view.complete(rows)))
+}
+
+fn own_rows(
+    catalog: &Catalog,
+    midge: &Midge,
+    name: &str,
+    session: Option<&CassieSession>,
+    current_database: Option<&str>,
+) -> Option<Result<Vec<VirtualRow>, cassie_runtime::CassieError>> {
+    if name == "pg_catalog.pg_settings" {
+        return Some(Ok(pg_settings_rows(session)));
+    }
+    if let Some(rows) = virtual_views_session_objects::rows(name, session) {
+        return Some(Ok(rows));
+    }
     if let Some(rows) =
-        virtual_views_property_graphs::rows(catalog, name.as_str(), session, current_database)
+        virtual_views_property_graphs::rows(catalog, name, session, current_database)
     {
         return Some(Ok(rows));
     }
-    let rows = numbered_rows(catalog, midge, name.as_str(), current_database, session)
-        .or_else(|| {
-            information_schema_rows_for(catalog, name.as_str(), current_database, session).map(Ok)
-        })
-        .or_else(|| pg_catalog_rows_for(catalog, midge, name.as_str(), current_database));
+    let rows = numbered_rows(catalog, midge, name, current_database, session)
+        .or_else(|| information_schema_rows_for(catalog, name, current_database, session).map(Ok))
+        .or_else(|| pg_catalog_rows_for(catalog, midge, name, current_database));
     let restricted =
         session.is_some_and(|session| crate::app::session_is_unprivileged(catalog, session));
     if restricted
-        && (virtual_views_projections::is_operator_view(&name)
+        && (virtual_views_projections::is_operator_view(name)
             || name == "pg_catalog.cassie_sequence_state")
     {
         // Row counts, content digests and mismatch samples describe table
@@ -514,8 +549,10 @@ fn pg_catalog_core_rows(
         }
         "pg_catalog.pg_shdepend" => Some(virtual_views_shared_dependencies::rows(catalog)),
         "pg_catalog.pg_roles" => Some(virtual_views_pg::account_catalogs::role_rows(catalog)),
-        "pg_catalog.pg_rollups" => Some(pg_rollups_rows(catalog)),
-        "pg_catalog.pg_maintenance_debt" => Some(pg_maintenance_debt_rows(catalog)),
+        "pg_catalog.pg_rollups" => Some(virtual_views_operations::pg_rollups_rows(catalog)),
+        "pg_catalog.pg_maintenance_debt" => {
+            Some(virtual_views_operations::pg_maintenance_debt_rows(catalog))
+        }
         "pg_catalog.pg_type" => Some(virtual_views_pg::pg_type(catalog, current_database)),
         "pg_catalog.pg_enum" => Some(virtual_views_pg::enum_catalogs::enum_rows(
             catalog,
@@ -530,102 +567,14 @@ fn pg_catalog_core_rows(
 
 fn pg_catalog_runtime_rows(catalog: &Catalog, name: &str) -> Option<Vec<VirtualRow>> {
     match name {
-        "pg_catalog.pg_operational_assignments" => Some(pg_operational_assignments_rows(catalog)),
-        "pg_catalog.pg_retention_policies" => Some(pg_retention_policies_rows(catalog)),
+        "pg_catalog.pg_operational_assignments" => Some(
+            virtual_views_operations::pg_operational_assignments_rows(catalog),
+        ),
+        "pg_catalog.pg_retention_policies" => Some(
+            virtual_views_operations::pg_retention_policies_rows(catalog),
+        ),
         _ => None,
     }
-}
-
-fn pg_rollups_rows(catalog: &Catalog) -> Vec<VirtualRow> {
-    catalog
-        .list_rollups()
-        .into_iter()
-        .map(|rollup| {
-            vec![
-                string("rollup_name", rollup.name),
-                string("source_collection", rollup.source_collection),
-                string("output_collection", rollup.output_collection),
-                string("state", rollup.state.as_str()),
-                int_value("lag_rows", rollup.refresh_cursor.lag_rows),
-                string("bucket_expr", rollup.bucket_expr),
-            ]
-        })
-        .collect()
-}
-
-fn pg_maintenance_debt_rows(catalog: &Catalog) -> Vec<VirtualRow> {
-    catalog
-        .list_maintenance_debts()
-        .into_iter()
-        .map(|debt| {
-            vec![
-                string("collection", debt.collection),
-                string("artifact", debt.artifact),
-                int_value("target_generation", debt.target_generation),
-                int_value("retry_count", debt.retry_count),
-                string("last_error", debt.last_error.unwrap_or_default()),
-                string("fallback_reason", debt.fallback_reason),
-            ]
-        })
-        .collect()
-}
-
-fn pg_operational_assignments_rows(catalog: &Catalog) -> Vec<VirtualRow> {
-    catalog
-        .list_operational_assignments()
-        .into_iter()
-        .map(|assignment| {
-            vec![
-                string("assignment_id", assignment.assignment_id),
-                string("node_id", assignment.node_id),
-                string("projection_id", assignment.projection_id),
-                string("tenant", assignment.tenant.unwrap_or_default()),
-                string(
-                    "partition_key",
-                    assignment.partition_key.unwrap_or_default(),
-                ),
-                int_value("generation", assignment.generation),
-                string("state", assignment.state.as_str()),
-                string("routing_hint", assignment.routing_hint.unwrap_or_default()),
-                int_value("updated_ms", assignment.updated_ms),
-            ]
-        })
-        .collect()
-}
-
-fn pg_retention_policies_rows(catalog: &Catalog) -> Vec<VirtualRow> {
-    catalog
-        .list_retention_policies()
-        .into_iter()
-        .map(|policy| {
-            vec![
-                string("policy_name", policy.name),
-                string("collection", policy.collection),
-                string("timestamp_field", policy.timestamp_field),
-                string("retention_duration", policy.retention_duration),
-                string("enforcement_mode", policy.enforcement_mode.as_str()),
-                string("state", policy.state.as_str()),
-                int_value(
-                    "last_enforced_ms",
-                    policy.last_enforced_ms.unwrap_or_default(),
-                ),
-                int_value("last_deleted_rows", policy.last_deleted_rows),
-                int_value("last_skipped_rows", policy.last_skipped_rows),
-                string("last_error", policy.last_error.unwrap_or_default()),
-                string("schedule_state", policy.schedule_state.as_str()),
-                optional_timestamp_value("next_due_at", policy.next_due_at_us),
-                optional_timestamp_value("pending_cutoff", policy.pending_cutoff_us),
-                int_value("pending_scanned_rows", policy.pending_scanned_rows),
-                int_value("pending_deleted_rows", policy.pending_deleted_rows),
-                int_value("pending_skipped_rows", policy.pending_skipped_rows),
-                optional_timestamp_value(
-                    "last_successful_cutoff",
-                    policy.last_successful_cutoff_us,
-                ),
-                optional_string("last_failure", policy.last_failure),
-            ]
-        })
-        .collect()
 }
 
 fn normalize_name(name: &str) -> String {

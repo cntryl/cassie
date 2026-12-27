@@ -11,10 +11,9 @@ use query::{
 mod payload;
 #[path = "materialized_projection_verification.rs"]
 mod verification;
+pub(super) use super::command_output::empty as empty_command;
 pub(crate) use verification::projection_verification_column_definitions;
 pub(super) use verification::{verify_projection, verify_projection_state};
-
-pub(super) use super::command_output::empty as empty_command;
 #[path = "materialized_projection/read_equivalence.rs"]
 mod read_equivalence;
 pub(super) use read_equivalence::preserves_base_columns;
@@ -551,6 +550,7 @@ fn drop_materialized_projection_gated(
     projection: &str,
     metadata: &catalog::ProjectionMeta,
 ) -> Result<(), QueryError> {
+    super::stored_views::forget_grants(cassie, projection)?;
     let repair_reports = cassie.catalog.projection_repair_report_ids(projection);
     let comparison_reports = cassie.catalog.projection_comparison_report_ids(projection);
     cassie

@@ -135,7 +135,7 @@ pub(super) fn operation_name(statement: &QueryStatement) -> &'static str {
         Q::SessionObject(object) => session_object_operation(object),
         Q::CreateTable(_) => "CREATE TABLE",
         Q::DropTable(_) => "DROP TABLE",
-        Q::AlterTable(_) => "ALTER TABLE",
+        Q::AlterTable(alter) => alter.command_tag(),
         Q::CreateSequence(_) => "CREATE SEQUENCE",
         Q::AlterSequence(_) => "ALTER SEQUENCE",
         Q::DropSequence(_) => "DROP SEQUENCE",

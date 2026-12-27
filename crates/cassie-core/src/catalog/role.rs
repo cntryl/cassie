@@ -23,12 +23,17 @@ pub struct RoleMeta {
     pub object_id: u64,
 }
 
-/// Stable target identity for the finite schema/table grant profile.
+/// The `role_id` of a grant to `PUBLIC`, which every role holds.
+pub const PUBLIC_ROLE_ID: u64 = u64::MAX;
+
+/// Stable target identity for the finite schema, table and view grant profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "object_id", rename_all = "snake_case")]
 pub enum RoleGrantTarget {
     Schema(u64),
     Table(u64),
+    /// A view or materialized view, by the OID that it keeps across renames.
+    View(u64),
 }
 
 /// One role's direct privileges on one stable schema or table identity.
@@ -46,6 +51,7 @@ impl RoleObjectGrantMeta {
         let (kind, object_id) = match &self.target {
             RoleGrantTarget::Schema(object_id) => ("schema", object_id),
             RoleGrantTarget::Table(object_id) => ("table", object_id),
+            RoleGrantTarget::View(oid) => ("view", oid),
         };
         format!(
             "{}\0{}\0{kind}\0{object_id}",

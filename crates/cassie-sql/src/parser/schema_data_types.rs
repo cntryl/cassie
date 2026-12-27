@@ -6,12 +6,21 @@ use super::{DataType, SqlError};
 pub(in crate::parser) fn parse_data_type(raw: &str) -> Result<DataType, SqlError> {
     let (base_type, is_sql_standard_array) = split_sql_standard_array_suffix(raw)?;
     let raw = base_type.unwrap_or(raw).trim();
+    let raw = information_schema_domain(raw).unwrap_or(raw);
     // SQL requires DOUBLE PRECISION and TEXT; preserve the shared parser's
     // legacy aliases for non-SQL callers, including array element names.
     if let Some(alias) = legacy_sql_type_alias(raw) {
         return Err(SqlError::unsupported(format!(
             "unsupported data type '{alias}'"
         )));
+    }
+    if is_single_byte_char(raw) {
+        let single = DataType::Char { length: Some(1) };
+        return Ok(if is_sql_standard_array {
+            DataType::Array(Box::new(single))
+        } else {
+            single
+        });
     }
     let builtin = quoted_builtin_type(raw).unwrap_or_else(|| raw.to_owned());
     let parsed = DataType::parse_sql(&builtin);
@@ -61,6 +70,33 @@ pub(in crate::parser) fn parse_data_type(raw: &str) -> Result<DataType, SqlError
     } else {
         data_type
     })
+}
+
+/// The base type of a domain of `information_schema`, whose views use them for
+/// their columns.
+fn information_schema_domain(raw: &str) -> Option<&'static str> {
+    const PREFIX: &str = "information_schema.";
+    let schema = raw.get(..PREFIX.len())?;
+    if !schema.eq_ignore_ascii_case(PREFIX) {
+        return None;
+    }
+    match raw[PREFIX.len()..].to_ascii_lowercase().as_str() {
+        "sql_identifier" => Some("name"),
+        "character_data" => Some("varchar"),
+        "cardinal_number" => Some("integer"),
+        "yes_or_no" => Some("varchar(3)"),
+        "time_stamp" => Some("timestamptz(2)"),
+        _ => None,
+    }
+}
+
+/// `"char"` in quotes is a type of one byte, unlike `char`.
+fn is_single_byte_char(raw: &str) -> bool {
+    let local = match raw.get(..11) {
+        Some(schema) if schema.eq_ignore_ascii_case("pg_catalog.") => &raw[11..],
+        _ => raw,
+    };
+    local == "\"char\""
 }
 
 fn quoted_builtin_type(raw: &str) -> Option<String> {

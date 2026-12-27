@@ -134,7 +134,9 @@ does not measure concurrent capacity.
 
 The reports identify each workload case and engine, image and host, profile,
 and the actual execution boundary. Cassie and PostgreSQL use separately
-limited containers. Analytical Cassie uses a container and DuckDB runs in the
+limited containers. Indexed timing records both image architectures and
+rejects mismatches before starting either server. Analytical Cassie uses a
+container and DuckDB runs in the
 host process with its configured memory and thread limits. Their placements
 are unmatched. These runs do not measure native pressure or worker, candidate
 and memory counters beyond any information available in the retained plans.

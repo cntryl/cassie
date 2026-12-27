@@ -15,7 +15,7 @@ from psycopg import ClientCursor, Error, sql
 
 from .parity.__main__ import PROFILE, servers
 from .parity.columnar import error_details
-from .parity.docker import POSTGRES, POSTGRES_VERSION, build_cassie, docker, git
+from .parity.docker import POSTGRES, POSTGRES_VERSION, architecture, build_cassie, docker, git
 from .parity.perf import INSERT_BATCH, difference
 from .relational_scale_skew import CASES, SCALES, Engine, Fixture, IndexedPage
 
@@ -131,6 +131,16 @@ def main() -> int:
         report.update(cassie_image=image, cassie_image_id=details["Id"],
                       cassie_image_revision=labels.get("org.opencontainers.image.revision"),
                       architecture=details["Architecture"])
+        if timing is not None:
+            docker("pull", POSTGRES, timeout=600)
+            postgres_architecture = architecture(POSTGRES)
+            cassie_architecture = details["Architecture"]
+            report["timing_profile"]["engine_architectures"] = {
+                "cassie": cassie_architecture, "postgres": postgres_architecture,
+            }
+            if cassie_architecture != postgres_architecture:
+                raise RuntimeError("Cassie and PostgreSQL timing images must have the same architecture")
+            report["timing_profile"]["matched_engine_boundaries"] = True
         with ExitStack() as stack:
             _, cursors = servers(stack, details["Id"], PROFILE)
             report["postgres_version"] = cursors["postgres"].execute("SELECT version()").fetchone()[0]

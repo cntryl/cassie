@@ -39,7 +39,7 @@ def timing_profile(timing: Timing, comparison: str, profile: dict) -> dict:
         "engine_boundaries": {"cassie": "pgwire container",
                               comparison: "host process" if analytical else "pgwire container"},
         "container_limits": profile,
-        "matched_engine_boundaries": not analytical,
+        "matched_engine_boundaries": False,
         "native_pressure_counters": "not collected",
         "native_capacity_qualification": False,
     }

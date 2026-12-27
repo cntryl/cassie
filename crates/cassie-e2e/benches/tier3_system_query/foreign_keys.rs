@@ -15,6 +15,10 @@ use cassie_bench_support::stress::{
 };
 use serde_json::json;
 
+#[cfg(feature = "replay-benchmark-observation")]
+#[path = "foreign_keys/wire.rs"]
+mod wire;
+
 const MEMBERSHIPS: usize = 250;
 const GROUPS: usize = 96;
 const FIXTURE: &str = include_str!("../tier3_application_queries/fixtures.json");
@@ -56,11 +60,15 @@ struct Fixture {
 
 impl Fixture {
     fn open(users: usize, jsonb: bool) -> Self {
-        let mut config = CassieRuntimeConfig {
+        let config = CassieRuntimeConfig {
             storage_memory_budget_bytes: Some(2 * 1024 * 1024 * 1024),
             storage_memtable_size_bytes: Some(512 * 1024 * 1024),
             ..CassieRuntimeConfig::default()
         };
+        Self::with_config(users, jsonb, config)
+    }
+
+    fn with_config(users: usize, jsonb: bool, mut config: CassieRuntimeConfig) -> Self {
         config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
         let cassie = Cassie::new_in_memory_with_config(config).expect("membership fixture");
         cassie.startup().expect("start membership fixture");
@@ -245,6 +253,14 @@ pub(super) fn profile() -> bool {
     };
     let users = value.parse::<usize>().expect("user count");
     assert!(matches!(users, 73 | 500 | 1500));
+    if std::env::var("BENCH_FK_RBAC_PGWIRE").as_deref() == Ok("1") {
+        #[cfg(feature = "replay-benchmark-observation")]
+        super::workloads::runtime().block_on(wire::profile(users));
+        #[cfg(not(feature = "replay-benchmark-observation"))]
+        panic!("wire attribution requires --features replay-benchmark-observation");
+        #[cfg(feature = "replay-benchmark-observation")]
+        return true;
+    }
     let db = Fixture::open(users, false);
     for (name, operation) in [("insert", Write::Insert), ("copy", Write::Copy)] {
         let work = db.preflight(operation);

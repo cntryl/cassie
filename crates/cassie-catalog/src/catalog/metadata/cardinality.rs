@@ -4,6 +4,10 @@ use super::Catalog;
 use crate::catalog::name_matches;
 use cassie_core::catalog::storage_metadata::CollectionCardinalityStats;
 
+thread_local! {
+    static SNAPSHOT_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The key that holds the statistics of `collection`. A table of the default
 /// database can be created by its bare name and written by its full one.
 fn stored_key(
@@ -36,7 +40,16 @@ impl Catalog {
 
     #[must_use]
     pub fn cardinality_snapshot(&self) -> HashMap<String, CollectionCardinalityStats> {
-        self.state.objects().cardinality.read().clone()
+        let cardinality = self.state.objects().cardinality.read();
+        SNAPSHOT_ENTRIES.with(|count| count.set(count.get().saturating_add(cardinality.len())));
+        cardinality.clone()
+    }
+
+    /// Entries cloned into cardinality snapshots on the current worker.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn cardinality_snapshot_entries_for_diagnostics() -> usize {
+        SNAPSHOT_ENTRIES.with(std::cell::Cell::get)
     }
 
     /// Reads every relation's statistics in place, without copying them.

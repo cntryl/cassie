@@ -508,5 +508,8 @@ fn apply_ordered_join(physical: &mut crate::planner::physical::PhysicalPlan, ind
 }
 
 #[cfg(test)]
+#[path = "query_feedback/cardinality_tests.rs"]
+mod cardinality_tests;
+#[cfg(test)]
 #[path = "feedback_attribution_tests.rs"]
 mod feedback_attribution_tests;

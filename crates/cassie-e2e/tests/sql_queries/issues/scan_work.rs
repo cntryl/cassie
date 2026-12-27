@@ -582,7 +582,10 @@ fn should_count_fetched_index_rows_before_the_remaining_filter() {
 fn should_report_mixed_paths_when_a_second_input_reads_the_heap() {
     // Arrange
     let fixture = observed_reads();
-    let query = "SELECT id FROM observed WHERE owner = 20 AND note <> 'c' UNION ALL +                 SELECT id FROM observed WHERE n + 1 = 10";
+    let query = concat!(
+        "SELECT id FROM observed WHERE owner = 20 AND note <> 'c' UNION ALL ",
+        "SELECT id FROM observed WHERE n + 1 = 10",
+    );
 
     // Act
     let plan = structured_explain(&fixture, &format!("EXPLAIN ANALYZE {query}"));

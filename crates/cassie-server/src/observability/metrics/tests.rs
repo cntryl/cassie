@@ -153,7 +153,10 @@ fn should_count_only_the_terminal_pgwire_memory_refusal_in_otlp() {
         .await;
         pgwire
             .client
-            .batch_execute("CREATE TABLE private_metrics_heap (n INT, payload TEXT)")
+            .batch_execute(concat!(
+                "CREATE TABLE private_metrics_heap (payload TEXT, lane_blocker JSONB) USING heap; ",
+                "CREATE VIEW private_metrics_view AS SELECT payload, lane_blocker FROM private_metrics_heap",
+            ))
             .await
             .unwrap();
         pgwire
@@ -167,7 +170,10 @@ fn should_count_only_the_terminal_pgwire_memory_refusal_in_otlp() {
                 ),
                 vec![(
                     Some("seed".to_owned()),
-                    serde_json::json!({"n": 1, "payload": "secret_payload".repeat(32 * 1024)}),
+                    serde_json::json!({
+                        "payload": "secret_payload".repeat(32 * 1024),
+                        "lane_blocker": {"present": true},
+                    }),
                 )],
             )
             .unwrap();
@@ -179,7 +185,14 @@ fn should_count_only_the_terminal_pgwire_memory_refusal_in_otlp() {
         let before = flush_heap_memory_count(&provider, &mut receiver).await;
         assert_simple_query_limit(
             &pgwire.client,
-            "SELECT payload FROM private_metrics_heap",
+            "SELECT payload, lane_blocker FROM private_metrics_view",
+            "query memory budget exceeded",
+        )
+        .await;
+        let outside_scope = flush_heap_memory_count(&provider, &mut receiver).await;
+        assert_simple_query_limit(
+            &pgwire.client,
+            "SELECT payload, lane_blocker FROM private_metrics_heap",
             "query memory budget exceeded",
         )
         .await;
@@ -188,7 +201,7 @@ fn should_count_only_the_terminal_pgwire_memory_refusal_in_otlp() {
         let after = flush_heap_memory_count(&provider, &mut receiver).await;
 
         // Assert
-        assert_eq!([before, refused, after], [0, 1, 1]);
+        assert_eq!([before, outside_scope, refused, after], [0, 0, 1, 1]);
         pgwire.stop().await;
         tokio::task::spawn_blocking(move || shutdown(Some(provider)))
             .await
@@ -226,6 +239,7 @@ async fn flush_heap_memory_count(
         .unwrap()
         .unwrap();
     assert!(!format!("{receipt:?}").contains("private_metrics_heap"));
+    assert!(!format!("{receipt:?}").contains("private_metrics_view"));
     assert!(!format!("{receipt:?}").contains("secret_payload"));
     let metric = receipt
         .resource_metrics

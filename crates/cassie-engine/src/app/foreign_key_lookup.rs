@@ -10,7 +10,66 @@ use super::unique_rules::UniqueRules;
 use super::{Cassie, CassieSession};
 use crate::midge::adapter::PublicationControlScope;
 use cassie_runtime::CassieError;
+use std::cell::Cell;
 use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Default)]
+struct Work {
+    probes: usize,
+    scans: usize,
+    decoded: usize,
+    retained: usize,
+}
+
+thread_local! {
+    static ACTIVE_WORK: Cell<Option<Work>> = const { Cell::new(None) };
+}
+
+struct RestoreWork(Option<Work>);
+
+impl Drop for RestoreWork {
+    fn drop(&mut self) {
+        ACTIVE_WORK.with(|slot| slot.set(self.0));
+    }
+}
+
+impl Cassie {
+    /// Synchronous preflight only. Returns probes, parent scans, decoded
+    /// parent rows and peak bytes retained by the distinct reference set.
+    #[doc(hidden)]
+    pub fn observe_foreign_key_work<T>(run: impl FnOnce() -> T) -> (T, [usize; 4]) {
+        let _restore = RestoreWork(ACTIVE_WORK.with(|slot| slot.replace(Some(Work::default()))));
+        let result = run();
+        let work = ACTIVE_WORK
+            .with(Cell::get)
+            .expect("active reference observation");
+        (
+            result,
+            [work.probes, work.scans, work.decoded, work.retained],
+        )
+    }
+}
+
+fn record(update: impl FnOnce(&mut Work)) {
+    ACTIVE_WORK.with(|slot| {
+        if let Some(mut work) = slot.get() {
+            update(&mut work);
+            slot.set(Some(work));
+        }
+    });
+}
+
+pub(super) fn record_scan() {
+    record(|work| work.scans += 1);
+}
+
+pub(super) fn record_row() {
+    record(|work| work.decoded += 1);
+}
+
+pub(super) fn record_retained(bytes: usize) {
+    record(|work| work.retained = work.retained.max(bytes));
+}
 
 /// Exact reference lookups for one validation. Each referenced table resolves
 /// its rules once.
@@ -82,6 +141,7 @@ impl<'a> ReferenceLookups<'a> {
         let Some(key) = rule.key_of(&candidate)? else {
             return Ok(None);
         };
+        record(|work| work.probes += 1);
         self.cassie
             .unique_key_owner(self.session, table, rule, &key, None)
             .map(|owner| Some(owner.is_some()))

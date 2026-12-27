@@ -50,6 +50,8 @@ mod executor;
 mod expressions;
 #[path = "support/fixture_dir.rs"]
 mod fixture_dir;
+#[path = "tier3_system_query/foreign_keys.rs"]
+mod foreign_keys;
 #[path = "tier3_system_query/maintenance.rs"]
 mod maintenance;
 #[path = "tier3_system_query/mutation_catalog.rs"]
@@ -72,6 +74,9 @@ pub mod stress;
 mod workloads;
 
 fn main() {
+    if foreign_keys::profile() {
+        return;
+    }
     if mutation_catalog::profile() {
         return;
     }
@@ -83,6 +88,7 @@ fn main() {
     search::run(&mut runner);
     binder::run(&mut runner);
     maintenance::run(&mut runner);
+    foreign_keys::run(&mut runner);
     mutation_catalog::run(&mut runner);
     mutations::run(&mut runner);
     storage::run(&mut runner);

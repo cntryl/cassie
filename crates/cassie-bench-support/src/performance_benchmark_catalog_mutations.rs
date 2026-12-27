@@ -284,6 +284,33 @@ macro_rules! embedded {
 pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
     embedded!(
         "tier3_system_query",
+        "mutation_fk_jsonb",
+        "100k-jsonb",
+        100_000,
+        "row",
+        "mutation",
+        "write_path"
+    ),
+    embedded!(
+        "tier3_system_query",
+        "mutation_fk_insert",
+        "100k-rbac",
+        100_000,
+        "row",
+        "mutation",
+        "write_path"
+    ),
+    embedded!(
+        "tier3_system_query",
+        "mutation_fk_copy",
+        "100k-rbac",
+        100_000,
+        "row",
+        "mutation",
+        "write_path"
+    ),
+    embedded!(
+        "tier3_system_query",
         "mutation_catalog_insert",
         "1-tables-1-rows",
         100_000,

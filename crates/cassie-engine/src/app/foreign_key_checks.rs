@@ -120,6 +120,7 @@ impl ForeignKeyReferences {
                     }
                     memory.try_grow(bytes)?;
                     cassie_runtime::memory::owned::grow_vec(&mut self.references, 1, memory)?;
+                    super::foreign_key_lookup::record_retained(memory.bytes());
                 }
                 self.seen.insert(key)?;
                 self.references.push(ForeignKeyReference {
@@ -465,11 +466,13 @@ impl<'a> PendingReferences<'a> {
             }
         }
         if !self.keys.is_empty() {
+            super::foreign_key_lookup::record_scan();
             cassie.midge.scan_rows_until::<CassieError, _>(
                 table,
                 super::RowDecode::Full,
                 &controls.storage_request(),
                 |document| {
+                    super::foreign_key_lookup::record_row();
                     if !rows.contains_key(&document.id) {
                         self.match_row(schema, &document.payload, found, controls)?;
                     }

@@ -149,6 +149,11 @@ async fn text_page(connection: &mut Connection) -> Frames {
 }
 
 async fn first_binary_page(connection: &mut Connection) -> Frames {
+    prepare_binary_page(connection).await;
+    bind_first_binary_page(connection).await
+}
+
+async fn prepare_binary_page(connection: &mut Connection) {
     connection
         .send(vec![
             wire::parse_frame_with_types("invoice_binary", PAGE, &[23, 1082]),
@@ -163,6 +168,9 @@ async fn first_binary_page(connection: &mut Connection) -> Frames {
         .expect("parameter description");
     assert_eq!(wire::parse_parameter_description(types), [23, 1082]);
     assert_page_descriptor(&described, 0);
+}
+
+async fn bind_first_binary_page(connection: &mut Connection) -> Frames {
     let tenant = 7_i32.to_be_bytes();
     let cutoff = 9_313_i32.to_be_bytes(); // 2025-07-01, days from the wire epoch.
     connection

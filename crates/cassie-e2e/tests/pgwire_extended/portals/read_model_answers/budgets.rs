@@ -9,8 +9,8 @@ use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::{CassieError, QueryResult};
 
 use super::{
-    block_on, first_binary_page, fixture_with_budget, wire, Connection, BOUNDED_JOIN,
-    INVOICE_TEAM_INDEX, JOIN_ROWS, SHARED_BUDGET,
+    assert_complete, bind_first_binary_page, block_on, fixture_with_budget, prepare_binary_page,
+    wire, Connection, BOUNDED_JOIN, INVOICE_TEAM_INDEX, JOIN_ROWS, SHARED_BUDGET,
 };
 
 const ORDERED: &str = "SELECT id, cents FROM invoice WHERE tenant = 7
@@ -118,7 +118,17 @@ fn should_admit_invoice_reads_at_their_measured_local_and_shared_peaks() {
         let server = wire::spawn_server(cassie.clone()).await;
         let mut reader = Connection::open(&server).await;
         reader.statement("BEGIN").await;
-        let first = first_binary_page(&mut reader).await;
+        let baseline = runtime.snapshot();
+        assert_eq!(baseline.query.shared_current_accounted_memory_bytes, 0);
+        prepare_binary_page(&mut reader).await;
+        let prepared_only = runtime.snapshot();
+        assert_eq!(
+            prepared_only.pgwire.prepared_statements,
+            baseline.pgwire.prepared_statements + 1
+        );
+        let prepared_bytes = prepared_only.query.shared_current_accounted_memory_bytes;
+        assert!(prepared_bytes > 0);
+        let first = bind_first_binary_page(&mut reader).await;
         assert_eq!(
             first.iter().map(|(tag, _)| *tag).collect::<Vec<_>>(),
             b"2TDDsZ"
@@ -127,7 +137,10 @@ fn should_admit_invoice_reads_at_their_measured_local_and_shared_peaks() {
             .snapshot()
             .query
             .shared_current_accounted_memory_bytes;
-        assert!(retained > 0, "the wire portal still owns retained memory");
+        assert!(
+            retained > prepared_bytes,
+            "the wire portal still owns retained memory"
+        );
 
         for sql in [BOUNDED_JOIN, ORDERED] {
             // Warm planning, then measure the execution peak of an independent request.
@@ -169,17 +182,38 @@ fn should_admit_invoice_reads_at_their_measured_local_and_shared_peaks() {
             }
         }
         let completed = reader.statement("COMMIT").await;
+        assert_complete(&completed, b"COMMIT\0", b"I");
+        let committed = runtime.snapshot();
+        assert_eq!(committed.pgwire.portals, baseline.pgwire.portals);
         assert_eq!(
-            completed.last().map(|(_, bytes)| bytes.as_slice()),
+            committed.pgwire.prepared_statements,
+            prepared_only.pgwire.prepared_statements
+        );
+        assert_eq!(
+            committed.query.shared_current_accounted_memory_bytes,
+            prepared_bytes
+        );
+        reader
+            .send(vec![
+                wire::close_statement_frame("invoice_binary"),
+                wire::sync_frame(),
+            ])
+            .await;
+        let closed = reader.ready().await;
+        assert_eq!(
+            closed.iter().map(|(tag, _)| *tag).collect::<Vec<_>>(),
+            b"3Z"
+        );
+        assert_eq!(
+            closed.last().map(|(_, bytes)| bytes.as_slice()),
             Some(&b"I"[..])
         );
+        let released = runtime.snapshot();
         assert_eq!(
-            runtime
-                .snapshot()
-                .query
-                .shared_current_accounted_memory_bytes,
-            0
+            released.pgwire.prepared_statements,
+            baseline.pgwire.prepared_statements
         );
+        assert_eq!(released.query.shared_current_accounted_memory_bytes, 0);
         server.stop().await;
     });
 }

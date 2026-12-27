@@ -56,9 +56,11 @@ struct Fixture {
 
 impl Fixture {
     fn open(users: usize, jsonb: bool) -> Self {
-        let mut config = CassieRuntimeConfig::default();
-        config.storage_memory_budget_bytes = Some(2 * 1024 * 1024 * 1024);
-        config.storage_memtable_size_bytes = Some(512 * 1024 * 1024);
+        let mut config = CassieRuntimeConfig {
+            storage_memory_budget_bytes: Some(2 * 1024 * 1024 * 1024),
+            storage_memtable_size_bytes: Some(512 * 1024 * 1024),
+            ..CassieRuntimeConfig::default()
+        };
         config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
         let cassie = Cassie::new_in_memory_with_config(config).expect("membership fixture");
         cassie.startup().expect("start membership fixture");

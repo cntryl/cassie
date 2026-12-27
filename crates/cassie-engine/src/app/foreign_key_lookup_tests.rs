@@ -116,7 +116,7 @@ fn should_check_distinct_jsonb_numbers_before_publishing_returning_rows() {
 
     // Assert
     assert!(is_foreign_key_violation(&rejected), "{rejected:?}");
-    assert!(stored.rows().is_empty());
+    assert_eq!(stored.rows(), &[] as &[Vec<Value>]);
 }
 
 /// Refs #1872.

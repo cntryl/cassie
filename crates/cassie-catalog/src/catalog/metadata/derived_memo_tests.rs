@@ -115,7 +115,7 @@ fn should_skip_unrelated_catalog_entries_on_repeated_writes() {
     // Assert
     assert_eq!(initial, repeated);
     assert_eq!(repeated.0.len(), 1);
-    assert!(repeated.1.is_empty());
+    assert_eq!(repeated.1, Vec::<String>::new());
     assert!(!repeated.2);
     assert_eq!(visits, (0, 0));
 }
@@ -184,7 +184,7 @@ fn should_read_the_live_materialized_record_after_a_maintenance_only_publication
         replacement.materialized.unwrap().source_collections,
         ["another_source"]
     );
-    assert!(dependents(&catalog, TABLE).is_empty());
+    assert_eq!(dependents(&catalog, TABLE), Vec::<String>::new());
     assert_eq!(dependents(&catalog, "another_source"), ["report"]);
 }
 
@@ -210,7 +210,7 @@ fn should_keep_older_index_definitions_in_the_raw_list_only() {
     assert_eq!(query, ["items_id_idx"]);
     assert_eq!(raw.len(), 2);
     assert!(raw[1].is_outdated());
-    assert!(catalog.list_indexes(TABLE).is_empty());
+    assert_eq!(catalog.list_indexes(TABLE), Vec::<IndexMeta>::new());
     assert_eq!(renamed.len(), 2);
     assert_eq!(old, raw);
 }

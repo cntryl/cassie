@@ -148,78 +148,156 @@ fn should_leave_only_rows_readable_between_hash_publications() {
     assert_ne!(repaired.digest, previous.digest);
 }
 
-/// Refs #1630.
-#[test]
-fn should_count_both_committed_rows_when_the_later_hash_refresh_runs_first() {
-    use crate::catalog::ProjectionVerificationState;
-
-    for initial in [511, 512] {
-        // Arrange
-        let (midge, collection, relation, _) = fixture();
-        midge
-            .put_documents(
-                &collection,
-                (1..initial)
-                    .map(|id| (Some(format!("seed-{id}")), serde_json::json!({"value": 1})))
-                    .collect(),
-            )
+/// The later writer owns the debt. Its published metadata and root must
+/// survive the earlier writer's delayed maintenance.
+fn finish_later_write_first(
+    initial: usize,
+    writes: [DocumentWriteOp; 2],
+) -> (
+    crate::catalog::ProjectionHashMeta,
+    Option<crate::adapter::RootHashRecord>,
+) {
+    let (midge, collection, relation, _) = fixture();
+    midge
+        .put_documents(
+            &collection,
+            (1..initial)
+                .map(|id| (Some(format!("seed-{id}")), serde_json::json!({"value": 1})))
+                .collect(),
+        )
+        .unwrap();
+    let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+    options.refresh_after_commit = false;
+    let commit = |write| {
+        let report = midge
+            .apply_document_write_batch_with_options(&collection, vec![write], &options)
             .unwrap();
-        let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
-        options.refresh_after_commit = false;
-        let insert = |id: &str| {
-            midge
-                .apply_document_write_batch_with_options(
-                    &collection,
-                    vec![DocumentWriteOp::Put {
-                        id: id.to_owned(),
-                        payload: serde_json::json!({"value": 2}),
-                    }],
-                    &options,
-                )
-                .unwrap()
-        };
-        let earlier = insert("early");
-        let later = insert("late");
+        assert!(report.native_buffered_commit);
         let debt = midge
             .maintenance_debt_for(&collection, PROJECTION_HASH_ARTIFACT)
             .unwrap()
             .unwrap();
-
-        // Act
-        // Both primary writes have committed. The first writer has yet to finish maintenance.
-        midge
-            .refresh_replayable_sql_maintenance_after_commit(
-                &collection,
-                later.row_delta,
-                &later.changed_ids,
-                relation,
-            )
-            .unwrap();
-        let metadata = midge.projection_metadata(&collection).unwrap().unwrap();
-        let root = midge.root_hash(&collection).unwrap();
-        let count = midge.scan_documents(&collection).unwrap().len();
-
-        // Assert
-        assert_eq!([earlier.row_delta, later.row_delta], [1, 1]);
         assert_eq!(
             debt.target_generation,
             midge.collection_generation(&collection).unwrap()
         );
-        assert_eq!(count, initial + 2);
-        assert_eq!(
-            metadata.hashes.root.row_count,
-            u64::try_from(count).unwrap()
-        );
-        assert_eq!(
-            metadata.hashes.root.state,
-            ProjectionVerificationState::Stale,
-            "{initial} previously covered rows, {count} committed rows"
-        );
-        assert!(root.is_none());
-        assert!(!midge
-            .has_projection_hash_maintenance_debt(&collection)
-            .unwrap());
+        (report, debt.target_generation)
+    };
+    let [first, second] = writes;
+    let (earlier, earlier_generation) = commit(first);
+    let (later, later_generation) = commit(second);
+    assert_eq!(later_generation, earlier_generation + 1);
+
+    let refresh = |report: &DocumentWriteBatchReport| {
+        midge
+            .refresh_replayable_sql_maintenance_after_commit(
+                &collection,
+                report.row_delta,
+                &report.changed_ids,
+                relation,
+            )
+            .unwrap();
+    };
+    let publication = || {
+        (
+            read_key(&midge, &collection, &Midge::projection_key(&collection)),
+            read_key(&midge, &collection, &Midge::root_hash_key(&collection)),
+            midge
+                .has_projection_hash_maintenance_debt(&collection)
+                .unwrap(),
+        )
+    };
+    refresh(&later);
+    let published = publication();
+    let metadata = midge.projection_metadata(&collection).unwrap().unwrap();
+    let root = midge.root_hash(&collection).unwrap();
+    refresh(&earlier);
+    let after_earlier = publication();
+
+    let actual = i64::try_from(midge.scan_documents(&collection).unwrap().len()).unwrap();
+    assert_eq!(
+        actual,
+        i64::try_from(initial).unwrap() + earlier.row_delta + later.row_delta
+    );
+    assert_eq!(
+        midge.collection_generation(&collection).unwrap(),
+        later_generation
+    );
+    assert!(!published.2, "the later pass must retire its debt");
+    assert_eq!(
+        after_earlier, published,
+        "the earlier pass changed the later publication"
+    );
+    let count = u64::try_from(actual).unwrap();
+    assert_eq!(metadata.hashes.rows.row_count, count);
+    assert_eq!(metadata.hashes.ranges.row_count, count);
+    assert_eq!(metadata.hashes.root.row_count, count);
+    if let Some(root) = &root {
+        assert_eq!(root.built_generation, later_generation);
+        assert_eq!(root.row_count, count);
     }
+    (metadata.hashes, root)
+}
+
+fn overlapping_inserts() -> [DocumentWriteOp; 2] {
+    ["early", "late"].map(|id| DocumentWriteOp::Put {
+        id: id.to_owned(),
+        payload: serde_json::json!({"value": 2}),
+    })
+}
+
+/// Refs #1630.
+#[test]
+fn should_count_both_committed_rows_when_the_later_hash_refresh_runs_first() {
+    // Arrange
+    let writes = overlapping_inserts();
+
+    // Act
+    let (hashes, root) = finish_later_write_first(511, writes);
+
+    // Assert
+    assert_eq!(hashes.root.row_count, 513);
+    assert_eq!(
+        hashes.root.state,
+        crate::catalog::ProjectionVerificationState::Stale
+    );
+    assert!(root.is_none());
+}
+
+/// Refs #1630.
+#[test]
+fn should_report_514_rows_after_two_writes_overtake_512_row_coverage() {
+    // Arrange
+    let writes = overlapping_inserts();
+
+    // Act
+    let (hashes, root) = finish_later_write_first(512, writes);
+
+    // Assert
+    assert_eq!(hashes.root.row_count, 514);
+    assert_eq!(
+        hashes.root.state,
+        crate::catalog::ProjectionVerificationState::Stale
+    );
+    assert!(root.is_none());
+}
+
+/// Refs #1630.
+#[test]
+fn should_publish_current_hashes_when_two_deletes_return_to_the_row_limit() {
+    // Arrange
+    let writes = ["seed-1", "seed-2"].map(|id| DocumentWriteOp::Delete { id: id.to_owned() });
+
+    // Act
+    let (hashes, root) = finish_later_write_first(514, writes);
+
+    // Assert
+    assert_eq!(hashes.root.row_count, 512);
+    assert_eq!(
+        hashes.root.state,
+        crate::catalog::ProjectionVerificationState::Current
+    );
+    assert_eq!(root.unwrap().row_count, 512);
 }
 
 /// Refs #1630.

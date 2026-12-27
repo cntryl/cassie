@@ -259,7 +259,7 @@ async fn flush_heap_memory_count(
     let [point] = sum.data_points.as_slice() else {
         panic!("expected one memory rejection series");
     };
-    assert!(point.attributes.is_empty());
+    assert_eq!(point.attributes, [] as [_; 0]);
     let Some(Value::AsInt(count)) = point.value else {
         panic!("expected an integer count");
     };

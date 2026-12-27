@@ -29,5 +29,5 @@ mod replay_read_ownership;
 mod scaling_fixtures;
 #[path = "bench_diagnostics/relations/semantics.rs"]
 mod semantics;
-#[path = "../benches/support/workloads/time_series_mixed/artifacts.rs"]
+#[path = "bench_diagnostics/time_series_mixed_artifacts.rs"]
 mod time_series_mixed_artifacts;

@@ -72,10 +72,10 @@
         "file": "tests/types.rs"
       }
     ],
-    "files": 2306,
-    "rust_files": 2274,
-    "rust_test_declarations": 15360,
-    "registered_rust_instances": 15368,
+    "files": 2307,
+    "rust_files": 2275,
+    "rust_test_declarations": 15363,
+    "registered_rust_instances": 15371,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -9587,6 +9587,105 @@
         "basis": "reviewed_physical_layout",
         "review": "selected",
         "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::tests::should_retain_raw_evidence_for_native_mixed_pilot",
+      "name": "should_retain_raw_evidence_for_native_mixed_pilot",
+      "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
+      "line": 23,
+      "end_line": 41,
+      "inline_modules": [
+        "tests"
+      ],
+      "inline_module_lines": 81,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "time_series_mixed_artifacts::tests::should_retain_raw_evidence_for_native_mixed_pilot"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/tests.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::tests::should_write_product_receipts_after_raw_mixed_evidence",
+      "name": "should_write_product_receipts_after_raw_mixed_evidence",
+      "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
+      "line": 45,
+      "end_line": 66,
+      "inline_modules": [
+        "tests"
+      ],
+      "inline_module_lines": 81,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "time_series_mixed_artifacts::tests::should_write_product_receipts_after_raw_mixed_evidence"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/tests.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::tests::should_write_only_raw_evidence_for_product_baselines",
+      "name": "should_write_only_raw_evidence_for_product_baselines",
+      "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
+      "line": 70,
+      "end_line": 83,
+      "inline_modules": [
+        "tests"
+      ],
+      "inline_module_lines": 81,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "time_series_mixed_artifacts::tests::should_write_only_raw_evidence_for_product_baselines"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/tests.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
       }
     },
     {
@@ -477387,11 +477486,26 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 84,
+      "sha256": "6344fb44fa2a1324c33332a80601abf3638a2540152d94cdd3a2f31383487fee",
+      "test_declarations": 3,
+      "registered_suites": [
+        "bench_diagnostics"
+      ],
+      "destinations": [
+        "tests/bench_diagnostics/semantics/tests.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/bench_diagnostics.rs",
       "role": "cargo_target",
       "action": "keep",
       "lines": 33,
-      "sha256": "004ab442d034c80483c2027edde7f0201b5c6ca7be54ff55ea7fc04a9743ba99",
+      "sha256": "0bc42cb411112477306155a7ed0aac7b699b940e7c781ac8ace5c78bfe1e04f4",
       "test_declarations": 0,
       "registered_suites": [
         "bench_diagnostics"

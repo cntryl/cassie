@@ -27,8 +27,9 @@ pub(super) fn parameter_signature(
     match metadata.id {
         FunctionId::Upper => Some(FunctionInputSignature::Text),
         FunctionId::Greatest | FunctionId::Least => Some(FunctionInputSignature::CommonArguments),
-        FunctionId::CurrentSetting => Some(FunctionInputSignature::Positional(&[25, 16])),
-        FunctionId::ParseIdent => Some(FunctionInputSignature::Positional(&[25, 16])),
+        FunctionId::CurrentSetting | FunctionId::ParseIdent => {
+            Some(FunctionInputSignature::Positional(&[25, 16]))
+        }
         FunctionId::SetConfig => Some(FunctionInputSignature::Positional(&[25, 25, 16])),
         FunctionId::AdvisoryWait | FunctionId::AdvisoryRelease | FunctionId::AdvisoryAnswer => {
             Some(FunctionInputSignature::Positional(if arity == 1 {

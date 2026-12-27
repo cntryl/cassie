@@ -98,7 +98,6 @@ pub(super) fn any_column(
         [role, relation, privilege] => (Some(role), relation, privilege),
         _ => return Err(super::invalid_function_signature(name)),
     };
-    let requested = column_privileges(super::text_selection::text(name, privilege)?)?;
     let session = session
         .ok_or_else(|| QueryError::General(format!("function '{name}' requires a session")))?;
     let (catalog, context) = session.object_identifier_lookup_context().ok_or_else(|| {
@@ -111,6 +110,7 @@ pub(super) fn any_column(
         Value::String(relation) => resolve_object_oid(&scope, ObjectIdKind::RegClass, relation)?,
         _ => return Err(super::invalid_function_signature(name)),
     };
+    let requested = column_privileges(super::text_selection::text(name, privilege)?)?;
     let Some(relation) = scope.relation_canonical_name(oid) else {
         return Ok(Value::Null);
     };

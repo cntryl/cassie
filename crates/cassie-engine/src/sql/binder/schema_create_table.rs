@@ -1,7 +1,7 @@
+use super::{composite_foreign_keys, schema_alter_constraints, schema_checks, schema_defaults};
 use super::{
     normalize_relation_name, resolve_relation_path, virtual_views, BindingContext, Catalog, HashSet,
 };
-use super::{schema_alter_constraints, schema_checks, schema_defaults};
 use crate::sql::ast::IdentifierPath;
 use crate::sql::binder::normalize_new_relation_path;
 use crate::types::DataType;
@@ -70,6 +70,13 @@ pub fn bind_create_table(
         context,
         &own_unique_fields,
     )?;
+    bind_composite_foreign_keys(
+        &mut statement.fields,
+        &name,
+        &own_constraints,
+        catalog,
+        context,
+    )?;
 
     for constraint in statement.fields.iter().flat_map(|field| &field.constraints) {
         super::temporary_references::check_key(&name, constraint)?;
@@ -109,7 +116,9 @@ fn name_own_primary_key(
     context: &BindingContext,
 ) -> Result<(), CassieError> {
     for constraint in fields.iter_mut().flat_map(|field| &mut field.constraints) {
-        if constraint.references_field.is_some() {
+        // A new table has no rows that a key could skip.
+        constraint.mark_foreign_key_valid();
+        if constraint.references_field.is_some() || constraint.is_composite_foreign_key() {
             continue;
         }
         let Some(referenced) = constraint.references_table.as_deref() else {
@@ -253,6 +262,9 @@ fn bind_field_references(
     context: &BindingContext,
 ) -> Result<(), CassieError> {
     for constraint in constraints {
+        if constraint.is_composite_foreign_key() {
+            continue;
+        }
         if !bind_self_foreign_key_reference(
             constraint,
             (field_name, data_type),
@@ -269,6 +281,34 @@ fn bind_field_references(
         }
     }
     Ok(())
+}
+
+/// Binds the FOREIGN KEY constraints over several columns, once the columns of
+/// the table `table` being created are known.
+fn bind_composite_foreign_keys(
+    fields: &mut [crate::sql::ast::FieldDefinition],
+    table: &str,
+    own_constraints: &[crate::catalog::FieldConstraint],
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    let columns = fields
+        .iter()
+        .map(|field| (field.name.clone(), field.data_type.clone()))
+        .collect::<Vec<_>>();
+    let keys = composite_foreign_keys::OwnKeys::of(own_constraints);
+    let owner = composite_foreign_keys::Owner {
+        table,
+        columns: &columns,
+        new_keys: Some(&keys),
+    };
+    fields
+        .iter_mut()
+        .flat_map(|field| &mut field.constraints)
+        .filter(|constraint| constraint.is_composite_foreign_key())
+        .try_for_each(|constraint| {
+            composite_foreign_keys::bind(constraint, &owner, catalog, context)
+        })
 }
 
 pub fn canonical_relation_path(name: &str) -> Result<IdentifierPath, CassieError> {

@@ -58,11 +58,13 @@ impl CassieSession {
             });
         let catalog_views = transaction.catalog_views.clone();
         let session_writes = transaction.session_writes.clone();
+        let constraint_timing = transaction.constraint_timing.clone();
         transaction.savepoints.push(SessionSavepoint {
             // The parser has already folded unquoted names and preserved quoted ones.
             name: name.to_owned(),
             object_mark: self.session_objects_mark(),
             modes,
+            constraint_timing,
             projection_write_mode,
             writes,
             conflict_intents,
@@ -288,6 +290,7 @@ fn savepoint_index(
 fn restore_savepoint_modes(transaction: &mut super::SessionTransactionState, index: usize) {
     let savepoint = &transaction.savepoints[index];
     let (modes, projection_write_mode) = (savepoint.modes, savepoint.projection_write_mode);
+    transaction.constraint_timing = savepoint.constraint_timing.clone();
     transaction.modes = modes;
     transaction
         .projection_write

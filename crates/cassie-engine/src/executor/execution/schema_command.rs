@@ -340,6 +340,7 @@ fn execute_alter_table_operation(
         operation @ (AlterTableOperation::AddConstraint { .. }
         | AlterTableOperation::AddUniqueConstraintUsingIndex { .. }
         | AlterTableOperation::DropConstraint { .. }
+        | AlterTableOperation::ValidateConstraint { .. }
         | AlterTableOperation::RenameConstraint { .. }) => {
             alter_table_constraint(cassie, session, &statement.table, operation)
         }
@@ -464,6 +465,9 @@ fn alter_table_constraint(
         }
         AlterTableOperation::DropConstraint { name, if_exists } => {
             alter_table_drop_constraint(cassie, table, name, *if_exists)
+        }
+        AlterTableOperation::ValidateConstraint { name } => {
+            schema_foreign_keys::validate_constraint(cassie, session, table, name)
         }
         AlterTableOperation::RenameConstraint { from, to } => {
             constraint_names::rename_constraint(cassie, table, from, to)

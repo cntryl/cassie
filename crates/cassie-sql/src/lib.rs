@@ -27,6 +27,7 @@ pub mod with_reads;
 #[cfg(test)]
 mod ast_attachment_tests;
 pub mod declarations;
+mod foreign_key;
 pub mod registry;
 
 pub use parameter_count::parameter_count;

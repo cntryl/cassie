@@ -70,9 +70,8 @@ impl Context<'_> {
             let (mut keys, key_memory) =
                 catalog.retain_row_constraints(&child.name, self.controls)?;
             keys.retain(|key| {
-                key.references_field
-                    .as_deref()
-                    .is_some_and(|field| changed.contains(&field))
+                !key.foreign_key_not_valid()
+                    && changed.iter().any(|field| key.foreign_key_refers_to(field))
                     && key.references_table.as_deref().is_some_and(|table| {
                         catalog
                             .get_schema(table)
@@ -265,43 +264,41 @@ pub(in super::super) fn comparable_foreign_keys(
     for collection in catalog.list_collections_canonical() {
         let child = canonical(&collection.name);
         for constraint in catalog.get_constraints(&collection.name) {
-            let (Some(parent), Some(key)) = (
-                constraint.references_table.as_deref(),
-                constraint.references_field.as_deref(),
-            ) else {
+            let Some(parent) = constraint.references_table.as_deref() else {
                 continue;
             };
             let parent = canonical(parent);
-            if new_type(&child, &constraint.field).is_none() && new_type(&parent, key).is_none() {
-                continue;
-            }
+            let columns = constraint.foreign_key_columns();
             // A key that the statement removes is not left behind.
             let own = child.eq_ignore_ascii_case(&table);
             let name = constraint.foreign_key_constraint_name(&child);
-            let joined = [
-                own.then_some(constraint.field.as_str()),
-                parent.eq_ignore_ascii_case(&table).then_some(key),
-            ];
+            let own_target = parent.eq_ignore_ascii_case(&table);
+            let joined = columns
+                .iter()
+                .flat_map(|(field, key)| [own.then_some(*field), own_target.then_some(*key)])
+                .flatten()
+                .collect::<Vec<_>>();
             let named = |dropped: &str| {
                 own && dropped_constraint_name(&table, &own_constraints, dropped).as_ref()
                     == Some(&name)
             };
-            if drops_key(operation, &named, joined) {
+            if drops_key(operation, &named, &joined) {
                 continue;
             }
-            let (Some(referencing), Some(referenced)) = (
-                column_type(&child, &constraint.field),
-                column_type(&parent, key),
-            ) else {
-                continue;
-            };
-            if !foreign_key_comparable(&referencing, &referenced) {
-                let diagnostic = incomparable_foreign_key(
-                    &name,
-                    (constraint.field.as_str(), &referencing),
-                    (key, &referenced),
-                );
-                return Err(QueryError::Cassie(diagnostic.into()));
+            for (field, key) in columns {
+                if new_type(&child, field).is_none() && new_type(&parent, key).is_none() {
+                    continue;
+                }
+                let (Some(referencing), Some(referenced)) =
+                    (column_type(&child, field), column_type(&parent, key))
+                else {
+                    continue;
+                };
+                if !foreign_key_comparable(&referencing, &referenced) {
+                    let diagnostic =
+                        incomparable_foreign_key(&name, (field, &referencing), (key, &referenced));
+                    return Err(QueryError::Cassie(diagnostic.into()));
+                }
             }
         }
     }
@@ -314,11 +311,11 @@ pub(in super::super) fn comparable_foreign_keys(
 fn drops_key(
     operation: &AlterTableOperation,
     named: &dyn Fn(&str) -> bool,
-    joined: [Option<&str>; 2],
+    joined: &[&str],
 ) -> bool {
     match operation {
         AlterTableOperation::DropConstraint { name, .. } => named(name),
-        AlterTableOperation::DropColumn { field, .. } => joined.contains(&Some(field.as_str())),
+        AlterTableOperation::DropColumn { field, .. } => joined.contains(&field.as_str()),
         AlterTableOperation::Multiple { operations } => operations
             .iter()
             .any(|operation| drops_key(operation, named, joined)),

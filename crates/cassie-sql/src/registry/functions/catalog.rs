@@ -53,7 +53,7 @@ pub(super) const FUNCTIONS: &[ScalarFunction] = &[
         bypass_arity_validation: false,
     },
     ScalarFunction {
-        id: FunctionId::PgRelationSize,
+        id: FunctionId::PgTableSize,
         name: "pg_table_size",
         arity: FunctionArity::Exact(1),
         return_type: FunctionReturnType::BigInt,
@@ -69,7 +69,7 @@ pub(super) const FUNCTIONS: &[ScalarFunction] = &[
         bypass_arity_validation: false,
     },
     ScalarFunction {
-        id: FunctionId::PgRelationSize,
+        id: FunctionId::PgTableSize,
         name: "pg_indexes_size",
         arity: FunctionArity::Exact(1),
         return_type: FunctionReturnType::BigInt,
@@ -77,7 +77,7 @@ pub(super) const FUNCTIONS: &[ScalarFunction] = &[
         bypass_arity_validation: false,
     },
     ScalarFunction {
-        id: FunctionId::PgRelationSize,
+        id: FunctionId::PgTableSize,
         name: "pg_total_relation_size",
         arity: FunctionArity::Exact(1),
         return_type: FunctionReturnType::BigInt,

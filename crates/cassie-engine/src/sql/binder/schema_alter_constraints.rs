@@ -1,5 +1,6 @@
 use super::{
-    resolve_relation_name, AlterTableOperation, BindingContext, Catalog, CollectionSchema,
+    composite_foreign_keys, resolve_relation_name, AlterTableOperation, BindingContext, Catalog,
+    CollectionSchema,
 };
 use crate::sql::ast::Expr;
 use crate::sql::binder::assignment_casts::{foreign_key_comparable, incomparable_foreign_key};
@@ -208,6 +209,15 @@ pub(super) fn bind_alter_constraint_targets(
             constraint.use_declared_field_spelling(&declared.name);
         }
         bind_constraint_include_fields(constraint, table, schema)?;
+        if constraint.is_composite_foreign_key() {
+            let owner = composite_foreign_keys::Owner {
+                table,
+                columns: &composite_foreign_keys::columns_of(schema),
+                new_keys: None,
+            };
+            composite_foreign_keys::bind(constraint, &owner, catalog, context)?;
+            continue;
+        }
         let label = constraint.field.clone();
         let referencing = new_field.map(|(_, data_type)| data_type).or_else(|| {
             let mut fields = schema.fields.iter();

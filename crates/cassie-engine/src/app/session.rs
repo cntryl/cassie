@@ -34,6 +34,7 @@ mod wire_failure_tests;
 #[doc(hidden)]
 pub use failure_authority::{FailureAuthority, FailureAuthorityIdentity};
 mod collection_changes;
+pub(super) mod foreign_key_timing;
 mod savepoints;
 mod shared_list;
 mod staged_discard;
@@ -190,6 +191,7 @@ struct SessionTransactionState {
     /// A failure another thread reported while COMMIT owned the transaction.
     /// It applies only if COMMIT leaves the transaction open (#1290).
     deferred_failure: DeferredFailure,
+    constraint_timing: foreign_key_timing::ConstraintTiming,
 }
 
 /// A failure another thread reported while COMMIT owned the transaction.
@@ -234,6 +236,7 @@ struct SessionSavepoint {
     /// Cursors declared after this mark close on rollback to the savepoint.
     object_mark: u64,
     modes: crate::sql::ast::TransactionModes,
+    constraint_timing: foreign_key_timing::ConstraintTiming,
     projection_write_mode: ProjectionWriteMode,
     writes: SharedTransactionWrites,
     conflict_intents: ConflictIntents,
@@ -403,6 +406,7 @@ impl CassieSession {
                 sealed_for_commit: false,
                 commit_thread: None,
                 deferred_failure: DeferredFailure::None,
+                constraint_timing: foreign_key_timing::ConstraintTiming::default(),
             })),
             transaction_unique_waits: Arc::default(),
             advisory_locks: Arc::default(),

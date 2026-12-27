@@ -56,6 +56,10 @@ pub enum AlterTableOperation<A = ()> {
         from: String,
         to: String,
     },
+    /// Checks the rows that a `NOT VALID` constraint skipped.
+    ValidateConstraint {
+        name: String,
+    },
     DropColumn {
         field: String,
         #[serde(default)]

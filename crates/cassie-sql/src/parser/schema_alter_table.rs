@@ -30,6 +30,15 @@ pub(super) fn parse_alter_table_operation(
         }
         return parse_add_column(table, without_column_keyword(rest));
     }
+    if let Some(end) = pattern_end(raw, 0, "validate constraint") {
+        let name = parse_identifier(raw[end..].trim())?;
+        if name.is_empty() {
+            return Err(SqlError::syntax(
+                "VALIDATE CONSTRAINT requires a constraint name".into(),
+            ));
+        }
+        return Ok(AlterTableOperation::ValidateConstraint { name });
+    }
     if let Some(end) = pattern_end(raw, 0, "drop") {
         let rest = raw[end..].trim_start();
         return match pattern_end(rest, 0, "constraint") {

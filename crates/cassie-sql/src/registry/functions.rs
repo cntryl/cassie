@@ -45,6 +45,7 @@ pub use window::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FunctionId {
     AdvisoryWait,
+    AdvisoryRelease,
     AdvisoryAnswer,
     Encode,
     Decode,
@@ -157,6 +158,7 @@ pub enum FunctionId {
     PgConversionIsVisible,
     PgTablespaceLocation,
     PgRelationSize,
+    PgTableSize,
     PgDatabaseSize,
     Length,
     Cardinality,

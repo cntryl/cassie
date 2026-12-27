@@ -626,3 +626,38 @@ fn should_apply_every_check_of_a_column_to_a_replayed_row() {
         },
     );
 }
+
+/// Refs #2603.
+#[test]
+fn should_check_a_foreign_key_over_two_columns_of_a_replayed_row() {
+    // Arrange
+    with_tables(
+        &[
+            "CREATE TABLE heads (tenant TEXT, num INT, PRIMARY KEY (tenant, num))",
+            "INSERT INTO heads VALUES ('a', 1), ('b', 2)",
+            "CREATE TABLE lines (id INT PRIMARY KEY, tenant TEXT, num INT, \
+             FOREIGN KEY (tenant, num) REFERENCES heads)",
+        ],
+        |cassie, session| {
+            let line = |num: i64| serde_json::json!({"id": num, "tenant": "a", "num": num});
+
+            // Act
+            let applied = replay(cassie, "lines", vec![event("e1", "l1", Some(line(1)))]);
+            let refused = cassie.replay_projection_batch(ProjectionReplayBatch {
+                projection: canonical_test_collection(cassie, "lines"),
+                source_identity: SOURCE.to_string(),
+                batch_id: "second".to_string(),
+                lag: 0,
+                events: vec![event("e2", "l2", Some(line(2)))],
+            });
+
+            // Assert
+            assert_eq!(applied.expect("replay"), 1);
+            assert!(refused.is_err(), "the parent ('a', 2) is missing");
+            assert_eq!(
+                rows(cassie, session, "SELECT count(*) FROM lines"),
+                vec![vec![Value::Int64(1)]]
+            );
+        },
+    );
+}

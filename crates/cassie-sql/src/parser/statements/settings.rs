@@ -53,6 +53,9 @@ pub(in crate::parser) fn parse_set_statement(sql: &str) -> Result<ParsedStatemen
     if let Some(statement) = super::parse_session_authorization(sql, argument) {
         return statement;
     }
+    if let Some(statement) = super::parse_set_constraints(sql, argument) {
+        return statement;
+    }
     if lexical::pattern_end(argument, 0, "ROLE").is_some() {
         return Err(SqlError::unsupported(
             "SET ROLE is not supported in this version".into(),

@@ -112,6 +112,15 @@ impl SqlError {
         }
     }
 
+    /// A foreign key that does not match a key of the referenced table.
+    #[must_use]
+    pub fn invalid_foreign_key(message: String) -> Self {
+        Self {
+            kind: SqlErrorKind::Diagnostic("42830"),
+            ..Self::syntax(message)
+        }
+    }
+
     #[must_use]
     pub fn undefined_object(message: String) -> Self {
         Self {

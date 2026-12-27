@@ -9,7 +9,9 @@ use routine_clauses::Routine;
 #[path = "statements/session_commands.rs"]
 mod session_commands;
 pub(super) use session_commands::{parse_lock_table, parse_unlisten, refuse_row_locking};
-use session_commands::{parse_reset_session_authorization, parse_session_authorization};
+use session_commands::{
+    parse_reset_session_authorization, parse_session_authorization, parse_set_constraints,
+};
 #[path = "statements/session_objects.rs"]
 mod session_objects;
 pub(super) use session_objects::{parse_session_object_statement, SESSION_OBJECT_KEYWORDS};

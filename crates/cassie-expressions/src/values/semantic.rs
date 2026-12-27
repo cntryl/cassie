@@ -61,6 +61,12 @@ impl SemanticKey {
         Self(vec![SemanticValue::from_value(value)])
     }
 
+    /// The key of several values, from the key of each.
+    #[must_use]
+    pub fn joined(parts: impl IntoIterator<Item = Self>) -> Self {
+        Self(parts.into_iter().flat_map(|part| part.0).collect())
+    }
+
     #[must_use]
     pub fn estimated_bytes(&self) -> usize {
         self.0

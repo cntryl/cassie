@@ -24,6 +24,15 @@ pub enum SessionObjectStatement<A = ()> {
     /// `SET SESSION AUTHORIZATION`; `None` is `DEFAULT`.
     SetSessionAuthorization(Option<String>),
     ResetSessionAuthorization,
+    SetConstraints(SetConstraintsStatement),
+}
+
+/// `SET CONSTRAINTS {ALL | name, ...} {DEFERRED | IMMEDIATE}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetConstraintsStatement {
+    /// `None` is `ALL`.
+    pub names: Option<Vec<super::IdentifierPath>>,
+    pub deferred: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +117,7 @@ impl<A> SessionObjectStatement<A> {
             Self::LockTables(_) => "LOCK TABLE",
             Self::SetSessionAuthorization(_) => "SET",
             Self::ResetSessionAuthorization => "RESET",
+            Self::SetConstraints(_) => "SET CONSTRAINTS",
         }
     }
 }

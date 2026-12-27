@@ -40,6 +40,36 @@ impl Catalog {
             })
     }
 
+    /// Whether a unique index of `table` has exactly the columns `fields`, in any
+    /// order. The rows it holds then are all rows of the table.
+    #[must_use]
+    pub fn has_unique_key_over(
+        &self,
+        table: &str,
+        fields: &[String],
+        excluding_index: Option<&str>,
+    ) -> bool {
+        if let [field] = fields {
+            return self.has_unique_key_on(table, field, excluding_index);
+        }
+        self.list_indexes(table).into_iter().any(|index| {
+            let columns = index.normalized_fields();
+            index.unique
+                && index.kind == crate::catalog::IndexKind::Scalar
+                && index.predicate.is_none()
+                && index.expressions.is_empty()
+                && excluding_index.is_none_or(|name| !index.name.eq_ignore_ascii_case(name))
+                && columns.len() == fields.len()
+                && fields.iter().all(|field| {
+                    columns.iter().any(|column| {
+                        cassie_sql::column_identifier::ColumnIdentifierPath::same_stored_field(
+                            column, field,
+                        )
+                    })
+                })
+        })
+    }
+
     pub fn register_maintenance_debt(&self, metadata: MaintenanceDebtMeta) {
         let key = format!("{}\0{}", metadata.collection, metadata.artifact);
         let mut debts = self.state.objects().maintenance_debts.write();

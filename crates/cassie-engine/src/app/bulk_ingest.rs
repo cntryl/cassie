@@ -424,7 +424,8 @@ impl Cassie {
             )?;
             memory::reserve_duplicate_id(&mut seen_ids_memory, &row_id)?;
             seen_ids.insert(row_id.clone());
-            references.collect(&statement.table, &constraints, &prepared, schema.as_ref())?;
+            let keys = working.new_row_keys(staging, &statement.table, &constraints, &prepared)?;
+            references.collect(&statement.table, &keys, &prepared, schema.as_ref())?;
             staging.stage_document_write(&statement.table, row_id, prepared)?;
             affected = affected.saturating_add(1);
             if affected == 1 {

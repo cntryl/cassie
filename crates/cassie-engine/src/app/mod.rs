@@ -88,6 +88,7 @@ use cache::{
     QueryEmbeddingCacheKey, VectorSearchResultCacheKey,
 };
 pub(crate) use existing_constraint_checks::AddedColumnDefault;
+use session::foreign_key_timing;
 pub(crate) use session::is_projection_write_mode;
 pub use session::CassieSession;
 pub(crate) use session::PrivateOutputs;

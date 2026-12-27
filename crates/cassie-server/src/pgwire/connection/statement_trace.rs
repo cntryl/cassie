@@ -213,6 +213,7 @@ fn session_object_operation(object: &SessionObjectStatement) -> &'static str {
         S::LockTables(_) => "LOCK TABLE",
         S::SetSessionAuthorization(_) => "SET",
         S::ResetSessionAuthorization => "RESET",
+        S::SetConstraints(_) => "SET CONSTRAINTS",
     }
 }
 

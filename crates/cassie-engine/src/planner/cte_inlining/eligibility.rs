@@ -97,6 +97,7 @@ pub(crate) fn volatile_builtin(name: &str, id: FunctionId) -> bool {
         id,
         FunctionId::SetConfig
             | FunctionId::AdvisoryWait
+            | FunctionId::AdvisoryRelease
             | FunctionId::AdvisoryAnswer
             | FunctionId::Nextval
             | FunctionId::Currval

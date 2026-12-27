@@ -1,7 +1,9 @@
 #[cfg(test)]
 use super::parse_data_type;
 use super::schema_identifiers::parse_column_identifier;
-use super::schema_references::{parse_references_target, take_foreign_key_actions};
+use super::schema_references::{
+    declare_foreign_key, parse_references_target, take_foreign_key_clauses,
+};
 use super::{
     parse_check_constraint, parse_constant_literal, tokenize_schema_field, FieldConstraint,
     FieldDefinition, SqlError,
@@ -368,16 +370,12 @@ fn apply_references_constraint(
     pending_constraint_name: &mut Option<String>,
 ) -> Result<(), SqlError> {
     let clause = parts.by_ref().collect::<Vec<_>>().join(" ");
-    let (table, field, rest) = parse_references_target(&clause)?;
+    let (table, targets, rest) = parse_references_target(&clause)?;
     *parts = tokenize_schema_field(rest).into_iter().peekable();
-    let (on_delete, on_update) = take_foreign_key_actions(parts)?;
-    constraint.references_table = Some(table);
-    constraint.references_field = field;
+    let clauses = take_foreign_key_clauses(parts, false)?;
     constraint.foreign_key_name = pending_constraint_name.take();
-    constraint.foreign_key_ordinal = Some(1);
-    constraint.foreign_key_on_delete = Some(on_delete);
-    constraint.foreign_key_on_update = Some(on_update);
-    Ok(())
+    let field = [constraint.field.clone()];
+    declare_foreign_key(constraint, &field, (table, targets), clauses)
 }
 
 /// Column declaration tokens keep text next to an opening parenthesis together.

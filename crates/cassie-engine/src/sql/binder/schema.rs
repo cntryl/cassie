@@ -13,6 +13,8 @@ use cassie_sql::ast::DropIndexTarget;
 #[path = "schema_create_schema.rs"]
 mod schema_create_schema;
 pub(super) use schema_create_schema::bind_create_schema;
+#[path = "composite_foreign_keys.rs"]
+mod composite_foreign_keys;
 #[path = "schema_alter_constraints.rs"]
 mod schema_alter_constraints;
 #[path = "schema_alter_validation.rs"]

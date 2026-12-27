@@ -652,7 +652,9 @@ impl Context<'_> {
         }
         if !references_prechecked {
             let mut references = ForeignKeyReferences::default();
-            constraints.retain(|constraint| preview::key_joins(constraint, table, field));
+            constraints.retain(|constraint| {
+                !constraint.foreign_key_not_valid() && preview::key_joins(constraint, table, field)
+            });
             for payload in &rows {
                 references.collect(table, &constraints, payload, schema)?;
             }

@@ -820,6 +820,7 @@ fn validate_alter_command<A: Clone>(
         AlterTableOperation::AddConstraint { .. }
         | AlterTableOperation::AddUniqueConstraintUsingIndex { .. }
         | AlterTableOperation::DropConstraint { .. }
+        | AlterTableOperation::ValidateConstraint { .. }
         | AlterTableOperation::RenameConstraint { .. } => {
             validate_alter_constraint_command(&statement.operation)?;
         }

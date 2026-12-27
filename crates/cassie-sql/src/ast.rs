@@ -64,7 +64,7 @@ pub use ast_table_function::{
 mod ast_session;
 pub use ast_session::{
     DeclareCursorStatement, DiscardTarget, ExecuteStatement, FetchDirection, FetchStatement,
-    PrepareStatement, SessionObjectStatement,
+    PrepareStatement, SessionObjectStatement, SetConstraintsStatement,
 };
 #[path = "ast_truth.rs"]
 mod ast_truth;

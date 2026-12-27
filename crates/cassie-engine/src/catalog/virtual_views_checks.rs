@@ -6,6 +6,9 @@ use crate::catalog::{ConstraintCheck, ConstraintOperator, FieldConstraint};
 /// The columns in the key of a constraint: those that a CHECK reads, or those of
 /// its members.
 pub(super) fn key_fields<'a>(members: &[&'a FieldConstraint], kind: &str) -> Vec<&'a str> {
+    if let Some(key) = members.first().filter(|_| kind == "f") {
+        return super::foreign_keys::fields(key);
+    }
     let check = members.first().and_then(|member| member.check.as_ref());
     match check.filter(|_| kind == "c") {
         Some(check) if check.columns().len() > 1 => check.columns(),

@@ -71,22 +71,22 @@ async fn create_named_check_fixture(client: &tokio_postgres::Client) {
 }
 
 #[test]
-fn should_reject_check_validation_without_mutating_catalog() {
+fn should_accept_validation_of_a_check_that_is_already_checked() {
     // Arrange
     let runtime = current_thread_runtime();
     runtime.block_on(async {
-        let server = CompatibilityServer::start("named_check_validation_unsupported").await;
+        let server = CompatibilityServer::start("named_check_validation").await;
         let (client, connection) = server.connect().await;
         create_named_check_fixture(&client).await;
 
         // Act
-        let validation_error = client
+        client
             .batch_execute(
                 "ALTER TABLE compat_check_lifecycle \
                  VALIDATE CONSTRAINT compat_check_lifecycle_name",
             )
             .await
-            .expect_err("CHECK validation remains outside the selected constraint profile");
+            .expect("validate a CHECK that every row meets already");
         let original_constraints: i64 = client
             .query_one(
                 "SELECT count(*) FROM pg_catalog.pg_constraint \
@@ -94,11 +94,10 @@ fn should_reject_check_validation_without_mutating_catalog() {
                 &[],
             )
             .await
-            .expect("inspect the original constraint after rejected commands")
+            .expect("inspect the constraint after its validation")
             .get(0);
 
         // Assert
-        assert_eq!(db_error(&validation_error).code().code(), "0A000");
         assert_eq!(original_constraints, 1);
 
         drop(client);

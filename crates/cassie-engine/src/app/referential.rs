@@ -1,21 +1,21 @@
 use crate::types::semantic_index::{KeyedMap, KeyedSet};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::foreign_key_checks::{
-    column_value_key, key_for_type, stored_field_type, ForeignKeyReferences,
-};
+use super::foreign_key_checks::{row_key, stored_field_types, typed_row_key, ForeignKeyReferences};
 use super::foreign_key_lookup::ReferenceLookups;
+use super::foreign_key_timing::KeyChecks;
 use super::{Cassie, CassieSession, FieldConstraint, StatementMutationBatch, TransactionRowChange};
 use cassie_runtime::CassieError;
 
 const REFERENCE_SCAN_BATCH_SIZE: usize = 1024;
 
 /// Values of one referenced column by their match key.
-type ParentKeys = KeyedMap<crate::types::semantic::SemanticKey, serde_json::Value>;
+type ParentKeys = KeyedMap<crate::types::semantic::SemanticKey, Vec<serde_json::Value>>;
 
 /// Referenced key values a transaction removes from one parent collection,
 /// grouped by the child table, its column and the column it references.
-type RemovedParentKeys = BTreeMap<(String, String, String), (FieldConstraint, ParentKeys)>;
+/// The keys that each foreign key, by its table and its name, may lose.
+type RemovedParentKeys = BTreeMap<(String, String), (FieldConstraint, ParentKeys)>;
 
 impl Cassie {
     /// Evaluate immediate foreign keys on the final statement image. The
@@ -27,28 +27,49 @@ impl Cassie {
     ) -> Result<(), CassieError> {
         let _read = super::StatementReadScope::enter(None);
         let _overlay = super::SessionReadScope::enter(None);
+        let checks = KeyChecks::Immediate;
         if let Some(batch) = batch.filter(|batch| batch.has_enclosing_transaction()) {
             // Earlier statements keep their own commit-time checks. A parent
             // another session removed must not fail an unrelated statement.
             let changed = batch.changed_row_ids()?;
             for (collection, ids) in &changed {
-                self.validate_collection_foreign_keys(session, collection, |id| ids.contains(id))?;
+                self.validate_collection_foreign_keys(session, collection, checks, |id| {
+                    ids.contains(id)
+                })?;
             }
             for (collection, ids) in &changed {
-                self.validate_selected_parent_rows(session, collection, |id| ids.contains(id))
-                    .map_err(statement_parent_error)?;
+                self.validate_selected_parent_rows(session, collection, checks, |id| {
+                    ids.contains(id)
+                })
+                .map_err(statement_parent_error)?;
             }
             return Ok(());
         }
-        self.validate_staged_foreign_keys(session)?;
-        self.validate_staged_parent_references(session)
-            .map_err(statement_parent_error)
+        self.validate_staged_keys(session, checks)
+    }
+
+    /// Checks the keys that `checks` covers for every row that `session` wrote.
+    pub(super) fn validate_staged_keys(
+        &self,
+        session: &CassieSession,
+        checks: KeyChecks<'_>,
+    ) -> Result<(), CassieError> {
+        let written = session.transaction_write_collections();
+        for collection in &written {
+            self.validate_collection_foreign_keys(session, collection, checks, |_| true)?;
+        }
+        for collection in &written {
+            self.validate_selected_parent_rows(session, collection, checks, |_| true)
+                .map_err(statement_parent_error)?;
+        }
+        Ok(())
     }
 
     fn validate_collection_foreign_keys(
         &self,
         session: &CassieSession,
         collection: &str,
+        checks: KeyChecks<'_>,
         includes: impl Fn(&str) -> bool,
     ) -> Result<(), CassieError> {
         let constraints = self.catalog.get_constraints(collection);
@@ -66,7 +87,10 @@ impl Cassie {
                 continue;
             }
             if let TransactionRowChange::Upsert(payload) = change {
-                references.collect(collection, &constraints, payload, schema.as_ref())?;
+                let row = (Some(id.as_str()), payload);
+                let keys =
+                    self.keys_to_check(Some(session), collection, &constraints, row, checks)?;
+                references.collect(collection, &keys, payload, schema.as_ref())?;
             }
         }
         self.validate_foreign_key_references(Some(session), collection, &references)
@@ -158,7 +182,7 @@ impl Cassie {
         session: &CassieSession,
     ) -> Result<(), CassieError> {
         for collection in session.transaction_write_collections() {
-            self.validate_collection_foreign_keys(session, &collection, |_| true)?;
+            self.validate_collection_foreign_keys(session, &collection, KeyChecks::All, |_| true)?;
         }
         Ok(())
     }
@@ -189,7 +213,7 @@ impl Cassie {
         collection: &str,
         only: Option<&str>,
     ) -> Result<(), CassieError> {
-        self.validate_selected_parent_rows(session, collection, |id| {
+        self.validate_selected_parent_rows(session, collection, KeyChecks::All, |id| {
             only.is_none_or(|only| only == id)
         })
     }
@@ -198,20 +222,19 @@ impl Cassie {
         &self,
         session: &CassieSession,
         collection: &str,
+        checks: KeyChecks<'_>,
         includes: impl Fn(&str) -> bool,
     ) -> Result<(), CassieError> {
-        let removed = self.removed_parent_keys(session, collection, includes)?;
+        let removed = self.removed_parent_keys(session, collection, checks, includes)?;
         if removed.is_empty() {
             return Ok(());
         }
         let remaining = self.session_parent_keys(session, collection, &removed)?;
-        for ((child_table, ..), (constraint, values)) in removed {
-            let Some(referenced_column) = constraint.references_field.as_deref() else {
-                continue;
-            };
+        for ((child_table, _), (constraint, values)) in removed {
+            let targets = target_columns(&constraint);
             let mut orphaned = ParentKeys::new(session.statement_execution_controls())?;
             for (key, value) in values.iter() {
-                if !remaining.contains(&(referenced_column.to_string(), key.clone())) {
+                if !remaining.contains(&(targets.clone(), key.clone())) {
                     orphaned.insert(key.clone(), value.clone())?;
                 }
             }
@@ -220,15 +243,16 @@ impl Cassie {
             }
             if let Some(held) = self.child_reference_among(
                 session,
-                (&child_table, &constraint.field),
-                (collection, referenced_column),
+                (&child_table, &constraint),
+                (collection, &targets),
                 &orphaned,
             )? {
+                let targets = targets.join(", ");
                 return Err(CassieError::ForeignKeyViolation {
                     detail: Some(
                         cassie_mutations::write::referential_action::referenced_key_detail(
-                            referenced_column,
-                            &held,
+                            &targets,
+                            &held.iter().collect::<Vec<_>>(),
                             &child_table,
                         )
                         .into_boxed_str(),
@@ -237,7 +261,7 @@ impl Cassie {
                     table: child_table,
                     column: constraint.field.clone(),
                     referenced_table: collection.into(),
-                    referenced_column: referenced_column.into(),
+                    referenced_column: targets.into(),
                 });
             }
         }
@@ -270,9 +294,11 @@ impl Cassie {
         &self,
         session: &CassieSession,
         collection: &str,
+        checks: KeyChecks<'_>,
         includes: impl Fn(&str) -> bool,
     ) -> Result<RemovedParentKeys, CassieError> {
-        let referencing = self.referencing_constraints(collection);
+        let mut referencing = self.referencing_constraints(collection);
+        referencing.retain(|(child, constraint)| checks.cover(Some(session), child, constraint));
         let schema = self.catalog.get_schema(collection);
         let mut removed = RemovedParentKeys::new();
         if referencing.is_empty() {
@@ -287,33 +313,32 @@ impl Cassie {
                 continue;
             };
             for (child_table, constraint) in &referencing {
-                let Some(referenced_column) = constraint.references_field.as_deref() else {
+                let targets = target_columns(constraint);
+                let old_values = targets
+                    .iter()
+                    .map(|column| {
+                        let value = committed.payload.get(column);
+                        value.filter(|_| {
+                            !super::field_value_is_sql_null(value, schema.as_ref(), column)
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>();
+                let (Some(old_values), Some(old_key)) = (
+                    old_values,
+                    row_key(schema.as_ref(), &targets, &committed.payload),
+                ) else {
                     continue;
                 };
-                let Some(old_value) = committed.payload.get(referenced_column) else {
-                    continue;
-                };
-                if super::field_value_is_sql_null(
-                    Some(old_value),
-                    schema.as_ref(),
-                    referenced_column,
-                ) {
-                    continue;
-                }
                 let key_removed = match change {
                     TransactionRowChange::Delete => true,
                     TransactionRowChange::Upsert(payload) => {
-                        payload.get(referenced_column).is_none_or(|value| {
-                            column_value_key(schema.as_ref(), referenced_column, value)
-                                != column_value_key(schema.as_ref(), referenced_column, old_value)
-                        })
+                        row_key(schema.as_ref(), &targets, payload).as_ref() != Some(&old_key)
                     }
                 };
                 if key_removed {
                     let entry = removed.entry((
                         child_table.clone(),
-                        constraint.field.clone(),
-                        referenced_column.to_string(),
+                        constraint.foreign_key_constraint_name(child_table),
                     ));
                     let values = match entry {
                         std::collections::btree_map::Entry::Occupied(entry) => {
@@ -328,46 +353,39 @@ impl Cassie {
                                 .1
                         }
                     };
-                    values.insert(
-                        column_value_key(schema.as_ref(), referenced_column, old_value),
-                        old_value.clone(),
-                    )?;
+                    values.insert(old_key, old_values.into_iter().cloned().collect())?;
                 }
             }
         }
         Ok(removed)
     }
 
-    /// Returns the (column, value) pairs among the removed keys that the
-    /// transaction's own view of the parent collection still contains.
     fn session_parent_keys(
         &self,
         session: &CassieSession,
         collection: &str,
         removed: &RemovedParentKeys,
-    ) -> Result<KeyedSet<(String, crate::types::semantic::SemanticKey)>, CassieError> {
+    ) -> Result<KeyedSet<(Vec<String>, crate::types::semantic::SemanticKey)>, CassieError> {
         let mut remaining = KeyedSet::new(session.statement_execution_controls())?;
         let schema = self.catalog.get_schema(collection);
         let mut lookups = ReferenceLookups::new(self, Some(session));
-        let mut columns = BTreeSet::new();
+        let mut scanned = BTreeSet::new();
         for (constraint, values) in removed.values() {
-            let Some(column) = constraint.references_field.as_ref() else {
-                continue;
-            };
+            let columns = target_columns(constraint);
             for (key, value) in values.iter() {
-                match lookups.holds(collection, column, value)? {
+                match lookups.holds(collection, &columns, value)? {
                     Some(true) => {
-                        remaining.insert((column.clone(), key.clone()))?;
+                        remaining.insert((columns.clone(), key.clone()))?;
                     }
                     Some(false) => {}
                     None => {
-                        columns.insert(column.clone());
+                        scanned.insert(columns.clone());
                         break;
                     }
                 }
             }
         }
-        if columns.is_empty() {
+        if scanned.is_empty() {
             return Ok(remaining);
         }
         let batches = self.scan_documents_batched_for_session(
@@ -376,33 +394,31 @@ impl Cassie {
             REFERENCE_SCAN_BATCH_SIZE,
         )?;
         for document in batches.into_iter().flatten() {
-            for column in &columns {
-                if let Some(value) = document.payload.get(column) {
-                    remaining.insert((
-                        column.clone(),
-                        column_value_key(schema.as_ref(), column, value),
-                    ))?;
+            for columns in &scanned {
+                if let Some(key) = row_key(schema.as_ref(), columns, &document.payload) {
+                    remaining.insert((columns.clone(), key))?;
                 }
             }
         }
         Ok(remaining)
     }
 
-    /// The first of `values` that a row of the child table still references.
     fn child_reference_among(
         &self,
         session: &CassieSession,
-        (child_table, child_field): (&str, &str),
-        parent: (&str, &str),
+        (child_table, constraint): (&str, &FieldConstraint),
+        (parent, targets): (&str, &[String]),
         values: &ParentKeys,
-    ) -> Result<Option<serde_json::Value>, CassieError> {
-        let parent_type = stored_field_type(&self.catalog, parent.0, parent.1);
+    ) -> Result<Option<Vec<serde_json::Value>>, CassieError> {
+        let parent_types = stored_field_types(&self.catalog, parent, targets);
+        let child_fields = constraint
+            .foreign_key_columns()
+            .into_iter()
+            .map(|(field, _)| field)
+            .collect::<Vec<_>>();
         let references = |payload: &serde_json::Value| {
             values
-                .get(&key_for_type(
-                    parent_type.as_ref(),
-                    payload.get(child_field)?,
-                ))
+                .get(&typed_row_key(&parent_types, &child_fields, payload)?)
                 .cloned()
         };
         // The storage overlay hides every committed row of a truncated
@@ -424,8 +440,8 @@ impl Cassie {
         match crate::executor::index_finds_reference(
             self,
             session,
-            (child_table, child_field),
-            parent_type.as_ref(),
+            (child_table, &child_fields),
+            &parent_types,
             values.iter(),
         )? {
             crate::executor::IndexedReference::NoIndex => {}
@@ -442,6 +458,15 @@ impl Cassie {
             .flatten()
             .find_map(|document| references(&document.payload)))
     }
+}
+
+/// The columns that a foreign key refers to.
+fn target_columns(constraint: &FieldConstraint) -> Vec<String> {
+    constraint
+        .foreign_key_columns()
+        .into_iter()
+        .map(|(_, target)| target.to_owned())
+        .collect()
 }
 
 fn statement_parent_error(error: CassieError) -> CassieError {

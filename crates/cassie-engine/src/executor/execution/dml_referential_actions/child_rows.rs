@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use super::super::{check_timeout, QueryError};
 use super::ReferentialScope;
 use crate::app::{
-    foreign_key_checks::{key_for_type, stored_field_type},
+    foreign_key_checks::{key_for_type, stored_field_type, stored_field_types},
     Cassie, CassieSession, TransactionRowChange,
 };
 use crate::catalog::{collections::CollectionStorageMode, FieldConstraint};
@@ -30,19 +30,20 @@ const SCAN_BATCH_ROWS: usize = 1024;
 #[derive(Default)]
 pub(in crate::executor::execution) struct ChildRows(RefCell<BTreeMap<Reference, RowsByKey>>);
 
-/// One child field can reference more than one parent, with different key types.
+/// The same child fields can reference more than one parent, with different key
+/// types.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Reference {
     child_table: String,
-    child_field: String,
+    child_fields: Vec<String>,
     parent_table: String,
-    parent_column: String,
+    parent_columns: Vec<String>,
 }
 
 /// The ids of a table's rows by the parent key they reference.
 struct RowsByKey {
     ids: KeyedMap<SemanticKey, Vec<String>>,
-    parent_type: Option<DataType>,
+    parent_types: Vec<Option<DataType>>,
     memory: QueryMemoryReservation,
     extent: Extent,
 }
@@ -60,12 +61,12 @@ enum Extent {
 impl RowsByKey {
     fn new(
         extent: Extent,
-        parent_type: Option<DataType>,
+        parent_types: Vec<Option<DataType>>,
         controls: &QueryExecutionControls,
     ) -> Result<Self, CassieError> {
         Ok(Self {
             ids: KeyedMap::new(Some(controls))?,
-            parent_type,
+            parent_types,
             memory: controls.reserve_query_memory(0)?,
             extent,
         })
@@ -87,8 +88,8 @@ impl RowsByKey {
 /// The key of a parent row that its children reference.
 pub(super) struct ParentKey<'a> {
     pub(super) table: &'a str,
-    pub(super) column: &'a str,
-    pub(super) value: &'a serde_json::Value,
+    pub(super) columns: Vec<&'a str>,
+    pub(super) values: Vec<&'a serde_json::Value>,
 }
 
 impl ChildRows {
@@ -105,11 +106,14 @@ impl ChildRows {
                 return true;
             }
             let schema = cassie.catalog.get_schema(&reference.child_table);
-            let Some(value) = referenced_value(schema.as_ref(), &reference.child_field, payload)
-            else {
+            let Some(key) = referenced_key(
+                schema.as_ref(),
+                &reference.child_fields,
+                &rows.parent_types,
+                payload,
+            ) else {
                 return true;
             };
-            let key = key_for_type(rows.parent_type.as_ref(), value);
             // Without memory for the row, the table is read again.
             !rows.covers(&key) || rows.add(key, id).is_ok()
         });
@@ -124,13 +128,13 @@ impl ChildRows {
         &self,
         scope: &ReferentialScope<'_>,
         reference: Reference,
-        parent_type: Option<&DataType>,
+        parent_types: &[Option<DataType>],
         key: &SemanticKey,
     ) -> Result<Vec<String>, QueryError> {
         let mut tables = self.0.borrow_mut();
         let mut known = tables.remove(&reference);
         if !known.as_ref().is_some_and(|known| known.covers(key)) {
-            let read = |only, extent| scan(scope, &reference, parent_type, only, extent);
+            let read = |only, extent| scan(scope, &reference, parent_types, only, extent);
             known = Some(match known {
                 None => read(Some(key), Extent::Requested)?,
                 Some(known) if known.extent == Extent::TooLarge => {
@@ -155,22 +159,34 @@ impl ChildRows {
     }
 }
 
-/// What the row `payload` holds in `field`, unless that is SQL NULL, which
-/// references nothing. A JSON column can hold `null` as a value.
-fn referenced_value<'a>(
+/// The parent key that the row `payload` holds in `fields`, unless one of them is
+/// SQL NULL, so that it references nothing. A JSON column can hold `null` as a
+/// value.
+fn referenced_key(
     schema: Option<&cassie_catalog::CollectionSchema>,
-    field: &str,
-    payload: &'a serde_json::Value,
-) -> Option<&'a serde_json::Value> {
-    let value = payload.get(field);
-    value.filter(|_| !crate::app::field_value_is_sql_null(value, schema, field))
+    fields: &[impl AsRef<str>],
+    parent_types: &[Option<DataType>],
+    payload: &serde_json::Value,
+) -> Option<SemanticKey> {
+    let keys = fields
+        .iter()
+        .zip(parent_types)
+        .map(|(field, data_type)| {
+            let field = field.as_ref();
+            let value = payload.get(field);
+            value
+                .filter(|_| !crate::app::field_value_is_sql_null(value, schema, field))
+                .map(|value| key_for_type(data_type.as_ref(), value))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(SemanticKey::joined(keys))
 }
 
 /// Reads the rows of `child_table` that hold `only`, or all of them.
 fn scan(
     scope: &ReferentialScope<'_>,
     reference: &Reference,
-    parent_type: Option<&DataType>,
+    parent_types: &[Option<DataType>],
     only: Option<&SemanticKey>,
     extent: Extent,
 ) -> Result<RowsByKey, QueryError> {
@@ -181,17 +197,16 @@ fn scan(
         ..
     } = *scope;
     let child_table = reference.child_table.as_str();
-    let field = reference.child_field.as_str();
-    let mut rows = RowsByKey::new(extent, parent_type.cloned(), controls)?;
+    let fields = reference.child_fields.as_slice();
+    let mut rows = RowsByKey::new(extent, parent_types.to_vec(), controls)?;
     if let Some(only) = only {
         rows.ids.entry(only.clone())?.or_default();
     }
     let schema = cassie.catalog.get_schema(child_table);
     let mut visit = |id: &str, payload: &serde_json::Value| -> Result<(), QueryError> {
-        let Some(value) = referenced_value(schema.as_ref(), field, payload) else {
+        let Some(key) = referenced_key(schema.as_ref(), fields, parent_types, payload) else {
             return Ok(());
         };
-        let key = key_for_type(parent_type, value);
         if only.is_none_or(|only| *only == key) {
             rows.add(key, id)?;
         }
@@ -207,9 +222,12 @@ fn scan(
         }
         return Ok(rows);
     }
-    let decode = RowDecode::Projected(vec![crate::sql::ColumnIdentifierPath::stored_field_key(
-        field,
-    )]);
+    let decode = RowDecode::Projected(
+        fields
+            .iter()
+            .map(|field| crate::sql::ColumnIdentifierPath::stored_field_key(field))
+            .collect(),
+    );
     if let Some(mut cursor) =
         cassie.open_session_row_cursor(session, child_table, decode, controls)?
     {
@@ -245,15 +263,25 @@ pub(super) fn referencing_rows(
     parent: &ParentKey<'_>,
 ) -> Result<Vec<DocumentRef>, QueryError> {
     check_timeout(scope.controls)?;
-    let field = constraint.field.as_str();
-    let parent_type = stored_field_type(&scope.cassie.catalog, parent.table, parent.column);
-    let key = key_for_type(parent_type.as_ref(), parent.value);
+    let fields = constraint
+        .foreign_key_columns()
+        .into_iter()
+        .map(|(field, _)| field)
+        .collect::<Vec<_>>();
+    let parent_types = stored_field_types(&scope.cassie.catalog, parent.table, &parent.columns);
+    let key = SemanticKey::joined(
+        parent_types
+            .iter()
+            .zip(&parent.values)
+            .map(|(data_type, value)| key_for_type(data_type.as_ref(), value)),
+    );
+    let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
     let mut ids = match indexed_ids(
         scope.cassie,
         scope.session,
         child_table,
-        (field, parent.value),
-        parent_type.as_ref(),
+        (&fields, &parent.values),
+        &parent_types,
         scope.controls,
     )? {
         Some(ids) => ids,
@@ -261,11 +289,11 @@ pub(super) fn referencing_rows(
             scope,
             Reference {
                 child_table: child_table.to_owned(),
-                child_field: field.to_owned(),
+                child_fields: owned(&fields),
                 parent_table: parent.table.to_owned(),
-                parent_column: parent.column.to_owned(),
+                parent_columns: owned(&parent.columns),
             },
-            parent_type.as_ref(),
+            &parent_types,
             &key,
         )?,
     };
@@ -279,9 +307,8 @@ pub(super) fn referencing_rows(
             .cassie
             .get_document_for_session(scope.session, child_table, &id)?;
         if let Some(row) = row {
-            let references = referenced_value(child_schema.as_ref(), field, &row.payload)
-                .is_some_and(|value| key_for_type(parent_type.as_ref(), value) == key);
-            if references {
+            let held = referenced_key(child_schema.as_ref(), &fields, &parent_types, &row.payload);
+            if held.as_ref() == Some(&key) {
                 rows.push(row);
             }
         }
@@ -295,20 +322,20 @@ pub(crate) enum IndexedReference {
     NoIndex,
     Missing,
     /// A row holds this key.
-    Held(serde_json::Value),
+    Held(Vec<serde_json::Value>),
 }
 
 /// Whether a row of the child table holds one of the parent `keys`, each with
-/// its value, in `field`. `None` when no index can tell.
+/// its values, in `fields`. `None` when no index can tell.
 ///
 /// # Errors
 /// Returns an error when a read fails or is interrupted.
 pub(crate) fn index_finds_reference<'a>(
     cassie: &Cassie,
     session: &CassieSession,
-    (child_table, field): (&str, &str),
-    parent_type: Option<&DataType>,
-    keys: impl Iterator<Item = (&'a SemanticKey, &'a serde_json::Value)>,
+    (child_table, fields): (&str, &[&str]),
+    parent_types: &[Option<DataType>],
+    keys: impl Iterator<Item = (&'a SemanticKey, &'a Vec<serde_json::Value>)>,
 ) -> Result<IndexedReference, CassieError> {
     let controls = session
         .statement_execution_controls()
@@ -316,13 +343,13 @@ pub(crate) fn index_finds_reference<'a>(
         .unwrap_or_else(|| {
             QueryExecutionControls::from_limits(&cassie.runtime.limits(), std::time::Instant::now())
         });
-    for (key, value) in keys {
+    for (key, values) in keys {
         let Some(ids) = indexed_ids(
             cassie,
             Some(session),
             child_table,
-            (field, value),
-            parent_type,
+            (fields, &values.iter().collect::<Vec<_>>()),
+            parent_types,
             &controls,
         )?
         else {
@@ -333,47 +360,58 @@ pub(crate) fn index_finds_reference<'a>(
             let references = cassie
                 .get_document_for_session(Some(session), child_table, &id)?
                 .is_some_and(|row| {
-                    row.payload
-                        .get(field)
-                        .is_some_and(|value| key_for_type(parent_type, value) == *key)
+                    crate::app::foreign_key_checks::typed_row_key(
+                        parent_types,
+                        fields,
+                        &row.payload,
+                    )
+                    .as_ref()
+                        == Some(key)
                 });
             if references {
-                return Ok(IndexedReference::Held(value.clone()));
+                return Ok(IndexedReference::Held(values.clone()));
             }
         }
     }
     Ok(IndexedReference::Missing)
 }
 
-/// Every row of `child_table` whose `field` can equal `value`, among others.
-/// `None` when no index can tell.
+/// Every row of `child_table` whose `fields` can equal `values`, among others.
+/// `None` when no index can tell. An index on one of the fields is enough.
 fn indexed_ids(
     cassie: &Cassie,
     session: Option<&CassieSession>,
     child_table: &str,
-    (field, value): (&str, &serde_json::Value),
-    parent_type: Option<&DataType>,
+    (fields, values): (&[&str], &[&serde_json::Value]),
+    parent_types: &[Option<DataType>],
     controls: &QueryExecutionControls,
 ) -> Result<Option<Vec<String>>, QueryError> {
-    // An index cannot tell a JSON null from a SQL NULL, or search the
-    // child's encoding with a value encoded for a different parent type.
-    if value.is_null()
-        || session.is_some_and(|session| truncated(cassie, session, child_table))
-        || stored_field_type(&cassie.catalog, child_table, field).as_ref() != parent_type
+    if session.is_some_and(|session| truncated(cassie, session, child_table))
         || cassie.catalog.collection_storage_mode(child_table)
             != Some(CollectionStorageMode::RowStore)
     {
         return Ok(None);
     }
-    let field = crate::sql::ColumnIdentifierPath::stored_field_key(field);
-    let found = super::super::scalar_equality_probe::probe_scalar_equality(
-        cassie,
-        session,
-        child_table,
-        (&field, value.clone()),
-        controls,
-    )?;
-    Ok(found.map(|found| found.ids.into_iter().collect()))
+    for ((field, value), parent_type) in fields.iter().zip(values).zip(parent_types) {
+        // An index cannot tell a JSON null from a SQL NULL, or search the
+        // child's encoding with a value encoded for a different parent type.
+        if value.is_null() || stored_field_type(&cassie.catalog, child_table, field) != *parent_type
+        {
+            continue;
+        }
+        let field = crate::sql::ColumnIdentifierPath::stored_field_key(field);
+        let found = super::super::scalar_equality_probe::probe_scalar_equality(
+            cassie,
+            session,
+            child_table,
+            (&field, (*value).clone()),
+            controls,
+        )?;
+        if let Some(found) = found {
+            return Ok(Some(found.ids.into_iter().collect()));
+        }
+    }
+    Ok(None)
 }
 
 fn truncated(cassie: &Cassie, session: &CassieSession, child_table: &str) -> bool {

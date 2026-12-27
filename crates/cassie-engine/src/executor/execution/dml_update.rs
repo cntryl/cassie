@@ -89,12 +89,14 @@ fn rows_are_independent(context: &PrepareUpdateContext<'_>) -> Result<bool, Quer
         &statement.table,
         context.controls,
         |child, constraint| {
-            let changes_key = constraint.references_field.as_ref().is_none_or(|key| {
-                statement
-                    .assignments
-                    .iter()
-                    .any(|(column, _)| column.eq_ignore_ascii_case(key))
-            });
+            let columns = constraint.foreign_key_columns();
+            let changes_key = columns.is_empty()
+                || columns.iter().any(|(_, key)| {
+                    statement
+                        .assignments
+                        .iter()
+                        .any(|(column, _)| column.eq_ignore_ascii_case(key))
+                });
             let stays_outside = !child.name.eq_ignore_ascii_case(&statement.table)
                 && matches!(
                     ForeignKeyAction::parse(constraint.foreign_key_on_update.as_deref()),

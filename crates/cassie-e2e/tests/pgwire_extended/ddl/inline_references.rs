@@ -343,13 +343,12 @@ fn should_refuse_the_reference_clauses_outside_the_contract() {
     // Arrange
     let refused = [
         ("CREATE TABLE c (pid INT REFERENCES p MATCH FULL)", "0A000"),
-        ("CREATE TABLE c (pid INT REFERENCES p DEFERRABLE)", "0A000"),
         (
-            "CREATE TABLE c (pid INT REFERENCES p(id) ON DELETE CASCADE INITIALLY DEFERRED)",
-            "0A000",
+            "CREATE TABLE c (pid INT REFERENCES p NOT DEFERRABLE INITIALLY DEFERRED)",
+            "42601",
         ),
         (
-            "CREATE TABLE c (pid INT, FOREIGN KEY (pid) REFERENCES p DEFERRABLE)",
+            "CREATE TABLE c (pid INT, FOREIGN KEY (pid) REFERENCES p MATCH PARTIAL)",
             "0A000",
         ),
         (

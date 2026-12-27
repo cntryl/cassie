@@ -4,6 +4,7 @@ use super::{
     ast, binder, field_type_map, infer_projected_field_types, source_field_type_map, FieldTypeMap,
     HashMap,
 };
+use crate::catalog::virtual_tableoid;
 use crate::types::{FieldSchema, Schema};
 
 mod case_twins;
@@ -191,6 +192,17 @@ fn aliased_field_type_map(
             }
         }
     }
+    if let Some(field) = virtual_tableoid::source_field(source) {
+        fields.insert(
+            format!("{visible_qualifier}.{}", field.name),
+            field.data_type.clone(),
+        );
+        fields.insert(
+            format!("{qualifier}.{}", field.name),
+            field.data_type.clone(),
+        );
+        fields.insert(field.name, field.data_type);
+    }
     fields
 }
 
@@ -341,17 +353,22 @@ fn virtual_view_field_type_map(collection: &str) -> FieldTypeMap {
     if !qualified.starts_with("pg_catalog.") && !qualified.starts_with("information_schema.") {
         return FieldTypeMap::new();
     }
-    crate::catalog::virtual_views::schema(&qualified).map_or_default(|fields| {
-        fields
-            .into_iter()
-            .map(|(name, data_type)| {
-                (
-                    crate::sql::ColumnIdentifierPath::from_field_name(&name).lookup_key(),
-                    data_type,
-                )
-            })
-            .collect()
-    })
+    let mut fields: FieldTypeMap = crate::catalog::virtual_views::schema(&qualified)
+        .map_or_default(|fields| {
+            fields
+                .into_iter()
+                .map(|(name, data_type)| {
+                    (
+                        crate::sql::ColumnIdentifierPath::from_field_name(&name).lookup_key(),
+                        data_type,
+                    )
+                })
+                .collect()
+        });
+    if virtual_tableoid::oid(&qualified).is_some() {
+        fields.insert(virtual_tableoid::NAME.to_owned(), virtual_tableoid::TYPE);
+    }
+    fields
 }
 
 pub(crate) fn values_field_type_map_with_functions(

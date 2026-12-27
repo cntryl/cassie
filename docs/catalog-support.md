@@ -367,6 +367,11 @@ value that Cassie implies, or is NULL:
   its query. Cassie does not write through views, whatever they say.
 - `pg_class.tableoid` and `pg_extension.tableoid` are ordinary columns, so
   `SELECT *` lists them.
+- Other supported PostgreSQL base catalogs, including `pg_namespace`,
+  `pg_proc`, and `pg_attribute`, accept `tableoid` as a system column whose
+  value is the catalog's relation OID. Table aliases can qualify it. Wildcards
+  omit it, and derived queries expose it when their projection selects it
+  explicitly. An unmatched outer-join row contributes NULL.
 
 These relations are new:
 

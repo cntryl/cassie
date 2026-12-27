@@ -142,14 +142,25 @@ pub(super) fn virtual_rows(
     let attribute_oid = narrowing
         .filter(|_| name == "pg_catalog.pg_attribute")
         .and_then(|need| need.attribute_oid(env));
-    super::virtual_views::rows_with_default_database(
+    let rows = super::virtual_views::rows_with_default_database(
         &env.cassie.catalog,
         &env.cassie.midge,
         name,
         env.session,
         &env.cassie.default_database,
         attribute_oid,
-    )
+    )?;
+    Some(rows.map(|mut rows| {
+        if let Some(oid) = crate::catalog::virtual_tableoid::oid(name) {
+            for row in &mut rows {
+                row.push(cassie_catalog::virtual_views::row::oid_value(
+                    crate::catalog::virtual_tableoid::NAME,
+                    i64::from(oid),
+                ));
+            }
+        }
+        rows
+    }))
 }
 
 /// Applies what the query around `body` needs to it. `limit` is the number of

@@ -3,13 +3,18 @@
 //! Single-relation lowering preserves Collection access paths. Join wrappers
 //! retain the underlying source and supply distinct runtime row qualifiers.
 
-use super::{Catalog, CteScope, Expr, HashMap, QuerySource, SelectItem, SelectStatement};
+use super::{Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
 use crate::sql::ast::JoinKind;
 use crate::sql::ColumnIdentifierPath;
 use cassie_binder::aliases::{
     self as alias_semantics, AliasResolutionError, Namespace, NamespaceKind,
 };
 use cassie_runtime::CassieError;
+
+#[path = "alias_source_shape.rs"]
+mod source_shape;
+use source_shape::{namespace_fields, source_schemas_for, wildcard_exclusions};
+pub(super) use source_shape::{source_identity_positions, source_schemas};
 
 /// Ordered visible-to-physical fields of a SQL relation.
 pub(super) fn columns(
@@ -139,16 +144,19 @@ pub(super) fn namespaces(
             mark_nullable(*kind, &mut result[first..], middle - first);
         }
         QuerySource::TableSample { source, .. } => namespaces(source, catalog, scope, result)?,
-        QuerySource::Collection(name) => result.push(Namespace {
-            nullable: false,
-            kind: NamespaceKind::Relation,
-            name: name.to_string(),
-            qualifier: name.to_string(),
-            hidden: Vec::new(),
-            identities: source_identity_positions(source, catalog, scope)?,
-            fields: columns_with_id(source, catalog, scope)?,
-            reserved_identity: base_identity(source, catalog),
-        }),
+        QuerySource::Collection(name) => {
+            let schemas = source_schemas_for(source, catalog, scope)?;
+            result.push(Namespace {
+                nullable: false,
+                kind: NamespaceKind::Relation,
+                name: name.to_string(),
+                qualifier: name.to_string(),
+                hidden: Vec::new(),
+                identities: wildcard_exclusions(&schemas),
+                fields: namespace_fields(&schemas),
+                reserved_identity: base_identity(source, catalog),
+            });
+        }
         QuerySource::Cte(name) => {
             let fields = columns(source, &[], catalog, scope)?;
             let identities = scope
@@ -176,12 +184,7 @@ pub(super) fn namespaces(
         }
         QuerySource::Subquery { alias, .. } => {
             let schemas = source_schemas_for(source, catalog, scope)?;
-            let identities = schemas
-                .fields
-                .iter()
-                .enumerate()
-                .filter_map(|(index, field)| field.hidden.then_some(index))
-                .collect();
+            let identities = wildcard_exclusions(&schemas);
             result.push(plain_namespace(
                 alias,
                 namespace_fields(&schemas),
@@ -224,17 +227,12 @@ fn aliased_namespace(
             column_aliases: column_aliases.to_vec(),
         };
         let schemas = source_schemas_for(&aliased, catalog, scope)?;
-        let identities = schemas
-            .fields
-            .iter()
-            .enumerate()
-            .filter_map(|(index, field)| field.hidden.then_some(index))
-            .collect();
+        let identities = wildcard_exclusions(&schemas);
         let reserved_identity = base_identity(source, catalog)
             || schemas
                 .fields
                 .iter()
-                .any(|field| field.hidden && field.lookup_visible);
+                .any(|field| field.is_row_identity() && field.lookup_visible);
         (namespace_fields(&schemas), identities, reserved_identity)
     };
     Ok(Namespace {
@@ -281,102 +279,6 @@ fn mark_nullable(kind: JoinKind, spaces: &mut [Namespace], left_count: usize) {
             space.nullable = true;
         }
     }
-}
-
-fn columns_with_id(
-    source: &QuerySource,
-    catalog: &Catalog,
-    scope: &CteScope<'_>,
-) -> Result<Vec<(String, String)>, CassieError> {
-    let ctes = source_schemas(scope);
-    let schemas = super::inference::infer_source_schemas(
-        source,
-        catalog,
-        &ctes,
-        &HashMap::new(),
-        false,
-        scope.declared_oids,
-        None,
-    )?;
-    Ok(schemas
-        .fields
-        .iter()
-        .map(|field| {
-            (
-                ColumnIdentifierPath::stored_field_key(&field.visible),
-                field.physical.clone(),
-            )
-        })
-        .collect())
-}
-
-pub(super) fn source_identity_positions(
-    source: &QuerySource,
-    catalog: &Catalog,
-    scope: &CteScope<'_>,
-) -> Result<Vec<usize>, CassieError> {
-    let ctes = source_schemas(scope);
-    let schemas = super::inference::infer_source_schemas(
-        source,
-        catalog,
-        &ctes,
-        &HashMap::new(),
-        false,
-        scope.declared_oids,
-        None,
-    )?;
-    Ok(schemas
-        .fields
-        .iter()
-        .enumerate()
-        .filter_map(|(index, field)| field.hidden.then_some(index))
-        .collect())
-}
-
-fn source_schemas_for(
-    source: &QuerySource,
-    catalog: &Catalog,
-    scope: &CteScope<'_>,
-) -> Result<super::inference::SourceSchemas, CassieError> {
-    let ctes = source_schemas(scope);
-    super::inference::infer_source_schemas(
-        source,
-        catalog,
-        &ctes,
-        &HashMap::new(),
-        false,
-        scope.declared_oids,
-        None,
-    )
-}
-
-fn namespace_fields(schemas: &super::inference::SourceSchemas) -> Vec<(String, String)> {
-    schemas
-        .fields
-        .iter()
-        .map(|field| {
-            let visible = if field.hidden && !field.lookup_visible {
-                format!("\0cassie_hidden_{}", field.physical)
-            } else {
-                ColumnIdentifierPath::stored_field_key(&field.visible)
-            };
-            (visible, field.physical.clone())
-        })
-        .collect()
-}
-
-pub(super) fn source_schemas(scope: &CteScope<'_>) -> HashMap<String, crate::types::Schema> {
-    scope
-        .iter()
-        .map(|(name, binding)| {
-            (
-                name.clone(),
-                crate::types::Schema {
-                    fields: binding.row_fields.clone(),
-                },
-            )
-        })
-        .collect()
 }
 
 fn reference(name: &str, namespaces: &[Namespace], single: bool) -> Result<String, CassieError> {

@@ -730,14 +730,22 @@ pub(super) fn source_fields(
                     [ROW_IDENTITY_COLUMN.to_string()],
                 ));
             }
+            fields.extend(qualified_fields(
+                &qualifier,
+                crate::catalog::virtual_tableoid::source_field(source).map(|field| field.name),
+            ));
             Ok(fields)
         }
         QuerySource::TableSample { source, .. } => source_fields(catalog, source, scope),
         QuerySource::Collection(name) => {
             if let Some(fields) = virtual_views::schema(name) {
+                let system_field = crate::catalog::virtual_tableoid::source_field(source);
                 Ok(qualified_fields(
                     name,
-                    fields.into_iter().map(|(field, _)| field),
+                    fields
+                        .into_iter()
+                        .map(|(field, _)| field)
+                        .chain(system_field.map(|field| field.name)),
                 ))
             } else if let Some(projection) = catalog.get_materialized_projection(name) {
                 let materialized = projection.materialized.ok_or_else(|| {

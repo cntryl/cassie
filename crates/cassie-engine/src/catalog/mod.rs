@@ -45,6 +45,7 @@ pub use cassie_catalog::catalog::sequence_state;
 pub use cassie_catalog::catalog::sequences;
 pub use cassie_catalog::catalog::user_type_resolution;
 pub use cassie_core::catalog::scope;
+pub(crate) mod virtual_tableoid;
 pub mod virtual_views;
 
 pub use cardinality::{

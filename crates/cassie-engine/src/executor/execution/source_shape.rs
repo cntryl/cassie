@@ -23,12 +23,14 @@ fn source_fields(
     } else {
         source
     };
-    crate::sql::binder::source_row_fields(
+    let mut fields = crate::sql::binder::source_row_fields(
         source,
         namespace,
         &env.cassie.catalog,
         env.user_functions,
-    )
+    )?;
+    fields.extend(crate::catalog::virtual_tableoid::source_field(source));
+    Ok(fields)
 }
 
 fn has_local_ctes(source: &QuerySource) -> bool {

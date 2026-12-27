@@ -6,6 +6,7 @@
 //! column spellings.
 use super::relation_output_schema;
 use super::{Catalog, DataType, FieldSchema, HashMap, QuerySource, Schema};
+use crate::catalog::virtual_tableoid;
 use cassie_runtime::CassieError;
 
 pub(in crate::sql::binder) const HIDDEN_SOURCE_IDENTITY: &str = "\0cassie_hidden_source_identity";
@@ -52,6 +53,10 @@ impl SourceField {
             data_type: self.data_type.clone(),
             nullable: self.nullable,
         })
+    }
+
+    pub(in crate::sql::binder) fn is_row_identity(&self) -> bool {
+        self.hidden && self.physical == crate::types::row_identity::ROW_IDENTITY_COLUMN
     }
 }
 
@@ -129,7 +134,10 @@ fn infer_collection_schemas(
         && catalog
             .get_schema(name)
             .is_some_and(|schema| !schema.declares_id());
-    let mut fields = Vec::with_capacity(output.fields.len() + usize::from(carries_hidden_identity));
+    let carries_tableoid = virtual_tableoid::oid(name).is_some();
+    let mut fields = Vec::with_capacity(
+        output.fields.len() + usize::from(carries_hidden_identity) + usize::from(carries_tableoid),
+    );
     if carries_hidden_identity {
         fields.push(SourceField {
             visible: crate::types::row_identity::LEGACY_ID_COLUMN.to_owned(),
@@ -147,6 +155,17 @@ fn infer_collection_schemas(
             .into_iter()
             .map(|field| SourceField::from_field(field, qualifiers.clone())),
     );
+    if carries_tableoid {
+        fields.push(SourceField {
+            visible: virtual_tableoid::NAME.to_owned(),
+            physical: virtual_tableoid::NAME.to_owned(),
+            hidden: true,
+            lookup_visible: true,
+            qualifiers,
+            data_type: virtual_tableoid::TYPE,
+            nullable: true,
+        });
+    }
     Ok(SourceSchemas::new(fields, qualify))
 }
 
@@ -366,7 +385,7 @@ fn alias_fields(
         .fields
         .into_iter()
         .map(|mut field| {
-            if field.hidden && names_id && field.lookup_visible {
+            if field.is_row_identity() && names_id && field.lookup_visible {
                 // The column list names a declared field `id`. Keep
                 // the physical key reachable only through `_id`.
                 field.visible.clone_from(&field.physical);
@@ -493,9 +512,10 @@ fn star_fields(item: &super::SelectItem, fields: &[SourceField]) -> Option<Vec<S
         fields
             .iter()
             .filter(|field| {
-                qualifier
-                    .as_ref()
-                    .is_none_or(|name| field.qualifiers.contains(name))
+                (!field.hidden || field.is_row_identity())
+                    && qualifier
+                        .as_ref()
+                        .is_none_or(|name| field.qualifiers.contains(name))
             })
             .cloned()
             .map(|mut field| {
@@ -581,7 +601,7 @@ fn lookup_schema(fields: &[SourceField], qualify: bool) -> Schema {
         let start = lookup.len();
         let visible = crate::sql::ColumnIdentifierPath::stored_field_key(&field.visible);
         push_lookup(&mut lookup, start, field, &field.physical);
-        if !(field.hidden && declares_id) {
+        if !(field.is_row_identity() && declares_id) {
             push_lookup(&mut lookup, start, field, &visible);
             push_lookup(&mut lookup, start, field, &field.visible);
         }

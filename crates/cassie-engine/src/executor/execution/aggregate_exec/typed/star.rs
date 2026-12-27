@@ -734,23 +734,31 @@ fn relations<'p>(
     joins.reverse();
     let mut relations: Vec<Relation<'p>> = Vec::with_capacity(joins.len() + 1);
     for source in std::iter::once(first).chain(joins.iter().map(|(right, _)| *right)) {
-        let QuerySource::Aliased {
-            source: inner,
-            alias,
-            column_aliases,
-        } = source
-        else {
-            return None;
-        };
-        let collection = match inner.as_ref() {
-            QuerySource::Collection(_) => crate::sql::physical_collection(inner)?,
+        let (collection, qualifier) = match source {
+            QuerySource::Collection(name) => {
+                // A bare relation contributes its own visible table name to
+                // the join, while its physical path still selects the scan.
+                let qualifier = crate::catalog::local_name(name);
+                if !plain_identifier(&qualifier) {
+                    return None;
+                }
+                (name.as_str(), qualifier)
+            }
+            QuerySource::Aliased {
+                source: inner,
+                alias,
+                column_aliases,
+            } if column_aliases.is_empty() => {
+                let QuerySource::Collection(name) = inner.as_ref() else {
+                    return None;
+                };
+                (name.as_str(), cassie_binder::aliases::qualifier(alias))
+            }
             _ => return None,
         };
-        let qualifier = cassie_binder::aliases::qualifier(alias);
-        if !column_aliases.is_empty()
-            || relations
-                .iter()
-                .any(|relation| relation.qualifier == qualifier)
+        if relations
+            .iter()
+            .any(|relation| relation.qualifier == qualifier)
             || crate::catalog::virtual_views::schema(collection).is_some()
             || env.cassie.catalog.get_view(collection).is_some()
             || !scan::uses_controlled_row_scan(env.cassie, collection)

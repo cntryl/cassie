@@ -255,6 +255,26 @@ fn should_not_read_an_unchanged_dimension_table_for_a_second_star_join() {
 
 /// Refs #2097.
 #[test]
+fn should_reuse_a_dimension_when_only_the_fact_has_an_alias() {
+    // Arrange
+    let fixture = star_fixture(64 * 1024 * 1024);
+    let original = star_read(&fixture, STAR);
+
+    // Act
+    let renamed = star_read(
+        &fixture,
+        "SELECT d.name, sum(s.amount) FROM f AS s JOIN d ON s.d_id = d.id \
+         GROUP BY d.name ORDER BY d.name",
+    );
+
+    // Assert
+    assert_eq!(renamed.0, original.0);
+    assert_eq!(renamed.2, 0);
+    assert_eq!(renamed.1, 100);
+}
+
+/// Refs #2097.
+#[test]
 fn should_read_the_dimension_each_time_without_a_shared_pool() {
     // Arrange
     let fixture = star_fixture(0);

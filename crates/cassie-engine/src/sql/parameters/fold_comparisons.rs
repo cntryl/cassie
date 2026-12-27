@@ -257,6 +257,38 @@ impl Fold<'_, '_> {
         )
     }
 
+    /// An open argument of `GREATEST` or `LEAST` beside a date, a time or an interval has the
+    /// type of that argument.
+    pub(super) fn beside_time_argument(
+        &mut self,
+        function: &ast::FunctionCall,
+        frame: &Frame<'_>,
+    ) -> Result<(), ParameterAdmissionError> {
+        if !["greatest", "least"]
+            .iter()
+            .any(|name| function.name.eq_ignore_ascii_case(name))
+        {
+            return Ok(());
+        }
+        let is_time = |oid: &i32| matches!(oid, 1082 | 1083 | 1114 | 1184 | 1186 | 1266);
+        let mut found = function
+            .args
+            .iter()
+            .filter_map(|argument| self.typed_operand_oid(argument, frame.context));
+        let Some(target) = found.next().filter(is_time) else {
+            return Ok(());
+        };
+        if found.any(|oid| oid != target) {
+            return Ok(());
+        }
+        for summary in &mut self.summaries.values[frame.start..] {
+            if is_open(*summary) {
+                self.occurrences.coerce(summary, target, true)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The type of a function or a subquery whose summary does not carry `PostgreSQL`'s: a root
     /// or a logarithm of a `numeric` is `numeric`, and a subquery has the type of its column.
     fn corrected_oid(&self, operand: &ast::Expr, summary: i32, context: usize) -> Option<i32> {

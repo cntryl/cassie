@@ -563,7 +563,7 @@ fn should_reject_malformed_uuid_comparison_literal() {
         .expect_err("reject malformed uuid literal");
 
     // Assert
-    assert!(error.to_string().contains("invalid UUID literal"));
+    assert_eq!(error.sql_state(), "22P02");
     let _ = std::fs::remove_dir_all(path);
 }
 
@@ -625,6 +625,6 @@ fn should_reject_malformed_bytea_comparison_literal() {
         .expect_err("reject malformed bytea literal");
 
     // Assert
-    assert!(error.to_string().contains("invalid BYTEA literal"));
+    assert_eq!(error.sql_state(), "22023");
     let _ = std::fs::remove_dir_all(path);
 }

@@ -20,6 +20,7 @@ pub(super) fn rewrite(
     types: &ResultTypes,
     catalog: &Catalog,
 ) -> Result<(), CassieError> {
+    json_between(expr, types);
     match expr {
         Expr::Binary {
             left,
@@ -65,6 +66,7 @@ pub(super) fn rewrite(
         } => {
             for (when, _) in branches {
                 pair(operand, when, types, catalog)?;
+                json_constant(operand, when, types);
             }
         }
         Expr::Function(function) => rewrite_arguments(function, types, catalog)?,
@@ -136,6 +138,76 @@ pub(super) fn rewrite_arguments(
     Ok(())
 }
 
+/// A constant that a simple `CASE` compares with a `jsonb` value.
+fn json_constant(value: &Expr, constant: &mut Expr, types: &ResultTypes) {
+    if matches!(constant, Expr::StringLiteral(_))
+        && types.expression_type(value) == Some(DataType::Jsonb)
+    {
+        super::source_bindings::cast_input(constant, &DataType::Jsonb, types);
+    }
+}
+
+/// `NULLIF` of a `char(n)` column finds the text without its blanks, as `=` does.
+pub(super) fn null_if_blank_padded(function: &FunctionCall, types: &ResultTypes) -> Option<Expr> {
+    let name = function.name.rsplit('.').next().unwrap_or(&function.name);
+    let [value @ Expr::Column(_), other] = function.args.as_slice() else {
+        return None;
+    };
+    if !name.eq_ignore_ascii_case("nullif")
+        || !matches!(types.expression_type(value), Some(DataType::Char { .. }))
+    {
+        return None;
+    }
+    let equal = Expr::Binary {
+        left: Box::new(value.clone()),
+        op: BinaryOp::Eq,
+        right: Box::new(other.clone()),
+    };
+    Some(Expr::Case {
+        operand: None,
+        branches: vec![(equal, Expr::Null)],
+        else_expr: Some(Box::new(value.clone())),
+    })
+}
+
+/// `BETWEEN` of `jsonb` values as the two comparisons that it stands for.
+fn json_between(expr: &mut Expr, types: &ResultTypes) {
+    let Expr::Between {
+        expr: value,
+        low,
+        high,
+        negated,
+        symmetric: false,
+    } = &*expr
+    else {
+        return;
+    };
+    if !matches!(value.as_ref(), Expr::Column(_) | Expr::Cast { .. })
+        || types.expression_type(value) != Some(DataType::Jsonb)
+    {
+        return;
+    }
+    let compared = |op: BinaryOp, bound: &Expr| {
+        Box::new(Expr::Binary {
+            left: value.clone(),
+            op,
+            right: Box::new(bound.clone()),
+        })
+    };
+    let within = Expr::Binary {
+        left: compared(BinaryOp::Gte, low),
+        op: BinaryOp::And,
+        right: compared(BinaryOp::Lte, high),
+    };
+    *expr = if *negated {
+        Expr::Not {
+            expr: Box::new(within),
+        }
+    } else {
+        within
+    };
+}
+
 /// A constant that is joined with or compared with a whole array is an array of
 /// its type.
 fn whole_arrays(left: &mut Expr, right: &mut Expr, types: &ResultTypes) {
@@ -168,8 +240,6 @@ fn array_element(value: &mut Expr, array: &Expr, types: &ResultTypes) -> Result<
             | ExtendedType::TimeTz { .. }
             | ExtendedType::Interval { .. }),
         ) => Some(cast(Expr::StringLiteral(text.clone()), untruncated(*kind))),
-        // Only the hexadecimal form of a byte string is read here.
-        DataType::Bytea if canonical_bytes(text).is_none() => None,
         element => typed_literal(text, element)?,
     };
     if let Some(constant) = constant {
@@ -275,7 +345,7 @@ fn type_elements(
     if let Some(data_type) = types.expression_type(value) {
         let element = data_type.flattened();
         if *element == DataType::Boolean
-            || canonical_text("", element).is_some()
+            || matches!(element, DataType::Uuid | DataType::Bytea)
             || stored_text::follows_session(element)
         {
             let array = DataType::Array(Box::new(element.clone()));
@@ -283,6 +353,39 @@ fn type_elements(
         }
     }
     Ok(())
+}
+
+/// Reads a constant that a cast gives its type, which PostgreSQL does when it
+/// parses the statement.
+///
+/// # Errors
+/// Returns the error of a constant that is no value of the type.
+pub(super) fn require_input(expr: &Expr, types: &ResultTypes) -> Result<(), CassieError> {
+    let Expr::Cast {
+        expr,
+        data_type,
+        identity,
+        ..
+    } = expr
+    else {
+        return Ok(());
+    };
+    let Expr::StringLiteral(text) = expr.as_ref() else {
+        return Ok(());
+    };
+    if matches!(data_type, DataType::Extended(ExtendedType::Real)) {
+        crate::types::extended::real::parse_text(text).map_err(CassieError::TypeInput)?;
+    }
+    if stored_text::follows_session(data_type) {
+        let session = types
+            .temporal
+            .as_deref()
+            .unwrap_or_else(|| crate::types::extended::temporal::default_session());
+        if let Some(value) = stored_text::try_stored_text_in(text, data_type, session) {
+            value.map_err(CassieError::TypeInput)?;
+        }
+    }
+    crate::sql::literal_inputs::validate_with_controls(expr, data_type, *identity, types.controls())
 }
 
 /// The value of a quoted constant that is read as a `boolean`.
@@ -336,11 +439,19 @@ fn typed_literal(text: &str, data_type: &DataType) -> Result<Option<Expr>, Cassi
     let typed = |data_type| cast(Expr::StringLiteral(text.to_owned()), data_type);
     Ok(match data_type {
         DataType::Boolean => Some(boolean_literal(text)?),
-        DataType::SmallInt | DataType::Int | DataType::BigInt => Some(
-            text.trim()
-                .parse::<i64>()
-                .map_or_else(|_| typed(data_type.clone()), Expr::IntegerLiteral),
-        ),
+        DataType::SmallInt | DataType::Int | DataType::BigInt => {
+            let input = Expr::StringLiteral(text.to_owned());
+            if crate::types::integer::parse(text, integer_width(data_type))
+                == Err(crate::types::integer::IntegerInputError::Range)
+            {
+                require_value(&input, data_type)?;
+            }
+            Some(
+                text.trim()
+                    .parse::<i64>()
+                    .map_or_else(|_| typed(data_type.clone()), Expr::IntegerLiteral),
+            )
+        }
         DataType::Extended(ExtendedType::Numeric(_)) => {
             Some(typed(DataType::Extended(ExtendedType::Numeric(None))))
         }
@@ -359,16 +470,35 @@ fn typed_literal(text: &str, data_type: &DataType) -> Result<Option<Expr>, Cassi
         DataType::Char { .. } => Some(Expr::StringLiteral(
             crate::types::char_text::canonical_char_text(text).to_owned(),
         )),
-        _ => match canonical_text(text, data_type) {
-            Some((_, Some(canonical))) => Some(Expr::StringLiteral(canonical)),
-            Some((name, None)) => {
-                return Err(CassieError::Planner(format!(
-                    "invalid {name} literal '{text}'"
-                )));
-            }
-            None => None,
-        },
+        DataType::Uuid | DataType::Bytea => {
+            let input = Expr::StringLiteral(text.to_owned());
+            require_value(&input, data_type)?;
+            canonical_text(text, data_type).map(Expr::StringLiteral)
+        }
+        _ => None,
     })
+}
+
+/// Refuses a constant that is no value of `data_type`. The error keeps its
+/// SQLSTATE where the statement of a view wraps it.
+fn require_value(input: &Expr, data_type: &DataType) -> Result<(), CassieError> {
+    crate::sql::literal_inputs::validate(input, data_type, CastIdentity::Scalar).map_err(|error| {
+        let state = error.sql_state();
+        match error {
+            CassieError::Execution(message) => {
+                cassie_runtime::DiagnosticError::new(state, message).into()
+            }
+            error => error,
+        }
+    })
+}
+
+const fn integer_width(data_type: &DataType) -> crate::types::IntegerWidth {
+    match data_type {
+        DataType::SmallInt => crate::types::IntegerWidth::I16,
+        DataType::Int => crate::types::IntegerWidth::I32,
+        _ => crate::types::IntegerWidth::I64,
+    }
 }
 
 /// A date, time, interval or network constant. One that every session reads the
@@ -414,25 +544,13 @@ fn untruncated(kind: ExtendedType) -> DataType {
     })
 }
 
-/// For a type that is stored as text in one spelling: its name, and `text` in
-/// that spelling if it is a value of the type.
-fn canonical_text(text: &str, data_type: &DataType) -> Option<(&'static str, Option<String>)> {
-    Some(match data_type {
-        DataType::Uuid => (
-            "UUID",
-            uuid::Uuid::parse_str(text)
-                .ok()
-                .map(|uuid| uuid.to_string()),
-        ),
-        DataType::Bytea => ("BYTEA", canonical_bytes(text)),
-        _ => return None,
-    })
-}
-
-fn canonical_bytes(text: &str) -> Option<String> {
-    let digits = text.strip_prefix("\\x")?;
-    (digits.len() % 2 == 0 && digits.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .then(|| format!("\\x{}", digits.to_ascii_lowercase()))
+/// `text` as a value of a type that is stored as text in one spelling.
+fn canonical_text(text: &str, data_type: &DataType) -> Option<String> {
+    match data_type {
+        DataType::Uuid => crate::types::uuid_text::parse(text).map(|uuid| uuid.to_string()),
+        DataType::Bytea => crate::types::bytea_input::canonical(text).ok(),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

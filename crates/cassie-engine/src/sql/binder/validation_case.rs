@@ -19,7 +19,10 @@ pub(super) fn case_operand_family(
     for (when, then) in branches {
         let when_family = expression_operand_family(when, field_types)?;
         if operand.is_some() {
-            require_compatible_families(operand_family, when_family, "CASE WHEN")?;
+            // A constant without a type takes the type of the value beside it.
+            if !matches!(when, Expr::StringLiteral(_)) {
+                require_compatible_families(operand_family, when_family, "CASE WHEN")?;
+            }
         } else {
             require_family(when_family, OperandFamily::Boolean, "CASE WHEN")?;
         }

@@ -58,7 +58,7 @@ pub(super) fn resolve_order_ordinals(
                     };
                     return Ok(OrderExpr { expr, ..item });
                 }
-                return Ok(item);
+                return written_expression(item);
             };
             if wildcard_columns.is_empty()
                 && (reaches_wildcard(position, projection)
@@ -91,7 +91,7 @@ pub(super) fn resolve_set_order_ordinals(
         .into_iter()
         .map(|item| {
             let Expr::IntegerLiteral(position) = item.expr else {
-                return Ok(item);
+                return written_expression(item);
             };
             if !reaches_wildcard(position, projection)
                 && !names_unaliased_window(position, projection)
@@ -101,6 +101,17 @@ pub(super) fn resolve_set_order_ordinals(
             Ok(positional(item, position))
         })
         .collect()
+}
+
+/// `item`, which is not an integer. A string constant orders nothing.
+fn written_expression(item: OrderExpr) -> Result<OrderExpr, SqlError> {
+    if matches!(item.expr, Expr::StringLiteral(_)) {
+        return Err(SqlError::diagnostic(
+            "42601",
+            "non-integer constant in ORDER BY".to_owned(),
+        ));
+    }
+    Ok(item)
 }
 
 /// Whether the item at the 1-based `position` is a window function without an

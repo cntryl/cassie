@@ -11,6 +11,9 @@ pub(super) fn lower(
     if let Some(typed) = super::graph_key_part::lower(function, types)? {
         return Ok(Some(typed));
     }
+    if let Some(null_if) = super::typed_constants::null_if_blank_padded(function, types) {
+        return Ok(Some(null_if));
+    }
     if let Some(type_of) = lower_type_of(function, types) {
         return Ok(Some(type_of));
     }

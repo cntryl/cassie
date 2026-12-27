@@ -417,6 +417,7 @@ pub(super) fn validate_items(
     context: &BindingContext,
 ) -> Result<(), CassieError> {
     for item in items {
+        super::function_casts::lower_item(item, types)?;
         match item {
             SelectItem::Expr { expr, .. } => {
                 boolean_contexts::validate_value(expr, types, None, catalog, context)?;
@@ -427,7 +428,7 @@ pub(super) fn validate_items(
                 for argument in function.expressions_mut() {
                     boolean_contexts::validate_value(argument, types, None, catalog, context)?;
                 }
-                super::coalesce_coercion::coerce_function(function, types);
+                super::coalesce_coercion::coerce_function(function, types)?;
                 boolean_contexts::type_support_arguments(function, types);
                 boolean_contexts::validate_boolean_aggregate(function, types)?;
             }

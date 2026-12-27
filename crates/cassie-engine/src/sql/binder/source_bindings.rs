@@ -311,6 +311,11 @@ fn source(
         )?,
         QuerySource::TableFunction { function, .. } => {
             function_arguments(function, types, catalog, context, parameters)?;
+            for call in &mut function.args {
+                if let Expr::Function(call) = call {
+                    series_constants(call, types)?;
+                }
+            }
             if let Some(json) = table_sources::json_element_source(&function.name) {
                 json_element_family(function, json, types)?;
             }
@@ -617,6 +622,33 @@ fn needed(select: &SelectStatement) -> bool {
             .chain(select.order.iter().map(|order| &order.expr))
             .any(expression_needed)
 }
+/// Gives the arguments of a `generate_series` in a select list the types of the
+/// overload that they choose.
+fn series_constants(
+    function: &mut crate::sql::ast::FunctionCall,
+    types: &ResultTypes,
+) -> Result<(), CassieError> {
+    if !has_series_constant(function) {
+        return Ok(());
+    }
+    let signature = crate::sql::series_signature::resolve(function, |argument| {
+        types.expression_type(argument)
+    })?;
+    for (argument, target) in function.args.iter_mut().zip(&signature.inputs) {
+        cast_input(argument, target, types);
+    }
+    Ok(())
+}
+
+/// Whether `function` is a `generate_series` with a quoted argument.
+fn has_series_constant(function: &crate::sql::ast::FunctionCall) -> bool {
+    table_sources::is_series(&function.name)
+        && function
+            .args
+            .iter()
+            .any(|argument| matches!(argument, Expr::StringLiteral(_)))
+}
+
 /// Whether an argument has a sign or another prefix operator, which works only
 /// with the type of its operand.
 fn has_prefix_operator(function: &crate::sql::ast::FunctionCall) -> bool {
@@ -626,9 +658,12 @@ fn has_prefix_operator(function: &crate::sql::ast::FunctionCall) -> bool {
 }
 fn source_needed(source: &QuerySource) -> bool {
     match source {
-        QuerySource::TableFunction { function, .. } => {
-            table_sources::is_generated(&function.name) || has_prefix_operator(function)
-        }
+        QuerySource::TableFunction { function, .. } => table_sources::is_generated(&function.name)
+            || has_prefix_operator(function)
+            || has_series_constant(function)
+            || function.args.iter().any(
+                |argument| matches!(argument, Expr::Function(call) if has_series_constant(call)),
+            ),
         QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
             source_needed(source)
         }

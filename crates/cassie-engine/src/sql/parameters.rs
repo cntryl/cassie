@@ -7,6 +7,7 @@ use cassie_binder::BindingContext;
 mod admission;
 mod array_elements;
 mod calculation_types;
+pub(crate) use calculation_types::constant_beside_time;
 mod compared_types;
 mod diagnostics;
 mod fold;

@@ -17,6 +17,9 @@ enum Category {
     Timestamp,
     Interval,
     Uuid,
+    Bytea,
+    Json,
+    Array,
 }
 
 /// `None` for a type whose comparisons are decided elsewhere.
@@ -40,6 +43,9 @@ fn category(data_type: &DataType) -> Option<Category> {
         DataType::Extended(ExtendedType::TimeTz { .. }) => Some(Category::TimeTz),
         DataType::Extended(ExtendedType::Interval { .. }) => Some(Category::Interval),
         DataType::Uuid => Some(Category::Uuid),
+        DataType::Bytea => Some(Category::Bytea),
+        DataType::Json | DataType::Jsonb => Some(Category::Json),
+        DataType::Array(_) => Some(Category::Array),
         _ => None,
     }
 }
@@ -96,17 +102,24 @@ fn operator_type(expr: &Expr, types: &ResultTypes) -> Option<DataType> {
         .filter(|data_type| !matches!(data_type, DataType::Null))
 }
 
-/// Whether `expr` calculates with a parameter whose type is not known yet, so
-/// that its own type is not known either.
+/// Whether `expr` calculates with, or chooses, a parameter whose type is not
+/// known yet, so that its own type is not known either.
 fn awaits_parameter(expr: &Expr, types: &ResultTypes) -> bool {
-    let Expr::Binary { left, right, .. } = expr else {
-        return false;
-    };
-    [left, right].into_iter().any(|operand| {
-        matches!(operand.as_ref(), Expr::Param(_))
+    let is_open = |operand: &Expr| {
+        matches!(operand, Expr::Param(_))
             && matches!(types.expression_type(operand), None | Some(DataType::Null))
             || awaits_parameter(operand, types)
-    })
+    };
+    match expr {
+        Expr::Binary { left, right, .. } => is_open(left) || is_open(right),
+        Expr::Function(function)
+            if function.name.eq_ignore_ascii_case("coalesce")
+                || cassie_binder::conditional::is_conditional(&function.name) =>
+        {
+            function.args.iter().any(is_open)
+        }
+        _ => false,
+    }
 }
 
 /// Checks the comparison `op` when both operands have known SQL types.
@@ -126,7 +139,7 @@ pub(super) fn validate_columns(
     )
 }
 
-/// A typed text array cannot supply numbers to an ANY or ALL comparison.
+/// A text array cannot supply values of another type to an ANY or ALL comparison.
 /// During initial binding an unresolved parameter can also look like text in
 /// an array constructor, so wait for the concrete parameter types in that case.
 pub(super) fn validate_quantified(
@@ -138,10 +151,10 @@ pub(super) fn validate_quantified(
     let BinaryOp::Quantified { comparison, .. } = op else {
         return Ok(());
     };
-    let Some(number) = types.expression_type(left) else {
+    let Some(value) = operator_type(left, types) else {
         return Ok(());
     };
-    if category(number.flattened()) != Some(Category::Number) {
+    if matches!(category(value.flattened()), None | Some(Category::Text)) {
         return Ok(());
     }
     let Some(DataType::Array(element)) = types.expression_type(right) else {
@@ -160,7 +173,7 @@ pub(super) fn validate_quantified(
     }
     require_operator(
         symbol(comparison),
-        Some(number.flattened()),
+        Some(value.flattened()),
         Some(element.flattened()),
     )
 }
@@ -170,9 +183,7 @@ pub(super) fn validate_quantified(
 fn output_type(item: &SelectItem, types: &ResultTypes) -> Option<DataType> {
     match item {
         SelectItem::Column { name, .. } => types.expression_type(&Expr::Column(name.clone())),
-        SelectItem::Expr { expr, .. }
-            if !matches!(expr, Expr::StringLiteral(_) | Expr::Param(_) | Expr::Null) =>
-        {
+        SelectItem::Expr { expr, .. } if !matches!(expr, Expr::Param(_) | Expr::Null) => {
             types.expression_type(expr)
         }
         _ => None,

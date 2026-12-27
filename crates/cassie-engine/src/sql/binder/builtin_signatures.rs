@@ -204,6 +204,7 @@ pub(super) const SIGNATURES: &[(&str, &str)] = &[
     ("pg_get_serial_sequence", "text text"),
     ("pg_get_statisticsobjdef_columns", "oid"),
     ("pg_get_userbyid", "oid"),
+    ("pg_get_triggerdef", "oid|oid bool"),
     ("pg_get_viewdef", "oid|oid bool|oid int4|text|text bool"),
     ("pg_identify_object", "oid oid int4"),
     ("pg_input_error_info", "text text"),

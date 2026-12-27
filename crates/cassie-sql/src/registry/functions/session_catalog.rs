@@ -340,6 +340,22 @@ pub(super) const FUNCTIONS: &[ScalarFunction] = &[
         bypass_arity_validation: false,
     },
     ScalarFunction {
+        id: FunctionId::PgGetTriggerDef,
+        name: "pg_get_triggerdef",
+        arity: FunctionArity::Range { min: 1, max: 2 },
+        return_type: FunctionReturnType::Text,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    },
+    ScalarFunction {
+        id: FunctionId::PgGetTriggerDef,
+        name: "pg_catalog.pg_get_triggerdef",
+        arity: FunctionArity::Range { min: 1, max: 2 },
+        return_type: FunctionReturnType::Text,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    },
+    ScalarFunction {
         id: FunctionId::PgGetUserById,
         name: "pg_get_userbyid",
         arity: FunctionArity::Exact(1),

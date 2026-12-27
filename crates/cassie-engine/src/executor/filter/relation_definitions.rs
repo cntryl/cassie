@@ -108,3 +108,16 @@ pub(super) fn evaluate_pg_get_viewdef(
         Value::String(format!(" {};", view.query.trim().trim_end_matches(';')))
     }))
 }
+
+/// The trigger registry has no supported trigger definitions.
+pub(super) fn evaluate_pg_get_triggerdef(name: &str, args: &[Value]) -> Result<Value, QueryError> {
+    require_arg_count_range(name, args, 1..=2)?;
+    super::object_ids::oid_value(name, &args[0])?;
+    if args
+        .get(1)
+        .is_some_and(|pretty| !matches!(pretty, Value::Bool(_) | Value::Null))
+    {
+        return Err(super::invalid_function_signature(name));
+    }
+    Ok(Value::Null)
+}

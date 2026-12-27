@@ -729,12 +729,12 @@ fn should_report_no_definition_for_an_absent_trigger() {
 
     // Arrange
     let mut database = Database::with(&[]);
-    let script = [
-        sql("SELECT pg_get_triggerdef(0::oid), pg_catalog.pg_get_triggerdef(0::oid, false), \
-                    pg_get_triggerdef(NULL::oid, true)")
-            .types(&[25, 25, 25])
-            .returns(&["NULL|NULL|NULL"]),
-    ];
+    let script = [sql(
+        "SELECT pg_get_triggerdef(0::oid), pg_catalog.pg_get_triggerdef(0::oid, false), \
+                    pg_get_triggerdef(NULL::oid, true)",
+    )
+    .types(&[25, 25, 25])
+    .returns(&["NULL|NULL|NULL"])];
 
     // Act
     let differences = database.differences(&script);

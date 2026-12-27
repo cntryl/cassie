@@ -326,6 +326,9 @@ fn evaluate_system_function(
         "pg_get_constraintdef" | "pg_catalog.pg_get_constraintdef" => {
             Some(evaluate_pg_get_constraintdef(name, args, session))
         }
+        "pg_get_triggerdef" | "pg_catalog.pg_get_triggerdef" => {
+            Some(relation_definitions::evaluate_pg_get_triggerdef(name, args))
+        }
         "pg_get_viewdef" | "pg_catalog.pg_get_viewdef" => {
             Some(evaluate_pg_get_viewdef(name, args, session))
         }

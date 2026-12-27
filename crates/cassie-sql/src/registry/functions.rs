@@ -149,6 +149,7 @@ pub enum FunctionId {
     PgGetStatisticsObjDefColumns,
     PgRelationIsPublishable,
     PgGetViewDef,
+    PgGetTriggerDef,
     PgGetUserById,
     ObjDescription,
     ShobjDescription,

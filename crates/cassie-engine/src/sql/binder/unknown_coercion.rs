@@ -10,7 +10,7 @@ pub(super) fn numeric_operands(
     op: &BinaryOp,
     right: &mut Expr,
     types: &ResultTypes,
-) {
+) -> Result<(), CassieError> {
     if !matches!(
         op,
         BinaryOp::Add
@@ -20,17 +20,53 @@ pub(super) fn numeric_operands(
             | BinaryOp::Modulo
             | BinaryOp::Power
     ) {
-        return;
+        return Ok(());
+    }
+    // The type of an operand can depend on a constant of its own.
+    match (&mut *left, &mut *right) {
+        (Expr::StringLiteral(_), other) | (other, Expr::StringLiteral(_)) => {
+            assigned_operands(other, types)?;
+        }
+        _ => {}
     }
     let left_type = types.expression_type(left);
     let right_type = types.expression_type(right);
-    for (literal, other) in [(left, right_type.as_ref()), (right, left_type.as_ref())] {
-        if matches!(literal, Expr::StringLiteral(_)) {
-            if let Some(data_type) = other.filter(|data_type| is_numeric(data_type)) {
-                cast(literal, data_type.clone());
-            }
+    for (literal, other, other_is_left) in [
+        (left, right_type.as_ref(), false),
+        (right, left_type.as_ref(), true),
+    ] {
+        let (Expr::StringLiteral(_), Some(other)) = (&*literal, other) else {
+            continue;
+        };
+        if is_numeric(other) {
+            cast(literal, other.clone());
+        } else if let Some(data_type) =
+            crate::sql::parameters::constant_beside_time(op, other_is_left, other)?
+        {
+            cast(literal, data_type);
+        } else if !matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Power)
+            && crate::types::stored_text::follows_session(other)
+        {
+            return Err(cassie_runtime::DiagnosticError::new(
+                "42883",
+                format!(
+                    "operator does not exist: {} and unknown",
+                    super::values::pg_name(other)
+                ),
+            )
+            .into());
         }
     }
+    Ok(())
+}
+
+/// [`numeric_operands`] of the value of an assignment, whose type is checked
+/// before its operands are bound.
+pub(super) fn assigned_operands(expr: &mut Expr, types: &ResultTypes) -> Result<(), CassieError> {
+    let Expr::Binary { left, op, right } = expr else {
+        return Ok(());
+    };
+    numeric_operands(left, op, right, types)
 }
 
 pub(super) fn assignment(expression: &mut Expr, expected: &DataType, types: &ResultTypes) {

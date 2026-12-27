@@ -12,6 +12,7 @@ use crate::catalog::{Catalog, FunctionInputScope, FunctionMeta};
 use crate::sql::ast::{self, BinaryOp, Expr};
 use crate::sql::{binder, field_type_for_column, FieldTypeMap};
 use crate::types::{DataType, FieldSchema, Schema};
+use cassie_runtime::CassieError;
 
 const FLOAT8: i32 = 701;
 const NUMERIC: i32 = 1700;
@@ -45,6 +46,35 @@ pub(super) const fn beside_time(op: &BinaryOp, other_is_left: bool, other: i32) 
         (TIME | INTERVAL, BinaryOp::Div) if other_is_left => Some(FLOAT8),
         _ => None,
     }
+}
+
+/// The type of a constant without one that `op` joins with a date, a time or an interval, by the
+/// rule for an unknown parameter.
+///
+/// # Errors
+/// Returns `42725` for `date + unknown`, which can be a number of days or a time.
+pub(crate) fn constant_beside_time(
+    op: &BinaryOp,
+    other_is_left: bool,
+    other: &DataType,
+) -> Result<Option<DataType>, CassieError> {
+    let Some(oid) = typed_oid(other) else {
+        return Ok(None);
+    };
+    if oid == DATE && matches!(op, BinaryOp::Add) {
+        let (left, right) = if other_is_left {
+            ("date", "unknown")
+        } else {
+            ("unknown", "date")
+        };
+        return Err(cassie_runtime::DiagnosticError::new(
+            "42725",
+            format!("operator is not unique: {left} + {right}"),
+        )
+        .with_hint("Could not choose a best candidate operator. You might need to add explicit type casts.")
+        .into());
+    }
+    Ok(beside_time(op, other_is_left, oid).and_then(binder::parameter_data_type_for_oid))
 }
 
 /// What a calculation is typed from: the columns in scope and the parameters typed so far.

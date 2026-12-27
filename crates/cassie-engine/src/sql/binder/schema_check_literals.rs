@@ -105,6 +105,9 @@ fn bind_check(
             })?;
             check.value = parsed.to_string().into();
         }
+        DataType::Bytea => {
+            check.value = crate::types::bytea_input::canonical(text()?)?.into();
+        }
         DataType::Date => {
             let text = text()?;
             parse(ExtendedType::Date, text, session)?;

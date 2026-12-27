@@ -71,7 +71,7 @@ fn should_reject_malformed_uuid_in_literals() {
         .expect_err("reject malformed UUID IN literal");
 
     // Assert
-    assert!(error.to_string().contains("invalid UUID literal"));
+    assert_eq!(error.sql_state(), "22P02");
     let _ = std::fs::remove_dir_all(path);
 }
 
@@ -142,9 +142,7 @@ fn should_reject_malformed_uuid_between_literals() {
         ];
 
     // Assert
-    assert!(errors
-        .iter()
-        .all(|error| error.to_string().contains("invalid UUID literal")));
+    assert!(errors.iter().all(|error| error.sql_state() == "22P02"));
     let _ = std::fs::remove_dir_all(path);
 }
 
@@ -206,7 +204,7 @@ fn should_reject_malformed_bytea_in_literals() {
         .expect_err("reject malformed BYTEA IN literal");
 
     // Assert
-    assert!(error.to_string().contains("invalid BYTEA literal"));
+    assert_eq!(error.sql_state(), "22023");
     let _ = std::fs::remove_dir_all(path);
 }
 
@@ -270,15 +268,13 @@ fn should_reject_malformed_bytea_between_literals() {
             cassie
                 .execute_sql(
                     &session,
-                    "SELECT payload FROM malformed_bytea_between_probe WHERE payload BETWEEN '\\x0100' AND 'not-bytea'",
+                    "SELECT payload FROM malformed_bytea_between_probe WHERE payload BETWEEN '\\x0100' AND '\\xzz'",
                     vec![],
                 )
                 .expect_err("reject malformed BYTEA upper bound"),
         ];
 
     // Assert
-    assert!(errors
-        .iter()
-        .all(|error| error.to_string().contains("invalid BYTEA literal")));
+    assert!(errors.iter().all(|error| error.sql_state() == "22023"));
     let _ = std::fs::remove_dir_all(path);
 }

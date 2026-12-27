@@ -1,4 +1,3 @@
-use super::*;
 #[test]
 fn should_reject_invalid_json_string_comparands() {
     // Arrange
@@ -24,7 +23,7 @@ fn should_reject_invalid_json_string_comparands() {
     // Assert
     for result in results {
         assert!(
-            matches!(result, Err(CassieError::Planner(ref message)) if message.contains("invalid JSON literal")),
+            matches!(&result, Err(error) if error.sql_state() == "22P02"),
             "{result:?}"
         );
     }

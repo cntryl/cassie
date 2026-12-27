@@ -243,7 +243,7 @@ pub(super) fn validate_select_with_types(
                         validate_expression(argument, types, catalog, context)?;
                     }
                 }
-                super::coalesce_coercion::coerce_function(function, types);
+                super::coalesce_coercion::coerce_function(function, types)?;
                 validate_boolean_aggregate(function, types)?;
             }
             SelectItem::WindowFunction { function, .. } => {
@@ -446,6 +446,7 @@ pub(super) fn validate_selected_value(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
+    super::unknown_coercion::assigned_operands(expr, types)?;
     if let (Some(expected), Some(source)) = (expected, types.expression_type(expr)) {
         // A parameter of the embedded API is a string without a declared type.
         // The write reads it as the text of the column's type, or refuses it.
@@ -544,7 +545,7 @@ fn validate_function_expression(
             validate_expression(argument, types, catalog, context)?;
         }
     }
-    super::coalesce_coercion::coerce_function(function, types);
+    super::coalesce_coercion::coerce_function(function, types)?;
     enum_operands::type_support_arguments(function, types);
     validate_boolean_aggregate(function, types)?;
     Ok(preserve_abs_width
@@ -658,7 +659,7 @@ fn validate_binary(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    super::unknown_coercion::numeric_operands(left, op, right, types);
+    super::unknown_coercion::numeric_operands(left, op, right, types)?;
     enum_operands::qualify_quantified(op, left, right, types)?;
     comparison_operands::validate_quantified(left, op, right, types)?;
     super::network_literals::qualify(op, left, right, types);

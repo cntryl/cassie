@@ -189,40 +189,31 @@ fn should_block_writers_or_refuse_a_share_row_exclusive_lock() {
     }
 }
 
-/// Refs #2556.
+/// Refs #2556. The documents name `xmin` as absent; a version column of the
+/// table takes its place.
 #[test]
-fn should_change_xmin_with_every_update_of_a_row() {
+fn should_refuse_xmin_as_a_token_that_a_version_column_replaces() {
     // Arrange
     let fixture = sql_fixture(
         "xmin-token",
         &[
-            "CREATE TABLE m (id INT PRIMARY KEY, v INT)",
+            "CREATE TABLE m (id INT PRIMARY KEY, v INT, version INT NOT NULL DEFAULT 1)",
             "INSERT INTO m VALUES (1, 1)",
         ],
     );
     let (cassie, session) = (&fixture.cassie, &fixture.session);
-    let token = || text(cassie, session, "SELECT xmin::text FROM m").remove(0);
-    let old = token();
-    text(
-        cassie,
-        session,
-        "UPDATE m SET v = 2 WHERE id = 1 RETURNING v",
-    );
+    let update =
+        "UPDATE m SET v = v + 1, version = version + 1 WHERE id = 1 AND version = 1 RETURNING v";
 
     // Act
-    let new = token();
-    let stale = format!("UPDATE m SET v = 3 WHERE xmin = '{old}'");
-    fixture.execute(&stale).expect("update with the old token");
-    let after_stale = text(cassie, session, "SELECT v FROM m");
-    let current = format!("UPDATE m SET v = 4 WHERE xmin = '{new}'");
-    fixture
-        .execute(&current)
-        .expect("update with the new token");
+    let missing = fixture.execute("SELECT xmin FROM m").unwrap_err();
+    let first = text(cassie, session, update);
+    let stale = text(cassie, session, update);
 
     // Assert
-    assert_ne!(old, new);
-    assert_eq!(after_stale, ["2"]);
-    assert_eq!(text(cassie, session, "SELECT v FROM m"), ["4"]);
+    assert_eq!(missing.sql_state(), "42703");
+    assert_eq!(first, ["2"]);
+    assert_eq!(stale, Vec::<String>::new());
 }
 
 /// Refs #2559. Refused, or serializable: a weaker level must not be used silently.

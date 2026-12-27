@@ -163,6 +163,7 @@ impl Fold<'_, '_> {
         if let Some(summary) = self.array_function_output(function, frame)? {
             return Ok(Some(summary));
         }
+        self.beside_time_argument(function, frame)?;
         self.contextual_array_function_output(function, frame)
     }
 

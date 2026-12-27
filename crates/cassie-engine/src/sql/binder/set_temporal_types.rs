@@ -211,7 +211,18 @@ fn literal_target(data_type: &DataType) -> Option<DataType> {
         | DataType::Int
         | DataType::BigInt
         | DataType::Float
-        | DataType::Uuid) => Some(kind.clone()),
+        | DataType::Uuid
+        | DataType::Bytea
+        | DataType::Json
+        | DataType::Jsonb
+        | DataType::Array(_)
+        | DataType::Extended(ExtendedType::Real)) => Some(kind.clone()),
+        DataType::Time | DataType::Extended(ExtendedType::Time { .. }) => {
+            Some(DataType::Extended(ExtendedType::Time { precision: None }))
+        }
+        DataType::Extended(ExtendedType::TimeTz { .. }) => {
+            Some(DataType::Extended(ExtendedType::TimeTz { precision: None }))
+        }
         _ => None,
     }
 }

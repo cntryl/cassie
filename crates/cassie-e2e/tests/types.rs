@@ -121,6 +121,8 @@ mod issues_typed_defaults;
 mod issues_types;
 #[path = "types/issues/types_2.rs"]
 mod issues_types_2;
+#[path = "types/issues/untyped_literal_places.rs"]
+mod issues_untyped_literal_places;
 #[path = "composite_types/json_conversion.rs"]
 mod json_conversion;
 #[path = "composite_types/ordering.rs"]

@@ -206,18 +206,7 @@ fn expression_operand_family(
         }
         Expr::Between {
             expr, low, high, ..
-        } => {
-            let expression_family = expression_operand_family(expr, field_types)?;
-            let low_family = expression_operand_family(low, field_types)?;
-            let high_family = expression_operand_family(high, field_types)?;
-            if !validate_typed_string_comparison(expr, low, field_types)? {
-                require_compatible_families(expression_family, low_family, "BETWEEN")?;
-            }
-            if !validate_typed_string_comparison(expr, high, field_types)? {
-                require_compatible_families(expression_family, high_family, "BETWEEN")?;
-            }
-            Ok(Some(OperandFamily::Boolean))
-        }
+        } => validate_between_family(expr, [low, high], field_types),
     }
 }
 
@@ -257,6 +246,28 @@ fn array_subscript_family(
     Ok(data_type
         .filter(|data_type| !matches!(data_type, DataType::Null))
         .map(|data_type| data_type_family(&data_type)))
+}
+
+fn validate_between_family(
+    expr: &Expr,
+    bounds: [&Expr; 2],
+    field_types: &crate::sql::FieldTypeMap,
+) -> Result<Option<OperandFamily>, CassieError> {
+    let family = expression_operand_family(expr, field_types)?;
+    for bound in bounds {
+        let bound_family = expression_operand_family(bound, field_types)?;
+        if !validate_typed_string_comparison(expr, bound, field_types)?
+            && !is_json_constant(bound, family)
+        {
+            require_compatible_families(family, bound_family, "BETWEEN")?;
+        }
+    }
+    Ok(Some(OperandFamily::Boolean))
+}
+
+/// Whether `bound` is a constant that is read as the JSON value beside it.
+fn is_json_constant(bound: &Expr, family: Option<OperandFamily>) -> bool {
+    matches!(bound, Expr::StringLiteral(_)) && family == Some(OperandFamily::Json)
 }
 
 fn validate_in_list_family(
@@ -561,20 +572,13 @@ fn validate_typed_string_comparison(
         _ => None,
     };
     match data_type {
-        Some(DataType::Uuid) => {
-            crate::types::uuid_text::parse(literal)
-                .ok_or_else(|| CassieError::Planner(format!("invalid UUID literal '{literal}'")))?;
-            Ok(true)
-        }
-        Some(DataType::Bytea) => {
-            let digits = literal.strip_prefix("\\x").ok_or_else(|| {
-                CassieError::Planner(format!("invalid BYTEA literal '{literal}'"))
-            })?;
-            if digits.len() % 2 != 0 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                return Err(CassieError::Planner(format!(
-                    "invalid BYTEA literal '{literal}'"
-                )));
-            }
+        Some(data_type @ (DataType::Uuid | DataType::Bytea)) => {
+            let input = Expr::StringLiteral(literal.clone());
+            crate::sql::literal_inputs::validate(
+                &input,
+                &data_type,
+                crate::sql::ast::CastIdentity::Scalar,
+            )?;
             Ok(true)
         }
         _ => Ok(false),
@@ -594,9 +598,12 @@ fn contextual_string_literal_families(
             if family == OperandFamily::Text || (allow_json && family == OperandFamily::Json) =>
         {
             if family == OperandFamily::Json {
-                serde_json::from_str::<serde::de::IgnoredAny>(literal).map_err(|_| {
-                    CassieError::Planner(format!("invalid JSON literal '{literal}'"))
-                })?;
+                let input = Expr::StringLiteral(literal.clone());
+                crate::sql::literal_inputs::validate(
+                    &input,
+                    &DataType::Jsonb,
+                    crate::sql::ast::CastIdentity::Scalar,
+                )?;
             }
             Ok((Some(family), Some(family)))
         }

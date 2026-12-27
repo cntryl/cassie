@@ -27,6 +27,13 @@ pub(super) fn coerce_input_literals(function: &mut FunctionCall) {
     ) {
         return;
     }
+    if let (functions::FunctionId::Abs, [argument @ Expr::StringLiteral(_)]) =
+        (metadata.id, function.args.as_mut_slice())
+    {
+        // The preferred type of the numbers.
+        cast_unknown(argument, DataType::Float);
+        return;
+    }
     let Some(signature) = functions::input_signature(metadata.id) else {
         return;
     };
@@ -76,6 +83,11 @@ pub(super) fn coerce_window_input_literals(function: &mut WindowFunctionCall, ty
             .first()
             .and_then(|argument| types.expression_type(argument))
         {
+            // The constant is not cut off at the length that the column declares.
+            let data_type = match data_type {
+                DataType::Varchar { .. } => DataType::Varchar { length: None },
+                other => other,
+            };
             cast_unknown(&mut function.args[2], data_type);
         }
     }

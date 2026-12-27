@@ -28,7 +28,6 @@ struct Requests {
     runs: u32,
     missing: Vec<String>,
     ready: HashMap<String, Embedding>,
-    memory: Vec<QueryMemoryReservation>,
     /// The values that each sequence gave to the statement, in their order.
     drawn: HashMap<String, Vec<i64>>,
     /// How many of them the current run has used.
@@ -45,7 +44,10 @@ pub(super) enum Lookup {
 }
 
 /// The requests of the statement that runs on this thread.
-pub(crate) struct EmbeddingRequests(());
+pub(crate) struct EmbeddingRequests {
+    /// The memory of the texts and embeddings that are kept until the end.
+    memory: RefCell<Vec<QueryMemoryReservation>>,
+}
 
 impl Drop for EmbeddingRequests {
     fn drop(&mut self) {
@@ -62,7 +64,9 @@ impl EmbeddingRequests {
                 return None;
             }
             *current = Some(Requests::default());
-            Some(Self(()))
+            Some(Self {
+                memory: RefCell::default(),
+            })
         })
     }
 
@@ -99,10 +103,10 @@ impl EmbeddingRequests {
                 )
             })
             .transpose()?;
+        self.memory.borrow_mut().extend(memory);
         let embeddings = cassie.request_embeddings(&missing, controls)?;
         with_current(|requests| {
             requests.runs += 1;
-            requests.memory.extend(memory);
             requests.ready.extend(missing.into_iter().zip(embeddings));
             requests.used.clear();
         });

@@ -289,3 +289,28 @@ fn should_rank_a_frequent_term_within_a_fixed_query_budget() {
         assert!(matches!(rows[0][1], Value::Float64(score) if score > 0.0));
     }
 }
+
+/// Refs #2046.
+#[test]
+fn should_fallback_when_document_statistics_overstate_their_term_count() {
+    // Arrange
+    let mut config =
+        crate::support_sql::with_test_root_password(cassie::config::CassieRuntimeConfig::default());
+    config.limits.query_memory_budget_bytes = 256 * 1024;
+    let cassie = Cassie::new_in_memory_with_config(config).expect("create memory fixture");
+    install_index(&cassie, [("d1".to_owned(), "alpha".to_owned())]);
+    let query =
+        "SELECT _id, search_score(body, 'alpha') AS score FROM fulltext_index_completeness \
+                 WHERE search(body, 'alpha') ORDER BY score DESC LIMIT 1";
+    let expected = search(&cassie, query);
+    let before = fallback_count(&cassie, "invalid_persisted_artifact");
+    // One token, a claim of 10,000 terms, and no term entries.
+    replace_artifact(&cassie, *b"FTD2", b"FTD2\x01\x90\x4e".to_vec());
+
+    // Act
+    let result = search(&cassie, query);
+
+    // Assert
+    assert_eq!(result.rows(), expected.rows());
+    assert!(fallback_count(&cassie, "invalid_persisted_artifact") > before);
+}

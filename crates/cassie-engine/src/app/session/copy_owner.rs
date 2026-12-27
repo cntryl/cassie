@@ -539,7 +539,7 @@ impl Cassie {
         let _publication = provisional.lock_catalog(controls)?;
         self.midge.with_transaction_write_gates(
             std::slice::from_ref(&candidate),
-            true,
+            false,
             &controls.storage_request(),
             || {
                 let mut owner = self.capture_copy_command_view_guarded(session, controls)?;

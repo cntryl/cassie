@@ -1,0 +1,167 @@
+//! The write gates of one statement (#2032).
+//!
+//! The referential gate exists once for the server. A statement needs it when it
+//! can take the gate of a second table while it holds the first: for a foreign
+//! key, for the output of a rollup, and for the statements inside a CALL or a
+//! data-changing WITH. All others hold the gate of their own table only, and
+//! never wait for another one meanwhile, so they cannot be part of a deadlock.
+
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_storage::adapter::QueryStorageRequest;
+
+use super::Cassie;
+
+impl Cassie {
+    /// Runs `operation` with the gates of `tables`, which returns the written
+    /// table and those that foreign keys connect with it. The wait for a gate
+    /// ends when the statement is canceled or times out.
+    pub(crate) fn with_statement_write_gates<T, E: From<cassie_storage::adapter::StorageError>>(
+        &self,
+        tables: impl Fn() -> Vec<String>,
+        controls: &QueryExecutionControls,
+        operation: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut operation = Some(operation);
+        loop {
+            let gates = self.statement_gates(&tables);
+            let done = self.midge.with_transaction_write_gates(
+                &gates.collections,
+                gates.referential,
+                &controls.storage_request(),
+                || {
+                    self.run_if_current(&gates, &tables, &mut operation)
+                        .transpose()
+                },
+            )?;
+            if let Some(done) = done {
+                return Ok(done);
+            }
+        }
+    }
+
+    /// Like [`Self::with_statement_write_gates`] for a write of single rows.
+    pub(crate) fn with_row_write_gates<T>(
+        &self,
+        collection: &str,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        let tables = || self.referential_write_collections(collection);
+        let mut operation = Some(operation);
+        loop {
+            let gates = self.statement_gates(tables);
+            let run = || self.run_if_current(&gates, tables, &mut operation);
+            let done = if gates.referential {
+                self.midge
+                    .with_collection_write_gates(&gates.collections, run)
+            } else {
+                self.midge.with_collection_gates(&gates.collections, run)
+            };
+            if let Some(done) = done {
+                return done;
+            }
+        }
+    }
+
+    fn statement_gates(&self, tables: impl Fn() -> Vec<String>) -> StatementGates {
+        let version = self.catalog.version();
+        let collections = tables();
+        let referential = match collections.as_slice() {
+            [table] => {
+                self.has_enclosing_row_statement()
+                    || !self.catalog.list_rollups_for_source(table).is_empty()
+            }
+            _ => true,
+        };
+        StatementGates {
+            version,
+            collections,
+            referential,
+        }
+    }
+
+    /// Runs `operation` unless a schema change connected the table with another
+    /// one while this thread waited for `gates`.
+    fn run_if_current<T>(
+        &self,
+        gates: &StatementGates,
+        tables: impl Fn() -> Vec<String>,
+        operation: &mut Option<impl FnOnce() -> T>,
+    ) -> Option<T> {
+        if self.catalog.version() != gates.version {
+            let current = self.statement_gates(tables);
+            if current.collections != gates.collections || current.referential != gates.referential
+            {
+                return None;
+            }
+        }
+        operation.take().map(|operation| operation())
+    }
+}
+
+struct StatementGates {
+    version: u64,
+    collections: Vec<String>,
+    referential: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::CassieRuntimeLimits;
+    use cassie_runtime::CassieError;
+    use std::sync::mpsc;
+    use std::time::Instant;
+
+    /// Refs #2032.
+    #[test]
+    fn should_choose_the_gates_again_after_a_foreign_key_was_added_meanwhile() {
+        // Arrange
+        let cassie =
+            Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default())
+                .expect("cassie");
+        let session = cassie.create_session("root", None);
+        for sql in [
+            "CREATE TABLE parent (id INT PRIMARY KEY)",
+            "CREATE TABLE child (id INT PRIMARY KEY, parent_id INT)",
+        ] {
+            cassie.execute_sql(&session, sql, vec![]).expect(sql);
+        }
+        let child = cassie.referential_write_collections("child");
+        let (chosen, was_chosen) = mpsc::sync_channel(1);
+
+        // Act
+        let gated = std::thread::scope(|scope| {
+            let writer = cassie.midge.with_collection_gates(&child, || {
+                let (writer_cassie, first) = (&cassie, &child[0]);
+                let writer = scope.spawn(move || {
+                    let controls = QueryExecutionControls::from_limits(
+                        &CassieRuntimeLimits::default(),
+                        Instant::now(),
+                    );
+                    let tables = || {
+                        let tables = writer_cassie.referential_write_collections(first);
+                        let _ = chosen.try_send(());
+                        tables
+                    };
+                    writer_cassie.with_statement_write_gates(tables, &controls, || {
+                        let parent = writer_cassie.midge.collection_write_gate("parent");
+                        Ok::<_, CassieError>(parent.is_owned_by_current_thread())
+                    })
+                });
+                was_chosen.recv().expect("the writer chose its gates");
+                cassie
+                    .execute_sql(
+                        &session,
+                        "ALTER TABLE child ADD FOREIGN KEY (parent_id) REFERENCES parent (id)",
+                        vec![],
+                    )
+                    .expect("add the foreign key");
+                writer
+            });
+            writer.join().expect("writer thread")
+        });
+
+        // Assert
+        assert!(gated.expect("write"));
+    }
+}

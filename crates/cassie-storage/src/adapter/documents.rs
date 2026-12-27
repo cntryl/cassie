@@ -462,6 +462,9 @@ impl Midge {
                 applied
                     .fulltext_indexes_by_collection
                     .insert(collection.to_owned(), context.fulltext_indexes.clone());
+                if context.has_column_index {
+                    applied.column_indexed.insert(collection.to_owned());
+                }
                 applied.changed_collections.push(collection.to_owned());
             }
             applied.reports.insert(collection.to_owned(), report);
@@ -593,6 +596,7 @@ impl Midge {
             scalar_indexes,
             time_series_indexes,
             fulltext_indexes,
+            has_column_index: indexes.iter().any(|index| index.kind == IndexKind::Column),
             needs_existing_payload,
         })
     }

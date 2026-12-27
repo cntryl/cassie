@@ -17,6 +17,23 @@ metadata. Maintenance debt remains available for repair when a publication
 fails. [Projection replay contracts](projection-replay-contracts.md) describe
 how hash reads handle outstanding debt.
 
+A small SQL write takes two native commits for each table (#1630, 2026-12-27):
+
+1. The rows, generation, epoch, checkpoint and hash debt. The same commit removes
+   the hash root. It records column-batch debt unless the table has no column
+   index and the transaction proves that no such debt is outstanding. An index
+   that is built at the same time is published only for the generation that it was
+   built from.
+2. The obsolete, row and range hashes that changed, the root, the metadata and the
+   retirement of the debt, with the identity checks above.
+
+The second commit applies to native buffered writes of tables with at most 512
+rows, when at most 1,000 hashes change and the root is absent. All others store
+the hashes in batches after a separate removal of the root. If the second commit
+fails, the rows are readable, the root is absent and the debt refuses hash reads
+until it is repaired. Tables above 512 rows take three commits: they mark their
+hashes stale and then clear the debt. Staged and cloud writes are unchanged.
+
 Maintenance still runs in the write path. The deferred-work designs below
 retain their ownership, conflict, snapshot and recovery proof obligations.
 Recovery and latency qualification require evidence from the buffered path.

@@ -3,6 +3,9 @@
 use cassie_core::types::{DataType, FieldSchema, Schema};
 
 use super::{Midge, RangeHashRecord, RowHashRecord};
+use crate::adapter::{DocumentWriteBatchOptions, DocumentWriteOp};
+use crate::catalog::{IndexKind, IndexMeta};
+use std::collections::BTreeMap;
 
 /// A time no rebuild can compute, so a record that keeps it was not stored again.
 const MARK: u64 = 1;
@@ -141,4 +144,83 @@ fn should_remove_the_range_hash_that_a_smaller_table_no_longer_has() {
         [250]
     );
     assert_eq!(midge.list_row_hashes(&table).unwrap().len(), 250);
+}
+
+/// Updates one row the way a SQL statement does: the commit first, then its
+/// maintenance. Returns the relation.
+fn commit_row(midge: &Midge, table: &str, row: usize) -> u64 {
+    let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+    options.refresh_after_commit = false;
+    let write = DocumentWriteOp::Put {
+        id: format!("{row:03}"),
+        payload: serde_json::json!({"value": "new"}),
+    };
+    midge
+        .apply_document_write_batch_with_options(table, vec![write], &options)
+        .unwrap();
+    midge.row_schema(table).unwrap().relation_id
+}
+
+/// Refs #1630
+#[test]
+fn should_remove_the_root_in_the_commit_of_the_rows() {
+    // Arrange
+    let (midge, table) = marked_table();
+    let key = Midge::root_hash_key(&table);
+    let stored = || {
+        let tx = midge.begin_data_readonly_tx_for(&table).unwrap();
+        tx.get(&key).unwrap().is_some()
+    };
+    let before = stored();
+
+    // Act
+    let relation = commit_row(&midge, &table, 7);
+    let after_commit = stored();
+    let readable = midge.root_hash(&table).unwrap().is_some();
+    midge
+        .refresh_replayable_sql_maintenance_after_commit(&table, 0, &["007".to_owned()], relation)
+        .unwrap();
+
+    // Assert
+    assert_eq!([before, after_commit, readable], [true, false, false]);
+    assert!(stored());
+    assert_eq!(midge.root_hash(&table).unwrap().unwrap().row_count, 300);
+    assert_eq!(
+        stored_again(&midge, &table),
+        (vec!["007".to_owned()], vec![0])
+    );
+    assert_eq!(midge.list_maintenance_debt().unwrap().len(), 0);
+}
+
+/// Refs #1630
+#[test]
+fn should_record_column_debt_only_for_a_table_that_may_need_it() {
+    // Arrange
+    let (midge, table) = marked_table();
+    let index = IndexMeta {
+        definition_semantics_version: 1,
+        collection: table.clone(),
+        name: "items_columns".to_owned(),
+        field: "value".to_owned(),
+        fields: vec!["value".to_owned()],
+        expressions: Vec::new(),
+        include_fields: Vec::new(),
+        predicate: None,
+        kind: IndexKind::Column,
+        unique: false,
+        options: BTreeMap::new(),
+    };
+
+    // Act
+    commit_row(&midge, &table, 1);
+    let plain = midge.has_column_batch_maintenance_debt(&table).unwrap();
+    midge.put_index(&index).unwrap();
+    commit_row(&midge, &table, 2);
+    let indexed = midge.has_column_batch_maintenance_debt(&table).unwrap();
+    midge.delete_index(&table, "items_columns").unwrap();
+    commit_row(&midge, &table, 3);
+    let outstanding = midge.has_column_batch_maintenance_debt(&table).unwrap();
+
+    // Assert
+    assert_eq!([plain, indexed, outstanding], [false, true, true]);
 }

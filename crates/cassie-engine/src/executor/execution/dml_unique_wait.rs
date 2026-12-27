@@ -152,10 +152,10 @@ fn execute_atomic_dml_attempt(
         .is_none()
         .then(|| cassie.create_session("root", None));
     let session = session.or(fallback.as_ref());
-    let collections = cassie.referential_write_collections(table);
+    let tables = || cassie.referential_write_collections(table);
     let mut pending_attempt: Option<PendingUniqueDml> = None;
     loop {
-        let attempt = cassie.midge.with_collection_write_gates(&collections, || {
+        let attempt = cassie.with_statement_write_gates(tables, controls, || {
             if recheck_row_owners && cassie.transaction_unique_waits.has_row_owners() {
                 return Ok(AtomicDmlAttempt::NeedsRowAdmission);
             }

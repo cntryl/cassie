@@ -27,13 +27,15 @@ pub(in crate::executor::execution) fn execute_truncate(
     for table in &tables {
         materialized_projection::reject_write(cassie, table)?;
     }
-    let mut collections = BTreeSet::new();
-    for table in &tables {
-        collections.extend(cassie.referential_write_collections(table));
-    }
-    let collections = collections.into_iter().collect::<Vec<_>>();
+    let gated = || {
+        let collections = tables
+            .iter()
+            .flat_map(|table| cassie.referential_write_collections(table))
+            .collect::<BTreeSet<_>>();
+        collections.into_iter().collect::<Vec<_>>()
+    };
     let output = command_output::empty("TRUNCATE TABLE", controls)?;
-    cassie.midge.with_collection_write_gates(&collections, || {
+    cassie.with_statement_write_gates(gated, controls, || {
         let batch = cassie
             .new_statement_batch(session)
             .map_err(QueryError::from)?;

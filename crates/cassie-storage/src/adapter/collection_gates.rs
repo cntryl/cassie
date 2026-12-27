@@ -41,6 +41,9 @@ where
         gates.values.push(midge.collection_write_gate(name));
     }
     drop(names);
+    if holds_all(&gates.values) {
+        return operation();
+    }
     let (values, memory) =
         try_reserve_vec(gates.values.len(), &gates.memory).map_err(CassieError::from)?;
     let mut guards = Directory { values, memory };
@@ -78,8 +81,94 @@ fn admitted_names(
     Ok(names)
 }
 
+/// Whether this thread holds every gate already. The referential gate comes
+/// before all others, so a thread that holds one of them must not wait for it.
+fn holds_all(gates: &[Arc<ReentrantMutex<()>>]) -> bool {
+    !gates.is_empty() && gates.iter().all(|gate| gate.is_owned_by_current_thread())
+}
+
+impl Midge {
+    /// Holds the referential gate and the write gates of `collections`.
+    pub fn with_collection_write_gates<T>(
+        &self,
+        collections: &[String],
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        let gates = self.sorted_gates(collections);
+        if holds_all(&gates) {
+            return operation();
+        }
+        let _referential_guard = self.referential_write_gate.lock();
+        let _guards = lock_all(&gates);
+        operation()
+    }
+
+    /// Like [`Self::with_collection_write_gates`], but waits for each gate in
+    /// bounded steps and returns the first interruption `check` reports. No gate
+    /// is retained when the wait is interrupted.
+    ///
+    /// # Errors
+    /// Returns the interruption error or the operation's error.
+    pub fn with_collection_write_gates_interruptible<T, E>(
+        &self,
+        collections: &[String],
+        check: impl Fn() -> Result<(), E>,
+        operation: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        const STEP: Duration = Duration::from_millis(2);
+        let gates = self.sorted_gates(collections);
+        if holds_all(&gates) {
+            check()?;
+            return operation();
+        }
+        let _referential_guard = loop {
+            check()?;
+            if let Some(guard) = self.referential_write_gate.try_lock_for(STEP) {
+                break guard;
+            }
+        };
+        let mut guards = Vec::with_capacity(gates.len());
+        for gate in &gates {
+            guards.push(loop {
+                check()?;
+                if let Some(guard) = gate.try_lock_for(STEP) {
+                    break guard;
+                }
+            });
+        }
+        check()?;
+        operation()
+    }
+
+    /// Holds only the per-collection write gates, without the global referential
+    /// gate. Use it only for writes to collections outside any FOREIGN KEY.
+    #[doc(hidden)]
+    pub fn with_collection_gates<T>(
+        &self,
+        collections: &[String],
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        let gates = self.sorted_gates(collections);
+        let _guards = lock_all(&gates);
+        operation()
+    }
+
+    fn sorted_gates(&self, collections: &[String]) -> Vec<Arc<ReentrantMutex<()>>> {
+        let mut names = collections
+            .iter()
+            .map(|collection| collection.to_ascii_lowercase())
+            .collect::<Vec<_>>();
+        names.sort();
+        names.dedup();
+        names
+            .iter()
+            .map(|collection| self.collection_write_gate(collection))
+            .collect()
+    }
+}
+
 /// Takes every gate in the given order, as long as that takes.
-pub(super) fn lock_all(gates: &[Arc<ReentrantMutex<()>>]) -> Vec<ReentrantMutexGuard<'_, ()>> {
+fn lock_all(gates: &[Arc<ReentrantMutex<()>>]) -> Vec<ReentrantMutexGuard<'_, ()>> {
     let _wait = wait(WaitKind::TableGate);
     gates.iter().map(|gate| gate.lock()).collect()
 }

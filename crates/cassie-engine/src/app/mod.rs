@@ -81,6 +81,7 @@ mod session_sequences;
 mod session_settings;
 mod state;
 mod statement_display;
+mod statement_gates;
 pub mod transport;
 mod vector_backfill;
 mod vector_write;

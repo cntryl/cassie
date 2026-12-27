@@ -3,6 +3,8 @@
 #[cfg(feature = "replay-benchmark-observation")]
 use crate::adapter::native_metrics::HashCommitStage;
 
+use crate::adapter::transactions::HashStageTransaction;
+
 use super::{
     hash_algorithm_metadata, BufferedSqlHashFinish, CassieError, HashDebtCleanup, HashRefreshError,
     Midge, ProjectionMeta, RangeHashRecord, RootHashRecord, RowHashRecord,
@@ -11,6 +13,31 @@ use super::{
 #[cfg(feature = "storage-test-hooks")]
 thread_local! {
     static REPLAYABLE_PUBLICATION_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The stored hashes that a rebuild replaces.
+#[derive(Default)]
+pub(super) struct HashChanges<'a> {
+    pub(super) obsolete_keys: Vec<Vec<u8>>,
+    pub(super) rows: Vec<&'a RowHashRecord>,
+    pub(super) ranges: Vec<&'a RangeHashRecord>,
+}
+
+impl HashChanges<'_> {
+    pub(super) fn len(&self) -> usize {
+        self.obsolete_keys.len() + self.rows.len() + self.ranges.len()
+    }
+
+    fn stage(&self, tx: &mut HashStageTransaction) -> Result<(), CassieError> {
+        super::storage::delete_keys_from_tx(tx, &self.obsolete_keys)?;
+        for record in &self.rows {
+            super::storage::write_row_hash_record_to_tx(tx, record)?;
+        }
+        for record in &self.ranges {
+            super::storage::write_range_hash_record_to_tx(tx, record)?;
+        }
+        Ok(())
+    }
 }
 
 impl Midge {
@@ -111,20 +138,21 @@ impl Midge {
             .map_err(CassieError::from)
     }
 
+    /// Publishes the root and the metadata, and with them the changed row and
+    /// range hashes that are not stored yet, in one commit.
+    ///
+    /// Returns `None` without a change when the transaction is not a native one.
     pub(super) fn publish_replayable_root_and_metadata(
         &self,
         collection: &str,
         finish: BufferedSqlHashFinish,
-        rows: &[RowHashRecord],
-        ranges: &[RangeHashRecord],
+        (rows, ranges): (&[RowHashRecord], &[RangeHashRecord]),
         root: &RootHashRecord,
-    ) -> Result<HashDebtCleanup, HashRefreshError> {
+        changes: &HashChanges<'_>,
+    ) -> Result<Option<HashDebtCleanup>, HashRefreshError> {
         let tx = self.begin_data_rw_tx_for(collection)?;
         if !tx.publishes_natively() {
-            drop(tx);
-            self.publish_legacy_hash_root(collection, root)?;
-            self.update_projection_hash_metadata(collection, rows, ranges, root)?;
-            return Ok(HashDebtCleanup::Separate);
+            return Ok(None);
         }
         let mut tx = tx.with_hash_stage(
             #[cfg(feature = "replay-benchmark-observation")]
@@ -183,6 +211,7 @@ impl Midge {
         };
         let publish = || -> Result<(), CassieError> {
             Self::populate_projection_hash_metadata(&mut metadata, rows, ranges, root);
+            changes.stage(&mut tx)?;
             super::storage::write_root_hash_record_to_tx(&mut tx, root)?;
             Self::save_projection_metadata_to_tx(&mut tx, &metadata)?;
             super::super::check_projection_metadata_persistence_failure_point()?;
@@ -212,6 +241,6 @@ impl Midge {
             }
             HashDebtCleanup::Separate | HashDebtCleanup::Staged => error.into(),
         })?;
-        Ok(cleanup)
+        Ok(Some(cleanup))
     }
 }

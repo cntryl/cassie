@@ -198,7 +198,8 @@ pub(super) fn execute(request: UpsertRequest<'_>) -> Result<QueryResult, QueryEr
         .session
         .or(fallback.as_ref())
         .expect("upsert session");
-    let collections = cassie.referential_write_collections(&request.statement.table);
+    let table = &request.statement.table;
+    let tables = || cassie.referential_write_collections(table);
     let identity = session.with_row_admission_owner(None, controls, Ok)?;
     let owner = session.transaction_unique_owner_id();
     let waits = &cassie.transaction_unique_waits;
@@ -216,9 +217,7 @@ pub(super) fn execute(request: UpsertRequest<'_>) -> Result<QueryResult, QueryEr
         keys: None,
     };
     loop {
-        let attempt = cassie
-            .midge
-            .with_collection_write_gates(&collections, || pending.attempt())?;
+        let attempt = cassie.with_statement_write_gates(tables, controls, || pending.attempt())?;
         match attempt {
             Attempt::Published(result) => return Ok(result),
             Attempt::Blocked(blocked) => {

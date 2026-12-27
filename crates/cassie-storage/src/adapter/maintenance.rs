@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "replay-benchmark-observation")]
 use super::native_metrics::HashCommitStage;
-use super::transactions::HashStageTransaction;
+use super::transactions::{ExpectedStorageValue, HashStageTransaction};
 use super::verification::{BufferedSqlHashFinish, HashDebtCleanup, HashRefreshError};
 
 use super::{
@@ -73,6 +73,39 @@ impl Midge {
             COLUMN_BATCH_ARTIFACT,
             target_generation,
         )
+    }
+
+    /// Records what a write of rows leaves to rebuild after its commit.
+    ///
+    /// A buffered native write of a table that has no column index, and no
+    /// column debt from before, records none. An index that is built at the same
+    /// time is published only for the generation that it was built from.
+    pub(super) fn record_row_write_debt_in_tx(
+        tx: &mut crate::adapter::AdapterTransaction,
+        collection: &str,
+        generation: u64,
+        (has_column_index, commit): (bool, cntryl_midge::WriteOptions),
+    ) -> Result<(), CassieError> {
+        let native_buffered =
+            tx.publishes_natively() && commit.policy() == cntryl_midge::DurabilityPolicy::Buffered;
+        let column_debt = Self::maintenance_debt_key(collection, COLUMN_BATCH_ARTIFACT);
+        if native_buffered
+            && !has_column_index
+            && tx.get(&column_debt).map_err(CassieError::from)?.is_none()
+        {
+            // Checked with the other expected values, so that it does not make
+            // Midge check every row of a large commit.
+            tx.assert_expected_value(column_debt, &ExpectedStorageValue::Missing)
+                .map_err(CassieError::from)?;
+        } else {
+            Self::record_column_batch_maintenance_debt_in_tx(tx, collection, generation)?;
+        }
+        Self::record_projection_hash_maintenance_debt_in_tx(tx, collection, generation)?;
+        let root = Self::root_hash_key(collection);
+        if native_buffered && tx.get(&root).map_err(CassieError::from)?.is_some() {
+            tx.delete(root).map_err(CassieError::from)?;
+        }
+        Ok(())
     }
 
     pub(super) fn record_projection_hash_maintenance_debt_in_tx(
@@ -212,7 +245,12 @@ impl Midge {
             )?;
             return Err(error);
         }
-        self.clear_maintenance_debt(collection, COLUMN_BATCH_ARTIFACT, target_generation)
+        self.clear_maintenance_debt_inner(
+            collection,
+            COLUMN_BATCH_ARTIFACT,
+            target_generation,
+            true,
+        )
     }
 
     pub(super) fn complete_projection_hash_maintenance(
@@ -317,7 +355,9 @@ impl Midge {
             #[cfg(test)]
             tests::pause_after_debt_read();
             #[cfg(feature = "replay-benchmark-observation")]
-            super::native_metrics::observe_empty_rollup_cleanup_skip();
+            if artifact == ROLLUP_ARTIFACT {
+                super::native_metrics::observe_empty_rollup_cleanup_skip();
+            }
             return Ok(());
         }
         #[cfg(test)]

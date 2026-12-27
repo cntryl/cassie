@@ -298,36 +298,31 @@ impl Cassie {
                 .map(|owner| owner.lock_catalog(&controls))
                 .transpose()?;
             let columns = self.copy_target_columns(&statement)?;
-            let collections = self.referential_write_collections(&statement.table);
+            let tables = || self.referential_write_collections(&statement.table);
             let mut phase = memory::CopyStagingPhase::new(&controls);
-            let result = self.midge.with_transaction_write_gates(
-                &collections,
-                true,
-                &controls.storage_request(),
-                || {
-                    if self.needs_copy_claim(session, &columns, claim.as_ref()) {
-                        return Ok(None);
-                    }
-                    let context = CopyRowsContext {
-                        session,
-                        statement: &statement,
-                        columns: &columns,
-                        cancellation,
-                        options,
-                        owner,
-                        publication: publication.as_ref(),
-                        controls: &controls,
-                    };
-                    let rows = if embeddings.is_some() {
-                        pending.clone()
-                    } else {
-                        pending.take()
-                    }
-                    .expect("COPY stages its rows once");
-                    self.stage_and_apply_copy_rows(rows, &context, &mut phase)
-                        .map(Some)
-                },
-            );
+            let result = self.with_statement_write_gates(tables, &controls, || {
+                if self.needs_copy_claim(session, &columns, claim.as_ref()) {
+                    return Ok(None);
+                }
+                let context = CopyRowsContext {
+                    session,
+                    statement: &statement,
+                    columns: &columns,
+                    cancellation,
+                    options,
+                    owner,
+                    publication: publication.as_ref(),
+                    controls: &controls,
+                };
+                let rows = if embeddings.is_some() {
+                    pending.clone()
+                } else {
+                    pending.take()
+                }
+                .expect("COPY stages its rows once");
+                self.stage_and_apply_copy_rows(rows, &context, &mut phase)
+                    .map(Some)
+            });
             if let (Err(_), Some(embeddings)) = (&result, &embeddings) {
                 drop(publication);
                 if embeddings.request_missing(self, Some(&controls))? {

@@ -6,7 +6,7 @@ use cassie_runtime::controls::test_pause::sleep::pause_next_query_at_sleep_entry
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::mpsc::{Receiver, SyncSender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 
 /// Shorter than the time after which a paused statement gives up by itself.
@@ -182,9 +182,12 @@ fn should_end_a_waiting_write_at_its_timeout_or_cancel_request() {
 }
 
 /// Holds the reader that sends `SELECT pg_sleep(0)` once it runs, if it starts within
-/// `HANDOVER`. Returns the sender that resumes it and whether it already runs.
-async fn next_reader(session: &mut WaitingSession) -> (SyncSender<()>, Option<Receiver<()>>) {
-    let (_pause, entered, resume) = pause_next_query_at_sleep_entry();
+/// `HANDOVER`. Returns the sender that resumes it and, while it
+/// is held back, what tells that it runs.
+async fn next_reader(
+    session: &mut WaitingSession,
+) -> (SyncSender<()>, Option<(impl Sized, Receiver<()>)>) {
+    let (pause, entered, resume) = pause_next_query_at_sleep_entry();
     session
         .send(vec![wire::simple_query_frame("SELECT pg_sleep(0)")])
         .await;
@@ -194,7 +197,7 @@ async fn next_reader(session: &mut WaitingSession) -> (SyncSender<()>, Option<Re
     })
     .await
     .expect("observer task");
-    (resume, (!started).then_some(entered))
+    (resume, (!started).then_some((pause, entered)))
 }
 
 /// Readers hand the catalog lock to each other without a gap. The commit of a schema
@@ -213,23 +216,26 @@ fn should_commit_a_schema_change_beside_statements_that_never_pause() {
         for _ in 0..4 {
             readers.push(session(addr, &[]).await);
         }
-        let mut readers = readers.into_iter();
-        let mut running = readers.next().expect("first reader");
-        let mut resume = pause(&mut running, "SELECT pg_sleep(0)").await;
-        let mut probe = session(addr, &[]).await;
+        let mut resume = pause(&mut readers[0], "SELECT pg_sleep(0)").await;
         migration
             .send(vec![wire::simple_query_frame("COMMIT")])
             .await;
-        // These are answered after the server has taken up the COMMIT sent before them.
+        // These are answered after the server has taken up the COMMIT sent before them,
+        // so that the COMMIT does not take the pause meant for a reader.
+        let mut probe = session(addr, &[]).await;
         probe.run("SELECT 1").await;
         probe.run("SELECT 1").await;
+        let commit = tokio::spawn(async move { migration.answer().await });
 
         // Act: each reader starts before the one before it ends, unless it is held back.
-        for mut next in readers {
-            let (next_resume, entered) = next_reader(&mut next).await;
+        let started = Instant::now();
+        let mut running = 0;
+        while !commit.is_finished() && started.elapsed() < WHILE_PAUSED {
+            let next = (running + 1) % readers.len();
+            let (next_resume, entered) = next_reader(&mut readers[next]).await;
             resume.send(()).expect("resume a reader");
-            running.answer().await;
-            if let Some(entered) = entered {
+            readers[running].answer().await;
+            if let Some((_pause, entered)) = entered {
                 tokio::task::spawn_blocking(move || entered.recv_timeout(Duration::from_secs(9)))
                     .await
                     .expect("observer task")
@@ -238,11 +244,10 @@ fn should_commit_a_schema_change_beside_statements_that_never_pause() {
             running = next;
             resume = next_resume;
         }
-        let committed = tokio::time::timeout(Duration::from_secs(2), migration.answer())
-            .await
-            .ok();
+        let committed = commit.is_finished();
         resume.send(()).expect("resume the last reader");
-        running.answer().await;
+        readers[running].answer().await;
+        let committed = if committed { commit.await.ok() } else { None };
         state(committed.as_ref())
     };
 

@@ -50,10 +50,9 @@ impl Cassie {
         if let Some(session) = session {
             session.ensure_transaction_writable()?;
         }
-        let collections = self.referential_write_collections(collection);
         let requests = super::embedding_requests::EmbeddingRequests::for_write(self, collection);
         let Some(requests) = requests else {
-            return self.midge.with_collection_write_gates(&collections, || {
+            return self.with_row_write_gates(collection, || {
                 self.write_document_for_session_with_held_collection_gates(
                     session, collection, request,
                 )
@@ -61,7 +60,7 @@ impl Cassie {
         };
         let controls = crate::midge::adapter::PublicationControlScope::current_query_controls();
         loop {
-            let result = self.midge.with_collection_write_gates(&collections, || {
+            let result = self.with_row_write_gates(collection, || {
                 self.write_document_for_session_with_held_collection_gates(
                     session,
                     collection,
@@ -289,8 +288,7 @@ impl Cassie {
             &self.runtime.limits(),
             cancellation,
         );
-        let collections = self.referential_write_collections(collection);
-        self.midge.with_collection_write_gates(&collections, || {
+        self.with_row_write_gates(collection, || {
             self.delete_document_for_session_with_held_collection_gates(
                 session,
                 collection,
@@ -324,8 +322,7 @@ impl Cassie {
             let claim = self.claim_unsessioned_rows(collection, || {
                 std::collections::BTreeSet::from([id.to_owned()])
             })?;
-            let collections = self.referential_write_collections(collection);
-            let deleted = self.midge.with_collection_write_gates(&collections, || {
+            let deleted = self.with_row_write_gates(collection, || {
                 controlled::check_document_cancellation(Some(cancellation))?;
                 if self.needs_row_claim(claim.as_ref()) {
                     return Ok(None);

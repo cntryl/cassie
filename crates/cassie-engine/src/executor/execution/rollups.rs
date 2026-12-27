@@ -22,6 +22,7 @@ use cassie_runtime::QueryResult;
 use cassie_storage::adapter::check_rollup_maintenance_failure_point;
 use cassie_storage::adapter::documents::RollupSourceChangeReport;
 use cassie_storage::adapter::time_series_indexes::RollupSourceRead;
+use cassie_storage::adapter::QueryStorageRequest;
 
 #[path = "rollups/bounded.rs"]
 mod bounded;
@@ -50,11 +51,12 @@ pub(super) fn create_rollup(
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
     let output_collection = crate::catalog::output_collection_name(&statement.name);
-    cassie
-        .midge
-        .with_collection_gates(std::slice::from_ref(&output_collection), || {
-            create_rollup_gated(cassie, statement, user_functions, controls)
-        })
+    cassie.midge.with_transaction_write_gates(
+        std::slice::from_ref(&output_collection),
+        false,
+        &controls.storage_request(),
+        || create_rollup_gated(cassie, statement, user_functions, controls),
+    )
 }
 
 fn create_rollup_gated(
@@ -81,10 +83,8 @@ fn create_rollup_gated(
     ensure_source_generation(cassie, &meta, &source)?;
 
     let output = empty_command("CREATE ROLLUP", controls)?;
-    cassie
-        .midge
-        .put_rollup(&meta)
-        .map_err(|error| QueryError::General(error.to_string()))?;
+    controls.check_interruption()?;
+    source.publish_building(&meta)?;
     cassie.catalog.register_rollup(meta.clone());
     if let Err(error) = publish_rollup_rows(cassie, meta.clone(), rows, &source, None, controls) {
         if let Err(cleanup_error) = drop_rollup_data(cassie, &meta.name, false) {
@@ -286,11 +286,14 @@ pub(super) fn refresh_rollups_for_source(
             let _ = sync_rollup_debt_catalog(cassie, source);
         }
         Err(error) => {
-            let storage_error = cassie_storage::StorageError::Execution(error.to_string());
-            let _ =
+            let _ = if let Some(read) = &source_read {
+                read.record_failure()
+            } else {
+                let storage_error = cassie_storage::StorageError::Execution(error.to_string());
                 cassie
                     .midge
-                    .record_rollup_maintenance_failure(source, generation, &storage_error);
+                    .record_rollup_maintenance_failure(source, generation, &storage_error)
+            };
             let _ = sync_rollup_debt_catalog(cassie, source);
         }
     }

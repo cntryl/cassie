@@ -172,6 +172,18 @@ impl Midge {
     ///
     /// Returns an error when validation, storage, or execution fails.
     pub fn put_rollup(&self, metadata: &RollupMeta) -> Result<(), CassieError> {
+        self.validate_rollup_metadata(metadata)?;
+        let (_, key, value) = self.rollup_data_write(metadata)?;
+        let mut tx = self.begin_data_rw_tx_for(&metadata.source_collection)?;
+        tx.put(key, value, None).map_err(CassieError::from)?;
+        tx.commit(self.write_options_buffered())
+            .map_err(CassieError::from)
+    }
+
+    pub(super) fn validate_rollup_metadata(
+        &self,
+        metadata: &RollupMeta,
+    ) -> Result<(), CassieError> {
         let expressions = metadata
             .group_keys
             .iter()
@@ -188,19 +200,15 @@ impl Midge {
             &metadata.bucket_expr,
             expressions,
         )?;
-        self.require_definition_version(metadata.definition_semantics_version)?;
+        self.require_definition_version(metadata.definition_semantics_version)
+    }
+
+    pub(super) fn canonical_rollup_metadata(&self, metadata: &RollupMeta) -> RollupMeta {
         let mut metadata = metadata.clone();
         metadata.name = self.canonical_collection_name(&metadata.name);
         metadata.source_collection = self.canonical_collection_name(&metadata.source_collection);
         metadata.output_collection = self.canonical_collection_name(&metadata.output_collection);
-        let mut tx = self.begin_data_rw_tx_for(&metadata.source_collection)?;
-        let value =
-            serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))?;
-        tx.put(Self::rollup_key(&metadata.name), value, None)
-            .map_err(CassieError::from)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
-        Ok(())
+        metadata
     }
 
     ///
@@ -210,10 +218,7 @@ impl Midge {
         &self,
         metadata: &RollupMeta,
     ) -> Result<(String, Vec<u8>, Vec<u8>), CassieError> {
-        let mut metadata = metadata.clone();
-        metadata.name = self.canonical_collection_name(&metadata.name);
-        metadata.source_collection = self.canonical_collection_name(&metadata.source_collection);
-        metadata.output_collection = self.canonical_collection_name(&metadata.output_collection);
+        let metadata = self.canonical_rollup_metadata(metadata);
         let database = crate::catalog::relation_database_name(&metadata.source_collection)
             .unwrap_or_else(|| self.default_database.clone());
         let value =

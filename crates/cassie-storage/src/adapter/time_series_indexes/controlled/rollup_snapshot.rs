@@ -5,7 +5,7 @@ use super::{
     StorageRequestContext,
 };
 use crate::adapter::key_encoding;
-use crate::adapter::maintenance::ROLLUP_ARTIFACT;
+use crate::adapter::maintenance::{MaintenanceDebt, ROLLUP_ARTIFACT};
 use crate::adapter::{
     AdapterTransaction, CassieError, DocumentWriteBatchOptions, Midge, TransactionMode,
 };
@@ -65,7 +65,7 @@ impl Midge {
         else {
             return Ok(false);
         };
-        rollup_matches(&tx, meta)
+        rollup_matches(self, &tx, meta)
     }
 }
 
@@ -84,7 +84,7 @@ impl RollupSourceRead<'_> {
     /// # Errors
     /// Returns an error if the stored definition cannot be read or decoded.
     pub fn matches_rollup(&self, meta: &RollupMeta) -> Result<bool, CassieError> {
-        rollup_matches(&self.tx, meta)
+        rollup_matches(self.midge, &self.tx, meta)
     }
 
     /// Reads the prior count from this rollup's row-store output in the pinned view.
@@ -185,6 +185,21 @@ impl RollupSourceRead<'_> {
         Ok(())
     }
 
+    /// Publishes the Building definition before replacing any output.
+    /// # Errors
+    /// Returns an error if the pinned source or previous definition changed.
+    pub fn publish_building(&self, meta: &RollupMeta) -> Result<(), CassieError> {
+        self.midge.validate_rollup_metadata(meta)?;
+        let (_, key, value) = self.midge.rollup_data_write(meta)?;
+        let mut tx = self.begin_asserted_source_write()?;
+        let (key, previous) = self.value(key)?;
+        tx.assert_value(key.clone(), previous)
+            .map_err(CassieError::from)?;
+        tx.put(key, value, None).map_err(CassieError::from)?;
+        tx.commit(self.midge.write_options_buffered())
+            .map_err(CassieError::from)
+    }
+
     /// Retires exactly the observed debt after every affected rollup published.
     /// # Errors
     /// Returns an error when an assertion failed or the cleanup could not commit.
@@ -193,15 +208,39 @@ impl RollupSourceRead<'_> {
         if self.value(debt_key.clone())?.1.is_none() {
             return Ok(());
         }
+        let mut tx = self.begin_asserted_source_write()?;
+        tx.delete(debt_key).map_err(CassieError::from)?;
+        tx.commit(self.midge.write_options_buffered())
+            .map_err(CassieError::from)
+    }
+
+    /// Records a retry only while this refresh still owns the observed source debt.
+    /// # Errors
+    /// Returns an error if an assertion fails or the record cannot be committed.
+    pub fn record_failure(&self) -> Result<(), CassieError> {
+        let (key, previous) =
+            self.value(Midge::maintenance_debt_key(&self.source, ROLLUP_ARTIFACT))?;
+        let debt = MaintenanceDebt::failure(
+            &self.source,
+            ROLLUP_ARTIFACT,
+            self.generation,
+            previous.as_deref(),
+        );
+        let mut tx = self.begin_asserted_source_write()?;
+        tx.put(key, serde_json::to_vec(&debt)?, None)
+            .map_err(CassieError::from)?;
+        tx.commit(self.midge.write_options_buffered())
+            .map_err(CassieError::from)
+    }
+
+    fn begin_asserted_source_write(&self) -> Result<AdapterTransaction, CassieError> {
         let mut tx = self
             .midge
             .begin_raw_database_adapter_tx(&self.database, TransactionMode::ReadWrite)?;
         for (key, value) in self.source_values()? {
             tx.assert_value(key, value).map_err(CassieError::from)?;
         }
-        tx.delete(debt_key).map_err(CassieError::from)?;
-        tx.commit(self.midge.write_options_buffered())
-            .map_err(CassieError::from)
+        Ok(tx)
     }
 
     fn source_values(&self) -> Result<[ExpectedDataValue; 5], CassieError> {
@@ -224,7 +263,12 @@ impl RollupSourceRead<'_> {
     }
 }
 
-fn rollup_matches(tx: &AdapterTransaction, meta: &RollupMeta) -> Result<bool, CassieError> {
+fn rollup_matches(
+    midge: &Midge,
+    tx: &AdapterTransaction,
+    meta: &RollupMeta,
+) -> Result<bool, CassieError> {
+    let meta = midge.canonical_rollup_metadata(meta);
     let Some(raw) = tx
         .get(&Midge::rollup_key(&meta.name))
         .map_err(CassieError::from)?
@@ -233,5 +277,5 @@ fn rollup_matches(tx: &AdapterTransaction, meta: &RollupMeta) -> Result<bool, Ca
     };
     let stored: RollupMeta = serde_json::from_slice(&raw)
         .map_err(|error| CassieError::Parse(format!("invalid rollup definition: {error}")))?;
-    Ok(stored == *meta)
+    Ok(stored == meta)
 }

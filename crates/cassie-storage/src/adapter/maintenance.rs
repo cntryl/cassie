@@ -74,6 +74,25 @@ impl MaintenanceDebt {
             last_error: None,
         }
     }
+
+    pub(super) fn failure(
+        collection: &str,
+        artifact: &str,
+        target_generation: u64,
+        previous: Option<&[u8]>,
+    ) -> Self {
+        let retry_count = previous
+            .and_then(|raw| serde_json::from_slice::<Self>(raw).ok())
+            .filter(|debt| debt.target_generation == target_generation)
+            .map_or(1, |debt| debt.retry_count.saturating_add(1));
+        Self {
+            collection: collection.to_owned(),
+            artifact: artifact.to_owned(),
+            target_generation,
+            retry_count,
+            last_error: Some(format!("{artifact} maintenance failed (details redacted)")),
+        }
+    }
 }
 
 impl Midge {
@@ -450,18 +469,12 @@ impl Midge {
         };
         let key = Self::maintenance_debt_key(&collection, artifact);
         let previous = tx.get(&key).map_err(CassieError::from)?;
-        let retry_count = previous
-            .as_deref()
-            .and_then(|raw| serde_json::from_slice::<MaintenanceDebt>(raw).ok())
-            .filter(|debt| debt.target_generation == target_generation)
-            .map_or(1, |debt| debt.retry_count.saturating_add(1));
-        let debt = MaintenanceDebt {
-            collection: collection.clone(),
-            artifact: artifact.to_string(),
+        let debt = MaintenanceDebt::failure(
+            &collection,
+            artifact,
             target_generation,
-            retry_count,
-            last_error: Some(format!("{artifact} maintenance failed (details redacted)")),
-        };
+            previous.as_deref(),
+        );
         #[cfg(test)]
         tests::pause_after_debt_read();
         let mut tx = tx.with_hash_stage(

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_storage::adapter::time_series_indexes::RollupSourceRead;
-use cassie_storage::adapter::{DocumentWriteBatchOptions, DocumentWriteOp};
+use cassie_storage::adapter::{DocumentWriteBatchOptions, DocumentWriteOp, QueryStorageRequest};
 
 use super::{
     aggregate_data_type, create_rollup_collection, ensure_current_rollup_format, matching, now_ms,
@@ -43,11 +43,12 @@ pub(super) fn publish_rollup_rows(
     let output_collection = meta.output_collection.clone();
     // Gate only the output. Source writes must keep committing while a
     // publication is in flight; the generation checks mark it stale instead.
-    cassie
-        .midge
-        .with_collection_gates(std::slice::from_ref(&output_collection), || {
-            publish_rollup_rows_gated(cassie, meta, rows, source, refresh_functions, controls)
-        })
+    cassie.midge.with_transaction_write_gates(
+        std::slice::from_ref(&output_collection),
+        false,
+        &controls.storage_request(),
+        || publish_rollup_rows_gated(cassie, meta, rows, source, refresh_functions, controls),
+    )
 }
 
 fn publish_rollup_rows_gated(
@@ -72,6 +73,7 @@ fn publish_rollup_rows_gated(
     ensure_source_generation(cassie, &meta, source)?;
     // Compare the stored definition before changing its derived types. An
     // ALTER COLUMN can change the aggregate result without changing its SQL.
+    // CREATE has already published its fenced Building definition.
     if let Some(user_functions) = refresh_functions {
         let schema = cassie
             .midge
@@ -82,17 +84,16 @@ fn publish_rollup_rows_gated(
                 .ok_or_else(|| QueryError::General("invalid rollup aggregate".into()))?;
             aggregate.data_type = aggregate_data_type(&schema, &function, user_functions);
         }
+        meta.state = RollupState::Building;
+        controls.check_interruption()?;
+        source.publish_building(&meta)?;
+        cassie.catalog.register_rollup(meta.clone());
     }
-    meta.state = RollupState::Building;
-    cassie
-        .midge
-        .put_rollup(&meta)
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    cassie.catalog.register_rollup(meta.clone());
 
     let building = meta.clone();
     let source_generation = source.generation();
     crate::executor::pause_before_rollup_output_replace(&meta.name, source_generation);
+    controls.check_interruption()?;
     create_rollup_collection(cassie, &meta)?;
     crate::executor::pause_before_rollup_ready_metadata(&meta.name, source_generation);
     let generation_after_publication = cassie

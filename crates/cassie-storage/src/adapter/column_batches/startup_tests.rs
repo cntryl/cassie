@@ -382,10 +382,10 @@ fn should_leave_a_column_index_unused_if_the_authoritative_row_cannot_be_repaire
 
     // Assert
     assert!(startup.is_ok());
-    assert_eq!(
+    assert!(matches!(
         unused,
         Some(super::ColumnBatchScanFallbackReason::MaintenancePending)
-    );
+    ));
     assert!(fixture
         .midge
         .has_column_batch_maintenance_debt(&fixture.index.collection)

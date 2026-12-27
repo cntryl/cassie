@@ -19,6 +19,9 @@ pub enum JsonFunction {
     ArrayLength(bool),
     Exists(bool),
     SqlExists,
+    SqlValue,
+    SqlQuery,
+    IsJson,
     SqlInput,
     ObjectKeys(bool),
     BuildObject(bool),
@@ -100,6 +103,24 @@ pub(super) const FUNCTIONS: &[ScalarFunction] = &[
         3,
     ),
     function(
+        "_cassie_json_value",
+        JsonFunction::SqlValue,
+        FunctionReturnType::Text,
+        7,
+    ),
+    function(
+        "_cassie_json_query",
+        JsonFunction::SqlQuery,
+        FunctionReturnType::Jsonb,
+        7,
+    ),
+    function(
+        "_cassie_is_json",
+        JsonFunction::IsJson,
+        FunctionReturnType::Boolean,
+        3,
+    ),
+    function(
         "_cassie_json_input",
         JsonFunction::SqlInput,
         FunctionReturnType::Json,
@@ -167,6 +188,7 @@ pub(super) const FUNCTIONS: &[ScalarFunction] = &[
         true,
         false,
     ),
+    constructor("array_to_json", JsonFunction::ToJson(false), false, true),
     constructor("to_json", JsonFunction::ToJson(false), false, true),
     constructor("to_jsonb", JsonFunction::ToJson(true), true, true),
     ScalarFunction {
@@ -383,6 +405,8 @@ pub const fn inputs(kind: JsonFunction) -> Option<&'static [i32]> {
         JsonFunction::Exists(_) => Some(&[3802, 1009]),
         JsonFunction::VariadicArray => Some(&[1009]),
         JsonFunction::SqlExists => Some(&[3802, 4072, 25]),
+        JsonFunction::SqlValue => Some(&[3802, 4072, 25, 25, 25, 25, 25]),
+        JsonFunction::SqlQuery => Some(&[3802, 4072, 25, 25, 3802, 25, 3802]),
         JsonFunction::SqlInput => Some(&[25, 16]),
         JsonFunction::ObjectKeys(true) => Some(&[3802]),
         JsonFunction::Set | JsonFunction::Insert => Some(&[3802, 1009, 3802, 16]),
@@ -401,6 +425,7 @@ pub const fn inputs(kind: JsonFunction) -> Option<&'static [i32]> {
         | JsonFunction::BuildArray(_)
         | JsonFunction::ToJson(_)
         | JsonFunction::RowToJson
+        | JsonFunction::IsJson
         | JsonFunction::ExtractPath { .. } => None,
     }
 }

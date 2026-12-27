@@ -162,6 +162,15 @@ fn parse_session_characteristics(
     {
         ["read", "only"] => ("default_transaction_read_only", "on"),
         ["read", "write"] => ("default_transaction_read_only", "off"),
+        ["isolation", "level", "read", "uncommitted"] => {
+            ("default_transaction_isolation", "read uncommitted")
+        }
+        ["isolation", "level", "read", "committed"] => {
+            ("default_transaction_isolation", "read committed")
+        }
+        ["isolation", "level", "repeatable", "read"] => {
+            ("default_transaction_isolation", "repeatable read")
+        }
         ["deferrable"] => ("default_transaction_deferrable", "on"),
         ["not", "deferrable"] => ("default_transaction_deferrable", "off"),
         _ => {

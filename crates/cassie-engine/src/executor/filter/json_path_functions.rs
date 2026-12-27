@@ -6,6 +6,9 @@ use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, decoded_document_bytes, mul, serialized_json_bytes};
 use cassie_runtime::CassieError;
 
+#[path = "json_path_sql.rs"]
+mod sql_functions;
+
 #[cfg(test)]
 #[path = "json_path_raw_function_tests.rs"]
 mod raw_function_tests;
@@ -38,6 +41,10 @@ pub(super) fn evaluate(
             | JsonFunction::PathQueryArrayTz
             | JsonFunction::PathQueryFirstTz),
         ) => Some(path_function(kind, args, controls, owner)),
+        FunctionId::Json(kind @ (JsonFunction::SqlValue | JsonFunction::SqlQuery)) => {
+            Some(sql_functions::evaluate(kind, args, controls))
+        }
+        FunctionId::Json(JsonFunction::IsJson) => Some(sql_functions::is_json(args, controls)),
         FunctionId::Json(JsonFunction::SqlExists) => Some(sql_json_exists(args, controls)),
         _ => None,
     }

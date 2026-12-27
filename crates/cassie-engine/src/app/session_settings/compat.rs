@@ -55,8 +55,30 @@ pub(super) fn canonical(name: &str, value: &str) -> Option<Result<String, Cassie
             }
         }
         "client_encoding" => client_encoding(trimmed),
+        "default_transaction_isolation" => match trimmed.to_ascii_lowercase().as_str() {
+            level @ ("read uncommitted" | "read committed" | "repeatable read") => {
+                Ok(level.to_string())
+            }
+            "serializable" => Err(CassieError::Unsupported(
+                "SERIALIZABLE transaction isolation is unsupported".to_string(),
+            )),
+            _ => Err(invalid(name, trimmed)),
+        },
+        // The ranges of pgvector.
+        "hnsw.ef_search" => integer_within(name, trimmed, 1_000),
+        "ivfflat.probes" => integer_within(name, trimmed, 32_768),
         _ => return None,
     })
+}
+
+fn integer_within(name: &str, value: &str, highest: i64) -> Result<String, CassieError> {
+    let number = value.parse::<i64>().map_err(|_| invalid(name, value))?;
+    if (1..=highest).contains(&number) {
+        return Ok(number.to_string());
+    }
+    Err(CassieError::InvalidParameterValue(format!(
+        "{number} is outside the valid range for parameter \"{name}\" (1 .. {highest})"
+    )))
 }
 
 /// Parses a timeout in PostgreSQL's millisecond unit syntax.

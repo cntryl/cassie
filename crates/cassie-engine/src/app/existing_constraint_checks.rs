@@ -115,6 +115,10 @@ impl Cassie {
                             table: collection.to_string(),
                             column: constraint.field.clone(),
                             constraint: constraint.unique_constraint_name(collection),
+                            detail: Some(format!(
+                                "{} is duplicated.",
+                                cassie_runtime::key_text(&constraint.field, &[value])
+                            )),
                         });
                     }
                 }

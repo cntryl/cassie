@@ -291,8 +291,11 @@ pub(super) fn append_row_description_frame(
     for (index, column) in columns.iter().enumerate() {
         payload.extend_from_slice(column.name.as_bytes());
         payload.push(0);
-        payload.extend_from_slice(&0_i32.to_be_bytes());
-        payload.extend_from_slice(&0_i16.to_be_bytes());
+        let (table, number) = column
+            .origin
+            .map_or((0, 0), |origin| (origin.table, origin.number));
+        payload.extend_from_slice(&table.to_be_bytes());
+        payload.extend_from_slice(&number.to_be_bytes());
         payload.extend_from_slice(
             &i32::try_from(column.type_oid)
                 .map_err(|_| {

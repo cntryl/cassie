@@ -71,10 +71,12 @@ impl From<crate::StorageError> for CassieError {
                 table,
                 column,
                 constraint,
+                detail,
             } => Self::UniqueViolation {
                 table,
                 column,
                 constraint,
+                detail,
             },
             StorageError::Transaction { kind, message } => Self::Transaction {
                 kind: kind.into(),

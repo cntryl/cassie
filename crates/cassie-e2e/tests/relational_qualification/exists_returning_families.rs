@@ -185,7 +185,7 @@ fn should_check_fresh_insert_uniqueness_between_candidates() {
 
     // Assert
     assert!(
-        matches!(same_command, Err(CassieError::UniqueViolation { ref table, ref column, ref constraint })
+        matches!(same_command, Err(CassieError::UniqueViolation { ref table, ref column, ref constraint, .. })
             if table == "postgres.public.authority_target" && column == "code" && constraint == "authority_target_code_key"),
         "same-command duplicates retain fresh constraint authority: {same_command:?}"
     );
@@ -217,7 +217,7 @@ fn should_report_the_named_unique_constraint_before_returning() {
 
     // Assert
     assert!(
-        matches!(error, Err(CassieError::UniqueViolation { ref table, ref column, ref constraint })
+        matches!(error, Err(CassieError::UniqueViolation { ref table, ref column, ref constraint, .. })
             if table == "postgres.public.authority_named" && column == "code" && constraint == "named_rule"),
         "named constraint must precede the RETURNING error: {error:?}"
     );
@@ -260,7 +260,7 @@ fn should_check_fresh_insert_uniqueness_before_reached_returning_error() {
 
     // Assert
     assert!(
-        matches!(duplicate, Err(CassieError::UniqueViolation { ref table, ref column, ref constraint })
+        matches!(duplicate, Err(CassieError::UniqueViolation { ref table, ref column, ref constraint, .. })
             if table == "postgres.public.authority_target" && column == "code" && constraint == "authority_target_code_key"),
         "fresh preparation must report the earlier exact UNIQUE error: {duplicate:?}"
     );

@@ -214,3 +214,23 @@ fn should_accept_rows_from_around_a_function_in_from() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2555.
+#[test]
+fn should_accept_rows_from_around_a_function_without_definitions() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT * FROM ROWS FROM (generate_series(1,2)) WITH ORDINALITY AS g(a, b)")
+            .returns(&["1|1", "2|2"]),
+        sql("SELECT a.x FROM ROWS FROM (unnest(ARRAY[3,4])) AS a(x)").returns(&["3", "4"]),
+        // Cassie does not join the rows of several functions.
+        sql("SELECT * FROM ROWS FROM (generate_series(1,2), generate_series(1,3))").fails("0A000"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

@@ -9,6 +9,9 @@ pub fn error_class(error: &CassieError) -> &'static str {
         CassieError::NotNullViolation { .. } => "not_null_violation",
         CassieError::UniqueViolation { .. } => "unique_violation",
         CassieError::Diagnostic(error) if error.sql_state == "23505" => "unique_violation",
+        CassieError::Diagnostic(error) if matches!(error.sql_state, "23001" | "23503") => {
+            "foreign_key_violation"
+        }
         CassieError::CheckViolation { .. } => "check_violation",
         CassieError::ForeignKeyViolation { .. } => "foreign_key_violation",
         CassieError::ArrayInput(_) => "array_input",

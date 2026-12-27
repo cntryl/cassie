@@ -9,8 +9,10 @@ pub mod error;
 pub mod memory;
 pub mod request;
 pub mod result;
-pub use column::{ColumnMeta, EnumColumn};
-pub use diagnostic::{CassieErrorDescriptor, DiagnosticError};
+pub use column::{ColumnMeta, ColumnOrigin, EnumColumn};
+pub use diagnostic::{
+    key_text, row_key_text, CassieErrorDescriptor, DiagnosticError, ViolatedConstraint,
+};
 pub use error::{
     error_class, CassieError, CatalogObjectKind, RetryableStorageError, StorageRetryKind,
 };

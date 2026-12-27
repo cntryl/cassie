@@ -22,6 +22,7 @@ pub fn seeded_fixture() -> Fixture {
 
 pub fn column(name: &str, boolean: bool) -> ColumnMeta {
     ColumnMeta {
+        origin: None,
         name: name.into(),
         data_type: if boolean { "boolean" } else { "bigint" }.into(),
         type_oid: if boolean { 16 } else { 20 },

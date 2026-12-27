@@ -161,3 +161,37 @@ fn should_create_a_table_with_select_into() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2580. The answers are those of `PostgreSQL` 19.
+#[test]
+fn should_choose_the_result_of_json_functions_for_each_behavior() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT JSON_VALUE('{\"a\":\"x\"}'::jsonb, '$.a' RETURNING int)").returns(&["NULL"]),
+        sql("SELECT JSON_VALUE('{\"a\":\"x\"}'::jsonb, '$.a' RETURNING int ERROR ON ERROR)")
+            .fails("22P02"),
+        sql("SELECT JSON_VALUE('{\"a\":\"x\"}'::jsonb, '$.a' RETURNING int DEFAULT 3 ON ERROR)")
+            .returns(&["3"]),
+        sql("SELECT JSON_VALUE('{\"a\":true}', '$.a'), JSON_VALUE('{\"a\":null}', '$.a')")
+            .returns(&["t|NULL"]),
+        sql("SELECT JSON_VALUE('[1,2]'::jsonb, '$[*]' ERROR ON ERROR)").fails("22034"),
+        sql("SELECT JSON_QUERY('[1,2]'::jsonb, '$[*]'), JSON_QUERY('[1,2]'::jsonb, '$[*]' WITH WRAPPER), JSON_QUERY('[1]'::jsonb, '$[*]' WITH CONDITIONAL WRAPPER)")
+            .returns(&["NULL|[1, 2]|1"]),
+        sql("SELECT JSON_QUERY('[1,2]'::jsonb, '$[*]' ERROR ON ERROR)").fails("22034"),
+        sql("SELECT JSON_QUERY('{}'::jsonb, '$.z' EMPTY OBJECT ON EMPTY), JSON_QUERY('{}'::jsonb, '$.z' DEFAULT '[9]' ON EMPTY)")
+            .returns(&["{}|[9]"]),
+        sql("SELECT JSON_VALUE(NULL::jsonb, '$.a'), JSON_QUERY(NULL::jsonb, '$')")
+            .returns(&["NULL|NULL"]),
+        sql("SELECT '{\"a\":1,\"a\":2}' IS JSON WITH UNIQUE KEYS, '{\"a\":1,\"a\":2}' IS JSON OBJECT, '{\"a\":1}'::jsonb IS JSON OBJECT, '[1]' IS NOT JSON ARRAY")
+            .returns(&["f|t|t|f"]),
+        sql("SELECT count(*) FROM (VALUES ('1'),('x'),(NULL)) t(v) WHERE v IS JSON")
+            .returns(&["1"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

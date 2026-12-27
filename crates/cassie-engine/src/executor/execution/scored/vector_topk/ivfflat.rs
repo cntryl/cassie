@@ -29,8 +29,11 @@ pub(super) fn execute_ivfflat_vector_top_k(
         cassie.runtime.record_ivfflat_fallback("unsupported-sort");
         return Ok(None);
     }
-    let (manifest_generation, training, membership_count, manifest_reads, manifest_memory) =
+    let (manifest_generation, mut training, membership_count, manifest_reads, manifest_memory) =
         snapshot.into_parts();
+    if let Some(probes) = session.and_then(CassieSession::chosen_probes) {
+        training.probes = probes;
+    }
     let started_at = Instant::now();
     let normalized_query = crate::vector::normalize(&spec.query)
         .map_or_else(|| spec.query.clone(), |normalized| normalized.values);

@@ -62,6 +62,11 @@ pub(crate) const SETTINGS: &[SettingSpec] = &[
         kind: SettingKind::Mutable,
     },
     SettingSpec {
+        name: "default_transaction_isolation",
+        default: "read committed",
+        kind: SettingKind::Mutable,
+    },
+    SettingSpec {
         name: "default_transaction_read_only",
         default: "off",
         kind: SettingKind::Mutable,
@@ -75,6 +80,11 @@ pub(crate) const SETTINGS: &[SettingSpec] = &[
         name: "extra_float_digits",
         default: "3",
         kind: SettingKind::Fixed,
+    },
+    SettingSpec {
+        name: "hnsw.ef_search",
+        default: "40",
+        kind: SettingKind::Mutable,
     },
     SettingSpec {
         name: "idle_in_transaction_session_timeout",
@@ -97,6 +107,11 @@ pub(crate) const SETTINGS: &[SettingSpec] = &[
         kind: SettingKind::Mutable,
     },
     SettingSpec {
+        name: "ivfflat.probes",
+        default: "1",
+        kind: SettingKind::Mutable,
+    },
+    SettingSpec {
         name: "jit",
         default: "off",
         kind: SettingKind::Fixed,
@@ -105,6 +120,11 @@ pub(crate) const SETTINGS: &[SettingSpec] = &[
         name: "lock_timeout",
         default: "0",
         kind: SettingKind::Mutable,
+    },
+    SettingSpec {
+        name: "max_identifier_length",
+        default: "63",
+        kind: SettingKind::Fixed,
     },
     SettingSpec {
         name: "synchronize_seqscans",
@@ -195,15 +215,17 @@ impl SessionSettings {
 
     pub(crate) fn reset(&mut self, name: &str) -> Result<String, CassieError> {
         let spec = find(name)?;
-        let value = self
-            .startup
-            .get(spec.name)
-            .map_or(spec.default, String::as_str)
-            .to_string();
-        if spec.kind == SettingKind::Mutable {
+        if let Some(value) = self.startup.get(spec.name) {
             self.mutable.insert(spec.name.to_string(), value.clone());
+            return Ok(value.clone());
         }
-        Ok(value)
+        self.mutable.remove(spec.name);
+        Ok(spec.default.to_string())
+    }
+
+    /// The number that was set for `name`, or `None` when it has its default.
+    pub(crate) fn chosen_number(&self, name: &str) -> Option<usize> {
+        self.mutable.get(name)?.parse().ok()
     }
 
     /// Restores one setting's value from an earlier snapshot.

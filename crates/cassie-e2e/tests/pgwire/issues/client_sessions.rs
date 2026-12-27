@@ -325,3 +325,46 @@ fn should_send_the_table_as_well_as_column_number_of_each_plain_column() {
         [vec![(table, 1), (table, 2), (0, 0)], vec![(table, 2)]]
     );
 }
+
+/// Refs #2596. `PostgreSQL` follows a column through a subquery, a WITH query
+/// and a join, and numbers it past a dropped column.
+#[test]
+fn should_follow_a_column_to_its_table_through_the_sources_of_a_query() {
+    // Arrange
+    let messages = vec![
+        query("CREATE TABLE ro (id INT PRIMARY KEY, gone INT, s TEXT)"),
+        query("ALTER TABLE ro DROP COLUMN gone"),
+        query("SELECT * FROM (SELECT s AS t, id FROM ro) q"),
+        query("WITH w AS (SELECT s FROM ro) SELECT s, upper(s) FROM w"),
+        query("SELECT a.*, b.s FROM ro a JOIN ro b ON a.id = b.id"),
+        query("SELECT s FROM ro UNION SELECT s FROM ro"),
+        query("INSERT INTO ro VALUES (1, 'x') RETURNING s, id + 1"),
+        query("SELECT s AS id, q.id AS s FROM (SELECT id AS s, s AS id FROM ro) q"),
+    ];
+
+    // Act
+    let answers = answers(messages);
+
+    // Assert
+    let numbers = (2..8)
+        .map(|answer: usize| {
+            answers[answer]
+                .iter()
+                .filter(|(tag, _)| *tag == b'T')
+                .flat_map(|(_, payload)| wire::parse_row_description(payload))
+                .map(|column| (column.table_oid > 0, column.attr_num))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        numbers,
+        [
+            vec![(true, 3), (true, 1)],
+            vec![(true, 3), (false, 0)],
+            vec![(true, 1), (true, 3), (true, 3)],
+            vec![(false, 0)],
+            vec![(true, 3), (false, 0)],
+            vec![(true, 1), (true, 3)],
+        ]
+    );
+}

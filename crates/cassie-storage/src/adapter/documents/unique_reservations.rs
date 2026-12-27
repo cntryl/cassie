@@ -75,7 +75,7 @@ impl Midge {
         for (key, descriptor) in next_targets {
             if let Some(current_owner) = tx.get(&key).map_err(CassieError::from)? {
                 if current_owner != owner {
-                    return Err(match descriptor {
+                    let mut violation = match descriptor {
                         UniqueReservationDescriptor::UniqueConstraint {
                             table,
                             field,
@@ -84,9 +84,16 @@ impl Midge {
                             table,
                             column: field,
                             constraint,
+                            detail: None,
                         },
                         UniqueReservationDescriptor::UniqueIndex(violation) => *violation,
-                    });
+                    };
+                    if let CassieError::UniqueViolation { column, detail, .. } = &mut violation {
+                        *detail = next_payload
+                            .and_then(|row| cassie_runtime::row_key_text(column, row))
+                            .map(|key| format!("{key} already exists."));
+                    }
+                    return Err(violation);
                 }
                 continue;
             }

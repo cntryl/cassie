@@ -36,7 +36,33 @@ pub fn is_generated(name: &str) -> bool {
         || is_graph_table(name)
         || is_object_keys(name)
         || is_json_path_query(name)
+        || array_splitter(name).is_some()
         || name.eq_ignore_ascii_case(SELECT_SET_FUNCTIONS)
+}
+
+/// The function whose array a splitting function returns as rows. The parser
+/// writes such a call as `unnest` of that function.
+#[must_use]
+pub fn array_splitter(name: &str) -> Option<&'static str> {
+    let lower = name.to_ascii_lowercase();
+    match lower.strip_prefix("pg_catalog.").unwrap_or(&lower) {
+        "string_to_table" => Some("string_to_array"),
+        "regexp_split_to_table" => Some("regexp_split_to_array"),
+        _ => None,
+    }
+}
+
+/// `unnest` of the array that a splitting function makes.
+pub fn expand_splitter(function: &mut FunctionCall) {
+    if let Some(name) = array_splitter(&function.name) {
+        let split = FunctionCall {
+            name: name.to_owned(),
+            args: std::mem::take(&mut function.args),
+            ..FunctionCall::default()
+        };
+        "unnest".clone_into(&mut function.name);
+        function.args = vec![Expr::Function(Box::new(split))];
+    }
 }
 
 #[must_use]

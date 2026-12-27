@@ -15,6 +15,15 @@ pub fn function_label(function: &str) -> Option<String> {
     if function.starts_with("__cassie_") || function.contains('"') {
         return None;
     }
+    // Internal names of SQL/JSON syntax.
+    match function {
+        "_cassie_json_exists" => return Some("json_exists".to_owned()),
+        "_cassie_json_value" => return Some("json_value".to_owned()),
+        "_cassie_json_query" => return Some("json_query".to_owned()),
+        "_cassie_json_input" => return Some("json".to_owned()),
+        "_cassie_is_json" => return Some("?column?".to_owned()),
+        _ => {}
+    }
     let local = function.rsplit('.').next().unwrap_or(function);
     Some(if local.eq_ignore_ascii_case("trim") {
         "btrim".to_owned()

@@ -28,6 +28,27 @@ pub(super) fn parse(
     }
 }
 
+/// A function of a `ROWS FROM` list with its column definitions, which stand
+/// inside the list, so that `WITH ORDINALITY` can follow it.
+pub(super) fn parse_listed(
+    function: FunctionCall,
+    definitions: &str,
+    head: &str,
+    with_ordinality: bool,
+) -> Result<QuerySource, SqlError> {
+    if table_sources::record_source(&function.name).is_none_or(|record| record.populate) {
+        return Err(SqlError::syntax(
+            "a column definition list is only allowed for functions returning \"record\"".into(),
+        ));
+    }
+    let (word, definitions) = split_definitions(definitions)?;
+    if !lexical::trim_separators(word).eq_ignore_ascii_case("as") {
+        return Err(SqlError::syntax("invalid column definition list".into()));
+    }
+    let definitions = definitions.ok_or_else(|| SqlError::syntax(REQUIRED.into()))?;
+    record_source(function, head, definitions, with_ordinality)
+}
+
 /// Splits `[AS] alias ( definitions )` into the alias text and the parenthesized list.
 fn split_definitions(tail: &str) -> Result<(&str, Option<&str>), SqlError> {
     let tail = lexical::trim_separators(tail);
@@ -54,6 +75,15 @@ fn parse_to_record(
     if with_ordinality {
         return Err(SqlError::syntax(ORDINALITY.into()));
     }
+    record_source(function, head, definitions, false)
+}
+
+fn record_source(
+    function: FunctionCall,
+    head: &str,
+    definitions: &str,
+    with_ordinality: bool,
+) -> Result<QuerySource, SqlError> {
     let columns = split_csv(definitions)
         .into_iter()
         .map(parse_definition)
@@ -74,7 +104,7 @@ fn parse_to_record(
         name: function.name.clone(),
         function,
         lateral: true,
-        with_ordinality: false,
+        with_ordinality,
         form: Some(Box::new(TableFunctionForm::Columns(columns))),
     };
     alias_with_declared_columns(source, head, &names)

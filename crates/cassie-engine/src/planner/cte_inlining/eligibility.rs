@@ -1,4 +1,5 @@
-//! Native volatile and recursive CTEs retain sharing even with NOT MATERIALIZED.
+//! Which CTEs can fold into their consumer. Volatile and recursive CTEs, and those
+//! with a nested query, stay shared even with NOT MATERIALIZED.
 use crate::catalog::{Catalog, Volatility};
 use crate::sql::ast::{Expr, QuerySource, SelectItem, SelectStatement};
 use crate::sql::functions::{self, FunctionId, MathFunction};
@@ -12,9 +13,7 @@ pub(super) fn select(
 ) -> Result<bool, CassieError> {
     controls.check_interruption()?;
     if !select.ctes.is_empty() {
-        return Err(CassieError::Unsupported(
-            "nested NOT MATERIALIZED CTE scope expansion remains pending under #801".into(),
-        ));
+        return Ok(false);
     }
     let mut pure = source(&select.source, catalog, controls)?;
     for item in &select.projection {
@@ -74,12 +73,8 @@ fn function_pure(
         !volatile_builtin(&function.name, definition.id)
     } else {
         match catalog.function_volatility(&function.name) {
-            Some(Volatility::Volatile) => false,
             Some(Volatility::Immutable | Volatility::Stable) => true,
-            None => return Err(CassieError::Unsupported(
-                "NOT MATERIALIZED routine volatility resolution remains pending under #801/#810"
-                    .into(),
-            )),
+            Some(Volatility::Volatile) | None => false,
         }
     };
     for expr in function.expressions() {
@@ -128,9 +123,7 @@ fn expression(
         return function_pure(function, catalog, controls);
     }
     if expr.is_subquery_node() {
-        return Err(CassieError::Unsupported(
-            "NOT MATERIALIZED EXISTS scope expansion remains pending under #801/#800".into(),
-        ));
+        return Ok(false);
     }
     let mut pure = true;
     expr.try_visit_children(|child| {

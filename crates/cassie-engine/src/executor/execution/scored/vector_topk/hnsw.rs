@@ -44,14 +44,7 @@ pub(super) fn execute_hnsw_vector_top_k(
     };
     let top_needed = spec.top_needed();
     let adaptive = adaptive_candidate_decision(cassie, &spec.collection, top_needed)?;
-    // With m = 2, a connected layer is a chain or ring. The same search
-    // width covers less of the neighborhood than in a branching graph.
-    let width = options.ef_search.max(top_needed.saturating_mul(64));
-    let width = if options.m == 2 {
-        width.saturating_mul(2)
-    } else {
-        width
-    };
+    let width = search_width(session, options, top_needed);
     let candidate_limit = width.min(
         cassie
             .runtime
@@ -209,4 +202,23 @@ fn handle_hnsw_storage_error(
         return Ok(None);
     }
     Err(QueryError::from(error))
+}
+
+/// How many candidates to keep: what the session chose, or else the index.
+fn search_width(
+    session: Option<&CassieSession>,
+    options: &crate::embeddings::HnswIndexOptions,
+    top_needed: usize,
+) -> usize {
+    let ef_search = session
+        .and_then(CassieSession::chosen_ef_search)
+        .unwrap_or(options.ef_search);
+    let width = ef_search.max(top_needed.saturating_mul(64));
+    // With m = 2, a connected layer is a chain or ring. The same search
+    // width covers less of the neighborhood than in a branching graph.
+    if options.m == 2 {
+        width.saturating_mul(2)
+    } else {
+        width
+    }
 }

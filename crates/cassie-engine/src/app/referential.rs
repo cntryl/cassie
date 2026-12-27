@@ -218,18 +218,26 @@ impl Cassie {
             if orphaned.is_empty() {
                 continue;
             }
-            if self.child_references_any(
+            if let Some(held) = self.child_reference_among(
                 session,
                 (&child_table, &constraint.field),
                 (collection, referenced_column),
                 &orphaned,
             )? {
                 return Err(CassieError::ForeignKeyViolation {
+                    detail: Some(
+                        cassie_mutations::write::referential_action::referenced_key_detail(
+                            referenced_column,
+                            &held,
+                            &child_table,
+                        )
+                        .into_boxed_str(),
+                    ),
                     constraint: constraint.foreign_key_constraint_name(&child_table),
                     table: child_table,
                     column: constraint.field.clone(),
-                    referenced_table: collection.to_string(),
-                    referenced_column: referenced_column.to_string(),
+                    referenced_table: collection.into(),
+                    referenced_column: referenced_column.into(),
                 });
             }
         }
@@ -380,20 +388,22 @@ impl Cassie {
         Ok(remaining)
     }
 
-    fn child_references_any(
+    /// The first of `values` that a row of the child table still references.
+    fn child_reference_among(
         &self,
         session: &CassieSession,
         (child_table, child_field): (&str, &str),
         parent: (&str, &str),
         values: &ParentKeys,
-    ) -> Result<bool, CassieError> {
+    ) -> Result<Option<serde_json::Value>, CassieError> {
         let parent_type = stored_field_type(&self.catalog, parent.0, parent.1);
         let references = |payload: &serde_json::Value| {
-            payload.get(child_field).is_some_and(|value| {
-                values
-                    .get(&key_for_type(parent_type.as_ref(), value))
-                    .is_some()
-            })
+            values
+                .get(&key_for_type(
+                    parent_type.as_ref(),
+                    payload.get(child_field)?,
+                ))
+                .cloned()
         };
         // The storage overlay hides every committed row of a truncated
         // relation. Only writes made after the truncate can still reference us.
@@ -403,18 +413,24 @@ impl Cassie {
             .is_some_and(|id| session.has_truncated(id))
         {
             let staged = session.exact_current_write_snapshot(child_table);
-            return Ok(staged.ordered_changes().values().any(|change| {
-                matches!(change, TransactionRowChange::Upsert(payload) if references(payload))
-            }));
+            return Ok(staged
+                .ordered_changes()
+                .values()
+                .find_map(|change| match change {
+                    TransactionRowChange::Upsert(payload) => references(payload),
+                    TransactionRowChange::Delete => None,
+                }));
         }
-        if let Some(referenced) = crate::executor::index_finds_reference(
+        match crate::executor::index_finds_reference(
             self,
             session,
             (child_table, child_field),
             parent_type.as_ref(),
             values.iter(),
         )? {
-            return Ok(referenced);
+            crate::executor::IndexedReference::NoIndex => {}
+            crate::executor::IndexedReference::Missing => return Ok(None),
+            crate::executor::IndexedReference::Held(value) => return Ok(Some(value)),
         }
         let batches = self.scan_documents_batched_for_session(
             Some(session),
@@ -424,7 +440,7 @@ impl Cassie {
         Ok(batches
             .into_iter()
             .flatten()
-            .any(|document| references(&document.payload)))
+            .find_map(|document| references(&document.payload)))
     }
 }
 
@@ -434,12 +450,14 @@ fn statement_parent_error(error: CassieError) -> CassieError {
         table,
         referenced_table,
         referenced_column,
+        detail,
         ..
     } = error
     else {
         return error;
     };
-    CassieError::Execution(
+    let mut diagnostic = cassie_runtime::DiagnosticError::new(
+        "23503",
         cassie_mutations::write::referential_action::referenced_row_message(
             &constraint,
             &table,
@@ -447,4 +465,7 @@ fn statement_parent_error(error: CassieError) -> CassieError {
             &referenced_column,
         ),
     )
+    .with_constraint(table, constraint);
+    diagnostic.detail = detail.map(String::from);
+    diagnostic.into()
 }

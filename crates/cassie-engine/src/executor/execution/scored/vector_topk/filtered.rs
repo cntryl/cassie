@@ -191,6 +191,8 @@ fn filtered_ann(
         ..
     } = *context;
     let outcome = eligible_ann_candidates(&AnnRequest {
+        ef_search: request.session.and_then(CassieSession::chosen_ef_search),
+        probes: request.session.and_then(CassieSession::chosen_probes),
         cassie,
         collection: &spec.collection,
         stored_field: request.stored_vector_field,

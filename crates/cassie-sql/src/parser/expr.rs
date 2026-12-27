@@ -26,6 +26,8 @@ mod record_syntax;
 mod recursion_tests;
 #[path = "row_predicates.rs"]
 mod row_predicates;
+#[path = "sql_json_query.rs"]
+mod sql_json_query;
 #[path = "string_literals.rs"]
 mod string_literals;
 #[path = "subquery_syntax.rs"]
@@ -135,6 +137,9 @@ pub(super) fn parse_comparison_expression(raw: &str) -> Result<Expr, SqlError> {
 
     if let Some(truth) = truth_predicates::parse(raw)? {
         return Ok(truth);
+    }
+    if let Some(test) = sql_json_query::parse_is_json(raw)? {
+        return Ok(test);
     }
     if let Some(overlaps) = temporal_syntax::overlaps(raw)? {
         return Ok(overlaps);
@@ -808,6 +813,9 @@ pub(super) fn parse_expr_token(raw: &str) -> Result<Expr, SqlError> {
     }
     if raw != "*" && super::operators::contains_operator(raw) {
         return Err(SqlError::new(format!("invalid expression token '{raw}'")));
+    }
+    if let Some(call) = sql_json_query::parse(raw)? {
+        return Ok(call);
     }
     match parse_function(raw) {
         Ok(Some(func)) => return Ok(Expr::Function(Box::new(func))),

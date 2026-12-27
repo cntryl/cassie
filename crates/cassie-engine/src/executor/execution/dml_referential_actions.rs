@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
-use cassie_mutations::write::referential_action::{referenced_row_message, ForeignKeyAction};
+use cassie_mutations::write::referential_action::{
+    referenced_key_detail, referenced_row_message, ForeignKeyAction,
+};
 
 use super::{check_timeout, Cassie, CassieSession, QueryError};
 use crate::app::foreign_key_checks::column_value_key;
@@ -10,8 +12,8 @@ use child_rows::{referencing_rows, ParentKey};
 mod child_rows;
 mod key_changes;
 
-pub(crate) use child_rows::index_finds_reference;
 pub(super) use child_rows::ChildRows;
+pub(crate) use child_rows::{index_finds_reference, IndexedReference};
 pub(super) use key_changes::KeyChanges;
 
 /// The statement that changes rows, with what it has found of their children.
@@ -242,7 +244,7 @@ fn find_delete_restriction(
                     &constraint.foreign_key_constraint_name(&child_table),
                     &child_table,
                     table,
-                    reference_field,
+                    (reference_field, parent_value),
                 )));
             }
         }
@@ -407,7 +409,7 @@ fn apply_delete_actions(
                     &constraint.foreign_key_constraint_name(&child_table),
                     &child_table,
                     table,
-                    reference_field,
+                    (reference_field, parent_value),
                 ));
             }
         }
@@ -478,7 +480,7 @@ fn assert_referenced_values_can_change(
                     &constraint.foreign_key_constraint_name(&child_table),
                     &child_table,
                     table,
-                    reference_field,
+                    (reference_field, old_value),
                 ));
             }
         }
@@ -776,11 +778,18 @@ fn referenced_row_error(
     constraint_name: &str,
     child_table: &str,
     table: &str,
-    reference_field: &str,
+    (reference_field, value): (&str, &serde_json::Value),
 ) -> QueryError {
     let message = referenced_row_message(constraint_name, child_table, table, reference_field);
-    if action == ForeignKeyAction::Restrict {
-        return QueryError::Cassie(cassie_runtime::DiagnosticError::new("23001", message).into());
-    }
-    QueryError::General(message)
+    let state = if action == ForeignKeyAction::Restrict {
+        "23001"
+    } else {
+        "23503"
+    };
+    QueryError::Cassie(
+        cassie_runtime::DiagnosticError::new(state, message)
+            .with_detail(referenced_key_detail(reference_field, value, child_table))
+            .with_constraint(child_table, constraint_name)
+            .into(),
+    )
 }

@@ -332,6 +332,7 @@ pub(super) fn helper_run(
 
 pub(super) fn column(name: &str, data_type: &str, oid: i64, typlen: i16) -> ColumnMeta {
     ColumnMeta {
+        origin: None,
         name: name.into(),
         data_type: data_type.into(),
         type_oid: oid,

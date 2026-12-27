@@ -239,6 +239,7 @@ impl UniqueRule {
                     format!("duplicate key value violates unique constraint \"{name}\""),
                 )
                 .with_detail(format!("Key ({labels})=({values}) already exists."))
+                .with_constraint(&self.violation.table, name)
                 .into();
             }
         }
@@ -247,10 +248,12 @@ impl UniqueRule {
             column,
             constraint,
         } = self.violation.clone();
+        let key = cassie_runtime::key_text(&column, &key.values.iter().collect::<Vec<_>>());
         CassieError::UniqueViolation {
             table,
             column,
             constraint,
+            detail: Some(format!("{key} already exists.")),
         }
     }
 
@@ -365,6 +368,8 @@ impl Cassie {
                 if !keys.insert(key.encoded) {
                     let details = index.unique_violation_details(collection);
                     return Err(CassieError::UniqueViolation {
+                        detail: cassie_runtime::row_key_text(&details.column, &document.payload)
+                            .map(|key| format!("{key} is duplicated.")),
                         table: details.table,
                         column: details.column,
                         constraint: details.constraint,

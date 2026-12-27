@@ -135,7 +135,7 @@ const fn json_input_signature(kind: JsonFunction) -> Option<FunctionInputSignatu
             first: if binary { 3802 } else { 114 },
             tail: 25,
         }),
-        JsonFunction::ToJson(_) | JsonFunction::RowToJson => {
+        JsonFunction::ToJson(_) | JsonFunction::RowToJson | JsonFunction::IsJson => {
             Some(FunctionInputSignature::AnyElement)
         }
         _ => match super::json::inputs(kind) {
@@ -145,13 +145,11 @@ const fn json_input_signature(kind: JsonFunction) -> Option<FunctionInputSignatu
     }
 }
 
-/// Returns the declared input signature of a built-in function, if any.
-#[must_use]
-pub const fn input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
+const fn bytea_input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
     match id {
-        FunctionId::Json(kind) => json_input_signature(kind),
-        FunctionId::AnyValue => Some(FunctionInputSignature::AnyElement),
-        FunctionId::Encode => Some(FunctionInputSignature::Positional(&[17, 25])),
+        FunctionId::Encode | FunctionId::ConvertFrom => {
+            Some(FunctionInputSignature::Positional(&[17, 25]))
+        }
         FunctionId::GetByte => Some(FunctionInputSignature::Positional(&[17, 23])),
         FunctionId::SetByte => Some(FunctionInputSignature::Positional(&[17, 23, 23])),
         FunctionId::GetBit => Some(FunctionInputSignature::Positional(&[17, 20])),
@@ -161,10 +159,29 @@ pub const fn input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
         | FunctionId::Sha256
         | FunctionId::Sha384
         | FunctionId::Sha512 => Some(FunctionInputSignature::Positional(&[17])),
-        FunctionId::PgcryptoDigest => Some(FunctionInputSignature::Digest),
+        _ => None,
+    }
+}
+
+const fn sleep_input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
+    match id {
         FunctionId::PgSleep => Some(FunctionInputSignature::Positional(&[701])),
         FunctionId::PgSleepFor => Some(FunctionInputSignature::Positional(&[1186])),
         FunctionId::PgSleepUntil => Some(FunctionInputSignature::Positional(&[1184])),
+        _ => None,
+    }
+}
+
+/// Returns the declared input signature of a built-in function, if any.
+#[must_use]
+pub const fn input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
+    match id {
+        FunctionId::Json(kind) => json_input_signature(kind),
+        FunctionId::AnyValue => Some(FunctionInputSignature::AnyElement),
+        FunctionId::PgcryptoDigest => Some(FunctionInputSignature::Digest),
+        FunctionId::PgSleep | FunctionId::PgSleepFor | FunctionId::PgSleepUntil => {
+            sleep_input_signature(id)
+        }
         FunctionId::Power => Some(FunctionInputSignature::Positional(&[701, 701])),
         FunctionId::PgInputIsValid | FunctionId::Normalize => {
             Some(FunctionInputSignature::Positional(&[25, 25]))
@@ -175,6 +192,7 @@ pub const fn input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
         FunctionId::PgCharToEncoding
         | FunctionId::PgSizeBytes
         | FunctionId::Reverse
+        | FunctionId::TextConversion
         | FunctionId::Initcap
         | FunctionId::Length
         | FunctionId::OctetLength
@@ -245,7 +263,7 @@ pub const fn input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
         FunctionId::RegexpInstr => Some(FunctionInputSignature::Positional(&[
             25, 25, 23, 23, 23, 25, 23,
         ])),
-        _ => None,
+        _ => bytea_input_signature(id),
     }
 }
 

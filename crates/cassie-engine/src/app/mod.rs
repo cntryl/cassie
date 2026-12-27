@@ -135,6 +135,7 @@ mod databases;
 mod defaults;
 mod diagnostics;
 mod document_scans;
+mod memory_metrics;
 pub(crate) use document_scans::SessionRowCursor;
 mod documents;
 mod embeddings;

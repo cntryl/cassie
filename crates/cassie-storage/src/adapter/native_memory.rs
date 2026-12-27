@@ -146,10 +146,22 @@ impl Midge {
     ///
     /// Returns the native metrics error or timeout; no observation is fabricated.
     pub fn native_memory_diagnostics(&self) -> Result<NativeMemoryDiagnostics, CassieError> {
+        self.native_memory_diagnostics_within(Duration::from_secs(5))
+    }
+
+    /// The same observations with a `timeout` of the caller.
+    ///
+    /// # Errors
+    ///
+    /// Returns the native metrics error or timeout.
+    pub fn native_memory_diagnostics_within(
+        &self,
+        timeout: Duration,
+    ) -> Result<NativeMemoryDiagnostics, CassieError> {
         let runtime = self
             .engine
             .metrics()
-            .get_runtime_metrics_with_timeout(Duration::from_secs(5))
+            .get_runtime_metrics_with_timeout(timeout)
             .map_err(CassieError::from)?;
         Ok(NativeMemoryDiagnostics {
             configuration: self.native_memory_configuration.clone(),

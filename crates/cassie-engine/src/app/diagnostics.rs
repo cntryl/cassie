@@ -97,6 +97,7 @@ impl Cassie {
             "vector_filtered": snapshot.vector_filtered,
             "hybrid": snapshot.hybrid,
             "storage": storage,
+            "memory": self.memory_metrics(),
             "plan_cache": snapshot.plan_cache,
             "query_cache": snapshot.query_cache,
             "execution_result_cache": snapshot.execution_result_cache,

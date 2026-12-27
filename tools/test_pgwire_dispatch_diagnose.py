@@ -1,10 +1,12 @@
 """Counter accounting tests for the local Linux pgwire diagnostic."""
 
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from tools.pgwire_dispatch_diagnose import switch_delta, thread_switches
+from tools.pgwire_dispatch_diagnose import runtime_metrics, switch_delta, thread_switches
 
 
 class ThreadSwitchTests(unittest.TestCase):
@@ -34,3 +36,19 @@ class ThreadSwitchTests(unittest.TestCase):
                 "nonvoluntary_ctxt_switches:\t4\n"
             )
             self.assertEqual(thread_switches(Path(directory)), {(101, 338): (25, 4)})
+
+
+class MetricsAuthenticationTests(unittest.TestCase):
+    def test_sends_bearer_credential_to_the_metrics_route(self):
+        with patch("tools.pgwire_dispatch_diagnose.METRICS_OPENER") as opener:
+            opener.open.return_value = BytesIO(
+                b'{"pgwire":{"messages_total":{},"worker_observations":{},"query_worker_admission":{}}}'
+            )
+            metrics = runtime_metrics("http://127.0.0.1:8080/metrics", "fixture-token")
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.get_header("Authorization"), "Bearer fixture-token")
+        self.assertEqual(metrics, {"messages": {}, "workers": {}, "admission": {}})
+
+    def test_rejects_plain_http_to_a_nonlocal_metrics_endpoint(self):
+        with self.assertRaisesRegex(ValueError, "loopback"):
+            runtime_metrics("http://example.test/metrics", "fixture-token")

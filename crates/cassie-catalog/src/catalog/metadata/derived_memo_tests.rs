@@ -2,7 +2,7 @@
 use super::derived_metadata_derivations as derivations;
 use crate::catalog::{
     Catalog, FieldConstraint, IndexKind, IndexMeta, MaterializedProjectionSpec,
-    MaterializedProjectionState, ProjectionFreshness, ProjectionMeta,
+    MaterializedProjectionState, ProjectionFreshness, ProjectionMeta, ViewMeta,
 };
 use cassie_core::types::{DataType, Schema};
 use std::cell::Cell;
@@ -10,6 +10,11 @@ use std::cell::Cell;
 thread_local! {
     static INDEX_VISITS: Cell<usize> = const { Cell::new(0) };
     static PROJECTION_VISITS: Cell<usize> = const { Cell::new(0) };
+    static RELATION_NAME_VISITS: Cell<usize> = const { Cell::new(0) };
+}
+
+pub(super) fn record_relation_name_visit() {
+    RELATION_NAME_VISITS.set(RELATION_NAME_VISITS.get() + 1);
 }
 
 pub(super) fn record_index_visit() {
@@ -79,6 +84,114 @@ fn dependents(catalog: &Catalog, source: &str) -> Vec<String> {
             .iter()
             .any(|name| name == source)
     })
+}
+
+/// Refs #2068.
+#[test]
+fn should_skip_unrelated_collections_during_warm_system_relation_misses() {
+    // Arrange
+    let catalog = Catalog::new();
+    for name in [
+        "postgres.public.target",
+        "postgres.reporting.target",
+        "tenant.public.target",
+    ] {
+        catalog.register_collection(name, Vec::new());
+    }
+    assert!(!catalog.relation_exists("pg_catalog.first_miss"));
+    let before = RELATION_NAME_VISITS.get();
+    let version = catalog.binding_revision();
+
+    // Act
+    let mut metadata = catalog
+        .get_projection_metadata("postgres.public.target")
+        .unwrap();
+    metadata.offset += 1;
+    catalog.refresh_collection_projection_metadata(metadata);
+    let found = [
+        catalog.relation_exists("pg_catalog.target"),
+        catalog.relation_exists("pg_catalog.second_miss"),
+        catalog.relation_exists("postgres.public.target"),
+    ];
+
+    // Assert
+    assert_eq!(catalog.binding_revision(), version);
+    assert_eq!(found, [false, false, true]);
+    assert_eq!(RELATION_NAME_VISITS.get() - before, 0);
+}
+
+/// Refs #2068.
+#[test]
+fn should_invalidate_system_aliases_when_a_shared_catalog_renames_a_table() {
+    // Arrange
+    let catalog = Catalog::new();
+    let original = "postgres.PG_Catalog.Logs";
+    let renamed = "postgres.pg_catalog.archive";
+    catalog.register_collection(original, Vec::new());
+    let shared = catalog.clone();
+    let detached = catalog.detached_transaction_snapshot();
+    let revision = catalog.binding_revision();
+    assert!(shared.relation_exists("pg_catalog.logs"));
+    assert!(detached.relation_exists("pg_catalog.logs"));
+    assert!(!shared.relation_exists("pg_catalog.archive"));
+
+    // Act
+    catalog.rename_collection(original, renamed).unwrap();
+    let before_detached_rename = [
+        detached.relation_exists("pg_catalog.logs"),
+        detached.relation_exists("pg_catalog.archive"),
+    ];
+    let detached_revision = detached.binding_revision();
+    detached
+        .rename_collection(original, "postgres.pg_catalog.private_archive")
+        .unwrap();
+
+    // Assert
+    assert!(catalog.binding_revision() > revision);
+    assert_eq!(catalog.binding_revision(), shared.binding_revision());
+    assert_eq!(detached_revision, revision);
+    assert!(!shared.relation_exists("pg_catalog.logs"));
+    assert!(shared.relation_exists("PG_Catalog.ARCHIVE"));
+    assert_eq!(before_detached_rename, [true, false]);
+    assert_eq!(detached.binding_revision(), shared.binding_revision());
+    assert!(detached.relation_exists("pg_catalog.private_archive"));
+    assert!(!shared.relation_exists("pg_catalog.private_archive"));
+    assert!(!detached.relation_exists("pg_catalog.archive"));
+}
+
+/// Refs #2068.
+#[test]
+fn should_keep_stored_system_names_with_quoted_components() {
+    // Arrange
+    let catalog = Catalog::new();
+    let table = r#"pg_catalog."Table.Dot""#;
+    let view = r#"tenant.pg_catalog."View.Dot""#;
+    let derived = r#"tenant.pg_catalog."Projection.Dot""#;
+    let view_alias = r#"pg_catalog."View.Dot""#;
+    let projection_alias = r#"pg_catalog."Projection.Dot""#;
+    assert!(!catalog.relation_exists(table));
+    assert!(!catalog.relation_exists(view_alias));
+    assert!(!catalog.relation_exists(projection_alias));
+
+    // Act
+    catalog.register_collection(table, Vec::new());
+    catalog.register_view(ViewMeta::new(
+        view,
+        "SELECT 1",
+        Schema { fields: Vec::new() },
+    ));
+    catalog.register_projection_metadata(projection(derived, table));
+    let found = [
+        catalog.relation_exists(table),
+        catalog.relation_exists(view_alias),
+        catalog.relation_exists(projection_alias),
+        catalog.relation_exists(r#"pg_catalog."projection.dot""#),
+    ];
+    catalog.register_projection_metadata(ProjectionMeta::new(projection_alias, 1));
+
+    // Assert
+    assert_eq!(found, [true, true, true, false]);
+    assert!(!catalog.relation_exists(projection_alias));
 }
 
 /// Refs #2068. Only one relation qualifies, regardless of catalog size.

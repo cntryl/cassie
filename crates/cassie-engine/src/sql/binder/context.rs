@@ -542,4 +542,66 @@ mod tests {
         // Assert
         assert_eq!(resolved.ok().as_deref(), Some("postgres.a.orders"));
     }
+
+    /// Refs #2068.
+    #[test]
+    fn should_prefer_temporary_relations_over_stored_system_names() {
+        // Arrange
+        let catalog = catalog_with_collections(&[
+            "postgres.pg_temp_7.orders",
+            "pg_catalog.orders",
+            "postgres.public.orders",
+        ]);
+        let temporary =
+            BindingContext::scoped("postgres", vec!["pg_temp_7".into(), "public".into()])
+                .with_temporary_schema(Some("pg_temp_7"));
+        let implicit = BindingContext::scoped("postgres", vec!["public".into()]);
+        let explicit =
+            BindingContext::scoped("postgres", vec!["public".into(), "pg_catalog".into()]);
+
+        // Act
+        let temporary_name = resolve_relation_name("orders", &catalog, &temporary).unwrap();
+        let qualified_temp = resolve_relation_name("pg_temp.orders", &catalog, &temporary).unwrap();
+        let implicit_name = resolve_relation_name("orders", &catalog, &implicit).unwrap();
+        let explicit_name = resolve_relation_name("orders", &catalog, &explicit).unwrap();
+        let system_name = resolve_relation_name("PG_Catalog.orders", &catalog, &temporary).unwrap();
+
+        // Assert
+        assert_eq!(temporary_name, "postgres.pg_temp_7.orders");
+        assert_eq!(qualified_temp, temporary_name);
+        assert_eq!(implicit_name, "pg_catalog.orders");
+        assert_eq!(explicit_name, "postgres.public.orders");
+        assert_eq!(system_name, "pg_catalog.orders");
+    }
+
+    /// Refs #2068.
+    #[test]
+    fn should_keep_quoted_relation_components_within_the_selected_database() {
+        // Arrange
+        let qualified = r#"postgres.reporting."Order.Rows""#;
+        let catalog = catalog_with_collections(&[
+            qualified,
+            r#"postgres.public."Order.Rows""#,
+            r#"tenant.reporting."Order.Rows""#,
+        ]);
+        let context = BindingContext::scoped("postgres", vec!["reporting".into(), "public".into()]);
+
+        // Act
+        let unqualified = resolve_relation_name(r#""Order.Rows""#, &catalog, &context);
+        let explicit_schema =
+            resolve_relation_name(r#"reporting."Order.Rows""#, &catalog, &context);
+        let explicit_database = resolve_relation_name(qualified, &catalog, &context);
+        let foreign = resolve_relation_name(r#"tenant.reporting."Order.Rows""#, &catalog, &context);
+        let folded = resolve_relation_name(r#""order.rows""#, &catalog, &context);
+
+        // Assert
+        assert_eq!(unqualified.ok().as_deref(), Some(qualified));
+        assert_eq!(explicit_schema.ok().as_deref(), Some(qualified));
+        assert_eq!(explicit_database.ok().as_deref(), Some(qualified));
+        assert!(matches!(foreign, Err(CassieError::Unsupported(_))));
+        assert!(matches!(
+            folded,
+            Err(CassieError::CatalogObjectNotFound { .. })
+        ));
+    }
 }

@@ -828,9 +828,11 @@ impl Catalog {
     pub fn exists(&self, collection: &str) -> bool {
         let collections = self.state.collections().read();
         collections.contains_key(collection)
-            || collections
-                .keys()
-                .any(|stored| name_matches(stored, collection))
+            || collections.keys().any(|stored| {
+                #[cfg(test)]
+                derived_memo_tests::record_relation_name_visit();
+                name_matches(stored, collection)
+            })
     }
 
     #[must_use]

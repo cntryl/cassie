@@ -30,6 +30,29 @@ fn controls(budget: usize, cancellation: RequestCancellation) -> TestRequest {
 /// Refs #2070.
 #[cfg(feature = "replay-benchmark-observation")]
 #[test]
+fn should_count_implicit_commit_gates_for_each_write_layout() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").expect("memory engine");
+    let names = ["items".to_owned(), "other".to_owned()];
+
+    // Act
+    let (_, independent) = crate::adapter::observe_pgwire_worker(|| {
+        midge.with_collection_gates(&names, || ());
+    });
+    let (_, linked) = crate::adapter::observe_pgwire_worker(|| {
+        midge.with_collection_write_gates(&names, || ());
+    });
+
+    // Assert
+    assert_eq!(independent.gates.collection.acquisitions, 2);
+    assert_eq!(independent.gates.referential.acquisitions, 0);
+    assert_eq!(linked.gates.collection.acquisitions, 2);
+    assert_eq!(linked.gates.referential.acquisitions, 1);
+}
+
+/// Refs #2070.
+#[cfg(feature = "replay-benchmark-observation")]
+#[test]
 fn should_attribute_gate_acquisitions_to_the_owning_pgwire_worker() {
     // Arrange
     let midge = Midge::new_in_memory("postgres").expect("memory engine");

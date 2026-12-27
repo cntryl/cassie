@@ -430,7 +430,20 @@ impl Cassie {
                 })
         })
         .or_else(|| self.catalog.get_schema(&logical.collection))
-        .or_else(|| crate::catalog::schemas::virtual_view(&logical.collection))
+        .or_else(|| {
+            let mut schema = crate::catalog::schemas::virtual_view(&logical.collection)?;
+            // This schema types explicit references. Wildcards use the visible
+            // source fields computed separately from the projection.
+            if let Some(field) = crate::catalog::virtual_tableoid::source_field(&logical.source) {
+                schema.fields.push(cassie_catalog::FieldMeta::declared(
+                    field.name,
+                    field.data_type,
+                    false,
+                    None,
+                ));
+            }
+            Some(schema)
+        })
         .or_else(|| {
             crate::sql::binder::cte_collection_schema_with_functions(
                 &logical.ctes,

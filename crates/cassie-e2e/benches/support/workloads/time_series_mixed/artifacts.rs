@@ -9,7 +9,7 @@ pub(super) fn write_report_artifacts(
     write_product: impl FnOnce(&Path, &str),
 ) {
     std::fs::write(raw_path, raw_bytes).expect("write raw mixed campaign evidence");
-    if mixed {
+    if mixed && !matches!(product_profile, Err(VarError::NotPresent)) {
         write_product(
             raw_path,
             product_profile.as_deref().expect("product profile"),

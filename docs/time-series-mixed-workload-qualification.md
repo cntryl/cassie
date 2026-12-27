@@ -66,6 +66,18 @@ CASSIE_BENCH_DEPLOYMENT_PROFILE_ID=workstation-apple-m5-arm64-apfs \
   cargo bench --locked --bench tier5_time_series_mixed
 ```
 
+Run the native pilot on a quiet Apple M5 host with smoke overrides unset. The
+`100k:16` selection runs the ingest-only, reader-only, and mixed scenarios for
+100,000 seed events and 16 devices. The mixed scenario uses the measured
+ingest and reader baselines.
+
+```sh
+env -u CASSIE_BENCH_PRODUCT_PROFILE \
+  CASSIE_BENCH_DEPLOYMENT_PROFILE_ID=workstation-apple-m5-arm64-apfs \
+  CASSIE_BENCH_TS_MIXED_ONLY=100k:16 \
+  cargo bench --locked --bench tier5_time_series_mixed
+```
+
 Harness smoke run, the deterministic correctness verdict at a small fixed seed:
 
 ```sh
@@ -85,7 +97,11 @@ result.
 
 ## Evidence
 
-Raw JSON for each scenario is written under `target/time-series-mixed-1350/`.
+Each scenario writes raw JSON under `target/time-series-mixed-1350/` by
+default. The native pilot uses these raw reports. Explicit product invocations
+set `CASSIE_BENCH_PRODUCT_PROFILE` and also write
+`time_series_dashboard.json` and `time_series_ingest.json` for the mixed
+scenario in the same evidence directory.
 The report keeps scenario-wide offered and acknowledged totals for drain
 accounting. The measured window has separate event deltas and reader and
 writer latency samples captured at its start and end. Bracket attempts and

@@ -72,10 +72,10 @@
         "file": "tests/types.rs"
       }
     ],
-    "files": 2305,
-    "rust_files": 2273,
-    "rust_test_declarations": 15334,
-    "registered_rust_instances": 15342,
+    "files": 2306,
+    "rust_files": 2274,
+    "rust_test_declarations": 15359,
+    "registered_rust_instances": 15367,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -98,6 +98,11 @@
         "file": "tests/catalog_security/catalogs/types/object_identity/user_routines.rs",
         "test_body_lines": 825,
         "test_declarations": 52
+      },
+      {
+        "file": "tests/catalog_security/issues/client_catalogs.rs",
+        "test_body_lines": 880,
+        "test_declarations": 31
       },
       {
         "file": "tests/compatibility/lifecycle/indexes/pgvector_profile.rs",
@@ -26273,11 +26278,104 @@
       }
     },
     {
+      "id": "tests/catalog_security/issues/catalogs.rs::should_confirm_the_existing_root_owner_during_restore",
+      "name": "should_confirm_the_existing_root_owner_during_restore",
+      "current_file": "tests/catalog_security/issues/catalogs.rs",
+      "line": 7,
+      "end_line": 33,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_catalogs::should_confirm_the_existing_root_owner_during_restore"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/catalogs.rs::should_validate_restore_owner_confirmation_targets",
+      "name": "should_validate_restore_owner_confirmation_targets",
+      "current_file": "tests/catalog_security/issues/catalogs.rs",
+      "line": 37,
+      "end_line": 81,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_catalogs::should_validate_restore_owner_confirmation_targets"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/catalogs.rs::should_emit_restore_owner_skip_notices_for_missing_relations",
+      "name": "should_emit_restore_owner_skip_notices_for_missing_relations",
+      "current_file": "tests/catalog_security/issues/catalogs.rs",
+      "line": 85,
+      "end_line": 117,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_catalogs::should_emit_restore_owner_skip_notices_for_missing_relations"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/catalog_security/issues/catalogs.rs::should_hide_the_internal_table_of_a_materialized_view",
       "name": "should_hide_the_internal_table_of_a_materialized_view",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 7,
-      "end_line": 24,
+      "line": 121,
+      "end_line": 138,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26307,8 +26405,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_quote_names_in_a_constraint_definition",
       "name": "should_quote_names_in_a_constraint_definition",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 28,
-      "end_line": 45,
+      "line": 142,
+      "end_line": 159,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26338,8 +26436,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_accept_the_default_constraint_clauses",
       "name": "should_accept_the_default_constraint_clauses",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 49,
-      "end_line": 63,
+      "line": 163,
+      "end_line": 177,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26369,8 +26467,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_read_pg_attribute_after_another_session_dropped_a_table",
       "name": "should_read_pg_attribute_after_another_session_dropped_a_table",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 67,
-      "end_line": 82,
+      "line": 181,
+      "end_line": 196,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26400,8 +26498,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_give_catalog_columns_the_types_of_postgresql",
       "name": "should_give_catalog_columns_the_types_of_postgresql",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 86,
-      "end_line": 104,
+      "line": 200,
+      "end_line": 218,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26431,8 +26529,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_require_connect_for_both_database_size_overloads",
       "name": "should_require_connect_for_both_database_size_overloads",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 108,
-      "end_line": 134,
+      "line": 222,
+      "end_line": 248,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26462,8 +26560,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_resolve_privileges_by_object_oid_for_each_role",
       "name": "should_resolve_privileges_by_object_oid_for_each_role",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 138,
-      "end_line": 157,
+      "line": 252,
+      "end_line": 271,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26493,8 +26591,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_answer_the_detailed_database_list_of_psql",
       "name": "should_answer_the_detailed_database_list_of_psql",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 161,
-      "end_line": 189,
+      "line": 275,
+      "end_line": 303,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26524,8 +26622,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_show_constraints_as_postgresql_does",
       "name": "should_show_constraints_as_postgresql_does",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 193,
-      "end_line": 226,
+      "line": 307,
+      "end_line": 340,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26555,8 +26653,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_answer_the_lookups_of_psql_list_commands",
       "name": "should_answer_the_lookups_of_psql_list_commands",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 230,
-      "end_line": 251,
+      "line": 344,
+      "end_line": 365,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26586,8 +26684,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_return_type_names_from_format_type",
       "name": "should_return_type_names_from_format_type",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 255,
-      "end_line": 283,
+      "line": 369,
+      "end_line": 397,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26617,8 +26715,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_show_constraints_only_for_tables_the_role_may_read",
       "name": "should_show_constraints_only_for_tables_the_role_may_read",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 287,
-      "end_line": 323,
+      "line": 401,
+      "end_line": 437,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26648,8 +26746,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_filter_each_constraint_view_by_its_required_table_privileges",
       "name": "should_filter_each_constraint_view_by_its_required_table_privileges",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 327,
-      "end_line": 378,
+      "line": 441,
+      "end_line": 492,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26679,8 +26777,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_show_the_namespace_of_a_constraint",
       "name": "should_show_the_namespace_of_a_constraint",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 381,
-      "end_line": 391,
+      "line": 495,
+      "end_line": 505,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26710,8 +26808,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_accept_the_default_constraint_clauses_in_every_place",
       "name": "should_accept_the_default_constraint_clauses_in_every_place",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 395,
-      "end_line": 426,
+      "line": 509,
+      "end_line": 540,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26741,8 +26839,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_give_each_offered_catalog_column_the_type_of_postgresql",
       "name": "should_give_each_offered_catalog_column_the_type_of_postgresql",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 430,
-      "end_line": 465,
+      "line": 544,
+      "end_line": 579,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26772,8 +26870,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_keep_pg_index_vectors_as_text",
       "name": "should_keep_pg_index_vectors_as_text",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 469,
-      "end_line": 483,
+      "line": 583,
+      "end_line": 597,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26803,8 +26901,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_keep_parameter_inference_distinct_from_catalog_pg_typeof",
       "name": "should_keep_parameter_inference_distinct_from_catalog_pg_typeof",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 487,
-      "end_line": 509,
+      "line": 601,
+      "end_line": 623,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26834,8 +26932,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_keep_apart_constraints_whose_names_differ_in_case",
       "name": "should_keep_apart_constraints_whose_names_differ_in_case",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 513,
-      "end_line": 536,
+      "line": 627,
+      "end_line": 650,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -26865,8 +26963,8 @@
       "id": "tests/catalog_security/issues/catalogs.rs::should_return_type_names_with_their_modifiers_from_format_type",
       "name": "should_return_type_names_with_their_modifiers_from_format_type",
       "current_file": "tests/catalog_security/issues/catalogs.rs",
-      "line": 540,
-      "end_line": 560,
+      "line": 654,
+      "end_line": 674,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27048,11 +27146,259 @@
       }
     },
     {
+      "id": "tests/catalog_security/issues/client_catalogs.rs::should_resolve_typed_tableoid_on_supported_base_catalogs",
+      "name": "should_resolve_typed_tableoid_on_supported_base_catalogs",
+      "current_file": "tests/catalog_security/issues/client_catalogs.rs",
+      "line": 167,
+      "end_line": 198,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_client_catalogs::should_resolve_typed_tableoid_on_supported_base_catalogs"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/client_catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/client_catalogs.rs::should_export_catalog_tableoid_only_when_explicitly_projected",
+      "name": "should_export_catalog_tableoid_only_when_explicitly_projected",
+      "current_file": "tests/catalog_security/issues/client_catalogs.rs",
+      "line": 202,
+      "end_line": 234,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_client_catalogs::should_export_catalog_tableoid_only_when_explicitly_projected"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/client_catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/client_catalogs.rs::should_prefer_a_positional_alias_named_tableoid_over_the_system_column",
+      "name": "should_prefer_a_positional_alias_named_tableoid_over_the_system_column",
+      "current_file": "tests/catalog_security/issues/client_catalogs.rs",
+      "line": 238,
+      "end_line": 264,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_client_catalogs::should_prefer_a_positional_alias_named_tableoid_over_the_system_column"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/client_catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/client_catalogs.rs::should_preserve_catalog_tableoid_ownership_through_joins",
+      "name": "should_preserve_catalog_tableoid_ownership_through_joins",
+      "current_file": "tests/catalog_security/issues/client_catalogs.rs",
+      "line": 268,
+      "end_line": 291,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_client_catalogs::should_preserve_catalog_tableoid_ownership_through_joins"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/client_catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/client_catalogs.rs::should_return_the_default_acl_alongside_explicit_schema_grants_for_pg_dump",
+      "name": "should_return_the_default_acl_alongside_explicit_schema_grants_for_pg_dump",
+      "current_file": "tests/catalog_security/issues/client_catalogs.rs",
+      "line": 295,
+      "end_line": 330,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_client_catalogs::should_return_the_default_acl_alongside_explicit_schema_grants_for_pg_dump"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/client_catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/client_catalogs.rs::should_render_postgres_default_privileges_for_each_supported_object_kind",
+      "name": "should_render_postgres_default_privileges_for_each_supported_object_kind",
+      "current_file": "tests/catalog_security/issues/client_catalogs.rs",
+      "line": 334,
+      "end_line": 365,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_client_catalogs::should_render_postgres_default_privileges_for_each_supported_object_kind"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/client_catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/client_catalogs.rs::should_render_default_acl_role_labels",
+      "name": "should_render_default_acl_role_labels",
+      "current_file": "tests/catalog_security/issues/client_catalogs.rs",
+      "line": 369,
+      "end_line": 387,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_client_catalogs::should_render_default_acl_role_labels"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/client_catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/client_catalogs.rs::should_handle_default_acl_input_boundaries",
+      "name": "should_handle_default_acl_input_boundaries",
+      "current_file": "tests/catalog_security/issues/client_catalogs.rs",
+      "line": 391,
+      "end_line": 422,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_client_catalogs::should_handle_default_acl_input_boundaries"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/client_catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_answer_the_statements_that_dbt_sends",
       "name": "should_answer_the_statements_that_dbt_sends",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 167,
-      "end_line": 190,
+      "line": 426,
+      "end_line": 449,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27082,8 +27428,8 @@
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_expose_the_rewrite_dependencies_that_dbt_uses_to_invalidate_its_view_cache",
       "name": "should_expose_the_rewrite_dependencies_that_dbt_uses_to_invalidate_its_view_cache",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 194,
-      "end_line": 230,
+      "line": 453,
+      "end_line": 489,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27113,8 +27459,8 @@
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_resolve_view_dependencies_in_the_stored_search_path",
       "name": "should_resolve_view_dependencies_in_the_stored_search_path",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 234,
-      "end_line": 260,
+      "line": 493,
+      "end_line": 519,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27144,8 +27490,8 @@
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_expose_view_dependencies_in_an_unstarted_embedded_catalog",
       "name": "should_expose_view_dependencies_in_an_unstarted_embedded_catalog",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 264,
-      "end_line": 291,
+      "line": 523,
+      "end_line": 550,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27175,8 +27521,8 @@
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_discover_qualified_table_columns_with_the_grafana_editor_expression",
       "name": "should_discover_qualified_table_columns_with_the_grafana_editor_expression",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 295,
-      "end_line": 316,
+      "line": 554,
+      "end_line": 575,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27206,8 +27552,8 @@
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_report_any_column_privilege_from_scoped_table_grants",
       "name": "should_report_any_column_privilege_from_scoped_table_grants",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 320,
-      "end_line": 354,
+      "line": 579,
+      "end_line": 613,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27237,8 +27583,8 @@
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_check_named_objects_before_privilege_text_in_any_column_privilege",
       "name": "should_check_named_objects_before_privilege_text_in_any_column_privilege",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 358,
-      "end_line": 373,
+      "line": 617,
+      "end_line": 632,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27268,8 +27614,8 @@
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_check_schema_usage_for_named_column_privilege_probes",
       "name": "should_check_schema_usage_for_named_column_privilege_probes",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 377,
-      "end_line": 409,
+      "line": 636,
+      "end_line": 668,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27299,8 +27645,8 @@
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_report_column_select_only_for_exposed_system_catalogs",
       "name": "should_report_column_select_only_for_exposed_system_catalogs",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 413,
-      "end_line": 429,
+      "line": 672,
+      "end_line": 688,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27330,8 +27676,8 @@
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_answer_the_statements_that_dashboards_as_well_as_monitors_send",
       "name": "should_answer_the_statements_that_dashboards_as_well_as_monitors_send",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 433,
-      "end_line": 459,
+      "line": 692,
+      "end_line": 718,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27361,8 +27707,8 @@
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_read_the_key_columns_of_an_index_as_an_array",
       "name": "should_read_the_key_columns_of_an_index_as_an_array",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 472,
-      "end_line": 503,
+      "line": 731,
+      "end_line": 762,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27392,8 +27738,8 @@
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_describe_foreign_keys_as_well_as_the_columns_of_constraints",
       "name": "should_describe_foreign_keys_as_well_as_the_columns_of_constraints",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 507,
-      "end_line": 534,
+      "line": 766,
+      "end_line": 793,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27423,8 +27769,8 @@
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_tell_which_views_have_updatable_columns",
       "name": "should_tell_which_views_have_updatable_columns",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 538,
-      "end_line": 575,
+      "line": 797,
+      "end_line": 834,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27454,8 +27800,8 @@
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_measure_a_table_apart_from_its_indexes",
       "name": "should_measure_a_table_apart_from_its_indexes",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 579,
-      "end_line": 607,
+      "line": 838,
+      "end_line": 866,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27485,8 +27831,8 @@
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_list_the_columns_of_an_index",
       "name": "should_list_the_columns_of_an_index",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 611,
-      "end_line": 641,
+      "line": 870,
+      "end_line": 900,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27516,8 +27862,8 @@
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_keep_the_transaction_when_begin_is_repeated",
       "name": "should_keep_the_transaction_when_begin_is_repeated",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 645,
-      "end_line": 665,
+      "line": 904,
+      "end_line": 924,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27547,8 +27893,8 @@
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_answer_the_key_queries_of_pgjdbc",
       "name": "should_answer_the_key_queries_of_pgjdbc",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 670,
-      "end_line": 705,
+      "line": 929,
+      "end_line": 964,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -27578,8 +27924,8 @@
       "id": "tests/catalog_security/issues/client_catalogs.rs::should_answer_the_metadata_queries_of_npgsql",
       "name": "should_answer_the_metadata_queries_of_npgsql",
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
-      "line": 709,
-      "end_line": 735,
+      "line": 968,
+      "end_line": 994,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -40639,6 +40985,130 @@
         {
           "suite": "compatibility",
           "name": "compatibility::lifecycle::copy_forms::text_format::should_reject_text_copy_header_match_with_wrong_field_count"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/copy",
+        "directory": "tests/compatibility/lifecycle/copy",
+        "file": "tests/compatibility/lifecycle/copy/text_format.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/copy/text_format.rs::should_restore_nullable_scalar_enum_column_via_text_copy",
+      "name": "should_restore_nullable_scalar_enum_column_via_text_copy",
+      "current_file": "tests/compatibility/lifecycle/copy/text_format.rs",
+      "line": 414,
+      "end_line": 473,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::copy_forms::text_format::should_restore_nullable_scalar_enum_column_via_text_copy"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/copy",
+        "directory": "tests/compatibility/lifecycle/copy",
+        "file": "tests/compatibility/lifecycle/copy/text_format.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/copy/text_format.rs::should_roll_back_text_copy_when_a_later_enum_label_is_invalid",
+      "name": "should_roll_back_text_copy_when_a_later_enum_label_is_invalid",
+      "current_file": "tests/compatibility/lifecycle/copy/text_format.rs",
+      "line": 477,
+      "end_line": 510,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::copy_forms::text_format::should_roll_back_text_copy_when_a_later_enum_label_is_invalid"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/copy",
+        "directory": "tests/compatibility/lifecycle/copy",
+        "file": "tests/compatibility/lifecycle/copy/text_format.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/copy/text_format.rs::should_reject_a_new_label_added_to_an_existing_enum_in_the_copy_transaction",
+      "name": "should_reject_a_new_label_added_to_an_existing_enum_in_the_copy_transaction",
+      "current_file": "tests/compatibility/lifecycle/copy/text_format.rs",
+      "line": 514,
+      "end_line": 578,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::copy_forms::text_format::should_reject_a_new_label_added_to_an_existing_enum_in_the_copy_transaction"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/copy",
+        "directory": "tests/compatibility/lifecycle/copy",
+        "file": "tests/compatibility/lifecycle/copy/text_format.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/copy/text_format.rs::should_limit_scalar_enum_restore_to_unfiltered_text_copy",
+      "name": "should_limit_scalar_enum_restore_to_unfiltered_text_copy",
+      "current_file": "tests/compatibility/lifecycle/copy/text_format.rs",
+      "line": 582,
+      "end_line": 620,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::copy_forms::text_format::should_limit_scalar_enum_restore_to_unfiltered_text_copy"
         }
       ],
       "attributes": [
@@ -95499,8 +95969,8 @@
       "id": "tests/graph_weighted/cost_curves.rs::should_validate_every_selected_edge_given_ten_times_the_disconnected_edges",
       "name": "should_validate_every_selected_edge_given_ten_times_the_disconnected_edges",
       "current_file": "tests/graph_weighted/cost_curves.rs",
-      "line": 65,
-      "end_line": 76,
+      "line": 69,
+      "end_line": 80,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -95530,8 +96000,8 @@
       "id": "tests/graph_weighted/cost_curves.rs::should_leave_the_search_counters_unchanged_given_ten_times_the_disconnected_edges",
       "name": "should_leave_the_search_counters_unchanged_given_ten_times_the_disconnected_edges",
       "current_file": "tests/graph_weighted/cost_curves.rs",
-      "line": 79,
-      "end_line": 100,
+      "line": 83,
+      "end_line": 104,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -95561,8 +96031,8 @@
       "id": "tests/graph_weighted/cost_curves.rs::should_search_only_the_visited_neighbourhood_given_a_depth_curve",
       "name": "should_search_only_the_visited_neighbourhood_given_a_depth_curve",
       "current_file": "tests/graph_weighted/cost_curves.rs",
-      "line": 103,
-      "end_line": 118,
+      "line": 107,
+      "end_line": 122,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -95592,8 +96062,8 @@
       "id": "tests/graph_weighted/cost_curves.rs::should_stop_one_link_past_max_cost_given_a_fan_curve",
       "name": "should_stop_one_link_past_max_cost_given_a_fan_curve",
       "current_file": "tests/graph_weighted/cost_curves.rs",
-      "line": 135,
-      "end_line": 158,
+      "line": 139,
+      "end_line": 162,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -95623,8 +96093,8 @@
       "id": "tests/graph_weighted/cost_curves.rs::should_reject_an_invalid_weight_outside_the_visited_neighbourhood",
       "name": "should_reject_an_invalid_weight_outside_the_visited_neighbourhood",
       "current_file": "tests/graph_weighted/cost_curves.rs",
-      "line": 161,
-      "end_line": 171,
+      "line": 165,
+      "end_line": 175,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -95654,8 +96124,8 @@
       "id": "tests/graph_weighted/cost_curves.rs::should_stop_integer_search_at_the_target_given_more_hops",
       "name": "should_stop_integer_search_at_the_target_given_more_hops",
       "current_file": "tests/graph_weighted/cost_curves.rs",
-      "line": 209,
-      "end_line": 232,
+      "line": 213,
+      "end_line": 236,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -95685,8 +96155,8 @@
       "id": "tests/graph_weighted/cost_curves.rs::should_reject_an_invalid_integer_weight_beyond_the_target",
       "name": "should_reject_an_invalid_integer_weight_beyond_the_target",
       "current_file": "tests/graph_weighted/cost_curves.rs",
-      "line": 235,
-      "end_line": 247,
+      "line": 239,
+      "end_line": 251,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -95716,8 +96186,8 @@
       "id": "tests/graph_weighted/cost_curves.rs::should_preserve_numeric_overflow_beyond_the_target",
       "name": "should_preserve_numeric_overflow_beyond_the_target",
       "current_file": "tests/graph_weighted/cost_curves.rs",
-      "line": 250,
-      "end_line": 261,
+      "line": 254,
+      "end_line": 265,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -95747,8 +96217,8 @@
       "id": "tests/graph_weighted/cost_curves.rs::should_reject_a_missing_not_null_weight_left_by_an_older_replay",
       "name": "should_reject_a_missing_not_null_weight_left_by_an_older_replay",
       "current_file": "tests/graph_weighted/cost_curves.rs",
-      "line": 306,
-      "end_line": 321,
+      "line": 310,
+      "end_line": 325,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -95778,8 +96248,8 @@
       "id": "tests/graph_weighted/cost_curves.rs::should_reject_an_explicit_null_weight_left_by_an_older_replay",
       "name": "should_reject_an_explicit_null_weight_left_by_an_older_replay",
       "current_file": "tests/graph_weighted/cost_curves.rs",
-      "line": 324,
-      "end_line": 340,
+      "line": 328,
+      "end_line": 344,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -95809,8 +96279,8 @@
       "id": "tests/graph_weighted/cost_curves.rs::should_skip_nonnegative_disconnected_rows_given_a_complete_invalid_weight_index",
       "name": "should_skip_nonnegative_disconnected_rows_given_a_complete_invalid_weight_index",
       "current_file": "tests/graph_weighted/cost_curves.rs",
-      "line": 343,
-      "end_line": 367,
+      "line": 347,
+      "end_line": 371,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -95840,8 +96310,8 @@
       "id": "tests/graph_weighted/cost_curves.rs::should_reject_a_disconnected_edge_after_its_weight_enters_the_index",
       "name": "should_reject_a_disconnected_edge_after_its_weight_enters_the_index",
       "current_file": "tests/graph_weighted/cost_curves.rs",
-      "line": 370,
-      "end_line": 387,
+      "line": 374,
+      "end_line": 391,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -95868,11 +96338,42 @@
       }
     },
     {
+      "id": "tests/graph_weighted/cost_curves.rs::should_reject_the_original_route_after_inserting_a_fresh_disconnected_edge_in_both_arms",
+      "name": "should_reject_the_original_route_after_inserting_a_fresh_disconnected_edge_in_both_arms",
+      "current_file": "tests/graph_weighted/cost_curves.rs",
+      "line": 395,
+      "end_line": 438,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "graph",
+          "name": "graph_weighted_cost_curves::should_reject_the_original_route_after_inserting_a_fresh_disconnected_edge_in_both_arms"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "graph",
+        "category": "",
+        "directory": "tests/graph_weighted",
+        "file": "tests/graph_weighted/cost_curves.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/graph_weighted/cost_curves.rs::should_read_pending_weights_when_the_committed_index_has_no_candidate",
       "name": "should_read_pending_weights_when_the_committed_index_has_no_candidate",
       "current_file": "tests/graph_weighted/cost_curves.rs",
-      "line": 390,
-      "end_line": 410,
+      "line": 441,
+      "end_line": 461,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -95902,8 +96403,8 @@
       "id": "tests/graph_weighted/cost_curves.rs::should_fall_back_after_the_invalid_weight_index_is_replaced_by_an_incomplete_one",
       "name": "should_fall_back_after_the_invalid_weight_index_is_replaced_by_an_incomplete_one",
       "current_file": "tests/graph_weighted/cost_curves.rs",
-      "line": 413,
-      "end_line": 432,
+      "line": 464,
+      "end_line": 483,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -95933,8 +96434,8 @@
       "id": "tests/graph_weighted/cost_curves.rs::should_validate_a_dangling_candidate_within_budget_given_a_wide_unrelated_property",
       "name": "should_validate_a_dangling_candidate_within_budget_given_a_wide_unrelated_property",
       "current_file": "tests/graph_weighted/cost_curves.rs",
-      "line": 435,
-      "end_line": 466,
+      "line": 486,
+      "end_line": 517,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -95964,8 +96465,8 @@
       "id": "tests/graph_weighted/cost_curves.rs::should_reject_disconnected_negative_weight_given_a_quoted_source_column",
       "name": "should_reject_disconnected_negative_weight_given_a_quoted_source_column",
       "current_file": "tests/graph_weighted/cost_curves.rs",
-      "line": 469,
-      "end_line": 500,
+      "line": 520,
+      "end_line": 551,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115057,11 +115558,42 @@
       }
     },
     {
+      "id": "tests/pgwire/issues/client_statements.rs::should_accept_the_default_tablespace_of_a_restore_preamble",
+      "name": "should_accept_the_default_tablespace_of_a_restore_preamble",
+      "current_file": "tests/pgwire/issues/client_statements.rs",
+      "line": 75,
+      "end_line": 90,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire",
+          "name": "issues_client_statements::should_accept_the_default_tablespace_of_a_restore_preamble"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire",
+        "category": "issues",
+        "directory": "tests/pgwire/issues",
+        "file": "tests/pgwire/issues/client_statements.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire/issues/client_statements.rs::should_reset_a_connection_as_an_asyncpg_pool_does",
       "name": "should_reset_a_connection_as_an_asyncpg_pool_does",
       "current_file": "tests/pgwire/issues/client_statements.rs",
-      "line": 75,
-      "end_line": 92,
+      "line": 94,
+      "end_line": 111,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115091,8 +115623,8 @@
       "id": "tests/pgwire/issues/client_statements.rs::should_run_schema_statements_that_arrive_in_one_message",
       "name": "should_run_schema_statements_that_arrive_in_one_message",
       "current_file": "tests/pgwire/issues/client_statements.rs",
-      "line": 96,
-      "end_line": 126,
+      "line": 115,
+      "end_line": 145,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115122,8 +115654,8 @@
       "id": "tests/pgwire/issues/client_statements.rs::should_undo_the_schema_statements_of_a_message_that_fails",
       "name": "should_undo_the_schema_statements_of_a_message_that_fails",
       "current_file": "tests/pgwire/issues/client_statements.rs",
-      "line": 130,
-      "end_line": 148,
+      "line": 149,
+      "end_line": 167,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115153,8 +115685,8 @@
       "id": "tests/pgwire/issues/client_statements.rs::should_lock_a_table_in_access_share_mode",
       "name": "should_lock_a_table_in_access_share_mode",
       "current_file": "tests/pgwire/issues/client_statements.rs",
-      "line": 152,
-      "end_line": 167,
+      "line": 171,
+      "end_line": 186,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115184,8 +115716,8 @@
       "id": "tests/pgwire/issues/client_statements.rs::should_run_the_statements_of_an_ef_core_migration",
       "name": "should_run_the_statements_of_an_ef_core_migration",
       "current_file": "tests/pgwire/issues/client_statements.rs",
-      "line": 176,
-      "end_line": 194,
+      "line": 195,
+      "end_line": 213,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115215,8 +115747,8 @@
       "id": "tests/pgwire/issues/client_statements.rs::should_accept_rows_from_around_a_function_in_from",
       "name": "should_accept_rows_from_around_a_function_in_from",
       "current_file": "tests/pgwire/issues/client_statements.rs",
-      "line": 198,
-      "end_line": 216,
+      "line": 217,
+      "end_line": 235,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115246,8 +115778,8 @@
       "id": "tests/pgwire/issues/client_statements.rs::should_accept_rows_from_around_a_function_without_definitions",
       "name": "should_accept_rows_from_around_a_function_without_definitions",
       "current_file": "tests/pgwire/issues/client_statements.rs",
-      "line": 220,
-      "end_line": 236,
+      "line": 239,
+      "end_line": 255,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115277,8 +115809,8 @@
       "id": "tests/pgwire/issues/client_statements.rs::should_run_the_statements_of_a_message_as_one_transaction",
       "name": "should_run_the_statements_of_a_message_as_one_transaction",
       "current_file": "tests/pgwire/issues/client_statements.rs",
-      "line": 240,
-      "end_line": 280,
+      "line": 259,
+      "end_line": 299,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115308,8 +115840,8 @@
       "id": "tests/pgwire/issues/client_statements.rs::should_undo_the_statements_of_a_do_block_that_fails",
       "name": "should_undo_the_statements_of_a_do_block_that_fails",
       "current_file": "tests/pgwire/issues/client_statements.rs",
-      "line": 284,
-      "end_line": 316,
+      "line": 303,
+      "end_line": 335,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115339,8 +115871,8 @@
       "id": "tests/pgwire/issues/client_statements.rs::should_keep_writers_out_of_a_locked_table",
       "name": "should_keep_writers_out_of_a_locked_table",
       "current_file": "tests/pgwire/issues/client_statements.rs",
-      "line": 320,
-      "end_line": 363,
+      "line": 339,
+      "end_line": 382,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115370,8 +115902,8 @@
       "id": "tests/pgwire/issues/client_statements.rs::should_show_the_types_of_prepared_parameters",
       "name": "should_show_the_types_of_prepared_parameters",
       "current_file": "tests/pgwire/issues/client_statements.rs",
-      "line": 367,
-      "end_line": 393,
+      "line": 386,
+      "end_line": 412,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -117754,11 +118286,42 @@
       }
     },
     {
+      "id": "tests/pgwire/issues/server_stop.rs::should_remove_a_queued_write_when_the_server_stops_before_a_worker_is_free",
+      "name": "should_remove_a_queued_write_when_the_server_stops_before_a_worker_is_free",
+      "current_file": "tests/pgwire/issues/server_stop.rs",
+      "line": 107,
+      "end_line": 161,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire",
+          "name": "issues_server_stop::should_remove_a_queued_write_when_the_server_stops_before_a_worker_is_free"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire",
+        "category": "issues",
+        "directory": "tests/pgwire/issues",
+        "file": "tests/pgwire/issues/server_stop.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire/issues/server_stop.rs::should_commit_a_write_whose_sync_arrived_before_the_server_stopped",
       "name": "should_commit_a_write_whose_sync_arrived_before_the_server_stopped",
       "current_file": "tests/pgwire/issues/server_stop.rs",
-      "line": 107,
-      "end_line": 128,
+      "line": 165,
+      "end_line": 186,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -117788,8 +118351,8 @@
       "id": "tests/pgwire/issues/server_stop.rs::should_report_one_error_when_the_server_stops_before_a_later_statement",
       "name": "should_report_one_error_when_the_server_stops_before_a_later_statement",
       "current_file": "tests/pgwire/issues/server_stop.rs",
-      "line": 132,
-      "end_line": 143,
+      "line": 190,
+      "end_line": 201,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -117819,8 +118382,8 @@
       "id": "tests/pgwire/issues/server_stop.rs::should_roll_back_a_write_without_a_sync_when_the_server_stops",
       "name": "should_roll_back_a_write_without_a_sync_when_the_server_stops",
       "current_file": "tests/pgwire/issues/server_stop.rs",
-      "line": 147,
-      "end_line": 169,
+      "line": 205,
+      "end_line": 227,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -205174,11 +205737,42 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/portals/read_model_answers/retry.rs::should_publish_the_pinned_join_once_after_a_private_output_refusal",
+      "name": "should_publish_the_pinned_join_once_after_a_private_output_refusal",
+      "current_file": "tests/pgwire_extended/portals/read_model_answers/retry.rs",
+      "line": 117,
+      "end_line": 209,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire",
+          "name": "pgwire_typed_portal::read_model_answers::retry::should_publish_the_pinned_join_once_after_a_private_output_refusal"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire",
+        "category": "portals",
+        "directory": "tests/pgwire/portals",
+        "file": "tests/pgwire/portals/retry.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/portals/read_model_answers.rs::should_preserve_read_model_answers_across_staged_invoice_writes",
       "name": "should_preserve_read_model_answers_across_staged_invoice_writes",
       "current_file": "tests/pgwire_extended/portals/read_model_answers.rs",
-      "line": 274,
-      "end_line": 355,
+      "line": 284,
+      "end_line": 365,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -205208,8 +205802,8 @@
       "id": "tests/pgwire_extended/portals/read_model_answers.rs::should_resume_ordered_binary_invoice_pages_on_their_original_snapshot",
       "name": "should_resume_ordered_binary_invoice_pages_on_their_original_snapshot",
       "current_file": "tests/pgwire_extended/portals/read_model_answers.rs",
-      "line": 413,
-      "end_line": 464,
+      "line": 423,
+      "end_line": 474,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -205239,8 +205833,8 @@
       "id": "tests/pgwire_extended/portals/read_model_answers.rs::should_release_suspended_invoice_portal_ownership_when_the_portal_retires",
       "name": "should_release_suspended_invoice_portal_ownership_when_the_portal_retires",
       "current_file": "tests/pgwire_extended/portals/read_model_answers.rs",
-      "line": 503,
-      "end_line": 580,
+      "line": 513,
+      "end_line": 590,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -226254,11 +226848,42 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/transactions/plan_reuse.rs::should_reuse_a_read_plan_with_staged_rows_and_after_rollback",
+      "name": "should_reuse_a_read_plan_with_staged_rows_and_after_rollback",
+      "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
+      "line": 46,
+      "end_line": 99,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire",
+          "name": "plan_reuse::should_reuse_a_read_plan_with_staged_rows_and_after_rollback"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire",
+        "category": "transactions",
+        "directory": "tests/pgwire_extended/transactions",
+        "file": "tests/pgwire_extended/transactions/plan_reuse.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/transactions/plan_reuse.rs::should_keep_plans_across_writes",
       "name": "should_keep_plans_across_writes",
       "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
-      "line": 25,
-      "end_line": 77,
+      "line": 102,
+      "end_line": 154,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -226288,8 +226913,8 @@
       "id": "tests/pgwire_extended/transactions/plan_reuse.rs::should_plan_again_once_a_table_outgrows_its_estimate",
       "name": "should_plan_again_once_a_table_outgrows_its_estimate",
       "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
-      "line": 80,
-      "end_line": 108,
+      "line": 157,
+      "end_line": 185,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -226319,8 +226944,8 @@
       "id": "tests/pgwire_extended/transactions/plan_reuse.rs::should_read_a_refreshed_materialized_view_through_its_index",
       "name": "should_read_a_refreshed_materialized_view_through_its_index",
       "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
-      "line": 111,
-      "end_line": 142,
+      "line": 188,
+      "end_line": 219,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -226350,8 +226975,8 @@
       "id": "tests/pgwire_extended/transactions/plan_reuse.rs::should_plan_for_the_current_schema_in_an_older_transaction",
       "name": "should_plan_for_the_current_schema_in_an_older_transaction",
       "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
-      "line": 147,
-      "end_line": 177,
+      "line": 224,
+      "end_line": 254,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -327810,11 +328435,42 @@
       }
     },
     {
+      "id": "tests/sql_mutations/issues/constraint_names.rs::should_enforce_a_primary_key_added_with_alter_table_only",
+      "name": "should_enforce_a_primary_key_added_with_alter_table_only",
+      "current_file": "tests/sql_mutations/issues/constraint_names.rs",
+      "line": 7,
+      "end_line": 29,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "issues_constraint_names::should_enforce_a_primary_key_added_with_alter_table_only"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "issues",
+        "directory": "tests/sql_mutations/issues",
+        "file": "tests/sql_mutations/issues/constraint_names.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_name_a_unique_constraint_as_postgresql_does",
       "name": "should_name_a_unique_constraint_as_postgresql_does",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 7,
-      "end_line": 18,
+      "line": 33,
+      "end_line": 44,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -327844,8 +328500,8 @@
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_refuse_to_drop_a_missing_constraint",
       "name": "should_refuse_to_drop_a_missing_constraint",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 22,
-      "end_line": 32,
+      "line": 48,
+      "end_line": 58,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -327875,8 +328531,8 @@
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_refuse_a_second_unique_constraint_with_a_used_name",
       "name": "should_refuse_a_second_unique_constraint_with_a_used_name",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 36,
-      "end_line": 54,
+      "line": 62,
+      "end_line": 80,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -327906,8 +328562,8 @@
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_drop_a_unique_constraint_after_its_column_was_renamed",
       "name": "should_drop_a_unique_constraint_after_its_column_was_renamed",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 58,
-      "end_line": 74,
+      "line": 84,
+      "end_line": 100,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -327937,8 +328593,8 @@
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_refuse_a_used_name_for_a_new_constraint",
       "name": "should_refuse_a_used_name_for_a_new_constraint",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 78,
-      "end_line": 96,
+      "line": 104,
+      "end_line": 122,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -327968,8 +328624,8 @@
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_drop_a_primary_key_by_the_name_in_the_catalogs",
       "name": "should_drop_a_primary_key_by_the_name_in_the_catalogs",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 100,
-      "end_line": 118,
+      "line": 126,
+      "end_line": 144,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -327999,8 +328655,8 @@
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_report_a_primary_key_by_the_name_in_the_catalogs",
       "name": "should_report_a_primary_key_by_the_name_in_the_catalogs",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 122,
-      "end_line": 137,
+      "line": 148,
+      "end_line": 163,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -328030,8 +328686,8 @@
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_keep_not_null_after_a_primary_key_was_dropped",
       "name": "should_keep_not_null_after_a_primary_key_was_dropped",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 141,
-      "end_line": 154,
+      "line": 167,
+      "end_line": 180,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -328061,8 +328717,8 @@
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_follow_the_lifecycle_in_the_identity_of_a_not_null_constraint",
       "name": "should_follow_the_lifecycle_in_the_identity_of_a_not_null_constraint",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 158,
-      "end_line": 188,
+      "line": 184,
+      "end_line": 214,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -328092,8 +328748,8 @@
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_reserve_only_index_backing_constraint_names_in_relation_namespace",
       "name": "should_reserve_only_index_backing_constraint_names_in_relation_namespace",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 192,
-      "end_line": 219,
+      "line": 218,
+      "end_line": 245,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -328123,8 +328779,8 @@
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_number_a_key_name_that_another_relation_has",
       "name": "should_number_a_key_name_that_another_relation_has",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 222,
-      "end_line": 236,
+      "line": 248,
+      "end_line": 262,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -328154,8 +328810,8 @@
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_keep_the_letters_of_a_key_name_in_its_index",
       "name": "should_keep_the_letters_of_a_key_name_in_its_index",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 240,
-      "end_line": 254,
+      "line": 266,
+      "end_line": 280,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -328185,8 +328841,8 @@
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_number_an_added_key_whose_name_is_taken",
       "name": "should_number_an_added_key_whose_name_is_taken",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 258,
-      "end_line": 272,
+      "line": 284,
+      "end_line": 298,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -328216,8 +328872,8 @@
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_refuse_a_constraint_under_the_name_of_another_kind",
       "name": "should_refuse_a_constraint_under_the_name_of_another_kind",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 276,
-      "end_line": 299,
+      "line": 302,
+      "end_line": 325,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -328247,8 +328903,8 @@
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_keep_two_unique_constraints_whose_names_differ_in_case",
       "name": "should_keep_two_unique_constraints_whose_names_differ_in_case",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 303,
-      "end_line": 333,
+      "line": 329,
+      "end_line": 359,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -328278,8 +328934,8 @@
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_drop_the_index_of_a_unique_constraint_after_table_as_well_as_column_renames",
       "name": "should_drop_the_index_of_a_unique_constraint_after_table_as_well_as_column_renames",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 337,
-      "end_line": 355,
+      "line": 363,
+      "end_line": 381,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -328309,8 +328965,8 @@
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_keep_both_rules_when_a_foreign_key_takes_the_name_of_a_check",
       "name": "should_keep_both_rules_when_a_foreign_key_takes_the_name_of_a_check",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 359,
-      "end_line": 375,
+      "line": 385,
+      "end_line": 401,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -328340,8 +328996,8 @@
       "id": "tests/sql_mutations/issues/constraint_names.rs::should_keep_the_new_rule_when_one_statement_drops_and_adds_its_name",
       "name": "should_keep_the_new_rule_when_one_statement_drops_and_adds_its_name",
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
-      "line": 379,
-      "end_line": 396,
+      "line": 405,
+      "end_line": 422,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -396663,11 +397319,135 @@
       }
     },
     {
+      "id": "tests/sql_queries/issues/scan_work.rs::should_distinguish_an_unobserved_source_from_an_empty_heap_read",
+      "name": "should_distinguish_an_unobserved_source_from_an_empty_heap_read",
+      "current_file": "tests/sql_queries/issues/scan_work.rs",
+      "line": 553,
+      "end_line": 570,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "issues_scan_work::should_distinguish_an_unobserved_source_from_an_empty_heap_read"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "issues",
+        "directory": "tests/sql_queries/issues",
+        "file": "tests/sql_queries/issues/scan_work.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_queries/issues/scan_work.rs::should_count_fetched_index_rows_before_the_remaining_filter",
+      "name": "should_count_fetched_index_rows_before_the_remaining_filter",
+      "current_file": "tests/sql_queries/issues/scan_work.rs",
+      "line": 574,
+      "end_line": 595,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "issues_scan_work::should_count_fetched_index_rows_before_the_remaining_filter"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "issues",
+        "directory": "tests/sql_queries/issues",
+        "file": "tests/sql_queries/issues/scan_work.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_queries/issues/scan_work.rs::should_report_mixed_paths_when_a_second_input_reads_the_heap",
+      "name": "should_report_mixed_paths_when_a_second_input_reads_the_heap",
+      "current_file": "tests/sql_queries/issues/scan_work.rs",
+      "line": 599,
+      "end_line": 617,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "issues_scan_work::should_report_mixed_paths_when_a_second_input_reads_the_heap"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "issues",
+        "directory": "tests/sql_queries/issues",
+        "file": "tests/sql_queries/issues/scan_work.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_queries/issues/scan_work.rs::should_distinguish_completed_typed_aggregates_from_declined_ones",
+      "name": "should_distinguish_completed_typed_aggregates_from_declined_ones",
+      "current_file": "tests/sql_queries/issues/scan_work.rs",
+      "line": 621,
+      "end_line": 650,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "issues_scan_work::should_distinguish_completed_typed_aggregates_from_declined_ones"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "issues",
+        "directory": "tests/sql_queries/issues",
+        "file": "tests/sql_queries/issues/scan_work.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_queries/issues/scan_work.rs::should_read_in_proportion_to_the_page_for_a_deep_cursor_over_tied_timestamps",
       "name": "should_read_in_proportion_to_the_page_for_a_deep_cursor_over_tied_timestamps",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 521,
-      "end_line": 536,
+      "line": 676,
+      "end_line": 691,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -396697,8 +397477,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_report_the_ordered_access_path_of_a_deep_cursor",
       "name": "should_report_the_ordered_access_path_of_a_deep_cursor",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 540,
-      "end_line": 549,
+      "line": 695,
+      "end_line": 704,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -396728,8 +397508,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_probe_at_most_one_order_for_a_checkpoint_left_join",
       "name": "should_probe_at_most_one_order_for_a_checkpoint_left_join",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 553,
-      "end_line": 583,
+      "line": 708,
+      "end_line": 738,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -396759,8 +397539,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_decode_each_scalar_column_type_into_typed_lanes",
       "name": "should_decode_each_scalar_column_type_into_typed_lanes",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 619,
-      "end_line": 664,
+      "line": 774,
+      "end_line": 819,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -396790,8 +397570,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_keep_typed_lanes_after_schema_changes_as_well_as_for_omitted_columns",
       "name": "should_keep_typed_lanes_after_schema_changes_as_well_as_for_omitted_columns",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 668,
-      "end_line": 713,
+      "line": 823,
+      "end_line": 868,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -476579,8 +477359,8 @@
       "current_file": "tests/bench_diagnostics.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 31,
-      "sha256": "ae043a5308727b2df8b85e87b23a553649ded33080241ee553f41c44358a0b8d",
+      "lines": 33,
+      "sha256": "004ab442d034c80483c2027edde7f0201b5c6ca7be54ff55ea7fc04a9743ba99",
       "test_declarations": 0,
       "registered_suites": [
         "bench_diagnostics"
@@ -477899,9 +478679,9 @@
       "current_file": "tests/catalog_security/issues/catalogs.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 560,
-      "sha256": "9b48fcffc64a90d2e5726ef5b927b37a58a8e5d09df46cb4892125fecd12632b",
-      "test_declarations": 20,
+      "lines": 674,
+      "sha256": "2ebdacb5b09fa56093daad5f631d41d43011af51ec09d4083f592e3da53f5783",
+      "test_declarations": 23,
       "registered_suites": [
         "catalog_security"
       ],
@@ -477914,9 +478694,9 @@
       "current_file": "tests/catalog_security/issues/client_catalogs.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 735,
-      "sha256": "fbae9a3d4997b3aeaf94ee3aa53bbb7182ea4760bcdddbb85a64a2a1fd179129",
-      "test_declarations": 23,
+      "lines": 994,
+      "sha256": "1cd152f61c60307b60f8008fc41e30c66d4740beaef059903f8d141bdd7acbfc",
+      "test_declarations": 31,
       "registered_suites": [
         "catalog_security"
       ],
@@ -479159,9 +479939,9 @@
       "current_file": "tests/compatibility/lifecycle/copy/text_format.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 406,
-      "sha256": "2f8f8ef11438ac15de81f2a772d95fb790b8608304cd1d42e6f3e1bad90bc732",
-      "test_declarations": 9,
+      "lines": 620,
+      "sha256": "cf0e8d6ea9b311f2d240f2291540af3298a78ac2892dd8fda9bd98d237fac277",
+      "test_declarations": 13,
       "registered_suites": [
         "compatibility"
       ],
@@ -483963,9 +484743,9 @@
       "current_file": "tests/graph_weighted/cost_curves.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 500,
-      "sha256": "dba8aa313980def2bfa56bf688dca8fad5670dd3dc8b934624e9176c23401a2a",
-      "test_declarations": 16,
+      "lines": 551,
+      "sha256": "14468624396ae79c596556c760fc13c42f297894b343e2881aae3b18f47d6130",
+      "test_declarations": 17,
       "registered_suites": [
         "graph"
       ],
@@ -485538,9 +486318,9 @@
       "current_file": "tests/pgwire/issues/client_statements.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 393,
-      "sha256": "3ebe1f9ebfa00de68daea9ee9062a733abcfb3e06cd5c34a6d3c50ccf66ef88e",
-      "test_declarations": 13,
+      "lines": 412,
+      "sha256": "759c4a6e67b8c98aec0befdd25deb69b83b43ef6437562a3e504e543c8a6bd32",
+      "test_declarations": 14,
       "registered_suites": [
         "pgwire"
       ],
@@ -485673,9 +486453,9 @@
       "current_file": "tests/pgwire/issues/server_stop.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 169,
-      "sha256": "4cc9b1c84ce16642631b460ead2613e8acd8144da6394c01fcc68ef6d1359095",
-      "test_declarations": 3,
+      "lines": 227,
+      "sha256": "dd4f6461df8d8270c7ad9897e857ca32930371f9b57df73bf74c63c0e487b703",
+      "test_declarations": 4,
       "registered_suites": [
         "pgwire"
       ],
@@ -491040,11 +491820,26 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/pgwire_extended/portals/read_model_answers/retry.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 209,
+      "sha256": "4862b4987d439b851821c3f13519e7212a0daf0e3fb9c75620962223ab96705c",
+      "test_declarations": 1,
+      "registered_suites": [
+        "pgwire"
+      ],
+      "destinations": [
+        "tests/pgwire/portals/retry.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/pgwire_extended/portals/read_model_answers.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 580,
-      "sha256": "601d8ec2f9ac0c5e5471611f4ce7370d33f5ccc1d16f777d2131add77de5b127",
+      "lines": 590,
+      "sha256": "4be67e335abe23401f07919d2650571cea3e507cab4040606506337ebceb1d0d",
       "test_declarations": 3,
       "registered_suites": [
         "pgwire"
@@ -492408,9 +493203,9 @@
       "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 177,
-      "sha256": "68edab9badff0a95ee63b06eaca0e428001f6b88f375e26250a057a3b2fd36ee",
-      "test_declarations": 4,
+      "lines": 254,
+      "sha256": "9ab5b3fdad0e33f003fc9735f4e9ea67bde1b9f957704114f9832f5d8c7e83fd",
+      "test_declarations": 5,
       "registered_suites": [
         "pgwire"
       ],
@@ -499758,9 +500553,9 @@
       "current_file": "tests/sql_mutations/issues/constraint_names.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 396,
-      "sha256": "f246187654178f7b1f64f681a327f4c28e14550e14551afd97825e4e99416b1e",
-      "test_declarations": 18,
+      "lines": 422,
+      "sha256": "ac5d9094f7756ad691e42bee3a49bf15005b6fe29dbcf4e1a3462472c5137696",
+      "test_declarations": 19,
       "registered_suites": [
         "sql_mutations"
       ],
@@ -503628,9 +504423,9 @@
       "current_file": "tests/sql_queries/issues/scan_work.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 713,
-      "sha256": "6ca683c446bbdddec95c1bbac1cc2b7fcd7b32735d000ea137dccaf31681f4c9",
-      "test_declarations": 20,
+      "lines": 868,
+      "sha256": "1a4f0d368eff8d228805aa7a341a4f6a60f688c9f1b3ff94e7b519170bbb3294",
+      "test_declarations": 24,
       "registered_suites": [
         "sql_queries"
       ],
@@ -508620,8 +509415,8 @@
       "current_file": "tests/support/sql_script.rs",
       "role": "shared_support",
       "action": "keep",
-      "lines": 607,
-      "sha256": "2341fd58a45eacc8069d0c5acc2463aa6f4f9dc44636566025feb231cf73554e",
+      "lines": 613,
+      "sha256": "5c381b05dad467c4e5d4391b13969edc7e148bba32338965fcc8c384fd52f987",
       "test_declarations": 0,
       "registered_suites": [
         "cassie_test_support"
@@ -509023,8 +509818,8 @@
       "current_file": "tests/support/wire_sessions.rs",
       "role": "shared_support",
       "action": "keep",
-      "lines": 204,
-      "sha256": "5ad96815998c4cdc18099c10b6c7ef9f2577f9acc4edffe7295c003c8985658b",
+      "lines": 219,
+      "sha256": "769eadfb2b8a0933ca71f563f7f5d6fbf1ffdc3fa04abdfd5b93fb354d245a6b",
       "test_declarations": 0,
       "registered_suites": [
         "cassie_test_support"

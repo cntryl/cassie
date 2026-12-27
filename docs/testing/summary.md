@@ -4,10 +4,10 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 
 | Measure | Count |
 | --- | ---: |
-| Files under `tests/` | 2305 |
-| Rust files | 2273 |
-| Rust test declarations | 15334 |
-| Static Rust registration instances | 15342 |
+| Files under `tests/` | 2306 |
+| Rust files | 2274 |
+| Rust test declarations | 15359 |
+| Static Rust registration instances | 15367 |
 | Cargo test targets | 17 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -28,18 +28,18 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | --- | ---: | ---: |
 | [bench_diagnostics](inventory/bench_diagnostics.md) | 98 | 0 |
 | [cassie_test_support](inventory/cassie_test_support.md) | 6 | 0 |
-| [catalog_security](inventory/catalog_security.md) | 1350 | 0 |
-| [compatibility](inventory/compatibility.md) | 583 | 0 |
+| [catalog_security](inventory/catalog_security.md) | 1361 | 0 |
+| [compatibility](inventory/compatibility.md) | 587 | 0 |
 | [configuration_isolated](inventory/configuration_isolated.md) | 9 | 0 |
 | [everyday_queries](inventory/everyday_queries.md) | 49 | 0 |
-| [graph](inventory/graph.md) | 503 | 0 |
+| [graph](inventory/graph.md) | 504 | 0 |
 | [native_wal_background](inventory/native_wal_background.md) | 1 | 0 |
-| [pgwire](inventory/pgwire.md) | 3074 | 0 |
+| [pgwire](inventory/pgwire.md) | 3078 | 0 |
 | [search](inventory/search.md) | 555 | 0 |
 | [server](inventory/server.md) | 182 | 0 |
 | [sql_grammar](inventory/sql_grammar.md) | 1658 | 0 |
-| [sql_mutations](inventory/sql_mutations.md) | 2010 | 0 |
-| [sql_queries](inventory/sql_queries.md) | 3383 | 0 |
+| [sql_mutations](inventory/sql_mutations.md) | 2011 | 0 |
+| [sql_queries](inventory/sql_queries.md) | 3387 | 0 |
 | [storage_indexes](inventory/storage_indexes.md) | 884 | 0 |
 | [types](inventory/types.md) | 989 | 0 |
 
@@ -82,6 +82,7 @@ These groups already exceed 800 lines of test bodies, before imports and helpers
 | `tests/analytics/read_models/bounded_joins.rs` | 803 | 13 |
 | `tests/catalog_security/catalogs/types/catalog_discovery/semantics.rs` | 836 | 28 |
 | `tests/catalog_security/catalogs/types/object_identity/user_routines.rs` | 825 | 52 |
+| `tests/catalog_security/issues/client_catalogs.rs` | 880 | 31 |
 | `tests/compatibility/lifecycle/indexes/pgvector_profile.rs` | 825 | 10 |
 | `tests/compatibility/lifecycle/tables/table_forms/semantics.rs` | 819 | 16 |
 | `tests/executor/commands/semantics.rs` | 804 | 13 |

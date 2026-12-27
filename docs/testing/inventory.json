@@ -507320,7 +507320,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 707,
-      "sha256": "1819ddc6995a5686ef4b6c6e78489d030502513d5a15b343deabef50baeef76c",
+      "sha256": "90d9d86b11f73b8bcb130eabf8f42ad24f83fcb3ba55ade9f1448f4b3da6e6ed",
       "test_declarations": 8,
       "registered_suites": [
         "storage_indexes"

@@ -1,8 +1,13 @@
 """Deterministic controls for the controlled projection plan-cache probe."""
 
 from itertools import chain, repeat
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+
+from psycopg import OperationalError
 
 from tools.parity import plan_cache_qualification as probe
 
@@ -40,3 +45,45 @@ class PlanCacheQualificationTests(TestCase):
         self.assertEqual(failed["status"], "read_failure")
         self.assertIn("column 1", failed["reads"][0]["difference"])
         self.assertEqual(failed["reads"][0]["rows"], wrong)
+
+
+    def test_preserves_completed_cycles_when_final_readback_fails(self):
+        reader = Mock()
+        writer = Mock()
+        reader.fetchall.return_value = [(1, "user-000001")]
+        writer.fetchall.side_effect = OperationalError("readback disconnected")
+
+        report = probe.run_cycles(reader, writer, (probe.queries()[0],), 1)
+
+        self.assertFalse(report["pass"])
+        self.assertEqual(len(report["cycles"]), 3)
+        self.assertTrue(all(cycle["status"] == "pass" for cycle in report["cycles"]))
+        verification = report["writer_verification"]
+        self.assertEqual(verification["expected"], [(2, "active")])
+        self.assertEqual(verification["status"], "query_error")
+        self.assertIn("readback disconnected", verification["error"]["message"])
+
+    def test_fails_the_command_when_cleanup_fails_after_success(self):
+        def start_with_failed_cleanup(stack, *_):
+            stack.callback(Mock(side_effect=RuntimeError("container cleanup failed")))
+            return Mock()
+
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "receipt.json"
+            with (
+                patch("sys.argv", ["probe", "--cassie-image", "image", "--output", str(output)]),
+                patch.object(probe, "git", return_value="revision"),
+                patch.object(probe, "docker", return_value=(
+                    '[{"Id": "fixture", "Config": {}, "Architecture": "arm64"}]'
+                )),
+                patch.object(probe, "start", side_effect=start_with_failed_cleanup),
+                patch.object(probe, "load"),
+                patch.object(probe, "run_cycles", return_value={"pass": True, "cycles": [{"id": 1}]}),
+            ):
+                result = probe.main()
+            report = json.loads(output.read_text())
+
+        self.assertEqual(result, 1)
+        self.assertFalse(report["pass"])
+        self.assertEqual(report["cycles"], [{"id": 1}])
+        self.assertIn("container cleanup failed", report["setup_or_transport_error"]["message"])

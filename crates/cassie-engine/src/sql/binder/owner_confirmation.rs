@@ -17,16 +17,32 @@ pub(super) fn bind(
 ) -> Result<IdentifierPath, CassieError> {
     let resolved = match resolve_relation_or_sequence_path(name, catalog, context) {
         Ok(resolved) => resolved,
-        Err(CassieError::CatalogObjectNotFound {
-            kind: CatalogObjectKind::Relation,
-            ..
-        }) if if_exists => {
+        Err(error) if if_exists && missing_relation(&error) => {
             return canonical_relation_path(&normalize_relation_path(name, context)?);
         }
         Err(error) => return Err(error),
     };
     confirm(&resolved, target, role, if_exists, catalog)?;
     canonical_relation_path(&resolved)
+}
+
+pub(crate) fn target_is_missing(
+    name: &IdentifierPath,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> bool {
+    resolve_relation_or_sequence_path(name, catalog, context)
+        .is_err_and(|error| missing_relation(&error))
+}
+
+fn missing_relation(error: &CassieError) -> bool {
+    matches!(
+        error,
+        CassieError::CatalogObjectNotFound {
+            kind: CatalogObjectKind::Relation,
+            ..
+        }
+    )
 }
 
 pub(crate) fn confirm(

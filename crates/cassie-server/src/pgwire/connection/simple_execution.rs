@@ -658,6 +658,10 @@ fn missing_relation_notice(
         }
         QueryStatement::AlterTable(statement)
             if statement.if_exists
+                && !matches!(
+                    statement.operation,
+                    AlterTableOperation::ConfirmOwner { .. }
+                )
                 && !session.transaction_relation_exists(&cassie.catalog, &statement.table) =>
         {
             Some(format!(

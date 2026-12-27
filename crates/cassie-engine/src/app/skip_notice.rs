@@ -1,5 +1,5 @@
 //! NOTICEs for `CREATE ... IF NOT EXISTS` statements that skip an existing
-//! object and for `DROP ... IF EXISTS` statements that find none.
+//! object and for `DROP` or `ALTER ... IF EXISTS` statements that find none.
 
 use super::{Cassie, CassieSession};
 use crate::catalog::local_name;
@@ -9,7 +9,7 @@ use crate::sql::ast::{
 };
 use crate::sql::ColumnIdentifierPath;
 
-/// A skipped-creation NOTICE: PostgreSQL's SQLSTATE and message text.
+/// A skipped statement's PostgreSQL SQLSTATE and NOTICE message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkipNotice {
     pub code: &'static str,
@@ -31,8 +31,12 @@ impl SkipNotice {
         exists: impl Fn(&str) -> bool,
     ) -> Option<Self> {
         let name = names.into_iter().find(|name| !exists(name))?;
+        Some(Self::missing_name(kind, name))
+    }
+
+    fn missing_name(kind: &str, name: &str) -> Self {
         let written = IdentifierPath::parse(name).map_or_else(
-            |_| name.clone(),
+            |_| name.to_owned(),
             |path| {
                 let parts = path
                     .components()
@@ -41,10 +45,10 @@ impl SkipNotice {
                 parts.collect::<Vec<_>>().join(".")
             },
         );
-        Some(Self {
+        Self {
             code: "00000",
             message: format!("{kind} \"{written}\" does not exist, skipping"),
-        })
+        }
     }
 }
 
@@ -205,6 +209,23 @@ impl Cassie {
                             .resolve_composite_type(database, &order, name)
                             .is_some()
                 })
+            }
+            QueryStatement::AlterTable(statement)
+                if matches!(
+                    statement.operation,
+                    AlterTableOperation::ConfirmOwner { .. }
+                ) =>
+            {
+                if !statement.if_exists {
+                    return None;
+                }
+                let context = self.binding_context_using_catalog(Some(session), catalog);
+                crate::sql::binder::owner_confirmation::target_is_missing(
+                    &statement.table,
+                    catalog,
+                    &context,
+                )
+                .then(|| SkipNotice::missing_name("relation", &statement.table))
             }
             QueryStatement::AlterTable(statement) => {
                 let table = crate::sql::binder::normalize_relation_name(&statement.table, &context);

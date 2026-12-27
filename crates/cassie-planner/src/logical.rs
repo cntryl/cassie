@@ -802,6 +802,11 @@ fn validate_alter_command<A: Clone>(
                 ));
             }
             for operation in operations {
+                if matches!(operation, AlterTableOperation::ConfirmOwner { .. }) {
+                    return Err(LogicalPlanError::Unsupported(
+                        "OWNER TO must be a standalone operation".into(),
+                    ));
+                }
                 validate_alter_command(&AlterTableStatement {
                     view: statement.view,
                     table: statement.table.clone(),
@@ -856,6 +861,13 @@ fn validate_alter_command<A: Clone>(
             if table.trim().is_empty() {
                 return Err(LogicalPlanError::Planner(
                     "ALTER TABLE RENAME TO requires a table name".into(),
+                ));
+            }
+        }
+        AlterTableOperation::ConfirmOwner { role, .. } => {
+            if role.is_empty() {
+                return Err(LogicalPlanError::Planner(
+                    "OWNER TO requires a role name".into(),
                 ));
             }
         }

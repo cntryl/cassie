@@ -1,6 +1,6 @@
 //! Selects the resolved base-heap reads that retain typed decode refusals.
 
-use crate::catalog::{Catalog, CollectionStorageMode};
+use crate::catalog::Catalog;
 use crate::planner::logical::LogicalPlan;
 use crate::sql::ast::{QuerySource, SelectItem};
 
@@ -23,7 +23,5 @@ pub(super) fn reads_direct_heap(catalog: &Catalog, plan: &LogicalPlan) -> bool {
             .projection
             .iter()
             .all(|item| matches!(item, SelectItem::Wildcard | SelectItem::Column { .. }))
-        && catalog.get_collection(collection).is_some_and(|table| {
-            table.storage_id != 0 && table.storage_mode == CollectionStorageMode::RowStore
-        })
+        && catalog.is_stored_row_heap(collection.as_str())
 }

@@ -1,8 +1,21 @@
 use super::Catalog;
-use crate::catalog::ProjectionKind;
+use crate::catalog::{CollectionStorageMode, ProjectionKind};
 use crate::state::{matching_names, stored_name};
 
 impl Catalog {
+    /// Whether an already resolved collection key names a physical row heap.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_stored_row_heap(&self, collection: &str) -> bool {
+        self.state
+            .collections()
+            .read()
+            .get(collection)
+            .is_some_and(|table| {
+                table.storage_id != 0 && table.storage_mode == CollectionStorageMode::RowStore
+            })
+    }
+
     /// Returns the stored collection key for `collection`, preferring an exact
     /// key and otherwise using the same matching as `exists`.
     #[must_use]

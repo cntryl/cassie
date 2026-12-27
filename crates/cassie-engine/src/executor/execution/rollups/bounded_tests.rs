@@ -1,8 +1,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -256,6 +256,113 @@ struct Fixture {
     cassie: Cassie,
 }
 
+/// Refs #2052.
+#[test]
+fn should_publish_a_newer_source_commit_while_an_old_rollup_scan_is_paused() {
+    // Arrange
+    let path = std::env::temp_dir().join(format!("cassie-rollup-refresh-{}", uuid::Uuid::new_v4()));
+    let open = || {
+        let cassie =
+            Cassie::new_local_with_data_dir_and_config(&path, CassieRuntimeConfig::default())
+                .expect("open local rollup test store");
+        cassie.startup().expect("start local rollup test engine");
+        cassie
+    };
+    let fixture = Fixture::with_cassie(open(), "*");
+    let read = |cassie: &Cassie| {
+        let session = cassie.create_session("root", None);
+        cassie
+            .execute_sql(
+                &session,
+                "SELECT tenant, COUNT(*), SUM(amount) FROM bounded_rollup_events \
+                 GROUP BY time_bucket('1 hour', event_at), tenant ORDER BY tenant",
+                vec![],
+            )
+            .map(|result| result.rows().to_vec())
+    };
+    let write = |cassie: &Cassie, tenant: &str, amount: i64| {
+        let session = cassie.create_session("root", None);
+        cassie.execute_sql(
+            &session,
+            &format!(
+                "INSERT INTO bounded_rollup_events (tenant, event_at, amount) \
+                 VALUES ('{tenant}', '2026-01-02T00:20:00Z', {amount})"
+            ),
+            vec![],
+        )
+    };
+    let timeout = Duration::from_secs(5);
+
+    // Act
+    let (completed, during, first, second) = std::thread::scope(|scope| {
+        let (paused, reached) = mpsc::channel();
+        let (resume, released) = mpsc::channel();
+        let (finished, completed) = mpsc::channel();
+        let cassie = &fixture.cassie;
+        let first = scope.spawn(move || {
+            let mut once = Some((paused, released));
+            let _probe = RowProbe::install(move |_, _| {
+                if let Some((paused, released)) = once.take() {
+                    paused.send(()).expect("signal source scan");
+                    released
+                        .recv_timeout(timeout * 3)
+                        .expect("release source scan");
+                }
+                None
+            });
+            write(cassie, "first", 11)
+        });
+        let reached = reached.recv_timeout(timeout);
+        let second = scope.spawn(move || {
+            let result = write(cassie, "second", 17);
+            let _ = finished.send(());
+            result
+        });
+        let completed = completed.recv_timeout(timeout);
+        let during = completed.is_ok().then(|| read(cassie));
+        let _ = resume.send(());
+        reached.expect("old refresh reached the source scan");
+        (
+            completed,
+            during,
+            first.join().expect("old writer thread"),
+            second.join().expect("concurrent writer thread"),
+        )
+    });
+    let after = read(&fixture.cassie);
+    let generation = fixture.generation();
+    let fresh = fixture.rollup().is_fresh(generation);
+    let pending = fixture.cassie.midge.has_rollup_maintenance_debt(SOURCE);
+    fixture.cassie.shutdown();
+    drop(fixture);
+    let reopened = open();
+    let recovered = read(&reopened);
+    let recovered_fresh = reopened
+        .catalog
+        .get_rollup(ROLLUP)
+        .is_some_and(|meta| meta.is_fresh(generation));
+    reopened.shutdown();
+    drop(reopened);
+    std::fs::remove_dir_all(path).expect("remove local rollup test store");
+
+    // Assert
+    use crate::types::Value::{Int64, String as Text};
+    let expected = vec![
+        vec![Text("baseline".into()), Int64(1), Int64(3)],
+        vec![Text("first".into()), Int64(1), Int64(11)],
+        vec![Text("second".into()), Int64(1), Int64(17)],
+    ];
+    completed.expect("the second source write completed before the first scan resumed");
+    first.expect("old source write completed");
+    second.expect("concurrent source write completed");
+    assert_eq!(during.unwrap().unwrap(), expected);
+    assert_eq!(after.unwrap(), expected);
+    assert!(fresh);
+    assert!(!pending.unwrap());
+    assert_eq!(recovered.unwrap(), expected);
+    assert!(recovered_fresh);
+}
+
 impl Fixture {
     fn new() -> Self {
         Self::with_count_argument("*")
@@ -264,6 +371,10 @@ impl Fixture {
     fn with_count_argument(argument: &str) -> Self {
         let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
         cassie.startup().unwrap();
+        Self::with_cassie(cassie, argument)
+    }
+
+    fn with_cassie(cassie: Cassie, argument: &str) -> Self {
         let session = cassie.create_session("root", None);
         let fixture = Self { cassie };
         fixture.cassie.execute_sql(

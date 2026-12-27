@@ -112,10 +112,12 @@ fn should_keep_colliding_partition_tuples_in_distinct_hourly_rollup_groups() {
          (2, 'a', 'b\u{1f}c', '2026-01-01T00:10:00Z', 200)",
     );
     let groups = rollup_counter(&fixture, "incremental_groups_recomputed");
+    let rewrites = rollup_counter(&fixture, "rewrite_hits");
 
     // Act
     let _ = fixture.rows("INSERT INTO ev VALUES (3, 'a\u{1f}b', 'c', '2026-01-01T00:20:00Z', 1)");
     let derived = totals(&fixture, "g, h", "");
+    let used_rollup = rollup_counter(&fixture, "rewrite_hits") == rewrites + 1;
     let source = totals(&fixture, "g, h", "WHERE id >= 0");
 
     // Assert
@@ -124,6 +126,7 @@ fn should_keep_colliding_partition_tuples_in_distinct_hourly_rollup_groups() {
         1
     );
     assert_eq!(derived.len(), 2);
+    assert!(used_rollup);
     assert_eq!(derived, source);
 }
 
@@ -143,17 +146,22 @@ fn should_read_the_same_hourly_bucket_when_unrelated_buckets_exist() {
     let entries = |fixture: &SqlFixture| {
         let reads = || fixture.cassie.midge.query_scan_entries_for_diagnostics();
         let before = reads();
+        let groups = rollup_counter(fixture, "incremental_groups_recomputed");
         let _ = fixture.rows("INSERT INTO ev VALUES (4, 'a', 'x', '2026-01-01T00:20:00Z', 4)");
-        reads() - before
+        (
+            reads() - before,
+            rollup_counter(fixture, "incremental_groups_recomputed") - groups,
+        )
     };
 
     // Act
-    let thin_reads = entries(&thin);
-    let wide_reads = entries(&wide);
+    let (thin_reads, thin_groups) = entries(&thin);
+    let (wide_reads, wide_groups) = entries(&wide);
 
     // Assert
     assert!(thin_reads > 0, "the updated bucket must be read");
     assert_eq!(thin_reads, wide_reads);
+    assert_eq!((thin_groups, wide_groups), (1, 1));
 }
 
 /// Refs #2053. Each commit of the table advances its generation by one.

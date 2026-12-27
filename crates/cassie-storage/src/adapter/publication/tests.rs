@@ -31,7 +31,7 @@ fn controls(cancellation: RequestCancellation) -> TestRequest {
 /// Refs #2070.
 #[cfg(feature = "replay-benchmark-observation")]
 #[test]
-fn should_distinguish_data_epoch_and_publication_acquisitions() {
+fn should_attribute_each_database_gate_acquisition_to_its_owner() {
     // Arrange
     let coordinator = PublicationCoordinator::default();
     let family = coordinator.family(1);

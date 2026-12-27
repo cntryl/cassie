@@ -70,6 +70,7 @@ pub(super) async fn store_prepared_statement(
     let name = prepared.name.clone();
     let query = prepared.query.clone();
     let id = prepared.id;
+    let parameter_types = std::sync::Arc::clone(&prepared.parameter_types);
     let connection_name = prepared.name.to_string();
     let memory = prepared.memory.clone().expect("admitted prepared payload");
     state.admit_prepared_directory(&connection_name)?;
@@ -77,7 +78,13 @@ pub(super) async fn store_prepared_statement(
         super::run_pgwire_blocking(cassie, "pgwire_register_prepared", move |worker_cassie| {
             #[cfg(not(test))]
             drop(worker_cassie);
-            registration_session.register_owned_wire_prepared(&name, id, query, memory)?;
+            registration_session.register_owned_wire_prepared(
+                &name,
+                id,
+                query,
+                &parameter_types,
+                memory,
+            )?;
             #[cfg(test)]
             registry_publication_tests::after_registry(&worker_cassie, &registration_session);
             Ok(())

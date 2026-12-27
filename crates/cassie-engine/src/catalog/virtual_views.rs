@@ -193,7 +193,9 @@ fn own_rows(
     if name == "pg_catalog.pg_settings" {
         return Some(Ok(pg_settings_rows(session)));
     }
-    if let Some(rows) = virtual_views_session_objects::rows(name, session) {
+    if let Some(rows) =
+        virtual_views_session_objects::rows(catalog, name, current_database, session)
+    {
         return Some(Ok(rows));
     }
     if let Some(rows) =

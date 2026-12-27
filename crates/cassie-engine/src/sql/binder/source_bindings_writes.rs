@@ -6,6 +6,7 @@
 //! same elements on every path to the column that stores it.
 
 use super::super::boolean_bindings::{mutation_types, returning_types, source_types};
+use super::super::function_casts::{item_reads_type, lower_item_types, lower_types, reads_type};
 use super::super::{
     coalesce_results::ResultTypes, BindingContext, Catalog, Expr, HashMap, InsertSource,
     QuerySource, QueryStatement, SelectItem,
@@ -212,6 +213,7 @@ impl Scope<'_> {
     ) -> Result<(), CassieError> {
         for value in values {
             expression(value, types, self.catalog, self.context, self.parameters)?;
+            lower_types(value, types)?;
         }
         Ok(())
     }
@@ -298,7 +300,7 @@ impl Scope<'_> {
         types: ResultTypes,
         images: (&IdentifierPath, Option<&ReturningAliases>, bool),
     ) -> Result<(), CassieError> {
-        if !returning.iter().any(super::item_needed) {
+        if !returning.iter().any(item_needed) {
             return Ok(());
         }
         let types = returning_types(types, images, self.catalog)?;
@@ -308,11 +310,25 @@ impl Scope<'_> {
             self.catalog,
             self.context,
             self.parameters,
-        )
+        )?;
+        for item in returning {
+            lower_item_types(item, &types)?;
+        }
+        Ok(())
     }
 }
 
-/// Whether a write, or a query that it runs, holds an array to bind.
+/// Whether `expr` has an array to bind or a `pg_typeof` to resolve.
+fn expression_needed(expr: &Expr) -> bool {
+    super::expression_needed(expr) || reads_type(expr)
+}
+
+fn item_needed(item: &SelectItem) -> bool {
+    super::item_needed(item) || item_reads_type(item)
+}
+
+/// Whether a write, or a query that it runs, holds an array to bind or a
+/// `pg_typeof` to resolve.
 pub(super) fn needed(statement: &QueryStatement) -> bool {
     let (ctes, source, returning, own) = match statement {
         QueryStatement::Insert(insert) => (
@@ -326,19 +342,19 @@ pub(super) fn needed(statement: &QueryStatement) -> bool {
             update.from.as_ref(),
             &update.returning,
             assignments_needed(&update.assignments, &update.row_subqueries)
-                || update.filter.iter().any(super::expression_needed),
+                || update.filter.iter().any(expression_needed),
         ),
         QueryStatement::Delete(delete) => (
             &delete.ctes,
             delete.using.as_ref(),
             &delete.returning,
-            delete.filter.iter().any(super::expression_needed),
+            delete.filter.iter().any(expression_needed),
         ),
         QueryStatement::Merge(merge) => (
             &merge.ctes,
             Some(&merge.source),
             &merge.returning,
-            super::expression_needed(&merge.on) || merge.clauses.iter().any(clause_needed),
+            expression_needed(&merge.on) || merge.clauses.iter().any(clause_needed),
         ),
         _ => return false,
     };
@@ -349,12 +365,12 @@ pub(super) fn needed(statement: &QueryStatement) -> bool {
                 .as_deref()
                 .map_or_else(|| super::source_needed(&source.source), super::needed)
         })
-        || returning.iter().any(super::item_needed)
+        || returning.iter().any(item_needed)
 }
 
 fn insert_needed(source: &InsertSource) -> bool {
     match source {
-        InsertSource::Values(rows) => rows.iter().flatten().any(super::expression_needed),
+        InsertSource::Values(rows) => rows.iter().flatten().any(expression_needed),
         InsertSource::Select(select) => super::needed(select),
     }
 }
@@ -366,22 +382,20 @@ fn conflict_needed(conflict: &InsertConflictClause) -> bool {
             filter,
         } => {
             assignments_needed(assignments, &conflict.update_row_subqueries)
-                || filter.iter().any(super::expression_needed)
+                || filter.iter().any(expression_needed)
         }
         InsertConflictAction::DoNothing => false,
     }
 }
 
 fn clause_needed(clause: &MergeClause) -> bool {
-    clause.condition.iter().any(super::expression_needed)
+    clause.condition.iter().any(expression_needed)
         || match &clause.action {
             MergeAction::Update {
                 assignments,
                 row_subqueries,
             } => assignments_needed(assignments, row_subqueries),
-            MergeAction::Insert { values, .. } => {
-                values.iter().flatten().any(super::expression_needed)
-            }
+            MergeAction::Insert { values, .. } => values.iter().flatten().any(expression_needed),
             MergeAction::Delete | MergeAction::DoNothing => false,
         }
 }
@@ -389,6 +403,6 @@ fn clause_needed(clause: &MergeClause) -> bool {
 fn assignments_needed(assignments: &[(String, Expr)], rows: &[RowSubqueryAssignment]) -> bool {
     assignments
         .iter()
-        .any(|(_, value)| super::expression_needed(value))
+        .any(|(_, value)| expression_needed(value))
         || rows.iter().any(|row| super::statement_needed(&row.query))
 }

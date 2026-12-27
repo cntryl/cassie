@@ -64,14 +64,63 @@ pub(super) fn lower(
     }))
 }
 
+fn is_type_of(function: &FunctionCall) -> bool {
+    let name = &function.name;
+    let local = name.strip_prefix("pg_catalog.").unwrap_or(name);
+    local.eq_ignore_ascii_case("pg_typeof") && function.args.len() == 1
+}
+
+/// Whether `expr` calls `pg_typeof`.
+pub(super) fn reads_type(expr: &Expr) -> bool {
+    expr.any_descendant_or_self(
+        &mut |expr| matches!(expr, Expr::Function(function) if is_type_of(function)),
+    )
+}
+
+/// Whether `item` calls `pg_typeof`.
+pub(super) fn item_reads_type(item: &SelectItem) -> bool {
+    match item {
+        SelectItem::Expr { expr, .. } => reads_type(expr),
+        SelectItem::Function { function, .. } => {
+            is_type_of(function) || function.expressions().any(reads_type)
+        }
+        _ => false,
+    }
+}
+
+/// Resolves each `pg_typeof` in `expr`.
+pub(super) fn lower_types(expr: &mut Expr, types: &ResultTypes) -> Result<(), CassieError> {
+    if let Expr::Function(function) = expr {
+        if let Some(type_of) = lower_type_of(function, types) {
+            *expr = type_of;
+            return Ok(());
+        }
+    }
+    expr.try_visit_children_mut(|child| lower_types(child, types))
+}
+
+/// Resolves each `pg_typeof` in `item`.
+pub(super) fn lower_item_types(
+    item: &mut SelectItem,
+    types: &ResultTypes,
+) -> Result<(), CassieError> {
+    match item {
+        SelectItem::Expr { expr, .. } => lower_types(expr, types),
+        SelectItem::Function { function, .. } if is_type_of(function) => lower_item(item, types),
+        SelectItem::Function { function, .. } => {
+            for argument in function.expressions_mut() {
+                lower_types(argument, types)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// `pg_typeof(x)` is the `regtype` of the argument's resolved type, known
 /// at bind time; an untyped literal or NULL is `unknown`.
 fn lower_type_of(function: &FunctionCall, types: &ResultTypes) -> Option<Expr> {
-    let local = function
-        .name
-        .strip_prefix("pg_catalog.")
-        .unwrap_or(&function.name);
-    if !local.eq_ignore_ascii_case("pg_typeof") || function.args.len() != 1 {
+    if !is_type_of(function) {
         return None;
     }
     let argument = &function.args[0];

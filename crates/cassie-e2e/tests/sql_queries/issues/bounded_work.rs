@@ -101,3 +101,41 @@ fn should_count_a_long_series_without_keeping_its_rows() {
     // Assert
     assert_eq!(rows, vec![vec![Value::Int64(200_000)]]);
 }
+
+/// Refs #2583.
+#[test]
+fn should_end_a_recursion_once_a_filtered_limit_has_its_rows() {
+    // Arrange
+    let fixture = fixture("recursion-filter", &[], Some(8 * 1024 * 1024));
+    let endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n)";
+
+    // Act
+    let filtered = fixture.rows(&format!(
+        "{endless} SELECT x.i * 2 FROM n x WHERE x.i % 5 = 0 LIMIT 2 OFFSET 1"
+    ));
+    let none = fixture.rows(&format!("{endless} SELECT i FROM n LIMIT 0"));
+
+    // Assert
+    assert_eq!(filtered, [20, 30].map(|i| vec![Value::Int64(i)]).to_vec());
+    assert_eq!(none, Vec::<Vec<Value>>::new());
+}
+
+/// Refs #2583.
+#[test]
+fn should_finish_a_recursion_whose_rows_a_limit_does_not_bound() {
+    // Arrange
+    let fixture = fixture("recursion-whole", &[], None);
+    let five = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5)";
+    let queries = [
+        "SELECT i FROM n ORDER BY i DESC LIMIT 1",
+        "SELECT count(*) FROM n LIMIT 1",
+        "SELECT i FROM n WHERE i IN (SELECT max(i) FROM n) LIMIT 1",
+        "SELECT max(a.i) FROM n a JOIN n b ON a.i = b.i LIMIT 1",
+    ];
+
+    // Act
+    let rows = queries.map(|query| fixture.rows(&format!("{five} {query}")));
+
+    // Assert
+    assert_eq!(rows, [5, 5, 5, 5].map(|i| vec![vec![Value::Int64(i)]]));
+}

@@ -118,23 +118,33 @@ impl RetainedRows {
         controls: &QueryExecutionControls,
     ) -> Result<(), QueryError> {
         check_timeout(controls)?;
-        // New vector backing may overlap the entire old vector until reallocation completes.
-        let next = add(self.rows.len(), new.len())?;
-        let extra = new.iter().try_fold(
-            mul(next, size_of::<Vec<(ColumnName, Value)>>())?,
-            |bytes, row| Ok::<_, QueryError>(add(bytes, row_bytes(row)?)?),
-        )?;
-        self.memory.try_grow(extra)?;
-        self.rows
-            .try_reserve_exact(new.len())
-            .map_err(|error| allocation(&error))?;
+        let slot = size_of::<Vec<(ColumnName, Value)>>();
+        let added = new.iter().try_fold(0, |bytes, row| {
+            Ok::<_, QueryError>(add(bytes, row_bytes(row)?)?)
+        })?;
+        self.memory.try_grow(added)?;
+        let needed = add(self.rows.len(), new.len())?;
+        let old = self.rows.capacity();
+        if needed > old {
+            // The capacity grows by a share of itself, so that a recursion of many
+            // small steps does not move its rows in each one. The old and the new
+            // slots exist at the same time until the rows have moved.
+            let grown = needed.max(add(old, old / 2)?);
+            self.memory.try_grow(mul(grown, slot)?)?;
+            self.rows
+                .try_reserve_exact(grown - self.rows.len())
+                .map_err(|error| allocation(&error))?;
+            let released = add(old, grown.saturating_sub(self.rows.capacity()))?;
+            self.memory
+                .shrink_to(self.memory.bytes().saturating_sub(mul(released, slot)?));
+        }
         for row in new {
             check_timeout(controls)?;
             self.rows.push(row.clone());
             #[cfg(test)]
             retention_tests::after_copy_row();
         }
-        self.release_spare()
+        Ok(())
     }
 
     pub(super) fn rename(

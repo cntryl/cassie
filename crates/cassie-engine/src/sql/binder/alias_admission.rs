@@ -142,12 +142,7 @@ impl Walk<'_> {
             QueryStatement::Insert(insert) => self.insert_names(insert, outer, active),
             QueryStatement::Update(update) => {
                 let mut names = outer.clone();
-                mutation_names(
-                    &mut names,
-                    &update.table,
-                    update.alias.as_deref(),
-                    update.returning_aliases.as_ref(),
-                );
+                mutation_names(&mut names, &update.table, update.alias.as_deref());
                 if update.alias.is_none() {
                     names.folded.extend(self.schema_spellings(&update.table));
                 }
@@ -161,16 +156,16 @@ impl Walk<'_> {
                 if let Some(expr) = &update.filter {
                     self.expression(expr, outer, true)?;
                 }
-                self.items(&update.returning, outer, true)
+                self.returning_items(
+                    &update.returning,
+                    update.returning_aliases.as_ref(),
+                    (&update.table, update.alias.as_deref()),
+                    (update.from.as_ref().map(|from| &from.source), outer, true),
+                )
             }
             QueryStatement::Delete(delete) => {
                 let mut names = outer.clone();
-                mutation_names(
-                    &mut names,
-                    &delete.table,
-                    delete.alias.as_deref(),
-                    delete.returning_aliases.as_ref(),
-                );
+                mutation_names(&mut names, &delete.table, delete.alias.as_deref());
                 if delete.alias.is_none() {
                     names.folded.extend(self.schema_spellings(&delete.table));
                 }
@@ -181,7 +176,16 @@ impl Walk<'_> {
                 if let Some(expr) = &delete.filter {
                     self.expression(expr, outer, true)?;
                 }
-                self.items(&delete.returning, outer, true)
+                self.returning_items(
+                    &delete.returning,
+                    delete.returning_aliases.as_ref(),
+                    (&delete.table, delete.alias.as_deref()),
+                    (
+                        delete.using.as_ref().map(|using| &using.source),
+                        outer,
+                        true,
+                    ),
+                )
             }
             QueryStatement::Merge(merge) => self.merge_names(merge, outer),
             QueryStatement::CreateView(view) => {
@@ -211,12 +215,7 @@ impl Walk<'_> {
         active: bool,
     ) -> Result<(), CassieError> {
         let mut names = outer.clone();
-        mutation_names(
-            &mut names,
-            &insert.table,
-            insert.alias.as_deref(),
-            insert.returning_aliases.as_ref(),
-        );
+        mutation_names(&mut names, &insert.table, insert.alias.as_deref());
         let outer = &names;
         match &insert.source {
             super::InsertSource::Select(select) => self.query(select, outer, active)?,
@@ -244,7 +243,27 @@ impl Walk<'_> {
                 }
             }
         }
-        self.items(&insert.returning, outer, active)
+        self.returning_items(
+            &insert.returning,
+            insert.returning_aliases.as_ref(),
+            (&insert.table, insert.alias.as_deref()),
+            (None, outer, active),
+        )
+    }
+
+    /// The names in `RETURNING`, which also sees the rows before and after the write.
+    fn returning_items(
+        &self,
+        returning: &[SelectItem],
+        images: Option<&crate::sql::ast::ReturningAliases>,
+        target: (&crate::sql::ast::IdentifierPath, Option<&str>),
+        (source, outer, active): (Option<&QuerySource>, &Names, bool),
+    ) -> Result<(), CassieError> {
+        let mut images = images.cloned();
+        super::commands::row_images::infer(returning, &mut images, target, source)?;
+        let mut names = outer.clone();
+        row_image_names(&mut names, images.as_ref());
+        self.items(returning, &names, active)
     }
 
     /// The names of the table of a write with its schema, as in
@@ -300,11 +319,12 @@ impl Walk<'_> {
             }
         }
         let mut images = merge.returning_aliases.clone();
-        let target = merge
-            .alias
-            .clone()
-            .unwrap_or_else(|| crate::catalog::local_name(&merge.table));
-        super::commands::infer_row_image_aliases(&merge.returning, &mut images, &target);
+        super::commands::row_images::infer(
+            &merge.returning,
+            &mut images,
+            (&merge.table, merge.alias.as_deref()),
+            Some(&merge.source.source),
+        )?;
         row_image_names(&mut names, images.as_ref());
         self.items(&merge.returning, &names, true)
     }
@@ -541,16 +561,10 @@ impl Walk<'_> {
     }
 }
 
-fn mutation_names(
-    names: &mut Names,
-    table: &crate::sql::ast::IdentifierPath,
-    alias: Option<&str>,
-    returning: Option<&crate::sql::ast::ReturningAliases>,
-) {
+fn mutation_names(names: &mut Names, table: &crate::sql::ast::IdentifierPath, alias: Option<&str>) {
     names.table(table);
     // The parser has already decoded the target alias as a single identifier.
     names.aliases.extend(alias.map(str::to_owned));
-    row_image_names(names, returning);
 }
 
 fn row_image_names(names: &mut Names, aliases: Option<&crate::sql::ast::ReturningAliases>) {

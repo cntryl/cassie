@@ -79,6 +79,14 @@ pub fn common_case_type(left: DataType, right: DataType) -> Option<DataType> {
     common_oid(&left, &right)
 }
 
+/// An untyped literal takes the common type without its length, and so does the result.
+fn without_length_beside_literal(common: DataType, types: &[DataType]) -> DataType {
+    if matches!(common, DataType::Varchar { .. }) && types.contains(&DataType::Null) {
+        return DataType::Varchar { length: None };
+    }
+    common
+}
+
 /// An integer converts to `oid` next to one, and so does a name of an object.
 fn common_oid(left: &DataType, right: &DataType) -> Option<DataType> {
     let is_oid = |kind: &DataType| *kind == DataType::ObjectId(ObjectIdKind::Oid);
@@ -133,6 +141,7 @@ pub fn result_type(name: &str, arguments: &[DataType]) -> Result<DataType, Condi
         common = common_case_type(common.clone(), argument.clone())
             .ok_or_else(|| incompatible_types(name, &common, argument))?;
     }
+    common = without_length_beside_literal(common, arguments);
     // `json` has no equality operator, which `NULLIF` needs.
     if name.eq_ignore_ascii_case("nullif") && common == DataType::Json {
         return Err(incompatible_types(name, &common, &common));
@@ -238,6 +247,7 @@ pub fn coerce_coalesce<A>(
         result = common;
         types.push(data_type);
     }
+    result = without_length_beside_literal(result, &types);
     if result == DataType::Float {
         function.args.push(float_carrier(Expr::Null));
     }

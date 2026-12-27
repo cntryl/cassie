@@ -226,19 +226,64 @@ fn is_varying_type_token(token: &str) -> bool {
         })
 }
 
+/// One operand of a `DEFAULT` expression. It has several words when it is a `CASE`
+/// or a literal after the name of its type, as in `DATE '2026-01-01'`.
+fn default_operand(parts: &mut Peekable<IntoIter<String>>) -> Option<String> {
+    // The names of some types have further words.
+    const WORDS: [&str; 6] = ["precision", "varying", "with", "without", "time", "zone"];
+    const UNITS: [&str; 7] = ["year", "month", "day", "hour", "minute", "second", "to"];
+    let mut operand = parts.next()?;
+    let is_literal = |token: &String| token.starts_with('\'');
+    let further = if operand.eq_ignore_ascii_case("case") {
+        let mut open = 1_usize;
+        let end = parts.clone().position(|token| {
+            if token.eq_ignore_ascii_case("case") {
+                open += 1;
+            } else if token.eq_ignore_ascii_case("end") {
+                open -= 1;
+            }
+            open == 0
+        });
+        end.map_or(0, |end| end + 1)
+    } else if operand.starts_with(|first: char| first.is_ascii_alphabetic()) {
+        let words = parts
+            .clone()
+            .take_while(|token| WORDS.iter().any(|word| token.eq_ignore_ascii_case(word)))
+            .count();
+        if parts.clone().nth(words).as_ref().is_some_and(is_literal) {
+            words + 1
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    let is_interval = further > 0 && operand.eq_ignore_ascii_case("interval");
+    for token in parts.by_ref().take(further) {
+        operand.push(' ');
+        operand.push_str(&token);
+    }
+    // `INTERVAL '1' DAY` and `INTERVAL '1-2' YEAR TO MONTH`.
+    while let Some(unit) = parts
+        .next_if(|token| is_interval && UNITS.iter().any(|unit| token.eq_ignore_ascii_case(unit)))
+    {
+        operand.push(' ');
+        operand.push_str(&unit);
+    }
+    Some(operand)
+}
+
 /// The text of a `DEFAULT` expression, with the operators that join its operands.
 fn default_expression(parts: &mut Peekable<IntoIter<String>>) -> Result<String, SqlError> {
-    let mut value = parts
-        .next()
-        .ok_or_else(|| SqlError::new("DEFAULT requires a value".into()))?;
+    let mut value =
+        default_operand(parts).ok_or_else(|| SqlError::new("DEFAULT requires a value".into()))?;
     while let Some(operator) = parts.next_if(|token| {
         matches!(
             token.as_str(),
             "||" | "+" | "-" | "*" | "/" | "%" | "^" | "::"
         )
     }) {
-        let operand = parts
-            .next()
+        let operand = default_operand(parts)
             .ok_or_else(|| SqlError::syntax("DEFAULT requires an operand".into()))?;
         value.push(' ');
         value.push_str(&operator);

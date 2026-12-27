@@ -32,7 +32,7 @@ impl Default for ExecutionSettings {
             query_timeout_ms: 30_000,
             max_result_rows: usize::MAX,
             query_memory_budget_bytes: cassie_core::request::DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
-            cte_recursion_depth: 64,
+            cte_recursion_depth: usize::MAX,
             rest_deadline: None,
             builtin_array_element_oid: |_| None,
         }

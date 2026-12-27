@@ -36,6 +36,8 @@ pub(crate) fn ensure_supported_transaction_semantics(
     }
 
     if statement.family() != StatementFamily::Runtime
+        // The statement of the procedure is checked when it runs.
+        && !matches!(statement, QueryStatement::CallProcedure(_))
         && !transactional_ddl_supported(&cassie.catalog, statement)
         && !matches!(statement, QueryStatement::CreateIndex(index)
             if index.kind == IndexKind::Column && supports_column_index(cassie, session, index))

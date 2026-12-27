@@ -445,3 +445,56 @@ fn should_read_a_row_constructor_of_every_target_column() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2187.
+#[test]
+fn should_read_the_old_as_well_as_new_rows_in_returning_subqueries() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE docs (id INT PRIMARY KEY, flag INT)",
+        "INSERT INTO docs VALUES (1, 0), (2, 0), (3, 0)",
+        "CREATE TABLE plain (n INT)",
+        "INSERT INTO plain VALUES (1)",
+    ]);
+    let script = [
+        sql("UPDATE plain SET n = 5 RETURNING (SELECT old.n + new.n)").returns(&["6"]),
+        sql("INSERT INTO plain VALUES (7) RETURNING (SELECT new.n + 1), (SELECT old.n)")
+            .returns(&["8|NULL"]),
+        sql("DELETE FROM plain WHERE n = 7 RETURNING (SELECT max(id) FROM docs WHERE id < old.n)")
+            .returns(&["3"]),
+        sql(
+            "WITH u AS (UPDATE docs SET flag = 7 WHERE id = 1 RETURNING old.flag AS was, \
+             new.flag AS now) SELECT * FROM u",
+        )
+        .returns(&["0|7"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2187.
+#[test]
+fn should_refuse_a_row_image_name_that_the_write_uses_already() {
+    // Arrange
+    let mut database =
+        Database::with(&["CREATE TABLE plain (n INT)", "INSERT INTO plain VALUES (1)"]);
+    let script = [
+        sql("UPDATE plain SET n = 2 RETURNING WITH (OLD AS o, NEW AS o) o.n").fails("42712"),
+        sql("UPDATE plain SET n = 2 RETURNING WITH (OLD AS plain) plain.n").fails("42712"),
+        sql("UPDATE plain SET n = 2 RETURNING WITH (OLD AS o) old.n").fails("42P01"),
+        sql("UPDATE plain SET n = 2 WHERE old.n = 1").fails("42P01"),
+        sql("UPDATE plain SET n = 3 FROM (VALUES (8)) old (z) RETURNING old.n").fails("42703"),
+        sql("UPDATE plain SET n = 3 FROM (VALUES (8)) old (z) RETURNING old.z, new.n")
+            .returns(&["8|3"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

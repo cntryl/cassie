@@ -46,6 +46,10 @@ pub(super) fn bind_column_default(
     {
         *default_value = Some(fold_null_safe_default(expression)?);
     }
+    if let Some(text) = typed_literal(default_expression.as_deref(), data_type)? {
+        *default_value = Some(text.into());
+        *default_expression = None;
+    }
     if let Some(mut value) = default_value.take() {
         read_in_session(&mut value, data_type, context)?;
         let sql_null = value.is_null()
@@ -82,6 +86,48 @@ pub(super) fn bind_column_default(
         }
     }
     Ok(())
+}
+
+/// The text of a default like `DATE '2026-01-01'` for a column of the same type,
+/// where it means what the text alone does.
+///
+/// # Errors
+/// Returns `42804` when a value of its type cannot be assigned to the column.
+fn typed_literal(
+    expression: Option<&str>,
+    data_type: &DataType,
+) -> Result<Option<String>, CassieError> {
+    use crate::sql::ast::Expr;
+    use crate::sql::binder::assignment_casts::{assignable, has_modifier};
+    use std::mem::discriminant;
+    let parsed = expression.map(crate::sql::parser::parse_expression);
+    let Some(Ok(Expr::Cast {
+        expr,
+        data_type: written,
+        ..
+    })) = parsed
+    else {
+        return Ok(None);
+    };
+    let Expr::StringLiteral(text) = *expr else {
+        return Ok(None);
+    };
+    let column = data_type.flattened();
+    if !assignable(&written, column) {
+        return Err(crate::sql::binder::unknown_coercion::assignment_type_error(
+            column, &written,
+        ));
+    }
+    let same_kind = match (&written, column) {
+        (DataType::Extended(written), DataType::Extended(column)) => {
+            discriminant(written) == discriminant(column)
+        }
+        (written, column) => discriminant(written) == discriminant(column),
+    };
+    // A cast to a length cuts the value, which the text alone would not do.
+    let same = written == *column || (same_kind && !has_modifier(&written));
+    let json_null = matches!(written, DataType::Json | DataType::Jsonb) && text.trim() == "null";
+    Ok((same && !json_null).then_some(text))
 }
 
 /// Both defaults fold to a JSON null. Keep their SQL spelling so the
@@ -210,9 +256,7 @@ fn fold_constant_default(
     };
     let expression = match select.projection.first() {
         Some(SelectItem::Expr { expr, .. }) => expr.clone(),
-        Some(SelectItem::Function { function, .. })
-            if function.name == crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION =>
-        {
+        Some(SelectItem::Function { function, .. }) => {
             crate::sql::ast::Expr::Function(Box::new(function.clone()))
         }
         _ => {

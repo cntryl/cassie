@@ -32,7 +32,7 @@ survey labels are narrower historical observations, not whole-family parity.
 | SELECT, INSERT, UPDATE, DELETE, RETURNING, ON CONFLICT | Supported | #825 (conflict targets), #869 (EXISTS in RETURNING) |
 | MERGE (incl. `BY SOURCE`, `RETURNING`, `merge_action()`) | Absent | #823 |
 | TRUNCATE | Absent | #823 |
-| UPDATE FROM, DELETE USING, `INSERT DEFAULT VALUES`, `RETURNING OLD/NEW` | Absent | #823 |
+| UPDATE FROM, DELETE USING, `INSERT DEFAULT VALUES`, `RETURNING OLD/NEW` | Supported | #823, #2187 |
 | Data-modifying CTEs | Supported (top-level `WITH`; once per statement, one snapshot, atomic) | #834 |
 | COPY FROM STDIN csv | Supported | — |
 | COPY text format, COPY TO, binary, query source, options | Absent | #846 |

@@ -25,6 +25,8 @@ It is not a stored-procedure business-logic platform.
 - A body is exactly one single Cassie SQL statement. The statement is parsed and bound when the
   procedure is created, and executed through the same resource controls and authorization checks
   as a direct statement when called.
+- In a transaction, the body runs as a statement of that transaction: it commits and rolls back with
+  it, also to a savepoint, and a read-only transaction refuses a body that writes (`25006`).
 - A `CALL` that ends with a statement timeout or a cancel has stored nothing, as for a direct
   statement. Once the body has stored its change, neither can fail the `CALL`.
 - An error in the body is the error of the `CALL`: the SQLSTATE, message and fields are those of

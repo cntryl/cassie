@@ -296,6 +296,10 @@ pub(super) fn unify_case_results(expr: &Expr, type_of: &dyn Fn(&Expr) -> Option<
         {
             return expr;
         }
+        // The literal keeps its length: `varchar` is common to every `varchar(n)`.
+        if matches!(common, DataType::Varchar { .. }) {
+            common = DataType::Varchar { length: None };
+        }
         return map_results(&expr, |result| {
             if !matches!(result, Expr::StringLiteral(_)) {
                 return result.clone();

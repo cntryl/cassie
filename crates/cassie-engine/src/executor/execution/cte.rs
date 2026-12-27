@@ -16,10 +16,12 @@ mod source_retention_tests;
 
 mod context;
 mod retention;
+mod row_target;
 mod search_cycle;
 mod seen;
 pub(super) use context::CteContext;
 use retention::RetainedRows;
+pub(super) use row_target::RowTarget;
 
 pub(super) type CteRows = Vec<Vec<(ColumnName, Value)>>;
 pub(super) struct CteRelation {
@@ -99,6 +101,7 @@ pub(super) fn execute_cte<'a>(
     cte: &'a CommonTableExpression,
     cte_context: &'a mut CteContext,
     outer_row: Option<&'a BatchRow>,
+    target: Option<RowTarget>,
 ) -> CteExecution<'a> {
     let controls = env.controls;
     check_timeout(controls)?;
@@ -132,6 +135,7 @@ pub(super) fn execute_cte<'a>(
                 env,
                 cte_context,
                 outer_row,
+                target,
             };
             execute_recursive_cte(&mut environment, cte, &fields)?
         }
@@ -184,6 +188,17 @@ struct RecursiveCteEnvironment<'a> {
     env: &'a PlanExecutionEnv<'a>,
     cte_context: &'a mut CteContext,
     outer_row: Option<&'a BatchRow>,
+    /// The rows after which the recursion can end.
+    target: Option<RowTarget>,
+}
+
+impl RecursiveCteEnvironment<'_> {
+    /// Whether the query around the recursion has its rows with the `added` ones.
+    fn has_enough(&mut self, added: usize) -> Result<bool, QueryError> {
+        self.target.as_mut().map_or(Ok(false), |target| {
+            target.is_reached(added, self.env, self.cte_context, self.outer_row)
+        })
+    }
 }
 
 fn execute_recursive_cte(
@@ -240,6 +255,9 @@ fn execute_recursive_cte(
         &working_fields,
         environment.env.controls,
     )?;
+    if environment.has_enough(delta.len())? {
+        return Ok(rows);
+    }
     let stabilized = execute_recursive_cte_steps(
         environment,
         cte,
@@ -325,6 +343,9 @@ fn execute_recursive_cte_steps(
             working_fields,
             environment.env.controls,
         )?;
+        if environment.has_enough(delta.len())? {
+            return Ok(true);
+        }
     }
     Ok(false)
 }

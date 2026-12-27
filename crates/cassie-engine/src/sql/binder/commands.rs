@@ -17,6 +17,8 @@ mod insert_boolean;
 mod joined;
 #[path = "commands/mutations.rs"]
 mod mutations;
+#[path = "commands/row_images.rs"]
+pub(super) mod row_images;
 #[path = "commands/source_columns.rs"]
 mod source_columns;
 #[path = "commands/source_rows.rs"]
@@ -29,7 +31,6 @@ mod write_names;
 mod write_qualifiers;
 use super::outer_refs::untyped_nulls;
 use super::sequence_relations::written_relation;
-pub(super) use mutations::infer_row_image_aliases;
 pub(super) use mutations::{bind_merge, bind_merge_insert, bind_truncate};
 pub(super) use source_rows::SourceRows;
 pub(super) use write_names::{check_table_expression, qualifier, stored_spelling, table_names};
@@ -63,12 +64,12 @@ pub(super) fn bind_insert(
     let schema = catalog
         .get_schema(&table)
         .ok_or_else(|| CassieError::CollectionNotFound(table.clone()))?;
-    let qualifier = mutations::target_qualifier(&table, statement.alias.as_deref());
-    infer_row_image_aliases(
+    row_images::infer(
         &statement.returning,
         &mut statement.returning_aliases,
-        &qualifier,
-    );
+        (&statement.table, statement.alias.as_deref()),
+        None,
+    )?;
     if let Some(alias) = statement.alias.clone() {
         super::own_qualifier::strip_insert_qualifiers(&mut statement, &[alias]);
     }
@@ -135,7 +136,7 @@ pub(super) fn bind_insert(
 
     insert_boolean::validate(&mut statement, &schema, catalog, context)?;
 
-    mutations::expand_image_stars(
+    row_images::expand_stars(
         &mut statement.returning,
         &schema,
         statement.returning_aliases.as_ref(),
@@ -196,12 +197,12 @@ pub(super) fn bind_update(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<crate::sql::ast::UpdateStatement, CassieError> {
-    let qualifier = mutations::target_qualifier(&statement.table, statement.alias.as_deref());
-    infer_row_image_aliases(
+    row_images::infer(
         &statement.returning,
         &mut statement.returning_aliases,
-        &qualifier,
-    );
+        (&statement.table, statement.alias.as_deref()),
+        statement.from.as_ref().map(|from| &from.source),
+    )?;
     if crate::executor::update_is_joined(&statement) {
         return joined::bind_joined_update(statement, catalog, context);
     }
@@ -331,12 +332,12 @@ pub(super) fn bind_delete(
     catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<crate::sql::ast::DeleteStatement, CassieError> {
-    let qualifier = mutations::target_qualifier(&statement.table, statement.alias.as_deref());
-    infer_row_image_aliases(
+    row_images::infer(
         &statement.returning,
         &mut statement.returning_aliases,
-        &qualifier,
-    );
+        (&statement.table, statement.alias.as_deref()),
+        statement.using.as_ref().map(|using| &using.source),
+    )?;
     if crate::executor::delete_is_joined(&statement) {
         return joined::bind_joined_delete(statement, catalog, context);
     }

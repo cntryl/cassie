@@ -738,7 +738,7 @@ fn should_forward_pgwire_authority_to_idle_procedure() {
 }
 
 #[test]
-fn should_reject_procedure_call_in_active_transaction() {
+fn should_fail_the_transaction_with_the_error_of_a_procedure_body() {
     // Arrange
     let (cassie, session) = fixture();
     cassie
@@ -759,7 +759,9 @@ fn should_reject_procedure_call_in_active_transaction() {
 
     // Assert
     assert!(
-        matches!(&result, Err(CassieError::Unsupported(message)) if message == "this DDL or catalog operation is not supported inside an active transaction"),
+        result
+            .as_ref()
+            .is_err_and(|error| error.to_string().contains("division by zero")),
         "active CALL result: {result:?}"
     );
     assert_eq!(current, owner);

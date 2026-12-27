@@ -376,7 +376,7 @@ impl Default for CassieRuntimeLimits {
         Self {
             query_timeout_ms: 30_000,
             max_result_rows: usize::MAX,
-            cte_recursion_depth: 64,
+            cte_recursion_depth: usize::MAX,
             query_memory_budget_bytes: cassie_core::request::DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
             shared_query_memory_budget_bytes: None,
             repeatable_read_history_memory_budget_bytes: 10 * 1024 * 1024,

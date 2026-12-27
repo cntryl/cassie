@@ -562,12 +562,7 @@ fn validate_expression(
     super::catalog_vectors::convert(expr, types);
     super::typed_constants::rewrite(expr, types, catalog)?;
     match expr {
-        Expr::RowCompare(comparison) => {
-            for field in comparison.left.iter_mut().chain(&mut comparison.right) {
-                validate_expression(field, types, catalog, context)?;
-            }
-            row_predicates::qualify(comparison, types)?;
-        }
+        Expr::RowCompare(_) => row_predicates::validate(expr, types, catalog, context)?,
         Expr::Binary {
             left,
             op: BinaryOp::And | BinaryOp::Or,

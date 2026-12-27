@@ -665,3 +665,35 @@ fn should_roll_a_call_back_with_its_transaction_as_well_as_savepoints() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2362.
+#[test]
+fn should_check_the_statement_of_a_call_as_its_transaction_allows() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE a (id INT PRIMARY KEY, v INT)",
+        "INSERT INTO a VALUES (1, 10)",
+        "CREATE PROCEDURE up(x INT) LANGUAGE SQL AS $$ UPDATE a SET v = v + x $$",
+        "CREATE PROCEDURE nest(x INT) LANGUAGE SQL AS $$ CALL up(x) $$",
+        "CREATE PROCEDURE made() LANGUAGE SQL AS $$ CREATE TABLE m (i INT) $$",
+    ]);
+    let script = [
+        sql("BEGIN READ ONLY").completes("BEGIN"),
+        sql("CALL up(1)").fails("25006"),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("BEGIN ISOLATION LEVEL REPEATABLE READ").completes("BEGIN"),
+        sql("CALL nest(5)").completes("CALL"),
+        sql("SELECT v FROM a").returns(&["15"]),
+        sql("CALL made()").completes("CALL"),
+        sql("SELECT count(*) FROM m").returns(&["0"]),
+        sql("ROLLBACK").completes("ROLLBACK"),
+        sql("SELECT v FROM a").returns(&["10"]),
+        sql("SELECT count(*) FROM m").fails("42P01"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

@@ -70,6 +70,56 @@ pub(super) fn comparison(left: &str, op: BinaryOp, right: &str) -> Result<Expr, 
     })
 }
 
+/// `row [NOT] IN (row, ...)`, which compares the row with each one of the list.
+/// `None` when one of the sides is not written as a row.
+pub(super) fn membership(
+    left: &str,
+    values: &[&str],
+    negated: bool,
+) -> Result<Option<Expr>, SqlError> {
+    if constructor(left)?.is_none() {
+        return Ok(None);
+    }
+    for value in values {
+        if constructor(value)?.is_none() {
+            return Ok(None);
+        }
+    }
+    let mut level = values
+        .iter()
+        .map(|value| comparison(left, BinaryOp::Eq, value))
+        .collect::<Result<Vec<_>, _>>()?;
+    // Pairs keep the depth of a long list small.
+    while level.len() > 1 {
+        let mut pairs = Vec::with_capacity(level.len().div_ceil(2));
+        let mut rest = level.into_iter();
+        while let Some(first) = rest.next() {
+            pairs.push(match rest.next() {
+                Some(second) => Expr::Binary {
+                    left: Box::new(first),
+                    op: BinaryOp::Or,
+                    right: Box::new(second),
+                },
+                None => first,
+            });
+        }
+        level = pairs;
+    }
+    let found = level.pop().map(|found| {
+        if negated {
+            Expr::Not {
+                expr: Box::new(found),
+            }
+        } else {
+            found
+        }
+    });
+    if let Some(found) = &found {
+        super::depth::validate(found, 0)?;
+    }
+    Ok(found)
+}
+
 pub(super) fn reject_unselected_row_image_operator(raw: &str) -> Result<(), SqlError> {
     for operator in ["*<>", "*<=", "*>=", "*=", "*<", "*>"] {
         let Some((left, right)) = super::super::operators::split_operator(raw, operator, false)

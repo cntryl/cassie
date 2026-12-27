@@ -172,3 +172,100 @@ fn should_round_a_float_that_is_assigned_to_an_integer_column() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2007.
+#[test]
+fn should_compare_rows_whose_fields_have_other_types() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE r (id INT PRIMARY KEY, d DATE, p NUMERIC(6,2), u UUID, y BYTEA, i INTERVAL)",
+        "INSERT INTO r VALUES (1, '2026-01-01', 12.34, '00000000-0000-0000-0000-000000000001', \
+             '\\x01', '1 day'), (3, NULL, NULL, NULL, NULL, NULL), (5, '2026-02-01', 1, \
+             '00000000-0000-0000-0000-000000000002', '\\x02', '2 days')",
+    ]);
+    let script = [
+        sql("SELECT id FROM r WHERE (p, id) > (1.5, 0) ORDER BY id").returns(&["1"]),
+        sql("SELECT id FROM r WHERE (p, id) <= (1, 5) ORDER BY id").returns(&["5"]),
+        sql("SELECT id FROM r WHERE (u, id) > ('00000000-0000-0000-0000-000000000001', 1)")
+            .returns(&["5"]),
+        sql("SELECT id FROM r WHERE (y, id) >= ('\\x01', 1) ORDER BY id").returns(&["1", "5"]),
+        sql("SELECT id FROM r WHERE (i, id) < ('2 days', 5) ORDER BY id").returns(&["1"]),
+        sql("SELECT id FROM r WHERE (d, p) NOT IN (('2026-01-01', 12.34)) ORDER BY id")
+            .returns(&["5"]),
+        sql(
+            "SELECT id, (d, p) IS DISTINCT FROM (NULL, NULL), (d, p) = (NULL, 1), \
+             (d, id) < ('2026-01-01', 2) FROM r ORDER BY id",
+        )
+        .returns(&["1|t|f|t", "3|f|NULL|NULL", "5|t|NULL|f"]),
+        sql("SELECT id FROM r WHERE (id, p) IN ((1, 2, 3))").fails("42601"),
+        sql("SELECT id FROM r WHERE (d, id) < (5, 0)").fails("42883"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2007.
+#[test]
+fn should_read_a_typed_default_as_the_session_that_declares_it() {
+    // Arrange
+    let mut database = Database::with(&["SET timezone = 'America/New_York'"]);
+    let script = [
+        sql("SET timezone = 'America/New_York'").completes("SET"),
+        sql(
+            "CREATE TABLE dd (id INT, tz TIMESTAMP WITH TIME ZONE DEFAULT TIMESTAMP WITH TIME \
+             ZONE '2026-01-01 10:00' NOT NULL, x DOUBLE PRECISION DEFAULT DOUBLE PRECISION \
+             '1.5' CHECK (x > 1), c INT DEFAULT CASE WHEN true THEN 7 ELSE 1 END NOT NULL, \
+             k TEXT DEFAULT coalesce(NULL, 'q'))",
+        )
+        .completes("CREATE TABLE"),
+        sql("SET timezone = 'UTC'").completes("SET"),
+        sql("INSERT INTO dd (id) VALUES (1)").completes("INSERT 0 1"),
+        sql("SELECT * FROM dd").returns(&["1|2026-01-01 15:00:00+00|1.5|7|q"]),
+        sql("ALTER TABLE dd ALTER COLUMN x SET DEFAULT DATE '2026-01-01'").fails("42804"),
+        sql("CREATE TABLE bad (i INT DEFAULT DATE '2026-01-01')").fails("42804"),
+        sql("CREATE TABLE bad (d DATE DEFAULT DATE 'zz')").fails("22007"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2007.
+#[test]
+fn should_keep_a_literal_longer_than_the_column_beside_it() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE vv (v VARCHAR(4))",
+        "INSERT INTO vv VALUES (NULL)",
+    ]);
+    let script = [
+        sql(
+            "SELECT coalesce(v, 'longer'), greatest(v, 'longer'), coalesce(v, NULL, 'longest'), \
+             CASE WHEN v IS NULL THEN 'longer' ELSE v END FROM vv",
+        )
+        .returns(&["longer|longer|longest|longer"]),
+        sql(
+            "CREATE TABLE kept AS SELECT coalesce(v, 'longer') AS a, greatest(v, 'longer') AS b \
+             FROM vv",
+        )
+        .completes("SELECT 1"),
+        sql("SELECT a, b FROM kept").returns(&["longer|longer"]),
+        sql("CREATE TABLE d (x TEXT DEFAULT coalesce(NULL::VARCHAR(2), 'longer'))")
+            .completes("CREATE TABLE"),
+        sql("INSERT INTO d DEFAULT VALUES").completes("INSERT 0 1"),
+        sql("SELECT x FROM d").returns(&["longer"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

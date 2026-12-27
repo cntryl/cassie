@@ -411,6 +411,25 @@ fn walk(
     .write(write)
 }
 
+/// Whether `RETURNING`, with its subqueries, has a name that `wanted` accepts.
+pub(super) fn returning_has(returning: &[SelectItem], wanted: impl Fn(&str) -> bool) -> bool {
+    let mut found = false;
+    let mut visit = |reference: &mut Reference<'_>| {
+        found |= wanted(reference.name);
+        Ok(())
+    };
+    let mut walker = Walker {
+        reach: Reach::Returning,
+        inner: Vec::new(),
+        depth: 0,
+        queries: None,
+        levels: Vec::new(),
+        visit: &mut visit,
+    };
+    // The walk can change names, so it gets a copy.
+    walker.returning(&mut returning.to_vec()).is_ok() && found
+}
+
 /// The key that qualifies the columns of the relation `name`.
 fn key(name: &str) -> String {
     if name.starts_with('"') {
@@ -435,7 +454,7 @@ pub(in crate::sql::binder) fn table_names(table: &str) -> Vec<String> {
 }
 
 /// The qualifiers that the `FROM` items of a subquery define.
-fn relation_names(source: &QuerySource, names: &mut Vec<String>) {
+pub(super) fn relation_names(source: &QuerySource, names: &mut Vec<String>) {
     match source {
         QuerySource::Collection(name) => names.extend(table_names(name)),
         QuerySource::Cte(name)

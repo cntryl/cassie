@@ -84,7 +84,15 @@ pub fn is_constant<A>(expression: &crate::ast::Expr<A>) -> bool {
     use crate::ast::Expr;
     !expression.any_descendant_or_self(&mut |node| match node {
         Expr::Column(_) | Expr::Exists(_) | Expr::Subquery(_) | Expr::Param(_) => true,
-        Expr::Function(call) => call.name != crate::ast::ARRAY_CONSTRUCTOR_FUNCTION,
+        Expr::Function(call) => ![
+            crate::ast::ARRAY_CONSTRUCTOR_FUNCTION,
+            "coalesce",
+            "greatest",
+            "least",
+            "nullif",
+        ]
+        .iter()
+        .any(|name| call.name.eq_ignore_ascii_case(name)),
         _ => false,
     })
 }

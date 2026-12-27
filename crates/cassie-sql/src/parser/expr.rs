@@ -669,6 +669,9 @@ pub(super) fn parse_in_list_expression(
             "IN predicate requires at least one value".into(),
         ));
     }
+    if let Some(rows) = row_predicates::membership(left, &split_csv(values_raw), negated)? {
+        return Ok(rows);
+    }
     let values = split_csv(values_raw)
         .into_iter()
         .map(parse_expression)

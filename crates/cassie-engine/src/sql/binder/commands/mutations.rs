@@ -13,12 +13,12 @@ use super::super::{
     bind_select, coalesce_results::ResultTypes, virtual_views, wildcard, BindingContext, Catalog,
     CollectionSchema, CteScope, Expr, HashMap, HashSet, SelectItem,
 };
+use super::row_images;
 use super::source_columns::{column_reference, readable_columns, source_leaves};
 use super::write_names::{self, Write};
 use crate::sql::ast::{
     CommonTableExpression, IdentifierPath, MergeAction, MergeStatement, MutationSource,
-    MutationSourceField, QuerySource, ReturningAliases, SelectStatement, TruncateStatement,
-    MERGE_ACTION_COLUMN,
+    MutationSourceField, QuerySource, SelectStatement, TruncateStatement, MERGE_ACTION_COLUMN,
 };
 use crate::types::{DataType, FieldSchema};
 use cassie_runtime::CassieError;
@@ -669,11 +669,12 @@ pub(in crate::sql::binder) fn bind_merge(
 ) -> Result<MergeStatement, CassieError> {
     let (table, schema) = resolve_target(&statement.table, "MERGE", catalog, context)?;
     let qualifier = target_qualifier(&table, statement.alias.as_deref());
-    infer_row_image_aliases(
+    row_images::infer(
         &statement.returning,
         &mut statement.returning_aliases,
-        &qualifier,
-    );
+        (&statement.table, statement.alias.as_deref()),
+        Some(&statement.source.source),
+    )?;
     let ctes = std::mem::take(&mut statement.ctes);
     let wanted = write_names::identity_references(Write::Merge(&mut statement))?;
     let scope = bind_mutation_source(
@@ -685,7 +686,7 @@ pub(in crate::sql::binder) fn bind_merge(
     )?;
     let target = write_names::target(&table, statement.alias.as_deref(), &schema);
     let images = statement.returning_aliases.clone();
-    expand_image_stars(&mut statement.returning, &schema, images.as_ref());
+    row_images::expand_stars(&mut statement.returning, &schema, images.as_ref());
     write_names::resolve(
         Write::Merge(&mut statement),
         target,
@@ -827,82 +828,6 @@ pub(in crate::sql::binder) fn bind_merge_insert(
         )?;
     }
     Ok(())
-}
-
-/// Expand only explicit row-image stars. A bare star still lists the target and
-/// the source in the order of the particular write.
-pub(super) fn expand_image_stars(
-    items: &mut Vec<SelectItem>,
-    schema: &CollectionSchema,
-    aliases: Option<&ReturningAliases>,
-) {
-    let Some(aliases) = aliases else { return };
-    let mut expanded = Vec::with_capacity(items.len());
-    for item in items.drain(..) {
-        if let SelectItem::Column { name, .. } = &item {
-            if let Some(qualifier) = name
-                .strip_suffix(".*")
-                .filter(|name| *name == aliases.old || *name == aliases.new)
-            {
-                expanded.extend(schema.fields.iter().map(|field| {
-                    let column =
-                        crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key();
-                    SelectItem::Column {
-                        name: format!("{qualifier}.{column}"),
-                        alias: Some(field.name.clone()),
-                    }
-                }));
-                continue;
-            }
-        }
-        expanded.push(item);
-    }
-    *items = expanded;
-}
-
-/// PostgreSQL 18 names the row images `old` and `new` without a `WITH` clause
-/// unless the target itself carries one of those names.
-pub(in crate::sql::binder) fn infer_row_image_aliases(
-    returning: &[SelectItem],
-    aliases: &mut Option<ReturningAliases>,
-    target_qualifier: &str,
-) {
-    if aliases.is_some()
-        || ["old", "new"].iter().any(|name| {
-            target_qualifier
-                .trim_matches('"')
-                .eq_ignore_ascii_case(name)
-        })
-    {
-        return;
-    }
-    let defaults = ReturningAliases::default();
-    let references = |name: &str| {
-        if let Some(qualifier) = name.strip_suffix(".*") {
-            return qualifier == defaults.old || qualifier == defaults.new;
-        }
-        crate::sql::ColumnIdentifierPath::parse(name).is_ok_and(|column| {
-            let field = column.field_lookup_key();
-            column
-                .lookup_key()
-                .strip_suffix(&format!(".{field}"))
-                .is_some_and(|qualifier| qualifier == defaults.old || qualifier == defaults.new)
-        })
-    };
-    let expression_references = |expr: &Expr| {
-        expr.any_descendant_or_self(
-            &mut |node| matches!(node, Expr::Column(name) if references(name)),
-        )
-    };
-    let found = returning.iter().any(|item| match item {
-        SelectItem::Column { name, .. } => references(name),
-        SelectItem::Expr { expr, .. } => expression_references(expr),
-        SelectItem::Function { function, .. } => function.args.iter().any(expression_references),
-        SelectItem::Wildcard | SelectItem::WindowFunction { .. } => false,
-    });
-    if found {
-        *aliases = Some(defaults);
-    }
 }
 
 #[cfg(test)]

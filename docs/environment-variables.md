@@ -333,7 +333,7 @@ later durability frontier.
 | --- | --- | --- | --- |
 | `CASSIE_QUERY_TIMEOUT_MS` | Unsigned milliseconds; `0` disables the deadline | `30000` | Per-query execution deadline. |
 | `CASSIE_MAX_RESULT_ROWS` | Unsigned integer | Unset; no row limit | Maximum rows returned by a query. The query memory budget applies either way. |
-| `CASSIE_CTE_RECURSION_DEPTH` | Unsigned integer | `64` | Recursive CTE depth limit. |
+| `CASSIE_CTE_RECURSION_DEPTH` | Unsigned integer | No limit | Most steps of a recursive query. Without it only the query timeout and the memory budget end a recursion that has no end. |
 | `CASSIE_QUERY_MEMORY_BUDGET_BYTES` | Unsigned bytes | `268435456` (256 MiB) | Accounted memory budget for one query. A finite cgroup caps it at the shared query allowance. |
 | `CASSIE_SHARED_QUERY_MEMORY_BUDGET_BYTES` | Positive bytes | A finite cgroup's query allowance, otherwise unset | Shared budget for accounted request and retained pgwire memory across one Cassie runtime. |
 | `CASSIE_REPEATABLE_READ_HISTORY_MEMORY_BUDGET_BYTES` | Unsigned bytes | `10485760` | Accounted limit, per physical database family, for listing the rows that commits changed while a `REPEATABLE READ` transaction is open. It never refuses a write: a commit whose rows do not fit is remembered by its tables, and an older `REPEATABLE READ` transaction that writes such a table may then fail with `40001` although its own rows are unchanged. |

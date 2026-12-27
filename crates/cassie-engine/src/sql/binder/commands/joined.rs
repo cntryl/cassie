@@ -54,7 +54,7 @@ pub(super) fn bind_joined_update(
     };
     let target = write_names::target(&table, statement.alias.as_deref(), &schema);
     let images = statement.returning_aliases.clone();
-    super::mutations::expand_image_stars(&mut statement.returning, &schema, images.as_ref());
+    super::row_images::expand_stars(&mut statement.returning, &schema, images.as_ref());
     write_names::resolve(
         Write::Update(&mut statement),
         target,
@@ -126,7 +126,7 @@ pub(super) fn bind_joined_delete(
     };
     let target = write_names::target(&table, statement.alias.as_deref(), &schema);
     let images = statement.returning_aliases.clone();
-    super::mutations::expand_image_stars(&mut statement.returning, &schema, images.as_ref());
+    super::row_images::expand_stars(&mut statement.returning, &schema, images.as_ref());
     write_names::resolve(
         Write::Delete(&mut statement),
         target,

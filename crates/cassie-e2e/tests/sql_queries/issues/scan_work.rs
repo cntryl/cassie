@@ -892,3 +892,35 @@ fn should_keep_typed_lanes_after_schema_changes_as_well_as_for_omitted_columns()
         .collect::<Vec<_>>();
     assert!(declined.is_empty(), "read as documents: {declined:?}");
 }
+
+/// Refs #1869.
+#[test]
+fn should_label_legacy_operator_values_by_their_measurement_scope() {
+    // Arrange
+    let fixture = sql_fixture(
+        "operator-work-scope",
+        &[
+            "CREATE TABLE o (id INT PRIMARY KEY)",
+            "INSERT INTO o VALUES (1), (2)",
+        ],
+    );
+    let query = "SELECT count(*) FROM o WHERE id > 0";
+
+    // Act
+    let plain = text_of(&fixture.rows(&format!("EXPLAIN {query}")));
+    let analyzed = text_of(&fixture.rows(&format!("EXPLAIN ANALYZE {query}")));
+    let rows = fixture.rows(query);
+
+    // Assert
+    assert_eq!(rows, integers(&[2]));
+    assert!(!plain.contains("operator_actual_counts_scope="), "{plain}");
+    for marker in [
+        "operator_actuals=",
+        "operator_actual_counts_scope=plan_estimate_and_statement",
+        "operator_elapsed_scope=statement",
+        "runtime_diagnostics_scope=runtime_window",
+    ] {
+        assert!(analyzed.contains(marker), "{marker}: {analyzed}");
+    }
+    assert!(!analyzed.contains("observed_operator_work="), "{analyzed}");
+}

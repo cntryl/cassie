@@ -61,9 +61,10 @@ archive. Cassie-specific graph mappings, projection maintenance and
 replay state, and storage and index internals require Cassie's database
 image workflow. The `cassie_graph` types are SQL carriers. Dumping them
 does not transfer graph mappings. A Cassie target already installs these
-types, so an export for that target may omit them using
-`--exclude-schema=cassie_graph` when exported objects do not depend on
-those type definitions.
+types. For a Cassie target, use `--exclude-schema=cassie_graph` for the
+qualified relational fixture. Add `--no-owner --no-acl` because Cassie
+does not replay PostgreSQL ownership and ACL commands for its bootstrap
+administrator. Manage target permissions separately.
 
 ## Session Model
 

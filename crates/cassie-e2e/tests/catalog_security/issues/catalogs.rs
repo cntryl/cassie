@@ -845,3 +845,28 @@ fn should_report_composite_array_dependencies_for_pg_dump() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2546.
+#[test]
+fn should_omit_composite_dependency_targets_outside_the_database() {
+    // Arrange
+    let mut database = Database::with(&["CREATE DATABASE otherdb"]);
+    let script = [
+        on("remote", "CREATE TYPE public.remote_t AS (id INTEGER)")
+            .in_database("otherdb")
+            .completes("CREATE TYPE"),
+        sql("CREATE TYPE local_parent AS (remote otherdb.public.remote_t)")
+            .completes("CREATE TYPE"),
+        sql("SELECT count(*) FROM pg_catalog.pg_depend d \
+             JOIN pg_catalog.pg_type t ON t.typrelid = d.objid \
+             WHERE t.typname = 'local_parent' AND d.classid = 'pg_class'::regclass \
+               AND d.refclassid = 'pg_type'::regclass AND d.objsubid > 0")
+        .returns(&["0"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

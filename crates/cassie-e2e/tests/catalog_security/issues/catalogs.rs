@@ -695,3 +695,37 @@ fn should_filter_relation_options_as_text_arrays_for_pg_dump() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2546.
+#[test]
+fn should_resolve_the_cast_registry_for_pg_dump() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql(
+            "SELECT tableoid, oid, castsource, casttarget, castfunc, castcontext, castmethod \
+             FROM pg_catalog.pg_cast",
+        )
+        .names(&[
+            "tableoid",
+            "oid",
+            "castsource",
+            "casttarget",
+            "castfunc",
+            "castcontext",
+            "castmethod",
+        ])
+        .types(&[26, 26, 26, 26, 24, 25, 25]),
+        sql(
+            "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE EXISTS (\
+             SELECT 1 FROM pg_catalog.pg_cast c WHERE c.oid > 16383 AND p.oid = c.castfunc))",
+        )
+        .returns(&["f"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

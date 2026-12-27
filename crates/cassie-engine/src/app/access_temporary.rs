@@ -59,7 +59,14 @@ impl crate::app::Cassie {
             QueryStatement::Truncate(truncate) => {
                 truncate.tables.iter().try_for_each(|table| owned(table))
             }
-            QueryStatement::AlterTable(alter) => owned(&alter.table),
+            QueryStatement::AlterTable(alter)
+                if !matches!(
+                    alter.operation,
+                    crate::sql::AlterTableOperation::ConfirmOwner { .. }
+                ) =>
+            {
+                owned(&alter.table)
+            }
             QueryStatement::CreateIndex(index) => owned(&index.table),
             _ => Err(CassieError::InsufficientPrivilege),
         }

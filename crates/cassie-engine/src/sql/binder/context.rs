@@ -304,14 +304,38 @@ pub fn resolve_relation_path(
     catalog: &crate::catalog::Catalog,
     context: &BindingContext,
 ) -> Result<String, CassieError> {
+    resolve_relation_path_using(path, catalog, context, |name| catalog.relation_exists(name))
+}
+
+pub(super) fn resolve_relation_or_sequence_path(
+    path: &IdentifierPath,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<String, CassieError> {
+    resolve_relation_path_using(path, catalog, context, |name| {
+        catalog.relation_exists(name) || catalog.sequence_exists(name)
+    })
+}
+
+fn resolve_relation_path_using(
+    path: &IdentifierPath,
+    catalog: &Catalog,
+    context: &BindingContext,
+    relation_exists: impl Fn(&str) -> bool,
+) -> Result<String, CassieError> {
     let parsed = own_temporary_name(path.parsed_name().map_err(CassieError::Planner)?, context)?;
     let allow_raw_unqualified_fallback = !path
         .local_component()
         .is_some_and(|component| requires_escaped_component(component.value()));
     let resolved = if context.scopes_database_objects() {
-        resolve_scoped_relation_name(parsed, catalog, context)?
+        resolve_scoped_relation_name(parsed, &relation_exists, context)?
     } else {
-        resolve_unscoped_relation_name(parsed, catalog, context, allow_raw_unqualified_fallback)?
+        resolve_unscoped_relation_name(
+            parsed,
+            &relation_exists,
+            context,
+            allow_raw_unqualified_fallback,
+        )?
     };
     if crate::catalog::virtual_views::schema_exists(&resolved) {
         return Ok(resolved);
@@ -332,7 +356,7 @@ pub fn resolve_relation_path(
 
 fn resolve_unscoped_relation_name(
     parsed: ParsedName,
-    catalog: &crate::catalog::Catalog,
+    relation_exists: &impl Fn(&str) -> bool,
     context: &BindingContext,
     allow_raw_unqualified_fallback: bool,
 ) -> Result<String, CassieError> {
@@ -344,13 +368,13 @@ fn resolve_unscoped_relation_name(
                 } else {
                     canonical_relation_name(&context.database, schema, &name)
                 };
-                if catalog.relation_exists(&scoped_candidate)
+                if relation_exists(&scoped_candidate)
                     || crate::catalog::virtual_views::schema_exists(&scoped_candidate)
                 {
                     return Ok(scoped_candidate);
                 }
             }
-            if allow_raw_unqualified_fallback && catalog.relation_exists(&name) {
+            if allow_raw_unqualified_fallback && relation_exists(&name) {
                 return Ok(name);
             }
             for system_schema in ["pg_catalog", "information_schema"] {
@@ -370,13 +394,13 @@ fn resolve_unscoped_relation_name(
             } else {
                 canonical_relation_name(&context.database, &schema, &name)
             };
-            if catalog.relation_exists(&candidate)
+            if relation_exists(&candidate)
                 || crate::catalog::virtual_views::schema_exists(&candidate)
             {
                 return Ok(candidate);
             }
             let unscoped_candidate = format!("{schema}.{name}");
-            if catalog.relation_exists(&unscoped_candidate)
+            if relation_exists(&unscoped_candidate)
                 || crate::catalog::virtual_views::schema_exists(&unscoped_candidate)
             {
                 return Ok(unscoped_candidate);
@@ -397,7 +421,7 @@ fn resolve_unscoped_relation_name(
                 ));
             }
             let candidate = canonical_relation_name(&database, &schema, &name);
-            if catalog.relation_exists(&candidate)
+            if relation_exists(&candidate)
                 || crate::catalog::virtual_views::schema_exists(&candidate)
             {
                 return Ok(candidate);
@@ -412,7 +436,7 @@ fn resolve_unscoped_relation_name(
 
 fn resolve_scoped_relation_name(
     parsed: ParsedName,
-    catalog: &crate::catalog::Catalog,
+    relation_exists: &impl Fn(&str) -> bool,
     context: &BindingContext,
 ) -> Result<String, CassieError> {
     match parsed {
@@ -423,7 +447,7 @@ fn resolve_scoped_relation_name(
                 } else {
                     canonical_relation_name(&context.database, schema, &name)
                 };
-                if catalog.relation_exists(&candidate)
+                if relation_exists(&candidate)
                     || crate::catalog::virtual_views::schema_exists(&candidate)
                 {
                     return Ok(candidate);
@@ -448,7 +472,7 @@ fn resolve_scoped_relation_name(
             } else {
                 canonical_relation_name(&context.database, &schema, &name)
             };
-            if catalog.relation_exists(&candidate)
+            if relation_exists(&candidate)
                 || crate::catalog::virtual_views::schema_exists(&candidate)
             {
                 return Ok(candidate);
@@ -464,7 +488,7 @@ fn resolve_scoped_relation_name(
             name,
         } if database == context.database => resolve_scoped_relation_name(
             ParsedName::SchemaQualified { schema, name },
-            catalog,
+            relation_exists,
             context,
         ),
         ParsedName::DatabaseQualified { .. } => Err(CassieError::Unsupported(

@@ -659,6 +659,17 @@ fn bind_alter_table_with_schema(
     context: &BindingContext,
     schema_override: Option<&CollectionSchema>,
 ) -> Result<AlterTableStatement, CassieError> {
+    if let AlterTableOperation::ConfirmOwner { target, role } = &statement.operation {
+        statement.table = super::owner_confirmation::bind(
+            &statement.table,
+            *target,
+            role,
+            statement.if_exists,
+            catalog,
+            context,
+        )?;
+        return Ok(statement);
+    }
     let source_table = statement.table.clone();
     if let AlterTableOperation::RenameTo { table: next } = &mut statement.operation {
         if let Some(sequence) =

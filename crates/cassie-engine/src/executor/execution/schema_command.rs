@@ -256,6 +256,16 @@ pub(super) fn alter_table(
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
     let tag = statement.command_tag();
+    if let AlterTableOperation::ConfirmOwner { target, role } = &statement.operation {
+        crate::sql::binder::owner_confirmation::confirm(
+            &statement.table,
+            *target,
+            role,
+            statement.if_exists,
+            &cassie.catalog,
+        )?;
+        return empty_command(tag, controls);
+    }
     if let (Some(_), AlterTableOperation::RenameTo { table }) = (
         cassie.catalog.get_view(&statement.table),
         &statement.operation,
@@ -384,6 +394,9 @@ fn execute_alter_table_operation(
             default_sequence.clone(),
         ),
         AlterTableOperation::IgnoredStorageParameters { .. } => Ok(()),
+        AlterTableOperation::ConfirmOwner { .. } => Err(QueryError::from(
+            CassieError::Unsupported("OWNER TO must be a standalone operation".into()),
+        )),
         operation @ (AlterTableOperation::AlterColumnDropDefault { .. }
         | AlterTableOperation::AlterColumnSetNotNull { .. }
         | AlterTableOperation::AlterColumnStorage { .. }

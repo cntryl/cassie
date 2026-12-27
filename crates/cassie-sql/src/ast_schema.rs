@@ -19,12 +19,26 @@ pub struct AlterTableStatement<A = ()> {
 impl<A> AlterTableStatement<A> {
     #[must_use]
     pub const fn command_tag(&self) -> &'static str {
+        if let AlterTableOperation::ConfirmOwner { target, .. } = &self.operation {
+            return match target {
+                OwnerTarget::Relation => "ALTER TABLE",
+                OwnerTarget::View => "ALTER VIEW",
+                OwnerTarget::Sequence => "ALTER SEQUENCE",
+            };
+        }
         if self.view {
             "ALTER VIEW"
         } else {
             "ALTER TABLE"
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub enum OwnerTarget {
+    Relation,
+    View,
+    Sequence,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,6 +87,10 @@ pub enum AlterTableOperation<A = ()> {
     },
     RenameTo {
         table: String,
+    },
+    ConfirmOwner {
+        target: OwnerTarget,
+        role: String,
     },
     SetSchema {
         schema: String,

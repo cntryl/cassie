@@ -165,7 +165,22 @@ pub(super) fn parse_alter_sequence_statement(sql: &str) -> Result<ParsedStatemen
     let (if_exists, rest) = parse_if_exists(rest);
     let (name, trailing) = split_first_token(rest)
         .ok_or_else(|| SqlError::new("ALTER SEQUENCE requires a name".into()))?;
-    let name = parse_relation_path(&name)?.into_string();
+    let name = parse_relation_path(&name)?;
+    if let Some(operation) = super::schema_alter_table::parse_owner_confirmation(
+        trailing,
+        crate::ast::OwnerTarget::Sequence,
+    ) {
+        return Ok(ParsedStatement {
+            raw_sql: trimmed.to_string(),
+            statement: QueryStatement::AlterTable(crate::ast::AlterTableStatement {
+                view: false,
+                table: name,
+                if_exists,
+                operation: operation?,
+            }),
+        });
+    }
+    let name = name.into_string();
     let lower = trailing.trim_start().to_ascii_lowercase();
     if lower.starts_with("rename to ") {
         let raw = trailing.trim_start()["rename to ".len()..].trim();

@@ -54,6 +54,8 @@ pub(super) fn canonical(name: &str, value: &str) -> Option<Result<String, Cassie
                 Err(invalid(name, trimmed))
             }
         }
+        "default_tablespace" if value.is_empty() => Ok(String::new()),
+        "default_tablespace" => Err(invalid(name, value)),
         "client_encoding" => client_encoding(trimmed),
         "default_transaction_isolation" => match trimmed.to_ascii_lowercase().as_str() {
             level @ ("read uncommitted" | "read committed" | "repeatable read") => {

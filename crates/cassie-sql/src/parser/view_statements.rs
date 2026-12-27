@@ -68,28 +68,35 @@ fn recursive_body(name: &str, columns: &[String], body: &str) -> Result<String, 
     ))
 }
 
-/// `ALTER VIEW [IF EXISTS] name RENAME TO new_name`.
+/// `ALTER VIEW [IF EXISTS] name` with `RENAME TO` or `OWNER TO`.
 pub(super) fn parse_alter_view_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
     let trimmed = sql.trim().trim_end_matches(';').trim();
     let end = lexical::pattern_end(trimmed, 0, "alter view")
         .ok_or_else(|| SqlError::syntax("expected ALTER VIEW".into()))?;
     let (if_exists, rest) = parse_if_exists(trimmed[end..].trim());
     let (table, action) = parse_relation_path_prefix(rest)?;
-    let Some(end) = lexical::pattern_end(action.trim(), 0, "rename to") else {
-        return Err(SqlError::unsupported(
-            "ALTER VIEW supports only RENAME TO".to_string(),
-        ));
+    let operation = if let Some(owner) =
+        super::schema::parse_owner_confirmation(action, crate::ast::OwnerTarget::View)
+    {
+        owner?
+    } else {
+        let Some(end) = lexical::pattern_end(action.trim(), 0, "rename to") else {
+            return Err(SqlError::unsupported(
+                "ALTER VIEW supports RENAME TO and OWNER TO".to_string(),
+            ));
+        };
+        let next = parse_relation_path(action.trim()[end..].trim())?;
+        AlterTableOperation::RenameTo {
+            table: next.into_string(),
+        }
     };
-    let next = parse_relation_path(action.trim()[end..].trim())?;
     Ok(ParsedStatement {
         raw_sql: trimmed.to_string(),
         statement: QueryStatement::AlterTable(AlterTableStatement {
             view: true,
             table,
             if_exists,
-            operation: AlterTableOperation::RenameTo {
-                table: next.into_string(),
-            },
+            operation,
         }),
     })
 }

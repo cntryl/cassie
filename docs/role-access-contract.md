@@ -133,6 +133,13 @@ kind raises SQLSTATE `XX000`. This result is metadata for clients such as
 `pg_dump`. It has no effect on privileges or stored grants. The native
 PostgreSQL `aclitem` type remains outside this function's contract.
 
+The administrator can use `ALTER TABLE ... OWNER TO root`,
+`ALTER VIEW ... OWNER TO root`, and `ALTER SEQUENCE ... OWNER TO root` to
+confirm existing ownership during restore. `ALTER TABLE` also accepts an
+ordinary view or sequence in this form. A missing relation is skipped with
+`IF EXISTS`. `ALTER VIEW` and `ALTER SEQUENCE` require their matching object
+kinds. A request to transfer ownership to another role raises `0A000`.
+
 The selected `has_*` argument forms use role and object names. OID-valued role
 or object arguments are outside this slice and reject deterministically. Jev
 selected the finite named-only forms with probability and confidence 1.0; the

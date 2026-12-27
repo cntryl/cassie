@@ -97,6 +97,9 @@ impl MapAttachment for AlterTableOperation<()> {
             Self::IgnoredStorageParameters { names } => {
                 AlterTableOperation::<B>::IgnoredStorageParameters { names }
             }
+            Self::ConfirmOwner { target, role } => {
+                AlterTableOperation::<B>::ConfirmOwner { target, role }
+            }
             Self::AlterColumnStorage { field, setting } => {
                 AlterTableOperation::<B>::AlterColumnStorage { field, setting }
             }

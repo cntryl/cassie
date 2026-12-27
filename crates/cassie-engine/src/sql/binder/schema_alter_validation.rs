@@ -85,6 +85,11 @@ pub(in crate::sql::binder) fn validate_alter_schema(
         }
         AlterTableOperation::RenameConstraint { .. }
         | AlterTableOperation::IgnoredStorageParameters { .. } => {}
+        AlterTableOperation::ConfirmOwner { .. } => {
+            return Err(CassieError::Unsupported(
+                "OWNER TO must be a standalone operation".into(),
+            ));
+        }
         AlterTableOperation::AlterColumnSetDefault { .. }
         | AlterTableOperation::AlterColumnDropDefault { .. }
         | AlterTableOperation::AlterColumnSetNotNull { .. }

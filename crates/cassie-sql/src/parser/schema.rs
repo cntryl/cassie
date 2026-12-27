@@ -26,6 +26,7 @@ pub(super) use schema_tokens::tokenize_schema_field;
 mod schema_access_methods;
 #[path = "schema_alter_table.rs"]
 mod schema_alter_table;
+pub(super) use schema_alter_table::parse_owner_confirmation;
 #[path = "schema_constraint_diagnostics.rs"]
 mod schema_constraint_diagnostics;
 #[path = "schema_create_table_as.rs"]
@@ -341,6 +342,8 @@ pub(super) fn parse_alter_table_statement(sql: &str) -> Result<ParsedStatement, 
     let rest = trimmed[11..].trim();
 
     let (if_exists, rest) = parse_if_exists(rest);
+    let only = super::lexical::pattern_end(rest, 0, "only");
+    let rest = only.map_or(rest, |end| rest[end..].trim_start());
     let (table, op_clause) = parse_relation_path_prefix(rest)?;
     if table.is_empty() {
         return Err(SqlError::new("missing table name in ALTER TABLE".into()));
@@ -354,8 +357,17 @@ pub(super) fn parse_alter_table_statement(sql: &str) -> Result<ParsedStatement, 
         return Err(SqlError::new("missing alter operation".into()));
     }
 
-    let operation = schema_alter_table::parse_alter_table_operation(table.as_str(), op_clause)
-        .map_err(|error| error.within(sql, op_clause))?;
+    let operation =
+        schema_alter_table::parse_owner_confirmation(op_clause, crate::ast::OwnerTarget::Relation)
+            .unwrap_or_else(|| {
+                schema_alter_table::parse_alter_table_operation(table.as_str(), op_clause)
+            })
+            .map_err(|error| error.within(sql, op_clause))?;
+    if only.is_some() && !matches!(operation, AlterTableOperation::AddConstraint { .. }) {
+        return Err(SqlError::unsupported(
+            "ALTER TABLE ONLY requires ADD CONSTRAINT".into(),
+        ));
+    }
 
     Ok(ParsedStatement {
         raw_sql: trimmed.to_string(),

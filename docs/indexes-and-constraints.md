@@ -579,6 +579,10 @@ Compatibility notes:
 - `DROP COLUMN` removes [every rule of the column](feature-support.md#column-dependency-cascades).
 - Foreign key and generated-column behavior should be documented with explicit limits because Cassie is a projection/read-model database, not a full OLTP PostgreSQL replacement.
 
+`ALTER TABLE ONLY <table> ADD CONSTRAINT ...` applies the supported
+`ADD CONSTRAINT` action to the named table through the same validation and
+enforcement path as `ALTER TABLE <table> ADD CONSTRAINT ...`.
+
 CHECK constraints:
 
 - A CHECK is any boolean expression over the columns of its row: comparisons of columns, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `CASE`, casts and built-in functions. It is evaluated with the whole new row on every write, also when the write changes only one of its columns. A result of NULL accepts the row. Aggregates are refused with `42803`, window functions with `42P20` and an unknown column with `42703`. Subqueries, functions that depend on the clock, the session or a sequence, user-defined functions and a rule that reads no column are refused with `0A000`; PostgreSQL accepts all of these but the subquery. In `CREATE TABLE`, the CHECK of a column has to read that column (`0A000`); write a rule about other columns as a CHECK of the table.

@@ -192,6 +192,8 @@ mod json_predicates;
 mod nested_qualifiers;
 #[path = "binder/own_qualifier.rs"]
 mod own_qualifier;
+#[path = "binder/owner_confirmation.rs"]
+pub(crate) mod owner_confirmation;
 #[path = "binder/projections.rs"]
 mod projections;
 #[path = "binder/recursive.rs"]

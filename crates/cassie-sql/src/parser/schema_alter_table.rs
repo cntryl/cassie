@@ -11,6 +11,25 @@ use super::{
     schema_constraint_diagnostics, starts_with_keyword, take_leading_name, AlterTableOperation,
     SqlError,
 };
+use crate::ast::OwnerTarget;
+
+pub(in crate::parser) fn parse_owner_confirmation(
+    raw: &str,
+    target: OwnerTarget,
+) -> Option<Result<AlterTableOperation, SqlError>> {
+    let raw = raw.trim();
+    let end = pattern_end(raw, 0, "owner to")?;
+    let role = raw[end..].trim();
+    if role.is_empty() {
+        return Some(Err(SqlError::syntax(
+            "OWNER TO requires a role name".into(),
+        )));
+    }
+    Some(
+        super::schema_identifiers::parse_column_identifier(role)
+            .map(|role| AlterTableOperation::ConfirmOwner { target, role }),
+    )
+}
 
 pub(super) fn parse_alter_table_operation(
     table: &str,

@@ -62,6 +62,11 @@ pub(crate) const SETTINGS: &[SettingSpec] = &[
         kind: SettingKind::Mutable,
     },
     SettingSpec {
+        name: "default_tablespace",
+        default: "",
+        kind: SettingKind::Mutable,
+    },
+    SettingSpec {
         name: "default_transaction_isolation",
         default: "read committed",
         kind: SettingKind::Mutable,

@@ -209,7 +209,7 @@ impl Midge {
             .transpose()?
             .unwrap_or_default();
         for constraint in &constraints {
-            definition_guard::version(constraint.definition_semantics_version)?;
+            definition_guard::constraint_version(constraint)?;
         }
         if let Some(row_schema) = &row_schema {
             constraints.retain(|constraint| !row_schema.is_dropped_column(&constraint.field));

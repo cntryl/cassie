@@ -169,6 +169,100 @@ fn should_not_read_the_second_side_of_union_all_when_the_first_fills_the_limit()
     assert!(scanned < 1000, "{scanned} rows");
 }
 
+/// Refs #2099. The results are those of `PostgreSQL`.
+#[test]
+fn should_keep_the_rows_of_union_all_with_an_order_as_well_as_an_offset() {
+    // Arrange
+    let fixture = sql_fixture(
+        "union-window",
+        &[
+            "CREATE TABLE l (id INTEGER PRIMARY KEY)",
+            "CREATE TABLE r (id INTEGER PRIMARY KEY)",
+            "INSERT INTO l VALUES (1), (2), (3)",
+            "INSERT INTO r VALUES (1), (2), (3)",
+        ],
+    );
+    let cases: [(&str, &[i64]); 6] = [
+        (
+            "SELECT id FROM l UNION ALL SELECT id FROM r LIMIT 2 OFFSET 2",
+            &[3, 1],
+        ),
+        (
+            "SELECT id AS k FROM l UNION ALL SELECT -id FROM r ORDER BY k LIMIT 2 OFFSET 2",
+            &[-1, 1],
+        ),
+        (
+            "SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 LIMIT 1 OFFSET 1",
+            &[2],
+        ),
+        ("SELECT 1 UNION ALL SELECT 1 UNION SELECT 1 LIMIT 5", &[1]),
+        (
+            "SELECT 1 UNION ALL SELECT 1 / (id - 1) FROM r LIMIT 1",
+            &[1],
+        ),
+        (
+            "SELECT id FROM l UNION ALL SELECT 1 / (id - 1) FROM r LIMIT 0",
+            &[],
+        ),
+    ];
+
+    // Act
+    let rows = cases.map(|(query, _)| fixture.rows(query));
+    let failed = fixture.execute("SELECT 1 UNION ALL SELECT 1 / (id - 1) FROM r LIMIT 2");
+
+    // Assert
+    for ((query, expected), rows) in cases.iter().zip(rows) {
+        assert_eq!(rows, integers(expected), "{query}");
+    }
+    assert_eq!(failed.expect_err("division by zero").sql_state(), "22012");
+}
+
+/// An index answers the filter. The sort then needs a column that is neither
+/// selected nor filtered. Refs #2464.
+#[test]
+fn should_sort_an_index_read_by_an_expression_over_an_unselected_column() {
+    // Arrange
+    let fixture = sql_fixture(
+        "index-read-sort",
+        &[
+            "CREATE TABLE d (id INTEGER PRIMARY KEY, k INTEGER, v TEXT, w INTEGER)",
+            "INSERT INTO d VALUES (1, 1, 'c', 5), (2, 1, 'a', 9), (3, 1, NULL, 1), (4, 1, 'b', 7), \
+             (5, 2, 'z', 0)",
+            "CREATE INDEX d_k ON d (k)",
+        ],
+    );
+    let cases: [(&str, &[i64]); 5] = [
+        (
+            "SELECT id FROM d WHERE k = 1 ORDER BY v || 'x' LIMIT 2",
+            &[2, 4],
+        ),
+        (
+            "SELECT id FROM d WHERE k = 1 ORDER BY v || 'x'",
+            &[2, 4, 1, 3],
+        ),
+        (
+            "SELECT q.id FROM d q WHERE q.k = 1 ORDER BY -q.w LIMIT 3",
+            &[2, 4, 1],
+        ),
+        (
+            "SELECT id AS w FROM d WHERE k = 1 ORDER BY w DESC LIMIT 2",
+            &[4, 3],
+        ),
+        (
+            "SELECT w AS q FROM d WHERE k = 1 ORDER BY q LIMIT 2",
+            &[1, 5],
+        ),
+    ];
+
+    // Act
+    let rows = cases.map(|(query, _)| fixture.rows(query));
+
+    // Assert
+    for ((query, expected), rows) in cases.iter().zip(rows) {
+        assert_eq!(rows, integers(expected), "{query}");
+    }
+}
+
 /// Refs #2039.
 #[test]
 fn should_join_on_expressions_without_a_nested_loop() {

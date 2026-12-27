@@ -341,17 +341,14 @@ impl CopyFromOperation {
             .catalog
             .get_schema(&self.statement.table)
             .ok_or_else(|| CassieError::Parse("COPY target schema disappeared".into()))?;
-        crate::app::copy_columns(&self.statement, &schema.fields)
+        crate::app::copy_columns(&self.cassie.catalog, &self.statement, &schema.fields)
     }
 
     /// Number of columns in the PostgreSQL COPY response.
     #[must_use]
     pub fn copy_response_column_count(&self) -> usize {
         if self.statement.columns.is_empty() {
-            self.cassie
-                .catalog
-                .get_schema(&self.statement.table)
-                .map_or(0, |schema| schema.fields.len())
+            self.target_columns().map_or(0, |columns| columns.len())
         } else {
             self.statement.columns.len()
         }
@@ -602,8 +599,20 @@ fn bind_copy_target(
         .catalog
         .get_schema(&statement.table)
         .ok_or_else(|| CassieError::Parse("COPY target schema disappeared".into()))?;
-    validate_force_columns(&statement, &schema.fields, force_null, "FORCE_NULL")?;
-    validate_force_columns(&statement, &schema.fields, force_not_null, "FORCE_NOT_NULL")?;
+    validate_force_columns(
+        &scoped.catalog,
+        &statement,
+        &schema.fields,
+        force_null,
+        "FORCE_NULL",
+    )?;
+    validate_force_columns(
+        &scoped.catalog,
+        &statement,
+        &schema.fields,
+        force_not_null,
+        "FORCE_NOT_NULL",
+    )?;
     Ok((scoped, statement))
 }
 

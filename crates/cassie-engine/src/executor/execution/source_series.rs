@@ -1,6 +1,6 @@
 //! Finite, checked `generate_series` state; advancement allocates no expanded relation.
 use super::{BatchRow, QueryError, SourceExecution, SourceExecutionEnv, Value};
-use crate::sql::ast::FunctionCall;
+use crate::sql::ast::{FunctionCall, QuerySource};
 use crate::sql::series_signature::{self, Kind};
 use crate::types::extended::{
     numeric::Numeric,
@@ -396,6 +396,37 @@ impl State {
             }
         }
     }
+}
+
+/// Counts the rows of a series as they are produced.
+pub(super) fn try_execute_count(
+    env: &SourceExecutionEnv<'_>,
+    plan: &super::LogicalPlan,
+    ctes: &super::CteContext,
+    outer: Option<&BatchRow>,
+) -> Result<Option<Vec<BatchRow>>, QueryError> {
+    let mut source = &plan.source;
+    while let QuerySource::Aliased { source: inner, .. } = source {
+        source = inner;
+    }
+    let QuerySource::TableFunction { function, .. } = source else {
+        return Ok(None);
+    };
+    if !crate::sql::table_sources::is_series(&function.name) {
+        return Ok(None);
+    }
+    let Some(output_name) = super::source_graph_table::bare_count_output_name(plan) else {
+        return Ok(None);
+    };
+    let mut cursor = Cursor::open(env, function, false, outer, ctes)?;
+    let mut count = 0;
+    let mut lane = 0;
+    while cursor.state.next()?.is_some() {
+        env.controls.check_interruption_at(lane)?;
+        lane = lane.wrapping_add(1);
+        count += 1;
+    }
+    super::source_graph_table::count_row(env, output_name, count).map(|row| Some(vec![row]))
 }
 
 pub(super) fn execute(

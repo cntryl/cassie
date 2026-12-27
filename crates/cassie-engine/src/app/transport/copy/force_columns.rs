@@ -8,6 +8,7 @@ use cassie_runtime::CassieError;
 mod tests;
 
 pub(super) fn validate_force_columns(
+    catalog: &crate::catalog::Catalog,
     statement: &CopyStatement,
     fields: &[cassie_catalog::FieldMeta],
     selection: &CopyForceSelection,
@@ -16,7 +17,7 @@ pub(super) fn validate_force_columns(
     let CopyForceSelection::Columns(names) = selection else {
         return Ok(());
     };
-    let columns = crate::app::copy_columns(statement, fields)?;
+    let columns = crate::app::copy_columns(catalog, statement, fields)?;
     for name in names {
         let copied = columns.iter().any(|column| match column {
             CopyColumn::Field(field) => field.name == *name,

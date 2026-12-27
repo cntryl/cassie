@@ -753,6 +753,8 @@ pub(super) fn format_stored_expression(raw: &str) -> String {
     index_definitions::format_stored_expression(raw)
 }
 
+pub(crate) use index_definitions::without_outer_parentheses;
+
 fn index_is_primary(catalog: &Catalog, index: &IndexMeta) -> bool {
     let primary_fields = catalog
         .get_constraints(&index.collection)
@@ -856,6 +858,9 @@ pub(super) fn constraint_default_expression(
     constraint: &FieldConstraint,
     data_type: &crate::types::DataType,
 ) -> Option<String> {
+    if let Some(rule) = &constraint.generated {
+        return format_expression(rule.bound_expression.as_deref()?);
+    }
     if let Some(sequence) = constraint.default_sequence.as_deref() {
         return Some(crate::catalog::canonical_nextval_expression(sequence));
     }

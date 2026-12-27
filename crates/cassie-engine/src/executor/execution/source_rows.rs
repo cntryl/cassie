@@ -701,7 +701,7 @@ fn set_signatures(
 }
 
 /// A set operation's rows all carry the left input's names.
-fn rekey_set_rows(left_names: &[ColumnName], mut right: Vec<BatchRow>) -> Vec<BatchRow> {
+pub(super) fn rekey_set_rows(left_names: &[ColumnName], mut right: Vec<BatchRow>) -> Vec<BatchRow> {
     if !left_names.is_empty() {
         for row in &mut right {
             row.rename(left_names);

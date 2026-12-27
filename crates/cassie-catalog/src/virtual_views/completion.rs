@@ -68,7 +68,7 @@ const RELATIONS: &[(&str, &[Column])] = &[
             ("identity_maximum", TEXT, Fill::Derived),
             ("identity_minimum", TEXT, Fill::Derived),
             ("identity_cycle", TEXT, Fill::Derived),
-            ("generation_expression", TEXT, Fill::Null),
+            ("generation_expression", TEXT, Fill::Derived),
             ("is_updatable", TEXT, Fill::Derived),
         ],
     ),

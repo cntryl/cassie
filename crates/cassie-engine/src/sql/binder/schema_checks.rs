@@ -1,6 +1,6 @@
 //! Canonical Boolean literals in the existing simple comparison CHECK shape.
 
-use super::schema_indexes::{bind_check, retype_check};
+use super::schema_indexes::{bind_check, bind_generated, retype_check};
 use super::{AlterTableOperation, BindingContext, Catalog, CollectionSchema};
 use crate::catalog::FieldConstraint;
 use crate::sql::ast::FieldDefinition;
@@ -11,6 +11,9 @@ use std::collections::HashSet;
 
 #[path = "schema_check_literals.rs"]
 mod check_literals;
+#[path = "schema_generated.rs"]
+mod generated;
+
 #[path = "schema_enum_checks.rs"]
 mod enum_checks;
 
@@ -184,10 +187,27 @@ pub(super) fn bind_create_checks(
             )
         })
         .collect();
+    let generated = fields
+        .iter()
+        .filter(|field| {
+            field
+                .constraints
+                .iter()
+                .any(|constraint| constraint.generated.is_some())
+        })
+        .map(|field| field.name.clone())
+        .collect::<Vec<_>>();
     for field in fields.iter_mut() {
         bind_checks(&mut field.constraints, &booleans)?;
         prepare_checks(&mut field.constraints, &typed_fields, context)?;
         bind_expressions(&mut field.constraints, &schema, catalog, context)?;
+        generated::bind(
+            &mut field.constraints,
+            &generated,
+            &schema,
+            catalog,
+            context,
+        )?;
     }
     Ok(fields
         .iter()
@@ -234,6 +254,7 @@ pub(super) fn bind_alter_checks(
             nullable: true,
         })
         .collect::<Vec<_>>();
+    let mut generated = crate::app::generated_columns::names(catalog, &schema.collection);
     // ADD COLUMN's new field is not present in the existing schema yet.
     if let AlterTableOperation::AddColumn {
         field,
@@ -255,10 +276,18 @@ pub(super) fn bind_alter_checks(
             false,
             None,
         ));
-        bind_expressions(constraints, &schema, catalog, context)
+        bind_expressions(constraints, &schema, catalog, context)?;
+        if constraints
+            .iter()
+            .any(|constraint| constraint.generated.is_some())
+        {
+            generated.push(field.clone());
+        }
+        generated::bind(constraints, &generated, &schema, catalog, context)
     } else if let AlterTableOperation::AddConstraint { constraints } = operation {
         prepare_checks(constraints, &fields, context)?;
-        bind_expressions(constraints, schema, catalog, context)
+        bind_expressions(constraints, schema, catalog, context)?;
+        generated::bind(constraints, &generated, schema, catalog, context)
     } else {
         Ok(())
     }

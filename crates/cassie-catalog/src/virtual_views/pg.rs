@@ -83,7 +83,9 @@ pub fn is_not_null(constraint: Option<&FieldConstraint>) -> bool {
 #[must_use]
 pub fn constraint_has_default(constraint: Option<&FieldConstraint>) -> bool {
     constraint.is_some_and(|constraint| {
-        constraint.default_expression.is_some() || constraint.default_value.is_some()
+        constraint.default_expression.is_some()
+            || constraint.default_value.is_some()
+            || constraint.generated.is_some()
     })
 }
 

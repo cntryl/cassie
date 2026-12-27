@@ -72,6 +72,8 @@ pub(crate) fn format_stored_expression(expression: &str) -> String {
     virtual_views_pg::format_stored_expression(expression)
 }
 
+pub(crate) use virtual_views_pg::without_outer_parentheses;
+
 #[path = "view_updates.rs"]
 mod view_updates;
 #[path = "virtual_views_completion.rs"]
@@ -801,7 +803,9 @@ fn information_schema_column_row(
             "column_default",
             // Identity columns report their generation, not a default.
             constraint
-                .filter(|constraint| constraint.identity.is_none())
+                .filter(|constraint| {
+                    constraint.identity.is_none() && constraint.generated.is_none()
+                })
                 .and_then(|constraint| {
                     virtual_views_pg::constraint_default_expression(constraint, data_type)
                 }),
@@ -843,7 +847,14 @@ fn information_schema_column_row(
                 .and_then(|constraint| constraint.identity)
                 .map(|generation| generation.label().to_string()),
         ),
-        string("is_generated", "NEVER"),
+        string(
+            "is_generated",
+            if constraint.is_some_and(|constraint| constraint.generated.is_some()) {
+                "ALWAYS"
+            } else {
+                "NEVER"
+            },
+        ),
     ]
 }
 

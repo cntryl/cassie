@@ -8,8 +8,8 @@ use cassie_mutations::insert_source::{insert_source_width, validate_insert_sourc
 use cassie_mutations::write::equality::{collect_conjuncts, column_equality};
 use cassie_mutations::write::returning_types::returning_data_types;
 use cassie_mutations::{
-    apply_identity_policy, decide_insert_conflict, ConflictDecisionError, InsertConflictDecision,
-    InsertValue,
+    apply_identity_policy, decide_insert_conflict, ColumnGeneration, ConflictDecisionError,
+    InsertConflictDecision, InsertValue,
 };
 use cassie_sql::ast::{
     Expr, InsertConflictAction, InsertOverriding, InsertStatement, QueryStatement,
@@ -61,7 +61,7 @@ pub(super) fn apply_identity(
         overriding,
         IDENTITY_FIELDS.to_vec(),
         rows,
-        |field| field.identity,
+        |field| field.identity.map(ColumnGeneration::Identity),
         |field| field.name,
         |cell| matches!(cell, InsertValue::Default),
     )

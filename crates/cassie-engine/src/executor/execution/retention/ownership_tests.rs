@@ -49,7 +49,7 @@ thread_local! {
     static PAUSE: RefCell<Option<Hook>> = RefCell::new(None);
 }
 
-fn install_hook(boundary: Boundary, hook: impl FnOnce() + 'static) {
+pub(super) fn install_hook(boundary: Boundary, hook: impl FnOnce() + 'static) {
     PAUSE.with(|slot| {
         assert!(slot.borrow().is_none(), "one retention hook per worker");
         *slot.borrow_mut() = Some((boundary, Box::new(hook)));
@@ -70,7 +70,7 @@ pub(super) fn reach(boundary: Boundary) {
     }
 }
 
-fn sql(cassie: &Cassie, statement: &str) -> QueryResult {
+pub(super) fn sql(cassie: &Cassie, statement: &str) -> QueryResult {
     let session = cassie.create_session("root", None);
     cassie
         .execute_sql(&session, statement, vec![])
@@ -87,7 +87,7 @@ fn create_policy(cassie: &Cassie) {
     }
 }
 
-fn fixture() -> Cassie {
+pub(super) fn fixture() -> Cassie {
     let cassie =
         Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
     cassie.startup().expect("start Cassie");
@@ -95,7 +95,7 @@ fn fixture() -> Cassie {
     cassie
 }
 
-fn seed(cassie: &Cassie, count: usize, last_event_at: &str) {
+pub(super) fn seed(cassie: &Cassie, count: usize, last_event_at: &str) {
     let documents = (1..=count)
         .map(|id| {
             let at = if id == count { last_event_at } else { EXPIRED };
@@ -111,7 +111,7 @@ fn seed(cassie: &Cassie, count: usize, last_event_at: &str) {
         .expect("seed ordered storage rows");
 }
 
-fn rows(cassie: &Cassie) -> Vec<Vec<Value>> {
+pub(super) fn rows(cassie: &Cassie) -> Vec<Vec<Value>> {
     sql(cassie, "SELECT id FROM retention_events ORDER BY id")
         .rows()
         .to_vec()
@@ -126,7 +126,7 @@ fn stored_policy(cassie: &Cassie) -> Option<RetentionPolicyMeta> {
         .find(|policy| policy.name == POLICY)
 }
 
-fn enforce(
+pub(super) fn enforce(
     cassie: &Cassie,
     mode: RetentionEnforcementMode,
     at: &str,
@@ -155,7 +155,7 @@ fn due(cassie: &Cassie) -> QueryResult {
     .expect("scheduled tick")
 }
 
-fn cancellable() -> (QueryExecutionControls, QueryCancellationHandle) {
+pub(super) fn cancellable() -> (QueryExecutionControls, QueryCancellationHandle) {
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeConfig::default().limits,

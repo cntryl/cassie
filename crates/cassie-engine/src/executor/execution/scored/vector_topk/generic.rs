@@ -11,7 +11,8 @@ use std::collections::HashMap;
 use super::exact::{select_exact_candidates, ExactCandidates, ExactVectorRequest};
 use super::{
     matching_vector_query, operator_metric_args, vector_distance_args, Cassie, CassieSession, Expr,
-    FunctionMeta, LogicalPlan, QueryError, Value, VectorDistanceTopKSpec, VectorOrder,
+    FunctionMeta, LogicalPlan, QueryError, QuerySource, SelectItem, SortDirection, Value,
+    VectorDistanceTopKSpec, VectorOrder,
 };
 use crate::embeddings::DistanceMetric;
 use cassie_runtime::controls::QueryExecutionControls;
@@ -90,19 +91,96 @@ pub(crate) fn select_exact_vector_candidates(
         payload_id_column: None,
         _query_memory: query.memory,
     };
-    select_exact_candidates(
-        cassie,
-        &spec,
-        &ExactVectorRequest {
-            source: None,
+    let request = ExactVectorRequest {
+        source: None,
+        session,
+        stored_vector_field: &field.name,
+        user_functions,
+        params,
+        filter_expr: plan.filter.as_ref(),
+        controls,
+    };
+    // The plans of the vector top-k path come here after it declined the index.
+    if super::vector_distance_top_k_spec(plan, params, controls)?.is_none() {
+        if let Some(candidates) = select_indexed_candidates(cassie, &spec, &request)? {
+            return Ok(Some(candidates));
+        }
+    }
+    select_exact_candidates(cassie, &spec, &request)
+}
+
+/// Selects the candidates from an ANN index, or `None` when the exact scan must answer.
+fn select_indexed_candidates(
+    cassie: &Cassie,
+    spec: &VectorDistanceTopKSpec,
+    request: &ExactVectorRequest<'_>,
+) -> Result<Option<ExactCandidates>, QueryError> {
+    let (session, field, controls) = (
+        request.session,
+        request.stored_vector_field,
+        request.controls,
+    );
+    if super::super::has_private_search_rows(cassie, session, &spec.collection) {
+        super::diagnostics::record_transaction_overlay_exact_fallback(cassie, spec, field)?;
+        return Ok(None);
+    }
+    let rows = if let Some(filter_expr) = request.filter_expr {
+        let filtered = super::filtered::FilteredVectorRequest {
             session,
-            stored_vector_field: &field.name,
-            user_functions,
-            params,
-            filter_expr: plan.filter.as_ref(),
+            stored_vector_field: field,
+            user_functions: request.user_functions,
+            params: request.params,
+            filter_expr,
             controls,
-        },
-    )
+        };
+        let started_at = std::time::Instant::now();
+        let rows =
+            super::filtered::execute_filtered_vector_top_k(cassie, spec, &filtered, started_at)?;
+        if rows.is_none() {
+            super::diagnostics::record_filtered_ann_exact_fallback(cassie, spec, field)?;
+        }
+        rows
+    } else if let Some(rows) =
+        super::hnsw::execute_hnsw_vector_top_k(cassie, session, spec, field, controls)?
+    {
+        Some(rows)
+    } else {
+        super::ivfflat::execute_ivfflat_vector_top_k(cassie, session, spec, field, controls)?
+    };
+    // Only rows with a vector are indexed. A short answer can lack those without one.
+    rows.filter(|rows| rows.len() >= spec.limit)
+        .map(|rows| ExactCandidates::from_ranked_rows(rows, controls))
+        .transpose()
+}
+
+/// The shape that `EXPLAIN` reports for a plan whose candidates come from
+/// [`select_exact_vector_candidates`].
+pub(super) fn candidate_shape(plan: &LogicalPlan) -> Option<super::VectorTopKShape> {
+    let [order] = plan.order.as_slice() else {
+        return None;
+    };
+    let QuerySource::Collection(collection) = &plan.source else {
+        return None;
+    };
+    let aggregates = plan.projection.iter().any(|item| match item {
+        SelectItem::WindowFunction { .. } => true,
+        SelectItem::Function { function, .. } => {
+            crate::sql::functions::is_aggregate_function(&function.name)
+        }
+        _ => false,
+    });
+    if aggregates {
+        return None;
+    }
+    let resolved = crate::executor::sort::alias_expr(&order.expr, &plan.projection);
+    let (metric, field, _) = ordering_operands(resolved.as_ref().unwrap_or(&order.expr))?;
+    Some(super::VectorTopKShape {
+        collection: collection.to_string(),
+        vector_field: field.to_owned(),
+        metric,
+        ascending: matches!(order.direction, SortDirection::Asc) && !super::nulls_first(order),
+        filtered: plan.filter.is_some(),
+    })
 }
 
 fn ordering_operands(expr: &Expr) -> Option<(DistanceMetric, &str, &Expr)> {

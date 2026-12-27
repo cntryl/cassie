@@ -133,7 +133,7 @@ pub(super) fn try_execute_count(
     plan: &crate::planner::logical::LogicalPlan,
     outer_row: Option<&BatchRow>,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
-    let Some(output_name) = graph_count_output_name(plan) else {
+    let Some(output_name) = bare_count_output_name(plan) else {
         return Ok(None);
     };
     let source = match &plan.source {
@@ -192,6 +192,15 @@ pub(super) fn try_execute_count(
         .record_graph_branches(vec![expansions], vec![count]);
     let value = i64::try_from(count)
         .map_err(|_| QueryError::General("graph path count overflow".to_owned()))?;
+    count_row(env, output_name, value).map(|row| Some(vec![row]))
+}
+
+/// The only row of a plan that counts its source.
+pub(in crate::executor::execution) fn count_row(
+    env: &SourceExecutionEnv<'_>,
+    output_name: String,
+    value: i64,
+) -> Result<BatchRow, QueryError> {
     let bytes = cassie_runtime::memory::retained::add(
         std::mem::size_of::<BatchRow>() + 2 * std::mem::size_of::<usize>(),
         output_name.len(),
@@ -202,10 +211,13 @@ pub(super) fn try_execute_count(
         crate::types::Value::Int64(value),
     )])
     .with_query_memory(Some(memory));
-    Ok(Some(vec![row]))
+    Ok(row)
 }
 
-fn graph_count_output_name(plan: &crate::planner::logical::LogicalPlan) -> Option<String> {
+/// The column of a plan that only counts the rows of its source.
+pub(in crate::executor::execution) fn bare_count_output_name(
+    plan: &crate::planner::logical::LogicalPlan,
+) -> Option<String> {
     if plan.command.is_some()
         || !plan.ctes.is_empty()
         || plan.filter.is_some()

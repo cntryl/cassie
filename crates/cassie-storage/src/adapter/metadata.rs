@@ -439,7 +439,7 @@ impl Midge {
         let mut constraints: Vec<FieldConstraint> = serde_json::from_slice(&raw)
             .map_err(|error| CassieError::Parse(format!("invalid constraint metadata: {error}")))?;
         for constraint in &constraints {
-            cassie_sql::definition_guard::version(constraint.definition_semantics_version)?;
+            cassie_sql::definition_guard::constraint_version(constraint)?;
         }
         // DROP COLUMN takes the rules of a column with it. An older version left
         // them behind, and they are not rules of the table (#2319).

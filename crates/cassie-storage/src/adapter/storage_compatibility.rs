@@ -224,7 +224,7 @@ impl Midge {
         cassie_sql::definition_guard::constraints(constraints)?;
         if constraints
             .iter()
-            .any(|constraint| constraint.definition_semantics_version == 1)
+            .any(|constraint| constraint.definition_semantics_version >= 1)
         {
             self.require_definition_version(1)?;
         }

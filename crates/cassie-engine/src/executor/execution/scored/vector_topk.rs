@@ -245,9 +245,16 @@ pub(crate) fn vector_top_k_shape(plan: &LogicalPlan) -> Option<VectorTopKShape> 
         || plan.having.is_some()
         || plan.set.is_some()
         || plan.order.len() != 1
-        || plan.projection.len() != 2
         || plan.limit_value().is_none()
     {
+        return None;
+    }
+    selected_distance_shape(plan).or_else(|| generic::candidate_shape(plan))
+}
+
+/// The shape of a plan that selects a column and the distance that orders it.
+fn selected_distance_shape(plan: &LogicalPlan) -> Option<VectorTopKShape> {
+    if plan.projection.len() != 2 {
         return None;
     }
     let QuerySource::Collection(collection) = &plan.source else {

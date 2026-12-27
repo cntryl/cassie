@@ -125,6 +125,10 @@ pub use bulk_ingest::{copy_columns, CopyCsvOptions};
 pub use bulk_ingest::{CopyColumn, CopyIngestResult, CopySkippedRow};
 #[doc(hidden)]
 pub use copy_csv::parse_csv_payload as parse_copy_csv_payload_controlled;
+#[doc(hidden)]
+pub use generated_columns::{
+    names as generated_column_names, refuse_copy as refuse_generated_copy,
+};
 mod consistency;
 mod database_images;
 mod databases;
@@ -138,6 +142,7 @@ mod existing_constraint_checks;
 mod expression_checks;
 pub(crate) mod foreign_key_checks;
 mod foreign_key_lookup;
+pub(crate) mod generated_columns;
 mod graph_schema;
 mod hydration;
 mod lifecycle;

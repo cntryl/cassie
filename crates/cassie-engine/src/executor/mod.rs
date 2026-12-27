@@ -17,7 +17,7 @@ pub(crate) use execution::{
     cte_evaluates_volatile, depends_on_statement, plan_dependence_including_views, plan_table_reads,
 };
 
-pub(crate) use execution::dml::value_to_json_for_field;
+pub(crate) use execution::dml::{unknown_literal_value, value_to_json_for_field};
 pub(crate) use execution::{index_finds_reference, IndexedReference};
 
 pub(crate) fn delete_document_with_referential_actions(

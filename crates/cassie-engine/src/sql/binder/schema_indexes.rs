@@ -15,7 +15,7 @@ mod duplicate;
 
 #[path = "schema_index_definition.rs"]
 mod definition;
-pub(super) use definition::{bind_check, retype_check};
+pub(super) use definition::{bind_check, bind_generated, retype_check};
 pub(crate) use definition::{
     unique_index_without_keys, unique_keys_of_another_form, IndexDefinition,
 };

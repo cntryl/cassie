@@ -51,7 +51,7 @@ pub(super) fn filter_rows_for_operation(
         .catalog
         .get_schema(&statement.table)
         .ok_or_else(|| CassieError::CollectionNotFound(statement.table.clone()))?;
-    let columns = crate::app::copy_columns(statement, &schema.fields)?;
+    let columns = crate::app::copy_columns(&cassie.catalog, statement, &schema.fields)?;
     let base = controls.reserve_query_memory(0)?;
     let _names_memory;
     let mut names;

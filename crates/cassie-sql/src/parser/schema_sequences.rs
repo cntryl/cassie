@@ -249,6 +249,11 @@ fn parse_identity_alteration(
             if_exists: lower.ends_with("if exists"),
         }));
     }
+    if lower == "drop expression" || lower == "drop expression if exists" {
+        return Ok(Some(IdentityAlteration::DropExpression {
+            if_exists: lower.ends_with("if exists"),
+        }));
+    }
     if lower.starts_with("add generated") {
         let mut tokens = super::tokenize_schema_field(&action["add".len()..]).into_iter();
         tokens.next();

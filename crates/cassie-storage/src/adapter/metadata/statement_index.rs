@@ -294,7 +294,7 @@ impl Midge {
             return Ok(None);
         };
         for constraint in constraints.value.iter() {
-            cassie_sql::definition_guard::version(constraint.definition_semantics_version)?;
+            cassie_sql::definition_guard::constraint_version(constraint)?;
         }
         Ok(Some(constraints))
     }

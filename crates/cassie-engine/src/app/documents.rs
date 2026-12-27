@@ -105,6 +105,18 @@ impl Cassie {
         Ok(row_id)
     }
 
+    /// Gives the columns of `payload` the names and the form in which they are
+    /// stored.
+    pub(super) fn canonicalize_document(
+        collection: &str,
+        schema: &cassie_catalog::CollectionSchema,
+        payload: &mut serde_json::Value,
+    ) -> Result<(), CassieError> {
+        payload_keys::normalize_payload_keys(collection, &schema.fields, payload)?;
+        canonical_values::canonicalize_typed_values(&schema.fields, payload);
+        Ok(())
+    }
+
     /// Validate defaulted candidates without consulting uncommitted unique owners.
     pub(crate) fn prepare_upsert_candidate(
         &self,
@@ -118,6 +130,7 @@ impl Cassie {
         payload_keys::normalize_payload_keys(collection, &schema.fields, &mut payload)?;
         let constraints = self.catalog.get_constraints(collection);
         canonical_values::canonicalize_typed_values(&schema.fields, &mut payload);
+        Self::fill_generated_columns(&schema, &constraints, &mut payload)?;
         Self::validate_payload_schema(collection, &schema, &payload)?;
         self.validate_domain_columns(None, collection, &schema, &payload, None)?;
         self.validate_row_constraints(collection, &payload, &constraints)?;
@@ -178,6 +191,7 @@ impl Cassie {
             self.apply_domain_defaults(collection, &mut payload, session)?;
         }
         canonical_values::canonicalize_typed_values(&schema.fields, &mut payload);
+        Self::fill_generated_columns(&schema, &constraints, &mut payload)?;
 
         Self::validate_payload_schema(collection, &schema, &payload)?;
         self.validate_domain_columns(session, collection, &schema, &payload, exclude_id)?;

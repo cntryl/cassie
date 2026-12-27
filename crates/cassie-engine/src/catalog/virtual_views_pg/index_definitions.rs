@@ -114,6 +114,23 @@ pub(super) fn format_stored_expression(raw: &str) -> String {
         .unwrap_or_else(|| raw.to_string())
 }
 
+/// What one pair of parentheses around all of `text` encloses.
+pub(crate) fn without_outer_parentheses(text: &str) -> Option<&str> {
+    let inner = text.strip_prefix('(')?.strip_suffix(')')?;
+    let mut depth = 0_usize;
+    let mut quote = None;
+    for character in inner.chars() {
+        match (quote, character) {
+            (Some(open), _) => quote = Some(open).filter(|open| *open != character),
+            (None, '\'' | '"') => quote = Some(character),
+            (None, '(') => depth += 1,
+            (None, ')') => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+    }
+    (depth == 0).then_some(inner)
+}
+
 pub(in crate::catalog) fn format_index_expression(
     expression: &crate::sql::ast::Expr,
 ) -> Option<String> {

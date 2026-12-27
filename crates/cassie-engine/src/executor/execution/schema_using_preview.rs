@@ -278,10 +278,11 @@ impl<'a> Preview<'a> {
             None,
         ));
         let mut own = additions.iter().filter(|added| added.field == field);
-        if own
-            .clone()
-            .any(|added| added.default_sequence.is_some() || added.default_expression.is_some())
-        {
+        if own.clone().any(|added| {
+            added.default_sequence.is_some()
+                || added.default_expression.is_some()
+                || added.generated.is_some()
+        }) {
             self.deferred.insert(field.to_owned());
         }
         if let Some(value) = own.next().and_then(|added| added.default_value.clone()) {

@@ -150,6 +150,7 @@ pub(crate) fn delete_document_with_referential_actions(
         cancellation,
     )
 }
+mod generated_column_alter;
 mod identity_alter;
 mod materialized_projection;
 mod materialized_view_rename;

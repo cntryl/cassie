@@ -22,10 +22,26 @@ impl Cassie {
         if check.operator != ConstraintOperator::Expression {
             return Self::satisfies_column_check(schema, value_of(field), check);
         }
-        let expression = check
-            .bound_expression
-            .as_deref()
-            .ok_or_else(|| CassieError::Unsupported("a CHECK must keep its expression".into()))?;
+        match Self::evaluate_rule(schema, check, value_of)? {
+            Value::Bool(satisfied) => Ok(satisfied),
+            // An unknown result does not break the rule.
+            Value::Null => Ok(true),
+            _ => Err(CassieError::InvalidQuery(
+                "CHECK must produce BOOLEAN".into(),
+            )),
+        }
+    }
+
+    /// The value of the expression of `check` for the row whose stored values
+    /// `value_of` gives.
+    pub(super) fn evaluate_rule<'a>(
+        schema: Option<&CollectionSchema>,
+        check: &ConstraintCheck,
+        value_of: impl Fn(&str) -> Option<&'a serde_json::Value>,
+    ) -> Result<Value, CassieError> {
+        let expression = check.bound_expression.as_deref().ok_or_else(|| {
+            CassieError::Unsupported("a stored rule must keep its expression".into())
+        })?;
         let controls = crate::midge::adapter::PublicationControlScope::current_query_controls();
         let memory = controls.as_ref().map(EvaluationMemory::new).transpose()?;
         let mut values = Vec::new();
@@ -56,13 +72,6 @@ impl Cassie {
         } else {
             evaluate_expr_value(&row, expression, &[], None, &functions, None, None)
         }?;
-        match result {
-            Value::Bool(satisfied) => Ok(satisfied),
-            // An unknown result does not break the rule.
-            Value::Null => Ok(true),
-            _ => Err(CassieError::InvalidQuery(
-                "CHECK must produce BOOLEAN".into(),
-            )),
-        }
+        Ok(result)
     }
 }

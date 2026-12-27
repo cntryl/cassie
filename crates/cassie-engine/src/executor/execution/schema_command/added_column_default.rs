@@ -24,6 +24,8 @@ pub(super) enum RowDefault<'a> {
         owned: bool,
     },
     Function(&'a str),
+    /// The expression of a generated column.
+    Generated(&'a crate::catalog::FieldConstraint),
 }
 
 impl<'a> AddedDefault<'a> {
@@ -34,6 +36,9 @@ impl<'a> AddedDefault<'a> {
                 crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
             })
         };
+        if let Some(constraint) = own().find(|constraint| constraint.generated.is_some()) {
+            return Self::ByRow(RowDefault::Generated(constraint));
+        }
         let sequence = own().find_map(|constraint| {
             Some(RowDefault::Sequence {
                 name: constraint.default_sequence.as_deref()?,
@@ -88,6 +93,9 @@ impl RowDefault<'_> {
         column: &NewColumn<'_>,
         created: &mut [SequenceMeta],
     ) -> Result<AddedColumnValues, QueryError> {
+        if let Self::Generated(constraint) = *self {
+            return generated_values(cassie, session, table, column, constraint);
+        }
         let ids = cassie
             .scan_documents_batched_for_session(session, table, ROW_SCAN_BATCH_SIZE)?
             .into_iter()
@@ -104,6 +112,7 @@ impl RowDefault<'_> {
             None,
         );
         let values = match *self {
+            Self::Generated(_) => Vec::new(),
             Self::Sequence { name, owned } => {
                 let name = cassie.midge.canonical_collection_name(name);
                 let own = created.iter_mut().find(|sequence| sequence.name == name);
@@ -134,4 +143,47 @@ impl RowDefault<'_> {
             ids.into_iter().zip(values).collect(),
         ))
     }
+}
+
+/// The value that the generated column `column` has in every row.
+fn generated_values(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    table: &str,
+    column: &NewColumn<'_>,
+    constraint: &crate::catalog::FieldConstraint,
+) -> Result<AddedColumnValues, QueryError> {
+    let mut schema = cassie
+        .catalog
+        .get_schema(table)
+        .ok_or_else(|| CassieError::CollectionNotFound(table.to_owned()))?;
+    // An earlier action of the statement can have added the column that it reads.
+    crate::app::generated_columns::refuse_generated_sources(
+        &crate::app::generated_columns::names(&cassie.catalog, table),
+        constraint,
+    )?;
+    if !schema.fields.iter().any(|field| field.name == column.field) {
+        schema.fields.push(FieldMeta::declared(
+            column.field.to_string(),
+            column.data_type.clone(),
+            false,
+            None,
+        ));
+    }
+    let mut values = std::collections::BTreeMap::new();
+    for document in cassie
+        .scan_documents_batched_for_session(session, table, ROW_SCAN_BATCH_SIZE)?
+        .into_iter()
+        .flatten()
+    {
+        let Some(object) = document.payload.as_object() else {
+            continue;
+        };
+        if let Some(value) = Cassie::generated_value(&schema, constraint, object)? {
+            values.insert(document.id, value);
+        }
+    }
+    let present = values.values().cloned().collect::<Vec<_>>();
+    cassie.check_added_domain_values(session, column.data_type, &present)?;
+    Ok(AddedColumnValues::ByRow(values))
 }

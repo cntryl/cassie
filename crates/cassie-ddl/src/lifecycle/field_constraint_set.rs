@@ -13,6 +13,7 @@ pub fn is_populated<A>(constraint: &FieldConstraint<A>) -> bool {
         || constraint.default_expression.is_some()
         || constraint.default_sequence.is_some()
         || constraint.check.is_some()
+        || constraint.generated.is_some()
         || constraint.references_table.is_some()
         || constraint.identity.is_some()
         || constraint.storage.is_some()

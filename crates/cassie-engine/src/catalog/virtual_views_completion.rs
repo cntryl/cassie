@@ -163,6 +163,7 @@ impl View<'_> {
             })
             .collect::<HashMap<_, _>>();
         let mut updatable = HashMap::new();
+        let mut constraints = HashMap::new();
         for row in rows {
             let Some(relation) = relation_of(row).and_then(|key| relations.get(&key)) else {
                 continue;
@@ -198,6 +199,19 @@ impl View<'_> {
                     });
             describe_column(row, field_type.as_ref(), self.database);
             describe_identity(row, sequence);
+            let constraints = constraints
+                .entry(relation.clone())
+                .or_insert_with(|| self.catalog.get_constraints(relation));
+            let expression = constraints
+                .iter()
+                .find(|constraint| constraint.field == column && constraint.generated.is_some())
+                .and_then(|constraint| {
+                    virtual_views_pg::constraint_default_expression(
+                        constraint,
+                        field_type.as_ref()?,
+                    )
+                });
+            row.push(optional_string("generation_expression", expression));
             row.push(string("dtd_identifier", ordinal.to_string()));
             row.push(yes_or_no("is_updatable", is_updatable));
         }

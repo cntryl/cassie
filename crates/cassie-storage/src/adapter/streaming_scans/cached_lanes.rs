@@ -75,6 +75,33 @@ impl CachedSelection {
 }
 
 impl MidgeRowCursor {
+    /// Proves the version seen by this exact cursor. A finished input owns
+    /// the decoded columns, so this scan must not also fill the raw lane cache.
+    #[doc(hidden)]
+    pub fn prepare_finished_input(&mut self) -> Option<(u32, u64, u32, u64)> {
+        if self.storage != CursorStorage::Row
+            || self.last_key.is_some()
+            || self.exhausted
+            || self.pending.is_some()
+            || self.pruning.is_some()
+            || self.named.is_some()
+            || !matches!(self.lane_cache, LaneCacheState::Undecided)
+        {
+            return None;
+        }
+        let relation = self.row_schema.relation_id;
+        let (family, version) = self.tx.heap_input_version(relation)?;
+        self.lane_cache = LaneCacheState::Off;
+        Some((family, relation, self.row_schema.schema_version, version))
+    }
+
+    /// Whether the last lane page exhausted this heap cursor.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn finished_input_exhausted(&self) -> bool {
+        self.exhausted && self.pending.is_none()
+    }
+
     pub(super) fn read_lanes_cached(
         &mut self,
         midge: &Midge,

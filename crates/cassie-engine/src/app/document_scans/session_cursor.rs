@@ -38,6 +38,22 @@ impl std::fmt::Debug for SessionRowCursor {
 }
 
 impl SessionRowCursor {
+    pub(crate) fn prepare_finished_input(&mut self) -> Option<(u32, u64, u32, u64)> {
+        if self.added_columns.is_some()
+            || self.persisted_pending.is_some()
+            || !self.staged.changes().is_empty()
+        {
+            return None;
+        }
+        self.persisted.prepare_finished_input()
+    }
+
+    pub(crate) fn finished_input_exhausted(&self) -> bool {
+        self.persisted.finished_input_exhausted()
+            && self.persisted_pending.is_none()
+            && self.staged.changes().is_empty()
+    }
+
     /// Lets the persisted column-table side skip segments the filter excludes.
     /// Staged rows are merged from the session and are never skipped.
     pub(crate) fn set_column_pruning(

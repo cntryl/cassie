@@ -45,7 +45,7 @@ mod projection_types;
 pub mod scan;
 pub(crate) mod semantic;
 pub mod sort;
-mod typed_batch;
+pub(crate) mod typed_batch;
 mod worker;
 
 pub use aggregate::columns_from_projection;

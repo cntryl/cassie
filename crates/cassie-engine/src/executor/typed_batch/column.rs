@@ -81,6 +81,45 @@ impl Cell<'_> {
 }
 
 impl Column {
+    pub(super) fn finished_bytes(
+        &self,
+        controls: &QueryExecutionControls,
+    ) -> Option<(usize, usize)> {
+        fn spare<T>(values: &Vec<T>) -> Option<usize> {
+            (values.capacity() - values.len()).checked_mul(size_of::<T>())
+        }
+        if !self.0.shares_tracker(controls) {
+            return None;
+        }
+        let bytes = self.0.accounted_bytes();
+        // Lane builders reserve a full page, even for a short final input.
+        // The ordinary batch charge covers the logical length only.
+        match &self.0.get().storage {
+            Storage::Integer(values) => Some((bytes, spare(values)?)),
+            Storage::Float(values) => Some((bytes, spare(values)?)),
+            Storage::Boolean(values) => Some((bytes, spare(values)?)),
+            Storage::Utf8 {
+                bytes: text,
+                offsets,
+            } => Some((
+                bytes,
+                spare(offsets)?.checked_add(text.capacity() - text.len())?,
+            )),
+            Storage::Scalar(values) => Some((bytes, spare(values)?)),
+            Storage::Constant(_) | Storage::Sequence { .. } => Some((bytes, 0)),
+            Storage::Dictionary { entries, codes } if codes.shares_tracker(controls) => {
+                let (owned, extra) = entries.finished_bytes(controls)?;
+                Some((
+                    bytes
+                        .checked_add(codes.accounted_bytes())?
+                        .checked_add(owned)?,
+                    extra,
+                ))
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn from_values(
         controls: &QueryExecutionControls,
         data_type: &DataType,

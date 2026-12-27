@@ -38,6 +38,25 @@ pub(crate) struct TypedScanStream<'a> {
 }
 
 impl<'a> TypedScanStream<'a> {
+    pub(crate) fn prepare_finished_input(&mut self) -> Option<(u32, u64, u32, u64)> {
+        if !self.lanes_admitted() {
+            return None;
+        }
+        self.cursor.as_mut()?.prepare_finished_input()
+    }
+
+    pub(crate) fn input_schema(&self) -> &[(ColumnName, DataType)] {
+        &self.schema
+    }
+
+    pub(crate) fn finished_input_exhausted(&self) -> bool {
+        self.lane_slots.is_some()
+            && self
+                .cursor
+                .as_ref()
+                .is_some_and(SessionRowCursor::finished_input_exhausted)
+    }
+
     /// Lets a column-table source skip segments that a conjunctive filter
     /// excludes. The caller still applies the filter to every row it receives.
     pub(crate) fn set_column_pruning(

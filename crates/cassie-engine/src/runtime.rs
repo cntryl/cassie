@@ -50,6 +50,7 @@ mod dml_metrics;
 mod execution_result_cache;
 #[path = "runtime/feedback.rs"]
 mod feedback;
+pub(crate) mod finished_inputs;
 #[path = "runtime/fulltext.rs"]
 mod fulltext;
 #[path = "runtime/helpers.rs"]
@@ -200,6 +201,7 @@ pub struct L1PlanHit {
 pub struct RuntimeState {
     limits: CassieRuntimeLimits,
     shared_query_memory: Option<cassie_core::request::RequestMemory>,
+    pub(crate) finished_inputs: finished_inputs::FinishedInputs,
     metrics: Mutex<RuntimeMetricsState>,
     query_memory_observation: Mutex<cassie_runtime::request::QueryMemoryObservation>,
     plan_cache: Mutex<PlanCacheState>,
@@ -248,9 +250,11 @@ impl RuntimeState {
         let pgwire_sort_spill_owners = limits
             .pgwire_sort_spill
             .map(|spill| Arc::new(tokio::sync::Semaphore::new(spill.max_owners.get())));
+        let finished_inputs = finished_inputs::FinishedInputs::new(&limits);
         Ok(Self {
             limits,
             shared_query_memory,
+            finished_inputs,
             metrics: Mutex::new(metrics),
             query_memory_observation: Mutex::new(
                 cassie_runtime::request::QueryMemoryObservation::default(),

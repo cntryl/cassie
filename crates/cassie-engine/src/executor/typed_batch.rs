@@ -40,6 +40,32 @@ pub(crate) struct TypedBatch {
 }
 
 impl TypedBatch {
+    /// Only complete, owned columns are eligible for retention. Slices,
+    /// gathered rows and encoded backing can outlive the input's own charge.
+    pub(crate) fn finished_bytes(
+        &self,
+        controls: &QueryExecutionControls,
+    ) -> Option<(usize, usize)> {
+        if self.selection.is_some()
+            || !self.schema.shares_tracker(controls)
+            || !self.columns.shares_tracker(controls)
+        {
+            return None;
+        }
+        let initial = self
+            .schema
+            .accounted_bytes()
+            .checked_add(self.columns.accounted_bytes())?;
+        let names = self.schema().len().checked_mul(2 * size_of::<usize>())?;
+        self.columns
+            .get()
+            .iter()
+            .try_fold((initial, names), |(bytes, spare), column| {
+                let (owned, extra) = column.finished_bytes(controls)?;
+                Some((bytes.checked_add(owned)?, spare.checked_add(extra)?))
+            })
+    }
+
     pub(crate) fn from_columns(
         controls: &QueryExecutionControls,
         schema: &[(ColumnName, DataType)],

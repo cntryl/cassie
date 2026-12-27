@@ -101,6 +101,7 @@ impl Cassie {
             "plan_cache": snapshot.plan_cache,
             "query_cache": snapshot.query_cache,
             "execution_result_cache": snapshot.execution_result_cache,
+            "finished_inputs": self.runtime.finished_inputs.metrics(),
             "cardinality": snapshot.cardinality,
             "feedback": snapshot.feedback,
             "adaptive_candidates": snapshot.adaptive_candidates,

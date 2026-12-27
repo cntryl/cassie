@@ -18,9 +18,10 @@ impl RuntimeState {
         if let Some(memory) = &self.shared_query_memory {
             let runtime = Arc::downgrade(self);
             memory.install_pressure_reclaimer(move || {
-                let sql = runtime
-                    .upgrade()
-                    .is_some_and(|runtime| runtime.execution_result_cache.try_reclaim());
+                let sql = runtime.upgrade().is_some_and(|runtime| {
+                    let finished = runtime.finished_inputs.try_reclaim();
+                    runtime.execution_result_cache.try_reclaim() || finished
+                });
                 reclaim_vector() || sql
             });
         }

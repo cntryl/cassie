@@ -25,6 +25,7 @@ use crate::executor::scan::{self, TypedScanStream};
 use crate::executor::typed_batch::join::HashJoinBuild;
 use crate::executor::typed_batch::TypedBatch;
 use crate::planner::{lateral_filter::conjuncts, logical::LogicalPlan};
+use crate::runtime::finished_inputs::InputView;
 use crate::sql::ast::{BinaryOp, Expr, FunctionCall, JoinKind, QuerySource, SelectItem};
 use crate::sql::functions::{is_aggregate_function, projection_or_order_has_aggregate};
 use crate::sql::numeric_comparison::NumericComparisonDomain;
@@ -356,10 +357,17 @@ impl<'p> StarJoin<'p> {
         let mut builds = Vec::with_capacity(self.edges.len());
         for (edge, dimension) in self.edges.iter().zip(&dimensions) {
             let key = dimension
+                .batch
                 .column_index(&edge.dimension_key)
                 .ok_or_else(missing_key)?;
-            let build =
-                HashJoinBuild::new(env.controls, dimension, key, edge.domain, false, |_| Ok(()))?;
+            let build = HashJoinBuild::new(
+                env.controls,
+                &dimension.batch,
+                key,
+                edge.domain,
+                false,
+                |_| Ok(()),
+            )?;
             builds.push((build, edge.probe_key.as_str()));
         }
         let fact_relation = &self.relations[0];
@@ -760,17 +768,47 @@ fn relations<'p>(
     Some((relations, joins.into_iter().map(|(_, on)| on).collect()))
 }
 
-/// Reads one dimension whole, filtered by the conjuncts that read only it.
+struct Dimension {
+    batch: TypedBatch,
+    _input: Option<InputView>,
+}
+
+/// Cache only a complete, unqualified dimension. A multi-page input stays on
+/// the ordinary bounded path. Every probe evaluates its own aliases and filter.
 fn load(
     env: &SourceExecutionEnv<'_>,
     stream: &mut TypedScanStream<'_>,
     relation: &Relation<'_>,
     search: Option<&SearchContext>,
-) -> Result<TypedBatch, QueryError> {
+) -> Result<Dimension, QueryError> {
     let predicate = conjunction(&relation.filter);
+    let runtime = &env.cassie.runtime;
+    let cache = &runtime.finished_inputs;
+    let version = if runtime.can_retain_inputs(env.controls) {
+        stream.prepare_finished_input()
+    } else {
+        None
+    };
+    if let Some(key) = version {
+        if let Some(input) = cache.lookup(key, stream.input_schema(), env.controls)? {
+            let batch = qualify(env, input.batch(), relation)?;
+            let batch = filter(env, batch, predicate.as_ref(), search)?;
+            return Ok(Dimension {
+                batch,
+                _input: Some(input),
+            });
+        }
+    }
     let mut parts = Vec::new();
     let mut rows = 0;
+    let mut input = None;
     while let Some(batch) = stream.next_batch_bounded(DEFAULT_BATCH_SIZE)? {
+        if let Some(key) = version.filter(|_| rows == 0) {
+            if stream.finished_input_exhausted() {
+                env.controls.check_interruption()?;
+                input = cache.insert(key, &batch, env.controls);
+            }
+        }
         rows += batch.len();
         let batch = qualify(env, &batch, relation)?;
         let batch = filter(env, batch, predicate.as_ref(), search)?;
@@ -779,8 +817,12 @@ fn load(
         }
     }
     relation.record_scan(env, rows);
+    cache.record_dimension_rows(rows);
     if parts.len() == 1 {
-        return Ok(parts.remove(0));
+        return Ok(Dimension {
+            batch: parts.remove(0),
+            _input: input,
+        });
     }
     let schema = relation
         .fields
@@ -792,7 +834,10 @@ fn load(
                 .ok_or_else(missing_key)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    concat(env, &schema, &parts)
+    Ok(Dimension {
+        batch: concat(env, &schema, &parts)?,
+        _input: input,
+    })
 }
 
 fn concat(

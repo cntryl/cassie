@@ -1,5 +1,6 @@
 //! Reads whose cost should follow what they return and not what is stored.
 
+use std::num::NonZeroUsize;
 use std::time::Instant;
 
 use crate::support_sql_fixture::{sql_fixture, sql_fixture_with_config, SqlFixture};
@@ -178,14 +179,18 @@ fn should_leave_out_the_history_of_every_partition_when_one_hour_is_read() {
     );
 }
 
-/// Refs #2097.
-#[test]
-fn should_not_read_an_unchanged_dimension_table_for_a_second_star_join() {
-    // Arrange
-    let mut config = crate::support_sql::with_test_root_password(
-        CassieRuntimeConfig::from_env().expect("runtime config"),
-    );
+const STAR: &str = "SELECT d.name, sum(f.amount) FROM f JOIN d ON f.d_id = d.id \
+    GROUP BY d.name ORDER BY d.name";
+
+fn star_fixture(budget: usize) -> SqlFixture {
+    star_fixture_with_limit(budget, CassieRuntimeLimits::default().lane_cache_max_bytes)
+}
+
+fn star_fixture_with_limit(budget: usize, lane_limit: usize) -> SqlFixture {
+    let mut config = crate::support_sql::with_test_root_password(CassieRuntimeConfig::default());
     config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
+    config.limits.shared_query_memory_budget_bytes = NonZeroUsize::new(budget);
+    config.limits.lane_cache_max_bytes = lane_limit;
     let facts = (0..100)
         .map(|id| format!("({id}, {}, 1)", id % 10))
         .collect::<Vec<_>>()
@@ -194,7 +199,7 @@ fn should_not_read_an_unchanged_dimension_table_for_a_second_star_join() {
         .map(|id| format!("({id}, 'n{id}')"))
         .collect::<Vec<_>>()
         .join(", ");
-    let fixture = sql_fixture_with_config(
+    sql_fixture_with_config(
         "dimension-reuse",
         &[
             "CREATE TABLE d (id INT PRIMARY KEY, name TEXT)",
@@ -203,24 +208,36 @@ fn should_not_read_an_unchanged_dimension_table_for_a_second_star_join() {
             &format!("INSERT INTO f VALUES {facts}"),
         ],
         config,
-    );
-    let read = || {
-        let rows_read = || {
-            fixture.cassie.metrics()["read_paths"]["collection_scan_rows"]
+    )
+}
+
+fn star_read(fixture: &SqlFixture, sql: &str) -> (Vec<Vec<Value>>, u64, u64) {
+    let counts = || {
+        let metrics = fixture.cassie.metrics();
+        (
+            metrics["read_paths"]["collection_scan_rows"]
                 .as_u64()
-                .expect("rows read")
-        };
-        let before = rows_read();
-        let rows = fixture.rows(
-            "SELECT d.name, sum(f.amount) FROM f JOIN d ON f.d_id = d.id GROUP BY d.name \
-             ORDER BY d.name",
-        );
-        (rows, rows_read() - before)
+                .expect("rows read"),
+            metrics["finished_inputs"]["dimension_rows"]
+                .as_u64()
+                .expect("dimension rows"),
+        )
     };
-    let (first_rows, first) = read();
+    let before = counts();
+    let rows = fixture.rows(sql);
+    let after = counts();
+    (rows, after.0 - before.0, after.1 - before.1)
+}
+
+/// Refs #2097.
+#[test]
+fn should_not_read_an_unchanged_dimension_table_for_a_second_star_join() {
+    // Arrange
+    let fixture = star_fixture(64 * 1024 * 1024);
+    let (first_rows, first, first_dimension) = star_read(&fixture, STAR);
 
     // Act
-    let (second_rows, second) = read();
+    let (second_rows, second, second_dimension) = star_read(&fixture, STAR);
 
     // Assert
     assert_eq!(second_rows, first_rows);
@@ -228,5 +245,189 @@ fn should_not_read_an_unchanged_dimension_table_for_a_second_star_join() {
     assert!(
         second + 10 <= first,
         "the second join read {second} rows, the first {first}"
+    );
+    assert_eq!((first_dimension, second_dimension), (10, 0));
+    assert_eq!(
+        fixture.cassie.metrics()["finished_inputs"]["max_bytes"],
+        8 * 1024 * 1024
+    );
+}
+
+/// Refs #2097.
+#[test]
+fn should_read_the_dimension_each_time_without_a_shared_pool() {
+    // Arrange
+    let fixture = star_fixture(0);
+    let first = star_read(&fixture, STAR);
+
+    // Act
+    let second = star_read(&fixture, STAR);
+
+    // Assert
+    assert_eq!(first, second);
+    assert_eq!((second.1, second.2), (110, 10));
+    assert_eq!(
+        fixture.cassie.metrics()["finished_inputs"]["retained_bytes"],
+        0
+    );
+}
+
+/// Refs #2097.
+#[test]
+fn should_apply_the_current_predicate_to_an_unfiltered_dimension() {
+    // Arrange
+    let fixture = star_fixture(64 * 1024 * 1024);
+    let filtered = |name: &str| {
+        format!(
+            "SELECT d.name, sum(f.amount) FROM f JOIN d ON f.d_id = d.id \
+         WHERE d.name = '{name}' GROUP BY d.name"
+        )
+    };
+    let first = star_read(&fixture, &filtered("n1"));
+    fixture
+        .execute("UPDATE f SET amount = 2 WHERE d_id = 2")
+        .unwrap();
+
+    // Act
+    let second = star_read(&fixture, &filtered("n2"));
+    fixture
+        .execute("UPDATE d SET name = 'new' WHERE id = 2")
+        .unwrap();
+    let changed = star_read(&fixture, &filtered("new"));
+
+    // Assert
+    assert_eq!(first.0, [vec![Value::from("n1"), Value::Int64(10)]]);
+    assert_eq!(
+        second,
+        (vec![vec![Value::from("n2"), Value::Int64(20)]], 100, 0)
+    );
+    assert_eq!(
+        changed,
+        (vec![vec![Value::from("new"), Value::Int64(20)]], 110, 10)
+    );
+}
+
+/// Refs #2097.
+#[test]
+fn should_keep_staged_dimension_values_private_until_rollback() {
+    // Arrange
+    let fixture = star_fixture(64 * 1024 * 1024);
+    let original = fixture.rows(STAR);
+    fixture.execute("BEGIN").unwrap();
+    fixture
+        .execute("UPDATE d SET name = 'private' WHERE id = 0")
+        .unwrap();
+
+    // Act
+    let staged = fixture.rows(STAR);
+    fixture.execute("ROLLBACK").unwrap();
+    let restored = fixture.rows(STAR);
+
+    // Assert
+    assert!(staged.contains(&vec![Value::from("private"), Value::Int64(10)]));
+    assert_eq!(restored, original);
+}
+
+/// Refs #2097.
+#[test]
+fn should_leave_an_older_snapshot_on_its_original_dimension() {
+    // Arrange
+    let fixture = star_fixture(64 * 1024 * 1024);
+    let writer = fixture.cassie.create_session("tester", None);
+    fixture
+        .execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
+        .unwrap();
+    let original = fixture.rows(STAR);
+    fixture
+        .cassie
+        .execute_sql(&writer, "UPDATE d SET name = 'fresh' WHERE id = 0", vec![])
+        .unwrap();
+
+    // Act
+    let fresh = fixture.cassie.execute_sql(&writer, STAR, vec![]).unwrap();
+    let pinned = fixture.rows(STAR);
+    fixture.execute("COMMIT").unwrap();
+
+    // Assert
+    assert!(fresh
+        .rows()
+        .contains(&vec![Value::from("fresh"), Value::Int64(10)]));
+    assert_eq!(pinned, original);
+}
+
+/// Refs #2097.
+#[test]
+fn should_reload_a_dimension_after_a_schema_change() {
+    // Arrange
+    let fixture = star_fixture(64 * 1024 * 1024);
+    let original = fixture.rows(STAR);
+    fixture
+        .execute("ALTER TABLE d ADD COLUMN note TEXT")
+        .unwrap();
+
+    // Act
+    let changed = star_read(&fixture, STAR);
+
+    // Assert
+    assert_eq!(changed.0, original);
+    assert_eq!(changed.2, 10);
+}
+
+/// Refs #2097.
+#[test]
+fn should_recheck_grants_on_a_cached_dimension() {
+    // Arrange
+    let fixture = star_fixture(64 * 1024 * 1024);
+    fixture.cassie.startup().expect("start role catalog");
+    for sql in [
+        "CREATE ROLE reader LOGIN PASSWORD 'reader-secret'",
+        "GRANT USAGE ON SCHEMA public TO reader",
+        "GRANT SELECT ON TABLE public.f TO reader",
+        "GRANT SELECT ON TABLE public.d TO reader",
+    ] {
+        fixture.execute_as_root(sql).unwrap();
+    }
+    let reader = fixture
+        .cassie
+        .authenticate_role("reader", Some("reader-secret"), None)
+        .unwrap();
+    let read = || fixture.cassie.execute_sql(&reader, STAR, vec![]);
+    assert!(read().is_ok());
+    assert!(
+        fixture.cassie.metrics()["finished_inputs"]["retained_bytes"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    fixture
+        .execute_as_root("REVOKE SELECT ON TABLE public.d FROM reader")
+        .unwrap();
+
+    // Act
+    let denied = read();
+
+    // Assert
+    assert!(matches!(
+        denied,
+        Err(cassie_runtime::CassieError::InsufficientPrivilege)
+    ));
+}
+
+/// Refs #2097.
+#[test]
+fn should_scan_a_dimension_that_exceeds_the_finished_input_cap() {
+    // Arrange
+    let fixture = star_fixture_with_limit(64 * 1024 * 1024, 128);
+    let first = star_read(&fixture, STAR);
+
+    // Act
+    let second = star_read(&fixture, STAR);
+
+    // Assert
+    assert_eq!(second, first);
+    assert_eq!(second.2, 10);
+    assert_eq!(
+        fixture.cassie.metrics()["finished_inputs"]["retained_bytes"],
+        0
     );
 }

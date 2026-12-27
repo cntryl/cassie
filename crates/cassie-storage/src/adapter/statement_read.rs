@@ -375,6 +375,17 @@ pub struct DataReadTransaction {
 }
 
 impl DataReadTransaction {
+    pub(super) fn heap_input_version(&self, relation: u64) -> Option<(u32, u64)> {
+        let owner = self.shared.as_ref()?;
+        if owner.truncated.is_some() || owner.checkpoint_storage.is_some() || relation == 0 {
+            return None;
+        }
+        Some((
+            owner.snapshot.family_id,
+            owner.snapshot.table_version(&[relation])?,
+        ))
+    }
+
     pub(super) fn checkpoint_storage(&self) -> Option<&Arc<super::CheckpointStorageSnapshot>> {
         self.shared.as_ref()?.checkpoint_storage.as_ref()
     }

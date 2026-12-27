@@ -306,6 +306,16 @@ impl RequestMemory {
         Self::new_tracker(budget, Some(Arc::clone(&shared.0)))
     }
 
+    /// Whether the request's leases are charged directly to this shared pool.
+    #[must_use]
+    #[doc(hidden)]
+    pub fn charges_pool(&self, pool: &Self) -> bool {
+        self.0
+            .shared
+            .as_ref()
+            .is_some_and(|shared| Arc::ptr_eq(shared, &pool.0))
+    }
+
     fn new_tracker(budget: usize, shared: Option<Arc<RequestMemoryTracker>>) -> Self {
         Self(Arc::new(RequestMemoryTracker {
             budget,
@@ -387,6 +397,20 @@ impl RequestMemory {
         &self,
         payload: &RequestMemoryReservation,
     ) -> Result<Option<RequestMemoryExposure>, MemoryBudgetError> {
+        self.reserve_shared_exposure_bytes(payload, payload.bytes)
+    }
+
+    /// Admits one view of a composite owner. The caller must pin all its
+    /// component leases in the payload's tracker and sum their retained bytes.
+    ///
+    /// # Errors
+    /// Returns a budget error if the local owner cannot retain the view.
+    #[doc(hidden)]
+    pub fn reserve_shared_exposure_bytes(
+        &self,
+        payload: &RequestMemoryReservation,
+        bytes: usize,
+    ) -> Result<Option<RequestMemoryExposure>, MemoryBudgetError> {
         let same_pool = self
             .0
             .shared
@@ -396,12 +420,12 @@ impl RequestMemory {
         if !same_pool {
             return Ok(None);
         }
-        reserve_local_tracker_memory(&self.0, payload.bytes)
+        reserve_local_tracker_memory(&self.0, bytes)
             .map_err(RequestMemoryRefusal::into_budget_error)?;
-        record_local_admission(&self.0, payload.bytes);
+        record_local_admission(&self.0, bytes);
         Ok(Some(RequestMemoryExposure {
             tracker: Arc::clone(&self.0),
-            bytes: payload.bytes,
+            bytes,
         }))
     }
 

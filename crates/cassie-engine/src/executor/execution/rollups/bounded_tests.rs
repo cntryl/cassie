@@ -252,6 +252,50 @@ fn should_reject_rollup_publication_when_the_source_generation_advances_during_t
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
 
+/// Refs #2052.
+#[test]
+fn should_preserve_ready_rollup_when_debt_changes_at_the_same_generation() {
+    // Arrange
+    let fixture = Fixture::new();
+    let before = fixture.published();
+    let generation = fixture.generation();
+    let store = Arc::clone(&fixture.cassie.midge);
+    let failure = cassie_storage::StorageError::Execution("seed rollup maintenance debt".into());
+    store
+        .record_rollup_maintenance_failure(SOURCE, generation, &failure)
+        .unwrap();
+    let replacement = Rc::new(RefCell::new(None));
+    let observed = Rc::clone(&replacement);
+    let _probe = RowProbe::install(move |index, _| {
+        if index == 0 {
+            store
+                .record_rollup_maintenance_failure(SOURCE, generation, &failure)
+                .unwrap();
+            observed.replace(store.maintenance_debt_for(SOURCE, "rollup").unwrap());
+        }
+        None
+    });
+    let controls = controls(LOW_BUDGET);
+
+    // Act
+    fixture.refresh_maintenance(&controls);
+
+    // Assert
+    assert_eq!(fixture.generation(), generation);
+    assert_eq!(fixture.published(), before);
+    let replacement = replacement.take().expect("debt replaced during the scan");
+    assert_eq!(replacement.retry_count, 2);
+    assert_eq!(
+        fixture
+            .cassie
+            .midge
+            .maintenance_debt_for(SOURCE, "rollup")
+            .unwrap(),
+        Some(replacement)
+    );
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
 struct Fixture {
     cassie: Cassie,
 }

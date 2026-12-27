@@ -23,12 +23,6 @@ impl PgwireQueryAdmission {
     pub fn observe_source_reads(&self) {
         self.controls.statement_work().observe_source_reads();
     }
-
-    /// Preserve the cause of a heap decode lease refusal on this admission.
-    #[doc(hidden)]
-    pub fn retain_heap_decode_refusal(&mut self) {
-        self.controls.retain_heap_decode_refusal();
-    }
 }
 
 pub(crate) enum PgwireWorkerAdmission {

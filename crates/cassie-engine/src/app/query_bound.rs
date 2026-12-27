@@ -11,6 +11,7 @@ use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
 mod feedback;
+mod heap_refusal;
 
 pub(super) enum WireOutput<'a> {
     Sort(SortSpillOffer),
@@ -629,8 +630,14 @@ impl Cassie {
         }
         self.record_select_plan_decision(cache_context.is_select, &physical);
 
-        let statement_controls =
+        let mut statement_controls =
             self.capture_bound_statement_read(session, &physical.logical, controls)?;
+        if wire_output
+            && mode == ExecutionMode::SimpleQuery
+            && heap_refusal::reads_direct_heap(&self.catalog, &physical.logical)
+        {
+            statement_controls.retain_heap_decode_refusal();
+        }
         fence.release_after_capture();
         let controls = &statement_controls;
         let (_read_scope, _overlay_scope) =

@@ -319,7 +319,7 @@ async fn run_simple_worker(
     state: &SessionState,
     session: &CassieSession,
     statement: SimpleStatement<'_>,
-    (cancellation, mut admission): (
+    (cancellation, admission): (
         &cassie_runtime::controls::QueryCancellationHandle,
         Option<crate::runtime::PgwireQueryAdmission>,
     ),
@@ -329,7 +329,6 @@ async fn run_simple_worker(
         &statement.parsed.statement,
         admission.as_ref(),
     );
-    retain_heap_decode_refusal(&statement.parsed.statement, admission.as_mut());
     let SimpleStatement {
         sql,
         frontend_sql,
@@ -359,28 +358,6 @@ async fn run_simple_worker(
         },
     )
     .await
-}
-
-/// The first typed refusal boundary covers a plain, unordered SELECT from one table.
-fn retain_heap_decode_refusal(
-    statement: &QueryStatement,
-    admission: Option<&mut crate::runtime::PgwireQueryAdmission>,
-) {
-    use crate::sql::ast::{QuerySource, SelectItem};
-    if let Some(admission) = admission.filter(|_| {
-        matches!(statement, QueryStatement::Select(select)
-        if matches!(select.source, QuerySource::Collection(_))
-            && select.ctes.is_empty()
-            && select.set.is_none()
-            && select.filter.is_none()
-            && select.order.is_empty()
-            && select.group_by.is_empty()
-            && select.projection.iter().all(|item| {
-                matches!(item, SelectItem::Wildcard | SelectItem::Column { .. })
-            }))
-    }) {
-        admission.retain_heap_decode_refusal();
-    }
 }
 
 /// A statement's result and controls, plus the outcome of its implicit

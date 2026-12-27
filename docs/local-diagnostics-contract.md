@@ -288,9 +288,10 @@ docker build --build-arg CASSIE_BUILD_REVISION="$(git rev-parse HEAD)" .
 | `cassie.query.memory_budget_rejections` | Cumulative counter | Terminal typed memory refusals at the covered heap decode boundary |
 
 The memory-refusal counter initially covers reservations to decode heap rows
-for plain unordered Simple Query table reads. It increments only if the
-typed refusal reaches the statement's terminal outcome. Client errors retain
-SQLSTATE `54000` and the existing error message. Metrics export uses a bounded gRPC timeout, and the
+for plain unordered Simple Query reads of a resolved base heap table. It
+increments only if the typed refusal reaches the statement's terminal outcome.
+Client errors retain SQLSTATE `54000` and the existing error message. Metrics
+export uses a bounded gRPC timeout, and the
 SDK's metrics reader waits at most five seconds for shutdown. An unavailable
 collector does not prevent the database from serving requests.
 

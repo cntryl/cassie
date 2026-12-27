@@ -31,8 +31,23 @@ The second commit applies to native buffered writes of tables with at most 512
 rows, when at most 1,000 hashes change and the root is absent. All others store
 the hashes in batches after a separate removal of the root. If the second commit
 fails, the rows are readable, the root is absent and the debt refuses hash reads
-until it is repaired. Tables above 512 rows take three commits: they mark their
-hashes stale and then clear the debt. Staged and cloud writes are unchanged.
+until it is repaired. An ordinary write above 512 rows takes three commits. It
+marks the hashes stale, then clears the debt. Staged and cloud writes use their
+existing publication paths.
+
+When buffered SQL writes overlap, the primary transaction stores the sum of
+unpublished row changes in the projection hash debt. The optional
+`pending_row_delta` and `overlapping` fields keep older markers readable. A
+missing or untrusted delta requires counting the visible row keys under the
+collection gate. A later finisher that finds no debt leaves the published count
+alone. This applies even when earlier writes cancel out or change only values.
+
+The stale publication records the resulting count and consumes the delta in
+one transaction. It removes an overlapping marker there. For an ordinary
+write it leaves a zero delta for the separate clear, so a new primary arriving
+between these commits starts from the updated count. Both publication paths
+check the relation, generation, metadata and exact debt. An unrecognized marker
+remains available for recovery.
 
 Maintenance still runs in the write path. The deferred-work designs below
 retain their ownership, conflict, snapshot and recovery proof obligations.

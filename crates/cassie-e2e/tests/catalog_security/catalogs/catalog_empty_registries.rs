@@ -721,3 +721,24 @@ fn should_preserve_relation_name_lookup_for_the_pg_attribute_relation_oid_siblin
     // Assert
     assert_eq!(direct.rows(), &[vec![Value::String("id".into())]]);
 }
+
+/// Refs #2546.
+#[test]
+fn should_report_no_definition_for_an_absent_trigger() {
+    use crate::support_sql_script::{sql, Database};
+
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql("SELECT pg_get_triggerdef(0::oid), pg_catalog.pg_get_triggerdef(0::oid, false), \
+                    pg_get_triggerdef(NULL::oid, true)")
+            .types(&[25, 25, 25])
+            .returns(&["NULL|NULL|NULL"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

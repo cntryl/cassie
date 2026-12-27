@@ -18,7 +18,7 @@ pub(super) const CONTROLLED_PAGE_ENTRIES: usize = 128;
 pub struct ControlledTimeSeriesIndexScanReport {
     pub hits: Vec<TimeSeriesIndexScanHit>,
     pub entries_scanned: usize,
-    /// Buckets the bounds left unread when no partition was named.
+    /// Buckets outside the bounds, as far as the read met them.
     pub buckets_left_out: usize,
     pub generation: u64,
     pub memory: Vec<QueryMemoryReservation>,
@@ -48,6 +48,9 @@ pub(super) struct ControlledIntegrity {
     pub(super) manifest_total: u64,
     pub(super) expected_total: u64,
     pub(super) expected_counts: BTreeMap<BucketIdentity, u64>,
+    /// Whether `expected_counts` has every bucket of the index.
+    is_complete: bool,
+    buckets_left_out: usize,
     pub(super) memory: QueryMemoryReservation,
 }
 
@@ -92,11 +95,13 @@ impl Midge {
         }
         let tx = self.begin_data_readonly_tx_for(&index.collection)?;
         let (relation_id, index_id) = Self::time_series_storage_ids(&index)?;
+        let bounds = (lower_bucket_seconds, upper_bucket_seconds);
         let integrity = match self.load_controlled_integrity(
             &tx,
             &index.collection,
             relation_id,
             index_id,
+            (partition_key, bounds),
             controls,
         )? {
             ControlledIntegrityOutcome::Valid(integrity) => integrity,
@@ -104,17 +109,7 @@ impl Midge {
                 return Ok(ControlledTimeSeriesIndexScanOutcome::Fallback(reason));
             }
         };
-        let bounds = (lower_bucket_seconds, upper_bucket_seconds);
-        let partitions = partitions_to_read(&integrity.expected_counts, partition_key, bounds);
-        let buckets_left_out = if partition_key.is_some() {
-            0
-        } else {
-            integrity
-                .expected_counts
-                .keys()
-                .filter(|bucket| !is_within(bucket, bounds))
-                .count()
-        };
+        let partitions = partitions_to_read(&integrity, partition_key, bounds);
         let request = ControlledIndexRequest {
             index: &index,
             relation_id,
@@ -138,7 +133,7 @@ impl Midge {
                 MISSING_BUCKET_METADATA,
             ));
         }
-        if integrity.expected_total != integrity.manifest_total {
+        if integrity.is_complete && integrity.expected_total != integrity.manifest_total {
             return Ok(ControlledTimeSeriesIndexScanOutcome::Fallback(
                 CORRUPT_BUCKET_METADATA,
             ));
@@ -148,19 +143,23 @@ impl Midge {
             ControlledTimeSeriesIndexScanReport {
                 hits: decoded.hits,
                 entries_scanned,
-                buckets_left_out,
+                buckets_left_out: integrity.buckets_left_out,
                 generation: integrity.generation,
                 memory: vec![integrity.memory, decoded.memory],
             },
         ))
     }
 
+    /// The manifest of an index and the counts of the buckets that a read of
+    /// `selected` needs. The total of the manifest can only be compared when
+    /// that is every bucket.
     pub(super) fn load_controlled_integrity(
         &self,
         tx: &crate::adapter::AdapterTransaction,
         collection: &str,
         relation_id: u64,
         index_id: u64,
+        selected: (Option<&str>, BucketBounds),
         controls: &StorageRequestContext<'_>,
     ) -> Result<ControlledIntegrityOutcome, CassieError> {
         check_controls(controls)?;
@@ -192,19 +191,11 @@ impl Midge {
             key_encoding::time_series_index_bucket_count_prefix(relation_id, index_id);
         let mut expected_counts = BTreeMap::new();
         let mut expected_total = 0u64;
-        controlled_scan_pages(
-            self,
-            tx,
-            controls,
-            |start_key| {
-                let mut query = Query::new()
-                    .prefix(count_prefix.clone().into())
-                    .limit(CONTROLLED_PAGE_ENTRIES);
-                if let Some(start_key) = start_key {
-                    query = query.start_key(start_key.into());
-                }
-                query
-            },
+        let is_complete = selected == (None, (None, None));
+        let buckets_left_out = read_bucket_counts(
+            (self, tx, controls),
+            (relation_id, index_id),
+            selected,
             |key, raw| {
                 memory.try_grow(
                     key.len()
@@ -245,6 +236,8 @@ impl Midge {
             manifest_total: manifest.total_membership,
             expected_total,
             expected_counts,
+            is_complete,
+            buckets_left_out,
             memory,
         }))
     }
@@ -466,7 +459,7 @@ fn checked_column_candidate_bytes(values: &[usize]) -> Result<usize, CassieError
 }
 
 /// The first bucket start a read includes and the first it leaves out.
-type BucketBounds = (Option<i64>, Option<i64>);
+pub(super) type BucketBounds = (Option<i64>, Option<i64>);
 
 fn is_within(bucket: &BucketIdentity, (lower, upper): BucketBounds) -> bool {
     lower.is_none_or(|lower| bucket.start_seconds >= lower)
@@ -477,7 +470,7 @@ fn is_within(bucket: &BucketIdentity, (lower, upper): BucketBounds) -> bool {
 /// within one partition, so a bounded read that names none reads each
 /// partition that has a bucket there. `None` reads every entry of the index.
 fn partitions_to_read<'a>(
-    expected: &'a BTreeMap<BucketIdentity, u64>,
+    integrity: &'a ControlledIntegrity,
     partition_key: Option<&'a str>,
     bounds: BucketBounds,
 ) -> Vec<Option<&'a str>> {
@@ -487,7 +480,8 @@ fn partitions_to_read<'a>(
     if partition_key.is_some() {
         return vec![partition_key];
     }
-    if expected.keys().all(|bucket| is_within(bucket, bounds)) {
+    let expected = &integrity.expected_counts;
+    if integrity.is_complete && expected.keys().all(|bucket| is_within(bucket, bounds)) {
         return vec![None];
     }
     let mut partitions = expected
@@ -497,6 +491,101 @@ fn partitions_to_read<'a>(
         .collect::<Vec<_>>();
     partitions.dedup();
     partitions
+}
+
+type CountVisitor<'a> = &'a mut dyn FnMut(&[u8], &[u8]) -> Result<(), CassieError>;
+
+/// Visits the count records of the buckets that `selected` names by partition
+/// and bounds, and returns how many others it met. Records order by partition
+/// and then by bucket, so a read with bounds and without a partition goes from
+/// one partition to the next.
+fn read_bucket_counts(
+    (midge, tx, controls): (
+        &Midge,
+        &crate::adapter::AdapterTransaction,
+        &StorageRequestContext<'_>,
+    ),
+    (relation_id, index_id): (u64, u64),
+    (partition, bounds): (Option<&str>, BucketBounds),
+    mut visit: impl FnMut(&[u8], &[u8]) -> Result<(), CassieError>,
+) -> Result<usize, CassieError> {
+    if matches!(bounds, (Some(lower), Some(upper)) if lower >= upper) {
+        return Ok(0);
+    }
+    let all = key_encoding::time_series_index_bucket_count_prefix(relation_id, index_id);
+    let all_end = cntryl_lexkey::LexKey::prefix_end(&all);
+    let key_of = |partition: &str, bucket| {
+        key_encoding::time_series_index_bucket_count_key(relation_id, index_id, partition, bucket)
+    };
+    let query = |start: Vec<u8>, end: Vec<u8>| {
+        Query::new()
+            .prefix(all.clone().into())
+            .start_key(start.into())
+            .end_key(end.into())
+    };
+    let read = |start: Vec<u8>, end: Vec<u8>, visit: CountVisitor<'_>| {
+        controlled_scan_pages(
+            midge,
+            tx,
+            controls,
+            |next| {
+                query(next.unwrap_or_else(|| start.clone()), end.clone())
+                    .limit(CONTROLLED_PAGE_ENTRIES)
+            },
+            visit,
+        )
+    };
+    // `infinity` is in the bucket of the last second.
+    let end_of = |partition: &str| {
+        let mut end = key_of(partition, i64::MAX);
+        end.push(0);
+        end
+    };
+    let range_in = |partition: &str| {
+        let lower = key_of(partition, bounds.0.unwrap_or(i64::MIN));
+        let upper = bounds
+            .1
+            .map_or_else(|| end_of(partition), |upper| key_of(partition, upper));
+        (lower, upper)
+    };
+    if let Some(partition) = partition {
+        let (start, end) = range_in(partition);
+        return read(start, end, &mut visit).map(|()| 0);
+    }
+    if bounds == (None, None) {
+        return read(all.clone(), all_end, &mut visit).map(|()| 0);
+    }
+    let mut left_out = 0;
+    let mut from = all.clone();
+    loop {
+        check_controls(controls)?;
+        let next = tx
+            .scan(&query(from, all_end.clone()).limit(1))
+            .map_err(CassieError::from)?
+            .next()
+            .transpose()
+            .map_err(CassieError::from)?;
+        let Some((key, value)) = next else {
+            return Ok(left_out);
+        };
+        check_controlled_entry(midge, controls)?;
+        let (partition, _) = key_encoding::decode_time_series_bucket_count_key(&key, &all)
+            .ok_or_else(|| {
+                CassieError::Parse("invalid time-series bucket count key".to_string())
+            })?;
+        let (mut start, end) = range_in(&partition);
+        if (start.as_slice()..end.as_slice()).contains(&key.as_ref()) {
+            visit(&key, &value)?;
+            start = key.to_vec();
+            start.push(0);
+        } else {
+            left_out += 1;
+        }
+        if key.as_ref() < end.as_slice() {
+            read(start, end, &mut visit)?;
+        }
+        from = end_of(&partition);
+    }
 }
 
 fn requested_counts_match(

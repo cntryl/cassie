@@ -139,6 +139,30 @@ fn time_series_scan_query(
     query
 }
 
+/// Batches of a build between two flushes.
+const BUILD_FLUSH_INTERVAL_BATCHES: usize = 10;
+
+type BucketCounts = std::collections::BTreeMap<BucketIdentity, u64>;
+
+/// The keys of the entries that `rows` have in `index`, which it adds to `counts`.
+fn entry_keys(
+    index: &IndexMeta,
+    rows: &[super::DocumentRef],
+    counts: &mut BucketCounts,
+) -> Result<Vec<Vec<u8>>, CassieError> {
+    let mut keys = Vec::with_capacity(rows.len());
+    for row in rows {
+        if let Some(entry) = Midge::time_series_index_entry(index, &row.id, &row.payload)? {
+            let count = counts.entry(entry.bucket).or_default();
+            *count = count.checked_add(1).ok_or_else(|| {
+                CassieError::ResourceLimit("time-series bucket count overflow".to_string())
+            })?;
+            keys.push(entry.key);
+        }
+    }
+    Ok(keys)
+}
+
 impl Midge {
     /// Load documents for a newly-created time-series fixture collection.
     ///
@@ -409,34 +433,59 @@ impl Midge {
         if !Self::time_series_index_supports_storage(index) {
             return self.delete_time_series_index_data(&index.collection, &index.name);
         }
-        let rows = self.scan_rows_for_rebuild(&index.collection, RowDecode::Full)?;
-        let generation = self.collection_generation(&index.collection)?;
         let (relation_id, index_id) = Self::time_series_storage_ids(index)?;
-        let mut entries = Vec::new();
-        let mut bucket_counts = std::collections::BTreeMap::<BucketIdentity, u64>::new();
-        for row in rows {
-            if let Some(entry) = Self::time_series_index_entry(index, &row.id, &row.payload)? {
-                let count = bucket_counts.entry(entry.bucket.clone()).or_default();
-                *count = count.checked_add(1).ok_or_else(|| {
-                    CassieError::ResourceLimit("time-series bucket count overflow".to_string())
-                })?;
-                entries.push(entry);
+        let prefix = key_encoding::time_series_index_artifact_prefix(relation_id, index_id);
+        let mut counts = BucketCounts::new();
+        if self.get_index(&index.collection, &index.name)?.is_some() {
+            // Queries use this index: they must not see a part of it.
+            let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
+            Self::delete_keys_with_prefix(&mut tx, prefix)?;
+            self.visit_rows_for_build(&index.collection, |rows| {
+                for key in entry_keys(index, rows, &mut counts)? {
+                    tx.put(key, Vec::new(), None).map_err(CassieError::from)?;
+                }
+                Ok(())
+            })?;
+            self.put_bucket_counts_in_tx(&mut tx, index, &counts)?;
+            return tx
+                .commit(self.write_options_buffered())
+                .map_err(CassieError::from);
+        }
+        self.delete_data_keys_with_prefix_in_batches(&index.collection, &prefix)?;
+        let mut batches = 0_usize;
+        self.visit_rows_for_build(&index.collection, |rows| {
+            let keys = entry_keys(index, rows, &mut counts)?;
+            self.commit_index_build_batch(&index.collection, |tx| {
+                keys.iter().try_for_each(|key| {
+                    tx.put(key.clone(), Vec::new(), None)
+                        .map_err(CassieError::from)
+                })
+            })?;
+            batches += 1;
+            if batches.is_multiple_of(BUILD_FLUSH_INTERVAL_BATCHES) {
+                self.flush_index_build(&index.collection)?;
             }
-        }
-        let total_membership = u64::try_from(entries.len()).map_err(|_| {
-            CassieError::ResourceLimit("time-series membership count overflow".to_string())
+            Ok(())
         })?;
+        self.commit_index_build_batch(&index.collection, |tx| {
+            self.put_bucket_counts_in_tx(tx, index, &counts)
+        })
+    }
 
-        let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
-        Self::delete_keys_with_prefix(
-            &mut tx,
-            key_encoding::time_series_index_artifact_prefix(relation_id, index_id),
-        )?;
-        for entry in entries {
-            tx.put(entry.key, Vec::new(), None)
-                .map_err(CassieError::from)?;
-        }
-        for (bucket, count) in bucket_counts {
+    /// Writes the bucket counts of a complete build and the manifest that makes
+    /// the index usable.
+    fn put_bucket_counts_in_tx(
+        &self,
+        tx: &mut crate::adapter::AdapterTransaction,
+        index: &IndexMeta,
+        counts: &BucketCounts,
+    ) -> Result<(), CassieError> {
+        let (relation_id, index_id) = Self::time_series_storage_ids(index)?;
+        let mut total_membership = 0_u64;
+        for (bucket, count) in counts {
+            total_membership = total_membership.checked_add(*count).ok_or_else(|| {
+                CassieError::ResourceLimit("time-series membership count overflow".to_string())
+            })?;
             tx.put(
                 key_encoding::time_series_index_bucket_count_key(
                     relation_id,
@@ -444,7 +493,7 @@ impl Midge {
                     &bucket.partition,
                     bucket.start_seconds,
                 ),
-                metadata::encode_count(count).to_vec(),
+                metadata::encode_count(*count).to_vec(),
                 None,
             )
             .map_err(CassieError::from)?;
@@ -453,14 +502,12 @@ impl Midge {
             key_encoding::time_series_index_manifest_key(relation_id, index_id),
             metadata::encode_manifest(&TimeSeriesManifest {
                 version: metadata::FORMAT_VERSION,
-                generation,
+                generation: self.collection_generation(&index.collection)?,
                 total_membership,
             })?,
             None,
         )
-        .map_err(CassieError::from)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)
+        .map_err(CassieError::from)
     }
 
     pub(crate) fn delete_time_series_index_data(

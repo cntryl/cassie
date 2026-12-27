@@ -1,5 +1,6 @@
 use super::schema_ops_helpers::{self, PendingFieldDrop};
 use super::{CassieError, Midge, PendingFieldRename};
+use crate::catalog::IndexKind;
 
 const UNIQUE_RESERVATION_RENAME_BATCH_SIZE: usize = 5_000;
 
@@ -22,10 +23,29 @@ pub(super) fn complete_field_rename_data(
         &pending.current_name,
         &pending.next_name,
     );
-    midge.rebuild_scalar_indexes_for_collection(collection)?;
-    midge.rebuild_time_series_indexes_for_collection(collection)?;
+    rebuild_indexes_naming(midge, collection, &pending.next_name)?;
     midge.complete_column_batch_maintenance(collection, generation, None)?;
     midge.complete_projection_hash_maintenance(collection, generation, 0)?;
+    Ok(())
+}
+
+/// Rebuilds the indexes that use `field`. The others keep their entries: a
+/// change of a column that they do not name leaves every value of theirs alone.
+fn rebuild_indexes_naming(midge: &Midge, collection: &str, field: &str) -> Result<(), CassieError> {
+    for index in midge.list_indexes()? {
+        if index.collection != collection
+            || !index
+                .references_field_checked(field)
+                .map_err(CassieError::Parse)?
+        {
+            continue;
+        }
+        match index.kind {
+            IndexKind::Scalar => midge.rebuild_scalar_index_for_index(&index)?,
+            IndexKind::TimeSeries => midge.rebuild_time_series_index_for_index(&index)?,
+            _ => {}
+        }
+    }
     Ok(())
 }
 
@@ -87,8 +107,6 @@ pub(super) fn complete_field_drop_data(
             vectors: pending.vector_names.clone(),
         },
     )?;
-    midge.rebuild_scalar_indexes_for_collection(&pending.collection)?;
-    midge.rebuild_time_series_indexes_for_collection(&pending.collection)?;
     midge.complete_column_batch_maintenance(&pending.collection, generation, None)?;
     midge.complete_projection_hash_maintenance(&pending.collection, generation, 0)?;
     Ok(())

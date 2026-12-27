@@ -7,6 +7,12 @@ use super::{
     RetentionPolicyMeta,
 };
 
+/// Keys that one commit of a cleanup deletes at most.
+const CLEANUP_BATCH_KEYS: usize = 5_000;
+/// Bytes that one batch of a cleanup reads before it stops to add keys.
+const CLEANUP_BATCH_BYTES: usize = 4 * 1024 * 1024;
+const CLEANUP_FLUSH_INTERVAL_BATCHES: usize = 10;
+
 impl Midge {
     /// # Errors
     ///
@@ -196,6 +202,50 @@ impl Midge {
         self.delete_collection_data_parts(name, Some(relation_id), false)
     }
 
+    /// Deletes the keys below `prefix` in bounded commits, so that other
+    /// commits get their turn and memory does not depend on the table's size.
+    /// The caller owns the collection's write gate. A crash leaves the rest to
+    /// the pending cleanup.
+    fn delete_dropped_data_in_batches(&self, name: &str, prefix: &[u8]) -> Result<(), CassieError> {
+        let mut batches = 0_usize;
+        // Each batch starts behind the last one, not at the keys just deleted.
+        let mut start = prefix.to_vec();
+        loop {
+            let mut keys = Vec::new();
+            let mut bytes = 0_usize;
+            {
+                let tx = self.begin_data_readonly_tx_for(name)?;
+                let query = Query::new()
+                    .prefix(prefix.to_vec().into())
+                    .start_key(start.clone().into())
+                    .limit(CLEANUP_BATCH_KEYS);
+                for entry in tx.scan(&query).map_err(CassieError::from)? {
+                    let (key, value) = entry.map_err(CassieError::from)?;
+                    bytes = bytes.saturating_add(key.len()).saturating_add(value.len());
+                    keys.push(key.to_vec());
+                    if bytes >= CLEANUP_BATCH_BYTES {
+                        break;
+                    }
+                }
+            }
+            let Some(last) = keys.last() else {
+                return Ok(());
+            };
+            start.clone_from(last);
+            start.push(0);
+            self.commit_index_build_batch(name, |tx| {
+                keys.iter()
+                    .try_for_each(|key| tx.delete(key.clone()).map_err(CassieError::from))
+            })?;
+            batches += 1;
+            #[cfg(test)]
+            cleanup_observation::after_batch()?;
+            if batches.is_multiple_of(CLEANUP_FLUSH_INTERVAL_BATCHES) {
+                self.flush_index_build(name)?;
+            }
+        }
+    }
+
     fn delete_collection_data_parts(
         &self,
         name: &str,
@@ -207,8 +257,6 @@ impl Midge {
                 "collection cleanup requires a persisted relation identity".to_string(),
             ));
         }
-        let mut data_tx = self.begin_data_rw_tx_for(name)?;
-        let mut document_keys = Vec::new();
         let mut data_prefixes = Vec::new();
         if let Some(relation_id) = relation_id {
             data_prefixes.extend([
@@ -227,10 +275,22 @@ impl Midge {
                 Self::doc_prefix(name),
                 key_encoding::unique_constraint_reservation_prefix(name),
                 key_encoding::unique_index_reservation_prefix(name),
+                key_encoding::generated_unique_index_reservations_prefix(name),
                 Self::row_hash_prefix(name),
                 Self::range_hash_prefix(name),
             ]);
         }
+        // The staged changes of an open transaction become one commit anyway.
+        if relation_id.is_some() && !self.has_staged_transactional_ddl_scope() {
+            for prefix in data_prefixes.drain(..) {
+                self.delete_dropped_data_in_batches(name, &prefix)?;
+            }
+            if !remove_name_keys {
+                return Ok(());
+            }
+        }
+        let mut data_tx = self.begin_data_rw_tx_for(name)?;
+        let mut document_keys = Vec::new();
         for data_prefix in data_prefixes {
             let documents = collect_scan(
                 data_tx
@@ -277,5 +337,28 @@ impl Midge {
         data_tx
             .commit(self.write_options_buffered())
             .map_err(CassieError::from)
+    }
+}
+
+/// Runs a test's code once, after the next batch of a cleanup on this thread.
+#[cfg(test)]
+pub(in crate::adapter) mod cleanup_observation {
+    use super::CassieError;
+
+    type Observer = Box<dyn FnOnce() -> Result<(), CassieError>>;
+
+    thread_local! {
+        static NEXT: std::cell::RefCell<Option<Observer>> = const {
+            std::cell::RefCell::new(None)
+        };
+    }
+
+    pub(in crate::adapter) fn set(observer: impl FnOnce() -> Result<(), CassieError> + 'static) {
+        NEXT.with(|next| *next.borrow_mut() = Some(Box::new(observer)));
+    }
+
+    pub(super) fn after_batch() -> Result<(), CassieError> {
+        let observer = NEXT.with(|next| next.borrow_mut().take());
+        observer.map_or(Ok(()), |observer| observer())
     }
 }

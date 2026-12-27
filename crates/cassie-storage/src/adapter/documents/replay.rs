@@ -49,6 +49,28 @@ impl DocumentWriteBatchOptions {
 }
 
 impl Midge {
+    /// Deletes the rows `ids` of `collection` in one commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when validation, storage, or execution fails.
+    pub fn delete_documents(
+        &self,
+        collection: &str,
+        ids: impl IntoIterator<Item = String>,
+    ) -> Result<(), CassieError> {
+        let collection = self.canonical_collection_name(collection);
+        let ops = ids
+            .into_iter()
+            .map(|id| DocumentWriteOp::Delete { id })
+            .collect::<Vec<_>>();
+        if ops.is_empty() {
+            return Ok(());
+        }
+        self.apply_document_write_batch(&collection, ops)?;
+        Ok(())
+    }
+
     /// Returns the bounded key ranges owned by a collection.
     ///
     /// # Errors

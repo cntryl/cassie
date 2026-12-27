@@ -68,13 +68,13 @@ impl Cassie {
                 {
                     return Ok(());
                 }
-                if !copy_finish {
-                    // Field and index statistics keep their sampled row count,
-                    // so readers that compare it with this count see them as stale.
-                    self.catalog
-                        .adjust_row_cardinality(collection, committed.row_delta);
-                }
-                if copy_finish {
+                // Field and index statistics keep their sampled row count,
+                // so readers that compare it with this count see them as stale.
+                self.catalog
+                    .adjust_row_cardinality(collection, committed.row_delta);
+                // A load in batches reads the table again each time it has
+                // doubled, not after each batch.
+                if copy_finish && self.catalog.has_outgrown_statistics(collection) {
                     self.catalog.clear_cardinality_stats(collection);
                     if self
                         .refresh_cardinality_stats_with_controls(collection, controls)
@@ -109,14 +109,6 @@ impl Cassie {
                 );
                 let _ = crate::executor::mark_source_projections_stale_external(self, collection);
                 let _ = crate::executor::sync_derived_maintenance_debt_external(self, collection);
-                if copy_finish {
-                    let time_series = self
-                        .midge
-                        .rebuild_time_series_indexes_for_collection(collection);
-                    if time_series.is_err() {
-                        self.runtime.record_storage_access("data", true, false);
-                    }
-                }
                 Ok(())
             })
     }

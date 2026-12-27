@@ -162,6 +162,7 @@ impl Midge {
         let gate = self.collection_write_gate(&collection);
         let _guard = gate.lock();
         let owner = &pending.owner;
+        let mut is_pending = false;
         self.publication
             .family(owner.family.id())
             .with_current_cleanup_owner(
@@ -178,8 +179,20 @@ impl Midge {
                                 .to_owned(),
                         ));
                     }
-                    self.complete_pending_schema_cleanup(&pending.cleanup)
+                    let key = Self::schema_cleanup_key(
+                        pending.cleanup.collection(),
+                        &pending.cleanup.cleanup_id,
+                    );
+                    let tx = self.begin_data_readonly_tx_for(&collection)?;
+                    is_pending = tx.get(&key).map_err(CassieError::from)?.is_some();
+                    Ok(())
                 },
-            )
+            )?;
+        // Other commits continue from here on. The marker keeps DROP DATABASE
+        // away, and the gate keeps anyone else from completing the marker.
+        if !is_pending {
+            return Ok(());
+        }
+        self.complete_pending_schema_cleanup(&pending.cleanup)
     }
 }

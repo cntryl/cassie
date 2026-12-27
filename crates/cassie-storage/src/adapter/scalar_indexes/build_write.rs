@@ -5,9 +5,15 @@
 //! merged some of the files. It refuses before it applies anything, so the
 //! same batch can be written again.
 
-use super::{CassieError, Midge};
+use super::{CassieError, Midge, RowDecode, SCALAR_INDEX_BUILD_WRITE_BATCH_SIZE};
 use crate::adapter::vector_indexes::retry_bulk_write_stall;
-use crate::adapter::AdapterTransaction;
+use crate::adapter::{
+    AdapterTransaction, DocumentRef, NativePublicationControlScope, NativeRequestControls,
+    RowTraversal, StorageRequestContext,
+};
+use cassie_core::request::{
+    Interruption, RequestCancellation, RequestMemory, DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
+};
 
 impl Midge {
     /// Commits what `stage` adds to a transaction on the data of `collection`.
@@ -29,7 +35,51 @@ impl Midge {
         })
     }
 
-    pub(super) fn flush_index_build(&self, collection: &str) -> Result<(), CassieError> {
+    /// Calls `visit` with the rows of `collection`, a bounded number at a time.
+    /// The current request can stop it at each row.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of `visit`, or of the read.
+    pub(in crate::adapter) fn visit_rows_for_build(
+        &self,
+        collection: &str,
+        mut visit: impl FnMut(&[DocumentRef]) -> Result<(), CassieError>,
+    ) -> Result<(), CassieError> {
+        let memory = RequestMemory::new(DEFAULT_QUERY_MEMORY_BUDGET_BYTES);
+        let cancellation = RequestCancellation::new();
+        let request = NativePublicationControlScope::current_request_controls();
+        let current = request.as_ref().map(NativeRequestControls::context);
+        let interruption = current.as_ref().map_or_else(
+            || Interruption::new(None, &cancellation),
+            StorageRequestContext::interruption,
+        );
+        let controls = StorageRequestContext::new(None, interruption, &memory);
+        let mut rows = Vec::new();
+        self.scan_rows_until_with_traversal(
+            collection,
+            RowDecode::Full,
+            RowTraversal::CompleteSource,
+            &controls,
+            |row| {
+                rows.push(row);
+                if rows.len() == SCALAR_INDEX_BUILD_WRITE_BATCH_SIZE {
+                    visit(&rows)?;
+                    rows.clear();
+                }
+                Ok::<_, CassieError>(true)
+            },
+        )?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        visit(&rows)
+    }
+
+    pub(in crate::adapter) fn flush_index_build(
+        &self,
+        collection: &str,
+    ) -> Result<(), CassieError> {
         retry_bulk_write_stall(|| self.flush_data_family_for_collection(collection))
     }
 }

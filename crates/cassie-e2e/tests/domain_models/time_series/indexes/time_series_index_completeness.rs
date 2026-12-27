@@ -253,10 +253,13 @@ fn should_fallback_given_corrupt_bucket_count() {
     let _ = std::fs::remove_dir_all(path);
 }
 
+/// Refs #2079. A range checks the buckets that it reads. The total over all
+/// buckets is checked at startup.
 #[test]
-fn should_fallback_given_corrupt_manifest_total() {
+fn should_rebuild_a_corrupt_manifest_total_during_restart() {
     // Arrange
-    let (cassie, path) = fixture("time-series-corrupt-total");
+    let (cassie, path) = persistent_fixture("time-series-corrupt-total");
+    let expected = manifest(&cassie)["total_membership"].clone();
     let mut corrupted = manifest(&cassie);
     corrupted["total_membership"] = json!(99);
     cassie
@@ -267,14 +270,19 @@ fn should_fallback_given_corrupt_manifest_total() {
             &serde_json::to_vec(&corrupted).expect("encode corrupt manifest"),
         )
         .expect("corrupt manifest total");
+    let before = execute_query(&cassie);
+    drop(cassie);
 
     // Act
-    let result = execute_query(&cassie);
+    let reopened = Cassie::new_with_data_dir(&path).expect("reopen cassie");
+    reopened.startup().expect("repair during restart");
+    let after = execute_query(&reopened);
 
     // Assert
-    assert_eq!(result.rows(), expected_rows());
-    assert_fallback(&cassie, "corrupt-bucket-metadata");
-    drop(cassie);
+    assert_eq!(before.rows(), expected_rows());
+    assert_eq!(after.rows(), expected_rows());
+    assert_eq!(manifest(&reopened)["total_membership"], expected);
+    drop(reopened);
     let _ = std::fs::remove_dir_all(path);
 }
 

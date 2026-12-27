@@ -81,6 +81,14 @@ impl PartialEq for UniqueKey {
     }
 }
 
+impl Eq for UniqueKey {}
+
+impl std::hash::Hash for UniqueKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.encoded.hash(state);
+    }
+}
+
 impl UniqueKey {
     fn new(values: Vec<serde_json::Value>) -> Result<Self, CassieError> {
         let mut encoded = Vec::new();

@@ -132,6 +132,65 @@ fn should_not_read_the_table_for_indexes_that_do_not_use_a_changed_column() {
     }
 }
 
+/// Refs #2051.
+#[test]
+fn should_answer_from_indexes_that_name_a_renamed_column_as_well_as_from_the_others() {
+    // Arrange
+    let fixture = sql_fixture(
+        "renamed-index-column",
+        &[
+            "CREATE TABLE orders (id INT PRIMARY KEY, a INT, b TEXT, c TIMESTAMP, d INT)",
+            "INSERT INTO orders SELECT x, x % 50, 'B' || x % 40, \
+             TIMESTAMP '2026-01-01 00:00:00' + x * INTERVAL '1 minute', x \
+             FROM generate_series(1, 2000) AS s(x)",
+            "CREATE INDEX orders_b ON orders (b) INCLUDE (d)",
+            "CREATE INDEX orders_low ON orders (lower(b)) WHERE d > 1000",
+            "CREATE UNIQUE INDEX orders_d ON orders (d)",
+            "CREATE INDEX orders_a ON orders (a)",
+            "CREATE INDEX orders_c ON orders USING time_series (c) WITH (bucket_width = '1 hour')",
+        ],
+    );
+    let questions = |b: &str, c: &str, d: &str| {
+        [
+            format!("SELECT sum({d}), count(*) FROM orders WHERE {b} = 'B7'"),
+            format!("SELECT count(*) FROM orders WHERE lower({b}) = 'b7' AND {d} > 1000"),
+            format!("SELECT id FROM orders WHERE {d} = 77"),
+            "SELECT count(*), min(id) FROM orders WHERE a = 7".to_owned(),
+            format!(
+                "SELECT count(*), max(id) FROM orders WHERE {c} >= '2026-01-01T05:00:00Z' \
+                 AND {c} < '2026-01-01T06:00:00Z'"
+            ),
+        ]
+        .map(|question| fixture.rows(&question))
+    };
+    let before = questions("b", "c", "d");
+
+    // Act
+    for column in ["b", "c", "d"] {
+        let _ = fixture.rows(&format!(
+            "ALTER TABLE orders RENAME COLUMN {column} TO new_{column}"
+        ));
+    }
+    let _ = fixture.rows("INSERT INTO orders VALUES (2001, 7, 'B7', '2026-01-01 05:30:00', 2001)");
+    let after = questions("new_b", "new_c", "new_d");
+    let duplicate = fixture.execute("INSERT INTO orders VALUES (2002, 7, 'B7', NULL, 77)");
+
+    // Assert
+    let int = |value: i64| Value::Int64(value);
+    assert_eq!(before[3], [[int(40), int(7)]]);
+    assert_eq!(after[3], [[int(41), int(7)]]);
+    assert_eq!(before[1], [[int(25)]]);
+    assert_eq!(after[1], [[int(26)]]);
+    assert_eq!(after[2], before[2]);
+    assert_eq!(before[4], [[int(60), int(359)]]);
+    assert_eq!(after[4], [[int(61), int(2001)]]);
+    assert_eq!(after[0][0][1], int(51));
+    assert_eq!(
+        duplicate.err().map(|error| error.sql_state().to_owned()),
+        Some("23505".to_owned())
+    );
+}
+
 /// Refs #1872.
 #[test]
 fn should_not_load_a_json_parent_table_once_for_each_child_row() {

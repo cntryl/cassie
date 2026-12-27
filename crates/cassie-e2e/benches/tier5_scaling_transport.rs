@@ -18,6 +18,9 @@ pub mod stress;
 mod transport_fixture;
 #[path = "support/workloads.rs"]
 mod workloads;
+#[cfg(all(unix, feature = "replay-benchmark-observation"))]
+#[path = "tier5_scaling_transport/writers.rs"]
+mod writers;
 
 use transport_fixture::{TransportFixture, TransportListeners};
 
@@ -68,6 +71,12 @@ impl TransportRequirements {
 }
 
 fn main() {
+    if std::env::var_os("BENCH_WRITER_SCALING").is_some_and(|value| value == "1") {
+        #[cfg(all(unix, feature = "replay-benchmark-observation"))]
+        return writers::run();
+        #[cfg(not(all(unix, feature = "replay-benchmark-observation")))]
+        panic!("writer scaling requires Unix and --features replay-benchmark-observation");
+    }
     if std::env::var_os("CASSIE_BENCH_HTTP_TRACE").is_some_and(|value| value == "1") {
         tracing_subscriber::fmt()
             .with_env_filter(tracing_subscriber::EnvFilter::new(

@@ -110,14 +110,14 @@ impl Drop for PgwireListener {
     }
 }
 
-pub(super) struct PgwireClientConfig {
+pub(crate) struct PgwireClientConfig {
     port: u16,
     database: String,
     password: String,
 }
 
 impl PgwireClientConfig {
-    pub(super) fn new(port: u16, config: &CassieRuntimeConfig) -> Self {
+    pub(crate) fn new(port: u16, config: &CassieRuntimeConfig) -> Self {
         Self {
             port,
             database: config.database.clone(),
@@ -125,7 +125,7 @@ impl PgwireClientConfig {
         }
     }
 
-    pub(super) async fn connect(&self) -> Result<(Client, JoinHandle<()>), CassieError> {
+    pub(crate) async fn connect(&self) -> Result<(Client, JoinHandle<()>), CassieError> {
         let mut client_config = tokio_postgres::Config::new();
         client_config
             .host("127.0.0.1")

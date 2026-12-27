@@ -316,6 +316,9 @@ run against these additions:
   `pg_seclabels` and `pg_amproc` registries expose empty schemas for clients.
   Cassie full-text indexes use their own analyzer configuration, and their
   PostgreSQL text search analogues are outside the export surface.
+- For the installed vector profile, `pg_operator.oprcode` and `pg_amop.oid`
+  return NULL. The engine implements these operators directly and does not
+  publish separate procedure or access-method member identities for them.
 - `pg_conversion` is empty. `pg_available_extensions()` returns name, default
   version and comment.
 - `pg_table_size`, `pg_relation_size`, `pg_indexes_size` and

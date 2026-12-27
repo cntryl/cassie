@@ -4,7 +4,7 @@ use crate::catalog::{Catalog, VectorAnnCatalogIdentityIds};
 use crate::object_identity::{normal_oid, stored_namespace_oid, type_oid_for_database};
 use cassie_core::types::{DataType, ObjectIdKind};
 
-use crate::virtual_views::row::{bool_value, int_value, string};
+use crate::virtual_views::row::{bool_value, int_value, optional_i64, string};
 use crate::virtual_views::VirtualRow;
 
 const FLOAT8_BTREE_OPERATOR_FAMILY_OID: i64 = 1_970;
@@ -57,6 +57,10 @@ pub fn operator_schema() -> Vec<(String, DataType)> {
         oid("oprresult"),
         oid("oprcom"),
         oid("oprnegate"),
+        (
+            "oprcode".to_owned(),
+            DataType::ObjectId(ObjectIdKind::RegProc),
+        ),
     ]
 }
 
@@ -89,6 +93,7 @@ pub fn operator_class_schema() -> Vec<(String, DataType)> {
 #[must_use]
 pub fn access_method_operator_schema() -> Vec<(String, DataType)> {
     vec![
+        oid("oid"),
         oid("amopfamily"),
         oid("amoplefttype"),
         oid("amoprighttype"),
@@ -165,6 +170,8 @@ pub fn operator_rows(catalog: &Catalog, database: Option<&str>) -> Vec<VirtualRo
                 // pgvector declares each distance operator as its own commutator.
                 int_value("oprcom", operator.oid),
                 int_value("oprnegate", 0),
+                // These engine operators do not have backing pg_proc objects.
+                optional_i64("oprcode", None),
             ]
         })
         .collect()
@@ -236,6 +243,8 @@ pub fn access_method_operator_rows(catalog: &Catalog, database: Option<&str>) ->
         .flat_map(|method| {
             distance_classes(&vector, method).map(move |class| {
                 vec![
+                    // The extension metadata has a family identity but no member OID.
+                    optional_i64("oid", None),
                     int_value("amopfamily", class.family_oid),
                     int_value("amoplefttype", vector.type_oid),
                     int_value("amoprighttype", vector.type_oid),

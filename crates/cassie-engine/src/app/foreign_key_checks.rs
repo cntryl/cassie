@@ -575,6 +575,20 @@ pub(super) fn foreign_key_value_key(
 mod tests {
     use super::ForeignKeyReferences;
     use crate::catalog::FieldConstraint;
+    use crate::config::CassieRuntimeLimits;
+    use crate::midge::adapter::PublicationControlScope;
+    use cassie_runtime::controls::QueryExecutionControls;
+    use cassie_runtime::CassieError;
+
+    fn controls(budget: usize) -> QueryExecutionControls {
+        QueryExecutionControls::from_limits(
+            &CassieRuntimeLimits {
+                query_memory_budget_bytes: budget,
+                ..CassieRuntimeLimits::default()
+            },
+            std::time::Instant::now(),
+        )
+    }
 
     fn reference_constraint() -> FieldConstraint {
         serde_json::from_value(serde_json::json!({
@@ -606,5 +620,94 @@ mod tests {
 
         // Assert
         assert_eq!(references.len(), 2);
+    }
+
+    /// Refs #1872.
+    #[test]
+    fn should_charge_a_wide_parent_key_once_and_release_it_on_memory_denial() {
+        // Arrange
+        let constraints = [reference_constraint()];
+        let payload = serde_json::json!({"parent_pid": "x".repeat(4096)});
+        let collect = |budget| {
+            let controls = controls(budget);
+            let _scope = PublicationControlScope::enter(Some(&controls));
+            let mut references = ForeignKeyReferences::default();
+            let result = references.collect("children", &constraints, &payload, None);
+            let retained = controls.current_query_memory_bytes();
+            let peak = controls.peak_query_memory_bytes();
+            drop(references);
+            (
+                result,
+                retained,
+                peak,
+                controls.current_query_memory_bytes(),
+            )
+        };
+        let (first, retained, peak, released) = collect(128 * 1024);
+
+        // Act
+        let (denied, _, _, after_denial) = collect(peak.saturating_sub(1));
+        let (fitting, _, _, after_success) = collect(peak);
+
+        // Assert
+        assert!(first.is_ok());
+        assert!(retained >= 4096);
+        assert!(matches!(denied, Err(CassieError::ResourceLimit(_))));
+        assert!(fitting.is_ok());
+        assert_eq!((released, after_denial, after_success), (0, 0, 0));
+    }
+
+    /// Refs #1872. An unproved reservation can arise during a private schema
+    /// change. Exercise this fallback directly without weakening SQL binding.
+    #[test]
+    fn should_scan_an_unproved_parent_once_with_staged_replacements() {
+        // Arrange
+        let cassie = crate::app::Cassie::new_in_memory_with_config(
+            crate::config::CassieRuntimeConfig::default(),
+        )
+        .unwrap();
+        cassie.startup().unwrap();
+        let session = cassie.create_session("root", None);
+        for sql in [
+            "CREATE TABLE parents (pid INT, note TEXT)",
+            "INSERT INTO parents VALUES (1, repeat('a', 8192)), (2, repeat('b', 8192))",
+            "BEGIN",
+            "UPDATE parents SET pid = 3 WHERE pid = 1",
+        ] {
+            cassie.execute_sql(&session, sql, vec![]).unwrap();
+        }
+        let mut constraint = reference_constraint();
+        constraint.references_table = Some(cassie.midge.canonical_collection_name("parents"));
+        let mut references = ForeignKeyReferences::default();
+        for parent_pid in [2, 3, 2, 1] {
+            references
+                .collect(
+                    "children",
+                    std::slice::from_ref(&constraint),
+                    &serde_json::json!({"parent_pid": parent_pid}),
+                    None,
+                )
+                .unwrap();
+        }
+        let controls = controls(128 * 1024);
+        let _scope = PublicationControlScope::enter(Some(&controls));
+        let before = cassie.midge.query_scans_opened_for_diagnostics();
+
+        // Act
+        let result =
+            cassie.validate_foreign_key_references(Some(&session), "children", &references);
+        let scans = cassie.midge.query_scans_opened_for_diagnostics() - before;
+
+        // Assert
+        let Err(CassieError::ForeignKeyViolation {
+            detail: Some(detail),
+            ..
+        }) = result
+        else {
+            panic!("expected the replaced key to be absent: {result:?}");
+        };
+        assert!(detail.contains("(parent_pid)=(1)"), "{detail}");
+        assert_eq!(scans, 1);
+        assert_eq!(controls.current_query_memory_bytes(), 0);
     }
 }

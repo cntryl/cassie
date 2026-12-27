@@ -4,15 +4,24 @@
 
 use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
+use crate::midge::adapter::PublicationControlScope;
+use crate::types::Value;
+use cassie_runtime::controls::{QueryCancellationHandle, QueryExecutionControls};
 use cassie_runtime::CassieError;
+use std::time::Instant;
 
 const PARENTS: u64 = 400;
 
-fn fixture() -> (Cassie, CassieSession) {
+fn memory_fixture() -> (Cassie, CassieSession) {
     let cassie =
         Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
     cassie.startup().expect("startup");
     let session = cassie.create_session("tester", None);
+    (cassie, session)
+}
+
+fn fixture() -> (Cassie, CassieSession) {
+    let (cassie, session) = memory_fixture();
     run(
         &cassie,
         &session,
@@ -54,6 +63,184 @@ fn scanned_entries(cassie: &Cassie, act: impl FnOnce()) -> u64 {
 
 fn is_foreign_key_violation<T>(result: &Result<T, CassieError>) -> bool {
     matches!(result, Err(CassieError::ForeignKeyViolation { .. }))
+}
+
+/// Refs #1872.
+#[test]
+fn should_prove_jsonb_parent_membership_by_the_exact_stored_key() {
+    // Arrange
+    let (cassie, session) = memory_fixture();
+    run(&cassie, &session, "CREATE TABLE p (k JSONB PRIMARY KEY)");
+    run(
+        &cassie,
+        &session,
+        r#"INSERT INTO p VALUES ('{"b": 1.00, "a": true}')"#,
+    );
+    let table = cassie.midge.canonical_collection_name("p");
+    let mut lookups = super::ReferenceLookups::new(&cassie, Some(&session));
+    let columns = ["k".to_owned()];
+    let before = cassie.midge.query_scans_opened_for_diagnostics();
+
+    // Act
+    let present = lookups.holds(&table, &columns, &[serde_json::json!({"a": true, "b": 1})]);
+    let absent = lookups.holds(&table, &columns, &[serde_json::json!({"a": true, "b": 2})]);
+
+    // Assert
+    assert_eq!(present.unwrap(), Some(true));
+    assert_eq!(absent.unwrap(), Some(false));
+    assert_eq!(cassie.midge.query_scans_opened_for_diagnostics(), before);
+}
+
+/// Refs #1872.
+#[test]
+fn should_check_distinct_jsonb_numbers_before_publishing_returning_rows() {
+    // Arrange
+    let (cassie, session) = memory_fixture();
+    for sql in [
+        "CREATE TABLE p (k JSONB PRIMARY KEY)",
+        "CREATE TABLE c (id INT PRIMARY KEY, k JSONB REFERENCES p(k))",
+        "INSERT INTO p VALUES ('1.0000000000000000001')",
+    ] {
+        run(&cassie, &session, sql);
+    }
+
+    // Act
+    let rejected = cassie.execute_sql(
+        &session,
+        "INSERT INTO c VALUES (1, '1.0000000000000000001'), (2, '1.0000000000000000002') RETURNING id",
+        vec![],
+    );
+    let stored = cassie
+        .execute_sql(&session, "SELECT id FROM c", vec![])
+        .unwrap();
+
+    // Assert
+    assert!(is_foreign_key_violation(&rejected), "{rejected:?}");
+    assert!(stored.rows().is_empty());
+}
+
+/// Refs #1872.
+#[test]
+fn should_use_index_column_order_and_see_a_staged_replacement_until_rollback() {
+    // Arrange
+    let (cassie, session) = memory_fixture();
+    for sql in [
+        "CREATE TABLE p (tenant INT, k JSONB, PRIMARY KEY (tenant, k))",
+        "CREATE TABLE c (id INT PRIMARY KEY, k JSONB, tenant INT, FOREIGN KEY (k, tenant) REFERENCES p(k, tenant))",
+        "INSERT INTO p VALUES (1, '1')",
+        "BEGIN",
+        "SAVEPOINT prior",
+        "UPDATE p SET k = '2' WHERE tenant = 1",
+    ] {
+        run(&cassie, &session, sql);
+    }
+    let table = cassie.midge.canonical_collection_name("p");
+    let columns = ["k".to_owned(), "tenant".to_owned()];
+    let holds = |key: i64| {
+        super::ReferenceLookups::new(&cassie, Some(&session))
+            .holds(
+                &table,
+                &columns,
+                &[serde_json::json!(key), serde_json::json!(1)],
+            )
+            .unwrap()
+    };
+
+    // Act
+    let replaced = (holds(1), holds(2));
+    let returned = cassie
+        .execute_sql(
+            &session,
+            "INSERT INTO c VALUES (1, '2', 1), (2, '2.0', 1), (3, NULL, 8) RETURNING id",
+            vec![],
+        )
+        .unwrap();
+    run(&cassie, &session, "ROLLBACK TO prior");
+    let restored = (holds(1), holds(2));
+    run(&cassie, &session, "COMMIT");
+
+    // Assert
+    assert_eq!(replaced, (Some(false), Some(true)));
+    assert_eq!(restored, (Some(true), Some(false)));
+    assert_eq!(
+        returned.rows(),
+        [[Value::Int64(1)], [Value::Int64(2)], [Value::Int64(3)]]
+    );
+}
+
+/// Refs #1872.
+#[test]
+fn should_report_the_first_missing_foreign_key_in_child_order() {
+    // Arrange
+    let (cassie, session) = memory_fixture();
+    for sql in [
+        "CREATE TABLE p (id INT PRIMARY KEY)",
+        "CREATE TABLE c (id INT PRIMARY KEY, parent_id INT CONSTRAINT child_parent REFERENCES p(id))",
+        "INSERT INTO p VALUES (1)",
+    ] {
+        run(&cassie, &session, sql);
+    }
+
+    // Act
+    let rejected = cassie.execute_sql(
+        &session,
+        "INSERT INTO c VALUES (1, 1), (2, 9), (3, 4), (4, 9)",
+        vec![],
+    );
+
+    // Assert
+    let Err(CassieError::ForeignKeyViolation {
+        constraint,
+        detail: Some(detail),
+        ..
+    }) = rejected
+    else {
+        panic!("expected missing parent: {rejected:?}");
+    };
+    assert_eq!(constraint, "child_parent");
+    assert!(detail.contains("(parent_id)=(9)"), "{detail}");
+}
+
+/// Refs #1872.
+#[test]
+fn should_release_parent_lookup_memory_on_cancellation() {
+    // Arrange
+    let (cassie, session) = memory_fixture();
+    run(
+        &cassie,
+        &session,
+        "CREATE TABLE p (k TEXT PRIMARY KEY, unused TEXT)",
+    );
+    run(
+        &cassie,
+        &session,
+        "INSERT INTO p VALUES ('x', repeat('z', 8192))",
+    );
+    let table = cassie.midge.canonical_collection_name("p");
+    let cancellation = QueryCancellationHandle::new();
+    let controls = QueryExecutionControls::with_cancellation(
+        &cassie.runtime.limits(),
+        Instant::now(),
+        cancellation.clone(),
+    );
+    let mut lookups = super::ReferenceLookups::new(&cassie, Some(&session));
+    let key = [serde_json::json!("x")];
+    let columns = ["k".to_owned()];
+    let _scope = PublicationControlScope::enter(Some(&controls));
+    let before = cassie.midge.query_scans_opened_for_diagnostics();
+
+    // Act
+    cancellation.cancel();
+    let result = lookups.holds(&table, &columns, &key);
+    drop(lookups);
+
+    // Assert
+    assert!(
+        matches!(result, Err(CassieError::QueryCanceled)),
+        "{result:?}"
+    );
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+    assert_eq!(cassie.midge.query_scans_opened_for_diagnostics(), before);
 }
 
 #[test]

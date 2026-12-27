@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::catalog::{relation_belongs_to_database, Catalog, SequenceMeta};
+use crate::catalog::{relation_belongs_to_database, relation_database_name, Catalog, SequenceMeta};
 use cassie_core::types::{DataType, ObjectIdKind};
 
 use super::row::{int_value, oid_value, string_value};
@@ -93,10 +93,23 @@ fn composite_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<Virt
         || catalog.list_composite_types(),
         |database| catalog.list_composite_types_for_database(database),
     );
-    let visible: HashMap<_, _> = composites
-        .iter()
-        .map(|metadata| (metadata.name.as_str(), metadata))
-        .collect();
+    let mut visible = HashMap::<String, HashMap<u32, u32>>::new();
+    for metadata in &composites {
+        visible
+            .entry(metadata.database.clone())
+            .or_default()
+            .insert(metadata.type_oid(), metadata.array_oid());
+    }
+    for (name, _, descriptor) in
+        crate::user_types::list_relation_row_types(catalog, current_database)
+    {
+        let database = relation_database_name(&name)
+            .unwrap_or_else(|| current_database.unwrap_or_default().to_owned());
+        visible
+            .entry(database)
+            .or_default()
+            .insert(descriptor.oid, descriptor.array_oid);
+    }
     let mut rows = Vec::new();
     for metadata in &composites {
         let relation_oid = i64::from(metadata.relation_oid());
@@ -127,19 +140,20 @@ fn composite_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<Virt
                 },
                 _ => continue,
             };
-            let Some(target) = visible.get(reference.qualified_name.as_str()) else {
-                continue;
-            };
-            // An old or foreign descriptor need not resolve to a pg_type row
-            // in the owning type's database, even if its numeric OID is reused.
-            if target.database != metadata.database || target.type_oid() != reference.oid {
+            // Object IDs are stable across renames, but must be matched within
+            // the owning database because numeric IDs may be reused elsewhere.
+            if relation_database_name(&reference.qualified_name)
+                .is_some_and(|database| database != metadata.database)
+            {
                 continue;
             }
-            let target_oid = if is_array {
-                target.array_oid()
-            } else {
-                target.type_oid()
+            let Some(array_oid) = visible
+                .get(&metadata.database)
+                .and_then(|types| types.get(&reference.oid))
+            else {
+                continue;
             };
+            let target_oid = if is_array { *array_oid } else { reference.oid };
             if target_oid == 0 || i64::from(target_oid) != field.data_type.type_oid() {
                 continue;
             }

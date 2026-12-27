@@ -177,10 +177,13 @@ def trial(live, cursors, samples: int, warmups: int, evidence: dict | None = Non
         if controls[arm]["answer"]["difference"]:
             verified.append({"arm": arm, "stage": "fixed_dashboard", **controls[arm]["answer"]})
     with ExitStack() as stack:
-        writers = {arm: stack.enter_context(stack.enter_context(server.connect()).cursor())
-                   for arm, server in live.items()}
-        for writer in writers.values():
+        writers = {}
+        for arm, server in live.items():
+            evidence["phase"] = f"writer_connect:{arm}"
+            writer = stack.enter_context(stack.enter_context(server.connect()).cursor())
+            evidence["phase"] = f"writer_schema:{arm}"
             writer.execute("SET search_path TO ordered_read_control")
+            writers[arm] = writer
         pages = {"first_page": page_case(), "deep_or": page_case(100035),
                  "deep_tuple": page_case(100035, row_cursor=True)}
         for event in range(1, warmups + samples + 1):
@@ -205,17 +208,22 @@ def trial(live, cursors, samples: int, warmups: int, evidence: dict | None = Non
                 if absent["difference"]:
                     verified.append({"arm": arm, "event": event, "stage": "key_before_insert", **absent})
                 old = checkpoint_case(event, old=True)
+                precommit = []
 
-                def before_commit(reader=reader, old=old, arm=arm):
+                def before_commit(reader=reader, old=old, arm=arm, precommit=precommit):
                     checked = observe(reader, old)
+                    precommit.append(checked)
                     if checked["difference"]:
                         verified.append({"arm": arm, "event": event, "stage": "before_commit", **checked})
 
                 evidence["phase"] = f"publish:{event}:{arm}"
                 publish(writers[arm], event, before_commit)
-                pair["checkpoint"][arm] = observe(reader, checkpoint_case(event))
+                pair["checkpoint"][arm] = {**observe(reader, checkpoint_case(event)),
+                                           "precheck": precommit[0]}
                 inserted = ((key_after, 99, "open", f"event-{event}", 1, 1),)
-                pair["key_after_insert"][arm] = observe(reader, lookup(key_after, 99, "open", inserted))
+                pair["key_after_insert"][arm] = {
+                    **observe(reader, lookup(key_after, 99, "open", inserted)), "precheck": absent,
+                }
             for name, arms in pair.items():
                 for arm, result in arms.items():
                     if result["difference"]:
@@ -239,7 +247,9 @@ def trial(live, cursors, samples: int, warmups: int, evidence: dict | None = Non
     evidence["distribution"] = {
         name: {
             arm: distribution([pair[arm] for pair in pairs
-                               if all(sample["difference"] is None for sample in pair.values())])
+                               if all(sample["difference"] is None
+                                      and sample.get("precheck", {}).get("difference") is None
+                                      for sample in pair.values())])
             for arm in cursors
         } for name, pairs in steps.items()
     }

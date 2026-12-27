@@ -241,16 +241,25 @@ fn frequent_ranked_rows(matches: usize, budget: usize) -> Vec<Vec<Value>> {
         (0..matches).map(|index| (format!("match-{index:04}"), body.clone())),
     );
     let session = cassie.create_session("root", None);
-    cassie
+    let result = cassie
         .execute_sql(
             &session,
             "SELECT _id, search_score(body, 'alpha') AS score FROM fulltext_index_completeness \
              WHERE search(body, 'alpha') ORDER BY score DESC LIMIT 3",
             vec![],
         )
-        .expect("rank the frequent term within the query budget")
-        .rows()
-        .to_vec()
+        .expect("rank the frequent term within the query budget");
+    let metrics = &cassie.metrics()["search"];
+    assert!(
+        metrics["posting_reads_total"].as_u64().unwrap_or_default() > 0,
+        "the query must run the persisted ranked path: {metrics}"
+    );
+    assert_eq!(
+        metrics["row_scan_fallback_total"].as_u64(),
+        Some(0),
+        "the result must not come from an ordinary scan"
+    );
+    result.rows().to_vec()
 }
 
 /// Refs #2046.
@@ -259,7 +268,7 @@ fn should_rank_a_frequent_term_within_a_fixed_query_budget() {
     // Arrange
     let match_counts = [8, 256];
     let ample_budget = 16 * 1024 * 1024;
-    let tight_budget = 512 * 1024;
+    let tight_budget = 256 * 1024;
 
     // Act
     let ample = match_counts.map(|matches| frequent_ranked_rows(matches, ample_budget));

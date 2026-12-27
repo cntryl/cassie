@@ -42,6 +42,7 @@ pub(crate) fn call_uses_live_catalog(
                 FunctionId::HasDatabasePrivilege
                     | FunctionId::HasSchemaPrivilege
                     | FunctionId::HasTablePrivilege
+                    | FunctionId::HasAnyColumnPrivilege
                     | FunctionId::CurrentSchema
                     | FunctionId::CurrentSchemas
                     | FunctionId::FormatType

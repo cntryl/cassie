@@ -51,6 +51,8 @@ mod relation_definitions;
 use relation_definitions::{evaluate_pg_get_indexdef, evaluate_pg_get_viewdef};
 #[path = "math_random.rs"]
 mod math_random;
+#[path = "parse_identifier.rs"]
+mod parse_identifier;
 #[path = "privilege_functions.rs"]
 mod privilege_functions;
 #[path = "regex_functions.rs"]
@@ -284,6 +286,9 @@ fn evaluate_system_function(
         | "pg_catalog.has_table_privilege" => {
             Some(privilege_functions::evaluate(name, args, session))
         }
+        "has_any_column_privilege" | "pg_catalog.has_any_column_privilege" => {
+            Some(privilege_functions::any_column(name, args, session))
+        }
         "pg_blocking_pids" | "pg_catalog.pg_blocking_pids" => {
             Some(crate::app::session_activity::blocking_pids(args, session))
         }
@@ -309,6 +314,7 @@ fn evaluate_system_function(
         "quote_ident" | "pg_catalog.quote_ident" => Some(unary_nullable_text(name, args, |text| {
             Value::String(quote_identifier(text))
         })),
+        "parse_ident" | "pg_catalog.parse_ident" => Some(parse_identifier::evaluate(name, args)),
         "format_type" | "pg_catalog.format_type" => Some(evaluate_format_type(name, args, session)),
         "pg_get_expr" | "pg_catalog.pg_get_expr" => Some(evaluate_pg_get_expr(name, args)),
         "pg_get_indexdef" | "pg_catalog.pg_get_indexdef" => {

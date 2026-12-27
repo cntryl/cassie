@@ -103,6 +103,8 @@ mod virtual_views_schema;
 use cassie_catalog::virtual_views::sequences as virtual_views_sequences;
 #[path = "virtual_views_session_objects.rs"]
 mod virtual_views_session_objects;
+#[path = "virtual_views_view_dependencies.rs"]
+mod virtual_views_view_dependencies;
 use cassie_catalog::virtual_views::row::{
     bool, bool_value, int, int_value, optional_i64, optional_string, string, text,
 };
@@ -353,9 +355,18 @@ fn numbered_rows(
                 virtual_views_constraints::pg_constraint(&numbers, current_database)
             }
             "pg_catalog.pg_index" => virtual_views_pg::pg_index(&numbers, current_database),
-            _ => virtual_views_dependencies::rows(catalog, current_database, &|table, column| {
-                numbers.find(table, |candidate| candidate == column)
-            }),
+            _ => {
+                let mut rows = virtual_views_dependencies::rows(
+                    catalog,
+                    current_database,
+                    &|table, column| numbers.find(table, |candidate| candidate == column),
+                );
+                rows.extend(virtual_views_view_dependencies::rows(
+                    catalog,
+                    current_database,
+                ));
+                rows
+            }
         };
         filter_pg_catalog_rows(catalog, name, current_database, rows)
     }))

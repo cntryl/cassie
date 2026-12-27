@@ -444,7 +444,7 @@ impl View<'_> {
             .into_iter()
             .filter(|view| self.holds(&view.name))
             .map(|view| {
-                let oid = virtual_views_pg::constraint_oid(&view.name, "_RETURN");
+                let oid = super::virtual_views_view_dependencies::rewrite_rule_oid(&view);
                 let relation = virtual_views_pg::relation_oid(self.catalog, &view.name);
                 vec![
                     int_value("oid", oid),

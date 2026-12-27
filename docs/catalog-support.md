@@ -373,6 +373,11 @@ These relations are new:
 - `information_schema.constraint_column_usage`, for the administrator, who owns
   every table.
 - `pg_rewrite` has the `_RETURN` rule of each view, without its text.
+  `pg_depend` links that rule to its owning view and to the direct relations
+  it reads. Those edges use the current catalog snapshot and the database and
+  search path saved with the view. An older definition without a saved scope
+  reports only proven database-qualified targets. The reported dependencies are
+  relation-level, with no per-column ordinals.
 - `pg_stat_all_tables`, `pg_stat_user_tables`, `pg_statio_all_tables` and
   `pg_statio_user_tables` have one row for each table and materialized view, and
   `pg_stat_database` one for each database. Cassie does not count what they
@@ -383,6 +388,14 @@ These relations are new:
 - `pg_locks` is empty: Cassie takes no locks that a session could see there.
   `pg_blocking_pids` names the session that blocks another one.
 - `pg_get_keywords()` returns the keywords of PostgreSQL 19.
+- `parse_ident(text [, strict_mode])` returns the components as `text[]`,
+  folding unquoted ASCII letters and preserving quoted components.
+  Strict mode is on by default. Passing `false` accepts trailing text after
+  a complete identifier.
+- `has_any_column_privilege` checks the supported relation-level grants that
+  cover columns. Cassie grants SELECT, INSERT and UPDATE on the relation as
+  a whole. Column grants, REFERENCES grants and grant options have no separate
+  catalog representation.
 
 ### Session activity
 
@@ -486,8 +499,8 @@ allocation probes qualify the selected rows. Ordinary column identity and
 generation fields report NO/NULL/NEVER. Empty stand-ins for dependency,
 operator-family or built-in text-search catalogs are
 omitted: implemented objects require their actual semantic rows. The finite
-`pg_depend` sequence-ownership and extension-membership rows and `pg_shdepend`
-database CONNECT grant rows documented below are derived only from existing catalog metadata.
+`pg_depend` sequence-ownership, extension-membership and view-rewrite rows and
+`pg_shdepend` database CONNECT grant rows derive from existing catalog metadata.
 Compiled plans rebuild at epoch 14. No persistent metadata or layout changes
 are selected by this batch.
 
@@ -737,10 +750,9 @@ rows for sequences with a valid `OWNED BY` table column. SERIAL and explicit
 sequence ownership use dependency type `a`; identity sequences use `i`. The
 referenced table OID and one-based column position come from the current
 catalog schema, and sequence/table OIDs use their existing `pg_class` identities.
-Unowned sequences produce no dependency row. Other dependency families, except the selected
-[extension membership](#extension-membership-dependencies-1273) rows, remain
-unimplemented and are not represented by empty or fabricated rows. This read
-model slice changes no persistent metadata or public Rust API.
+Unowned sequences produce no dependency row. The catalog also exposes selected
+[extension membership](#extension-membership-dependencies-1273) and view-rewrite
+dependencies. These rows use existing metadata and OIDs.
 The selected native index flag probes cover pre/post-create states, not this
 unimplemented post-drop law.
 

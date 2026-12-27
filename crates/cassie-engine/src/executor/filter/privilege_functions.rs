@@ -2,6 +2,7 @@ use super::{text_arg, CassieSession, QueryError, Value};
 use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::{
     normalize_role_name, Catalog, DatabaseMeta, RoleGrantTarget, RoleMeta, RoleObjectPrivilege,
+    PUBLIC_ROLE_ID,
 };
 use crate::types::object_id::{oid_from_integer, ObjectIdentifierError, FIRST_NORMAL_OBJECT_ID};
 use crate::types::ObjectIdKind;
@@ -80,6 +81,108 @@ pub(super) fn evaluate(
         ObjectKind::Table => table_privilege(&catalog, &context, &role, object_name, &requested)?,
     };
     Ok(Value::Bool(allowed))
+}
+
+/// Cassie grants rights to a whole relation. A table grant covers its columns.
+pub(super) fn any_column(
+    name: &str,
+    args: &[Value],
+    session: Option<&CassieSession>,
+) -> Result<Value, QueryError> {
+    super::require_arg_count_range(name, args, 2..=3)?;
+    if args.iter().any(|value| matches!(value, Value::Null)) {
+        return Ok(Value::Null);
+    }
+    let (role, relation, privilege) = match args {
+        [relation, privilege] => (None, relation, privilege),
+        [role, relation, privilege] => (Some(role), relation, privilege),
+        _ => return Err(super::invalid_function_signature(name)),
+    };
+    let requested = column_privileges(super::text_selection::text(name, privilege)?)?;
+    let session = session
+        .ok_or_else(|| QueryError::General(format!("function '{name}' requires a session")))?;
+    let (catalog, context) = session.object_identifier_lookup_context().ok_or_else(|| {
+        QueryError::General(format!("function '{name}' requires a session catalog"))
+    })?;
+    let scope = ObjectScope::new(&catalog, context.lookup_scope());
+    let role = column_privilege_role(&catalog, &scope, session, role)?;
+    let oid = match relation {
+        Value::Int64(oid) => object_oid(*oid)?,
+        Value::String(relation) => resolve_object_oid(&scope, ObjectIdKind::RegClass, relation)?,
+        _ => return Err(super::invalid_function_signature(name)),
+    };
+    let Some(relation) = scope.relation_canonical_name(oid) else {
+        return Ok(Value::Null);
+    };
+    let allowed = if role.is_admin {
+        true
+    } else if oid < FIRST_NORMAL_OBJECT_ID {
+        requested.iter().any(|requested| {
+            matches!(
+                requested,
+                RequestedPrivilege::Object(RoleObjectPrivilege::Select)
+            )
+        })
+    } else {
+        table_named_privilege(&catalog, &context, &role, &relation, &requested)
+    };
+    Ok(Value::Bool(allowed))
+}
+
+fn column_privilege_role(
+    catalog: &Catalog,
+    scope: &ObjectScope<'_>,
+    session: &CassieSession,
+    input: Option<&Value>,
+) -> Result<RoleMeta, QueryError> {
+    let public = || {
+        let mut role = RoleMeta::new("public", false, false, None);
+        role.object_id = PUBLIC_ROLE_ID;
+        role
+    };
+    match input {
+        None => current_role(catalog, session),
+        Some(Value::String(name)) if name == "public" => Ok(public()),
+        Some(Value::String(name)) => explicit_role(catalog, name),
+        Some(Value::Int64(oid)) => match scope.role_name(object_oid(*oid)?) {
+            Some(role) => explicit_role(catalog, &role),
+            None => Ok(public()),
+        },
+        _ => Err(super::invalid_function_signature(
+            "has_any_column_privilege",
+        )),
+    }
+}
+
+fn column_privileges(input: &str) -> Result<Vec<RequestedPrivilege>, QueryError> {
+    let mut granted = Vec::new();
+    for privilege in input.split(',').map(str::trim) {
+        let normalized = privilege.to_ascii_uppercase();
+        let name = normalized
+            .strip_suffix(" WITH GRANT OPTION")
+            .unwrap_or(&normalized);
+        let privilege_granted = match name {
+            "SELECT" => Some(RoleObjectPrivilege::Select),
+            "INSERT" => Some(RoleObjectPrivilege::Insert),
+            "UPDATE" => Some(RoleObjectPrivilege::Update),
+            // Owners have REFERENCES, but Cassie has no separate REFERENCES
+            // or grant-option grants. The administrator check handles both.
+            "REFERENCES" => None,
+            _ => {
+                return Err(QueryError::Cassie(
+                    cassie_runtime::DiagnosticError::new(
+                        "22023",
+                        format!("unrecognized privilege type: \"{privilege}\""),
+                    )
+                    .into(),
+                ));
+            }
+        };
+        if let Some(privilege_granted) = privilege_granted.filter(|_| name == normalized) {
+            granted.push(RequestedPrivilege::Object(privilege_granted));
+        }
+    }
+    Ok(granted)
 }
 
 /// The privilege on the object that an OID identifies. An OID without an object
@@ -337,10 +440,22 @@ fn table_oid_privilege(
     if role.is_admin || oid < FIRST_NORMAL_OBJECT_ID {
         return true;
     }
-    let Some(target) = ObjectScope::new(catalog, context.lookup_scope())
-        .relation_canonical_name(oid)
-        .and_then(|relation| catalog.relation_grant_target(&relation))
+    let Some(relation) =
+        ObjectScope::new(catalog, context.lookup_scope()).relation_canonical_name(oid)
     else {
+        return false;
+    };
+    table_named_privilege(catalog, context, role, &relation, requested)
+}
+
+fn table_named_privilege(
+    catalog: &Catalog,
+    context: &BindingContext,
+    role: &RoleMeta,
+    relation: &str,
+    requested: &[RequestedPrivilege],
+) -> bool {
+    let Some(target) = catalog.relation_grant_target(relation) else {
         return false;
     };
     let Some(database) = catalog.get_database(&context.database) else {

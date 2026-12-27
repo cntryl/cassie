@@ -651,7 +651,13 @@ impl Fold<'_, '_> {
             }
             let accepted = match oid {
                 // The role and the table can also be given by OID.
-                19 | 25 if metadata.id == functions::FunctionId::HasTablePrivilege => {
+                19 | 25
+                    if matches!(
+                        metadata.id,
+                        functions::FunctionId::HasTablePrivilege
+                            | functions::FunctionId::HasAnyColumnPrivilege
+                    ) =>
+                {
                     matches!(summary.oid, 0 | 19 | 25 | 26 | 705 | 1042 | 1043 | 2205)
                 }
                 17 => matches!(summary.oid, 0 | 17 | 705),

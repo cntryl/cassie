@@ -84,14 +84,15 @@ struct Ownership {
 pub enum PreparedPortalOutput {
     Fitted(QueryResult),
     Spilled(SortedPortal),
+    Streamed(usize),
 }
 
 impl PreparedPortalOutput {
     pub(crate) fn fitted(self) -> Result<QueryResult, CassieError> {
         match self {
             Self::Fitted(result) => Ok(result),
-            Self::Spilled(_) => Err(CassieError::Execution(
-                "unexpected prepared sort spill".into(),
+            Self::Spilled(_) | Self::Streamed(_) => Err(CassieError::Execution(
+                "unexpected streaming statement output".into(),
             )),
         }
     }
@@ -100,6 +101,7 @@ impl PreparedPortalOutput {
         match self {
             Self::Fitted(result) => result.row_count(),
             Self::Spilled(result) => result.remaining(),
+            Self::Streamed(rows) => *rows,
         }
     }
 }

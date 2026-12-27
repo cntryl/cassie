@@ -100,6 +100,9 @@ pub(super) async fn run_prepared(
         let (result, controls) = execute(cassie, offer)?;
         let result = match result {
             PreparedPortalOutput::Fitted(result) => Output::Fitted(result),
+            PreparedPortalOutput::Streamed(_) => {
+                return Err(CassieError::Execution("unexpected COPY output".into()));
+            }
             PreparedPortalOutput::Spilled(reader) => Output::Spilled(Owner::new(
                 reader,
                 lease.expect("offered listener retirement"),

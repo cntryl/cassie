@@ -242,6 +242,69 @@ impl Cassie {
         ),
         CassieError,
     > {
+        self.execute_admitted_wire_output(
+            session,
+            statement,
+            sql_fingerprint,
+            parameters,
+            (mode.0, mode.1.map(super::query_bound::WireOutput::Sort)),
+            admission,
+        )
+    }
+
+    /// Streams a direct table projection under the ordinary statement snapshot.
+    /// Unsupported sources use the regular SELECT result before any rows are sent.
+    ///
+    /// # Errors
+    /// Returns admission, SQL execution, output or interruption errors.
+    #[doc(hidden)]
+    pub fn execute_admitted_copy_stream(
+        &self,
+        session: &CassieSession,
+        sql: &str,
+        admission: (&QueryCancellationHandle, Option<PgwireQueryAdmission>),
+        mut sink: impl FnMut(&QueryExecutionControls, QueryResult) -> Result<(), CassieError>,
+    ) -> Result<usize, CassieError> {
+        use super::transport::portal::sorted::PreparedPortalOutput;
+        let (parsed, fingerprint) =
+            self.parse_statement_with_fingerprint_for_session(Some(session), sql)?;
+        let (output, controls) = self.execute_admitted_wire_output(
+            session,
+            (parsed, sql),
+            fingerprint,
+            (Vec::new(), &[]),
+            (
+                ExecutionMode::SimpleQuery,
+                Some(super::query_bound::WireOutput::Copy(&mut sink)),
+            ),
+            admission,
+        )?;
+        match output {
+            PreparedPortalOutput::Streamed(rows) => Ok(rows),
+            other => {
+                let result = other.fitted()?;
+                let rows = result.row_count();
+                sink(&controls, result)?;
+                Ok(rows)
+            }
+        }
+    }
+
+    fn execute_admitted_wire_output(
+        &self,
+        session: &CassieSession,
+        statement: (crate::sql::ast::ParsedStatement, &str),
+        sql_fingerprint: u64,
+        parameters: (Vec<Value>, &[i32]),
+        mode: (ExecutionMode, Option<super::query_bound::WireOutput<'_>>),
+        admission: (&QueryCancellationHandle, Option<PgwireQueryAdmission>),
+    ) -> Result<
+        (
+            super::transport::portal::sorted::PreparedPortalOutput,
+            QueryExecutionControls,
+        ),
+        CassieError,
+    > {
         use super::transport::portal::sorted::PreparedPortalOutput;
 
         let (mode, offer) = mode;

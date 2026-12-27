@@ -65,6 +65,11 @@ impl Aggregate {
     }
 
     fn supports_ordered_output(&self, schema: &CollectionSchema) -> bool {
+        // DISTINCT counts use the same per-group sets regardless of whether
+        // the finished groups are ordered. Their filter was checked at binding.
+        if self.distinct {
+            return true;
+        }
         // A direct Boolean column needs only the batch's values and NULL
         // selection semantics.
         (self.inline_state || self.expression.is_some())
@@ -672,7 +677,12 @@ fn add_aggregate(
             .try_grow(crate::sql::parse_analysis::expression_clone_bytes(
                 filter, 0, controls,
             )?)?;
-        if !predicate::collect_fields(filter, schema, &mut prepared.fields, &mut prepared.memory)? {
+        let supported = if function.is_distinct() {
+            predicate::prepare(Some(filter), schema, &[], prepared)?
+        } else {
+            predicate::collect_fields(filter, schema, &mut prepared.fields, &mut prepared.memory)?
+        };
+        if !supported {
             return Ok(None);
         }
     }

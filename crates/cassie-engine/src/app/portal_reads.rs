@@ -19,6 +19,13 @@ impl Cassie {
     ) -> Result<Option<PortalReadSpec>, CassieError> {
         let controls = self.runtime.query_controls(std::time::Instant::now());
         let physical = self.compile_physical_plan(parsed, Some(session), Some(&controls))?;
+        Ok(self.portal_read_spec(&physical))
+    }
+
+    pub(super) fn portal_read_spec(
+        &self,
+        physical: &crate::planner::physical::PhysicalPlan,
+    ) -> Option<PortalReadSpec> {
         if physical.logical.filter.is_some()
             || !physical.logical.order.is_empty()
             || !physical.logical.group_by.is_empty()
@@ -28,10 +35,10 @@ impl Cassie {
             || physical.logical.offset.is_some()
             || physical.logical.set.is_some()
         {
-            return Ok(None);
+            return None;
         }
         let QuerySource::Collection(collection) = &physical.logical.source else {
-            return Ok(None);
+            return None;
         };
         let mut source_fields = Vec::new();
         let mut includes_wildcard = false;
@@ -69,10 +76,10 @@ impl Cassie {
                         crate::sql::ColumnIdentifierPath::stored_row_field_key(name)
                     }));
                 }
-                _ => return Ok(None),
+                _ => return None,
             }
         }
-        Ok(Some(PortalReadSpec {
+        Some(PortalReadSpec {
             collection: collection.to_string(),
             projection: physical.logical.projection.clone(),
             source_fields,
@@ -89,7 +96,7 @@ impl Cassie {
             } else {
                 cassie_storage::adapter::RowTraversal::CompleteSource
             },
-        }))
+        })
     }
 }
 

@@ -2,6 +2,7 @@
 
 use super::{Cassie, CassieSession, QueryStatement, Value};
 use crate::app::session::PublicationFenceScope;
+use crate::app::transport::portal::copy_out;
 use crate::app::transport::portal::sorted::{self, PreparedPortalOutput, SortSpillOffer};
 use crate::app::StatementReadControls;
 use cassie_runtime::cache::{ExecutionMode, ResultVersion};
@@ -9,10 +10,15 @@ use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 use cassie_runtime::QueryResult;
 
-type OutputScope<'a> = (
+pub(super) enum WireOutput<'a> {
+    Sort(SortSpillOffer),
+    Copy(&'a mut copy_out::Sink<'a>),
+}
+
+type OutputScope<'a, 'output> = (
     &'a QueryExecutionControls,
     Option<&'a super::FailureAuthority>,
-    Option<SortSpillOffer>,
+    Option<WireOutput<'output>>,
 );
 
 struct BoundPlan {
@@ -146,9 +152,10 @@ impl Cassie {
         sql_fingerprint: u64,
         parameters: (Vec<Value>, &[i32]),
         mode: ExecutionMode,
-        scope: OutputScope<'_>,
+        scope: OutputScope<'_, '_>,
     ) -> Result<PreparedPortalOutput, CassieError> {
         let (controls, authority, offer) = scope;
+        let wire_output = !matches!(offer, Some(WireOutput::Copy(_)));
         let operation_session = session.with_operation_failure_authority(authority);
         let session = &operation_session;
         if let Some(result) =
@@ -181,7 +188,7 @@ impl Cassie {
             session,
             parsed,
             sql_fingerprint,
-            (parameters.0, parameters.1, true),
+            (parameters.0, parameters.1, wire_output),
             mode,
             (controls, authority, offer),
         )
@@ -214,7 +221,7 @@ impl Cassie {
         sql_fingerprint: u64,
         parameters: (Vec<Value>, &[i32], bool),
         mode: ExecutionMode,
-        scope: OutputScope<'_>,
+        scope: OutputScope<'_, '_>,
     ) -> Result<PreparedPortalOutput, CassieError> {
         let statement = parsed.statement.clone();
         self.with_temporary_tables(session, &statement, || {
@@ -236,7 +243,7 @@ impl Cassie {
         sql_fingerprint: u64,
         parameters: (Vec<Value>, &[i32], bool),
         mode: ExecutionMode,
-        scope: OutputScope<'_>,
+        scope: OutputScope<'_, '_>,
     ) -> Result<PreparedPortalOutput, CassieError> {
         let (controls, authority, offer) = scope;
         let operation_session = session.with_operation_failure_authority(authority);
@@ -361,7 +368,7 @@ impl Cassie {
         sql_fingerprint: u64,
         parameters: (Vec<Value>, &[i32], bool),
         mode: ExecutionMode,
-        (scope, guarded_table): (OutputScope<'_>, bool),
+        (scope, guarded_table): (OutputScope<'_, '_>, bool),
     ) -> Result<PreparedPortalOutput, CassieError> {
         let (controls, authority, offer) = scope;
         let database = session.current_database().unwrap_or(&self.default_database);
@@ -479,7 +486,7 @@ impl Cassie {
         sql_fingerprint: u64,
         parameters: (Vec<Value>, &[i32], bool),
         admission: StatementAdmission<'_>,
-        scope: OutputScope<'_>,
+        scope: OutputScope<'_, '_>,
     ) -> Result<PreparedPortalOutput, CassieError> {
         let StatementAdmission { mode, fence } = admission;
         let (controls, authority, offer) = scope;
@@ -537,7 +544,7 @@ impl Cassie {
         sql_fingerprint: u64,
         parameters: (Vec<Value>, &[i32], bool),
         admission: StatementAdmission<'_>,
-        scope: OutputScope<'_>,
+        scope: OutputScope<'_, '_>,
     ) -> Result<PreparedPortalOutput, CassieError> {
         let StatementAdmission { mode, fence } = admission;
         let (controls, authority, offer) = scope;
@@ -637,7 +644,7 @@ impl Cassie {
         session: &CassieSession,
         plan: BoundPlan,
         parameters: (Vec<Value>, &[i32]),
-        scope: OutputScope<'_>,
+        scope: OutputScope<'_, '_>,
     ) -> Result<PreparedPortalOutput, CassieError> {
         let BoundPlan {
             physical,
@@ -646,6 +653,18 @@ impl Cassie {
             mut output_columns,
         } = plan;
         let (controls, authority, offer) = scope;
+        let offer = match offer {
+            Some(WireOutput::Copy(sink)) => {
+                if let Some(rows) = copy_out::stream(self, session, &physical, controls, sink)? {
+                    if let Some(key) = cache_context.cache_key.as_ref() {
+                        self.observe_query_plan_usage(key, &physical, &provenance)?;
+                    }
+                    return Ok(PreparedPortalOutput::Streamed(rows));
+                }
+                None
+            }
+            other => other,
+        };
         let sharing = self.execution_result_sharing(session, &physical, &parameters.0);
         let result_cache_bypass = sharing.bypass_reason();
         if let Some(key) = cache_context.exec_cache_key.as_mut() {
@@ -810,10 +829,14 @@ impl Cassie {
         physical: &std::sync::Arc<crate::planner::physical::PhysicalPlan>,
         parameters: (Vec<Value>, &[i32]),
         is_select: bool,
-        scope: OutputScope<'_>,
+        scope: OutputScope<'_, '_>,
         columns: &mut Option<Vec<cassie_runtime::ColumnMeta>>,
     ) -> Result<PreparedPortalOutput, CassieError> {
         let (controls, authority, offer) = scope;
+        let offer = match offer {
+            Some(WireOutput::Sort(offer)) => Some(offer),
+            _ => None,
+        };
         let feedback = self.capture_query_feedback(
             is_select,
             session.database.as_deref(),

@@ -63,6 +63,42 @@ fn should_export_a_table_that_is_larger_than_the_query_memory_budget() {
     assert_eq!((code, exported), (None, ROWS));
 }
 
+/// Refs #2086.
+#[test]
+fn should_export_the_staged_projection_in_the_requested_column_order() {
+    // Arrange
+    let cassie = server_with_budget(256 * 1024);
+
+    // Act
+    let frames = run(async {
+        let addr = wire::spawn_server(cassie.clone()).await.addr;
+        let mut session = WaitingSession::connect(addr).await;
+        accept(
+            &mut session,
+            "CREATE TABLE t (id INT PRIMARY KEY, body TEXT)",
+        )
+        .await;
+        accept(&mut session, "INSERT INTO t VALUES (1, 'old')").await;
+        accept(&mut session, "BEGIN").await;
+        accept(&mut session, "UPDATE t SET body = 'a,b' WHERE id = 1").await;
+        let frames = accept(
+            &mut session,
+            "COPY t (body, id) TO STDOUT (FORMAT CSV, HEADER)",
+        )
+        .await;
+        accept(&mut session, "ROLLBACK").await;
+        frames
+    });
+
+    // Assert
+    let data = frames
+        .iter()
+        .filter(|(tag, _)| *tag == b'd')
+        .flat_map(|(_, data)| data.iter().copied())
+        .collect::<Vec<_>>();
+    assert_eq!(data, b"body,id\n\"a,b\",1\n");
+}
+
 /// The data of `COPY source TO STDOUT` in `format`, loaded into `target`.
 async fn reload(session: &mut WaitingSession, format: &str, target: &str) {
     let export = format!("COPY source TO STDOUT (FORMAT {format})");

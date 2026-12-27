@@ -14,6 +14,8 @@ use cassie_runtime::QueryResult;
 use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::{MidgeRowCursor, RowDecode};
 
+pub(crate) mod copy_out;
+
 #[doc(hidden)]
 pub mod sorted;
 

@@ -12,6 +12,26 @@ from the recovered checkpoint; callers without retained input cannot necessarily
 reconstruct lost writes. A single native transaction still publishes its rows,
 indexes, checkpoint and debt atomically, and outcome-unknown fencing remains.
 
+### Temporary rows in a mixed transaction
+
+Cassie writes temporary and permanent rows of one database through one Midge
+transaction. Temporary rows follow that transaction’s WAL policy. A rollback
+discards both sets of writes, and a successful commit publishes both. Other
+sessions can see committed permanent rows and have no access to the temporary
+relation.
+
+[Midge 0.11.2](https://crates.io/crates/cntryl-midge/0.11.2) applies
+`WriteOptions` to the entire call to `Transaction::commit` or
+`commit_with_sequence`. Its `Transaction::put` and `Transaction::delete`
+take no per-key durability option. `WriteOptions::best_effort` applies to
+all writes in that transaction, including permanent rows. A second native
+transaction would split the commit boundary. Omitting temporary rows from the
+WAL requires a published Midge API that keeps both kinds of row in one atomic
+commit with their own logging policy. [#2655](https://github.com/cntryl/cassie/issues/2655)
+records the dependency and the mixed transaction test.
+
+### Admission and recovery
+
 Cassie rejects strict SQL and replay requests before effects and strict cloud
 configuration before storage opens. Before a format upgrade can publish data
 that requires a newer reader, Cassie writes the compatibility marker with

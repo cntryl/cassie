@@ -229,6 +229,36 @@ fn should_expose_the_rewrite_dependencies_that_dbt_uses_to_invalidate_its_view_c
 
 /// Refs #2586.
 #[test]
+fn should_resolve_view_dependencies_in_the_stored_search_path() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA intended",
+        "CREATE SCHEMA other",
+        "CREATE TABLE intended.source (id INT)",
+        "CREATE TABLE other.source (id INT)",
+        "SET search_path TO intended, public",
+        "CREATE VIEW intended.scoped_view AS SELECT id FROM source",
+    ]);
+    let script = [
+        sql("SET search_path TO other, public").completes("SET"),
+        sql("SELECT d.refobjid = 'intended.source'::regclass, \
+                    d.refobjid = 'other.source'::regclass \
+             FROM pg_rewrite r JOIN pg_depend d ON d.objid = r.oid \
+             WHERE r.ev_class = 'intended.scoped_view'::regclass \
+               AND d.classid = 'pg_rewrite'::regclass \
+               AND d.refclassid = 'pg_class'::regclass AND d.deptype = 'n'")
+        .returns(&["t|f"]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2586.
+#[test]
 fn should_discover_qualified_table_columns_with_the_grafana_editor_expression() {
     // Arrange
     let mut database = Database::with(&[

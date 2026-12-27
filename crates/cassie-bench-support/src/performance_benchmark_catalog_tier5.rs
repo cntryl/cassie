@@ -706,6 +706,38 @@ const REMAINING_SCENARIOS: &[PerformanceBenchmarkScenario] = &[
         None
     ),
     scenario!(
+        "perf.scale.lifecycle.column_startup.1k",
+        "lifecycle",
+        "startup",
+        "tier5_scaling_lifecycle",
+        "startup_column_validation",
+        "1k",
+        1_000,
+        Tier5,
+        Batch,
+        Scaling,
+        "startup",
+        Disabled,
+        None,
+        None
+    ),
+    scenario!(
+        "perf.scale.lifecycle.column_startup.100k",
+        "lifecycle",
+        "startup",
+        "tier5_scaling_lifecycle",
+        "startup_column_validation",
+        "100k",
+        100_000,
+        Tier5,
+        Batch,
+        Scaling,
+        "startup",
+        Disabled,
+        None,
+        None
+    ),
+    scenario!(
         "perf.scale.transport.pgwire.10k",
         "pgwire",
         "transport",

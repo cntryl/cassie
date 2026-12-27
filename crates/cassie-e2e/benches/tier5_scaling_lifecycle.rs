@@ -3,6 +3,8 @@ use std::time::Instant;
 
 use cassie::app::Cassie;
 
+#[path = "tier5_scaling_lifecycle/column_startup.rs"]
+mod column_startup;
 #[path = "support/fixture_dir.rs"]
 mod fixture_dir;
 #[path = "support/performance_benchmarks.rs"]
@@ -28,11 +30,12 @@ fn main() {
     ]
     .into_iter()
     .any(|workload| runner.is_enabled(&stress::StressCase::new(workload, "100k")));
-    if !selected {
+    if !selected && !column_startup::enabled(&runner) {
         runner.finish();
         return;
     }
     let runtime = workloads::runtime();
+    column_startup::measure(&runtime, &mut runner);
     let mut fixtures = Vec::new();
     for (scale, rows) in [("10k", 10_000), ("100k", 100_000), ("250k", 250_000)] {
         if let Some(fixture) = measure_scale(&runtime, &mut runner, scale, rows) {
@@ -371,7 +374,7 @@ fn selected_case(
 ) -> Option<stress::StressCase> {
     let operation_unit = match workload {
         "projection_replay" => stress::OperationUnit::Event,
-        "startup_reopen" => stress::OperationUnit::Startup,
+        "startup_reopen" | "startup_column_validation" => stress::OperationUnit::Startup,
         "projection_rebuild"
         | "projection_verify"
         | "projection_repair"
@@ -387,7 +390,7 @@ fn selected_case(
         ),
         operation_unit,
     );
-    let case = if workload == "startup_reopen" {
+    let case = if matches!(workload, "startup_reopen" | "startup_column_validation") {
         case.metadata(
             "query_memory_budget_bytes",
             workloads::ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES.to_string(),

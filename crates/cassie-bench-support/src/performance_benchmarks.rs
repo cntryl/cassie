@@ -88,7 +88,12 @@ pub fn validate_scenario_contract(scenario: &PerformanceBenchmarkScenario) -> Re
         }
         BenchmarkTier::Tier5 => {
             (scenario.fixture_class == FixtureClass::Scaling
-                && matches!(scenario.fixture_rows, 10_000 | 100_000 | 250_000))
+                && (matches!(scenario.fixture_rows, 10_000 | 100_000 | 250_000)
+                    // #2041 compares identical decoded workspace at 1k and 100k rows.
+                    || (scenario.benchmark == "tier5_scaling_lifecycle"
+                        && scenario.workload == "startup_column_validation"
+                        && scenario.fixture_scale == "1k"
+                        && scenario.fixture_rows == 1_000)))
                 || performance_graph_topology::is_graph_topology_fixture(
                     scenario.benchmark,
                     scenario.workload,

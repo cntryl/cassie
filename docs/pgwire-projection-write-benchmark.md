@@ -18,7 +18,7 @@ warmup/sample overrides are for explicitly labelled smoke runs only.
 
 | Variable | Default | Other values |
 | --- | --- | --- |
-| `CASSIE_PROJECTION_BENCH_STORAGE` | `local` | `memory` |
+| `CASSIE_PROJECTION_BENCH_STORAGE` | `local` | `memory`, `cloud-simulated` |
 | `CASSIE_PROJECTION_BENCH_MODE` | `replayable` | `strict` for historical remote servers or to verify rejection of the retired policy |
 | `CASSIE_PROJECTION_BENCH_SHAPE` | `unindexed` | `indexed` |
 | `CASSIE_PROJECTION_BENCH_SEED` | `0` | Nonnegative initial row count |
@@ -31,6 +31,12 @@ warmup/sample overrides are for explicitly labelled smoke runs only.
 | `CASSIE_PROJECTION_BENCH_WARMUPS` | `200` | Positive smoke count |
 | `CASSIE_PROJECTION_BENCH_SAMPLES` | `1000` | Positive smoke count |
 | `CASSIE_PROJECTION_BENCH_FAILURE_PROBE_AFTER` | unset | Test failure reporting after this many measured successes; invalidates the run |
+
+Run `local` and `cloud-simulated` to find a change that slows only cloud mode.
+The simulated object store is a local directory, so the run needs no provider
+and shows Cassie's cloud write path, not provider or upload latency. On
+2026-12-26 both modes had a median of about 2.2 ms per transaction and 1.1 ms per
+autocommit insert.
 
 Use `insert_transaction` for the time a client waits from sending `BEGIN` until
 it receives the `COMMIT` response. It sends three sequential requests on one

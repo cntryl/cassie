@@ -115,3 +115,29 @@ fn should_preserve_a_replacement_view_when_completing_a_captured_cleanup() {
     assert_eq!(fresh[0].collection(), view);
     assert_eq!(fresh[0].blocked_by_epoch, 23);
 }
+
+/// Refs #2071
+#[test]
+fn should_skip_the_cleanup_scan_in_cloud_storage_after_a_clean_check() {
+    // Arrange
+    let id = uuid::Uuid::new_v4();
+    let cache = std::env::temp_dir().join(format!("cassie-cloud-cleanup-{id}"));
+    let midge = Midge::new_cloud_simulated_for_test(&cache, "postgres", false).unwrap();
+    let first = midge.schema_cleanup_check_generation();
+
+    // Act
+    // The commit count is process-wide, so a commit from a concurrent test can
+    // land between a check and its read; an undisturbed attempt must skip.
+    let skipped = (0..1_000).any(|_| {
+        if let Some(generation) = midge.schema_cleanup_check_generation() {
+            midge.record_schema_cleanup_clean(generation);
+        }
+        midge.schema_cleanup_check_generation().is_none()
+    });
+    drop(midge);
+    std::fs::remove_dir_all(cache).unwrap();
+
+    // Assert
+    assert!(first.is_some());
+    assert!(skipped);
+}

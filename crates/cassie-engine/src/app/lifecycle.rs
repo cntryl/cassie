@@ -202,8 +202,13 @@ impl Cassie {
             .map_err(|error| ServerOpenFailure::Terminal(Box::new(error)))
     }
 
-    #[cfg(test)]
-    pub(crate) fn new_with_test_midge_and_config(
+    /// Opens an instance on storage that a test or benchmark prepared.
+    ///
+    /// # Errors
+    /// Returns an error when the configuration does not fit the storage.
+    #[cfg(any(test, feature = "transport-test-hooks"))]
+    #[doc(hidden)]
+    pub fn new_with_test_midge_and_config(
         midge: Arc<Midge>,
         runtime_config: CassieRuntimeConfig,
     ) -> Result<Self, CassieError> {

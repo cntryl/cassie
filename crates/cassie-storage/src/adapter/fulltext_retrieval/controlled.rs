@@ -38,6 +38,8 @@ impl ControlledRetrievalDocument {
 
 #[path = "controlled/point_reader.rs"]
 mod point_reader;
+#[path = "controlled/single_term.rs"]
+mod single_term;
 pub use point_reader::{PointRow, RelationPointReader};
 
 /// The heap row one authoritative point read targets.
@@ -161,43 +163,51 @@ fn validate_controlled_source_membership(
     source_ids: &BTreeSet<String>,
 ) -> Result<(), CassieError> {
     for id in source_ids {
-        context.controls.check_interruption()?;
-        let exists = if context.column_store {
-            let row_key = Midge::column_store_row_key(context.row_schema.relation_id, id);
+        validate_controlled_source_row(context, id)?;
+    }
+    Ok(())
+}
+
+fn validate_controlled_source_row(
+    context: &ControlledCandidateDocumentContext<'_>,
+    id: &str,
+) -> Result<(), CassieError> {
+    context.controls.check_interruption()?;
+    let exists = if context.column_store {
+        let row_key = Midge::column_store_row_key(context.row_schema.relation_id, id);
+        let exists = context
+            .tx
+            .get(&row_key)
+            .map_err(CassieError::from)?
+            .is_some();
+        record_controlled_read(context.midge, context.controls)?;
+        exists
+    } else {
+        let row_key = Midge::row_key(context.row_schema.relation_id, id);
+        if context
+            .tx
+            .get(&row_key)
+            .map_err(CassieError::from)?
+            .is_some()
+        {
+            record_controlled_read(context.midge, context.controls)?;
+            true
+        } else {
+            record_controlled_read(context.midge, context.controls)?;
+            let legacy_key = Midge::doc_key(context.collection, id);
             let exists = context
                 .tx
-                .get(&row_key)
+                .get(&legacy_key)
                 .map_err(CassieError::from)?
                 .is_some();
             record_controlled_read(context.midge, context.controls)?;
             exists
-        } else {
-            let row_key = Midge::row_key(context.row_schema.relation_id, id);
-            if context
-                .tx
-                .get(&row_key)
-                .map_err(CassieError::from)?
-                .is_some()
-            {
-                record_controlled_read(context.midge, context.controls)?;
-                true
-            } else {
-                record_controlled_read(context.midge, context.controls)?;
-                let legacy_key = Midge::doc_key(context.collection, id);
-                let exists = context
-                    .tx
-                    .get(&legacy_key)
-                    .map_err(CassieError::from)?
-                    .is_some();
-                record_controlled_read(context.midge, context.controls)?;
-                exists
-            }
-        };
-        if !exists {
-            return Err(CassieError::Execution(
-                "fulltext fallback:missing_candidate_row".to_string(),
-            ));
         }
+    };
+    if !exists {
+        return Err(CassieError::Execution(
+            "fulltext fallback:missing_candidate_row".to_string(),
+        ));
     }
     Ok(())
 }
@@ -209,40 +219,58 @@ fn load_controlled_document_stats(
 ) -> Result<BTreeMap<String, PersistedFulltextDocumentStats>, CassieError> {
     let mut stats = BTreeMap::new();
     for id in ids {
-        context.controls.check_interruption()?;
-        let key = Midge::fulltext_document_stats_key(context.relation_id, context.index_id, &id);
-        let raw = context
-            .tx
-            .get(&key)
-            .map_err(CassieError::from)?
-            .ok_or_else(|| {
-                CassieError::Execution("fulltext fallback:missing-document-stats".to_string())
-            })?;
-        record_controlled_read(context.midge, context.controls)?;
-        grow_memory(memory, key.len().saturating_add(raw.len()))?;
-        grow_memory(
-            memory,
-            raw.len()
-                .saturating_mul(2)
-                .saturating_add(retained_string_bytes(&id)),
-        )?;
-        let document = codec::decode_document_stats(&raw)?;
-        grow_memory(
-            memory,
-            document
-                .term_positions
-                .values()
-                .map(|positions| {
-                    positions
-                        .len()
-                        .saturating_mul(std::mem::size_of::<u32>())
-                        .saturating_add(std::mem::size_of::<Vec<u32>>())
-                })
-                .fold(0usize, usize::saturating_add),
-        )?;
+        let document = load_controlled_document_stat(context, &id, memory, false)?;
         stats.insert(id, document);
     }
     Ok(stats)
+}
+
+fn load_controlled_document_stat(
+    context: &ControlledCandidateDocumentContext<'_>,
+    id: &str,
+    memory: &mut RequestMemoryReservation,
+    precharge: bool,
+) -> Result<PersistedFulltextDocumentStats, CassieError> {
+    context.controls.check_interruption()?;
+    let key = Midge::fulltext_document_stats_key(context.relation_id, context.index_id, id);
+    let raw = context
+        .tx
+        .get(&key)
+        .map_err(CassieError::from)?
+        .ok_or_else(|| {
+            CassieError::Execution("fulltext fallback:missing-document-stats".to_string())
+        })?;
+    record_controlled_read(context.midge, context.controls)?;
+    if precharge {
+        let expanded = codec::document_stat_decode_bytes(&raw)?;
+        grow_memory(
+            memory,
+            key.len().saturating_add(raw.len()).saturating_add(expanded),
+        )?;
+        return codec::decode_document_stats(&raw);
+    }
+    grow_memory(memory, key.len().saturating_add(raw.len()))?;
+    grow_memory(
+        memory,
+        raw.len()
+            .saturating_mul(2)
+            .saturating_add(retained_string_bytes(id)),
+    )?;
+    let document = codec::decode_document_stats(&raw)?;
+    grow_memory(
+        memory,
+        document
+            .term_positions
+            .values()
+            .map(|positions| {
+                positions
+                    .len()
+                    .saturating_mul(std::mem::size_of::<u32>())
+                    .saturating_add(std::mem::size_of::<Vec<u32>>())
+            })
+            .fold(0usize, usize::saturating_add),
+    )?;
+    Ok(document)
 }
 
 fn load_controlled_candidate_postings(

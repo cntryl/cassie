@@ -22,7 +22,7 @@ pub(super) enum PersistedSearchLoad {
     Exact(&'static str),
 }
 
-fn is_query_control_error(error: &cassie_runtime::CassieError) -> bool {
+pub(super) fn is_query_control_error(error: &cassie_runtime::CassieError) -> bool {
     matches!(
         error,
         cassie_runtime::CassieError::QueryCanceled
@@ -32,7 +32,7 @@ fn is_query_control_error(error: &cassie_runtime::CassieError) -> bool {
     )
 }
 
-fn persisted_fallback_reason(error: &cassie_runtime::CassieError) -> &'static str {
+pub(super) fn persisted_fallback_reason(error: &cassie_runtime::CassieError) -> &'static str {
     if error.to_string().contains("missing_candidate_row") {
         "missing_candidate_row"
     } else {

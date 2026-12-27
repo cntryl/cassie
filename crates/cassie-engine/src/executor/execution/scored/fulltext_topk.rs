@@ -201,6 +201,39 @@ fn try_execute_persisted_fulltext_top_k(
         std::slice::from_ref(&spec.text_field),
     )?;
     let analyzer = analyzer_for_search_field(&search_index_options, &spec.text_field);
+    if spec.query.syntax == cassie_search::query::SearchSyntax::Terms {
+        let terms = filter::prepare_query_terms_with_analyzer(&spec.query.text, &analyzer);
+        if terms.len() == 1 {
+            return execute_one_term(
+                cassie,
+                spec,
+                (&index.name, terms),
+                &search_index_options,
+                controls,
+                (started_at, adaptive),
+            );
+        }
+    }
+    execute_materialized_persisted_rank(
+        cassie,
+        spec,
+        (&index.name, &analyzer, &search_index_options),
+        controls,
+        (started_at, adaptive),
+    )
+}
+
+fn execute_materialized_persisted_rank(
+    cassie: &Cassie,
+    spec: &FulltextTopKSpec,
+    (index_name, analyzer, search_index_options): (
+        &str,
+        &crate::search::analyzer::AnalyzerConfig,
+        &super::FulltextIndexOptions,
+    ),
+    controls: &QueryExecutionControls,
+    measurement: (Instant, &vector_topk::AdaptiveCandidateDecision),
+) -> Result<PersistedFulltextTopK, QueryError> {
     let persisted_search::PersistedSearchCandidates {
         candidates,
         search,
@@ -208,9 +241,9 @@ fn try_execute_persisted_fulltext_top_k(
     } = match persisted_search::load_persisted_search_candidates(
         cassie,
         &spec.collection,
-        &index.name,
+        index_name,
         &spec.query,
-        &analyzer,
+        analyzer,
         controls,
     )? {
         persisted_search::PersistedSearchLoad::Ready(loaded) => *loaded,
@@ -239,8 +272,96 @@ fn try_execute_persisted_fulltext_top_k(
             controls.scored_candidate(QueryScoringTestBoundary::PersistedFulltext)?;
         }
     }
+    finish_persisted_rank(
+        cassie,
+        spec,
+        controls,
+        measurement,
+        top,
+        (
+            candidates.document_stats.len(),
+            candidates.posting_block_reads,
+        ),
+    )
+}
+
+fn execute_one_term(
+    cassie: &Cassie,
+    spec: &FulltextTopKSpec,
+    (index_name, terms): (&str, Vec<String>),
+    options: &super::FulltextIndexOptions,
+    controls: &QueryExecutionControls,
+    measurement: (Instant, &vector_topk::AdaptiveCandidateDecision),
+) -> Result<PersistedFulltextTopK, QueryError> {
+    use cassie_storage::adapter::QueryStorageRequest;
+
+    let term = terms[0].clone();
+    let _terms_memory = controls.reserve_query_memory(term.len().saturating_mul(2))?;
+    let search = filter::PreparedSearch::Terms(terms);
+    let mut context = None;
+    let mut top = None;
+    let result = cassie.midge.visit_fulltext_term_with_request(
+        &spec.collection,
+        index_name,
+        &term,
+        &controls.storage_request(),
+        |header, id, stats| {
+            let search_context = context.get_or_insert_with(|| {
+                filter::SearchContext::from_persisted_field_statistics(
+                    &spec.text_field,
+                    &filter::PersistedFieldStatistics {
+                        total_documents: header.total_documents,
+                        average_document_length: header.average_document_length,
+                        document_frequency: &header.document_frequency,
+                        field_boost: &options.field_boost,
+                        field_k1: &options.field_k1,
+                        field_b: &options.field_b,
+                        field_analyzer: &options.field_analyzer,
+                    },
+                )
+            });
+            let term_stats = search.persisted_stats(stats);
+            if let Some(score) =
+                search.evaluate(search_context, Some(&spec.text_field), &term_stats)
+            {
+                if top.is_none() {
+                    top = Some(memory::AccountedScoredCandidates::try_new(
+                        controls,
+                        spec.top_needed(),
+                    )?);
+                }
+                if let Some(top) = top.as_mut() {
+                    top.try_push(spec.top_needed(), -score, score, id)?;
+                }
+                controls.scored_candidate(QueryScoringTestBoundary::PersistedFulltext)?;
+            }
+            Ok(())
+        },
+    );
+    match result {
+        Ok(work) => {
+            let top = match top {
+                Some(top) => top,
+                None => memory::AccountedScoredCandidates::try_new(controls, spec.top_needed())?,
+            };
+            finish_persisted_rank(cassie, spec, controls, measurement, top, work)
+        }
+        Err(error) if persisted_search::is_query_control_error(&error) => Err(error.into()),
+        Err(error) => Ok(PersistedFulltextTopK::Exact(
+            persisted_search::persisted_fallback_reason(&error),
+        )),
+    }
+}
+
+fn finish_persisted_rank(
+    cassie: &Cassie,
+    spec: &FulltextTopKSpec,
+    controls: &QueryExecutionControls,
+    (started_at, adaptive): (Instant, &vector_topk::AdaptiveCandidateDecision),
+    top: memory::AccountedScoredCandidates,
+    (candidate_count, posting_block_reads): (usize, usize),
+) -> Result<PersistedFulltextTopK, QueryError> {
     let (top, _top_memory) = top.into_parts();
-    let candidate_count = candidates.document_stats.len();
     let output = scored_candidates_to_rows(
         top,
         spec.offset,
@@ -252,7 +373,7 @@ fn try_execute_persisted_fulltext_top_k(
     let (rows, output_memory) = output.into_parts();
     cassie
         .runtime
-        .record_fulltext_retrieval_diagnostics(candidates.posting_block_reads, 0);
+        .record_fulltext_retrieval_diagnostics(posting_block_reads, 0);
     let counts = (candidate_count, rows.len());
     record_top_k(cassie, controls, adaptive, started_at, counts);
     Ok(PersistedFulltextTopK::Selected {

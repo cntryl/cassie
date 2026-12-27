@@ -93,6 +93,43 @@ fn varint_len(value: usize) -> usize {
     usize::try_from(bits.div_ceil(7)).unwrap_or(usize::MAX)
 }
 
+/// Bound the expanded posting allocation before decoding prefix-compressed IDs.
+pub(super) fn posting_decode_bytes(bytes: &[u8]) -> Result<usize, CassieError> {
+    let mut cursor = Cursor::new(bytes);
+    cursor.expect(POSTINGS_MAGIC)?;
+    let count = cursor.read_usize()?;
+    let mut allocation = count
+        .checked_mul(std::mem::size_of::<PersistedFulltextPosting>())
+        .ok_or_else(accounting_overflow)?;
+    let mut previous = 0;
+    let mut max_id = 0;
+    for _ in 0..count {
+        let common = cursor.read_usize()?;
+        if common > previous {
+            return Err(CassieError::Parse(
+                "invalid fulltext posting prefix length".into(),
+            ));
+        }
+        previous = common
+            .checked_add(cursor.read_bytes()?.len())
+            .ok_or_else(accounting_overflow)?;
+        cursor.read_usize()?;
+        allocation = allocation
+            .checked_add(previous)
+            .ok_or_else(accounting_overflow)?;
+        max_id = max_id.max(previous);
+    }
+    cursor.finish()?;
+    // Previous ID, current reconstruction with growth capacity, and validator carry.
+    allocation
+        .checked_add(max_id.checked_mul(5).ok_or_else(accounting_overflow)?)
+        .ok_or_else(accounting_overflow)
+}
+
+fn accounting_overflow() -> CassieError {
+    CassieError::ResourceLimit("fulltext decode accounting overflow".into())
+}
+
 pub(super) fn decode_postings(bytes: &[u8]) -> Result<Vec<PersistedFulltextPosting>, CassieError> {
     let mut cursor = Cursor::new(bytes);
     cursor.expect(POSTINGS_MAGIC)?;
@@ -146,6 +183,25 @@ pub(super) fn encode_document_stats(stats: &PersistedFulltextDocumentStats) -> V
         }
     }
     out
+}
+
+/// Provision decoded positions, owned term keys and scorer term-count maps.
+pub(super) fn document_stat_decode_bytes(bytes: &[u8]) -> Result<usize, CassieError> {
+    let mut cursor = Cursor::new(bytes);
+    cursor.expect(DOCUMENT_MAGIC)?;
+    cursor.read_usize()?;
+    let terms = cursor.read_usize()?;
+    // Every position consumes at least one encoded byte. The per-term reserve
+    // covers map nodes and per-value structures, including scorer copies.
+    bytes
+        .len()
+        .checked_mul(8)
+        .and_then(|data| {
+            terms
+                .checked_mul(1024)
+                .and_then(|nodes| data.checked_add(nodes))
+        })
+        .ok_or_else(accounting_overflow)
 }
 
 pub(super) fn decode_document_stats(

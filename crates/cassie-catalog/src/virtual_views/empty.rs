@@ -347,6 +347,7 @@ fn carrier(name: &str, oid: u32) -> DataType {
         700 | 701 => DataType::Float,
         22 if name == "prattrs" => DataType::Array(Box::new(DataType::SmallInt)),
         1002 | 1009 => DataType::Array(Box::new(DataType::Text)),
+        1034 if name == "initprivs" => DataType::Array(Box::new(DataType::Text)),
         1028 => DataType::Array(Box::new(DataType::ObjectId(ObjectIdKind::Oid))),
         1005 => DataType::Array(Box::new(DataType::SmallInt)),
         24 if matches!(name, "castfunc" | "rngcanonical" | "rngsubdiff") => {

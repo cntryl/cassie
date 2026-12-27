@@ -51,18 +51,20 @@ fn assert_incremental_insert(keys: &str) {
     let _ = fixture.rows("INSERT INTO ev VALUES (4, 'a', 'x', '2026-01-01T00:20:00Z', 4)");
     let refreshes = counter("refreshes") - refreshes;
     let groups = counter("incremental_groups_recomputed") - groups;
-    let _ = fixture.rows("UPDATE ev SET amount = 20 WHERE id = 2");
+    let _ = fixture.rows("UPDATE ev SET amount = 20, at = '2026-01-01T00:30:00Z' WHERE id = 2");
     let _ = fixture.rows("DELETE FROM ev WHERE id = 3");
+    let incremental = totals(&fixture, keys, "");
+    let authoritative = totals(&fixture, keys, "WHERE id >= 0");
+    let _ = fixture.rows("REFRESH ROLLUP r");
 
     // Assert
-    assert!(
-        refreshes == 0 || groups == 1,
-        "one row recomputed the whole rollup over {keys}"
-    );
+    assert_eq!(groups, 1, "one row must recompute one group over {keys}");
     assert_eq!(
-        totals(&fixture, keys, ""),
-        totals(&fixture, keys, "WHERE id >= 0")
+        refreshes, 1,
+        "the incremental publication must be the only refresh over {keys}"
     );
+    assert_eq!(incremental, authoritative);
+    assert_eq!(incremental, totals(&fixture, keys, ""));
 }
 
 /// Refs #2052.

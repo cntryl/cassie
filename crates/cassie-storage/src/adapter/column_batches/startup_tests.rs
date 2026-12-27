@@ -361,6 +361,85 @@ fn should_remove_an_obsolete_revision_without_rebuilding_the_live_segment() {
 
 /// Refs #2041.
 #[test]
+fn should_bound_obsolete_cleanup_to_one_key_page_after_interrupted_publication() {
+    // Arrange
+    let fixture = Fixture::new(&["a", "b"]);
+    let rebuilds = fixture.rebuilds();
+    fixture.replace_first_segment(67, &[("a", "a"), ("b", "b")]);
+    let mut tx = fixture
+        .midge
+        .begin_data_rw_tx_for(&fixture.index.collection)
+        .unwrap();
+    for revision in 2..67 {
+        let key = Midge::column_batch_row_ids_key(fixture.relation, fixture.storage, 0, revision);
+        tx.put(key, b"obsolete".to_vec(), None).unwrap();
+    }
+    tx.commit(fixture.midge.write_options_buffered()).unwrap();
+
+    // Act
+    fixture.midge.reconcile_column_batch_indexes().unwrap();
+    let metrics = fixture.midge.column_batch_operational_metrics();
+    let last = Midge::column_batch_row_ids_key(fixture.relation, fixture.storage, 0, 66);
+    let current = Midge::column_batch_row_ids_key(fixture.relation, fixture.storage, 0, 67);
+
+    // Assert
+    assert_eq!(fixture.rebuilds(), rebuilds);
+    assert_eq!(metrics["startup_validation"]["peak_cleanup_keys"], 64);
+    assert_eq!(metrics["orphan_revisions_cleaned"], 67);
+    assert!(fixture
+        .midge
+        .raw_get(StorageFamily::Data, &last)
+        .unwrap()
+        .is_none());
+    assert!(fixture
+        .midge
+        .raw_get(StorageFamily::Data, &current)
+        .unwrap()
+        .is_some());
+}
+
+/// Refs #2041.
+#[test]
+fn should_leave_an_index_unused_when_its_collection_identity_changed() {
+    // Arrange
+    let fixture = Fixture::new(&["a", "b"]);
+    let rebuilds = fixture.rebuilds();
+    let collection = &fixture.index.collection;
+    let mut metadata = fixture
+        .midge
+        .collection_metadata(collection)
+        .unwrap()
+        .unwrap();
+    metadata.storage_id = fixture.relation + 1;
+    let key = crate::adapter::key_encoding::collection_metadata_key(collection);
+    fixture
+        .midge
+        .raw_put(
+            StorageFamily::Data,
+            &key,
+            &serde_json::to_vec(&metadata).unwrap(),
+        )
+        .unwrap();
+
+    // Act
+    fixture.midge.reconcile_column_batch_indexes().unwrap();
+    let unused = fixture
+        .midge
+        .unused_column_index_reason(&fixture.index)
+        .unwrap();
+    let metrics = fixture.midge.column_batch_operational_metrics();
+
+    // Assert
+    assert!(matches!(
+        unused,
+        Some(super::ColumnBatchScanFallbackReason::MaintenancePending)
+    ));
+    assert_eq!(metrics["startup_validation"]["rows_checked"], 0);
+    assert_eq!(fixture.rebuilds(), rebuilds);
+}
+
+/// Refs #2041.
+#[test]
 fn should_leave_a_column_index_unused_if_the_authoritative_row_cannot_be_repaired() {
     // Arrange
     let fixture = Fixture::new(&["a", "b"]);

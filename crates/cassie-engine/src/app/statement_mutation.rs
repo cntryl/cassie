@@ -23,6 +23,7 @@ mod retry_policy_tests;
 
 #[path = "statement_mutation_maintenance.rs"]
 mod maintenance;
+pub(super) use maintenance::DeferredRollupRefresh;
 
 #[path = "statement_mutation/write_operations.rs"]
 mod write_operations;
@@ -405,7 +406,7 @@ impl Cassie {
             .expect("provided or fallback query controls");
         for collection in committed.changed_collections {
             let result = self.finish_committed_collection(
-                &collection,
+                collection,
                 controls,
                 committed.copy_finish,
                 committed.replayable_local_buffered,

@@ -39,7 +39,7 @@ impl Cassie {
             .catalog
             .get_schema(collection)
             .map_or_else(|| collection.to_string(), |schema| schema.collection);
-        let rollups = self.catalog.list_rollups_for_source(&collection);
+        let rollups = self.rollups_for_source(&collection);
         if !rollups.is_empty() {
             options.record_rollup_maintenance_debt = true;
             let mut fields = BTreeSet::new();

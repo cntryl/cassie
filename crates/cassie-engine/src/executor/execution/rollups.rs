@@ -44,6 +44,25 @@ use publication::{ensure_source_generation, publish_rollup_rows};
 #[path = "rollup_payload.rs"]
 mod rollup_payload;
 
+impl Cassie {
+    /// Resolves source ownership across the embedded catalog and Midge names.
+    pub(crate) fn rollups_for_source(&self, source: &str) -> Vec<RollupMeta> {
+        if self.database_catalog_enforced() {
+            return self.catalog.list_rollups_for_source(source);
+        }
+        let source = self.midge.canonical_collection_name(source);
+        self.catalog
+            .list_rollups()
+            .into_iter()
+            .filter(|rollup| {
+                self.midge
+                    .canonical_collection_name(&rollup.source_collection)
+                    == source
+            })
+            .collect()
+    }
+}
+
 pub(super) fn create_rollup(
     cassie: &Cassie,
     statement: &crate::sql::ast::CreateRollupStatement,
@@ -236,7 +255,7 @@ pub(super) fn refresh_rollups_for_source(
     controls: &QueryExecutionControls,
     replayable_local_buffered: bool,
 ) -> Result<(), QueryError> {
-    let rollups = cassie.catalog.list_rollups_for_source(source);
+    let rollups = cassie.rollups_for_source(source);
     let source_read = (!rollups.is_empty())
         .then(|| cassie.midge.begin_rollup_source_read(source))
         .transpose()?;

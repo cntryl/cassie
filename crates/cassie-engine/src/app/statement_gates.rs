@@ -11,10 +11,10 @@ use cassie_storage::adapter::QueryStorageRequest;
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use super::Cassie;
+use super::{statement_mutation::DeferredRollupRefresh, Cassie};
 
 thread_local! {
-    static HELD: RefCell<Option<HeldGates>> = const { RefCell::new(None) };
+    static HELD: RefCell<Vec<HeldGates>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Proof local to the synchronous operation inside the outer write gates.
@@ -25,18 +25,40 @@ struct HeldGates {
     revision: u64,
     collections: Vec<String>,
     needs_embeddings: bool,
+    deferred_rollups: Vec<DeferredRollupRefresh>,
 }
 
-struct RestoreGates(Option<HeldGates>);
+struct RestoreGates<'a>(&'a mut Vec<DeferredRollupRefresh>);
 
-impl Drop for RestoreGates {
+impl Drop for RestoreGates<'_> {
     fn drop(&mut self) {
-        HELD.with(|held| *held.borrow_mut() = self.0.take());
+        HELD.with(|held| {
+            let mut held = held.borrow_mut();
+            let mut finished = held.pop().expect("installed statement gates");
+            if finished.deferred_rollups.is_empty() {
+                return;
+            }
+            if let Some(parent) = held
+                .iter_mut()
+                .rev()
+                .find(|owner| Arc::ptr_eq(&owner.midge, &finished.midge))
+            {
+                parent
+                    .deferred_rollups
+                    .append(&mut finished.deferred_rollups);
+            } else {
+                self.0.append(&mut finished.deferred_rollups);
+            }
+        });
     }
 }
 
 impl Cassie {
-    fn enter_statement_gates(&self, gates: &StatementGates) -> RestoreGates {
+    fn enter_statement_gates<'a>(
+        &self,
+        gates: &StatementGates,
+        deferred: &'a mut Vec<DeferredRollupRefresh>,
+    ) -> RestoreGates<'a> {
         let held = HeldGates {
             midge: Arc::clone(&self.midge),
             catalog: self.catalog.clone(),
@@ -48,8 +70,10 @@ impl Cassie {
                     .iter()
                     .any(|index| index.source_field != index.field)
             }),
+            deferred_rollups: Vec::new(),
         };
-        RestoreGates(HELD.with(|current| current.replace(Some(held))))
+        HELD.with(|current| current.borrow_mut().push(held));
+        RestoreGates(deferred)
     }
 
     /// Reuse the statement's conclusions only under the same catalog, storage
@@ -57,12 +81,33 @@ impl Cassie {
     pub(super) fn held_write_gates(&self, collection: &str) -> Option<bool> {
         HELD.with(|current| {
             let current = current.borrow();
-            let held = current.as_ref()?;
+            let held = current.last()?;
             (Arc::ptr_eq(&self.midge, &held.midge)
                 && self.catalog.shares_state_with(&held.catalog)
                 && self.catalog.binding_revision() == held.revision
                 && held.collections.iter().any(|table| table == collection))
             .then_some(held.needs_embeddings)
+        })
+    }
+
+    /// Retains acknowledged rollup work until the outermost gate for this store releases.
+    /// A caller outside a statement gate can run the receipt immediately.
+    pub(super) fn defer_rollup_refresh(
+        &self,
+        refresh: DeferredRollupRefresh,
+    ) -> Option<DeferredRollupRefresh> {
+        HELD.with(|held| {
+            if let Some(owner) = held
+                .borrow_mut()
+                .iter_mut()
+                .rev()
+                .find(|owner| Arc::ptr_eq(&owner.midge, &self.midge))
+            {
+                owner.deferred_rollups.push(refresh);
+                None
+            } else {
+                Some(refresh)
+            }
         })
     }
 
@@ -78,16 +123,20 @@ impl Cassie {
         let mut operation = Some(operation);
         loop {
             let gates = self.statement_gates(&tables);
+            let mut deferred = Vec::new();
             let done = self.midge.with_transaction_write_gates(
                 &gates.collections,
                 gates.referential,
                 &controls.storage_request(),
                 || {
-                    self.run_if_current(&gates, &tables, &mut operation)
+                    self.run_if_current(&gates, &tables, &mut operation, &mut deferred)
                         .transpose()
                 },
-            )?;
-            if let Some(done) = done {
+            );
+            for refresh in deferred {
+                refresh.finish();
+            }
+            if let Some(done) = done? {
                 return Ok(done);
             }
         }
@@ -106,13 +155,17 @@ impl Cassie {
         let mut operation = Some(operation);
         loop {
             let gates = self.statement_gates(tables);
-            let run = || self.run_if_current(&gates, tables, &mut operation);
+            let mut deferred = Vec::new();
+            let run = || self.run_if_current(&gates, tables, &mut operation, &mut deferred);
             let done = if gates.referential {
                 self.midge
                     .with_collection_write_gates(&gates.collections, run)
             } else {
                 self.midge.with_collection_gates(&gates.collections, run)
             };
+            for refresh in deferred {
+                refresh.finish();
+            }
             if let Some(done) = done {
                 return done;
             }
@@ -145,6 +198,7 @@ impl Cassie {
         gates: &StatementGates,
         tables: impl Fn() -> Vec<String>,
         operation: &mut Option<impl FnOnce() -> T>,
+        deferred: &mut Vec<DeferredRollupRefresh>,
     ) -> Option<T> {
         if self.catalog.version() != gates.version {
             let current = self.statement_gates(tables);
@@ -153,7 +207,7 @@ impl Cassie {
                 return None;
             }
         }
-        let _held = self.enter_statement_gates(gates);
+        let _held = self.enter_statement_gates(gates, deferred);
         operation.take().map(|operation| operation())
     }
 }

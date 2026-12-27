@@ -100,6 +100,7 @@ fn should_retain_every_existing_virtual_schema_name() {
         "pg_catalog.pg_locks",
         "pg_catalog.pg_rewrite",
         "pg_catalog.pg_stat_all_tables",
+        "pg_catalog.pg_user",
         "pg_catalog.pg_stat_database",
         "pg_catalog.pg_stat_sys_tables",
         "pg_catalog.pg_stat_user_tables",

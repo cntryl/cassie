@@ -128,3 +128,47 @@ fn role_row(role: RoleMeta) -> VirtualRow {
         bool_value("rolbypassrls", role.is_admin),
     ]
 }
+
+/// `pg_user`: the roles that can log in, under the names that clients of older
+/// versions read.
+pub(in crate::catalog) fn user_schema() -> Vec<(String, DataType)> {
+    let timestamp = DataType::Extended(ExtendedType::TimestampTz { precision: None });
+    vec![
+        ("usename".to_owned(), DataType::Name),
+        oid("usesysid"),
+        bool("usecreatedb"),
+        bool("usesuper"),
+        bool("userepl"),
+        bool("usebypassrls"),
+        text("passwd"),
+        ("valuntil".to_owned(), timestamp),
+        (
+            "useconfig".to_owned(),
+            DataType::Array(Box::new(DataType::Text)),
+        ),
+    ]
+}
+
+pub(in crate::catalog) fn user_rows(catalog: &Catalog) -> Vec<VirtualRow> {
+    let roles = catalog.list_roles().into_iter();
+    roles
+        .filter(|role| role.can_login)
+        .map(|role| {
+            let role_oid = crate::catalog::object_identity::catalog_role_oid(&role);
+            vec![
+                string("usename", role.name),
+                (
+                    "usesysid".into(),
+                    role_oid.map_or(Value::Null, |oid| Value::Int64(i64::from(oid))),
+                ),
+                bool_value("usecreatedb", role.is_admin),
+                bool_value("usesuper", role.is_admin),
+                bool_value("userepl", false),
+                bool_value("usebypassrls", role.is_admin),
+                string("passwd", "********"),
+                ("valuntil".into(), Value::Null),
+                ("useconfig".into(), Value::Null),
+            ]
+        })
+        .collect()
+}

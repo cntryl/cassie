@@ -22,6 +22,7 @@ use crate::types::{DataType, Value};
 
 const CONSTRAINT_COLUMNS: &str = "information_schema.constraint_column_usage";
 const REWRITE: &str = "pg_catalog.pg_rewrite";
+const USER: &str = "pg_catalog.pg_user";
 /// PostgreSQL's limit for the length of a value in bytes, when a type has none.
 const UNLIMITED_OCTETS: i64 = 1 << 30;
 
@@ -42,6 +43,7 @@ pub(super) fn schema(name: &str) -> Option<Vec<(String, DataType)>> {
             .to_vec(),
         ),
         REWRITE => Some(statistics::rewrite_schema()),
+        USER => Some(virtual_views_pg::account_catalogs::user_schema()),
         keywords::RELATION => Some(keywords::schema()),
         _ => statistics::schema(name),
     }
@@ -70,6 +72,7 @@ impl View<'_> {
         Some(match self.name {
             CONSTRAINT_COLUMNS => self.constraint_columns(),
             REWRITE => Ok(self.rewrite_rules()),
+            USER => Ok(virtual_views_pg::account_catalogs::user_rows(self.catalog)),
             keywords::RELATION => Ok(keywords::rows()),
             // Cassie takes no locks that a session could see here.
             "pg_catalog.pg_locks" => Ok(Vec::new()),

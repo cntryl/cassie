@@ -148,6 +148,8 @@ pub struct DocumentWriteBatchReport {
     pub row_delta: i64,
     pub stats: crate::operation_stats::ProjectionWriteStats,
     pub data_epoch: Option<u64>,
+    /// Generation advanced by this collection's acknowledged source write.
+    pub collection_generation: Option<u64>,
     pub rollup_changes: RollupSourceChangeReport,
     /// The owning batch was confirmed by a native local buffered commit.
     /// Staged overlays and suppressed publications never set this receipt.

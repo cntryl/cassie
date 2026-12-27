@@ -189,6 +189,7 @@ impl Midge {
                 )));
             };
             report.data_epoch = epoch;
+            report.collection_generation = generations.get(collection).copied();
             report.native_buffered_commit = native_buffered_commit;
             report.stats.batch_flushes = report.stats.batch_flushes.saturating_add(1);
         }

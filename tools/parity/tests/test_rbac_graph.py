@@ -1,5 +1,9 @@
 """Controls for the relational and graph RBAC correctness supplement."""
 
+from decimal import Decimal
+import json
+from pathlib import Path
+import tempfile
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -45,3 +49,26 @@ class RbacGraphTests(TestCase):
         self.assertEqual(report["setup"]["graph"]["status"], "setup_error")
         self.assertEqual(report["cases"]["permission_granted"]["arms"]["graph"]["status"], "not_run")
         self.assertEqual(report["cases"]["permission_granted"]["arms"]["relational"]["status"], "pass")
+
+
+    def test_writes_mismatched_values_outside_the_json_native_types(self):
+        mismatch = {"pass": False, "cases": {"permission_granted": {"arms": {
+            "graph": {"status": "mismatch", "rows": [(Decimal("1.25"), "grant")]},
+        }}}}
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "graph.json"
+            with (
+                patch("sys.argv", ["rbac_graph", "--cassie-image", "image", "--output", str(report)]),
+                patch.object(rbac_graph, "git", return_value="revision"),
+                patch.object(rbac_graph, "docker", return_value=(
+                    '[{"Id":"image-id","Config":{},"Architecture":"arm64"}]'
+                )),
+                patch.object(rbac_graph, "start"),
+                patch.object(rbac_graph, "check", return_value=mismatch),
+            ):
+                result = rbac_graph.main()
+            receipt = json.loads(report.read_text())
+
+        self.assertEqual(result, 1)
+        self.assertEqual(receipt["cases"]["permission_granted"]["arms"]["graph"]["rows"],
+                         [["1.25", "grant"]])

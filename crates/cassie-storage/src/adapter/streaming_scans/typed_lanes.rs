@@ -206,7 +206,7 @@ impl MidgeRowCursor {
             rows += page_rows;
             let text = lanes
                 .iter()
-                .map(lane_proof::LaneBuilder::text_bytes)
+                .map(lane_proof::LaneBuilder::variable_bytes)
                 .try_fold(0usize, add)?;
             if let Some(grow) = text.checked_sub(memory.bytes().saturating_sub(bytes)) {
                 memory.try_grow(grow).map_err(CassieError::from)?;

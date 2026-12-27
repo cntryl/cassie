@@ -154,7 +154,8 @@ fn should_leave_a_named_row_without_a_lane_proof_to_the_document_reader() {
     let _guard = query_scan_control_test_guard();
     let midge = fixture(CollectionStorageMode::RowStore);
     seed(&midge);
-    put(&midge, "c", json!({"note": "no quantity"}));
+    let unordered = json!({"qty": 9, "note": "unordered"});
+    super::put_unordered(&midge, TABLE, "c", &unordered);
     let owner = TestRequest::default();
     let request = owner.context();
     let mut source = cursor(&midge);
@@ -182,10 +183,7 @@ fn should_leave_a_named_row_without_a_lane_proof_to_the_document_reader() {
     assert_eq!(quantities(&head), [1]);
     assert!(declined);
     assert_eq!(document[0].id(), "c");
-    assert_eq!(
-        document[0].document().payload,
-        json!({"note": "no quantity"})
-    );
+    assert_eq!(document[0].document().payload, unordered);
     assert_eq!(quantities(&tail), [4]);
 }
 

@@ -193,7 +193,7 @@ impl MidgeRowCursor {
         }
         let text = lanes
             .iter()
-            .map(lane_proof::LaneBuilder::text_bytes)
+            .map(lane_proof::LaneBuilder::variable_bytes)
             .try_fold(0usize, add)?;
         memory.try_grow(text)?;
         Ok((LanePage::new(names, lanes, rows, memory), consumed))

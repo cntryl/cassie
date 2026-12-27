@@ -7,9 +7,9 @@ use crate::types::{DataType, Value};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, mul};
 
-/// A DATE column from its stored text lanes, converted exactly as the
-/// document path converts each stored string.
-pub(super) fn date_column(
+/// A column whose values are stored as text, such as DATE or UUID, converted
+/// exactly as the document path converts each stored string.
+pub(super) fn text_column(
     controls: &QueryExecutionControls,
     data_type: &DataType,
     raw: &RawLanes,
@@ -20,9 +20,7 @@ pub(super) fn date_column(
         validity,
     } = raw
     else {
-        return Err(QueryError::General(
-            "DATE lane is not stored text".to_owned(),
-        ));
+        return Err(QueryError::General("lane is not stored text".to_owned()));
     };
     let rows = offsets.len().saturating_sub(1);
     let _memory =

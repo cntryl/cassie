@@ -3,7 +3,7 @@
 //! consuming that row.
 
 use cassie_core::types::lanes::{LaneValidity, RawLanes};
-use cassie_core::types::{DataType, FieldSchema, Schema};
+use cassie_core::types::{DataType, ExtendedType, FieldSchema, Schema, Value};
 use serde_json::json;
 
 use crate::adapter::request_test_support::TestRequest;
@@ -25,6 +25,7 @@ fn fixture() -> Midge {
         ("born", DataType::Date),
         ("total", DataType::BigInt),
         ("price", DataType::Float),
+        ("extra", DataType::Jsonb),
     ]
     .into_iter()
     .map(|(name, data_type)| FieldSchema {
@@ -92,6 +93,12 @@ fn lane_json(lanes: &RawLanes, lane: usize) -> serde_json::Value {
             offsets,
             validity,
         } if is_valid(validity, lane) => json!(&bytes[offsets[lane]..offsets[lane + 1]]),
+        RawLanes::F64 { values, validity } if is_valid(validity, lane) => json!(values[lane]),
+        RawLanes::Values(values) => match &values[lane] {
+            Value::Typed(value) => value.to_json(),
+            Value::Null => json!(null),
+            other => panic!("not a typed value: {other:?}"),
+        },
         _ => serde_json::Value::Null,
     }
 }
@@ -153,7 +160,7 @@ fn should_decode_every_nullable_lane_carrier_like_the_document_cursor() {
     for (id, row) in &rows {
         put(&midge, id, row.clone());
     }
-    let selected = ["day", "note", "flag", "born", "total"];
+    let selected = ["day", "note", "flag", "born", "total", "price"];
     let owner = TestRequest::default();
     let request = owner.context();
     let mut documents = cursor(&midge, &selected);
@@ -188,7 +195,7 @@ fn should_decode_every_nullable_lane_carrier_like_the_document_cursor() {
 }
 
 #[test]
-fn should_leave_a_row_missing_a_field_for_the_document_cursor() {
+fn should_leave_a_row_with_an_unordered_directory_to_the_document_cursor() {
     // Arrange
     let _guard = query_scan_control_test_guard();
     let midge = fixture();
@@ -197,7 +204,7 @@ fn should_leave_a_row_missing_a_field_for_the_document_cursor() {
         "a",
         json!({"day": 1, "qty": 10, "note": "x", "flag": true, "born": "2025-01-01", "total": 1, "price": 1.0}),
     );
-    put(&midge, "b", json!({"qty": 20}));
+    super::put_unordered(&midge, TABLE, "b", &json!({"day": 2, "qty": 20}));
     put(
         &midge,
         "c",
@@ -229,7 +236,10 @@ fn should_leave_a_row_missing_a_field_for_the_document_cursor() {
     assert_eq!((head.rows(), lane(&head, "day")), (1, &[1][..]));
     assert!(declined);
     assert_eq!(partial_row[0].id(), "b");
-    assert_eq!(partial_row[0].document().payload, json!({"qty": 20}));
+    assert_eq!(
+        partial_row[0].document().payload,
+        json!({"day": 2, "qty": 20})
+    );
     assert_eq!((tail.rows(), lane(&tail, "qty")), (1, &[30][..]));
 }
 
@@ -241,11 +251,11 @@ fn should_decline_selections_with_a_field_that_has_no_lane_carrier() {
     put(
         &midge,
         "a",
-        json!({"day": 1, "qty": 10, "note": "x", "flag": true, "born": "2025-01-01", "total": 1, "price": 2.5}),
+        json!({"day": 1, "qty": 10, "note": "x", "flag": true, "born": "2025-01-01", "total": 1, "price": 2.5, "extra": {"k": 1}}),
     );
     let owner = TestRequest::default();
     let request = owner.context();
-    let mut source = cursor(&midge, &["day", "price"]);
+    let mut source = cursor(&midge, &["day", "extra"]);
 
     // Act
     let declined = source
@@ -262,7 +272,7 @@ fn should_decline_selections_with_a_field_that_has_no_lane_carrier() {
     assert_eq!(document.len(), 1);
     assert_eq!(
         document[0].document().payload,
-        json!({"day": 1, "price": 2.5})
+        json!({"day": 1, "extra": {"k": 1}})
     );
 }
 
@@ -342,7 +352,7 @@ fn should_drop_the_null_of_a_row_left_for_the_document_cursor() {
         "a",
         json!({"day": 1, "qty": 10, "note": "x", "flag": true, "born": "2025-01-01", "total": 1, "price": 1.0}),
     );
-    put(&midge, "b", json!({"day": null}));
+    super::put_unordered(&midge, TABLE, "b", &json!({"day": null, "qty": 20}));
     let owner = TestRequest::default();
     let request = owner.context();
     let mut source = cursor(&midge, &["day", "qty"]);
@@ -361,4 +371,98 @@ fn should_drop_the_null_of_a_row_left_for_the_document_cursor() {
     assert_eq!((head.rows(), lane(&head, "day")), (1, &[1][..]));
     assert_eq!(lane(&head, "qty"), [10]);
     assert_eq!(partial_row[0].id(), "b");
+}
+
+/// Rows of four schema versions, one of them without most of its columns.
+fn table_with_history() -> Midge {
+    let midge = Midge::new_in_memory("postgres").expect("memory fixture");
+    midge.ensure_families_ready().expect("families");
+    let field = |name: &str, data_type: DataType| FieldSchema {
+        name: name.to_owned(),
+        data_type,
+        nullable: true,
+    };
+    let numeric = ExtendedType::from_sql_name("numeric").expect("numeric");
+    let real = ExtendedType::from_sql_name("real").expect("real");
+    let instant = ExtendedType::from_sql_name("timestamptz").expect("timestamptz");
+    let fields = vec![
+        field("n", DataType::Extended(numeric)),
+        field("gone", DataType::Text),
+        field("r", DataType::Extended(real)),
+        field("at", DataType::Extended(instant)),
+        field("code", DataType::Varchar { length: Some(4) }),
+        field("key", DataType::Uuid),
+        field("clock", DataType::Time),
+        field("local", DataType::Timestamp),
+        field("f", DataType::Float),
+    ];
+    midge
+        .create_collection(TABLE, Schema { fields })
+        .expect("table");
+    let key = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    let full = json!({"n": "1.50", "gone": "x", "r": 0.1, "at": "2026-01-01 00:00:00.000001+00",
+        "code": "ab", "key": key, "clock": "23:59:59.5", "local": "2026-12-31 01:02:03", "f": -0.5});
+    let nulls = json!({"n": null, "gone": null, "r": null, "at": null, "code": null, "key": null,
+        "clock": null, "local": null, "f": null});
+    put(&midge, "a", full);
+    put(&midge, "b", nulls);
+    midge
+        .alter_collection_drop_column(TABLE, "gone")
+        .expect("drop");
+    put(&midge, "c", json!({"n": "-7", "code": "cd", "f": 2.0}));
+    midge
+        .alter_collection_rename_column(TABLE, "code", "label")
+        .expect("rename");
+    put(
+        &midge,
+        "d",
+        json!({"n": "0.000", "label": "ef", "key": key}),
+    );
+    midge
+        .alter_collection_add_column(TABLE, field("late", DataType::BigInt))
+        .expect("add");
+    put(
+        &midge,
+        "e",
+        json!({"n": "12345678901234567890.5", "label": "", "late": 5}),
+    );
+    midge
+}
+
+/// Refs #1870.
+#[test]
+fn should_decode_rows_of_every_schema_version_like_the_document_cursor() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let midge = table_with_history();
+    let selected = [
+        "n", "r", "at", "label", "key", "clock", "local", "f", "late",
+    ];
+    let owner = TestRequest::default();
+    let request = owner.context();
+    let documents = cursor(&midge, &selected)
+        .try_next_typed_documents(&midge, 10, &request)
+        .expect("documents")
+        .expect("typed documents")
+        .iter()
+        .map(|row| row.document().payload.clone())
+        .collect::<Vec<_>>();
+
+    // Act
+    let page = cursor(&midge, &selected)
+        .try_next_lanes(&midge, 10, &request)
+        .expect("read")
+        .expect("eligible");
+
+    // Assert
+    assert_eq!((page.rows(), documents.len()), (5, 5));
+    for (lane, document) in documents.iter().enumerate() {
+        for field in selected {
+            assert_eq!(
+                lane_json(raw(&page, field), lane),
+                document.get(field).cloned().unwrap_or_default(),
+                "{field}, lane {lane}"
+            );
+        }
+    }
 }

@@ -29,6 +29,25 @@ impl PlanText {
         &self.value
     }
 
+    /// Replaces the first occurrence of `from`.
+    pub(super) fn try_replace(
+        &mut self,
+        controls: &QueryExecutionControls,
+        from: &str,
+        to: &str,
+    ) -> Result<(), CassieError> {
+        let Value::String(original) = &self.value else {
+            unreachable!("plan text is a string")
+        };
+        let Some((head, tail)) = original.split_once(from) else {
+            return Ok(());
+        };
+        *self = Self::try_build(controls, |allocation| {
+            allocation.format(format_args!("{head}{to}{tail}"))
+        })?;
+        Ok(())
+    }
+
     pub(crate) fn try_append(
         &mut self,
         controls: &QueryExecutionControls,

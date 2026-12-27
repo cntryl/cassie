@@ -24,11 +24,23 @@ pub struct OrderedPage {
     pub fallback: &'static str,
 }
 
+/// How the filtered reads of one table found their rows.
+#[derive(Clone, Debug)]
+struct RowChoice {
+    table: String,
+    /// Rows that indexes named, over all reads that used them.
+    named_rows: usize,
+    named: bool,
+    /// A read for which the indexes named too many rows, or none could.
+    whole_table: bool,
+}
+
 #[derive(Debug, Default)]
 struct OrderedReadObservation {
     join: Option<OrderedJoinCounts>,
     proof: Option<(usize, &'static str)>,
     page: Option<OrderedPage>,
+    row_choices: Vec<RowChoice>,
     column_vector_top_k: bool,
     hybrid_fallback: Option<&'static str>,
 }
@@ -141,6 +153,52 @@ impl StatementControlState {
                 page.fallback = fallback;
             }
         }
+    }
+
+    /// Records, for `EXPLAIN ANALYZE`, whether a filtered read of `table` reads
+    /// only the `named` rows or the whole table.
+    pub fn record_row_choice(&self, table: &str, named: Option<usize>) {
+        let Some(slot) = &self.ordered_join else {
+            return;
+        };
+        let choices = &mut slot.lock().row_choices;
+        let at = choices.iter().position(|choice| choice.table == table);
+        let at = at.unwrap_or_else(|| {
+            choices.push(RowChoice {
+                table: table.to_owned(),
+                named_rows: 0,
+                named: false,
+                whole_table: false,
+            });
+            choices.len() - 1
+        });
+        let choice = &mut choices[at];
+        choice.named |= named.is_some();
+        choice.whole_table |= named.is_none();
+        choice.named_rows = choice.named_rows.saturating_add(named.unwrap_or_default());
+    }
+
+    /// Whether every filtered read of `table` read only rows that indexes named.
+    #[must_use]
+    pub fn read_named_rows_only(&self, table: &str) -> bool {
+        self.ordered_join.as_ref().is_some_and(|slot| {
+            slot.lock()
+                .row_choices
+                .iter()
+                .any(|choice| choice.table == table && choice.named && !choice.whole_table)
+        })
+    }
+
+    /// The rows that indexes named for all reads of the statement.
+    #[must_use]
+    pub fn named_rows(&self) -> usize {
+        self.ordered_join.as_ref().map_or(0, |slot| {
+            let slot = slot.lock();
+            slot.row_choices
+                .iter()
+                .map(|choice| choice.named_rows)
+                .sum()
+        })
     }
 
     #[must_use]

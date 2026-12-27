@@ -114,6 +114,67 @@ fn should_end_the_worker_wait_with_the_statement_timeout() {
     assert_eq!(outcome(&admission.worker), "refused 57014");
 }
 
+/// Refs #1874
+#[test]
+fn should_restore_worker_capacity_when_an_assigned_write_is_canceled() {
+    use std::future::{poll_fn, Future};
+    use std::pin::pin;
+    use std::task::Poll;
+
+    // Arrange
+    let (cassie, session, held) =
+        fixture(&["CREATE TABLE canceled_admission (id INT PRIMARY KEY)"]);
+    let operation = session.with_new_wire_operation();
+    let sql = "INSERT INTO canceled_admission VALUES (1)";
+    let parsed = crate::sql::parse_statement(sql).expect("insert");
+    let cancellation = QueryCancellationHandle::new();
+
+    // Act
+    let admission = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(async {
+            let mut waiting = pin!(cassie.prepare_pgwire_query_admission(
+                &operation,
+                &parsed.statement,
+                &cancellation,
+            ));
+            assert!(
+                poll_fn(|context| Poll::Ready(waiting.as_mut().poll(context)))
+                    .await
+                    .is_pending()
+            );
+            assert_eq!(cassie.runtime.queued_statement_count(), 1);
+            drop(held);
+            tokio::time::timeout(Duration::from_secs(5), waiting)
+                .await
+                .expect("released worker becomes available")
+                .expect("typed admission decision")
+        });
+    assert!(matches!(
+        &admission.worker,
+        PgwireWorkerAdmission::Reserved(_)
+    ));
+    assert!(cassie.runtime.try_begin_running_query().is_none());
+    cancellation.cancel();
+    let result = cassie.execute_admitted_pgwire_sql_retaining_controls(
+        &operation,
+        (sql, sql),
+        (&cancellation, Some(admission)),
+    );
+    let observer = cassie.create_session("root", None);
+    let observed = cassie
+        .execute_sql(&observer, "SELECT id FROM canceled_admission", vec![])
+        .expect("the next independent query can acquire the worker");
+
+    // Assert
+    assert!(matches!(result, Err(CassieError::QueryCanceled)));
+    assert!(observed.rows().is_empty());
+    assert_eq!(cassie.runtime.queued_statement_count(), 0);
+    assert_eq!(cassie.runtime.snapshot().runtime.running_queries, 0);
+}
+
 /// Refs #2070
 #[cfg(feature = "replay-benchmark-observation")]
 #[test]

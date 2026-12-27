@@ -1,7 +1,7 @@
-//! What a client receives when the server stops while its statement runs.
+//! What a client receives when the server stops while its statement is active.
 
 use crate::support_pgwire as wire;
-use crate::support_waiting_sessions::{answered, limited_cassie};
+use crate::support_waiting_sessions::{answered, limited_cassie, reaches};
 use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
 use cassie::shutdown::Shutdown;
@@ -100,6 +100,64 @@ fn messages(mut bytes: &[u8]) -> Vec<String> {
         bytes = rest;
     }
     messages
+}
+
+/// Refs #1874
+#[test]
+fn should_remove_a_queued_write_when_the_server_stops_before_a_worker_is_free() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(async {
+            // Arrange
+            let cassie = Arc::new(limited_cassie(1));
+            execute(&cassie, "CREATE TABLE stopped (id INT PRIMARY KEY)");
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind listener");
+            let address = listener.local_addr().expect("listener address");
+            let shutdown = Arc::new(Shutdown::new());
+            let server = tokio::spawn(cassie::pgwire::server::run_with_listener_and_shutdown(
+                listener,
+                Arc::clone(&cassie),
+                crate::support_sql::with_test_root_password(CassieRuntimeConfig::default()),
+                Arc::clone(&shutdown),
+            ));
+            let mut socket = TcpStream::connect(address).await.expect("connect");
+            let (mut reader, mut writer) = socket.split();
+            answered("startup", wire::complete_startup(&mut reader, &mut writer)).await;
+            let runtime = cassie.runtime();
+            let held = runtime.try_begin_running_query().expect("sole worker");
+
+            // Act
+            wire::write_frames(
+                &mut writer,
+                vec![wire::simple_query_frame("INSERT INTO stopped VALUES (1)")],
+            )
+            .await;
+            assert!(reaches(|| runtime.queued_statement_count() == 1).await);
+            shutdown.request();
+            let mut bytes = Vec::new();
+            answered("the queued session", reader.read_to_end(&mut bytes))
+                .await
+                .expect("the server closes the connection");
+            answered("the server", server)
+                .await
+                .expect("server task")
+                .expect("graceful stop while capacity remains held");
+            let queued_after_stop = runtime.queued_statement_count();
+            let workers_after_stop = runtime.snapshot().runtime.running_queries;
+            drop(held);
+            let stored = execute(&cassie, "SELECT id FROM stopped");
+
+            // Assert
+            assert_eq!(messages(&bytes), ["57014", "Z", "57P01"]);
+            assert_eq!(queued_after_stop, 0);
+            assert_eq!(workers_after_stop, 1, "only the independent worker remains");
+            assert!(stored.is_empty());
+            assert_eq!(runtime.snapshot().runtime.running_queries, 0);
+        });
 }
 
 /// Refs #2446.

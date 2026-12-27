@@ -323,11 +323,14 @@ pub(super) fn pg_attribute(
     catalog: &Catalog,
     midge: &Midge,
     current_database: Option<&str>,
+    attribute_oid: Option<i64>,
 ) -> Result<Vec<VirtualRow>, cassie_runtime::CassieError> {
     let mut rows = Vec::new();
+    let selected = |name: &str| attribute_oid.is_none_or(|oid| relation_oid(catalog, name) == oid);
     for collection in catalog.list_table_collections_canonical() {
-        if current_database
-            .is_some_and(|database| !relation_belongs_to_database(&collection.name, database))
+        if !selected(&collection.name)
+            || current_database
+                .is_some_and(|database| !relation_belongs_to_database(&collection.name, database))
         {
             continue;
         }
@@ -365,8 +368,9 @@ pub(super) fn pg_attribute(
         }
     }
     for view in catalog.list_views() {
-        if current_database
-            .is_some_and(|database| !relation_belongs_to_database(&view.name, database))
+        if !selected(&view.name)
+            || current_database
+                .is_some_and(|database| !relation_belongs_to_database(&view.name, database))
         {
             continue;
         }
@@ -387,6 +391,7 @@ pub(super) fn pg_attribute(
     }
     for projection in catalog.list_projection_metadata() {
         if projection.kind != crate::catalog::ProjectionKind::Materialized
+            || !selected(&projection.collection)
             || current_database.is_some_and(|database| {
                 !relation_belongs_to_database(&projection.collection, database)
             })
@@ -417,8 +422,13 @@ pub(super) fn pg_attribute(
     rows.extend(composite_catalogs::attribute_rows(
         catalog,
         current_database,
+        attribute_oid,
     ));
-    rows.extend(index_attributes::rows(catalog, current_database));
+    rows.extend(index_attributes::rows(
+        catalog,
+        current_database,
+        attribute_oid,
+    ));
     rows.sort_by_key(row_sort_key);
     Ok(rows)
 }
@@ -900,75 +910,13 @@ fn default_expression(value: &serde_json::Value, data_type: &crate::types::DataT
 }
 
 #[cfg(test)]
+#[path = "virtual_views_pg/attribute_tests.rs"]
+mod attribute_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::Cassie;
     use crate::catalog::IndexKind;
-    use crate::config::CassieRuntimeConfig;
-
-    /// Refs #2064.
-    #[test]
-    fn should_read_only_the_requested_attribute_schema_among_one_hundred_tables() {
-        // Arrange
-        let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
-        cassie.startup().unwrap();
-        let session = cassie.create_session("root", None);
-        let run = |sql: &str| cassie.execute_sql(&session, sql, vec![]).unwrap();
-        for id in 0..99 {
-            run(&format!("CREATE TABLE other_{id} (id INT)"));
-        }
-        run("CREATE TABLE t (id INT, label TEXT)");
-        run("CREATE INDEX other_label ON other_0 (id)");
-        ATTRIBUTE_SCHEMA_READS.set(0);
-
-        // Act
-        let direct = run("SELECT attname FROM pg_attribute WHERE attrelid = 'public.t'::regclass ORDER BY attnum");
-        let reads = ATTRIBUTE_SCHEMA_READS.get();
-        let join = run("SELECT a.attname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid WHERE c.relname = 't' ORDER BY a.attnum");
-
-        // Assert
-        assert_eq!(
-            direct.rows(),
-            &[vec![Value::from("id")], vec![Value::from("label")]]
-        );
-        assert_eq!(join.rows(), direct.rows());
-        assert_eq!(reads, 1);
-    }
-
-    /// Refs #2064.
-    #[test]
-    fn should_keep_index_attributes_and_disjunctions_on_catalog_reads() {
-        // Arrange
-        let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
-        cassie.startup().unwrap();
-        let session = cassie.create_session("root", None);
-        let run = |sql: &str| cassie.execute_sql(&session, sql, vec![]).unwrap();
-        run("CREATE TABLE t (id INT, label TEXT)");
-        run("CREATE INDEX by_label ON t (label)");
-        run("CREATE TABLE u (other INT)");
-
-        // Act
-        let index =
-            run("SELECT a.attname FROM pg_attribute AS a WHERE 'by_label'::regclass = a.attrelid");
-        let both = run("SELECT attname FROM pg_attribute WHERE attrelid = 't'::regclass OR attrelid = 'u'::regclass ORDER BY attname");
-        let error = cassie.execute_sql(
-            &session,
-            "SELECT attname FROM pg_attribute WHERE 1 / 0 = 1 AND attrelid = 't'::regclass",
-            vec![],
-        );
-
-        // Assert
-        assert_eq!(index.rows(), &[vec![Value::from("label")]]);
-        assert_eq!(
-            both.rows(),
-            &[
-                vec![Value::from("id")],
-                vec![Value::from("label")],
-                vec![Value::from("other")]
-            ]
-        );
-        assert!(error.is_err());
-    }
 
     #[test]
     fn should_leave_unselected_native_index_methods_without_catalog_oids() {

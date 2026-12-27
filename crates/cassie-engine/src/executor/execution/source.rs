@@ -367,13 +367,7 @@ fn execute_collection_source(
         let batches = source_checkpoint::materialize(env)?;
         return finalize_source_batches(env, batches, Vec::new(), qualify, name);
     }
-    if let Some(rows) = virtual_views::rows_with_default_database(
-        &env.cassie.catalog,
-        &env.cassie.midge,
-        name,
-        env.session,
-        &env.cassie.default_database,
-    ) {
+    if let Some(rows) = source_narrowing::virtual_rows(env, name, narrowing) {
         return finalize_source_batches(
             env,
             materialize_virtual_rows(rows.map_err(QueryError::from)?),

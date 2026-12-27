@@ -140,6 +140,7 @@ pub fn rows(
         name,
         session,
         session.and_then(CassieSession::current_database),
+        None,
     )
 }
 
@@ -149,13 +150,21 @@ pub(crate) fn rows_with_default_database(
     name: &str,
     session: Option<&CassieSession>,
     default_database: &str,
+    attribute_oid: Option<i64>,
 ) -> Option<Result<Vec<VirtualRow>, cassie_runtime::CassieError>> {
     let current_database = Some(
         session
             .and_then(CassieSession::current_database)
             .unwrap_or(default_database),
     );
-    rows_for_database(catalog, midge, name, session, current_database)
+    rows_for_database(
+        catalog,
+        midge,
+        name,
+        session,
+        current_database,
+        attribute_oid,
+    )
 }
 
 fn rows_for_database(
@@ -164,6 +173,7 @@ fn rows_for_database(
     name: &str,
     session: Option<&CassieSession>,
     current_database: Option<&str>,
+    attribute_oid: Option<i64>,
 ) -> Option<Result<Vec<VirtualRow>, cassie_runtime::CassieError>> {
     let name = normalize_name(name);
     let snapshot = session.and_then(|session| {
@@ -179,6 +189,12 @@ fn rows_for_database(
         session,
         database: current_database,
     };
+    if name == "pg_catalog.pg_attribute" {
+        return Some(
+            virtual_views_pg::pg_attribute(catalog, midge, current_database, attribute_oid)
+                .map(|rows| view.complete(rows)),
+        );
+    }
     let rows = view
         .rows()
         .or_else(|| own_rows(catalog, midge, &name, session, current_database))?;
@@ -210,7 +226,7 @@ fn own_rows(
     }
     let rows = numbered_rows(catalog, midge, name, current_database, session)
         .or_else(|| information_schema_rows_for(catalog, name, current_database, session).map(Ok))
-        .or_else(|| pg_catalog_rows_for(catalog, midge, name, current_database));
+        .or_else(|| pg_catalog_rows_for(catalog, name, current_database));
     let restricted =
         session.is_some_and(|session| crate::app::session_is_unprivileged(catalog, session));
     if restricted
@@ -383,16 +399,9 @@ fn information_schema_rows_for(
 
 fn pg_catalog_rows_for(
     catalog: &Catalog,
-    midge: &Midge,
     name: &str,
     current_database: Option<&str>,
 ) -> Option<Result<Vec<VirtualRow>, cassie_runtime::CassieError>> {
-    if name == "pg_catalog.pg_attribute" {
-        return Some(
-            virtual_views_pg::pg_attribute(catalog, midge, current_database)
-                .map(|rows| filter_pg_catalog_rows(catalog, name, current_database, rows)),
-        );
-    }
     let rows = pg_catalog_core_rows(catalog, name, current_database)
         .or_else(|| virtual_views_projections::rows(catalog, name))
         .or_else(|| pg_catalog_runtime_rows(catalog, name))

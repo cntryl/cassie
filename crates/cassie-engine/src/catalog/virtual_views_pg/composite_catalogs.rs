@@ -85,9 +85,16 @@ pub(super) fn class_rows(catalog: &Catalog, current_database: Option<&str>) -> V
 }
 
 /// One `pg_attribute` row per field of each composite type.
-pub(super) fn attribute_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
+pub(super) fn attribute_rows(
+    catalog: &Catalog,
+    current_database: Option<&str>,
+    attribute_oid: Option<i64>,
+) -> Vec<VirtualRow> {
     let mut rows = Vec::new();
     for metadata in visible(catalog, current_database) {
+        if attribute_oid.is_some_and(|oid| i64::from(metadata.relation_oid()) != oid) {
+            continue;
+        }
         // A dropped attribute keeps its physical slot, so live attnums can skip it.
         let slots = metadata.descriptor().physical_positions();
         for (field, slot) in metadata.fields.iter().zip(slots) {

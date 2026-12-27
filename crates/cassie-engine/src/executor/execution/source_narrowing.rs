@@ -7,11 +7,13 @@ use std::collections::HashSet;
 use super::super::subquery_runs::{source_qualifiers, spells, written_qualifier};
 use super::super::volatile_plan_inspection::evaluates_volatile;
 use super::source_rows::source_row_budget;
+use super::SourceExecutionEnv;
 use super::{plan_inspection, plan_uses_aggregate, LogicalPlan, PlanExecutionEnv, QuerySource};
 use crate::catalog::Catalog;
 use crate::planner::lateral_filter::conjuncts;
 use crate::sql::ast::{BinaryOp, CommonTableExpression, CteMaterialization, Expr, SelectItem};
 use crate::sql::ColumnIdentifierPath;
+use crate::types::{DataType, ObjectIdKind};
 
 /// What the query around a body needs of its rows.
 #[derive(Clone, Copy)]
@@ -29,6 +31,65 @@ impl<'a> Narrowing<'a> {
             filter,
             source: &plan.source,
         })
+    }
+
+    /// Only the first condition may restrict catalog reads. Evaluating a later
+    /// term first could hide a failure in an earlier expression. The normal
+    /// filter still checks every returned row.
+    fn attribute_oid(self, env: &SourceExecutionEnv<'_>) -> Option<i64> {
+        let mut term = self.filter;
+        while let Expr::Binary {
+            left,
+            op: BinaryOp::And,
+            ..
+        } = term
+        {
+            term = left;
+        }
+        let Expr::Binary {
+            left,
+            op: BinaryOp::Eq,
+            right,
+        } = term
+        else {
+            return None;
+        };
+        let (name, value) = match (left.as_ref(), right.as_ref()) {
+            (Expr::Column(name), value) | (value, Expr::Column(name)) => (name, value),
+            _ => return None,
+        };
+        let mut qualifiers = HashSet::new();
+        source_qualifiers(self.source, &mut qualifiers);
+        // The binder uses the numeric companion for a regclass comparison.
+        position_of(
+            name,
+            &["attrelid".to_owned(), "attrelid_oid".to_owned()],
+            &qualifiers,
+        )?;
+        match value {
+            Expr::IntegerLiteral(oid) => Some(*oid),
+            Expr::Cast {
+                expr,
+                data_type: DataType::ObjectId(ObjectIdKind::RegClass),
+                ..
+            } if matches!(expr.as_ref(), Expr::StringLiteral(_) | Expr::Param(_)) => {
+                let scalar = crate::executor::filter::eval_scalar(
+                    &super::BatchRow::new(Vec::new()),
+                    value,
+                    env.params,
+                    None,
+                    env.user_functions,
+                    None,
+                    env.session,
+                )
+                .ok()?;
+                match scalar {
+                    crate::executor::filter::ScalarValue::Int(oid) => Some(oid),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     /// Adds the conditions to `body`, whose columns the query knows as `names`.
@@ -70,6 +131,24 @@ impl<'a> Narrowing<'a> {
                 right: Box::new(right),
             });
     }
+}
+
+pub(super) fn virtual_rows(
+    env: &SourceExecutionEnv<'_>,
+    name: &str,
+    narrowing: Option<Narrowing<'_>>,
+) -> Option<Result<Vec<super::virtual_views::VirtualRow>, cassie_runtime::CassieError>> {
+    let attribute_oid = narrowing
+        .filter(|_| name == "pg_catalog.pg_attribute")
+        .and_then(|need| need.attribute_oid(env));
+    super::virtual_views::rows_with_default_database(
+        &env.cassie.catalog,
+        &env.cassie.midge,
+        name,
+        env.session,
+        &env.cassie.default_database,
+        attribute_oid,
+    )
 }
 
 /// Applies what the query around `body` needs to it. `limit` is the number of

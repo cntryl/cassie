@@ -9,9 +9,17 @@ use crate::sql::ast::Expr;
 use crate::types::{DataType, FieldSchema, Schema};
 use cassie_catalog::CollectionSchema;
 
-pub(super) fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
+pub(super) fn rows(
+    catalog: &Catalog,
+    current_database: Option<&str>,
+    attribute_oid: Option<i64>,
+) -> Vec<VirtualRow> {
     let mut rows = Vec::new();
     for index in super::sorted_indexes(catalog) {
+        let oid = index_oid(&index);
+        if attribute_oid.is_some_and(|requested| oid != requested) {
+            continue;
+        }
         let is_listed = catalog.is_published_in_postgresql_catalogs(&index, current_database)
             && current_database
                 .is_none_or(|database| relation_belongs_to_database(&index.collection, database));
@@ -20,7 +28,6 @@ pub(super) fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<Vir
         let Some(schema) = catalog.get_schema(&index.collection).filter(|_| is_listed) else {
             continue;
         };
-        let oid = index_oid(&index);
         for (position, (name, data_type)) in columns(&index, &schema).into_iter().enumerate() {
             let spec = AttributeSpec {
                 field_name: &name,

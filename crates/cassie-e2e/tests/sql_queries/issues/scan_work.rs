@@ -494,6 +494,138 @@ fn should_not_read_rows_for_a_plain_explain() {
     assert_eq!(read, [0; 4]);
 }
 
+fn observed_reads() -> SqlFixture {
+    let mut config = cassie::config::CassieRuntimeConfig::from_env().expect("runtime config");
+    config.password = crate::support_sql::test_root_password();
+    config.limits.parallel_scan_workers = 1;
+    config.limits.execution_result_cache_enabled =
+        cassie::config::ExecutionResultCacheEnabled::disabled();
+    crate::support_sql_fixture::sql_fixture_with_config(
+        "observed-source-reads",
+        &[
+            "CREATE TABLE observed (id INTEGER PRIMARY KEY, owner INTEGER, n INTEGER, note TEXT)",
+            "INSERT INTO observed VALUES (1, 10, 4, 'a'), (2, 20, 4, 'b'), (3, 20, 9, 'c')",
+            "CREATE INDEX observed_owner ON observed(owner)",
+            "CREATE TABLE observed_empty (id INTEGER PRIMARY KEY, n INTEGER)",
+        ],
+        config,
+    )
+}
+
+fn structured_explain(fixture: &SqlFixture, sql: &str) -> serde_json::Value {
+    fixture
+        .cassie
+        .explain_sql_with_cancellation_converted(
+            &fixture.session,
+            sql,
+            Vec::new(),
+            &cassie_runtime::controls::QueryCancellationHandle::new(),
+            |output, _| Ok(serde_json::to_value(output.plan()).expect("serialized plan")),
+        )
+        .expect("explain succeeds")
+}
+
+fn assert_source_read(plan: &serde_json::Value, path: &str, rows: usize) {
+    assert_eq!(
+        plan["analyze"]["source_read"],
+        serde_json::json!({"path": path, "rows": rows, "storage_mode": "row"}),
+        "{plan}"
+    );
+}
+
+/// Refs #1869.
+#[test]
+fn should_distinguish_an_unobserved_source_from_an_empty_heap_read() {
+    // Arrange
+    let fixture = observed_reads();
+
+    // Act
+    let scan = structured_explain(&fixture, "EXPLAIN ANALYZE SELECT n FROM observed");
+    let empty = structured_explain(&fixture, "EXPLAIN ANALYZE SELECT n FROM observed_empty");
+    let no_source = structured_explain(&fixture, "EXPLAIN ANALYZE SELECT 42");
+    let planned = structured_explain(&fixture, "EXPLAIN SELECT n FROM observed");
+
+    // Assert
+    assert_source_read(&scan, "collection_scan", 3);
+    assert_source_read(&empty, "collection_scan", 0);
+    assert!(no_source["analyze"]["source_read"].is_null(), "{no_source}");
+    assert!(planned["analyze"].is_null(), "{planned}");
+    assert_eq!(scan["analyze"]["actual_rows"], 3);
+    assert_eq!(empty["analyze"]["actual_rows"], 0);
+}
+
+/// Refs #1869.
+#[test]
+fn should_count_fetched_index_rows_before_the_remaining_filter() {
+    // Arrange
+    let fixture = observed_reads();
+    let query = "SELECT id FROM observed WHERE owner = 20 AND note <> 'c'";
+
+    // Act
+    let plan = structured_explain(&fixture, &format!("EXPLAIN ANALYZE {query}"));
+    let text = text_of(&fixture.rows(&format!("EXPLAIN ANALYZE {query}")));
+    let rows = fixture.rows(query);
+
+    // Assert
+    assert_source_read(&plan, "index_candidates", 2);
+    assert!(
+        text.contains("observed_source_path=index_candidates"),
+        "{text}"
+    );
+    assert!(text.contains("observed_source_rows=2"), "{text}");
+    assert_eq!(rows, integers(&[2]));
+    assert_eq!(plan["analyze"]["actual_rows"], 1);
+}
+
+/// Refs #1869.
+#[test]
+fn should_report_mixed_paths_when_a_second_input_reads_the_heap() {
+    // Arrange
+    let fixture = observed_reads();
+    let query = "SELECT id FROM observed WHERE owner = 20 AND note <> 'c' UNION ALL +                 SELECT id FROM observed WHERE n + 1 = 10";
+
+    // Act
+    let plan = structured_explain(&fixture, &format!("EXPLAIN ANALYZE {query}"));
+    let rows = fixture.rows(query);
+
+    // Assert
+    assert_source_read(&plan, "mixed", 5);
+    assert_eq!(rows, integers(&[2, 3]));
+}
+
+/// Refs #1869.
+#[test]
+fn should_distinguish_completed_typed_aggregates_from_declined_ones() {
+    // Arrange
+    let fixture = observed_reads();
+    let queries = [
+        ("SELECT SUM(n), COUNT(*) FROM observed", 3, false),
+        ("SELECT SUM(n), COUNT(*) FROM observed_empty", 0, false),
+        ("SELECT SUM(DISTINCT n), COUNT(*) FROM observed", 3, true),
+    ];
+
+    // Act
+    let results = queries.map(|(sql, rows, declined)| {
+        let plan = structured_explain(&fixture, &format!("EXPLAIN ANALYZE {sql}"));
+        (plan, fixture.rows(sql), rows, declined)
+    });
+
+    // Assert
+    let answers = [
+        vec![vec![Value::Int64(17), Value::Int64(3)]],
+        vec![vec![Value::Null, Value::Int64(0)]],
+        vec![vec![Value::Int64(13), Value::Int64(3)]],
+    ];
+    for ((plan, actual, rows, declined), expected) in results.into_iter().zip(answers) {
+        assert_source_read(&plan, "collection_scan", rows);
+        let typed = &plan["analyze"]["typed_aggregate"];
+        assert_eq!(typed["attempts"], 1, "{plan}");
+        assert_eq!(typed["declines"], u64::from(declined), "{plan}");
+        assert_eq!(typed["completions"], u64::from(!declined), "{plan}");
+        assert_eq!(actual, expected);
+    }
+}
+
 /// Tenant 99 has 500 open orders in each of four seconds.
 fn ordered_orders(label: &str) -> SqlFixture {
     sql_fixture(

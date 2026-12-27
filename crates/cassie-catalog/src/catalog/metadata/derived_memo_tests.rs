@@ -64,6 +64,28 @@ fn names(catalog: &Catalog) -> Vec<String> {
         .collect()
 }
 
+/// Refs #2068.
+#[test]
+fn should_reuse_relation_index_ownership_for_storage_mode() {
+    // Arrange
+    let catalog = catalog();
+    let other = "unrelated";
+    let mut neighbor = index("unrelated_column", "id");
+    neighbor.collection = other.to_owned();
+    neighbor.kind = IndexKind::Column;
+    catalog.register_index(neighbor);
+    assert_eq!(catalog.list_indexes(TABLE).len(), 1);
+    let before = INDEX_VISITS.get();
+
+    // Act
+    let mode = catalog.collection_storage_mode(TABLE);
+    let visits = INDEX_VISITS.get() - before;
+
+    // Assert
+    assert_eq!(mode, Some(crate::catalog::CollectionStorageMode::RowStore));
+    assert_eq!(visits, 0);
+}
+
 fn projection(name: &str, source: &str) -> ProjectionMeta {
     ProjectionMeta::materialized(MaterializedProjectionSpec {
         name: name.to_owned(),

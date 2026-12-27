@@ -225,14 +225,21 @@ mod tests {
     use super::*;
     use crate::config::CassieRuntimeConfig;
     use cassie_runtime::controls::QueryCancellationHandle;
+    use std::num::NonZeroUsize;
+    use std::time::Duration;
     use tokio::io::AsyncReadExt;
 
-    /// Refs #2086.
-    #[test]
-    fn should_release_a_copy_worker_when_a_blocked_client_cancels() {
-        // Arrange
-        let cassie =
-            Arc::new(Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap());
+    enum Interruption {
+        Cancel,
+        Disconnect,
+        Deadline,
+    }
+
+    fn blocked_export(interruption: Interruption) -> (u8, bool, bool, bool) {
+        let mut config = CassieRuntimeConfig::default();
+        config.limits.shared_query_memory_budget_bytes = NonZeroUsize::new(8 * 1024 * 1024);
+        config.limits.query_timeout_ms = 30_000;
+        let cassie = Arc::new(Cassie::new_in_memory_with_config(config).unwrap());
         cassie.startup().unwrap();
         let session = cassie.create_session("copy_out", None);
         for sql in ["CREATE TABLE t (id INT)", "INSERT INTO t VALUES (1), (2)"] {
@@ -255,11 +262,16 @@ mod tests {
         let handle = QueryCancellationHandle::new();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
+            .start_paused(true)
             .build()
             .unwrap();
-
-        // Act
-        let (result, tag) = runtime.block_on(async {
+        let bytes = || {
+            cassie.metrics()["query"]["shared_current_accounted_memory_bytes"]
+                .as_u64()
+                .unwrap()
+        };
+        let before = bytes();
+        let (result, (tag, held)) = runtime.block_on(async {
             let copy = export(
                 &cassie,
                 &session,
@@ -268,21 +280,68 @@ mod tests {
                 &mut writer,
                 &mut server,
             );
-            let cancel = async {
+            let interrupt = async {
                 let tag = client.read_u8().await.unwrap();
-                handle.cancel();
-                tag
+                let held = bytes() > before;
+                match interruption {
+                    Interruption::Cancel => handle.cancel(),
+                    Interruption::Disconnect => drop(client),
+                    Interruption::Deadline => tokio::time::advance(Duration::from_secs(31)).await,
+                }
+                (tag, held)
             };
-            tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                tokio::join!(copy, cancel)
+            tokio::time::timeout(Duration::from_secs(90), async {
+                tokio::join!(copy, interrupt)
             })
             .await
             .expect("blocked worker must stop")
         });
+        let released = bytes() == before && cassie.metrics()["runtime"]["running_queries"] == 0;
+        assert!(cassie.execute_sql(&session, "SELECT 1", vec![]).is_ok());
+        (
+            tag,
+            matches!(result, Err(ExportError::Disconnected)),
+            held,
+            released,
+        )
+    }
+
+    /// Refs #2086.
+    #[test]
+    fn should_release_a_copy_worker_when_a_blocked_client_cancels() {
+        // Arrange
+        let action = Interruption::Cancel;
+
+        // Act
+        let result = blocked_export(action);
 
         // Assert
-        assert_eq!(tag, b'H');
-        assert!(matches!(result, Err(ExportError::Disconnected)));
-        assert!(cassie.execute_sql(&session, "SELECT 1", vec![]).is_ok());
+        assert_eq!(result, (b'H', true, true, true));
+    }
+
+    /// Refs #2086.
+    #[test]
+    fn should_release_a_copy_worker_when_a_blocked_client_disconnects() {
+        // Arrange
+        let action = Interruption::Disconnect;
+
+        // Act
+        let result = blocked_export(action);
+
+        // Assert
+        assert_eq!(result, (b'H', true, true, true));
+    }
+
+    /// Refs #2086.
+    #[test]
+    fn should_release_a_copy_worker_when_a_blocked_export_reaches_its_deadline() {
+        // Arrange
+        let action = Interruption::Deadline;
+
+        // Act
+        let result = blocked_export(action);
+
+        // Assert
+        assert_eq!(result, (b'H', true, true, true));
     }
 }

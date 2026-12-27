@@ -39,17 +39,21 @@ fn should_back_up_one_committed_state_while_the_database_is_written() {
         .next_chunk()
         .expect("first chunk")
         .expect("image bytes");
-    for sql in [
-        "BEGIN",
-        "INSERT INTO t VALUES (301, 'late')",
-        "INSERT INTO u VALUES (301)",
-        "COMMIT",
-    ] {
-        run(&cassie, &session, sql);
-    }
+    let writer = cassie.create_session("tester", None);
+    let mut committed = 0;
 
     // Act
     let finished = loop {
+        let id = 301 + committed;
+        run(&cassie, &writer, "BEGIN");
+        run(
+            &cassie,
+            &writer,
+            &format!("INSERT INTO t VALUES ({id}, 'late')"),
+        );
+        run(&cassie, &writer, &format!("INSERT INTO u VALUES ({id})"));
+        run(&cassie, &writer, "COMMIT");
+        committed += 1;
         match backup.next_chunk() {
             Ok(Some(chunk)) => image.extend_from_slice(&chunk),
             Ok(None) => break Ok(()),
@@ -59,6 +63,9 @@ fn should_back_up_one_committed_state_while_the_database_is_written() {
 
     // Assert
     assert_eq!(finished, Ok(()));
+    assert!(committed > 1);
+    assert_eq!(count(&cassie, &writer, "t"), 300 + committed);
+    assert_eq!(count(&cassie, &writer, "u"), committed);
     let mut restore = cassie
         .begin_database_restore("copy")
         .expect("begin the restore");
@@ -66,7 +73,7 @@ fn should_back_up_one_committed_state_while_the_database_is_written() {
     restore.finish().expect("publish the restore");
     let copy = cassie.create_session("root", Some("copy".to_owned()));
     let late = count(&cassie, &copy, "u");
-    assert!(late <= 1, "rows of u: {late}");
+    assert_eq!(late, 0, "the snapshot was acquired before the first write");
     assert_eq!(
         count(&cassie, &copy, "t"),
         300 + late,

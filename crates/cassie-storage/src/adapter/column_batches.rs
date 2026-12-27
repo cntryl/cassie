@@ -17,6 +17,8 @@ mod output;
 mod rebuild;
 #[cfg(test)]
 mod rebuild_tests;
+#[cfg(test)]
+mod startup_tests;
 mod storage_v1;
 mod summary;
 mod typed_source;

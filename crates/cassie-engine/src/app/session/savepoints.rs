@@ -3,10 +3,15 @@
 #[cfg(test)]
 mod authority_test_hooks;
 
+use std::mem::size_of;
+use std::sync::Arc;
+
 use super::{
-    BTreeSet, CassieSession, Catalog, SessionSavepoint, SessionTransactionStatus,
+    CassieSession, Catalog, SessionSavepoint, SessionTransactionStatus,
     MAX_SAVEPOINTS_PER_TRANSACTION,
 };
+use crate::app::transaction_unique_waits::ClaimMark;
+use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::QueryStorageRequest;
 
@@ -35,6 +40,16 @@ impl CassieSession {
             ));
         }
 
+        // Staged writes and intent payloads already own their charges. The
+        // savepoint adds a slot, a name and at most one shared claim segment.
+        let bytes = size_of::<SessionSavepoint>()
+            + size_of::<QueryMemoryReservation>()
+            + 2 * size_of::<usize>()
+            + ClaimMark::SEGMENT_BYTES
+            + name.len();
+        let memory = super::write_memory::controls()
+            .map(|controls| controls.reserve_query_memory(bytes).map(Arc::new))
+            .transpose()?;
         let writes = transaction.writes.clone();
         let conflict_intents = transaction.conflict_intents.clone();
         let modes = transaction.modes;
@@ -46,15 +61,10 @@ impl CassieSession {
         let catalog_base_version = transaction.catalog_base_version;
         let storage_overlay = transaction.storage_overlay.lock().clone();
         let private_outputs = transaction.private_outputs.clone();
-        let unique_keys = self
+        let claims = self
             .transaction_unique_waits()
-            .map_or_else(BTreeSet::new, |waits| {
-                waits.snapshot_owner_keys(transaction.unique_owner_id)
-            });
-        let row_keys = self
-            .transaction_unique_waits()
-            .map_or_else(BTreeSet::new, |waits| {
-                waits.snapshot_owner_rows(transaction.unique_owner_id)
+            .map_or_else(ClaimMark::default, |waits| {
+                waits.mark_owner_claims(transaction.unique_owner_id)
             });
         let catalog_views = transaction.catalog_views.clone();
         let session_writes = transaction.session_writes.clone();
@@ -75,8 +85,8 @@ impl CassieSession {
             private_outputs,
             session_state: self.session_state_snapshot(),
             session_writes,
-            unique_keys,
-            row_keys,
+            claims,
+            _memory: memory,
             advisory_locks: self.advisory_locks.transaction_length(),
         });
         Ok(())
@@ -130,8 +140,6 @@ impl CassieSession {
         let unique_owner_id = transaction.unique_owner_id;
         #[cfg(test)]
         let restored_epoch = transaction.rollback_epoch;
-        let unique_keys = transaction.savepoints[index].unique_keys.clone();
-        let row_keys = transaction.savepoints[index].row_keys.clone();
         self.advisory_locks
             .truncate_transaction(transaction.savepoints[index].advisory_locks);
         transaction.conflict_intents = conflict_intents;
@@ -144,7 +152,8 @@ impl CassieSession {
         transaction.status = SessionTransactionStatus::InTransaction;
         self.retire_schema_context();
         if let Some(waits) = self.transaction_unique_waits() {
-            let restored = waits.restore_owner_keys(unique_owner_id, &unique_keys);
+            let restored =
+                waits.restore_owner_claims(unique_owner_id, &transaction.savepoints[index].claims);
             if let Err(error) = restored {
                 drop(transaction);
                 #[cfg(test)]
@@ -156,7 +165,6 @@ impl CassieSession {
                 );
                 return Err(error);
             }
-            waits.restore_owner_rows(unique_owner_id, &row_keys)?;
         }
         self.restore_session_state(session_state);
         self.rollback_session_objects_to(object_mark);
@@ -179,12 +187,10 @@ impl CassieSession {
             return;
         };
         let owner = transaction.unique_owner_id;
-        let kept = transaction.savepoints.last().is_some_and(|savepoint| {
-            waits
-                .restore_owner_keys(owner, &savepoint.unique_keys)
-                .and_then(|()| waits.restore_owner_rows(owner, &savepoint.row_keys))
-                .is_ok()
-        });
+        let kept = transaction
+            .savepoints
+            .last()
+            .is_some_and(|savepoint| waits.restore_owner_claims(owner, &savepoint.claims).is_ok());
         if !kept {
             waits.release_owner(owner);
         }
@@ -209,6 +215,9 @@ impl CassieSession {
         // gives back. `SET TRANSACTION READ ONLY` holds for the subtransaction.
         transaction.modes.read_only = transaction.savepoints[index].modes.read_only;
         transaction.savepoints.truncate(index);
+        if let Some(waits) = self.transaction_unique_waits() {
+            waits.compact_owner_claims(transaction.unique_owner_id);
+        }
         Ok(())
     }
 }

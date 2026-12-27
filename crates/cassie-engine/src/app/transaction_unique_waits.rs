@@ -1,5 +1,9 @@
 //! Transaction scoped ownership for single column unique keys staged by INSERT or UPDATE.
 
+mod claims;
+pub(super) use claims::ClaimMark;
+use claims::OwnerClaims;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -151,9 +155,8 @@ impl RowKeyClaim {
 #[derive(Debug, Default)]
 struct RegistryState {
     owners: BTreeMap<UniqueTransactionKey, Uuid>,
-    keys_by_owner: BTreeMap<Uuid, BTreeSet<UniqueTransactionKey>>,
     row_owners: BTreeMap<RowTransactionKey, Uuid>,
-    rows_by_owner: BTreeMap<Uuid, BTreeSet<RowTransactionKey>>,
+    claims: BTreeMap<Uuid, OwnerClaims>,
     waits_for: BTreeMap<Uuid, WaitEdge>,
     /// The connection of each owner and waiter that has one.
     backends: BTreeMap<Uuid, i32>,
@@ -164,6 +167,25 @@ impl RegistryState {
         if let Some(process_id) = cassie_runtime::backend_wait::current_process_id() {
             self.backends.insert(owner, process_id);
         }
+    }
+
+    fn release_additions(&mut self, owner: Uuid, mark: &ClaimMark) -> bool {
+        let Some(changes) = self
+            .claims
+            .get(&owner)
+            .and_then(|claims| claims.additions_since(mark))
+        else {
+            return false;
+        };
+        for segment in changes {
+            for key in &segment.keys {
+                self.owners.remove(key);
+            }
+            for row in &segment.rows {
+                self.row_owners.remove(row);
+            }
+        }
+        true
     }
 }
 
@@ -275,11 +297,12 @@ impl TransactionUniqueWaits {
                 claimed.insert(key.clone());
             }
         }
-        state
-            .keys_by_owner
-            .entry(owner)
-            .or_default()
-            .extend(claimed.iter().cloned());
+        if !claimed.is_empty() {
+            let tail = &mut state.claims.entry(owner).or_default().tail;
+            for key in &claimed {
+                tail.claim(key.clone());
+            }
+        }
         Ok(UniqueKeyClaim::Claimed(claimed))
     }
 
@@ -289,17 +312,16 @@ impl TransactionUniqueWaits {
             return;
         }
         let mut state = self.state.lock();
-        for key in keys {
-            if state.owners.get(key) == Some(&owner) {
-                state.owners.remove(key);
-            }
-        }
-        if let Some(claimed) = state.keys_by_owner.get_mut(&owner) {
+        let RegistryState { owners, claims, .. } = &mut *state;
+        if let Some(claimed) = claims.get_mut(&owner) {
             for key in keys {
-                claimed.remove(key);
+                if owners.get(key) == Some(&owner) {
+                    let (key, _) = owners.remove_entry(key).expect("owned claim");
+                    claimed.tail.release(key);
+                }
             }
             if claimed.is_empty() {
-                state.keys_by_owner.remove(&owner);
+                claims.remove(&owner);
             }
         }
         self.changed.notify_all();
@@ -431,9 +453,7 @@ impl TransactionUniqueWaits {
                     .to_owned(),
             });
         }
-        state.note_backend(owner);
-        state.row_owners.insert(key.clone(), owner);
-        state.rows_by_owner.entry(owner).or_default().insert(key);
+        take_rows(&mut state, owner, BTreeSet::from([key]));
         Ok(())
     }
 
@@ -493,84 +513,77 @@ impl TransactionUniqueWaits {
         clear_wait_edge(&mut self.state.lock(), waiter, owner, wait_id);
     }
 
-    pub(crate) fn snapshot_owner_keys(&self, owner: Uuid) -> BTreeSet<UniqueTransactionKey> {
+    pub(super) fn mark_owner_claims(&self, owner: Uuid) -> ClaimMark {
         self.state
             .lock()
-            .keys_by_owner
-            .get(&owner)
-            .cloned()
-            .unwrap_or_default()
+            .claims
+            .get_mut(&owner)
+            .map_or_else(ClaimMark::default, OwnerClaims::mark)
     }
 
-    pub(crate) fn snapshot_owner_rows(&self, owner: Uuid) -> BTreeSet<RowTransactionKey> {
-        self.state
-            .lock()
-            .rows_by_owner
-            .get(&owner)
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn restore_owner_rows(
-        &self,
-        owner: Uuid,
-        keys: &BTreeSet<RowTransactionKey>,
-    ) -> Result<(), CassieError> {
+    pub(super) fn compact_owner_claims(&self, owner: Uuid) {
         let mut state = self.state.lock();
-        if keys.iter().any(|key| {
-            state
-                .row_owners
-                .get(key)
-                .is_some_and(|current_owner| *current_owner != owner)
-        }) {
-            return Err(deadlock_error());
-        }
-        let previous = state.rows_by_owner.remove(&owner).unwrap_or_default();
-        for key in previous.difference(keys) {
-            if state.row_owners.get(key) == Some(&owner) {
-                state.row_owners.remove(key);
+        if let Some(claims) = state.claims.get_mut(&owner) {
+            claims.compact();
+            if claims.is_empty() {
+                state.claims.remove(&owner);
             }
         }
-        for key in keys {
-            state.row_owners.insert(key.clone(), owner);
-        }
-        if !keys.is_empty() {
-            state.rows_by_owner.insert(owner, keys.clone());
-        }
-        self.changed.notify_all();
-        Ok(())
     }
 
-    pub(crate) fn restore_owner_keys(
+    /// Restore both kinds of claim under the same registry lock. A lost claim
+    /// must be available again before we release any of the newer ones.
+    pub(super) fn restore_owner_claims(
         &self,
         owner: Uuid,
-        keys: &BTreeSet<UniqueTransactionKey>,
+        mark: &ClaimMark,
     ) -> Result<(), CassieError> {
         let mut state = self.state.lock();
-        if keys.iter().any(|key| {
-            state
-                .owners
-                .get(key)
-                .is_some_and(|current_owner| *current_owner != owner)
-        }) {
-            return Err(deadlock_error());
-        }
-
-        let previous = state.keys_by_owner.remove(&owner).unwrap_or_default();
-        for key in previous.difference(keys) {
-            if state.owners.get(key) == Some(&owner) {
-                state.owners.remove(key);
+        if !state.release_additions(owner, mark) {
+            // A speculative release or a retired owner can leave a live
+            // savepoint without its claims. Recheck both before publishing.
+            let saved = mark.snapshot();
+            ensure_available(&state.owners, owner, &saved.keys)?;
+            ensure_available(&state.row_owners, owner, &saved.rows)?;
+            remove_owner_claims(&mut state, owner);
+            for key in saved.keys {
+                state.owners.insert(key, owner);
+            }
+            for row in saved.rows {
+                state.row_owners.insert(row, owner);
             }
         }
-        for key in keys {
-            state.owners.insert(key.clone(), owner);
-        }
-        if !keys.is_empty() {
-            state.keys_by_owner.insert(owner, keys.clone());
+        let claims = OwnerClaims::at(mark);
+        if claims.is_empty() {
+            state.claims.remove(&owner);
+        } else {
+            state.claims.insert(owner, claims);
         }
         state.waits_for.remove(&owner);
         self.changed.notify_all();
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn snapshot_owner_keys(&self, owner: Uuid) -> BTreeSet<UniqueTransactionKey> {
+        self.state
+            .lock()
+            .owners
+            .iter()
+            .filter(|(_, current)| **current == owner)
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn snapshot_owner_rows(&self, owner: Uuid) -> BTreeSet<RowTransactionKey> {
+        self.state
+            .lock()
+            .row_owners
+            .iter()
+            .filter(|(_, current)| **current == owner)
+            .map(|(row, _)| row.clone())
+            .collect()
     }
 
     pub(crate) fn release_owner(&self, owner: Uuid) {
@@ -612,27 +625,46 @@ fn blocked_row(
 
 fn take_rows(state: &mut RegistryState, owner: Uuid, keys: BTreeSet<RowTransactionKey>) {
     state.note_backend(owner);
-    for key in &keys {
-        state.row_owners.insert(key.clone(), owner);
+    for key in keys {
+        if state.row_owners.insert(key.clone(), owner).is_none() {
+            state.claims.entry(owner).or_default().tail.rows.insert(key);
+        }
     }
-    state.rows_by_owner.entry(owner).or_default().extend(keys);
+}
+
+fn ensure_available<K: Ord>(
+    owners: &BTreeMap<K, Uuid>,
+    owner: Uuid,
+    keys: &BTreeSet<K>,
+) -> Result<(), CassieError> {
+    if keys
+        .iter()
+        .any(|key| owners.get(key).is_some_and(|current| *current != owner))
+    {
+        return Err(deadlock_error());
+    }
+    Ok(())
+}
+
+fn remove_owner_claims(state: &mut RegistryState, owner: Uuid) {
+    if let Some(claims) = state.claims.remove(&owner) {
+        for changes in claims.segments() {
+            for key in &changes.keys {
+                if state.owners.get(key) == Some(&owner) {
+                    state.owners.remove(key);
+                }
+            }
+            for row in &changes.rows {
+                if state.row_owners.get(row) == Some(&owner) {
+                    state.row_owners.remove(row);
+                }
+            }
+        }
+    }
 }
 
 fn release_owner_state(state: &mut RegistryState, owner: Uuid) {
-    if let Some(keys) = state.keys_by_owner.remove(&owner) {
-        for key in keys {
-            if state.owners.get(&key) == Some(&owner) {
-                state.owners.remove(&key);
-            }
-        }
-    }
-    if let Some(keys) = state.rows_by_owner.remove(&owner) {
-        for key in keys {
-            if state.row_owners.get(&key) == Some(&owner) {
-                state.row_owners.remove(&key);
-            }
-        }
-    }
+    remove_owner_claims(state, owner);
     state.waits_for.remove(&owner);
     state.backends.remove(&owner);
 }
@@ -660,8 +692,7 @@ fn clear_wait_edge(state: &mut RegistryState, waiter: Uuid, owner: Uuid, wait_id
         })
     {
         state.waits_for.remove(&waiter);
-        if !state.keys_by_owner.contains_key(&waiter) && !state.rows_by_owner.contains_key(&waiter)
-        {
+        if !state.claims.contains_key(&waiter) {
             state.backends.remove(&waiter);
         }
     }

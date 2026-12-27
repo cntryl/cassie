@@ -82,7 +82,6 @@ use super::{normalize_role_name, Arc, Mutex, Serialize, TransactionIsolation};
 use crate::catalog::{Catalog, DEFAULT_SCHEMA};
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::{AddedColumnValues, StorageOverlay};
-use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use uuid::Uuid;
 
@@ -247,8 +246,8 @@ struct SessionSavepoint {
     storage_overlay: StorageOverlay,
     private_outputs: Option<Arc<PrivateOutputs>>,
     session_state: SessionStateSnapshot,
-    unique_keys: BTreeSet<super::UniqueTransactionKey>,
-    row_keys: BTreeSet<super::RowTransactionKey>,
+    claims: super::transaction_unique_waits::ClaimMark,
+    _memory: Option<Arc<cassie_runtime::controls::QueryMemoryReservation>>,
     /// How many advisory locks the transaction had taken.
     advisory_locks: usize,
     session_writes: setting_writes::SessionWrites,

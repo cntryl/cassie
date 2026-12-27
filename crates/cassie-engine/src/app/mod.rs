@@ -226,7 +226,7 @@ mod transaction_unique_waits;
 #[cfg(test)]
 pub(crate) use transaction_unique_waits::install_row_wait_observer;
 pub(crate) use transaction_unique_waits::{
-    RowKeyClaim, RowTransactionKey, TransactionUniqueWaits, UniqueKeyClaim, UniqueTransactionKey,
+    RowKeyClaim, TransactionUniqueWaits, UniqueKeyClaim, UniqueTransactionKey,
 };
 mod index_scans;
 mod outdated_indexes;

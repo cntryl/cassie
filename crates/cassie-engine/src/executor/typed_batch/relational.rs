@@ -4,11 +4,49 @@ use std::mem::size_of;
 use super::{check_controls, invalid, owner_bytes, Cell, QueryError, TypedBatch};
 use crate::executor::semantic::SemanticValue;
 use crate::sql::ast::SetOperator;
+use crate::types::semantic_index::KeyedSet;
 use crate::types::{DataType, Value};
 use cassie_runtime::accounted::Accounted;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, mul};
+
+impl TypedBatch {
+    /// Keep only a probe key's first occurrence across batches. Null never
+    /// matches an inner equijoin. Other carriers retain their normal probes.
+    pub(crate) fn first_integer_keys(
+        &self,
+        controls: &QueryExecutionControls,
+        column: usize,
+        seen: &mut KeyedSet<i64>,
+    ) -> Result<Self, QueryError> {
+        let memory = controls.reserve_query_memory(owner_bytes::<Vec<usize>>(mul(
+            self.len(),
+            size_of::<usize>(),
+        )?)?)?;
+        let mut positions = Vec::with_capacity(self.len());
+        for lane in 0..self.len() {
+            super::check_lane_controls(controls, lane)?;
+            let cell = self.cell(column, lane)?;
+            if matches!(cell, Cell::Null | Cell::Scalar(Value::Null)) {
+                continue;
+            }
+            if let Some(key) = super::join::integer_key(cell) {
+                if !seen.insert(key)? {
+                    continue;
+                }
+            }
+            positions.push(self.position(lane)?);
+        }
+        check_controls(controls)?;
+        Ok(Self {
+            schema: self.schema.clone(),
+            columns: self.columns.clone(),
+            domain: self.domain,
+            selection: Some(std::sync::Arc::new(super::admitted(positions, memory))),
+        })
+    }
+}
 
 pub(crate) fn native_type(data_type: &DataType) -> bool {
     matches!(

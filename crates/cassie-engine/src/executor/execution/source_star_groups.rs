@@ -14,8 +14,9 @@ pub(super) fn try_execute(
     plan: &LogicalPlan,
     cte_context: &mut CteContext,
 ) -> Result<Option<super::super::owned_rows::OwnedRows>, QueryError> {
-    if plan.group_by.is_empty()
-        || !plan_uses_aggregate(plan)
+    let grouped = !plan.group_by.is_empty() && plan_uses_aggregate(plan);
+    let distinct = plan.group_by.is_empty() && plan.distinct && plan.filter.is_none();
+    if !(grouped || distinct)
         || !matches!(plan.source, super::QuerySource::Join { .. })
         || super::super::exists_projection::contains_routine_subquery(
             &plan.projection,

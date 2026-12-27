@@ -7,6 +7,95 @@ fn text(value: &str) -> Value {
     Value::String(value.to_owned())
 }
 
+/// Refs #1851.
+#[test]
+fn should_fold_conditional_sums_over_duplicate_matches_in_each_group() {
+    // Arrange
+    let (cassie, session) = ledger();
+    let sql = "SELECT t.tag, SUM(CASE WHEN p.credit > 0 THEN -p.credit ELSE p.debit END) \
+        FROM postings p JOIN tags t ON t.account_id = p.account_id \
+        JOIN journals j ON j.id = p.journal_id \
+        WHERE j.posted_on < DATE '2025-10-01' GROUP BY t.tag ORDER BY 1";
+
+    // Act
+    let (rows, joins) = answer(&cassie, &session, sql);
+
+    // Assert
+    assert_eq!(
+        rows,
+        [
+            vec![text("x"), Value::Int64(-1400)],
+            vec![text("y"), Value::Int64(-1400)],
+            vec![text("z"), Value::Int64(200)],
+        ]
+    );
+    assert_eq!(joins, 0);
+}
+
+/// Refs #1851.
+#[test]
+fn should_keep_null_groups_separate_from_the_windowed_rollup_total() {
+    // Arrange
+    let (cassie, session) = ledger();
+    let sql = "SELECT j.activity, GROUPING(j.activity), COUNT(*), \
+        LAG(COUNT(*)) OVER (ORDER BY GROUPING(j.activity), j.activity NULLS LAST) \
+        FROM postings p JOIN journals j ON j.id = p.journal_id \
+        JOIN accounts a ON a.id = p.account_id \
+        GROUP BY ROLLUP(j.activity) ORDER BY 2, 1 NULLS LAST";
+
+    // Act
+    let (rows, joins) = answer(&cassie, &session, sql);
+
+    // Assert
+    assert_eq!(
+        rows,
+        [
+            vec![
+                text("financing"),
+                Value::Int64(0),
+                Value::Int64(1),
+                Value::Null
+            ],
+            vec![
+                text("operating"),
+                Value::Int64(0),
+                Value::Int64(3),
+                Value::Int64(1)
+            ],
+            vec![
+                Value::Null,
+                Value::Int64(0),
+                Value::Int64(2),
+                Value::Int64(3)
+            ],
+            vec![
+                Value::Null,
+                Value::Int64(1),
+                Value::Int64(6),
+                Value::Int64(2)
+            ],
+        ]
+    );
+    assert_eq!(joins, 0);
+}
+
+/// Refs #1851.
+#[test]
+fn should_deduplicate_unindexed_paths_without_losing_distinct_terminal_payloads() {
+    // Arrange
+    let (cassie, session) = ledger();
+    let sql =
+        "SELECT DISTINCT t.tag FROM postings p JOIN postings s ON s.journal_id = p.journal_id \
+        JOIN tags t ON t.account_id = s.account_id ORDER BY 1";
+
+    // Act
+    let (rows, joins) = answer(&cassie, &session, sql);
+
+    // Assert
+    assert_eq!(rows, [vec![text("x")], vec![text("y")], vec![text("z")]]);
+    assert_eq!(joins, 0);
+}
+
 const ROLLUP: &str = "SELECT a.kind, GROUPING(a.kind) AS is_total, SUM(p.debit), COUNT(*) \
     FROM postings p \
     JOIN accounts a ON a.id = p.account_id \

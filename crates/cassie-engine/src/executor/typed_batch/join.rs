@@ -375,7 +375,7 @@ pub(crate) fn supports_keys(left: &TypedBatch, right: &TypedBatch, keys: (usize,
     })
 }
 
-fn integer_key(cell: super::Cell<'_>) -> Option<i64> {
+pub(super) fn integer_key(cell: super::Cell<'_>) -> Option<i64> {
     match cell {
         super::Cell::Integer(value) | super::Cell::Scalar(&Value::Int64(value)) => Some(value),
         _ => None,

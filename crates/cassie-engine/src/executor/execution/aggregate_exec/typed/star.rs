@@ -29,6 +29,7 @@ use crate::sql::ast::{BinaryOp, Expr, FunctionCall, JoinKind, QuerySource, Selec
 use crate::sql::functions::{is_aggregate_function, projection_or_order_has_aggregate};
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::sql::ColumnIdentifierPath;
+use crate::types::semantic_index::KeyedSet;
 use crate::types::{ColumnName, DataType, Value};
 use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
@@ -270,6 +271,11 @@ impl<'p> StarJoin<'p> {
         })
     }
 
+    pub(super) fn terminal_column(&self, name: &str) -> bool {
+        self.resolve(name)
+            .is_some_and(|(index, _)| index + 1 == self.relations.len())
+    }
+
     /// Reads every relation once and hands each joined, filtered fact batch to `leaf`.
     /// `Ok(false)` declines before any row is read.
     ///
@@ -281,6 +287,44 @@ impl<'p> StarJoin<'p> {
         env: &SourceExecutionEnv<'_>,
         selected: Option<&SelectedRows>,
         pack_cached_facts: bool,
+        leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
+    ) -> Result<bool, QueryError> {
+        self.run_with_probes(env, selected, pack_cached_facts, None, leaf)
+    }
+
+    /// For a terminal DISTINCT, only the next integer probe key determines
+    /// the remaining suffix. Do not suppress duplicate dimension payloads.
+    pub(super) fn run_distinct(
+        &self,
+        env: &SourceExecutionEnv<'_>,
+        leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
+    ) -> Result<bool, QueryError> {
+        if self.edges.is_empty()
+            || !self.joined_filter.is_empty()
+            || self.edges.iter().enumerate().any(|(index, edge)| {
+                self.resolve(&edge.probe_key)
+                    .is_none_or(|(source, _)| source != index)
+            })
+        {
+            return Ok(false);
+        }
+        let _memory = env
+            .controls
+            .reserve_query_memory(mul(self.edges.len(), size_of::<KeyedSet<i64>>())?)?;
+        let mut seen = self
+            .edges
+            .iter()
+            .map(|_| KeyedSet::new(Some(env.controls)))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.run_with_probes(env, None, false, Some(&mut seen), leaf)
+    }
+
+    fn run_with_probes(
+        &self,
+        env: &SourceExecutionEnv<'_>,
+        selected: Option<&SelectedRows>,
+        pack_cached_facts: bool,
+        mut seen: Option<&mut [KeyedSet<i64>]>,
         leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
     ) -> Result<bool, QueryError> {
         // Every stream opens before any reads, so a decline costs no rows.
@@ -334,6 +378,7 @@ impl<'p> StarJoin<'p> {
                 &builds,
                 (joined_filter.as_ref(), self.search.as_ref()),
                 probe_rows,
+                seen.as_deref_mut(),
                 leaf,
             )
         };
@@ -787,6 +832,7 @@ fn fold(
     builds: &[(HashJoinBuild<'_>, &str)],
     joined_filter: (Option<&Expr>, Option<&SearchContext>),
     probe_rows: usize,
+    mut seen: Option<&mut [KeyedSet<i64>]>,
     leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
 ) -> Result<(), QueryError> {
     if batch.len() == 0 {
@@ -800,9 +846,26 @@ fn fold(
         return leaf(&batch);
     };
     let key = batch.column_index(key).ok_or_else(missing_key)?;
+    let compact;
+    let batch = if let Some(keys) = seen.take() {
+        let (current, tail) = keys.split_first_mut().expect("one set per probe");
+        compact = batch.first_integer_keys(env.controls, key, current)?;
+        seen = Some(tail);
+        &compact
+    } else {
+        batch
+    };
     let mut probe = build.probe_batch(batch, key, false, probe_rows)?;
     while let Some(matched) = probe.next_batch(usize::MAX)? {
-        fold(env, &matched.batch, rest, joined_filter, probe_rows, leaf)?;
+        fold(
+            env,
+            &matched.batch,
+            rest,
+            joined_filter,
+            probe_rows,
+            seen.as_deref_mut(),
+            leaf,
+        )?;
     }
     Ok(())
 }

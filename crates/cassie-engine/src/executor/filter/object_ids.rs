@@ -120,6 +120,10 @@ fn oid_argument(name: &str, args: &[Value]) -> Result<Option<u32>, QueryError> {
     let [value] = args else {
         return Err(QueryError::General(format!("{name} requires 1 arg")));
     };
+    oid_value(name, value)
+}
+
+pub(super) fn oid_value(name: &str, value: &Value) -> Result<Option<u32>, QueryError> {
     let oid = match value {
         Value::Null => return Ok(None),
         Value::Int64(value) => oid_from_integer(*value).map_err(|rejected| {

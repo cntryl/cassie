@@ -187,6 +187,7 @@ pub const fn input_signature(id: FunctionId) -> Option<FunctionInputSignature> {
             Some(FunctionInputSignature::Positional(&[25, 25]))
         }
         FunctionId::PgRelationIsPublishable => Some(FunctionInputSignature::Positional(&[2205])),
+        FunctionId::AclDefault => Some(FunctionInputSignature::Positional(&[25, 26])),
         FunctionId::ObjDescription => Some(FunctionInputSignature::Positional(&[26, 19])),
         FunctionId::ColDescription => Some(FunctionInputSignature::Positional(&[26, 23])),
         FunctionId::PgCharToEncoding

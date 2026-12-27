@@ -244,6 +244,22 @@ pub(super) const FUNCTIONS: &[ScalarFunction] = &[
         bypass_arity_validation: false,
     },
     ScalarFunction {
+        id: FunctionId::AclDefault,
+        name: "acldefault",
+        arity: FunctionArity::Exact(2),
+        return_type: FunctionReturnType::TextArray,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    },
+    ScalarFunction {
+        id: FunctionId::AclDefault,
+        name: "pg_catalog.acldefault",
+        arity: FunctionArity::Exact(2),
+        return_type: FunctionReturnType::TextArray,
+        is_aggregate: false,
+        bypass_arity_validation: false,
+    },
+    ScalarFunction {
         id: FunctionId::FormatType,
         name: "format_type",
         arity: FunctionArity::Exact(2),

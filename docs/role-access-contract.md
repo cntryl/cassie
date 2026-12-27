@@ -125,6 +125,14 @@ A grant to `PUBLIC` has no name before the `=`, as in `{=r/root}`.
 Default privileges and inherited grants are not claimed, and the owner has no
 entry of its own.
 
+`pg_catalog.acldefault(kind, owner)` accepts a one-character TEXT object kind
+and a role OID. It returns TEXT[] with PostgreSQL 19's static default ACL
+entries for that kind. It uses the role's catalog name or the decimal OID when
+no role matches. Either input can be SQL NULL, which returns NULL. An unknown
+kind raises SQLSTATE `XX000`. This result is metadata for clients such as
+`pg_dump`. It has no effect on privileges or stored grants. The native
+PostgreSQL `aclitem` type remains outside this function's contract.
+
 The selected `has_*` argument forms use role and object names. OID-valued role
 or object arguments are outside this slice and reject deterministically. Jev
 selected the finite named-only forms with probability and confidence 1.0; the

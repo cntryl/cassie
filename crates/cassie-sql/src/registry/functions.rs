@@ -137,6 +137,7 @@ pub enum FunctionId {
     CurrentRole,
     QuoteIdent,
     ParseIdent,
+    AclDefault,
     QuoteNullable,
     TextConversion,
     ToHex,

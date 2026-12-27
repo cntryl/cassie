@@ -37,6 +37,8 @@ mod catalog_sizes;
 mod database_size;
 #[path = "datum_size.rs"]
 mod datum_size;
+#[path = "default_acl.rs"]
+mod default_acl;
 use cassie_expressions::encoding;
 #[path = "enum_functions.rs"]
 mod enum_functions;
@@ -315,6 +317,7 @@ fn evaluate_system_function(
             Value::String(quote_identifier(text))
         })),
         "parse_ident" | "pg_catalog.parse_ident" => Some(parse_identifier::evaluate(name, args)),
+        "acldefault" | "pg_catalog.acldefault" => Some(default_acl::evaluate(name, args, session)),
         "format_type" | "pg_catalog.format_type" => Some(evaluate_format_type(name, args, session)),
         "pg_get_expr" | "pg_catalog.pg_get_expr" => Some(evaluate_pg_get_expr(name, args)),
         "pg_get_indexdef" | "pg_catalog.pg_get_indexdef" => {

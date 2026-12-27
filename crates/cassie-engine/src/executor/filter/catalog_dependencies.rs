@@ -50,6 +50,7 @@ pub(crate) fn call_uses_live_catalog(
                     | FunctionId::PgGetConstraintDef
                     | FunctionId::PgGetViewDef
                     | FunctionId::PgGetUserById
+                    | FunctionId::AclDefault
                     | FunctionId::PgRelationIsPublishable
                     | FunctionId::PgTableIsVisible
                     | FunctionId::PgTypeIsVisible

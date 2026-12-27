@@ -5,6 +5,7 @@ use crate::catalog::{
 };
 use crate::types::{DataType, Value};
 use cassie_storage::adapter::Midge;
+pub(crate) use virtual_views_pg::column_numbers::table_columns as numbered_table_columns;
 use virtual_views_pg::column_numbers::ColumnNumbers;
 
 pub use cassie_catalog::virtual_views::VirtualRow;

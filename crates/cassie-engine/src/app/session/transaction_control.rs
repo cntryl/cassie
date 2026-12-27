@@ -86,6 +86,8 @@ impl CassieSession {
             ));
         }
         let requested_modes = modes;
+        let requested_isolation = isolation;
+        let isolation = isolation.or_else(|| self.default_transaction_isolation());
         let modes = TransactionModes {
             read_only: Some(
                 modes
@@ -123,7 +125,7 @@ impl CassieSession {
                     .isolation
                     .unwrap_or(TransactionIsolation::ReadCommitted);
                 let changed_isolation =
-                    isolation.is_some_and(|isolation| isolation != current_isolation);
+                    requested_isolation.is_some_and(|isolation| isolation != current_isolation);
                 let changed_deferrable = requested_modes
                     .deferrable
                     .is_some_and(|value| Some(value) != transaction.modes.deferrable);
@@ -138,7 +140,7 @@ impl CassieSession {
                 }
             }
             transaction.implicit = implicit;
-            transaction.isolation = isolation.or(transaction.isolation);
+            transaction.isolation = requested_isolation.or(transaction.isolation);
             transaction.modes.read_only = requested_modes.read_only.or(transaction.modes.read_only);
             transaction.modes.deferrable =
                 requested_modes.deferrable.or(transaction.modes.deferrable);
@@ -345,6 +347,16 @@ impl CassieSession {
         Ok(())
     }
 
+    /// The level that `SET SESSION CHARACTERISTICS` chose for new transactions.
+    pub(super) fn default_transaction_isolation(&self) -> Option<TransactionIsolation> {
+        let settings = self.settings.lock();
+        match settings.get_ref("default_transaction_isolation").ok()? {
+            "repeatable read" => Some(TransactionIsolation::RepeatableRead),
+            "read uncommitted" => Some(TransactionIsolation::ReadUncommitted),
+            _ => None,
+        }
+    }
+
     pub(super) fn default_transaction_read_only(&self) -> bool {
         self.settings
             .lock()
@@ -384,11 +396,14 @@ impl CassieSession {
         if super::is_projection_write_mode(name) {
             return Some(self.projection_write_mode().as_str());
         }
+        let default_isolation = self.default_transaction_isolation();
         let transaction = self.transaction.lock();
         match name.trim().to_ascii_lowercase().as_str() {
             "transaction_isolation" | "transaction isolation level" => Some(
                 match transaction
                     .isolation
+                    .or(default_isolation
+                        .filter(|_| transaction.status == SessionTransactionStatus::Idle))
                     .unwrap_or(TransactionIsolation::ReadCommitted)
                 {
                     TransactionIsolation::ReadUncommitted => "read uncommitted",

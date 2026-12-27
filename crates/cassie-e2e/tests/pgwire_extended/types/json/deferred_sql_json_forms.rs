@@ -2,9 +2,7 @@
 
 use super::{fixture, wire};
 
-const SYNTAX_ERROR: &str = "42601";
-const UNDEFINED_OBJECT: &str = "42704";
-const UNDEFINED_FUNCTION: &str = "42883";
+const NOT_SUPPORTED: &str = "0A000";
 
 /// Runs `sql`, then a follow-up query on the same connection, and returns
 /// the rejection SQLSTATE plus the follow-up rows.
@@ -40,71 +38,6 @@ fn should_render_row_to_json_of_an_anonymous_record() {
 }
 
 #[test]
-fn should_reject_array_to_json_as_an_unsupported_function() {
-    // Arrange
-    let sql = "SELECT array_to_json(ARRAY[1, 2])";
-
-    // Act
-    let (code, recovery) = run_then_recover("deferred-array-to-json", sql);
-
-    // Assert
-    assert_eq!(code.as_deref(), Some(UNDEFINED_FUNCTION));
-    assert_eq!(recovery, vec![vec![Some("7".into())]]);
-}
-
-#[test]
-fn should_reject_is_json_predicates() {
-    // Arrange
-    let sql = "SELECT '{}' IS JSON";
-
-    // Act
-    let (code, recovery) = run_then_recover("deferred-is-json", sql);
-
-    // Assert
-    assert_eq!(code.as_deref(), Some(SYNTAX_ERROR));
-    assert_eq!(recovery, vec![vec![Some("7".into())]]);
-}
-
-#[test]
-fn should_reject_typed_is_json_predicates() {
-    // Arrange
-    let sql = "SELECT '{}'::JSONB IS JSON";
-
-    // Act
-    let (code, recovery) = run_then_recover("deferred-is-json-typed", sql);
-
-    // Assert
-    assert_eq!(code.as_deref(), Some(UNDEFINED_OBJECT));
-    assert_eq!(recovery, vec![vec![Some("7".into())]]);
-}
-
-#[test]
-fn should_reject_json_value() {
-    // Arrange
-    let sql = "SELECT JSON_VALUE('{\"a\":1}', '$.a')";
-
-    // Act
-    let (code, recovery) = run_then_recover("deferred-json-value", sql);
-
-    // Assert
-    assert_eq!(code.as_deref(), Some(UNDEFINED_FUNCTION));
-    assert_eq!(recovery, vec![vec![Some("7".into())]]);
-}
-
-#[test]
-fn should_reject_json_query() {
-    // Arrange
-    let sql = "SELECT JSON_QUERY('{\"a\":1}', '$.a')";
-
-    // Act
-    let (code, recovery) = run_then_recover("deferred-json-query", sql);
-
-    // Assert
-    assert_eq!(code.as_deref(), Some(UNDEFINED_FUNCTION));
-    assert_eq!(recovery, vec![vec![Some("7".into())]]);
-}
-
-#[test]
 fn should_reject_the_passing_clause() {
     // Arrange
     let sql = "SELECT JSON_VALUE('{\"a\":1}', '$.a' PASSING 1 AS x)";
@@ -113,6 +46,6 @@ fn should_reject_the_passing_clause() {
     let (code, recovery) = run_then_recover("deferred-passing", sql);
 
     // Assert
-    assert_eq!(code.as_deref(), Some(SYNTAX_ERROR));
+    assert_eq!(code.as_deref(), Some(NOT_SUPPORTED));
     assert_eq!(recovery, vec![vec![Some("7".into())]]);
 }

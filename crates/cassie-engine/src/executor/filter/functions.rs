@@ -137,6 +137,7 @@ fn evaluate_builtin_function<R: RowAccess + ?Sized>(
                     controls,
                     context.memory.or(context.deletion_memory),
                 )
+                .or_else(|| super::text_codecs::evaluate(local, function, row, args, context))
                 .or_else(|| super::hash_functions::evaluate(local, args))
                 .or_else(|| {
                     json_functions::evaluate_with_owner(local, args, controls, result_owner)

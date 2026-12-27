@@ -257,6 +257,7 @@ impl Midge {
                         table: publication.collection.clone(),
                         column: constraint.field.clone(),
                         constraint: constraint.unique_constraint_name(&publication.collection),
+                        detail: None,
                     });
                 }
             }

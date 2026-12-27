@@ -18,7 +18,7 @@ pub(crate) use execution::{
 };
 
 pub(crate) use execution::dml::value_to_json_for_field;
-pub(crate) use execution::index_finds_reference;
+pub(crate) use execution::{index_finds_reference, IndexedReference};
 
 pub(crate) fn delete_document_with_referential_actions(
     cassie: &crate::app::Cassie,

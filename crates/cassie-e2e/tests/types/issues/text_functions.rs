@@ -131,3 +131,31 @@ fn should_write_an_array_as_json_with_array_to_json() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2497. The answers are those of `PostgreSQL` 19.
+#[test]
+fn should_refuse_what_the_text_functions_cannot_read() {
+    // Arrange
+    let mut database = Database::with(&[]);
+    let script = [
+        sql(r"SELECT unistr('\d83d\de00'), unistr('a\\b')").returns(&[r"😀|a\b"]),
+        sql(r"SELECT unistr('\d83d')").fails("42601"),
+        sql(r"SELECT unistr('\zz')").fails("42601"),
+        sql(r"SELECT convert_from('\xff', 'UTF8')").fails("22021"),
+        sql(r"SELECT convert_from('\xe4', 'LATIN1')").returns(&["ä"]),
+        sql(r"SELECT convert_from('\x41', 'nope')").fails("22023"),
+        sql("SELECT to_hex(-1::bigint), to_hex(NULL::int)").returns(&["ffffffffffffffff|NULL"]),
+        sql("SELECT x FROM regexp_split_to_table('a1b22c', '[0-9]+') x").returns(&["a", "b", "c"]),
+        sql("SELECT x, n FROM string_to_table('a,b', ',') WITH ORDINALITY AS t(x, n)")
+            .returns(&["a|1", "b|2"]),
+        // Cassie does not write exponents.
+        sql("SELECT to_char(5, '9.9EEEE')").fails("0A000"),
+        sql("SELECT to_char(5, 'SMI9')").fails("42601"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

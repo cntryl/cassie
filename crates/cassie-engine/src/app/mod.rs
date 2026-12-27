@@ -170,6 +170,7 @@ mod query_schema_batch;
 mod skip_notice;
 #[doc(hidden)]
 pub use query_schema_batch::is_indexed_table_batch;
+mod query_column_origins;
 mod query_lifecycle;
 mod query_operation;
 mod query_result_eligibility;

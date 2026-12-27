@@ -146,6 +146,7 @@ pub(super) fn evaluate(
         "format" => Some(format(args, controls)),
         "replace" => Some(replace(args, controls)),
         "quote_nullable" | "pg_catalog.quote_nullable" => Some(quote_nullable(args, controls)),
+        "quote_literal" => Some(quote_literal(args, controls)),
         _ => None,
     }
 }
@@ -185,6 +186,17 @@ fn quote_nullable(
     let mut output = String::new();
     append_literal(&mut output, &value_text(value), controls)?;
     Ok(Value::String(output))
+}
+
+/// `quote_literal(any)`: as `quote_nullable`, but NULL stays NULL.
+fn quote_literal(
+    args: &[Value],
+    controls: Option<&QueryExecutionControls>,
+) -> Result<Value, QueryError> {
+    if matches!(args, [Value::Null]) {
+        return Ok(Value::Null);
+    }
+    quote_nullable(args, controls)
 }
 
 fn formatted_length(

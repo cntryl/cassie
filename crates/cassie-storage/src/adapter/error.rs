@@ -72,6 +72,7 @@ pub enum StorageError {
         table: String,
         column: String,
         constraint: String,
+        detail: Option<String>,
     },
     #[error("transaction error: {message}")]
     Transaction {

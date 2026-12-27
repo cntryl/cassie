@@ -157,11 +157,10 @@ UNIQUE KEYS accepts duplicates. The selected JSON_ARRAY query form preserves
 the query's order and uses ABSENT ON NULL behavior. JSON_EXISTS maps JSONPath
 evaluation errors to FALSE, TRUE, SQL NULL for UNKNOWN, or propagates the error
 for ERROR ON ERROR; omitted policy defaults to FALSE, matching PostgreSQL 18.6.
-These finite forms do not select general `IS JSON`, `JSON_VALUE`, `JSON_QUERY`,
-`PASSING`, or other JSON constructor clauses. Keep those as pending contract
-obligations until a read-model use case and finite semantics are selected.
-Likewise, `array_to_json`/`row_to_json` remain unselected legacy conversion
-overloads.
+`JSON_VALUE`, `JSON_QUERY` and `IS JSON` follow PostgreSQL 19, except that
+`PASSING` and `KEEP`/`OMIT QUOTES` are refused with `0A000`. Other JSON
+constructor clauses, such as `JSON_OBJECT('k': 1)` and `JSON_ARRAYAGG(... ORDER
+BY)`, are not selected. `array_to_json` takes one argument.
 
 ### Selected JSONPath expression identity (2026-10-24)
 

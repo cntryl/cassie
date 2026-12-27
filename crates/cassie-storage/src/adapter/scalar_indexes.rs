@@ -98,6 +98,7 @@ pub(super) fn unique_index_violation(index: &IndexMeta, collection: &str) -> Cas
         table: details.table,
         column: details.column,
         constraint: details.constraint,
+        detail: None,
     }
 }
 

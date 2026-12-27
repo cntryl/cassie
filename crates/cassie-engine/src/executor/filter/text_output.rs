@@ -43,7 +43,7 @@ pub(super) fn render_arguments<R: RowAccess + ?Sized>(
     args: &mut [Value],
 ) {
     let skipped = match name {
-        "concat" | "quote_nullable" => 0,
+        "concat" | "quote_nullable" | "quote_literal" => 0,
         "concat_ws" | "format" => 1,
         "array_to_string" => {
             render_elements(function, row, context, args);
@@ -51,8 +51,8 @@ pub(super) fn render_arguments<R: RowAccess + ?Sized>(
         }
         _ => return,
     };
-    // `quote_nullable` quotes the cast to text, which spells a boolean out.
-    let spells_boolean = name == "quote_nullable";
+    // These two quote the cast to text, which spells a boolean out.
+    let spells_boolean = matches!(name, "quote_nullable" | "quote_literal");
     let mut session = None;
     for (expression, value) in function.args.iter().zip(args).skip(skipped) {
         if matches!(value, Value::Null | Value::String(_))

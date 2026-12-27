@@ -145,6 +145,8 @@ pub(crate) mod temporal;
 mod temporal_format;
 #[path = "filter/temporal_functions.rs"]
 mod temporal_functions;
+#[path = "filter/text_codecs.rs"]
+mod text_codecs;
 #[path = "filter/text_output.rs"]
 mod text_output;
 #[path = "filter/unary_numeric.rs"]

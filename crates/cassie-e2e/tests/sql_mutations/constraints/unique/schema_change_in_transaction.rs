@@ -108,7 +108,8 @@ fn is_duplicate<T>(case: &Case, result: &Result<T, CassieError>, value: &str) ->
             "23505",
             r#"duplicate key value violates unique constraint "items_code""#,
         )
-        .with_detail(format!("Key (lower(code))=({value}) already exists."));
+        .with_detail(format!("Key (lower(code))=({value}) already exists."))
+        .with_constraint("items", "items_code");
         return matches!(result, Err(CassieError::Diagnostic(error)) if **error == expected);
     }
     matches!(result, Err(CassieError::UniqueViolation { .. }))

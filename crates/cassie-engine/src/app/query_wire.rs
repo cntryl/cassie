@@ -139,6 +139,7 @@ impl Cassie {
                 ));
             }
         }
+        self.assign_column_origins(logical, &mut columns)?;
         controls.check_interruption()?;
         Ok(columns)
     }

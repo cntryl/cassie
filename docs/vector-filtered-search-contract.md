@@ -47,11 +47,11 @@ With `needed = OFFSET + LIMIT` and `adaptive_max = CASSIE_ADAPTIVE_CANDIDATE_MAX
    `min(|S|, 4 * needed)` is met, then the eligible candidates are exactly reranked from source
    rows. The result is an approximate profile; see the recall floor below.
    - HNSW: the first window is `max(16 * needed, 64)` candidates and doubles up to
-     `adaptive_max`. Candidates are ordered by distance and the first eligible ones are kept.
+     `adaptive_max`; `hnsw.ef_search` of the session widens the search. Candidates are ordered by distance and the first eligible ones are kept.
      Only a window that returned every indexed row proves exhaustion. A search that stops
      returning new rows is limited by graph reach and declines (`ann-graph-reach-limited`).
-   - IVFFlat: probing starts at the manifest's `probes` and doubles up to the list count, all
-     lists being probed last. Eligible members of the probed lists are reranked.
+   - IVFFlat: probing starts at `ivfflat.probes` of the session, or else at the manifest's
+     `probes`, and doubles up to the list count, all lists being probed last. Eligible members of the probed lists are reranked.
 3. **Full exact fallback** with a labelled reason when no eligible scalar conjunct exists, the
    filter is unsupported, or `|S| > adaptive_max` with no ANN index.
 

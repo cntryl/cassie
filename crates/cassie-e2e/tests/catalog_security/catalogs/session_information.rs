@@ -138,6 +138,7 @@ fn should_return_search_path_from_show_statement() {
         assert_eq!(
             result.columns(),
             vec![cassie_runtime::ColumnMeta {
+                origin: None,
                 name: "search_path".to_string(),
                 data_type: "text".to_string(),
                 type_oid: DataType::Text.type_oid(),

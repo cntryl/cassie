@@ -332,6 +332,7 @@ const RECORD_TOLERANT_FUNCTIONS: &[&str] = &[
     "concat_ws",
     "format",
     "quote_nullable",
+    "quote_literal",
     "json_build_object",
     "jsonb_build_object",
     "json_build_array",

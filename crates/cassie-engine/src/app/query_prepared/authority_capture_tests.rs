@@ -199,7 +199,7 @@ fn should_cancel_pgwire_before_installing_statement_text() {
     // Act
     let result = cassie.execute_pgwire_sql_with_cancellation(
         &session,
-        ("LISTEN channel", "LISTEN channel"),
+        ("COPY missing TO PROGRAM 'x'", "COPY missing TO PROGRAM 'x'"),
         &cancellation,
     );
     let failed = session.is_transaction_failed();
@@ -242,7 +242,7 @@ fn should_preserve_pgwire_unsupported_error_after_statement_text_is_installed() 
             );
             old_cassie.execute_pgwire_sql_with_cancellation(
                 &old_session,
-                ("LISTEN channel", "LISTEN channel"),
+                ("COPY missing TO PROGRAM 'x'", "COPY missing TO PROGRAM 'x'"),
                 &worker_cancellation,
             )
         });
@@ -260,7 +260,7 @@ fn should_preserve_pgwire_unsupported_error_after_statement_text_is_installed() 
 
         // Assert
         assert!(
-            matches!(&result, Err(CassieError::Unsupported(message)) if message == "LISTEN is not supported"),
+            matches!(&result, Err(CassieError::Unsupported(message)) if message == "COPY is not supported"),
             "result: {result:?}"
         );
         assert_eq!(current, owner);

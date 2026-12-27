@@ -62,8 +62,9 @@ follow the resolved conditional result type in text and binary wire formats.
 
 ## Boundaries
 
-The admitted families are SMALLINT, INT, BIGINT, FLOAT, TEXT and BOOLEAN. Temporal,
-CHAR/VARCHAR, ARRAY, JSON, VECTOR and new logical families are excluded.
+The admitted families are SMALLINT, INT, BIGINT, NUMERIC, FLOAT, TEXT, BOOLEAN,
+DATE, TIME, TIMESTAMP, TIMESTAMPTZ, INTERVAL and UUID. ARRAY, JSON, VECTOR and other
+families without an entry here are excluded.
 Schema-qualified conditional names, VARIADIC arguments, unconstrained parameter
 signature inference and additional PostgreSQL implicit-cast rules are not
 qualified by this slice. Existing query cancellation, memory and result limits

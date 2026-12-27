@@ -199,6 +199,9 @@ fn inspect_value(
         | JsonFunction::Pretty
         | JsonFunction::ExtractPath { .. }
         | JsonFunction::VariadicArray
+        | JsonFunction::SqlValue
+        | JsonFunction::SqlQuery
+        | JsonFunction::IsJson
         | JsonFunction::PathMatch
         | JsonFunction::PathExists
         | JsonFunction::PathQueryArray

@@ -3,18 +3,21 @@
 use super::support_pgwire as wire;
 use super::support_skipped_conflict_returning_wire::{run, Execution, Frames, Transcript};
 
-fn expected_columns(key: &str) -> Vec<wire::RowDescription> {
-    [(key, 20, 8), ("note", 25, -1)]
+/// Both columns come from the table, whose OID the description repeats.
+fn expected_columns(key: &str, table_oid: i32) -> Vec<wire::RowDescription> {
+    [(key, 1, 20, 8), ("note", 2, 25, -1)]
         .into_iter()
-        .map(|(name, type_oid, type_size)| wire::RowDescription {
-            name: name.into(),
-            table_oid: 0,
-            attr_num: 0,
-            type_oid,
-            type_size,
-            type_mod: -1,
-            format_code: 0,
-        })
+        .map(
+            |(name, attr_num, type_oid, type_size)| wire::RowDescription {
+                name: name.into(),
+                table_oid,
+                attr_num,
+                type_oid,
+                type_size,
+                type_mod: -1,
+                format_code: 0,
+            },
+        )
         .collect()
 }
 
@@ -30,7 +33,9 @@ fn assert_result(frames: &Frames, tags: &[u8], key: &str, command: &[u8], rows: 
         .filter(|frame| frame.0 == b'T')
         .map(|frame| wire::parse_row_description(&frame.1))
         .collect::<Vec<_>>();
-    assert_eq!(descriptions, vec![expected_columns(key)]);
+    let table_oid = descriptions[0][0].table_oid;
+    assert!(table_oid > 0);
+    assert_eq!(descriptions, vec![expected_columns(key, table_oid)]);
     let commands = frames
         .iter()
         .filter(|frame| frame.0 == b'C')

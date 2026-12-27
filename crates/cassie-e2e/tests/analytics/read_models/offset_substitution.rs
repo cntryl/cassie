@@ -62,6 +62,7 @@ fn should_decline_offset_projection_substitution_while_using_unrestricted_twin()
                 baseline_columns,
                 vec![
                     ColumnMeta {
+                        origin: None,
                         name: "n".into(),
                         data_type: "bigint".into(),
                         type_oid: 20,
@@ -74,6 +75,7 @@ fn should_decline_offset_projection_substitution_while_using_unrestricted_twin()
                         enum_element_oid: None,
                     },
                     ColumnMeta {
+                        origin: None,
                         name: "note".into(),
                         data_type: "text".into(),
                         type_oid: 25,

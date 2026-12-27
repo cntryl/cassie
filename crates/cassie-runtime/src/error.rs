@@ -130,6 +130,8 @@ pub enum CassieError {
         table: String,
         column: String,
         constraint: String,
+        /// The repeated key, as the detail field of the wire protocol sends it.
+        detail: Option<String>,
     },
 
     #[error(
@@ -146,8 +148,10 @@ pub enum CassieError {
         table: String,
         column: String,
         constraint: String,
-        referenced_table: String,
-        referenced_column: String,
+        referenced_table: Box<str>,
+        referenced_column: Box<str>,
+        /// The key without a match, for the detail field of the wire protocol.
+        detail: Option<Box<str>>,
     },
 
     #[error("{0}")]
@@ -281,6 +285,30 @@ impl CassieError {
         self.descriptor().sql_state
     }
 
+    /// The schema of the table whose constraint is violated.
+    #[must_use]
+    pub fn violation_schema(&self) -> Option<String> {
+        let table = match self {
+            Self::NotNullViolation { table, .. }
+            | Self::UniqueViolation { table, .. }
+            | Self::CheckViolation { table, .. }
+            | Self::ForeignKeyViolation { table, .. } => table,
+            Self::Diagnostic(error) => &error.constraint.as_ref()?.table,
+            _ => return None,
+        };
+        Some(cassie_core::catalog::scope::relation_schema_name(table))
+    }
+
+    /// The detail of a violated unique or foreign key constraint.
+    #[must_use]
+    pub fn violation_detail(&self) -> Option<&str> {
+        match self {
+            Self::UniqueViolation { detail, .. } => detail.as_deref(),
+            Self::ForeignKeyViolation { detail, .. } => detail.as_deref(),
+            _ => None,
+        }
+    }
+
     #[doc(hidden)]
     #[must_use]
     pub fn descriptor(&self) -> CassieErrorDescriptor {
@@ -370,30 +398,28 @@ impl CassieError {
             Self::NotFound(_) => not_found_descriptor(self.to_string()),
             Self::Unsupported(_) => unsupported_descriptor(self.to_string()),
             Self::StorageRetryable(_) => service_unavailable_descriptor("57P03", self.to_string()),
-            Self::Diagnostic(error) if error.sql_state == "23505" => {
-                unique_diagnostic_descriptor(error)
-            }
-            Self::Diagnostic(error) => {
-                bad_request_descriptor(error.sql_state, error.message.clone())
-            }
+            Self::Diagnostic(error) => diagnostic_descriptor(error),
         }
     }
 }
 
-fn unique_diagnostic_descriptor(error: &DiagnosticError) -> CassieErrorDescriptor {
-    let constraint = error
-        .message
-        .strip_prefix("duplicate key value violates unique constraint \"")
-        .and_then(|message| message.strip_suffix('"'))
-        .map(str::to_owned);
-    CassieErrorDescriptor {
-        http_status: 409,
-        sql_state: error.sql_state,
-        message: error.message.clone(),
-        table: None,
-        column: None,
-        constraint,
+fn diagnostic_descriptor(error: &DiagnosticError) -> CassieErrorDescriptor {
+    let mut descriptor = bad_request_descriptor(error.sql_state, error.message.clone());
+    if !matches!(error.sql_state, "23001" | "23503" | "23505") {
+        return descriptor;
     }
+    descriptor.http_status = 409;
+    if let Some(constraint) = &error.constraint {
+        descriptor.table = Some(local_name(&constraint.table));
+        descriptor.constraint = Some(constraint.name.clone());
+    } else {
+        descriptor.constraint = error
+            .message
+            .strip_prefix("duplicate key value violates unique constraint \"")
+            .and_then(|message| message.strip_suffix('"'))
+            .map(str::to_owned);
+    }
+    descriptor
 }
 
 fn existing_catalog_object_descriptor(
@@ -463,6 +489,7 @@ fn constraint_descriptor(error: &CassieError) -> CassieErrorDescriptor {
             table,
             column,
             constraint,
+            ..
         } => conflict_descriptor(
             "23505",
             table,

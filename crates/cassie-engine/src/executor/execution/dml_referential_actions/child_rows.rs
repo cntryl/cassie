@@ -289,6 +289,15 @@ pub(super) fn referencing_rows(
     Ok(rows)
 }
 
+/// What the indexes of a child table tell about some parent keys.
+pub(crate) enum IndexedReference {
+    /// No index can tell.
+    NoIndex,
+    Missing,
+    /// A row holds this key.
+    Held(serde_json::Value),
+}
+
 /// Whether a row of the child table holds one of the parent `keys`, each with
 /// its value, in `field`. `None` when no index can tell.
 ///
@@ -300,7 +309,7 @@ pub(crate) fn index_finds_reference<'a>(
     (child_table, field): (&str, &str),
     parent_type: Option<&DataType>,
     keys: impl Iterator<Item = (&'a SemanticKey, &'a serde_json::Value)>,
-) -> Result<Option<bool>, CassieError> {
+) -> Result<IndexedReference, CassieError> {
     let controls = session
         .statement_execution_controls()
         .cloned()
@@ -317,7 +326,7 @@ pub(crate) fn index_finds_reference<'a>(
             &controls,
         )?
         else {
-            return Ok(None);
+            return Ok(IndexedReference::NoIndex);
         };
         for id in ids {
             controls.check_interruption()?;
@@ -329,11 +338,11 @@ pub(crate) fn index_finds_reference<'a>(
                         .is_some_and(|value| key_for_type(parent_type, value) == *key)
                 });
             if references {
-                return Ok(Some(true));
+                return Ok(IndexedReference::Held(value.clone()));
             }
         }
     }
-    Ok(Some(false))
+    Ok(IndexedReference::Missing)
 }
 
 /// Every row of `child_table` whose `field` can equal `value`, among others.

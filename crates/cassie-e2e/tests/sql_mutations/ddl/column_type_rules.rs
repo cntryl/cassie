@@ -303,6 +303,7 @@ fn should_report_the_child_when_retyping_either_end_breaks_a_foreign_key() {
             constraint,
             referenced_table,
             referenced_column,
+            ..
         } = error
         else {
             panic!("expected the child reference to fail: {error:?}");
@@ -310,8 +311,8 @@ fn should_report_the_child_when_retyping_either_end_breaks_a_foreign_key() {
         assert_eq!(table, "postgres.public.child");
         assert_eq!(column, "pid");
         assert_eq!(constraint, "child_link");
-        assert_eq!(referenced_table, "postgres.public.parent");
-        assert_eq!(referenced_column, "id");
+        assert_eq!(&*referenced_table, "postgres.public.parent");
+        assert_eq!(&*referenced_column, "id");
     }
     assert_eq!(
         fixture.rows("SELECT id, pg_typeof(id)::text FROM parent"),

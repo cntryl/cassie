@@ -191,6 +191,7 @@ impl Midge {
                         table: collection.to_owned(),
                         column: constraint.field.clone(),
                         constraint: constraint.unique_constraint_name(collection),
+                        detail: None,
                     });
                 }
             }
@@ -246,6 +247,7 @@ pub(super) fn equal_values_conflict(error: CassieError, equal_values: &str) -> C
         table,
         column,
         constraint,
+        ..
     } = &error
     else {
         return error;

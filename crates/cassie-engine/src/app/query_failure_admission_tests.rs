@@ -164,7 +164,7 @@ fn assert_contended_capture_fails_its_current_owner(case: CaptureCase) {
             ),
         );
         let sql = if matches!(case, CaptureCase::Unsupported) {
-            "LISTEN channel"
+            "COPY missing TO PROGRAM 'x'"
         } else {
             "SELECT 1"
         };
@@ -206,7 +206,7 @@ fn assert_contended_capture_fails_its_current_owner(case: CaptureCase) {
         }
         CaptureCase::Deadline => assert!(matches!(result, Err(CassieError::DeadlineExceeded))),
         CaptureCase::Unsupported => assert!(
-            matches!(result, Err(CassieError::Unsupported(ref message)) if message == "LISTEN is not supported")
+            matches!(result, Err(CassieError::Unsupported(ref message)) if message == "COPY is not supported")
         ),
         CaptureCase::EmptyUser => assert!(matches!(result, Err(CassieError::Unauthorized))),
         CaptureCase::MissingDatabase => assert!(

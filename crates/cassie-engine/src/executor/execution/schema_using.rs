@@ -639,6 +639,8 @@ impl Context<'_> {
                 if keys.contains(&key) {
                     let details = index.unique_violation_details(table);
                     return Err(CassieError::UniqueViolation {
+                        detail: cassie_runtime::row_key_text(&details.column, payload)
+                            .map(|key| format!("{key} is duplicated.")),
                         table: details.table,
                         column: details.column,
                         constraint: details.constraint,

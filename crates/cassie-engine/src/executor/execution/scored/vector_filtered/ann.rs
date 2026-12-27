@@ -27,6 +27,9 @@ pub(in super::super) struct AnnRequest<'a> {
     pub(in super::super) subset: &'a HashSet<String>,
     pub(in super::super) top_needed: usize,
     pub(in super::super) controls: &'a QueryExecutionControls,
+    /// What the session chose with `hnsw.ef_search` and `ivfflat.probes`.
+    pub(in super::super) ef_search: Option<usize>,
+    pub(in super::super) probes: Option<usize>,
 }
 
 /// Eligible candidates selected by the adaptive windows.
@@ -104,6 +107,7 @@ fn hnsw_windows(request: &AnnRequest<'_>) -> Result<AnnOutcome, QueryError> {
         .top_needed
         .saturating_mul(INITIAL_WINDOW_PER_ROW)
         .max(INITIAL_WINDOW_FLOOR)
+        .max(request.ef_search.unwrap_or_default())
         .min(cap);
     let (mut windows, mut candidates_read, mut ann_reads) = (0usize, 0usize, 0usize);
     let mut last_returned = 0usize;
@@ -199,7 +203,11 @@ fn ivfflat_windows(request: &AnnRequest<'_>) -> Result<AnnOutcome, QueryError> {
     let normalized = crate::vector::normalize(request.query)
         .map_or_else(|| request.query.to_vec(), |normalized| normalized.values);
     let total_lists = training.lists.max(1);
-    let mut probes = training.probes.max(1).min(total_lists);
+    let mut probes = request
+        .probes
+        .unwrap_or(training.probes)
+        .max(1)
+        .min(total_lists);
     let (mut windows, mut candidates_read) = (0usize, 0usize);
     let mut ann_reads = manifest_reads;
     loop {

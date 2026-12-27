@@ -5,6 +5,7 @@ use cassie_runtime::ColumnMeta;
 fn expected_columns() -> Vec<ColumnMeta> {
     vec![
         ColumnMeta {
+            origin: None,
             name: "n".into(),
             data_type: "bigint".into(),
             type_oid: 20,
@@ -17,6 +18,7 @@ fn expected_columns() -> Vec<ColumnMeta> {
             enum_element_oid: None,
         },
         ColumnMeta {
+            origin: None,
             name: "note".into(),
             data_type: "text".into(),
             type_oid: 25,

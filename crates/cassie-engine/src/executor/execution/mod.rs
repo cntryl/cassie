@@ -131,7 +131,7 @@ pub(crate) use dml::{delete_is_joined, joined_returning_schema, update_is_joined
 pub(crate) use dml::{repeatable_conflict_failure, resolve_transaction_conflict_intents};
 mod dml_command;
 mod dml_referential_actions;
-pub(crate) use dml_referential_actions::index_finds_reference;
+pub(crate) use dml_referential_actions::{index_finds_reference, IndexedReference};
 #[path = "dml_upsert_wait.rs"]
 mod dml_upsert_wait;
 

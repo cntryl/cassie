@@ -128,6 +128,20 @@ impl<'a> ColumnNumbers<'a> {
     }
 }
 
+/// The columns of one table with their numbers.
+pub(crate) fn table_columns(
+    catalog: &Catalog,
+    midge: &Midge,
+    table: &str,
+) -> Result<Vec<(String, i16)>, cassie_runtime::CassieError> {
+    let columns = listed_columns(catalog, midge, table)?;
+    Ok(columns
+        .into_iter()
+        .filter(|column| !column.retired)
+        .filter_map(|column| Some((column.name, i16::try_from(column.number).ok()?)))
+        .collect())
+}
+
 /// The columns of a table with their numbers.
 fn numbered(row_schema: RowSchema) -> Vec<(String, i64)> {
     row_schema

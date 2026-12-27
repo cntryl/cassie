@@ -510,6 +510,16 @@ impl CassieSession {
         self.settings.lock().get(name)
     }
 
+    /// How many candidates the session wants an HNSW search to keep.
+    pub(crate) fn chosen_ef_search(&self) -> Option<usize> {
+        self.settings.lock().chosen_number("hnsw.ef_search")
+    }
+
+    /// How many lists the session wants an `IVFFlat` search to read.
+    pub(crate) fn chosen_probes(&self) -> Option<usize> {
+        self.settings.lock().chosen_number("ivfflat.probes")
+    }
+
     pub(crate) fn settings_fingerprint(&self) -> u64 {
         crate::runtime::stable_fingerprint(&*self.settings.lock())
     }

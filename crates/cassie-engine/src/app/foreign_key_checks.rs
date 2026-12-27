@@ -343,8 +343,16 @@ impl Cassie {
                     "FOREIGN KEY",
                 )
             }),
-            referenced_table: missing.referenced_table.clone(),
-            referenced_column: missing.referenced_column.clone(),
+            referenced_table: missing.referenced_table.as_str().into(),
+            referenced_column: missing.referenced_column.as_str().into(),
+            detail: Some(
+                format!(
+                    "{} is not present in table \"{}\".",
+                    cassie_runtime::key_text(&missing.column, &[&missing.value]),
+                    crate::catalog::local_name(&missing.referenced_table)
+                )
+                .into_boxed_str(),
+            ),
         })
     }
 }

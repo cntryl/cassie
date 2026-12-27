@@ -25,6 +25,16 @@ pub struct ColumnMeta {
     /// the field inside the struct's existing padding.
     #[serde(skip)]
     pub enum_element_oid: Option<std::num::NonZeroU32>,
+    /// The table column whose values this column shows unchanged.
+    #[serde(skip)]
+    pub origin: Option<ColumnOrigin>,
+}
+
+/// A column of a table: `pg_class.oid` and `pg_attribute.attnum`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColumnOrigin {
+    pub table: u32,
+    pub number: i16,
 }
 
 /// The wire identity of an enum or enum-array result column (#827).
@@ -112,6 +122,7 @@ impl ColumnMeta {
                 _ => None,
             },
             enum_element_oid,
+            origin: None,
         }
     }
 

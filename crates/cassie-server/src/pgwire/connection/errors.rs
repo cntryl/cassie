@@ -186,6 +186,10 @@ impl PgWireError {
                 .position
                 .and_then(|position| u32::try_from(position).ok());
         }
+        if let Some(detail) = error.violation_detail() {
+            pg_error.detail = Some(detail.to_owned());
+        }
+        pg_error.schema = error.violation_schema();
         pg_error.table = descriptor.table;
         pg_error.column = descriptor.column;
         pg_error.constraint = descriptor.constraint;

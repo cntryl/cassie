@@ -46,8 +46,8 @@ pub(super) fn publish_rollup_rows(
     let output_collection = meta.output_collection.clone();
     #[cfg(any(test, feature = "transport-test-hooks"))]
     observe_rollup_publication(RollupPublicationCheckpoint::OutputGate, source.generation());
-    // Gate only the output. Source writes must keep committing while a
-    // publication is in flight; the generation checks mark it stale instead.
+    // Gate only the output. Source writes can invalidate the generation proof
+    // while a publication is in flight.
     cassie.midge.with_transaction_write_gates(
         std::slice::from_ref(&output_collection),
         false,
@@ -103,21 +103,18 @@ fn publish_rollup_rows_gated(
         source_generation,
     );
     controls.check_interruption()?;
+    ensure_source_generation(cassie, &meta, source)?;
     create_rollup_collection(cassie, &meta)?;
     #[cfg(any(test, feature = "transport-test-hooks"))]
     observe_rollup_publication(
         RollupPublicationCheckpoint::ReadyMetadata,
         source_generation,
     );
-    let generation_after_publication = cassie
-        .midge
-        .committed_collection_generation(&meta.source_collection)
-        .map_err(QueryError::from)?;
-    meta.state = if generation_after_publication == source_generation {
-        RollupState::Ready
-    } else {
-        RollupState::Stale
-    };
+    controls.check_interruption()?;
+    // Leave the fenced Building record for the publication that pinned it.
+    // An older attempt cannot replace that definition after its proof expires.
+    ensure_source_generation(cassie, &meta, source)?;
+    meta.state = RollupState::Ready;
     meta.output_key_format = RollupMeta::CURRENT_OUTPUT_KEY_FORMAT;
     meta.refresh_cursor.last_refresh_ms = now_ms();
     meta.refresh_cursor.source_generation = source_generation;
@@ -126,21 +123,7 @@ fn publish_rollup_rows_gated(
         .catalog
         .get_cardinality_stats(&meta.source_collection)
         .map_or(0, |stats| stats.row_count);
-    meta.refresh_cursor.lag_rows = if generation_after_publication == source_generation {
-        0
-    } else {
-        meta.refresh_cursor.lag_rows.saturating_add(1)
-    };
-    if generation_after_publication != source_generation {
-        cassie
-            .midge
-            .put_rollup(&meta)
-            .map_err(|error| QueryError::General(error.to_string()))?;
-        cassie.catalog.register_rollup(meta.clone());
-        return Err(QueryError::General(
-            "source changed while rollup output was being published; retry refresh".to_string(),
-        ));
-    }
+    meta.refresh_cursor.lag_rows = 0;
     replace_rollup_rows(cassie, &meta, &building, source, rows, controls)?;
     cassie.catalog.register_rollup(meta.clone());
     cassie.runtime.record_rollup_refresh(meta.name);

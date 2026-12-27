@@ -143,6 +143,18 @@ pub(super) fn execute(
     let Some((shape, mut prepared)) = prepare(plan, schema, controls)? else {
         return Ok(None);
     };
+    // The new distinct sets belong to column-vector scans. Heap GROUP BY
+    // retains its existing row executor for COUNT(DISTINCT ...).
+    if shape.aggregates.iter().any(|aggregate| aggregate.distinct)
+        && !cassie
+            .catalog
+            .collection_storage_mode(&schema.collection)
+            .is_some_and(
+                crate::catalog::collections::CollectionStorageMode::uses_column_store_storage,
+            )
+    {
+        return Ok(None);
+    }
     if !predicate::prepare(plan.filter.as_ref(), schema, scope.params, &mut prepared)? {
         return Ok(None);
     }

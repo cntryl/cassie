@@ -1,9 +1,12 @@
 //! Shared team and invoice oracles for embedded and paged pgwire reads.
 
+use std::num::NonZeroUsize;
+use std::time::{Duration, Instant};
+
 use cassie::app::Cassie;
-use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
+use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled, OperatorSwitchingEnabled};
 use cassie::types::Value;
-use cassie_runtime::QueryResult;
+use cassie_runtime::{CassieError, QueryResult};
 
 use crate::single_worker::{block_on, Connection, Frames};
 use crate::support_pgwire as wire;
@@ -26,10 +29,22 @@ const STAGED: [&str; 3] = [
 ];
 
 fn fixture(storage: &str) -> Cassie {
+    fixture_with_budget(storage, None)
+}
+
+fn fixture_with_budget(storage: &str, shared_budget: Option<NonZeroUsize>) -> Cassie {
     let mut config = crate::support_sql::with_test_root_password(
         CassieRuntimeConfig::from_env().expect("configuration"),
     );
     config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
+    config.limits.vectorized_joins_enabled = true;
+    config.limits.vectorized_join_batch_size = 8;
+    config.limits.adaptive_execution_enabled = false;
+    config.limits.operator_switching_enabled = OperatorSwitchingEnabled::disabled();
+    if let Some(budget) = shared_budget {
+        config.limits.query_memory_budget_bytes = budget.get();
+        config.limits.shared_query_memory_budget_bytes = Some(budget);
+    }
     let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
     cassie.startup().expect("startup");
     let session = cassie.create_session("tester", None);
@@ -176,7 +191,43 @@ fn assert_index_probe(cassie: &Cassie, select: impl Fn(&str) -> QueryResult, ind
     }
 }
 
+fn assert_bounded_inner_join(cassie: &Cassie, select: &impl Fn(&str) -> QueryResult) {
+    let before = cassie.metrics();
+    let rows = select("SELECT i.id, t.id FROM team t JOIN invoice i ON t.id = i.team_id LIMIT 8");
+    let after = cassie.metrics();
+    let mut actual: Vec<_> = rows
+        .rows()
+        .iter()
+        .map(|row| match row.as_slice() {
+            [Value::Int64(invoice), Value::Int64(team)] => (*invoice, *team),
+            _ => panic!("integer join output: {row:?}"),
+        })
+        .collect();
+    actual.sort_unstable();
+    assert_eq!(
+        actual,
+        [
+            (1, 1),
+            (2, 1),
+            (3, 2),
+            (4, 3),
+            (6, 3),
+            (7, 4),
+            (8, 2),
+            (10, 3)
+        ]
+    );
+    let seeks = |metrics: &serde_json::Value| {
+        metrics["read_paths"]["index_seek_scans"]
+            .as_u64()
+            .expect("seek counter")
+    };
+    assert!(seeks(&after) > seeks(&before), "{after:?}");
+    assert_eq!(after["joins"]["last_strategy"].as_str(), Some("vectorized"));
+}
+
 /// Refs #1866
+/// Refs #1867
 #[test]
 fn should_keep_team_and_invoice_answers_across_storage_wire_and_staged_writes() {
     // Arrange
@@ -197,6 +248,9 @@ fn should_keep_team_and_invoice_answers_across_storage_wire_and_staged_writes() 
                 .statement("CREATE INDEX invoice_tenant_booked_idx ON invoice(tenant, booked)")
                 .await;
             assert_index_probe(&cassie, select, true);
+            if storage.is_empty() {
+                assert_bounded_inner_join(&cassie, &select);
+            }
             let unmatched = reader.statement(UNMATCHED).await;
             assert_complete(&unmatched, b"SELECT 3\0", b"I");
             assert_eq!(
@@ -361,5 +415,122 @@ fn should_resume_ordered_binary_invoice_pages_on_their_original_snapshot() {
             reader.statement("COMMIT").await;
             server.stop().await;
         }
+    });
+}
+
+fn assert_exact_shared_boundary(cassie: &Cassie, budget: usize) {
+    let runtime = cassie.runtime();
+    let before = runtime
+        .snapshot()
+        .query
+        .shared_current_accounted_memory_bytes;
+    assert!(before > 0);
+    let remaining = budget - usize::try_from(before).expect("retained memory fits usize");
+    let competing = runtime.query_controls(Instant::now());
+    let probe = runtime.query_controls(Instant::now());
+    let below = competing
+        .reserve_query_memory(remaining - 1)
+        .expect("peak minus one");
+    let at = probe.reserve_query_memory(1).expect("exact shared limit");
+    assert!(matches!(
+        probe.reserve_query_memory(1),
+        Err(CassieError::ResourceLimit(_))
+    ));
+    assert_eq!(
+        runtime
+            .snapshot()
+            .query
+            .shared_current_accounted_memory_bytes,
+        u64::try_from(budget).expect("small budget"),
+    );
+    drop((at, below));
+    assert_eq!(
+        runtime
+            .snapshot()
+            .query
+            .shared_current_accounted_memory_bytes,
+        before
+    );
+}
+
+/// Refs #1867
+#[test]
+fn should_release_suspended_invoice_portal_ownership_on_close_and_disconnect() {
+    // Arrange
+    const BUDGET: usize = 4 * 1024 * 1024;
+    block_on(async {
+        let cassie = fixture_with_budget("", NonZeroUsize::new(BUDGET));
+        let runtime = cassie.runtime();
+        let baseline = runtime.snapshot();
+        let server = wire::spawn_server(cassie.clone()).await;
+        let mut reader = Connection::open(&server).await;
+        reader.statement("BEGIN").await;
+        let first = first_binary_page(&mut reader).await;
+        assert_eq!(
+            first.iter().map(|(tag, _)| *tag).collect::<Vec<_>>(),
+            b"2TDDsZ"
+        );
+        let suspended = runtime.snapshot();
+        assert_exact_shared_boundary(&cassie, BUDGET);
+
+        // Act
+        reader
+            .send(vec![
+                wire::close_portal_frame("invoice_page"),
+                wire::close_statement_frame("invoice_binary"),
+                wire::sync_frame(),
+            ])
+            .await;
+        let closed = reader.ready().await;
+        let after_close = runtime.snapshot();
+        let reopened = first_binary_page(&mut reader).await;
+        let before_disconnect = runtime.snapshot();
+        drop(reader);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while runtime.snapshot().pgwire.active_sessions != baseline.pgwire.active_sessions {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("session cleanup");
+        let retired = runtime.snapshot();
+
+        // Assert
+        assert_eq!(
+            closed.iter().map(|(tag, _)| *tag).collect::<Vec<_>>(),
+            b"33Z"
+        );
+        assert_eq!(
+            closed.last().map(|(_, body)| body.as_slice()),
+            Some(&b"T"[..])
+        );
+        assert_eq!(after_close.pgwire.portals, baseline.pgwire.portals);
+        assert!(
+            after_close.query.shared_current_accounted_memory_bytes
+                < suspended.query.shared_current_accounted_memory_bytes
+        );
+        assert_eq!(after_close.runtime.active_operator_workers, 0);
+        assert_eq!(
+            reopened.iter().map(|(tag, _)| *tag).collect::<Vec<_>>(),
+            b"2TDDsZ"
+        );
+        assert_eq!(
+            before_disconnect.pgwire.portals,
+            baseline.pgwire.portals + 1
+        );
+        assert_eq!(retired.pgwire.portals, baseline.pgwire.portals);
+        assert_eq!(
+            retired.query.shared_current_accounted_memory_bytes,
+            baseline.query.shared_current_accounted_memory_bytes
+        );
+        assert_eq!(retired.query.current_accounted_memory_bytes, 0);
+        assert_eq!(retired.runtime.active_operator_workers, 0);
+        assert_eq!(retired.runtime.running_queries, 0);
+        let mut following = Connection::open(&server).await;
+        assert_eq!(
+            wire::data_rows(&following.statement("SELECT COUNT(*) FROM invoice").await),
+            text_rows(&[[Some("10")]])
+        );
+        server.stop().await;
     });
 }

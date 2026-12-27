@@ -29,6 +29,8 @@ type Frames = Vec<(u8, Vec<u8>)>;
 
 #[path = "result_framing/expression_labels.rs"]
 mod expression_labels;
+#[path = "result_framing/response_boundaries.rs"]
+mod response_boundaries;
 
 #[test]
 fn should_report_syntax_message_with_character_position_in_error_response() {

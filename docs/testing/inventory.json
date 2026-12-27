@@ -74,8 +74,8 @@
     ],
     "files": 2307,
     "rust_files": 2275,
-    "rust_test_declarations": 15374,
-    "registered_rust_instances": 15382,
+    "rust_test_declarations": 15376,
+    "registered_rust_instances": 15384,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -398069,6 +398069,68 @@
       }
     },
     {
+      "id": "tests/sql_queries/issues/scan_work.rs::should_label_legacy_operator_values_by_their_measurement_scope",
+      "name": "should_label_legacy_operator_values_by_their_measurement_scope",
+      "current_file": "tests/sql_queries/issues/scan_work.rs",
+      "line": 898,
+      "end_line": 926,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "issues_scan_work::should_label_legacy_operator_values_by_their_measurement_scope"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "issues",
+        "directory": "tests/sql_queries/issues",
+        "file": "tests/sql_queries/issues/scan_work.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_queries/issues/scan_work.rs::should_attest_operator_work_only_after_an_ordered_join_runs",
+      "name": "should_attest_operator_work_only_after_an_ordered_join_runs",
+      "current_file": "tests/sql_queries/issues/scan_work.rs",
+      "line": 930,
+      "end_line": 967,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "issues_scan_work::should_attest_operator_work_only_after_an_ordered_join_runs"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "issues",
+        "directory": "tests/sql_queries/issues",
+        "file": "tests/sql_queries/issues/scan_work.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_queries/issues/set_functions.rs::should_return_the_value_of_a_function_named_in_the_select_list",
       "name": "should_return_the_value_of_a_function_named_in_the_select_list",
       "current_file": "tests/sql_queries/issues/set_functions.rs",
@@ -504909,9 +504971,9 @@
       "current_file": "tests/sql_queries/issues/scan_work.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 894,
-      "sha256": "f922c88081baaf1f0b35e60db1d52222199f893826cb4c43794ef2680c1ada77",
-      "test_declarations": 25,
+      "lines": 967,
+      "sha256": "a0f8d850c3582244f251449c6d82f0f126098b3c1c2c964102e929392a80d272",
+      "test_declarations": 27,
       "registered_suites": [
         "sql_queries"
       ],

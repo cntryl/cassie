@@ -37,7 +37,7 @@ fn expected_rows(sql: &str) -> Vec<(i64, Option<i64>)> {
     }
 }
 
-fn check_result(sql: &str, result: QueryResult) {
+fn check_result(sql: &str, result: &QueryResult) {
     let mut rows: Vec<_> = result
         .rows()
         .iter()
@@ -91,7 +91,7 @@ fn read_with_controls(
             } else {
                 assert!(after.read_paths.collection_scans > before.read_paths.collection_scans);
             }
-            check_result(sql, result);
+            check_result(sql, &result);
         }
         Err(CassieError::ResourceLimit(message)) if short => {
             assert!(
@@ -189,7 +189,7 @@ fn should_admit_invoice_reads_at_the_measured_memory_boundary() {
             // Warm planning, then measure the execution peak of an independent request.
             check_result(
                 sql,
-                cassie
+                &cassie
                     .execute_sql(&session, sql, vec![])
                     .expect("warm query"),
             );

@@ -296,7 +296,7 @@ fn should_trace_only_the_source_reads_of_each_overlapping_simple_query() {
     let table_a = "private_first_trace_scan";
     let table_b = "private_second_trace_scan";
     let first = format!(
-        "{} SELECT n FROM {table_a} WHERE pg_sleep(0::float8) IS NOT NULL\0",
+        "{} SELECT n FROM {table_a} WHERE pg_sleep(0::float8) IS NOT NULL AND n + 1 = 12\0",
         FIRST.comment()
     );
     let second = format!("{} SELECT n FROM {table_b}\0", SECOND.comment());
@@ -309,7 +309,7 @@ fn should_trace_only_the_source_reads_of_each_overlapping_simple_query() {
         for sql in [
             format!("CREATE TABLE {table_a} (n INT)"),
             format!("CREATE TABLE {table_b} (n INT)"),
-            format!("INSERT INTO {table_a} VALUES (11)"),
+            format!("INSERT INTO {table_a} VALUES (11), (13), (15)"),
             format!("INSERT INTO {table_b} VALUES (22), (33)"),
         ] {
             let setup = first_wire
@@ -339,8 +339,8 @@ fn should_trace_only_the_source_reads_of_each_overlapping_simple_query() {
     right_rows.sort_unstable();
     assert_eq!(right_rows, [b"22", b"33"]);
     assert_eq!(text_rows(&constant), [b"44"]);
-    for (parent, rows) in [(FIRST, 1), (SECOND, 2)] {
-        assert_simple_scan_span(&exports, parent, rows);
+    for (parent, scanned, returned) in [(FIRST, 3, 1), (SECOND, 2, 2)] {
+        assert_simple_scan_span(&exports, parent, scanned, returned);
     }
     let diagnostic = format!("{exports:?}");
     assert!(!diagnostic.contains(table_a));
@@ -363,7 +363,7 @@ fn trace_attribute<'a>(span: &'a Span, key: &str) -> Option<&'a AttributeValue> 
         .and_then(|attribute| attribute.value.as_ref())
 }
 
-fn assert_simple_scan_span(exports: &[Span], parent: Parent, rows: i64) {
+fn assert_simple_scan_span(exports: &[Span], parent: Parent, scanned: i64, returned: i64) {
     let span = exports
         .iter()
         .find(|span| {
@@ -371,6 +371,25 @@ fn assert_simple_scan_span(exports: &[Span], parent: Parent, rows: i64) {
         })
         .expect("joined Simple Query span");
     assert_eq!(span.parent_span_id, parent.span.to_be_bytes());
+    let mut keys = span
+        .attributes
+        .iter()
+        .map(|attribute| attribute.key.as_str())
+        .collect::<Vec<_>>();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "cassie.query.memory_budget_bytes",
+            "cassie.query.memory_peak_bytes",
+            "cassie.query.source_path",
+            "cassie.query.source_rows",
+            "cassie.query.source_storage",
+            "db.operation.name",
+            "db.response.returned_rows",
+            "db.system.name",
+        ]
+    );
     assert_eq!(
         trace_attribute(span, "cassie.query.source_path"),
         Some(&AttributeValue::StringValue("collection_scan".to_owned()))
@@ -379,10 +398,13 @@ fn assert_simple_scan_span(exports: &[Span], parent: Parent, rows: i64) {
         trace_attribute(span, "cassie.query.source_storage"),
         Some(&AttributeValue::StringValue("row".to_owned()))
     );
-    for key in ["cassie.query.source_rows", "db.response.returned_rows"] {
+    for (key, value) in [
+        ("cassie.query.source_rows", scanned),
+        ("db.response.returned_rows", returned),
+    ] {
         assert_eq!(
             trace_attribute(span, key),
-            Some(&AttributeValue::IntValue(rows))
+            Some(&AttributeValue::IntValue(value))
         );
     }
     let Some(AttributeValue::IntValue(peak)) =

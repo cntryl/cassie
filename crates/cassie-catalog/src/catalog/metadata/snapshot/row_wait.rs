@@ -88,6 +88,7 @@ impl Catalog {
         controls: &QueryExecutionControls,
         inspect: impl FnOnce(Option<&Vec<FieldConstraint>>) -> Result<T, CassieError>,
     ) -> Result<T, CassieError> {
+        crate::catalog::metadata::record_constraint_list_read();
         let constraints = loop {
             controls.check_interruption()?;
             if let Some(constraints) = self

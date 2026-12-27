@@ -33,6 +33,22 @@ pub struct Catalog {
     pub(super) state: CatalogState<crate::subquery_outcome::SubqueryOutcome>,
 }
 
+thread_local! {
+    // A synchronous statement can inspect more than one catalog (its private
+    // view and the published one). Count actual list access on that worker.
+    static CONSTRAINT_LIST_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[doc(hidden)]
+#[must_use]
+pub fn constraint_list_reads() -> usize {
+    CONSTRAINT_LIST_READS.with(std::cell::Cell::get)
+}
+
+pub(super) fn record_constraint_list_read() {
+    CONSTRAINT_LIST_READS.with(|count| count.set(count.get().saturating_add(1)));
+}
+
 #[cfg(test)]
 thread_local! {
     static DERIVED_METADATA_DERIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -450,6 +466,7 @@ impl Catalog {
 
     #[must_use]
     pub fn get_constraints(&self, collection: &str) -> Vec<FieldConstraint> {
+        record_constraint_list_read();
         let constraints = self.state.objects().constraints.read();
         constraints
             .get(collection)

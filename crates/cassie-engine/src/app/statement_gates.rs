@@ -105,6 +105,9 @@ struct StatementGates {
 }
 
 #[cfg(test)]
+mod constraint_reads;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::CassieRuntimeLimits;

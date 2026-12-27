@@ -58,6 +58,7 @@ impl Catalog {
                 metadata.row_type_revision,
             )
         };
+        super::metadata::record_constraint_list_read();
         let mut row_rules = stored(&self.state.objects().constraints.read(), &name)
             .map_or_else(Default::default, |constraints| row_rules(constraints));
         let mut composites = Vec::new();

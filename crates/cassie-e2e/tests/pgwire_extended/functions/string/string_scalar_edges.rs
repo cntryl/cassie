@@ -14,6 +14,106 @@ fn error_fields(frames: &[(u8, Vec<u8>)]) -> Vec<Vec<(char, String)>> {
         .collect()
 }
 
+/// Refs #2586.
+#[test]
+fn should_parse_sql_identifiers_as_text_arrays_over_prepared_pgwire() {
+    // Arrange
+    let input = r#"Public."A.B"."C""D""#;
+    let steps = vec![
+        Step::ParseFlush(wire::parse_frame_with_types(
+            "parsed_identifier",
+            "SELECT pg_catalog.parse_ident($1, $2) AS components",
+            &[0, 0],
+        )),
+        Step::ThroughReady(vec![
+            wire::describe_statement_frame("parsed_identifier"),
+            wire::sync_frame(),
+        ]),
+        Step::ThroughReady(vec![
+            wire::bind_frame_with_formats(
+                "identifier_components",
+                "parsed_identifier",
+                &[],
+                &[Some(input.as_bytes()), Some(b"true")],
+                &[0],
+            ),
+            wire::describe_portal_frame("identifier_components"),
+            wire::execute_frame("identifier_components"),
+            wire::sync_frame(),
+        ]),
+    ];
+
+    // Act
+    let batches = run_script("issue-2586-parse-ident-prepared", steps);
+
+    // Assert
+    for batch in &batches {
+        assert_eq!(wire::error_code(batch), None, "{:?}", error_fields(batch));
+    }
+    let parameter_description = batches[1]
+        .iter()
+        .find(|(tag, _)| *tag == b't')
+        .expect("ParameterDescription");
+    assert_eq!(
+        wire::parse_parameter_description(&parameter_description.1),
+        vec![25, 16]
+    );
+    for batch in &batches[1..] {
+        let description = batch
+            .iter()
+            .find(|(tag, _)| *tag == b'T')
+            .expect("RowDescription");
+        assert_eq!(
+            wire::parse_row_description(&description.1)[0].type_oid,
+            1009
+        );
+    }
+    assert_eq!(
+        wire::data_rows(&batches[2]),
+        vec![vec![Some(r#"{public,A.B,"C\"D"}"#.to_owned())]]
+    );
+}
+
+/// Refs #2586.
+#[test]
+fn should_preserve_strictness_and_invalid_identifier_errors_for_parse_ident() {
+    // Arrange
+    let steps = [
+        "SELECT parse_ident('RAw$2 suffix', false), parse_ident(NULL), parse_ident('raw', NULL)",
+        "SELECT parse_ident('public table')",
+        "SELECT parse_ident('a.', false)",
+        r#"SELECT parse_ident('""')"#,
+        r#"SELECT parse_ident('"unclosed')"#,
+        "SELECT parse_ident('123raw')",
+        "SELECT parse_ident('raw')",
+    ]
+    .map(|sql| Step::ThroughReady(vec![wire::simple_query_frame(sql)]))
+    .into();
+
+    // Act
+    let batches = run_script("issue-2586-parse-ident-errors", steps);
+
+    // Assert
+    assert_eq!(wire::error_code(&batches[0]), None);
+    assert_eq!(
+        wire::data_rows(&batches[0]),
+        vec![vec![Some("{raw$2}".to_owned()), None, None]]
+    );
+    for batch in &batches[1..6] {
+        assert_eq!(
+            wire::error_code(batch).as_deref(),
+            Some("22023"),
+            "{:?}",
+            error_fields(batch)
+        );
+    }
+    assert_eq!(wire::error_code(&batches[6]), None);
+    assert_eq!(
+        wire::data_rows(&batches[6]),
+        vec![vec![Some("{raw}".to_owned())]]
+    );
+}
+
 #[test]
 fn should_return_character_length_with_postgresql_int4_metadata() {
     // Arrange

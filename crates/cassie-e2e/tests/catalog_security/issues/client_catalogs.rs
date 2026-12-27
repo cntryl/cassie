@@ -189,6 +189,109 @@ fn should_answer_the_statements_that_dbt_sends() {
 
 /// Refs #2586.
 #[test]
+fn should_expose_the_rewrite_dependencies_that_dbt_uses_to_invalidate_its_view_cache() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE raw (id INT PRIMARY KEY, a INT)",
+        "CREATE TABLE extra (value INT)",
+        "CREATE VIEW vw AS SELECT id FROM raw",
+        "CREATE VIEW via_cte AS WITH extra AS (SELECT id FROM raw) SELECT id FROM extra",
+    ]);
+    let dependencies = "\
+        SELECT DISTINCT dependent.relname, referenced.relname
+        FROM pg_class dependent
+        JOIN pg_depend owner ON owner.refobjid = dependent.oid
+            AND owner.classid = 'pg_rewrite'::regclass
+            AND owner.refclassid = 'pg_class'::regclass AND owner.deptype = 'i'
+        JOIN pg_rewrite rule ON rule.oid = owner.objid AND rule.ev_class = dependent.oid
+        JOIN pg_depend reference ON reference.objid = owner.objid
+            AND reference.classid = 'pg_rewrite'::regclass
+            AND reference.refclassid = 'pg_class'::regclass AND reference.deptype = 'n'
+        JOIN pg_class referenced ON referenced.oid = reference.refobjid
+        WHERE dependent.relname IN ('vw', 'renamed_view', 'via_cte')
+        ORDER BY dependent.relname, referenced.relname";
+    let script = [
+        sql(dependencies).returns(&["via_cte|raw", "vw|raw"]),
+        sql("ALTER VIEW vw RENAME TO renamed_view").completes("ALTER VIEW"),
+        sql("ALTER TABLE raw RENAME TO raw_backup").completes("ALTER TABLE"),
+        sql("CREATE TABLE raw (id INT PRIMARY KEY, a INT)").completes("CREATE TABLE"),
+        sql(dependencies).returns(&["renamed_view|raw_backup", "via_cte|raw_backup"]),
+        sql("DROP TABLE raw_backup CASCADE").completes("DROP TABLE"),
+        sql(dependencies).returns_nothing(),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2586.
+#[test]
+fn should_discover_qualified_table_columns_with_the_grafana_editor_expression() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE SCHEMA analytics",
+        "CREATE TABLE analytics.raw (id INT PRIMARY KEY, a TEXT)",
+    ]);
+    let script = [sql(
+        r#"SELECT quote_ident(column_name), data_type FROM information_schema.columns
+           WHERE CASE WHEN array_length(parse_ident('analytics.raw'), 1) = 2
+             THEN quote_ident(table_schema) = (parse_ident('analytics.raw'))[1]
+              AND quote_ident(table_name) = (parse_ident('analytics.raw'))[2]
+             ELSE quote_ident(table_name) = 'analytics.raw' END
+           ORDER BY ordinal_position"#,
+    )
+    .returns(&["id|integer", "a|text"])];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2586.
+#[test]
+fn should_report_any_column_privilege_from_scoped_table_grants() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE raw (id INT PRIMARY KEY, a INT)",
+        "CREATE ROLE probe_reader",
+    ]);
+    let script = [
+        sql("SELECT pg_catalog.has_any_column_privilege('raw'::regclass, 'SELECT')")
+            .returns(&["t"]),
+        sql(
+            r#"SELECT pg_catalog.has_any_column_privilege(current_user, '"public"."raw"', 'UPDATE'),
+                      pg_catalog.has_any_column_privilege(current_user, '"public"."raw"', 'SELECT'),
+                      pg_catalog.has_any_column_privilege(current_user, '"public"."raw"', 'INSERT')"#,
+        )
+        .returns(&["t|t|t"]),
+        sql("SELECT has_any_column_privilege('probe_reader', 'raw', 'SELECT')").returns(&["f"]),
+        sql("GRANT SELECT ON raw TO probe_reader").completes("GRANT"),
+        sql(
+            "SELECT has_any_column_privilege('probe_reader', 'raw', 'INSERT, SELECT'), \
+             has_any_column_privilege('probe_reader', 'raw'::regclass, 'UPDATE'), \
+             has_any_column_privilege(oid, 'raw'::regclass, 'SELECT') \
+             FROM pg_roles WHERE rolname = 'probe_reader'",
+        )
+        .returns(&["t|f|t"]),
+        sql("SELECT has_any_column_privilege(0::oid, 'SELECT')").returns(&["NULL"]),
+        sql("SELECT has_any_column_privilege(0::oid, 'raw', 'SELECT')").returns(&["f"]),
+        sql("SELECT has_any_column_privilege('raw', 'DELETE')").fails("22023"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// Refs #2586.
+#[test]
 fn should_answer_the_statements_that_dashboards_as_well_as_monitors_send() {
     // Arrange
     let mut database = Database::with(&["CREATE TABLE raw (id INT PRIMARY KEY, a INT)"]);

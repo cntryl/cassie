@@ -461,8 +461,14 @@ fn should_preserve_a_root_replaced_before_primary_debt_publication() {
     let root = read_key(&midge, &collection, &key).unwrap();
     let options = midge.write_options_buffered();
     let mut primary = midge.begin_data_rw_tx_for(&collection).unwrap();
-    Midge::record_row_write_debt_in_tx(&mut primary, &collection, generation + 1, (false, options))
-        .unwrap();
+    Midge::record_row_write_debt_in_tx(
+        &mut primary,
+        &collection,
+        generation + 1,
+        Some(0),
+        (false, options),
+    )
+    .unwrap();
     let mut replacement = midge.begin_data_rw_tx_for(&collection).unwrap();
     replacement.put(key.clone(), root.clone(), None).unwrap();
     replacement.commit(options).unwrap();

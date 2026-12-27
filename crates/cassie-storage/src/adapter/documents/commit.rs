@@ -125,6 +125,7 @@ impl Midge {
                 &mut tx,
                 collection,
                 generation,
+                reports.get(collection).map(|report| report.row_delta),
                 (column_indexed.contains(collection), options.commit),
             )?;
             if options.record_rollup_maintenance_debt {

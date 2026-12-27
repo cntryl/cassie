@@ -2,6 +2,9 @@ use std::cell::Cell;
 
 use serde::{Deserialize, Serialize};
 
+mod hash_debt;
+pub(super) use hash_debt::ObservedHashDebt;
+
 #[cfg(feature = "replay-benchmark-observation")]
 use super::native_metrics::HashCommitStage;
 use super::transactions::{ExpectedStorageValue, HashStageTransaction};
@@ -52,6 +55,18 @@ pub struct MaintenanceDebt {
     pub last_error: Option<String>,
 }
 
+impl MaintenanceDebt {
+    fn new(collection: &str, artifact: &str, target_generation: u64) -> Self {
+        Self {
+            collection: collection.to_owned(),
+            artifact: artifact.to_owned(),
+            target_generation,
+            retry_count: 0,
+            last_error: None,
+        }
+    }
+}
+
 impl Midge {
     ///
     /// # Errors
@@ -84,6 +99,7 @@ impl Midge {
         tx: &mut crate::adapter::AdapterTransaction,
         collection: &str,
         generation: u64,
+        row_delta: Option<i64>,
         (has_column_index, commit): (bool, cntryl_midge::WriteOptions),
     ) -> Result<(), CassieError> {
         let native_buffered =
@@ -100,9 +116,12 @@ impl Midge {
         } else {
             Self::record_column_batch_maintenance_debt_in_tx(tx, collection, generation)?;
         }
-        Self::record_projection_hash_maintenance_debt_in_tx(tx, collection, generation)?;
+        if !native_buffered {
+            return Self::record_projection_hash_maintenance_debt_in_tx(tx, collection, generation);
+        }
+        Self::record_buffered_hash_debt(tx, collection, generation, row_delta)?;
         let root = Self::root_hash_key(collection);
-        if native_buffered && tx.get(&root).map_err(CassieError::from)?.is_some() {
+        if tx.get(&root).map_err(CassieError::from)?.is_some() {
             tx.delete(root).map_err(CassieError::from)?;
         }
         Ok(())
@@ -199,13 +218,7 @@ impl Midge {
         artifact: &str,
         target_generation: u64,
     ) -> Result<(Vec<u8>, Vec<u8>), CassieError> {
-        let debt = MaintenanceDebt {
-            collection: collection.to_string(),
-            artifact: artifact.to_string(),
-            target_generation,
-            retry_count: 0,
-            last_error: None,
-        };
+        let debt = MaintenanceDebt::new(collection, artifact, target_generation);
         Ok((
             Self::maintenance_debt_key(collection, artifact),
             serde_json::to_vec(&debt).map_err(|error| CassieError::Parse(error.to_string()))?,
@@ -250,6 +263,7 @@ impl Midge {
             COLUMN_BATCH_ARTIFACT,
             target_generation,
             true,
+            None,
         )
     }
 
@@ -277,10 +291,24 @@ impl Midge {
         let _source = super::commit_source::CommitSourceScope::enter(
             super::commit_source::CommitSource::HashMaintenance,
         );
-        let finish = replayable_relation.map(|relation| BufferedSqlHashFinish {
-            relation,
-            debt_generation: Some(target_generation),
-        });
+        let gate = replayable_relation.map(|_| self.collection_write_gate(collection));
+        let _guard = gate.as_ref().map(|gate| gate.lock());
+        let finish = if let Some(relation) = replayable_relation {
+            let tx = self.begin_data_readonly_tx_for(collection)?;
+            if Self::load_collection_generation_from_tx(&tx, collection)? != target_generation {
+                return Ok(());
+            }
+            let Some(debt) = ObservedHashDebt::read(&tx, collection, target_generation)? else {
+                // Another finisher has already published these rows.
+                return Ok(());
+            };
+            Some(BufferedSqlHashFinish {
+                relation,
+                debt: Some(debt),
+            })
+        } else {
+            None
+        };
         let refresh = check_projection_hash_maintenance_failure_point()
             .map_err(HashRefreshError::from)
             .and_then(|()| {
@@ -290,6 +318,13 @@ impl Midge {
             Ok(HashDebtCleanup::Separate) => {
                 self.clear_maintenance_debt(collection, PROJECTION_HASH_ARTIFACT, target_generation)
             }
+            Ok(HashDebtCleanup::Consumed(marker)) => self.clear_maintenance_debt_inner(
+                collection,
+                PROJECTION_HASH_ARTIFACT,
+                target_generation,
+                false,
+                Some(&marker),
+            ),
             Ok(HashDebtCleanup::Unmatched | HashDebtCleanup::Staged) => Ok(()),
             Err(HashRefreshError::PreserveDebt(error)) => Err(error),
             Err(HashRefreshError::RecordFailure(error)) => {
@@ -304,39 +339,13 @@ impl Midge {
         }
     }
 
-    pub(super) fn stage_eager_hash_debt_retirement(
-        tx: &mut HashStageTransaction,
-        collection: &str,
-        generation: u64,
-    ) -> Result<bool, CassieError> {
-        let key = Self::maintenance_debt_key(collection, PROJECTION_HASH_ARTIFACT);
-        let Some(raw) = tx.get(&key).map_err(CassieError::from)? else {
-            return Ok(false);
-        };
-        let Ok(debt) = serde_json::from_slice::<MaintenanceDebt>(&raw) else {
-            return Ok(false);
-        };
-        if debt.collection != collection
-            || debt.artifact != PROJECTION_HASH_ARTIFACT
-            || debt.target_generation != generation
-        {
-            return Ok(false);
-        }
-        // Midge checks the observed key's sequence at commit as well as its
-        // starting bytes, so replacing the marker with identical bytes conflicts.
-        tx.assert_value(key.clone(), Some(raw.to_vec()))
-            .map_err(CassieError::from)?;
-        tx.delete(key).map_err(CassieError::from)?;
-        Ok(true)
-    }
-
     fn clear_maintenance_debt(
         &self,
         collection: &str,
         artifact: &str,
         target_generation: u64,
     ) -> Result<(), CassieError> {
-        self.clear_maintenance_debt_inner(collection, artifact, target_generation, false)
+        self.clear_maintenance_debt_inner(collection, artifact, target_generation, false, None)
     }
 
     fn clear_maintenance_debt_inner(
@@ -345,12 +354,21 @@ impl Midge {
         artifact: &str,
         target_generation: u64,
         skip_absent: bool,
+        expected: Option<&[u8]>,
     ) -> Result<(), CassieError> {
         let collection = self.canonical_collection_name(collection);
-        let Some(tx) = self.begin_maintenance_debt_change(&collection, target_generation)? else {
+        let Some(mut tx) = self.begin_maintenance_debt_change(&collection, target_generation)?
+        else {
             return Ok(());
         };
         let debt_key = Self::maintenance_debt_key(&collection, artifact);
+        if let Some(expected) = expected {
+            if tx.get(&debt_key).map_err(CassieError::from)?.as_deref() != Some(expected) {
+                return Ok(());
+            }
+            tx.assert_value(debt_key.clone(), Some(expected.to_vec()))
+                .map_err(CassieError::from)?;
+        }
         if skip_absent && tx.get(&debt_key).map_err(CassieError::from)?.is_none() {
             #[cfg(test)]
             tests::pause_after_debt_read();
@@ -394,10 +412,10 @@ impl Midge {
             return Ok(());
         };
         let key = Self::maintenance_debt_key(&collection, artifact);
-        let retry_count = tx
-            .get(&key)
-            .map_err(CassieError::from)?
-            .and_then(|raw| serde_json::from_slice::<MaintenanceDebt>(&raw).ok())
+        let previous = tx.get(&key).map_err(CassieError::from)?;
+        let retry_count = previous
+            .as_deref()
+            .and_then(|raw| serde_json::from_slice::<MaintenanceDebt>(raw).ok())
             .filter(|debt| debt.target_generation == target_generation)
             .map_or(1, |debt| debt.retry_count.saturating_add(1));
         let debt = MaintenanceDebt {
@@ -415,13 +433,10 @@ impl Midge {
             #[cfg(feature = "replay-benchmark-observation")]
             (artifact == PROJECTION_HASH_ARTIFACT).then_some(HashCommitStage::DebtFailure),
         );
-        tx.put(
-            key,
-            serde_json::to_vec(&debt)
-                .map_err(|serialize| CassieError::Parse(serialize.to_string()))?,
-            None,
-        )
-        .map_err(CassieError::from)?;
+        let Some(encoded) = hash_debt::encode_failure(debt, previous.as_deref())? else {
+            return Ok(());
+        };
+        tx.put(key, encoded, None).map_err(CassieError::from)?;
         if artifact == MATERIALIZED_PROJECTION_ARTIFACT
             && MATERIALIZED_PROJECTION_DEBT_PERSISTENCE_FAILPOINT.replace(false)
         {
@@ -512,7 +527,13 @@ impl Midge {
         collection: &str,
         target_generation: u64,
     ) -> Result<(), CassieError> {
-        self.clear_maintenance_debt_inner(collection, ROLLUP_ARTIFACT, target_generation, true)
+        self.clear_maintenance_debt_inner(
+            collection,
+            ROLLUP_ARTIFACT,
+            target_generation,
+            true,
+            None,
+        )
     }
 
     ///

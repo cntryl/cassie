@@ -40,6 +40,15 @@ impl HashChanges<'_> {
     }
 }
 
+pub(super) enum HashPublication<'a> {
+    Eager {
+        contents: (&'a [RowHashRecord], &'a [RangeHashRecord]),
+        root: &'a RootHashRecord,
+        changes: &'a HashChanges<'a>,
+    },
+    Stale(u64),
+}
+
 impl Midge {
     /// Installs a one-shot test hook at the final replayable hash publication.
     #[cfg(feature = "storage-test-hooks")]
@@ -138,81 +147,74 @@ impl Midge {
             .map_err(CassieError::from)
     }
 
-    /// Publishes the root and the metadata, and with them the changed row and
-    /// range hashes that are not stored yet, in one commit.
-    ///
-    /// Returns `None` without a change when the transaction is not a native one.
-    pub(super) fn publish_replayable_root_and_metadata(
+    /// Both native publication paths fence the same identity and debt. The
+    /// stale path publishes only the count and consumes its pending delta.
+    pub(super) fn publish_buffered_hashes(
         &self,
         collection: &str,
-        finish: BufferedSqlHashFinish,
-        (rows, ranges): (&[RowHashRecord], &[RangeHashRecord]),
-        root: &RootHashRecord,
-        changes: &HashChanges<'_>,
+        finish: &BufferedSqlHashFinish,
+        publication: HashPublication<'_>,
     ) -> Result<Option<HashDebtCleanup>, HashRefreshError> {
         let tx = self.begin_data_rw_tx_for(collection)?;
         if !tx.publishes_natively() {
             return Ok(None);
         }
+        let stale = matches!(publication, HashPublication::Stale(_));
         let mut tx = tx.with_hash_stage(
             #[cfg(feature = "replay-benchmark-observation")]
             self,
             #[cfg(feature = "replay-benchmark-observation")]
-            Some(HashCommitStage::Terminal),
+            Some(if stale {
+                HashCommitStage::StaleMetadata
+            } else {
+                HashCommitStage::Terminal
+            }),
         );
-        let schema_key = Self::row_schema_key(collection);
-        let schema_bytes = tx.get(&schema_key).map_err(CassieError::from)?;
-        let row_schema = Self::load_row_schema_from_tx(&tx, collection)?.ok_or_else(|| {
-            CassieError::Execution("projection row schema disappeared".to_owned())
-        })?;
-        if row_schema.relation_id != finish.relation
-            || u64::from(row_schema.schema_version) != root.schema_epoch
-        {
-            return Err(CassieError::Execution(
-                "projection relation changed before hash publication".to_owned(),
-            )
-            .into());
-        }
-        tx.assert_value(schema_key, schema_bytes.map(|raw| raw.to_vec()))
-            .map_err(CassieError::from)?;
-        let generation_key = Self::collection_generation_key(collection);
-        let generation = tx.get(&generation_key).map_err(CassieError::from)?;
-        let expected_generation = root.built_generation.to_be_bytes();
-        if generation.as_deref() != Some(expected_generation.as_slice()) {
-            return Err(CassieError::Execution(
-                "projection generation changed before hash publication".to_owned(),
-            )
-            .into());
-        }
-        tx.assert_value(generation_key, generation.map(|raw| raw.to_vec()))
-            .map_err(CassieError::from)?;
-        let metadata_key = Self::projection_key(collection);
-        let raw_metadata = tx.get(&metadata_key).map_err(CassieError::from)?;
-        let mut metadata =
-            Self::load_projection_metadata_from_tx(&tx, collection)?.unwrap_or_else(|| {
-                ProjectionMeta::new(
-                    collection,
-                    u32::try_from(root.schema_epoch).unwrap_or(u32::MAX),
-                )
-            });
-        self.require_projection_definition(&metadata)?;
-        tx.assert_value(metadata_key, raw_metadata.map(|raw| raw.to_vec()))
-            .map_err(CassieError::from)?;
-        let cleanup = match finish.debt_generation {
-            None => HashDebtCleanup::Separate,
-            Some(generation)
-                if generation == root.built_generation
-                    && Self::stage_eager_hash_debt_retirement(&mut tx, collection, generation)
-                        .map_err(HashRefreshError::PreserveDebt)? =>
-            {
-                HashDebtCleanup::Staged
+        let (generation, schema_epoch) = match &publication {
+            HashPublication::Eager { root, .. } => (root.built_generation, Some(root.schema_epoch)),
+            HashPublication::Stale(_) => {
+                let debt = finish.debt.as_ref().ok_or_else(|| {
+                    CassieError::Execution("stale publication requires hash debt".to_owned())
+                })?;
+                (debt.generation, None)
             }
-            Some(_) => HashDebtCleanup::Unmatched,
+        };
+        let mut metadata = self
+            .fence_hash_publication(
+                &mut tx,
+                collection,
+                finish.relation,
+                generation,
+                schema_epoch,
+            )
+            .map_err(HashRefreshError::PreserveDebt)?;
+        let cleanup = match &finish.debt {
+            None => HashDebtCleanup::Separate,
+            Some(debt) if debt.generation == generation => {
+                debt.stage(&mut tx, collection, stale)
+                    .map_err(HashRefreshError::PreserveDebt)?
+            }
+            Some(_) => {
+                return Err(HashRefreshError::PreserveDebt(CassieError::Execution(
+                    "projection generation changed before hash publication".to_owned(),
+                )))
+            }
         };
         let publish = || -> Result<(), CassieError> {
-            Self::populate_projection_hash_metadata(&mut metadata, rows, ranges, root);
-            changes.stage(&mut tx)?;
-            super::storage::write_root_hash_record_to_tx(&mut tx, root)?;
+            match publication {
+                HashPublication::Eager {
+                    contents: (rows, ranges),
+                    root,
+                    changes,
+                } => {
+                    Self::populate_projection_hash_metadata(&mut metadata, rows, ranges, root);
+                    changes.stage(&mut tx)?;
+                    super::storage::write_root_hash_record_to_tx(&mut tx, root)?;
+                }
+                HashPublication::Stale(count) => {
+                    Self::populate_stale_projection_hash_metadata(&mut metadata, count)
+                }
+            }
             Self::save_projection_metadata_to_tx(&mut tx, &metadata)?;
             super::super::check_projection_metadata_persistence_failure_point()?;
             #[cfg(test)]
@@ -226,21 +228,64 @@ impl Midge {
             tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)
         };
-        publish().map_err(|error| match cleanup {
-            HashDebtCleanup::Unmatched => HashRefreshError::PreserveDebt(error),
-            HashDebtCleanup::Staged
-                if matches!(
+        publish().map_err(|error| {
+            if matches!(cleanup, HashDebtCleanup::Unmatched)
+                || matches!(
                     error,
                     CassieError::Native(
                         cntryl_midge::MidgeError::WriteConflict(_)
                             | cntryl_midge::MidgeError::OutcomeUnknown(_)
                     ) | CassieError::RecoveryRequired(_)
-                ) =>
+                )
             {
                 HashRefreshError::PreserveDebt(error)
+            } else {
+                error.into()
             }
-            HashDebtCleanup::Separate | HashDebtCleanup::Staged => error.into(),
         })?;
         Ok(Some(cleanup))
+    }
+
+    fn fence_hash_publication(
+        &self,
+        tx: &mut HashStageTransaction,
+        collection: &str,
+        relation: u64,
+        expected_generation: u64,
+        schema_epoch: Option<u64>,
+    ) -> Result<ProjectionMeta, CassieError> {
+        let schema_key = Self::row_schema_key(collection);
+        let schema_bytes = tx.get(&schema_key).map_err(CassieError::from)?;
+        let row_schema = Self::load_row_schema_from_tx(tx, collection)?.ok_or_else(|| {
+            CassieError::Execution("projection row schema disappeared".to_owned())
+        })?;
+        if row_schema.relation_id != relation
+            || schema_epoch.is_some_and(|epoch| u64::from(row_schema.schema_version) != epoch)
+        {
+            return Err(CassieError::Execution(
+                "projection relation changed before hash publication".to_owned(),
+            ));
+        }
+        tx.assert_value(schema_key, schema_bytes.map(|raw| raw.to_vec()))
+            .map_err(CassieError::from)?;
+        let generation_key = Self::collection_generation_key(collection);
+        let generation = tx.get(&generation_key).map_err(CassieError::from)?;
+        if generation.as_deref() != Some(expected_generation.to_be_bytes().as_slice()) {
+            return Err(CassieError::Execution(
+                "projection generation changed before hash publication".to_owned(),
+            ));
+        }
+        tx.assert_value(generation_key, generation.map(|raw| raw.to_vec()))
+            .map_err(CassieError::from)?;
+        let metadata_key = Self::projection_key(collection);
+        let raw_metadata = tx.get(&metadata_key).map_err(CassieError::from)?;
+        let metadata = Self::load_projection_metadata_from_tx(tx, collection)?
+            .unwrap_or_else(|| ProjectionMeta::new(collection, row_schema.schema_version));
+        self.require_projection_definition(&metadata)?;
+        tx.assert_value(metadata_key, raw_metadata.map(|raw| raw.to_vec()))
+            .map_err(CassieError::from)?;
+        tx.assert_value(Self::root_hash_key(collection), None)
+            .map_err(CassieError::from)?;
+        Ok(metadata)
     }
 }

@@ -484,6 +484,21 @@ impl Midge {
         let mut metadata = self
             .projection_metadata(collection)?
             .unwrap_or_else(|| ProjectionMeta::new(collection, 1));
+        Self::populate_stale_projection_hash_metadata(&mut metadata, row_count);
+        #[cfg(feature = "replay-benchmark-observation")]
+        {
+            self.put_projection_metadata_for_hash_stage(
+                &metadata,
+                super::native_metrics::HashCommitStage::StaleMetadata,
+            )
+        }
+        #[cfg(not(feature = "replay-benchmark-observation"))]
+        {
+            self.put_projection_metadata(&metadata)
+        }
+    }
+
+    fn populate_stale_projection_hash_metadata(metadata: &mut ProjectionMeta, row_count: u64) {
         metadata.hashes.algorithm = hash_algorithm_metadata();
         metadata.hashes.rows.state = if row_count == 0 {
             crate::catalog::ProjectionVerificationState::Empty
@@ -497,17 +512,6 @@ impl Midge {
         metadata.hashes.root.state = crate::catalog::ProjectionVerificationState::Stale;
         metadata.hashes.root.row_count = row_count;
         metadata.hashes.root.last_computed_ms = Some(now_ms());
-        #[cfg(feature = "replay-benchmark-observation")]
-        {
-            self.put_projection_metadata_for_hash_stage(
-                &metadata,
-                super::native_metrics::HashCommitStage::StaleMetadata,
-            )
-        }
-        #[cfg(not(feature = "replay-benchmark-observation"))]
-        {
-            self.put_projection_metadata(&metadata)
-        }
     }
 }
 

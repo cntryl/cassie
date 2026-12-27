@@ -1,31 +1,32 @@
 //! Eager hash rebuilding and its terminal debt-publication disposition.
 
 use std::collections::{BTreeSet, HashMap};
+use std::ops::ControlFlow;
 
+use crate::adapter::maintenance::ObservedHashDebt;
 #[cfg(feature = "replay-benchmark-observation")]
 use crate::adapter::native_metrics::HashCommitStage;
 
-use super::hash_metadata::HashChanges;
+use super::hash_metadata::{HashChanges, HashPublication};
 use super::storage::{
     delete_keys_from_tx, write_range_hash_record_to_tx, write_row_hash_record_to_tx,
 };
 use super::{
     build_range_hash_records, build_root_hash_record, check_projection_output_failure_point,
-    compute_row_hash_record, row_record, CassieError, Midge, ProjectionOutputFailurePoint,
+    compute_row_hash_record, row_record, CassieError, Midge, ProjectionOutputFailurePoint, Query,
     RangeHashRecord, RootHashRecord, RowHashRecord, PROJECTION_OUTPUT_WRITE_BATCH_SIZE,
 };
 
 const EAGER_HASH_REBUILD_ROW_LIMIT: u64 = 512;
 
-#[derive(Clone, Copy)]
 pub(in crate::adapter) struct BufferedSqlHashFinish {
     pub(in crate::adapter) relation: u64,
-    pub(in crate::adapter) debt_generation: Option<u64>,
+    pub(in crate::adapter) debt: Option<ObservedHashDebt>,
 }
 
-#[derive(Clone, Copy)]
 pub(in crate::adapter) enum HashDebtCleanup {
     Separate,
+    Consumed(Vec<u8>),
     Unmatched,
     Staged,
 }
@@ -91,7 +92,7 @@ impl Midge {
     ) -> Result<RootHashRecord, CassieError> {
         let finish = replayable_relation.map(|relation| BufferedSqlHashFinish {
             relation,
-            debt_generation: None,
+            debt: None,
         });
         self.rebuild_projection_hashes_with_finish(collection, finish)
             .map(|(root, _)| root)
@@ -107,7 +108,10 @@ impl Midge {
         let write_gate = self.collection_write_gate(&collection);
         let _write_guard = write_gate.lock();
         let row_schema = self.row_schema(&collection)?;
-        if finish.is_some_and(|finish| finish.relation != row_schema.relation_id) {
+        if finish
+            .as_ref()
+            .is_some_and(|finish| finish.relation != row_schema.relation_id)
+        {
             return Err(CassieError::Execution(
                 "projection relation changed before hash rebuild".to_owned(),
             )
@@ -150,7 +154,7 @@ impl Midge {
             ranges: changed_ranges,
         };
         let contents = (records.as_slice(), ranges.as_slice());
-        if let Some(finish) = finish {
+        if let Some(finish) = &finish {
             // A write that has removed the root leaves nothing to read until this
             // one commit replaces all hashes. A root that is still there goes
             // first, so that a failure cannot leave it beside newer rows.
@@ -160,12 +164,14 @@ impl Midge {
                 check_projection_output_failure_point(
                     ProjectionOutputFailurePoint::AfterRowBatches,
                 )?;
-                if let Some(cleanup) = self.publish_replayable_root_and_metadata(
+                if let Some(cleanup) = self.publish_buffered_hashes(
                     &collection,
                     finish,
-                    contents,
-                    &root,
-                    &changes,
+                    HashPublication::Eager {
+                        contents,
+                        root: &root,
+                        changes: &changes,
+                    },
                 )? {
                     return Ok((root, cleanup));
                 }
@@ -174,13 +180,15 @@ impl Midge {
 
         self.store_hash_changes(&collection, &changes)?;
         // Publish the root and metadata after all derived batches are visible.
-        if let Some(finish) = finish {
-            if let Some(cleanup) = self.publish_replayable_root_and_metadata(
+        if let Some(finish) = &finish {
+            if let Some(cleanup) = self.publish_buffered_hashes(
                 &collection,
                 finish,
-                contents,
-                &root,
-                &HashChanges::default(),
+                HashPublication::Eager {
+                    contents,
+                    root: &root,
+                    changes: &HashChanges::default(),
+                },
             )? {
                 return Ok((root, cleanup));
             }
@@ -349,21 +357,74 @@ impl Midge {
         finish: Option<BufferedSqlHashFinish>,
     ) -> Result<HashDebtCleanup, HashRefreshError> {
         let metadata = self.projection_metadata(collection)?;
-        let current_rows = metadata
-            .as_ref()
-            .map_or_default(|metadata| {
-                i64::try_from(metadata.hashes.rows.row_count).unwrap_or(i64::MAX)
-            })
-            .saturating_add(row_delta)
-            .max(0)
-            .unsigned_abs();
+        let current_rows = if let Some(finish) = &finish {
+            let trusted = finish
+                .debt
+                .as_ref()
+                .and_then(ObservedHashDebt::pending_delta)
+                .and_then(|delta| {
+                    metadata
+                        .as_ref()?
+                        .hashes
+                        .rows
+                        .row_count
+                        .checked_add_signed(delta)
+                });
+            match trusted {
+                Some(count) => count,
+                None => self.count_visible_hash_rows(collection, finish.relation)?,
+            }
+        } else {
+            metadata
+                .as_ref()
+                .map_or_default(|metadata| {
+                    i64::try_from(metadata.hashes.rows.row_count).unwrap_or(i64::MAX)
+                })
+                .saturating_add(row_delta)
+                .max(0)
+                .unsigned_abs()
+        };
         if current_rows <= EAGER_HASH_REBUILD_ROW_LIMIT {
             return self
                 .rebuild_projection_hashes_with_finish(collection, finish)
                 .map(|(_, cleanup)| cleanup);
         }
+        if let Some(finish) = &finish {
+            if let Some(cleanup) = self.publish_buffered_hashes(
+                collection,
+                finish,
+                HashPublication::Stale(current_rows),
+            )? {
+                return Ok(cleanup);
+            }
+        }
         self.mark_projection_hashes_stale(collection, current_rows)?;
         Ok(HashDebtCleanup::Separate)
+    }
+
+    /// A legacy or untrusted marker has no usable base delta. Count the
+    /// authoritative row keys on one snapshot without materializing payloads.
+    fn count_visible_hash_rows(&self, collection: &str, relation: u64) -> Result<u64, CassieError> {
+        let tx = self.begin_data_readonly_tx_for(collection)?;
+        let schema = Self::load_row_schema_from_tx(&tx, collection)?;
+        if schema.is_none_or(|schema| schema.relation_id != relation) {
+            return Err(CassieError::Execution(
+                "projection relation changed before counting rows".to_owned(),
+            ));
+        }
+        let column_store = Self::load_collection_metadata_from_tx(&tx, collection)?
+            .is_some_and(|metadata| metadata.storage_mode.uses_column_store_storage());
+        let prefix = if column_store {
+            Self::column_store_row_prefix(relation)
+        } else {
+            Self::row_prefix(relation)
+        };
+        tx.try_fold_scan(&Query::new().prefix(prefix.into()), 0_u64, |count, _, _| {
+            let next = count.checked_add(1).ok_or_else(|| {
+                CassieError::ResourceLimit("projection row count exceeds u64".to_owned())
+            })?;
+            Ok(ControlFlow::Continue(next))
+        })
     }
 }
 

@@ -78,7 +78,7 @@ fn evaluate_column_description(
     Ok(description.map_or(Value::Null, Value::String))
 }
 
-fn oid_argument(name: &str, value: &Value) -> Result<Option<u32>, QueryError> {
+pub(super) fn oid_argument(name: &str, value: &Value) -> Result<Option<u32>, QueryError> {
     match value {
         Value::Null => Ok(None),
         Value::Int64(value) => crate::types::object_id::oid_from_integer(*value)

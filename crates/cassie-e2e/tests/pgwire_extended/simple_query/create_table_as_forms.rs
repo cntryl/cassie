@@ -1,6 +1,6 @@
 //! `CREATE TABLE AS` over a `VALUES` list with `ORDER BY`, `LIMIT` or
 //! `OFFSET`, with a bound value and with `TEMP` (#2230). The rows are those of
-//! PostgreSQL 18.6; temporary tables are refused by name.
+//! PostgreSQL 18.6.
 
 use crate::support_pgwire as wire;
 use crate::support_wire_sessions::{text_rows, with_wire_fixture, Frames, WireSession};
@@ -131,7 +131,7 @@ fn should_fill_a_table_from_a_query_with_a_bound_value() {
 }
 
 #[test]
-fn should_refuse_a_temporary_table_by_name() {
+fn should_create_a_temporary_table_in_each_spelling() {
     with_wire_fixture(|fixture| async move {
         // Arrange
         let mut session = fixture.connect().await;
@@ -147,12 +147,12 @@ fn should_refuse_a_temporary_table_by_name() {
         for sql in statements {
             refusals.push(refusal(&session.frames(sql).await));
         }
+        let kinds = session
+            .rows("SELECT relname || relpersistence FROM pg_class WHERE relname ~ '^t[1-4]$' ORDER BY 1")
+            .await;
 
         // Assert
-        for (sql, answer) in statements.iter().zip(refusals) {
-            let (code, message) = answer.unwrap_or_else(|| panic!("{sql} was accepted"));
-            assert_eq!(code, "0A000", "{sql}");
-            assert!(message.contains("temporary table"), "{sql}: {message}");
-        }
+        assert_eq!(refusals, [None, None, None, None]);
+        assert_eq!(kinds, text_rows("t1t t2t t3t t4t"));
     });
 }

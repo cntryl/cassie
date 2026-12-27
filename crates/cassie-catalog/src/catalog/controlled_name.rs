@@ -60,6 +60,10 @@ impl super::Catalog {
         requested: &str,
         controls: &QueryExecutionControls,
     ) -> Result<bool, CassieError> {
+        let schema = requested.rsplit('.').next();
+        if schema.is_some_and(cassie_core::catalog::scope::is_temporary_schema) {
+            return Ok(true);
+        }
         let namespaces = loop {
             controls.check_interruption()?;
             if let Some(namespaces) = self

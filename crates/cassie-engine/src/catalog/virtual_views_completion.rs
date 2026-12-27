@@ -227,7 +227,10 @@ impl View<'_> {
     fn describe_updates(&self, rows: &mut [VirtualRow]) {
         let relations = self.relations();
         for row in rows {
-            let is_table = string_of(row, "table_type") == Some("BASE TABLE");
+            let is_table = matches!(
+                string_of(row, "table_type"),
+                Some("BASE TABLE" | "LOCAL TEMPORARY")
+            );
             let is_updatable = is_table
                 || relation_of(row)
                     .and_then(|key| relations.get(&key))

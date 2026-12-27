@@ -221,6 +221,7 @@ impl MapAttachment for CreateTableStatement<()> {
             ignored_parameters: self.ignored_parameters,
             as_query: self.as_query.rebind_attachment::<B>(),
             like: self.like,
+            temporary: self.temporary,
         }
     }
 }

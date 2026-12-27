@@ -286,6 +286,7 @@ fn execute_on_worker(
         cassie.execute_admitted_pgwire_sql_retaining_controls(session, query, admission)?;
     let committed = (finishes_query && transactions::commits_on_statement_worker(session))
         .then(|| cassie.commit_transaction_with_controls(session, &controls));
+    cassie.end_temporary_transaction(session);
     Ok((result, controls, committed))
 }
 

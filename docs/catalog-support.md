@@ -466,9 +466,9 @@ generated primary-key and NOT NULL names follow PostgreSQL's catalog naming
 convention, while explicit names are preserved. The rest of its catalog columns retain their current logical
 carriers. `pg_proc` exposes the pinned built-in routine name, OID, and result
 type rows used by the selected introspection helpers, and the user-defined
-routines of the database (#2135). `pg_my_temp_schema()` returns OID 0 and
-`pg_is_other_temp_schema(oid)` returns false because Cassie does not create
-temporary schemas.
+routines of the database (#2135). `pg_my_temp_schema()` returns the OID of the
+session's temporary schema, or 0 while it holds no table, and
+`pg_is_other_temp_schema(oid)` tells whether a schema is that of another session.
 
 Stored views record stable identities for user-defined functions resolved at
 view creation. `DROP FUNCTION` and `DROP FUNCTION IF EXISTS` return `2BP01`

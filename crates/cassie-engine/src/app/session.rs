@@ -103,6 +103,8 @@ pub struct CassieSession {
     #[serde(skip)]
     pub(super) schema_context: Arc<super::session_schema::OwnedSessionSchemaContext>,
     #[serde(skip)]
+    pub(super) temporary: Arc<std::sync::OnceLock<super::temporary_tables::TemporaryTables>>,
+    #[serde(skip)]
     search_path: Arc<Mutex<Vec<String>>>,
     #[serde(skip)]
     settings: Arc<Mutex<SessionSettings>>,
@@ -370,6 +372,7 @@ impl CassieSession {
             aws_iam_authority: None,
             external_role: None,
             schema_context: Arc::new(super::session_schema::OwnedSessionSchemaContext::empty()),
+            temporary: Arc::default(),
             search_path: Arc::new(Mutex::new(vec![DEFAULT_SCHEMA.to_string()])),
             settings: Arc::new(Mutex::new(SessionSettings::default())),
             backend_pid: Arc::new(AtomicI32::new(0)),

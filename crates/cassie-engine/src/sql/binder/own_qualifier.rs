@@ -82,6 +82,14 @@ pub(super) fn collection_qualifiers(
     let Ok(parsed) = name.parsed_name() else {
         return qualifiers;
     };
+    if let crate::catalog::ParsedName::SchemaQualified { schema, name }
+    | crate::catalog::ParsedName::DatabaseQualified { schema, name, .. } = &parsed
+    {
+        if crate::catalog::is_temporary_schema(schema) {
+            let name = crate::catalog::canonical_identifier_component(name);
+            qualifiers.push(format!("pg_temp.{name}"));
+        }
+    }
     let (schema_names, unqualified_source) = match parsed {
         crate::catalog::ParsedName::Unqualified(local_name) => (
             context

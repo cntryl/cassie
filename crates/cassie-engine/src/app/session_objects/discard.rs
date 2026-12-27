@@ -27,9 +27,11 @@ impl Cassie {
         match target {
             DiscardTarget::All => {
                 session.discard_all_owned_state()?;
+                session.discard_temporary_tables();
             }
             DiscardTarget::Sequences => session.discard_sequence_values_for_operation()?,
-            DiscardTarget::Plans | DiscardTarget::Temp => {}
+            DiscardTarget::Temp => session.discard_temporary_tables(),
+            DiscardTarget::Plans => {}
         }
         Ok(output)
     }

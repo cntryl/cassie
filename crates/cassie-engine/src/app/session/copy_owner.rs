@@ -257,17 +257,23 @@ fn copy_search_path(
     session: &CassieSession,
     controls: &QueryExecutionControls,
 ) -> Result<(Vec<String>, QueryMemoryReservation), CassieError> {
+    let temporary = session.used_temporary_schema();
     session.with_search_path(|path| {
-        let length = path.len().max(1);
+        let first = temporary.filter(|_| path.iter().all(|entry| entry != "pg_temp"));
+        let length = path.len().max(1) + usize::from(first.is_some());
         let base = controls.reserve_query_memory(0)?;
         let mut memory;
         let mut copy;
         (copy, memory) = cassie_runtime::memory::owned::try_reserve_vec(length, &base)?;
         for index in 0..length {
             controls.check_interruption()?;
-            let value = path
-                .get(index)
-                .map_or(crate::catalog::DEFAULT_SCHEMA, String::as_str);
+            let value = match (first, index) {
+                (Some(schema), 0) => schema,
+                _ => path
+                    .get(index - usize::from(first.is_some()))
+                    .map_or(crate::catalog::DEFAULT_SCHEMA, String::as_str),
+            };
+            let value = temporary.filter(|_| value == "pg_temp").unwrap_or(value);
             let (text, lease) = copy_string(value, controls)?;
             copy.push(text);
             memory.absorb(lease);
@@ -392,6 +398,7 @@ fn copy_binding_context(
             unqualified_database: None,
             temporal: None,
             older_definitions: Vec::new(),
+            temporary_schema: None,
         },
         memory,
     ))
@@ -514,7 +521,7 @@ impl Cassie {
         let database = session.current_database().unwrap_or(&self.default_database);
         let provisional = self.capture_copy_command_view(session, controls)?;
         let context_memory;
-        let context;
+        let mut context;
         (context, context_memory) = copy_binding_context(
             provisional.catalog(),
             database,
@@ -523,6 +530,7 @@ impl Cassie {
             self.database_catalog_enforced(),
             controls,
         )?;
+        context.temporary_schema = session.temporary_schema().map(str::to_owned);
         let candidate =
             crate::sql::binder::resolve_relation_name(target, provisional.catalog(), &context)?;
         drop(context);
@@ -536,7 +544,7 @@ impl Cassie {
             || {
                 let mut owner = self.capture_copy_command_view_guarded(session, controls)?;
                 let context_memory;
-                let context;
+                let mut context;
                 (context, context_memory) = copy_binding_context(
                     owner.catalog(),
                     database,
@@ -545,6 +553,7 @@ impl Cassie {
                     self.database_catalog_enforced(),
                     controls,
                 )?;
+                context.temporary_schema = session.temporary_schema().map(str::to_owned);
                 let resolved =
                     crate::sql::binder::resolve_relation_name(target, owner.catalog(), &context)?;
                 if resolved != candidate {

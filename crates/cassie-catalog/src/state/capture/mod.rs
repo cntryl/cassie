@@ -13,10 +13,12 @@ mod delta;
 mod guards;
 mod rebase;
 mod row_writes;
+mod temporary_tables;
 
 pub use delta::capture_delta_snapshot;
 pub use rebase::can_rebase_table_publication;
 pub use row_writes::can_rebase_over_row_writes;
+pub use temporary_tables::can_rebase_temporary_tables;
 
 use guards::CatalogReadGuards;
 

@@ -16,7 +16,7 @@ pub use schemas::{virtual_view_schema, CollectionSchema, FieldMeta};
 #[cfg(test)]
 mod schema_tests;
 
-use cassie_core::catalog::scope::{DEFAULT_SCHEMA, PG_CATALOG_SCHEMA};
+use cassie_core::catalog::scope::{is_temporary_schema, DEFAULT_SCHEMA, PG_CATALOG_SCHEMA};
 
 /// Borrowed database and schema lookup scope for resolving catalog names.
 #[derive(Debug, Clone, Copy)]
@@ -34,34 +34,47 @@ impl<'a> LookupScope<'a> {
     #[must_use]
     pub fn current_schema(self) -> &'a str {
         self.search_path
-            .first()
+            .iter()
+            .find(|schema| !is_temporary_schema(schema))
             .map_or(DEFAULT_SCHEMA, String::as_str)
+    }
+
+    /// The schema that a written one denotes: `pg_temp` is the one of the session.
+    #[must_use]
+    pub fn named_schema<'n>(self, schema: &'n str) -> &'n str
+    where
+        'a: 'n,
+    {
+        if schema != "pg_temp" {
+            return schema;
+        }
+        let mut path = self.search_path.iter();
+        path.find(|entry| is_temporary_schema(entry))
+            .map_or(schema, String::as_str)
     }
 
     /// Search order with implicit `pg_catalog` precedence.
     #[must_use]
     pub fn relation_search_order(self) -> Vec<&'a str> {
-        let mut order = Vec::with_capacity(self.search_path.len() + 1);
-        if !self
-            .search_path
-            .iter()
-            .any(|schema| schema.eq_ignore_ascii_case(PG_CATALOG_SCHEMA))
-        {
-            order.push(PG_CATALOG_SCHEMA);
-        }
-        order.extend(self.search_path.iter().map(String::as_str));
-        order
+        self.relation_search_iter().collect()
     }
 
     fn relation_search_iter(self) -> impl Iterator<Item = &'a str> {
+        // Temporary tables hide even the relations of `pg_catalog`.
+        let temporary = self
+            .search_path
+            .first()
+            .filter(|schema| is_temporary_schema(schema));
         let explicit = self
             .search_path
             .iter()
             .any(|schema| schema.eq_ignore_ascii_case(PG_CATALOG_SCHEMA));
-        (!explicit)
-            .then_some(PG_CATALOG_SCHEMA)
+        let written = &self.search_path[usize::from(temporary.is_some())..];
+        temporary
             .into_iter()
-            .chain(self.search_path.iter().map(String::as_str))
+            .map(String::as_str)
+            .chain((!explicit).then_some(PG_CATALOG_SCHEMA))
+            .chain(written.iter().map(String::as_str))
     }
 }
 

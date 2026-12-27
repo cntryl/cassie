@@ -387,6 +387,17 @@ pub struct CreateTableStatement<A = ()> {
     pub as_query: Option<CreateTableAsClause<A>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub like: Option<CreateTableLikeClause>,
+    /// Present for a temporary table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temporary: Option<TemporaryTableEnd>,
+}
+
+/// `ON COMMIT`: what the end of a transaction does to a temporary table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TemporaryTableEnd {
+    Preserve,
+    DeleteRows,
+    Drop,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

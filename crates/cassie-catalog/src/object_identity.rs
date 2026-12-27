@@ -238,7 +238,9 @@ impl<'a> ObjectScope<'a> {
                 .scope
                 .relation_search_iter()
                 .find_map(|schema| self.relation_in_schema(schema, &name.value)),
-            Some(schema) => self.relation_in_schema(&schema.value, &name.value),
+            Some(schema) => {
+                self.relation_in_schema(self.scope.named_schema(&schema.value), &name.value)
+            }
         };
         Ok(found
             .filter(|relation| self.matches_quoted_relation(relation.oid, schema, name))

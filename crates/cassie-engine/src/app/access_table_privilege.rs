@@ -59,7 +59,8 @@ fn resolved_table_privilege(
         Ok(crate::catalog::ParsedName::SchemaQualified { schema, .. })
             if crate::catalog::is_system_schema(&schema)
     );
-    if system_qualified || crate::catalog::is_system_schema(&schema_name) {
+    let own_temporary = session.temporary_schema() == Some(schema_name.as_str());
+    if own_temporary || system_qualified || crate::catalog::is_system_schema(&schema_name) {
         return Ok(());
     }
 

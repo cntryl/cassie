@@ -31,7 +31,8 @@ impl Cassie {
                 }
                 if !guarded_table
                     && ((row_independent
-                        && live.can_rebase_over_row_writes(base, staged, owner, controls)?)
+                        && (live.can_rebase_temporary_tables(base, staged, owner, controls)?
+                            || live.can_rebase_over_row_writes(base, staged, owner, controls)?))
                         || (allow_rebase
                             && live.can_rebase_table_publication(
                                 base,

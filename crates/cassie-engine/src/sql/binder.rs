@@ -272,8 +272,8 @@ use routines::{
 pub(crate) use routines::{missing_procedure, missing_routine, CTAS_IN_PROCEDURE};
 pub(crate) use schema::{
     assigned_column, assigned_default, existing_index_skip, finds_dropped_index,
-    finds_dropped_schema, retype_check_bounds, retype_check_expressions, unique_index_without_keys,
-    unique_keys_of_another_form, IndexDefinition,
+    finds_dropped_schema, new_table_name, retype_check_bounds, retype_check_expressions,
+    unique_index_without_keys, unique_keys_of_another_form, IndexDefinition,
 };
 use schema::{
     bind_alter_schema, bind_alter_table, bind_create_index, bind_create_table, bind_create_view,

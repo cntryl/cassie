@@ -7,6 +7,10 @@ use crate::sql::ast::{
     CommonTableExpression, CteQuery, Expr, IdentifierPath, MutationSource, QuerySource, SelectItem,
     SelectStatement, TableFunctionForm,
 };
+#[path = "access_temporary.rs"]
+mod temporary;
+pub(super) use temporary::takes_foreign_sequence;
+
 use crate::sql::binder::cte_bodies::cte_is_modifying;
 use cassie_runtime::CassieError;
 

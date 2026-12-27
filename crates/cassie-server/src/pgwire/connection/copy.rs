@@ -857,14 +857,14 @@ async fn finish_simple_copy(
             super::blocking::run_pgwire_blocking_with_error(
                 Arc::clone(&cassie),
                 "pgwire_copy_from_stdin",
-                move |_cassie| {
+                move |cassie| {
                     #[cfg(test)]
                     let _pressure =
                         super::wire_lifecycle_tests::copy_write_pressure::install_on_worker(
                             binding.operation.cassie_for_test(),
                         );
                     let operation = &binding.operation;
-                    operation.on_worker(worker, || {
+                    let copied = operation.on_worker(worker, || {
                         operation.with_publication_scope(|controls| {
                             execute::execute_decoded_operation(
                                 &session_for_copy,
@@ -875,7 +875,9 @@ async fn finish_simple_copy(
                                 controls,
                             )
                         })
-                    })
+                    });
+                    cassie.end_temporary_copy(&session_for_copy);
+                    copied
                 },
             )
             .await

@@ -83,7 +83,7 @@ impl Cassie {
             sql_fingerprint,
             parameter_type_oids,
             session.database.clone(),
-            &session.search_path(),
+            &session.cached_search_path(),
             session,
         )
     }
@@ -440,7 +440,7 @@ fn describe_plan_cache_key(
     }
     let search_path = session.map_or_else(
         || vec![crate::catalog::DEFAULT_SCHEMA.to_string()],
-        super::CassieSession::search_path,
+        super::CassieSession::cached_search_path,
     );
     let database = session
         .and_then(super::CassieSession::current_database)

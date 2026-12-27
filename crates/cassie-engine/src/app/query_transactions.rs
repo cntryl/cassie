@@ -130,6 +130,9 @@ impl Cassie {
             }
             TransactionAction::Commit => {
                 self.commit_transaction_with_controls(session, controls)?;
+                if characteristics.is_some() {
+                    self.end_chained_temporary_transaction(session);
+                }
             }
             TransactionAction::Rollback => session.rollback_for_operation(authority)?,
             TransactionAction::Savepoint { name } => session.create_savepoint(name)?,

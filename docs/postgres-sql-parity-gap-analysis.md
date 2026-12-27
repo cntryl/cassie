@@ -124,7 +124,7 @@ survey labels are narrower historical observations, not whole-family parity.
 | Named constraints, NOT VALID, VALIDATE, DEFERRABLE, NULLS NOT DISTINCT | Partial | #824 |
 | Index DDL: CONCURRENTLY, operator classes, ordered keys | Partial | #842 |
 | Sequence options, ALTER SEQUENCE, OWNED BY | Absent | #841 |
-| Temporary tables | Absent | #838 |
+| Temporary tables | Implemented | #2585 |
 | LIST, RANGE, HASH partitioning | Absent | #840 |
 | CREATE TYPE (enum, composite, range), DOMAIN | Partial: composite `CREATE TYPE` and `CREATE/ALTER/DROP DOMAIN` authored under #828; named enum `CREATE/ALTER/DROP TYPE` authored under #827 (not yet qualified); range absent | #827, #828, #905 |
 | CREATE EXTENSION | Absent | #843 |

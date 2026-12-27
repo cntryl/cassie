@@ -358,7 +358,7 @@ fn default_names_no_objects<A>(constraint: &FieldConstraint<A>) -> bool {
     )
 }
 
-fn independent_row_type<C: SnapshotControls>(
+pub(super) fn independent_row_type<C: SnapshotControls>(
     schema: &CollectionSchema,
     controls: &C,
 ) -> Result<bool, C::Error> {

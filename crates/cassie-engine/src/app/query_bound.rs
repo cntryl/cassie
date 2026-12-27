@@ -161,15 +161,18 @@ impl Cassie {
         if session.is_implicit_transaction()
             && super::query_implicit_ddl::serialized_wire_ddl(&parsed.statement)
         {
+            let statement = parsed.statement.clone();
             return self
-                .execute_serialized_implicit_ddl_for_operation(
-                    session,
-                    parsed,
-                    sql_fingerprint,
-                    (parameters.0, parameters.1, true),
-                    mode,
-                    (controls, authority),
-                )
+                .with_temporary_tables(session, &statement, || {
+                    self.execute_serialized_implicit_ddl_for_operation(
+                        session,
+                        parsed,
+                        sql_fingerprint,
+                        (parameters.0, parameters.1, true),
+                        mode,
+                        (controls, authority),
+                    )
+                })
                 .map(PreparedPortalOutput::Fitted);
         }
         self.execute_bound_statement_with_spill_offer(
@@ -203,6 +206,28 @@ impl Cassie {
     }
 
     fn execute_bound_statement_with_spill_offer(
+        &self,
+        session: &CassieSession,
+        parsed: crate::sql::ast::ParsedStatement,
+        sql_fingerprint: u64,
+        parameters: (Vec<Value>, &[i32], bool),
+        mode: ExecutionMode,
+        scope: OutputScope<'_>,
+    ) -> Result<PreparedPortalOutput, CassieError> {
+        let statement = parsed.statement.clone();
+        self.with_temporary_tables(session, &statement, || {
+            self.execute_bound_statement_in_session(
+                session,
+                parsed,
+                sql_fingerprint,
+                parameters,
+                mode,
+                scope,
+            )
+        })
+    }
+
+    fn execute_bound_statement_in_session(
         &self,
         session: &CassieSession,
         parsed: crate::sql::ast::ParsedStatement,
@@ -392,7 +417,8 @@ impl Cassie {
         if transaction_active {
             let untracked = match &parsed.statement {
                 QueryStatement::CreateTable(table) => {
-                    table.as_query.is_some() || table.like.is_some()
+                    // A temporary table keeps what it copied when its source changes.
+                    table.temporary.is_none() && (table.as_query.is_some() || table.like.is_some())
                 }
                 QueryStatement::DropTable(_)
                 | QueryStatement::CreateIndex(_)

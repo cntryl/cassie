@@ -55,6 +55,7 @@ impl CassieSession {
             aws_iam_authority: self.aws_iam_authority.clone(),
             external_role: self.external_role.clone(),
             schema_context,
+            temporary: Arc::clone(&self.temporary),
             search_path: Arc::new(Mutex::new(self.search_path())),
             settings: Arc::new(Mutex::new(self.settings.lock().clone())),
             backend_pid: Arc::clone(&self.backend_pid),

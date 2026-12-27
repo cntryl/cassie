@@ -52,6 +52,7 @@ pub(super) fn parse_create_table_as_statement(
                 with_data,
             }),
             like: None,
+            temporary: None,
         }),
     }))
 }

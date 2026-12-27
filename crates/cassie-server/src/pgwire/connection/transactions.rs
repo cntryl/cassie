@@ -117,7 +117,9 @@ pub(super) async fn commit_implicit_query(
 ) -> Result<(), CassieError> {
     let transaction_session = session.clone();
     super::run_pgwire_blocking(cassie, name, move |cassie| {
-        cassie.commit_transaction_with_controls(&transaction_session, &controls)
+        let committed = cassie.commit_transaction_with_controls(&transaction_session, &controls);
+        cassie.end_temporary_transaction(&transaction_session);
+        committed
     })
     .await
 }
@@ -138,7 +140,9 @@ pub(super) async fn commit_implicit_sync(
             .runtime()
             .query_controls_with_cancellation(started, cancellation);
         transaction_session.apply_statement_timeout(&mut controls, started);
-        cassie.commit_transaction_with_controls(&transaction_session, &controls)
+        let committed = cassie.commit_transaction_with_controls(&transaction_session, &controls);
+        cassie.end_temporary_transaction(&transaction_session);
+        committed
     })
     .await;
     drop(active);

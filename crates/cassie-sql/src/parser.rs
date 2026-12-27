@@ -100,6 +100,18 @@ impl SqlError {
         }
     }
 
+    /// A table definition that contradicts itself.
+    #[must_use]
+    pub fn invalid_table_definition(message: String) -> Self {
+        Self {
+            kind: SqlErrorKind::Diagnostic("42P16"),
+            message,
+            position: None,
+            detail: None,
+            hint: None,
+        }
+    }
+
     #[must_use]
     pub fn undefined_object(message: String) -> Self {
         Self {
@@ -782,19 +794,16 @@ fn parse_table_or_schema_statement(
     lower: &str,
 ) -> Result<Option<ParsedStatement>, SqlError> {
     if starts_statement(lower, "create table") {
-        Ok(Some(parse_create_table_statement(trimmed)?))
+        Ok(Some(temporary_tables::parse_permanent(trimmed)?))
     } else if starts_statement(lower, "create unlogged table") {
         // The word only turns off the write-ahead log of PostgreSQL.
         let logged = format!("create{}", &trimmed["create unlogged".len()..]);
-        let mut parsed = parse_create_table_statement(&logged)
+        let mut parsed = temporary_tables::parse_permanent(&logged)
             .map_err(|error| error.offset_position(" unlogged".len()))?;
         trimmed.clone_into(&mut parsed.raw_sql);
         Ok(Some(parsed))
-    } else if creates_temporary_table(lower) {
-        Err(SqlError::unsupported(
-            "CREATE TEMPORARY TABLE is not supported: Cassie has no temporary table (TEMP)"
-                .to_string(),
-        ))
+    } else if let Some(words) = temporary_tables::words(lower) {
+        Ok(Some(temporary_tables::parse(trimmed, words)?))
     } else if starts_statement(lower, "create sequence")
         || starts_statement(lower, "create temporary sequence")
         || starts_statement(lower, "create temp sequence")
@@ -860,16 +869,6 @@ fn starts_create_routine(lower: &str, noun: &str) -> bool {
         && words.next() == Some(noun)
 }
 
-/// `CREATE [LOCAL|GLOBAL] TEMP|TEMPORARY TABLE`.
-fn creates_temporary_table(lower: &str) -> bool {
-    let mut words = lower.split_whitespace().peekable();
-    if words.next() != Some("create") {
-        return false;
-    }
-    words.next_if(|word| matches!(*word, "local" | "global"));
-    matches!(words.next(), Some("temp" | "temporary")) && words.next() == Some("table")
-}
-
 fn starts_statement(lower: &str, keyword: &str) -> bool {
     lower == keyword
         || lower
@@ -884,6 +883,9 @@ mod declaration_spacing_tests;
 #[cfg(test)]
 #[path = "parser/cte_materialization_tests.rs"]
 mod cte_materialization_tests;
+
+#[path = "parser/temporary_tables.rs"]
+mod temporary_tables;
 
 #[path = "parser/cte_materialization.rs"]
 mod cte_materialization;

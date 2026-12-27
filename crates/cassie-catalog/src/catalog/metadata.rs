@@ -334,6 +334,11 @@ impl Catalog {
     pub fn namespace_exists(&self, namespace: &str) -> bool {
         let namespaces = self.state.namespaces().read();
         namespaces.contains_key(namespace)
+            // The schema of a session's temporary tables has no record of its own.
+            || namespace
+                .rsplit('.')
+                .next()
+                .is_some_and(cassie_core::catalog::scope::is_temporary_schema)
             || namespaces
                 .keys()
                 .any(|stored| name_matches(stored, namespace))

@@ -52,6 +52,7 @@ impl Cassie {
 
     #[must_use]
     pub fn create_session(&self, user: &str, database: Option<String>) -> CassieSession {
+        self.drop_abandoned_temporary_tables();
         let database = database.or_else(|| Some(self.default_database.clone()));
         let mut session = CassieSession::new(user.to_string(), database);
         session.attach_initial_schema_context(self);

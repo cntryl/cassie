@@ -219,3 +219,46 @@ fn should_hold_old_write_backing_through_savepoint_retirement() {
     assert!(replacement < overlapping);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+/// Refs #2038.
+#[test]
+fn should_reserve_a_savepoint_before_installing_it_and_release_its_memory() {
+    // Arrange
+    let session = CassieSession::new("root".into(), None);
+    session.begin_transaction(None).unwrap();
+    let controls = |bytes| {
+        QueryExecutionControls::from_limits(
+            &CassieRuntimeLimits {
+                query_memory_budget_bytes: bytes,
+                ..CassieRuntimeLimits::default()
+            },
+            Instant::now(),
+        )
+    };
+    let restricted = controls(1);
+    let admitted = controls(64 * 1_024);
+
+    // Act
+    let denied = {
+        let _scope = crate::midge::adapter::PublicationControlScope::enter(Some(&restricted));
+        session.create_savepoint("s")
+    };
+    let installed = session.transaction.lock().savepoints.len();
+    let _scope = crate::midge::adapter::PublicationControlScope::enter(Some(&admitted));
+    session.create_savepoint("outer").unwrap();
+    let outer = admitted.current_query_memory_bytes();
+    session.create_savepoint("inner").unwrap();
+    let nested = admitted.current_query_memory_bytes();
+    session.rollback_to_savepoint("outer").unwrap();
+    let restored = admitted.current_query_memory_bytes();
+    session.release_savepoint("outer").unwrap();
+
+    // Assert
+    assert!(matches!(denied, Err(CassieError::ResourceLimit(_))));
+    assert_eq!(installed, 0);
+    assert_eq!(restricted.current_query_memory_bytes(), 0);
+    assert!(outer >= std::mem::size_of::<super::SessionSavepoint>() + "outer".len());
+    assert_eq!(nested, outer * 2);
+    assert_eq!(restored, outer);
+    assert_eq!(admitted.current_query_memory_bytes(), 0);
+}

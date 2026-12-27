@@ -448,12 +448,16 @@ fn should_track_conflict_intent_memory_through_savepoint_retirement() {
 
     execute("BEGIN");
     execute("SAVEPOINT clean");
-    insert(true);
-    let row_and_intent = live();
+    let clean = live();
     execute("SAVEPOINT retained");
-    let with_savepoint = live();
+    let retained_charge = live() - clean;
+    execute("RELEASE SAVEPOINT retained");
+    insert(true);
+    let row_and_intent = live() - clean;
+    execute("SAVEPOINT retained");
+    let with_savepoint = live() - clean;
     execute("ROLLBACK TO SAVEPOINT retained");
-    let restored = live();
+    let restored = live() - clean;
     execute("ROLLBACK TO SAVEPOINT clean");
     let retired = live();
     insert(true);
@@ -467,9 +471,11 @@ fn should_track_conflict_intent_memory_through_savepoint_retirement() {
         row_and_intent >= row_only + 8 * 1_024,
         "row-only accounting was {row_only} bytes, including the intent it was {row_and_intent} bytes"
     );
-    assert_eq!(with_savepoint, row_and_intent);
-    assert_eq!(restored, row_and_intent);
-    assert_eq!(retired, 0);
+    assert!(clean > 0);
+    assert!(retained_charge > 0);
+    assert_eq!(with_savepoint, row_and_intent + retained_charge);
+    assert_eq!(restored, with_savepoint);
+    assert_eq!(retired, clean);
     assert_eq!(after_commit, 0);
     assert_eq!(result.rows(), &[vec![Value::Int64(1)]]);
 }

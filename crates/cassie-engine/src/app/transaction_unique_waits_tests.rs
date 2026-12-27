@@ -1,9 +1,38 @@
 use super::*;
+use crate::app::CassieSession;
 use crate::config::CassieRuntimeLimits;
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
 use std::sync::{mpsc, Arc};
 use std::time::Instant;
+
+// Count real key copies on this test thread, including copies made beneath
+// the registry lock. Cloning a shared pointer does not copy the key.
+thread_local! {
+    static COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Clone for UniqueTransactionKey {
+    fn clone(&self) -> Self {
+        COPIES.set(COPIES.get() + 1);
+        Self {
+            relation: self.relation.clone(),
+            constraint: self.constraint.clone(),
+            field: self.field.clone(),
+            value: self.value.clone(),
+        }
+    }
+}
+
+impl Clone for RowTransactionKey {
+    fn clone(&self) -> Self {
+        COPIES.set(COPIES.get() + 1);
+        Self {
+            collection: self.collection.clone(),
+            id: self.id.clone(),
+        }
+    }
+}
 
 fn unique_key() -> UniqueTransactionKey {
     UniqueTransactionKey {
@@ -12,6 +41,139 @@ fn unique_key() -> UniqueTransactionKey {
         field: "label".to_owned(),
         value: "\"shared\"".to_owned(),
     }
+}
+
+/// Refs #2038. One live savepoint at a time, as in a projector event loop.
+#[test]
+fn should_copy_no_claimed_keys_at_the_first_or_thousandth_savepoint() {
+    // Arrange
+    let waits = Arc::new(TransactionUniqueWaits::default());
+    let session = CassieSession::new("root".into(), None);
+    session.attach_transaction_unique_waits(Arc::clone(&waits));
+    session.begin_transaction(None).unwrap();
+    let owner = session.transaction_unique_owner_id();
+    let mut copies = [0; 2];
+
+    // Act
+    for event in 1..=1_000 {
+        let id = event.to_string();
+        let key = UniqueTransactionKey {
+            value: id.clone(),
+            ..unique_key()
+        };
+        waits.claim_keys(owner, &BTreeSet::from([key])).unwrap();
+        waits.claim_row_without_wait(owner, "items", &id).unwrap();
+        COPIES.set(0);
+        session.create_savepoint("e").unwrap();
+        match event {
+            1 => copies[0] = COPIES.get(),
+            1_000 => copies[1] = COPIES.get(),
+            _ => {}
+        }
+        session.release_savepoint("e").unwrap();
+    }
+    let keys = waits.snapshot_owner_keys(owner);
+    let rows = waits.snapshot_owner_rows(owner);
+    session.rollback_transaction();
+
+    // Assert
+    assert_eq!(copies, [0, 0]);
+    assert_eq!((keys.len(), rows.len()), (1_000, 1_000));
+    assert!(waits.snapshot_owner_keys(owner).is_empty());
+    assert!(waits.snapshot_owner_rows(owner).is_empty());
+}
+
+/// Refs #2038.
+#[test]
+fn should_restore_only_the_claims_at_each_live_savepoint_after_key_reuse() {
+    // Arrange
+    let waits = Arc::new(TransactionUniqueWaits::default());
+    let session = CassieSession::new("root".into(), None);
+    session.attach_transaction_unique_waits(Arc::clone(&waits));
+    session.begin_transaction(None).unwrap();
+    let owner = session.transaction_unique_owner_id();
+    let claim = |id: &str| {
+        let key = UniqueTransactionKey {
+            value: id.to_owned(),
+            ..unique_key()
+        };
+        waits.claim_keys(owner, &BTreeSet::from([key])).unwrap();
+        waits.claim_row_without_wait(owner, "items", id).unwrap();
+    };
+    let held = || {
+        (
+            waits.snapshot_owner_keys(owner),
+            waits.snapshot_owner_rows(owner),
+        )
+    };
+    claim("one");
+    let original = held();
+    session.create_savepoint("e").unwrap();
+    claim("two");
+    let inner = held();
+    session.create_savepoint("e").unwrap();
+    claim("one");
+    claim("three");
+
+    // Act
+    session.rollback_to_savepoint("e").unwrap();
+    let first = held();
+    claim("three");
+    session.release_savepoint("e").unwrap();
+    session.rollback_to_savepoint("e").unwrap();
+    let second = held();
+    claim("two");
+    session.rollback_to_savepoint("e").unwrap();
+    let repeated = held();
+    session.rollback_transaction();
+
+    // Assert
+    assert_eq!(first, inner);
+    assert_eq!(second, original);
+    assert_eq!(repeated, original);
+    assert_eq!(held(), (BTreeSet::new(), BTreeSet::new()));
+}
+
+/// Refs #2038. A speculative key can be released after a mark has captured it.
+#[test]
+fn should_keep_a_reacquired_marked_key_and_recheck_a_competing_claim() {
+    // Arrange
+    let waits = Arc::new(TransactionUniqueWaits::default());
+    let session = CassieSession::new("root".into(), None);
+    session.attach_transaction_unique_waits(Arc::clone(&waits));
+    session.begin_transaction(None).unwrap();
+    let owner = session.transaction_unique_owner_id();
+    let rival = Uuid::new_v4();
+    let keys = BTreeSet::from([unique_key()]);
+    waits.claim_keys(owner, &keys).unwrap();
+    session.create_savepoint("e").unwrap();
+
+    // Act
+    waits.release_keys(owner, &keys);
+    let reacquired = waits.claim_keys(owner, &keys).unwrap();
+    session.rollback_to_savepoint("e").unwrap();
+    let restored = waits.snapshot_owner_keys(owner);
+    waits.release_keys(owner, &keys);
+    waits.claim_keys(rival, &keys).unwrap();
+    let conflict = session.rollback_to_savepoint("e");
+    let rival_keys = waits.snapshot_owner_keys(rival);
+    waits.release_owner(rival);
+    session.rollback_to_savepoint("e").unwrap();
+    let recovered = waits.snapshot_owner_keys(owner);
+    session.rollback_transaction();
+
+    // Assert
+    assert_eq!(reacquired, UniqueKeyClaim::Claimed(keys.clone()));
+    assert_eq!(restored, keys);
+    assert!(matches!(
+        conflict,
+        Err(CassieError::Transaction {
+            kind: TransactionErrorKind::DeadlockDetected,
+            ..
+        })
+    ));
+    assert_eq!(rival_keys, keys);
+    assert_eq!(recovered, keys);
 }
 
 fn waiting_pair() -> (TransactionUniqueWaits, Uuid, Uuid, UniqueTransactionKey) {

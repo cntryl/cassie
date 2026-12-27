@@ -96,7 +96,8 @@ fn observe_row_wait() {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct UniqueTransactionKey {
     pub(super) relation: String,
     pub(super) constraint: String,
@@ -115,7 +116,8 @@ pub(crate) enum UniqueKeyClaim {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct RowTransactionKey {
     collection: String,
     id: String,

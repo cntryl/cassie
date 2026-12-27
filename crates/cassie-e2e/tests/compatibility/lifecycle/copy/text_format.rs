@@ -404,3 +404,175 @@ fn should_reject_text_copy_header_match_with_wrong_field_count() {
         assert_eq!(command, None);
     });
 }
+
+const ENUM_COPY_SETUP: &str =
+    "CREATE TYPE copy_restore_level AS ENUM ('low', 'high', 'Mixed label'); \
+    CREATE TABLE copy_restore_enum (id INT PRIMARY KEY, label copy_restore_level)";
+
+/// Refs #2546.
+#[test]
+fn should_restore_nullable_scalar_enum_column_via_text_copy() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("copy_text_enum_labels").await;
+        let (client, connection) = server.connect().await;
+        client.batch_execute(ENUM_COPY_SETUP).await.unwrap();
+        let oid: i64 = client
+            .query_one(
+                "SELECT oid::bigint FROM pg_type WHERE typname = 'copy_restore_level'",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        let socket = tokio::net::TcpStream::connect(server.addr).await.unwrap();
+        let (mut reader, mut writer) = socket.into_split();
+        support_pgwire::complete_startup(&mut reader, &mut writer).await;
+
+        // Act
+        let (tag, _, error, command) = copy_from_stdin(
+            &server,
+            "COPY copy_restore_enum (id, label) FROM STDIN",
+            b"1\tlow\n2\tMixed label\n3\t\\N\n",
+        )
+        .await;
+        support_pgwire::write_frames(
+            &mut writer,
+            vec![support_pgwire::simple_query_frame(
+                "SELECT id, label FROM copy_restore_enum ORDER BY id",
+            )],
+        )
+        .await;
+        let frames =
+            support_pgwire::read_frames_until_ready_within(&mut reader, Duration::from_secs(5))
+                .await;
+        drop((reader, writer, client));
+        server.shutdown(connection).await;
+
+        // Assert
+        assert_eq!(tag, b'G');
+        assert_eq!(error, None);
+        assert_eq!(command.as_deref(), Some("COPY 3"));
+        assert_eq!(support_pgwire::error_code(&frames), None);
+        let description = frames
+            .iter()
+            .find(|(tag, _)| *tag == b'T')
+            .expect("enum query RowDescription");
+        let fields = support_pgwire::parse_row_description(&description.1);
+        assert_eq!(i64::from(fields[1].type_oid), oid);
+        assert_eq!(
+            support_pgwire::data_rows(&frames),
+            [
+                vec![Some("1".to_owned()), Some("low".to_owned())],
+                vec![Some("2".to_owned()), Some("Mixed label".to_owned())],
+                vec![Some("3".to_owned()), None],
+            ]
+        );
+    });
+}
+
+/// Refs #2546.
+#[test]
+fn should_roll_back_text_copy_when_a_later_enum_label_is_invalid() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("copy_text_enum_invalid").await;
+        let (client, connection) = server.connect().await;
+        client.batch_execute(ENUM_COPY_SETUP).await.unwrap();
+        client
+            .batch_execute("INSERT INTO copy_restore_enum VALUES (1, 'low')")
+            .await
+            .unwrap();
+
+        // Act
+        let (tag, _, error, command) = copy_from_stdin(
+            &server,
+            "COPY copy_restore_enum (id, label) FROM STDIN WITH (FORMAT text)",
+            b"2\thigh\n3\tHIGH\n",
+        )
+        .await;
+        let row = client
+            .query_one("SELECT id, label::text FROM copy_restore_enum", &[])
+            .await
+            .expect("only the original row should survive the failed COPY");
+        drop(client);
+        server.shutdown(connection).await;
+
+        // Assert
+        assert_eq!(tag, b'G');
+        assert_eq!(error.as_deref(), Some("22P02"));
+        assert_eq!(command, None);
+        assert_eq!(row.get::<_, i32>(0), 1);
+        assert_eq!(row.get::<_, &str>(1), "low");
+    });
+}
+
+/// Refs #2546.
+#[test]
+fn should_reject_a_new_label_added_to_an_existing_enum_in_the_copy_transaction() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("copy_text_uncommitted_enum").await;
+        let (client, connection) = server.connect().await;
+        client.batch_execute(ENUM_COPY_SETUP).await.unwrap();
+        let socket = tokio::net::TcpStream::connect(server.addr).await.unwrap();
+        let (mut reader, mut writer) = socket.into_split();
+        support_pgwire::complete_startup(&mut reader, &mut writer).await;
+        support_pgwire::transaction_control(&mut reader, &mut writer, "BEGIN").await;
+        support_pgwire::transaction_control(
+            &mut reader,
+            &mut writer,
+            "ALTER TYPE copy_restore_level ADD VALUE 'new'",
+        )
+        .await;
+        support_pgwire::write_frames(
+            &mut writer,
+            vec![support_pgwire::simple_query_frame(
+                "COPY copy_restore_enum (id, label) FROM STDIN",
+            )],
+        )
+        .await;
+        assert_eq!(support_pgwire::read_wire_frame(&mut reader).await.0, b'G');
+
+        // Act
+        support_pgwire::write_frames(
+            &mut writer,
+            vec![
+                support_pgwire::copy_data_frame(b"1\tnew\n"),
+                support_pgwire::copy_done_frame(),
+            ],
+        )
+        .await;
+        let frames =
+            support_pgwire::read_frames_until_ready_within(&mut reader, Duration::from_secs(5))
+                .await;
+        support_pgwire::write_frames(
+            &mut writer,
+            vec![support_pgwire::simple_query_frame("ROLLBACK")],
+        )
+        .await;
+        let rollback =
+            support_pgwire::read_frames_until_ready_within(&mut reader, Duration::from_secs(5))
+                .await;
+        let count: i64 = client
+            .query_one("SELECT count(*) FROM copy_restore_enum", &[])
+            .await
+            .unwrap()
+            .get(0);
+        drop((reader, writer, client));
+        server.shutdown(connection).await;
+
+        // Assert
+        assert_eq!(
+            support_pgwire::error_code(&frames).as_deref(),
+            Some("55P04")
+        );
+        assert_eq!(frames.last(), Some(&(b'Z', vec![b'E'])));
+        assert_eq!(support_pgwire::error_code(&rollback), None);
+        assert_eq!(rollback.last(), Some(&(b'Z', vec![b'I'])));
+        assert_eq!(count, 0);
+    });
+}

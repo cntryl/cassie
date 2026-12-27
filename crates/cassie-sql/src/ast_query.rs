@@ -109,10 +109,39 @@ pub enum QuerySource<A = ()> {
         right: Box<QuerySource<A>>,
         kind: JoinKind,
         on: Expr<A>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        using: Vec<String>,
+        #[serde(default, skip_serializing_if = "JoinNames::is_default")]
+        using: Box<JoinNames>,
     },
     SingleRow,
+}
+
+/// The columns that a join merges by name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinNames {
+    /// The columns of `USING (...)`. The binder adds those of a `NATURAL` join.
+    pub columns: Vec<String>,
+    /// A `NATURAL` join whose common columns are not found yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub natural: bool,
+    /// The name in `USING (...) AS name`, which covers the merged columns only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+}
+
+impl JoinNames {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Whether the join merges no column.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.columns.is_empty() && !self.natural
+    }
+
+    pub fn names(&self) -> std::slice::Iter<'_, String> {
+        self.columns.iter()
+    }
 }
 
 impl<A: std::fmt::Debug> PartialEq for QuerySource<A> {
@@ -412,6 +441,24 @@ pub struct WindowFrame {
     pub end: WindowFrameBound,
     #[serde(default)]
     pub exclusion: WindowFrameExclusion,
+    /// The `RANGE` offsets that are not whole numbers. The bounds then only give
+    /// the direction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offsets: Option<Box<RangeOffsets>>,
+}
+
+/// The offsets of a `RANGE` frame that are not whole numbers.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RangeOffsets {
+    pub start: Option<RangeOffset>,
+    pub end: Option<RangeOffset>,
+}
+
+/// The constant text of a `RANGE` offset, valid for its type and not negative.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RangeOffset {
+    Number(String),
+    Interval(String),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

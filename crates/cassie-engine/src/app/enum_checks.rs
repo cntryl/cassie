@@ -61,7 +61,7 @@ fn evaluate(
         ConstraintOperator::Lte => order.is_le(),
         ConstraintOperator::Gt => order.is_gt(),
         ConstraintOperator::Gte => order.is_ge(),
-        ConstraintOperator::Like => return None,
+        ConstraintOperator::Like | ConstraintOperator::Expression => return None,
     }))
 }
 

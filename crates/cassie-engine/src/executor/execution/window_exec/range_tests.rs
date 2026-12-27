@@ -99,6 +99,7 @@ fn should_interrupt_both_numeric_range_searches_after_a_comparison() {
             start,
             end,
             exclusion: WindowFrameExclusion::NoOthers,
+            offsets: None,
         };
         let range = RangeOffsetContext {
             frame: &frame,

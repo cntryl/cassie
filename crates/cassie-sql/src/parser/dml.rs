@@ -497,7 +497,7 @@ pub(super) fn parse_mutation_source(
                 right: Box::new(parsed),
                 kind: crate::ast::JoinKind::Cross,
                 on: Expr::BoolLiteral(true),
-                using: Vec::new(),
+                using: Box::default(),
             },
         });
     }

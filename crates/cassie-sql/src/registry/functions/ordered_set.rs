@@ -104,3 +104,8 @@ const fn aggregate(
         bypass_arity_validation: false,
     }
 }
+
+/// Whether `id` is an aggregate that is called with `WITHIN GROUP`.
+pub(super) fn is_ordered_set(id: FunctionId) -> bool {
+    FUNCTIONS.iter().any(|function| function.id == id)
+}

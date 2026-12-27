@@ -219,6 +219,7 @@ fn should_parse_explicit_rows_frame_bounds() {
             start: WindowFrameBound::Preceding(1),
             end: WindowFrameBound::CurrentRow,
             exclusion: WindowFrameExclusion::NoOthers,
+            offsets: None,
         })
     );
 }

@@ -182,7 +182,7 @@ impl<A: Clone> InnerJoinTerms<A> {
                 right: Box::new(take_relation(index)),
                 kind: JoinKind::Inner,
                 on: combine_predicates(selected),
-                using: Vec::new(),
+                using: Box::default(),
             };
         }
         source

@@ -385,11 +385,18 @@ fn add_column_to_storage(
 ) -> Result<(), QueryError> {
     let table = context.table;
     let NewColumn {
-        field, constraints, ..
+        field,
+        data_type,
+        constraints,
+        ..
     } = *context.column;
     // The rows receive the default, so validate the constraints against their
     // values before anything is committed.
-    let added = Some(crate::app::AddedColumnDefault { field, values });
+    let added = Some(crate::app::AddedColumnDefault {
+        field,
+        data_type,
+        values,
+    });
     let session = context.session;
     cassie.validate_existing_rows_after_added_column(session, table, constraints, added)?;
     cassie.validate_existing_foreign_key_rows_after_added_column(

@@ -6,6 +6,9 @@ use cassie_runtime::{CassieError, DiagnosticError};
 use cassie_sql::definition_guard::case_operand;
 use cassie_sql::index_sql_spelling::{columns_in_sql, expression_in_sql};
 
+#[path = "schema_check_rules.rs"]
+mod check_rules;
+
 use super::{
     declared_expression_columns, validate_index_expression, BindingContext, Catalog,
     CollectionSchema, DataType, Expr, HashSet, IndexMeta,
@@ -82,7 +85,7 @@ impl IndexDefinition {
             });
         }
         let table = BoundTable::new(schema, catalog, context)?;
-        self.map(|expression, is_predicate| table.bind(expression, is_predicate))
+        self.map(|expression, role| table.bind(expression, role))
     }
 
     /// `index` as it computes its keys once the columns of its table, which
@@ -120,8 +123,8 @@ impl IndexDefinition {
         if expressions.any(reads_retyped) {
             let table = BoundTable::new(schema, catalog, context)?;
             definition
-                .map(|expression, is_predicate| {
-                    let unbound = table.unbind(expression, is_predicate)?;
+                .map(|expression, role| {
+                    let unbound = table.unbind(expression, role)?;
                     Ok(table.preserve_temporal_operands(&unbound))
                 })?
                 .bind(altered, catalog, context)?
@@ -131,24 +134,65 @@ impl IndexDefinition {
     }
 
     /// This definition with each expression changed by `change`, which also gets
-    /// whether the expression is the condition.
+    /// what the expression is for.
     fn map(
         &self,
-        change: impl Fn(&Expr, bool) -> Result<Expr, CassieError>,
+        change: impl Fn(&Expr, Role) -> Result<Expr, CassieError>,
     ) -> Result<Self, CassieError> {
         Ok(Self {
             expressions: self
                 .expressions
                 .iter()
-                .map(|expression| change(expression, false))
+                .map(|expression| change(expression, Role::Key))
                 .collect::<Result<_, _>>()?,
             predicate: self
                 .predicate
                 .as_ref()
-                .map(|predicate| change(predicate, true))
+                .map(|predicate| change(predicate, Role::Predicate))
                 .transpose()?,
         })
     }
+}
+
+/// What an expression over the columns of a table is stored for.
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    Key,
+    Predicate,
+    Check,
+}
+
+/// The rule of a CHECK, bound to the columns and the types of `schema`.
+///
+/// # Errors
+///
+/// Returns an error for an unknown column, an operand of the wrong type, and a
+/// function that a CHECK cannot use.
+pub(in crate::sql::binder) fn bind_check(
+    expression: &Expr,
+    schema: &CollectionSchema,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<Expr, CassieError> {
+    BoundTable::new(schema, catalog, context)?.bind(expression, Role::Check)
+}
+
+/// The rule of a CHECK, which was bound to `schema`, for the types of `altered`.
+///
+/// # Errors
+///
+/// Returns the error of [`bind_check`] for the new types.
+pub(in crate::sql::binder) fn retype_check(
+    expression: &Expr,
+    (schema, altered): (&CollectionSchema, &CollectionSchema),
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<Expr, CassieError> {
+    let table = BoundTable::new(schema, catalog, context)?;
+    let expression = unresolved(&columns_in_sql(expression));
+    let unbound = table.unbind(&expression, Role::Check)?;
+    let unbound = table.preserve_temporal_operands(&unbound);
+    BoundTable::new(altered, catalog, context)?.bind(&unbound, Role::Check)
 }
 
 /// The refusal of a type that gives a unique index another form of keys.
@@ -329,13 +373,13 @@ impl<'a> BoundTable<'a> {
     /// `expression`, which was bound to this table, without the casts and the
     /// typed operators that binding adds again. What is left was written in the
     /// statement, or has an effect that no type of a column gives.
-    fn unbind(&self, expression: &Expr, is_predicate: bool) -> Result<Expr, CassieError> {
+    fn unbind(&self, expression: &Expr, role: Role) -> Result<Expr, CassieError> {
         // Both sides are bound twice, as `expression` has been bound before.
         let bind_twice = |expression: &Expr| {
-            let bound = self.bind(expression, is_predicate)?;
-            self.bind(&unresolved(&columns_in_sql(&bound)), is_predicate)
+            let bound = self.bind(expression, role)?;
+            self.bind(&unresolved(&columns_in_sql(&bound)), role)
         };
-        let bound = self.bind(expression, is_predicate)?;
+        let bound = self.bind(expression, role)?;
         let mut expression = expression.clone();
         let mut kept = 0;
         loop {
@@ -378,19 +422,33 @@ impl<'a> BoundTable<'a> {
         expression
     }
 
-    fn bind(&self, expression: &Expr, is_predicate: bool) -> Result<Expr, CassieError> {
+    fn bind(&self, expression: &Expr, role: Role) -> Result<Expr, CassieError> {
         let declared = declared_expression_columns(self.schema, expression);
-        validate_index_expression(&declared, &self.known_columns)?;
+        if role == Role::Check {
+            check_rules::validate(&declared, &self.known_columns, self.catalog)?;
+        } else {
+            validate_index_expression(&declared, &self.known_columns)?;
+        }
         // Types are found by the name that a statement uses.
         let mut bound = columns_in_sql(&declared);
         let (types, catalog, context) = (&self.types, self.catalog, self.context);
-        if is_predicate {
-            let label = "INDEX WHERE";
+        let label = match role {
+            Role::Key => None,
+            Role::Predicate => Some("INDEX WHERE"),
+            Role::Check => Some("CHECK"),
+        };
+        if let Some(label) = label {
             boolean_contexts::validate_predicate(&mut bound, types, label, catalog, context)?;
         } else {
             boolean_contexts::validate_value(&mut bound, types, None, catalog, context)?;
         }
         conditional_bindings::type_coalesce_literals(&mut bound, types);
+        if role == Role::Check {
+            bound = crate::sql::binder::case_unify::unify_case_results(&bound, &|expression| {
+                types.expression_type(expression)
+            });
+            crate::sql::binder::conditional_types::coerce_expression(&mut bound, types);
+        }
         let type_of = |expression: &Expr| types.expression_type(expression);
         if let Some(data_type) = type_of(&bound) {
             give_type(&mut bound, &data_type, &type_of);
@@ -401,10 +459,10 @@ impl<'a> BoundTable<'a> {
             .filter(|fixed| !depends_on_session(fixed, &type_of))
             .map(|fixed| declared_expression_columns(self.schema, &fixed))
             .ok_or_else(|| {
-                let part = if is_predicate {
-                    "predicate"
-                } else {
-                    "expression"
+                let part = match role {
+                    Role::Key => "expression",
+                    Role::Predicate => "predicate",
+                    Role::Check => return check_rules::depends_on_session(),
                 };
                 DiagnosticError::new(
                     "42P17",

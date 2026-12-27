@@ -1,6 +1,7 @@
 //! Canonical Boolean literals in the existing simple comparison CHECK shape.
 
-use super::{AlterTableOperation, BindingContext, CollectionSchema};
+use super::schema_indexes::{bind_check, retype_check};
+use super::{AlterTableOperation, BindingContext, Catalog, CollectionSchema};
 use crate::catalog::FieldConstraint;
 use crate::sql::ast::FieldDefinition;
 use crate::sql::binder::assignment_casts;
@@ -23,6 +24,56 @@ fn prepare_checks(
     check_literals::bind(constraints, fields, context)?;
     crate::sql::binder::bound_checks::prepare(constraints, fields)?;
     enum_checks::bind(constraints, fields)
+}
+
+/// Binds each rule that is more than one simple comparison to the columns of
+/// `schema`.
+fn bind_expressions(
+    constraints: &mut [FieldConstraint],
+    schema: &CollectionSchema,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    for constraint in constraints {
+        let Some(check) = expression_check(constraint) else {
+            continue;
+        };
+        if let Some(expression) = &mut check.bound_expression {
+            **expression = bind_check(expression, schema, catalog, context)?;
+        }
+    }
+    Ok(())
+}
+
+fn expression_check(
+    constraint: &mut FieldConstraint,
+) -> Option<&mut crate::catalog::ConstraintCheck> {
+    constraint
+        .check
+        .as_mut()
+        .filter(|check| check.operator == crate::catalog::ConstraintOperator::Expression)
+}
+
+/// Binds each expression rule in `constraints` that reads `field` again, whose
+/// type changes from that in `schema` to that in `altered`.
+pub(crate) fn retype_check_expressions(
+    constraints: &mut [FieldConstraint],
+    field: &str,
+    (schema, altered): (&CollectionSchema, &CollectionSchema),
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    for constraint in constraints {
+        let Some(check) =
+            expression_check(constraint).filter(|check| check.expression_reads(field))
+        else {
+            continue;
+        };
+        if let Some(expression) = &mut check.bound_expression {
+            **expression = retype_check(expression, (schema, altered), catalog, context)?;
+        }
+    }
+    Ok(())
 }
 
 /// Types the bound of each CHECK in `constraints` for a column that changes
@@ -92,6 +143,7 @@ pub(crate) fn retype_check_bounds(
 /// snapshot used to resolve CREATE TABLE's uniqueness and foreign keys.
 pub(super) fn bind_create_checks(
     fields: &mut [FieldDefinition],
+    catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<Vec<FieldConstraint>, CassieError> {
     for field in fields.iter() {
@@ -101,7 +153,8 @@ pub(super) fn bind_create_checks(
             })
         }) {
             return Err(CassieError::Unsupported(
-                "column CHECK constraints may reference only their owning field".into(),
+                "the CHECK of a column must read that column: write it as a CHECK of the table"
+                    .into(),
             ));
         }
     }
@@ -119,9 +172,22 @@ pub(super) fn bind_create_checks(
             nullable: true,
         })
         .collect::<Vec<_>>();
+    let mut schema = CollectionSchema::new(String::new());
+    schema.fields = typed_fields
+        .iter()
+        .map(|field| {
+            cassie_catalog::FieldMeta::declared(
+                field.name.clone(),
+                field.data_type.clone(),
+                false,
+                None,
+            )
+        })
+        .collect();
     for field in fields.iter_mut() {
         bind_checks(&mut field.constraints, &booleans)?;
         prepare_checks(&mut field.constraints, &typed_fields, context)?;
+        bind_expressions(&mut field.constraints, &schema, catalog, context)?;
     }
     Ok(fields
         .iter()
@@ -134,6 +200,7 @@ pub(super) fn bind_create_checks(
 pub(super) fn bind_alter_checks(
     operation: &mut AlterTableOperation,
     schema: &CollectionSchema,
+    catalog: &Catalog,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
     let mut booleans = boolean_fields(
@@ -180,9 +247,18 @@ pub(super) fn bind_alter_checks(
             data_type: data_type.clone(),
             nullable: true,
         });
-        prepare_checks(constraints, &fields, context)
+        prepare_checks(constraints, &fields, context)?;
+        let mut schema = schema.clone();
+        schema.fields.push(cassie_catalog::FieldMeta::declared(
+            field.clone(),
+            data_type.clone(),
+            false,
+            None,
+        ));
+        bind_expressions(constraints, &schema, catalog, context)
     } else if let AlterTableOperation::AddConstraint { constraints } = operation {
-        prepare_checks(constraints, &fields, context)
+        prepare_checks(constraints, &fields, context)?;
+        bind_expressions(constraints, schema, catalog, context)
     } else {
         Ok(())
     }

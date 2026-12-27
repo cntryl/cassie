@@ -104,16 +104,11 @@ pub fn is_window_only(name: &str) -> bool {
     window_function(name).is_some() || RANKS.iter().any(|rank| rank.eq_ignore_ascii_case(local))
 }
 
-/// The finite aggregate families admitted by the existing window evaluator.
+/// An aggregate that takes `OVER`: every one but the ordered-set aggregates.
 #[must_use]
 pub fn aggregate_window_function(name: &str) -> Option<&'static super::ScalarFunction> {
     let function = super::function(name)?;
-    (matches!(
-        function.id,
-        FunctionId::Count | FunctionId::Sum | FunctionId::BoolAnd | FunctionId::BoolOr
-    ) || super::statistical::is_statistical_function(function.id)
-        || super::regression::is_regression_function(function.id))
-    .then_some(function)
+    (function.is_aggregate && !super::ordered_set::is_ordered_set(function.id)).then_some(function)
 }
 
 #[cfg(test)]

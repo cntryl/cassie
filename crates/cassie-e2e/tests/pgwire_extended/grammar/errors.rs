@@ -193,21 +193,8 @@ pub(super) fn diagnostic_field(fields: &[(char, String)], code: char) -> Option<
 #[test]
 fn should_locate_an_unsupported_sql_clause_given_simple_or_extended_protocol() {
     // Arrange
-    let join = " \n/* private café */ SELECT 'é' AS note                 FROM (SELECT 1 AS k) l RIGHT JOIN (SELECT 1 AS k) r /* privée */ USING (k)";
     let key = " \n-- private très secret\n ALTER TABLE key_timing ADD CONSTRAINT \"clé\"                PRIMARY KEY (k) /* privée */ DEFERRABLE INITIALLY DEFERRED";
-    let cte = " /* préfixe */ WITH c AS (SELECT 'é' AS label, 1 AS k) \
-               SELECT c.label FROM c RIGHT JOIN (SELECT 1 AS k) r USING (k)";
-    let derived = "SELECT 'é' FROM ( /* café */ SELECT * FROM (SELECT 1 AS k) l \
-                   RIGHT JOIN (SELECT 1 AS k) r USING (k)) AS nested";
-    let cte_body = "WITH nested AS ( /* café */ SELECT * FROM (SELECT 1 AS k) l \
-                    RIGHT JOIN (SELECT 1 AS k) r USING (k)) SELECT * FROM nested";
-    let cases = [
-        (join, "USING"),
-        (key, "DEFERRABLE"),
-        (cte, "USING"),
-        (derived, "USING"),
-        (cte_body, "USING"),
-    ];
+    let cases = [(key, "DEFERRABLE")];
     let steps = cases
         .iter()
         .enumerate()
@@ -228,7 +215,7 @@ fn should_locate_an_unsupported_sql_clause_given_simple_or_extended_protocol() {
                 "ALTER TABLE key_timing ADD CONSTRAINT immediate_key PRIMARY KEY (k)",
             )]),
             Step::ThroughReady(vec![wire::simple_query_frame(
-                "SELECT l.k FROM (SELECT 1 AS k) l RIGHT JOIN (SELECT 1 AS k) r ON l.k = r.k",
+                "SELECT l.k FROM (SELECT 1 AS k) l RIGHT JOIN (SELECT 1 AS k) r USING (k)",
             )]),
         ])
         .collect();

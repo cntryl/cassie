@@ -352,7 +352,7 @@ fn parse_query_source_body(raw: &str) -> Result<QuerySource, SqlError> {
                 right: Box::new(parse_query_source(item).map_err(|error| error.within(raw, item))?),
                 kind: JoinKind::Cross,
                 on: Expr::BoolLiteral(true),
-                using: Vec::new(),
+                using: Box::default(),
             };
         }
         return Ok(source);
@@ -374,9 +374,21 @@ fn parse_query_source_body(raw: &str) -> Result<QuerySource, SqlError> {
                 ),
                 kind,
                 on: Expr::BoolLiteral(true),
-                using: Vec::new(),
+                using: Box::default(),
             }),
             SourceJoinKind::Join(kind) => parse_join_source(raw, left, right, kind),
+            SourceJoinKind::Natural(kind) => Ok(QuerySource::Join {
+                left: Box::new(parse_query_source(left).map_err(|error| error.within(raw, left))?),
+                right: Box::new(
+                    parse_query_source(right).map_err(|error| error.within(raw, right))?,
+                ),
+                kind,
+                on: Expr::BoolLiteral(true),
+                using: Box::new(crate::ast::JoinNames {
+                    natural: true,
+                    ..crate::ast::JoinNames::default()
+                }),
+            }),
         };
     }
 
@@ -436,6 +448,7 @@ enum SourceJoinKind {
     OuterApply,
     CrossApply,
     Join(JoinKind),
+    Natural(JoinKind),
 }
 
 #[derive(Clone, Copy)]
@@ -446,39 +459,10 @@ struct SourceJoinMatch {
 }
 
 fn rightmost_join(raw: &str) -> Option<SourceJoinMatch> {
-    let candidates = [
-        ("outer apply", SourceJoinKind::OuterApply),
-        ("cross apply", SourceJoinKind::CrossApply),
-        ("full outer join", SourceJoinKind::Join(JoinKind::Full)),
-        ("full join", SourceJoinKind::Join(JoinKind::Full)),
-        ("right outer join", SourceJoinKind::Join(JoinKind::Right)),
-        ("right join", SourceJoinKind::Join(JoinKind::Right)),
-        ("left outer join", SourceJoinKind::Join(JoinKind::Left)),
-        ("left join", SourceJoinKind::Join(JoinKind::Left)),
-        ("cross join", SourceJoinKind::Join(JoinKind::Cross)),
-        ("inner join", SourceJoinKind::Join(JoinKind::Inner)),
-        ("join", SourceJoinKind::Join(JoinKind::Inner)),
-    ];
-    let mut rightmost = None;
-    for (token, kind) in candidates {
-        let mut start = 0;
-        while let Some((position, end)) =
-            super::clauses::find_top_level_keyword_span(raw, start, token)
-        {
-            let candidate = SourceJoinMatch {
-                position,
-                end,
-                kind,
-            };
-            if rightmost.is_none_or(|current: SourceJoinMatch| {
-                end > current.end || (end == current.end && position < current.position)
-            }) {
-                rightmost = Some(candidate);
-            }
-            start = end;
-        }
-    }
-    rightmost
+    // Of two matches with one end, the whole keyword starts first.
+    collect_join_matches(raw)
+        .into_iter()
+        .max_by_key(|join_match| (join_match.end, std::cmp::Reverse(join_match.position)))
 }
 
 fn leftmost_join(raw: &str) -> Option<SourceJoinMatch> {
@@ -488,6 +472,7 @@ fn leftmost_join(raw: &str) -> Option<SourceJoinMatch> {
 }
 
 fn collect_join_matches(raw: &str) -> Vec<SourceJoinMatch> {
+    let natural = SourceJoinKind::Natural;
     let candidates = [
         ("outer apply", SourceJoinKind::OuterApply),
         ("cross apply", SourceJoinKind::CrossApply),
@@ -500,6 +485,14 @@ fn collect_join_matches(raw: &str) -> Vec<SourceJoinMatch> {
         ("cross join", SourceJoinKind::Join(JoinKind::Cross)),
         ("inner join", SourceJoinKind::Join(JoinKind::Inner)),
         ("join", SourceJoinKind::Join(JoinKind::Inner)),
+        ("natural join", natural(JoinKind::Inner)),
+        ("natural inner join", natural(JoinKind::Inner)),
+        ("natural left join", natural(JoinKind::Left)),
+        ("natural left outer join", natural(JoinKind::Left)),
+        ("natural right join", natural(JoinKind::Right)),
+        ("natural right outer join", natural(JoinKind::Right)),
+        ("natural full join", natural(JoinKind::Full)),
+        ("natural full outer join", natural(JoinKind::Full)),
     ];
     let mut matches = Vec::new();
     for (token, kind) in candidates {
@@ -546,24 +539,11 @@ fn parse_join_source(
         {
             let using =
                 parse_join_using_fields(fields).map_err(|error| error.within(parent, fields))?;
-            if !matches!(kind, JoinKind::Inner | JoinKind::Left) {
-                let start = super::lexical::separator_end(right, source.len());
-                return Err(
-                    SqlError::unsupported("USING requires an INNER or LEFT JOIN".into())
-                        .with_position(start)
-                        .with_guidance(
-                            "Cassie supports USING on INNER JOIN and LEFT JOIN.",
-                            "Use an explicit ON equality predicate for RIGHT or FULL JOIN.",
-                        )
-                        .within(parent, right),
-                );
-            }
-
-            (source, Expr::BoolLiteral(true), using)
+            (source, Expr::BoolLiteral(true), Box::new(using))
         }
         (Some((source, on)), _) => {
             let on = super::window_scope::refused("in JOIN conditions", || parse_expression(on))?;
-            (source, on, Vec::new())
+            (source, on, Box::default())
         }
         (None, _) => return Err(SqlError::new("JOIN requires ON predicate".into())),
     };
@@ -599,10 +579,22 @@ pub(super) fn contains_join_using(source: &QuerySource) -> bool {
     }
 }
 
-fn parse_join_using_fields(raw: &str) -> Result<Vec<String>, SqlError> {
-    let list = super::clauses::strip_parentheses(raw).ok_or_else(|| {
+fn parse_join_using_fields(raw: &str) -> Result<crate::ast::JoinNames, SqlError> {
+    let raw = super::lexical::trim_separators(raw);
+    let end = super::lexical::matching_paren(raw, 0).map_or(raw.len(), |end| end + 1);
+    let (list, name) = (&raw[..end], super::lexical::trim_separators(&raw[end..]));
+    let list = super::clauses::strip_parentheses(list).ok_or_else(|| {
         SqlError::syntax("JOIN USING requires a parenthesized column list".into())
     })?;
+    let alias = if name.is_empty() {
+        None
+    } else {
+        let name = super::lexical::pattern_end(name, 0, "as").map_or("", |end| name[end..].trim());
+        let written = super::identifiers::normalize_identifier(name).ok();
+        Some(written.filter(|name| !name.is_empty()).ok_or_else(|| {
+            SqlError::syntax("JOIN USING takes only AS and a name after its columns".into())
+        })?)
+    };
     let mut fields = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for field in super::expr::split_csv(list) {
@@ -640,7 +632,11 @@ fn parse_join_using_fields(raw: &str) -> Result<Vec<String>, SqlError> {
             "JOIN USING column list cannot be empty".into(),
         ));
     }
-    Ok(fields)
+    Ok(crate::ast::JoinNames {
+        columns: fields,
+        natural: false,
+        alias,
+    })
 }
 
 fn parse_apply_source(
@@ -663,7 +659,7 @@ fn parse_apply_source(
             JoinKind::Cross
         },
         on: Expr::BoolLiteral(true),
-        using: Vec::new(),
+        using: Box::default(),
     })
 }
 

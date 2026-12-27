@@ -87,11 +87,11 @@ pub use ast_dml::{
 pub use ast_query::{
     is_record_syntax_function, AggregateQuantifier, ArraySubscript, BinaryOp, Bm25Params,
     CastIdentity, CommonTableExpression, CteCycle, CteMaterialization, CteQuery, CteSearch,
-    CteSearchOrder, Expr, FunctionCall, JoinKind, NullsOrder, OrderExpr, OrderPosition,
-    QuerySource, SelectItem, SelectSet, SelectStatement, SetOperator, SortDirection,
-    TableSampleMethod, UnaryNumericOp, WindowFrame, WindowFrameBound, WindowFrameExclusion,
-    WindowFrameUnit, WindowFunctionCall, ARRAY_CONSTRUCTOR_FUNCTION, FIELD_ACCESS_ALL,
-    FIELD_ACCESS_FUNCTION, JSONB_ARRAY_ABSENT_ON_NULL, JSONB_ARRAY_NULL_ON_NULL,
+    CteSearchOrder, Expr, FunctionCall, JoinKind, JoinNames, NullsOrder, OrderExpr, OrderPosition,
+    QuerySource, RangeOffset, RangeOffsets, SelectItem, SelectSet, SelectStatement, SetOperator,
+    SortDirection, TableSampleMethod, UnaryNumericOp, WindowFrame, WindowFrameBound,
+    WindowFrameExclusion, WindowFrameUnit, WindowFunctionCall, ARRAY_CONSTRUCTOR_FUNCTION,
+    FIELD_ACCESS_ALL, FIELD_ACCESS_FUNCTION, JSONB_ARRAY_ABSENT_ON_NULL, JSONB_ARRAY_NULL_ON_NULL,
     JSON_ARRAY_NULL_ON_NULL, NAMED_ROW_FUNCTION, NO_RETURNING_COLUMN, ROW_CONSTRUCTOR_FUNCTION,
     SELECT_SET_FUNCTIONS, UNNAMED_SUBQUERY_ALIAS, VARIADIC_ARRAY_ARGUMENT_FUNCTION,
 };

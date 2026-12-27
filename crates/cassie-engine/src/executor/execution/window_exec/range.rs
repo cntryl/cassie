@@ -4,6 +4,9 @@
 #[path = "range_tests.rs"]
 mod tests;
 
+#[path = "range_offsets.rs"]
+mod offsets;
+
 use std::borrow::Cow;
 use std::mem::size_of;
 
@@ -54,6 +57,7 @@ pub(super) fn frame_range_bounds(
             start: range_null_bound(frame.start),
             end: range_null_bound(frame.end),
             exclusion: frame.exclusion,
+            offsets: None,
         };
         return peer_range_bounds(position, indices.len(), &groups, &null_frame);
     }
@@ -62,6 +66,9 @@ pub(super) fn frame_range_bounds(
         direction: &order.direction,
         controls: context.controls,
     };
+    if frame.offsets.is_some() || values.iter().any(offsets::is_temporal) {
+        return offsets::bounds(position, &groups, &range, values);
+    }
     if values
         .iter()
         .all(|value| matches!(value, Value::Null | Value::Int64(_)))
@@ -214,7 +221,6 @@ fn range_offset_bounds<T, B>(
     let current = values[position]
         .as_ref()
         .ok_or_else(|| QueryError::General("window RANGE value is missing".into()))?;
-    range.controls.check_interruption()?;
     let ascending = matches!(range.direction, SortDirection::Asc);
     let target = |bound: WindowFrameBound| {
         let offset = match bound {
@@ -224,6 +230,28 @@ fn range_offset_bounds<T, B>(
         };
         make_target(current, if ascending { offset } else { -offset })
     };
+    range_target_bounds(
+        position,
+        groups,
+        range,
+        values,
+        (&target(range.frame.start), &target(range.frame.end)),
+        compare,
+    )
+}
+
+/// The frame between two values that are already computed. A bound without an
+/// offset doesn't read its value.
+fn range_target_bounds<T, B>(
+    position: usize,
+    groups: &[(usize, usize)],
+    range: &RangeOffsetContext<'_>,
+    values: &[Option<T>],
+    (start_target, end_target): (&B, &B),
+    compare: impl Fn(&T, &B) -> CmpOrdering,
+) -> Result<Option<(usize, usize)>, QueryError> {
+    range.controls.check_interruption()?;
+    let ascending = matches!(range.direction, SortDirection::Asc);
     let ordered = |value: &T, target: &B| {
         let order = compare(value, target);
         if ascending {
@@ -239,7 +267,7 @@ fn range_offset_bounds<T, B>(
             .iter()
             .find(|(start, end)| (*start..=*end).contains(&position))
             .map_or(position, |group| group.0),
-        bound => range_start_boundary(values, &target(bound), &ordered, range.controls)?,
+        _ => range_start_boundary(values, start_target, &ordered, range.controls)?,
     };
     let end = match range.frame.end {
         WindowFrameBound::UnboundedFollowing => partition_len.saturating_sub(1),
@@ -247,8 +275,8 @@ fn range_offset_bounds<T, B>(
             .iter()
             .find(|(start, end)| (*start..=*end).contains(&position))
             .map_or(position, |group| group.1),
-        bound => {
-            let Some(end) = range_end_boundary(values, &target(bound), &ordered, range.controls)?
+        _ => {
+            let Some(end) = range_end_boundary(values, end_target, &ordered, range.controls)?
             else {
                 // No row satisfies the end bound, so the frame ends before the first row.
                 return Ok(None);

@@ -257,7 +257,7 @@ fn read_columns(
 
 /// A stored value that does not belong to its type is an error. As NULL it
 /// would leave its row out of the index.
-fn stored_value(
+pub(crate) fn stored_value(
     column: &str,
     stored: &serde_json::Value,
     data_type: &DataType,

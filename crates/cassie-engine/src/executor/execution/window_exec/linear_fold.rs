@@ -45,6 +45,7 @@ pub(super) fn select(
             start: WindowFrameBound::UnboundedPreceding,
             end: WindowFrameBound::CurrentRow,
             exclusion: WindowFrameExclusion::NoOthers,
+            ..
         })
     ) && function
         .order_by

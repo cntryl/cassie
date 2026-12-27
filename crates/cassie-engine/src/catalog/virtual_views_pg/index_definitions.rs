@@ -114,7 +114,9 @@ pub(super) fn format_stored_expression(raw: &str) -> String {
         .unwrap_or_else(|| raw.to_string())
 }
 
-fn format_index_expression(expression: &crate::sql::ast::Expr) -> Option<String> {
+pub(in crate::catalog) fn format_index_expression(
+    expression: &crate::sql::ast::Expr,
+) -> Option<String> {
     use crate::sql::ast::Expr;
 
     match expression {

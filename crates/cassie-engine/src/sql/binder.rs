@@ -270,7 +270,7 @@ use routines::{
 pub(crate) use routines::{missing_procedure, missing_routine, CTAS_IN_PROCEDURE};
 pub(crate) use schema::{
     assigned_column, assigned_default, existing_index_skip, finds_dropped_index,
-    finds_dropped_schema, retype_check_bounds, unique_index_without_keys,
+    finds_dropped_schema, retype_check_bounds, retype_check_expressions, unique_index_without_keys,
     unique_keys_of_another_form, IndexDefinition,
 };
 use schema::{

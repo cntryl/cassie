@@ -161,3 +161,47 @@ fn should_accept_an_interval_offset_of_a_range_frame() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2495.
+#[test]
+fn should_refuse_as_well_as_round_the_other_frame_offsets() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TABLE w (id INT, d DATE, f DOUBLE PRECISION)",
+        "INSERT INTO w VALUES (1, '2026-01-01', 1.5), (2, '2026-01-02', 2.5), \
+             (3, '2026-01-05', 9)",
+        "CREATE TABLE edge (id INT, f DOUBLE PRECISION, t TIME)",
+        "INSERT INTO edge VALUES (1, 1, '00:10'), (2, 'Infinity', '23:50')",
+    ]);
+    let count = |frame: &str| format!("SELECT count(*) OVER (ORDER BY {frame}) FROM w ORDER BY id");
+    let script = [
+        sql(&count("f RANGE BETWEEN 1.0 PRECEDING AND 0.5 FOLLOWING")).returns(&["1", "2", "1"]),
+        sql(&count(
+            "d DESC RANGE BETWEEN '1 day' PRECEDING AND CURRENT ROW",
+        ))
+        .returns(&["2", "1", "1"]),
+        sql(
+            "SELECT count(*) OVER (ORDER BY f RANGE BETWEEN 'Infinity' PRECEDING AND CURRENT ROW), \
+             count(*) OVER (ORDER BY t RANGE BETWEEN '1 hour' PRECEDING AND CURRENT ROW) \
+             FROM edge ORDER BY id",
+        )
+        .returns(&["1|1", "2|1"]),
+        sql(&count("id ROWS BETWEEN 1.5 PRECEDING AND CURRENT ROW")).returns(&["1", "2", "3"]),
+        sql(&count("id RANGE BETWEEN 1.5 PRECEDING AND CURRENT ROW")).fails("0A000"),
+        sql(&count("d RANGE BETWEEN 1 PRECEDING AND CURRENT ROW")).fails("0A000"),
+        sql(&count(
+            "d RANGE BETWEEN INTERVAL '-1 day' PRECEDING AND CURRENT ROW",
+        ))
+        .fails("22013"),
+        sql(&count(
+            "id ROWS BETWEEN INTERVAL '1 day' PRECEDING AND CURRENT ROW",
+        ))
+        .fails("42804"),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

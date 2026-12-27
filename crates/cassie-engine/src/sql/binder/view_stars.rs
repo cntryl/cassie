@@ -175,7 +175,7 @@ fn listed(
         return Some(columns);
     };
     let position = |item: &Listed| {
-        using.iter().position(|key| {
+        using.names().position(|key| {
             ColumnIdentifierPath::parse(key).is_ok_and(|path| path.declared_name() == item.column)
         })
     };

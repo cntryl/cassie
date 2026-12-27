@@ -91,9 +91,9 @@ pub(super) fn replace_checks(
     field: &str,
     retyped: &[FieldConstraint],
 ) {
-    let own = constraints
-        .iter_mut()
-        .filter(|constraint| constraint.field == field && constraint.check.is_some());
+    let own = constraints.iter_mut().filter(|constraint| {
+        super::constraints::has_rule_of(constraint, field) && constraint.check.is_some()
+    });
     for constraint in own {
         let next = retyped
             .iter()

@@ -16,6 +16,8 @@ pub enum ConstraintOperator {
     Like,
     IsDistinctFrom,
     IsNotDistinctFrom,
+    /// The rule is the whole bound expression, not one comparison.
+    Expression,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,10 +50,86 @@ impl<A: std::fmt::Debug> PartialEq for ConstraintCheck<A> {
 }
 
 impl<A> ConstraintCheck<A> {
+    /// The columns that the rule reads, each one once, in the order of the rule.
+    #[must_use]
+    pub fn columns(&self) -> Vec<&str> {
+        fn collect<'a, A>(expression: &'a Expr<A>, columns: &mut Vec<&'a str>) {
+            if let Expr::Column(name) = expression {
+                if !columns.contains(&name.as_str()) {
+                    columns.push(name);
+                }
+                return;
+            }
+            let _ = expression.try_visit_children(|child| {
+                collect(child, columns);
+                Ok::<(), std::convert::Infallible>(())
+            });
+        }
+        let mut columns = Vec::new();
+        match (&self.operator, &self.bound_expression) {
+            (ConstraintOperator::Expression, Some(expression)) => {
+                collect(expression, &mut columns);
+            }
+            _ => columns.push(&self.field),
+        }
+        columns
+    }
+
+    /// Makes `field`, whose definition has the rule, the owner of an expression
+    /// rule that reads it.
+    pub fn own_by(&mut self, field: &str) {
+        let reads = self.operator == ConstraintOperator::Expression
+            && self.columns().into_iter().any(|column| {
+                crate::column_identifier::ColumnIdentifierPath::matches_stored_field(column, field)
+            });
+        if reads {
+            field.clone_into(&mut self.field);
+        }
+    }
+
+    /// Whether an expression rule reads the stored column `field`.
+    #[must_use]
+    pub fn expression_reads(&self, field: &str) -> bool {
+        self.operator == ConstraintOperator::Expression
+            && self.columns().into_iter().any(|column| {
+                crate::column_identifier::ColumnIdentifierPath::same_stored_field(column, field)
+            })
+    }
+
+    /// Follows the rename of the stored column `current` in an expression rule,
+    /// which holds the exact names. Returns whether it names the column.
+    fn rename_in_expression(&mut self, current: &str, next: &str) -> bool {
+        fn rename<A>(expression: &mut Expr<A>, current: &str, next: &str) -> bool {
+            if let Expr::Column(column) = expression {
+                let named = column == current;
+                if named {
+                    next.clone_into(column);
+                }
+                return named;
+            }
+            let mut changed = false;
+            let _ = expression.try_visit_children_mut(|child| {
+                changed |= rename(child, current, next);
+                Ok::<(), std::convert::Infallible>(())
+            });
+            changed
+        }
+        if self.operator != ConstraintOperator::Expression {
+            return false;
+        }
+        if self.field == current {
+            next.clone_into(&mut self.field);
+        }
+        self.bound_expression
+            .as_deref_mut()
+            .is_some_and(|expression| rename(expression, current, next))
+    }
+
     /// Follows a rename of the column that owns this check.
     ///
-    /// A check reads only its own column, but `field` and the bound expression
-    /// can keep the spelling the statement used, so both take the new name.
+    /// A simple check reads only its own column, but `field` and the bound
+    /// expression can keep the spelling the statement used, so both take the
+    /// new name.
     fn follow_rename(&mut self, next: &str) {
         fn rename_all<A>(expression: &mut Expr<A>, next: &str) {
             if let Expr::Column(column) = expression {
@@ -297,6 +375,21 @@ impl<A> FieldConstraint<A> {
         }
     }
 
+    /// The name that `PostgreSQL` gives the CHECK: it has the name of the column
+    /// only when the rule reads just one.
+    #[must_use]
+    pub fn generated_check_name(&self, collection: &str) -> String {
+        if self
+            .check
+            .as_ref()
+            .is_some_and(|check| check.columns().len() > 1)
+        {
+            let table = cassie_core::catalog::scope::local_name(collection);
+            return format!("{table}_check");
+        }
+        generated_constraint_name(collection, &self.field, "CHECK")
+    }
+
     /// Follows a rename of the column stored as `current`, returning whether
     /// this record names it.
     pub fn rename_column(&mut self, current: &str, next: &str) -> bool {
@@ -307,11 +400,19 @@ impl<A> FieldConstraint<A> {
                 changed = true;
             }
         }
+        let in_expression = self
+            .check
+            .as_mut()
+            .is_some_and(|check| check.rename_in_expression(current, next));
         if self.field != current {
-            return changed;
+            return changed || in_expression;
         }
         next.clone_into(&mut self.field);
-        if let Some(check) = self.check.as_mut() {
+        if let Some(check) = self
+            .check
+            .as_mut()
+            .filter(|check| check.operator != ConstraintOperator::Expression)
+        {
             check.follow_rename(next);
         }
         true
@@ -677,7 +778,7 @@ fn name_new_checks<A>(
             }
             continue;
         }
-        let generated = generated_constraint_name(collection, &addition.field, "CHECK");
+        let generated = addition.generated_check_name(collection);
         addition.check_name = (0..=(existing.len() + index) * 4)
             .map(|number| {
                 if number == 0 {

@@ -4,13 +4,13 @@ use super::*;
 mod extended_constraint_forms;
 
 #[test]
-fn should_reject_composed_named_check_predicates_until_supported() {
+fn should_enforce_composed_named_check_predicates() {
     // Arrange
     let runtime = current_thread_runtime();
     runtime.block_on(async {
         let server = CompatibilityServer::start("composed_named_check_constraint").await;
         let (client, connection) = server.connect().await;
-        let create_error = client
+        client
             .batch_execute(
                 "CREATE TABLE compat_composed_check \
                    (state TEXT, score INT, label TEXT, active BOOL, \
@@ -24,22 +24,32 @@ fn should_reject_composed_named_check_predicates_until_supported() {
                       ELSE FALSE END))",
             )
             .await
-            .expect_err("general composed CHECK expressions remain unsupported");
+            .expect("a composed CHECK expression");
 
         // Act
-        let relation_exists: bool = client
-            .query_one(
-                "SELECT EXISTS (SELECT 1 FROM information_schema.tables \
-                 WHERE table_name = 'compat_composed_check')",
-                &[],
-            )
-            .await
-            .expect("check that rejected DDL did not publish a relation")
-            .get(0);
+        let mut results = Vec::new();
+        for row in [
+            "('active', 5, 'a', TRUE)",
+            "('inactive', NULL, NULL, NULL)",
+            "('active', 11, 'a', TRUE)",
+            "('inactive', 1, NULL, NULL)",
+            "('other', 5, 'a', TRUE)",
+        ] {
+            let insert = format!("INSERT INTO compat_composed_check VALUES {row}");
+            let result = client.batch_execute(&insert).await;
+            results.push(
+                result
+                    .err()
+                    .map(|error| db_error(&error).code().code().to_owned()),
+            );
+        }
 
         // Assert
-        assert_eq!(db_error(&create_error).code().code(), "0A000");
-        assert!(!relation_exists);
+        let refused = Some("23514".to_owned());
+        assert_eq!(
+            results,
+            [None, None, refused.clone(), refused.clone(), refused]
+        );
 
         drop(client);
         server.shutdown(connection).await;
@@ -246,7 +256,7 @@ fn should_keep_existing_limits_for_compact_check_declarations() {
         let cases = [
             (
                 "CREATE TABLE compat_compact_limit (n INT, m INT CHECK(n>0))",
-                "column CHECK constraints may reference only their owning field",
+                "the CHECK of a column must read that column",
             ),
             (
                 "CREATE TABLE compat_compact_limit (n INT CHECK(n>0) NOT ENFORCED)",

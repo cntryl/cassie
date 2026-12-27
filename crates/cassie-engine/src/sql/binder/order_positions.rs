@@ -233,7 +233,9 @@ fn item_key(at: usize, items: &[SelectItem], fields: &HashSet<String>) -> Result
             own_alias.map_or_else(|| Expr::Function(Box::new(function.clone())), Expr::Column),
         )),
         SelectItem::Expr { expr, .. } => Ok(Key::Expression(
-            own_alias.map_or_else(|| expr.clone(), Expr::Column),
+            own_alias
+                .filter(|alias| !(is_merged_key(expr) && is_shared(alias, fields)))
+                .map_or_else(|| expr.clone(), Expr::Column),
         )),
         // The sort reads a window result by its place in the list.
         SelectItem::WindowFunction { .. } => Ok(own_alias.map_or(Key::Output(at), |alias| {
@@ -241,6 +243,26 @@ fn item_key(at: usize, items: &[SelectItem], fields: &HashSet<String>) -> Result
         })),
         SelectItem::Wildcard => Err(hidden_column()),
     }
+}
+
+/// Whether `expr` has the form of a key that `JOIN USING` merges from both sides.
+fn is_merged_key(expr: &Expr) -> bool {
+    match expr {
+        Expr::Column(_) => true,
+        Expr::Cast { expr, .. } => is_merged_key(expr),
+        Expr::Function(function) => {
+            function.name == "coalesce" && function.args.iter().all(is_merged_key)
+        }
+        _ => false,
+    }
+}
+
+/// Whether several relations of the source have a column `name`, so that the
+/// bare name says neither of them.
+fn is_shared(name: &str, fields: &HashSet<String>) -> bool {
+    let suffix = format!(".{name}");
+    let holders = fields.iter().filter(|field| field.ends_with(&suffix));
+    holders.count() > 1
 }
 
 /// Whether an alias of an item other than the one at `own` takes the bare name

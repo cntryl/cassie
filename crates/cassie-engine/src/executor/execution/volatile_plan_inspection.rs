@@ -134,6 +134,24 @@ fn clock_function(name: &str, argument_count: usize) -> bool {
     }
 }
 
+/// Whether another statement or session can get another answer from the same call.
+pub(crate) fn depends_on_statement(call: &FunctionCall) -> bool {
+    let name = call.name.to_ascii_lowercase();
+    let local = name.strip_prefix("pg_catalog.").unwrap_or(&name);
+    let id = crate::sql::functions::function(local).map(|metadata| metadata.id);
+    clock_function(local, call.args.len())
+        || crate::planner::cte_inlining::volatile_builtin_name(local)
+        || id.is_some_and(|id| {
+            connection_function(id) || crate::planner::cte_inlining::volatile_builtin(local, id)
+        })
+        || matches!(
+            local,
+            "current_user" | "session_user" | "current_role" | "user" | "current_catalog"
+        )
+        || local.starts_with("current_schema")
+        || local == "current_database"
+}
+
 fn is_temporal_type(data_type: &crate::types::DataType) -> bool {
     use crate::types::{extended::ExtendedType, DataType};
     if let DataType::Array(element) = data_type {

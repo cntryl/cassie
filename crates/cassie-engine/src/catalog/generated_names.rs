@@ -19,6 +19,9 @@ pub(crate) fn generated_object_name(table: &str, columns: &str, label: &str) -> 
             right -= 1;
         }
     }
+    if columns.is_empty() {
+        return format!("{}_{label}", prefix(table, left));
+    }
     format!("{}_{}_{label}", prefix(table, left), prefix(columns, right))
 }
 

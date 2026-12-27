@@ -412,7 +412,9 @@ fn apply_check_constraint(
             expression = format!("{expression} {first} {second}");
         }
     }
-    constraint.check = Some(parse_check_constraint(&expression)?);
+    let mut check = parse_check_constraint(&expression)?;
+    check.own_by(&constraint.field);
+    constraint.check = Some(check);
     constraint.definition_semantics_version = 1;
     constraint.check_name = pending_constraint_name.take();
     Ok(())

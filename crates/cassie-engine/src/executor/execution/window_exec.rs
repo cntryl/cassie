@@ -502,6 +502,7 @@ fn effective_window_frame(function: &WindowFunctionCall) -> WindowFrame {
             WindowFrameBound::CurrentRow
         },
         exclusion: WindowFrameExclusion::NoOthers,
+        offsets: None,
     })
 }
 
@@ -658,6 +659,7 @@ fn frame_group_bounds(
         start: frame.start,
         end: frame.end,
         exclusion: WindowFrameExclusion::NoOthers,
+        offsets: None,
     };
     Ok(frame_row_bounds(current, groups.len(), &group_frame)
         .map(|(start, end)| (groups[start].0, groups[end].1)))

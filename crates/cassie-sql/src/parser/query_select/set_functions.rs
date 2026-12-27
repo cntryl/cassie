@@ -81,7 +81,7 @@ pub(super) fn lift_select_set_functions(
             right: Box::new(generated),
             kind: JoinKind::Cross,
             on: Expr::BoolLiteral(true),
-            using: Vec::new(),
+            using: Box::default(),
         }
     };
     Ok(())

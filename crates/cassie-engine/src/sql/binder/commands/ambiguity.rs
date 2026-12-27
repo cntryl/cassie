@@ -155,7 +155,7 @@ fn merged_columns(source: &QuerySource, merged: &mut HashSet<String>) {
         } => {
             merged.extend(
                 using
-                    .iter()
+                    .names()
                     .map(|name| ColumnIdentifierPath::reference_field_key(name)),
             );
             merged_columns(left, merged);

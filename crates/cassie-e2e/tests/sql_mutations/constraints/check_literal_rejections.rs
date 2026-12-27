@@ -339,7 +339,7 @@ fn should_reject_decimal_default_that_overflows_a_float() {
 }
 
 #[test]
-fn should_reject_decimal_check_bound_that_overflows_a_float() {
+fn should_accept_decimal_check_bound_beyond_the_range_of_a_float() {
     // Arrange
     let setup: [&str; 0] = [];
     let statement = "CREATE TABLE tb (x DOUBLE PRECISION CHECK (x < 1e400))";
@@ -348,5 +348,5 @@ fn should_reject_decimal_check_bound_that_overflows_a_float() {
     let result = outcome(&setup, statement);
 
     // Assert
-    assert_ne!(result, "ok");
+    assert_eq!(result, "ok");
 }

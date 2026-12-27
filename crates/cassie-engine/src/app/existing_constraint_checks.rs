@@ -11,6 +11,7 @@ const CONSTRAINT_SCAN_BATCH_SIZE: usize = 1024;
 #[derive(Clone, Copy)]
 pub(crate) struct AddedColumnDefault<'a> {
     pub(crate) field: &'a str,
+    pub(crate) data_type: &'a crate::types::DataType,
     pub(crate) values: &'a AddedColumnValues,
 }
 
@@ -61,7 +62,22 @@ impl Cassie {
         {
             return Ok(());
         }
-        let schema = self.catalog.get_schema(collection);
+        let mut schema = self.catalog.get_schema(collection);
+        if let Some((schema, added)) = schema.as_mut().zip(added) {
+            // A CHECK reads the new column by its type as well.
+            if !schema
+                .fields
+                .iter()
+                .any(|field| added.applies_to(&field.name))
+            {
+                schema.fields.push(cassie_catalog::FieldMeta::declared(
+                    added.field.to_owned(),
+                    added.data_type.clone(),
+                    false,
+                    None,
+                ));
+            }
+        }
 
         let mut keys = BTreeSet::new();
         for document in self
@@ -124,7 +140,9 @@ impl Cassie {
                 }
 
                 if let Some(check) = &constraint.check {
-                    if !Self::satisfies_column_check(schema.as_ref(), existing, check)? {
+                    let value_of = |field: &str| AddedColumnDefault::value_for(added, row, field);
+                    let field = &constraint.field;
+                    if !Self::row_satisfies_check(schema.as_ref(), field, check, value_of)? {
                         return Err(CassieError::CheckViolation {
                             table: collection.to_string(),
                             column: check.field.clone(),

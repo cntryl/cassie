@@ -17,6 +17,7 @@ pub(super) fn bind(
     for check in constraints
         .iter_mut()
         .filter_map(|constraint| constraint.check.as_mut())
+        .filter(|check| check.operator != ConstraintOperator::Expression)
     {
         let Some(descriptor) = enum_field(fields, &check.field) else {
             continue;
@@ -49,6 +50,7 @@ pub(super) fn operator_symbol(operator: &ConstraintOperator) -> &'static str {
         ConstraintOperator::Like => "~~",
         ConstraintOperator::IsDistinctFrom => "IS DISTINCT FROM",
         ConstraintOperator::IsNotDistinctFrom => "IS NOT DISTINCT FROM",
+        ConstraintOperator::Expression => "CHECK",
     }
 }
 

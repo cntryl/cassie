@@ -176,6 +176,61 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Instant;
 
+    /// Refs #2052.
+    #[test]
+    fn should_finish_an_acknowledged_rollup_after_nested_gates_return_an_error() {
+        // Arrange
+        let cassie =
+            Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default())
+                .expect("cassie");
+        cassie.startup().expect("startup");
+        let session = cassie.create_session("root", None);
+        for sql in [
+            "CREATE TABLE nested_rollup_source (tenant TEXT, event_at TIMESTAMP)",
+            "CREATE TABLE nested_rollup_neighbor (id INT)",
+            "CREATE ROLLUP nested_rollup ON nested_rollup_source \
+             USING time_bucket('1 hour', event_at) GROUP BY tenant AGGREGATES COUNT(*) AS total",
+        ] {
+            cassie.execute_sql(&session, sql, vec![]).expect(sql);
+        }
+        let source = cassie
+            .midge
+            .canonical_collection_name("nested_rollup_source");
+        let neighbor = cassie
+            .midge
+            .canonical_collection_name("nested_rollup_neighbor");
+        let rollup = || cassie.catalog.get_rollup("nested_rollup").unwrap();
+        let before = rollup().refresh_cursor.source_generation;
+        let controls = cassie.runtime.query_controls(Instant::now());
+
+        // Act
+        let result = cassie.with_statement_write_gates(
+            || vec![source.clone()],
+            &controls,
+            || -> Result<(), CassieError> {
+                cassie.with_row_write_gates(&neighbor, || {
+                    cassie
+                        .execute_sql(
+                            &session,
+                            "INSERT INTO nested_rollup_source VALUES ('a', '2026-01-01T00:10:00Z')",
+                            vec![],
+                        )
+                        .unwrap();
+                    assert_eq!(rollup().refresh_cursor.source_generation, before);
+                });
+                assert_eq!(rollup().refresh_cursor.source_generation, before);
+                Err(CassieError::Execution("outer work stopped".into()))
+            },
+        );
+        let committed = cassie.midge.collection_generation(&source).unwrap();
+
+        // Assert
+        assert!(result.is_err());
+        assert_eq!(committed, before + 1);
+        assert!(rollup().is_fresh(committed));
+        assert!(!cassie.midge.has_rollup_maintenance_debt(&source).unwrap());
+    }
+
     /// Refs #2032.
     #[test]
     fn should_choose_the_gates_again_after_a_foreign_key_was_added_meanwhile() {

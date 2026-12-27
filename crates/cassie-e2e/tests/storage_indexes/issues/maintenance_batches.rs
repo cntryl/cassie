@@ -134,15 +134,9 @@ fn should_keep_colliding_partition_tuples_in_distinct_hourly_rollup_groups() {
 #[test]
 fn should_read_the_same_hourly_bucket_when_unrelated_buckets_exist() {
     // Arrange
-    let thin = hourly_fixture(
-        "g, h",
-        "INSERT INTO ev VALUES (1, 'a', 'x', '2026-01-01T00:10:00Z', 1)",
-    );
-    let wide = hourly_fixture(
-        "g, h",
-        "INSERT INTO ev VALUES (1, 'a', 'x', '2026-01-01T00:10:00Z', 1), \
-         (2, 'a', 'x', '2026-01-01T01:10:00Z', 2), (3, 'b', 'y', '2026-01-01T00:10:00Z', 3)",
-    );
+    let thin = "INSERT INTO ev VALUES (1, 'a', 'x', '2026-01-01T00:10:00Z', 1)";
+    let wide = "INSERT INTO ev VALUES (1, 'a', 'x', '2026-01-01T00:10:00Z', 1), \
+                (2, 'a', 'x', '2026-01-01T01:10:00Z', 2), (3, 'b', 'y', '2026-01-01T00:10:00Z', 3)";
     let entries = |fixture: &SqlFixture| {
         let reads = || fixture.cassie.midge.query_scan_entries_for_diagnostics();
         let before = reads();
@@ -153,10 +147,20 @@ fn should_read_the_same_hourly_bucket_when_unrelated_buckets_exist() {
             rollup_counter(fixture, "incremental_groups_recomputed") - groups,
         )
     };
+    let rollup_entries = |seed| {
+        let active = hourly_fixture("g, h", seed);
+        // The general scan counter includes source work from the INSERT.
+        let control = hourly_fixture("g, h", seed);
+        let _ = control.rows("DROP ROLLUP r");
+        let (active_reads, groups) = entries(&active);
+        let (ordinary_reads, control_groups) = entries(&control);
+        assert_eq!(control_groups, 0);
+        (active_reads.checked_sub(ordinary_reads).unwrap(), groups)
+    };
 
     // Act
-    let (thin_reads, thin_groups) = entries(&thin);
-    let (wide_reads, wide_groups) = entries(&wide);
+    let (thin_reads, thin_groups) = rollup_entries(thin);
+    let (wide_reads, wide_groups) = rollup_entries(wide);
 
     // Assert
     assert!(thin_reads > 0, "the updated bucket must be read");

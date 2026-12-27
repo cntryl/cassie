@@ -52,3 +52,31 @@ class MetricsAuthenticationTests(unittest.TestCase):
     def test_rejects_plain_http_to_a_nonlocal_metrics_endpoint(self):
         with self.assertRaisesRegex(ValueError, "loopback"):
             runtime_metrics("http://example.test/metrics", "fixture-token")
+
+
+class FailedArmTests(unittest.TestCase):
+    def test_preserves_previous_results_and_records_sanitized_failure(self):
+        from io import StringIO
+        import json
+
+        from tools.pgwire_dispatch_diagnose import record_arm
+
+        output = StringIO()
+        self.assertTrue(record_arm(output, {"pair": 1, "arm": 1, "protocol": "simple"},
+                                   lambda boundary: {"requests": 3}))
+
+        def invalid(boundary):
+            boundary["phase"] = "execution"
+            boundary["measurement_start_ns"] = 321
+            raise ValueError("dsn=password-private token=private-bearer")
+
+        self.assertFalse(record_arm(output, {"pair": 1, "arm": 2, "protocol": "extended"}, invalid))
+        contents = output.getvalue()
+        self.assertNotIn("private", contents)
+        first, failure = map(json.loads, contents.splitlines())
+        self.assertEqual(first["requests"], 3)
+        self.assertEqual(failure["status"], "failed")
+        self.assertEqual((failure["pair"], failure["arm"], failure["protocol"]), (1, 2, "extended"))
+        self.assertEqual(failure["phase"], "execution")
+        self.assertEqual(failure["measurement_start_ns"], 321)
+        self.assertEqual(failure["error"], "invalid_result_or_observation")

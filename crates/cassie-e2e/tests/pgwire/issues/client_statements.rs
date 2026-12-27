@@ -361,3 +361,33 @@ fn should_keep_writers_out_of_a_locked_table() {
     // Assert
     assert!(differences.is_empty(), "{differences}");
 }
+
+/// Refs #2665.
+#[test]
+fn should_show_the_types_of_prepared_parameters() {
+    // Arrange
+    let mut database = Database::with(&[
+        "CREATE TYPE mood AS ENUM ('sad', 'ok')",
+        "CREATE TABLE t (id INT, k BIGINT, m mood, f FLOAT[])",
+    ]);
+    let script = [
+        sql("PREPARE a AS SELECT id FROM t WHERE k = $1 AND m = $2").completes("PREPARE"),
+        sql("PREPARE b (varchar(9), int) AS SELECT $1, $2 + 1").completes("PREPARE"),
+        sql("PREPARE c AS UPDATE t SET f = ARRAY[1.5, $1], k = $2").completes("PREPARE"),
+        sql("PREPARE d AS SELECT $1").completes("PREPARE"),
+        sql("PREPARE e (unknown) AS SELECT id FROM t WHERE id = $1").completes("PREPARE"),
+        sql("SELECT name, parameter_types FROM pg_prepared_statements ORDER BY name").returns(&[
+            "a|{bigint,mood}",
+            r#"b|{"character varying",integer}"#,
+            "c|{numeric,bigint}",
+            "d|{text}",
+            "e|{integer}",
+        ]),
+    ];
+
+    // Act
+    let differences = database.differences(&script);
+
+    // Assert
+    assert!(differences.is_empty(), "{differences}");
+}

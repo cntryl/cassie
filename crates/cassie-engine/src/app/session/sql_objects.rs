@@ -30,6 +30,8 @@ pub(crate) struct SessionPrepared {
     pub(crate) body_sql: Arc<str>,
     /// Declared parameter types, as written; empty for an undeclared slot.
     pub(crate) parameter_types: Vec<String>,
+    /// The type of each parameter, declared or inferred.
+    pub(crate) parameter_oids: Vec<i32>,
     pub(crate) result_types: Vec<String>,
     /// `None` for SQL `PREPARE`; the connection's statement id otherwise.
     pub(crate) wire_id: Option<u64>,
@@ -376,7 +378,7 @@ impl CassieSession {
         );
         let memory =
             controls.reserve_query_memory(query.len() + 2 * std::mem::size_of::<usize>())?;
-        self.register_owned_wire_prepared(name, id, Arc::from(query), Arc::new(memory))
+        self.register_owned_wire_prepared(name, id, Arc::from(query), &[], Arc::new(memory))
     }
 
     /// Registers a named protocol statement with a shared SQL payload owner.
@@ -389,6 +391,7 @@ impl CassieSession {
         name: &str,
         id: u64,
         query: Arc<str>,
+        parameter_oids: &[i32],
         wire_memory: Arc<QueryMemoryReservation>,
     ) -> Result<(), CassieError> {
         if name.is_empty() {
@@ -397,12 +400,16 @@ impl CassieSession {
         let count = crate::sql::parser::max_positional_parameter(&query);
         let registry_memory = wire_memory.try_sibling(add(
             SessionPrepared::registry_bytes(name)?,
-            mul(count, std::mem::size_of::<String>())?,
+            add(
+                mul(count, std::mem::size_of::<String>())?,
+                mul(parameter_oids.len(), std::mem::size_of::<i32>())?,
+            )?,
         )?)?;
         let prepared = Arc::new(SessionPrepared {
             statement_text: Arc::clone(&query),
             body_sql: query,
             parameter_types: vec![String::new(); count],
+            parameter_oids: parameter_oids.to_vec(),
             result_types: Vec::new(),
             wire_id: Some(id),
             prepare_time: crate::types::extended::temporal::session::current_timestamp(),

@@ -8,7 +8,6 @@ mod discard;
 mod fetch_plan;
 #[path = "session_objects/prepared.rs"]
 mod prepared;
-pub(crate) use prepared::parameter_type_display;
 
 #[cfg(test)]
 #[path = "session_objects/ownership_tests.rs"]

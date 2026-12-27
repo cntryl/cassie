@@ -74,8 +74,8 @@
     ],
     "files": 2307,
     "rust_files": 2275,
-    "rust_test_declarations": 15363,
-    "registered_rust_instances": 15371,
+    "rust_test_declarations": 15372,
+    "registered_rust_instances": 15380,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -11665,6 +11665,68 @@
         {
           "suite": "catalog_security",
           "name": "catalog_empty_registries::should_preserve_relation_name_lookup_for_the_pg_attribute_relation_oid_sibling"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/catalog_empty_registries.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/catalogs/catalog_empty_registries.rs::should_report_no_definition_for_an_absent_trigger",
+      "name": "should_report_no_definition_for_an_absent_trigger",
+      "current_file": "tests/catalog_security/catalogs/catalog_empty_registries.rs",
+      "line": 727,
+      "end_line": 744,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "catalog_empty_registries::should_report_no_definition_for_an_absent_trigger"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs",
+        "directory": "tests/catalog_security/catalogs",
+        "file": "tests/catalog_security/catalogs/catalog_empty_registries.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/catalogs/catalog_empty_registries.rs::should_read_a_name_byte_with_pg_dump_subscript_semantics",
+      "name": "should_read_a_name_byte_with_pg_dump_subscript_semantics",
+      "current_file": "tests/catalog_security/catalogs/catalog_empty_registries.rs",
+      "line": 748,
+      "end_line": 767,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "catalog_empty_registries::should_read_a_name_byte_with_pg_dump_subscript_semantics"
         }
       ],
       "attributes": [
@@ -27103,6 +27165,192 @@
         {
           "suite": "catalog_security",
           "name": "issues_catalogs::should_filter_relation_options_as_text_arrays_for_pg_dump"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/catalogs.rs::should_resolve_the_cast_registry_for_pg_dump",
+      "name": "should_resolve_the_cast_registry_for_pg_dump",
+      "current_file": "tests/catalog_security/issues/catalogs.rs",
+      "line": 701,
+      "end_line": 731,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_catalogs::should_resolve_the_cast_registry_for_pg_dump"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/catalogs.rs::should_compare_initial_privileges_with_procedure_acls_for_pg_dump",
+      "name": "should_compare_initial_privileges_with_procedure_acls_for_pg_dump",
+      "current_file": "tests/catalog_security/issues/catalogs.rs",
+      "line": 735,
+      "end_line": 753,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_catalogs::should_compare_initial_privileges_with_procedure_acls_for_pg_dump"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/catalogs.rs::should_describe_empty_text_search_registries_for_pg_dump",
+      "name": "should_describe_empty_text_search_registries_for_pg_dump",
+      "current_file": "tests/catalog_security/issues/catalogs.rs",
+      "line": 757,
+      "end_line": 779,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_catalogs::should_describe_empty_text_search_registries_for_pg_dump"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/catalogs.rs::should_describe_empty_database_object_registries_for_pg_dump",
+      "name": "should_describe_empty_database_object_registries_for_pg_dump",
+      "current_file": "tests/catalog_security/issues/catalogs.rs",
+      "line": 783,
+      "end_line": 800,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_catalogs::should_describe_empty_database_object_registries_for_pg_dump"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/catalogs.rs::should_expose_nullable_vector_catalog_identities_for_pg_dump",
+      "name": "should_expose_nullable_vector_catalog_identities_for_pg_dump",
+      "current_file": "tests/catalog_security/issues/catalogs.rs",
+      "line": 804,
+      "end_line": 819,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_catalogs::should_expose_nullable_vector_catalog_identities_for_pg_dump"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "issues",
+        "directory": "tests/catalog_security/issues",
+        "file": "tests/catalog_security/issues/catalogs.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/issues/catalogs.rs::should_report_composite_array_dependencies_for_pg_dump",
+      "name": "should_report_composite_array_dependencies_for_pg_dump",
+      "current_file": "tests/catalog_security/issues/catalogs.rs",
+      "line": 823,
+      "end_line": 847,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "issues_catalogs::should_report_composite_array_dependencies_for_pg_dump"
         }
       ],
       "attributes": [
@@ -395841,7 +396089,7 @@
       "name": "should_show_a_checkpoint_as_well_as_its_order_together_from_another_session",
       "current_file": "tests/sql_queries/issues/read_answers.rs",
       "line": 173,
-      "end_line": 215,
+      "end_line": 216,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -395871,8 +396119,8 @@
       "id": "tests/sql_queries/issues/read_answers.rs::should_keep_the_order_of_a_body_as_well_as_an_outer_filter",
       "name": "should_keep_the_order_of_a_body_as_well_as_an_outer_filter",
       "current_file": "tests/sql_queries/issues/read_answers.rs",
-      "line": 219,
-      "end_line": 250,
+      "line": 220,
+      "end_line": 251,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -395902,8 +396150,8 @@
       "id": "tests/sql_queries/issues/read_answers.rs::should_compare_expressions_as_well_as_lateral_keys_like_sql_does",
       "name": "should_compare_expressions_as_well_as_lateral_keys_like_sql_does",
       "current_file": "tests/sql_queries/issues/read_answers.rs",
-      "line": 254,
-      "end_line": 316,
+      "line": 255,
+      "end_line": 317,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -395933,8 +396181,8 @@
       "id": "tests/sql_queries/issues/read_answers.rs::should_apply_the_time_zone_as_well_as_pattern_of_each_row",
       "name": "should_apply_the_time_zone_as_well_as_pattern_of_each_row",
       "current_file": "tests/sql_queries/issues/read_answers.rs",
-      "line": 320,
-      "end_line": 356,
+      "line": 321,
+      "end_line": 357,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -395964,8 +396212,8 @@
       "id": "tests/sql_queries/issues/read_answers.rs::should_answer_a_long_filter_without_evaluating_its_dead_branches",
       "name": "should_answer_a_long_filter_without_evaluating_its_dead_branches",
       "current_file": "tests/sql_queries/issues/read_answers.rs",
-      "line": 360,
-      "end_line": 396,
+      "line": 361,
+      "end_line": 397,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -395995,8 +396243,8 @@
       "id": "tests/sql_queries/issues/read_answers.rs::should_scan_an_empty_table_as_well_as_exactly_one_full_page",
       "name": "should_scan_an_empty_table_as_well_as_exactly_one_full_page",
       "current_file": "tests/sql_queries/issues/read_answers.rs",
-      "line": 400,
-      "end_line": 418,
+      "line": 401,
+      "end_line": 419,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -396026,8 +396274,8 @@
       "id": "tests/sql_queries/issues/read_answers.rs::should_scan_staged_changes_across_a_page_boundary",
       "name": "should_scan_staged_changes_across_a_page_boundary",
       "current_file": "tests/sql_queries/issues/read_answers.rs",
-      "line": 422,
-      "end_line": 447,
+      "line": 423,
+      "end_line": 448,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -396057,8 +396305,8 @@
       "id": "tests/sql_queries/issues/read_answers.rs::should_order_rows_of_an_older_table_version_as_well_as_nulls_in_both_row_formats",
       "name": "should_order_rows_of_an_older_table_version_as_well_as_nulls_in_both_row_formats",
       "current_file": "tests/sql_queries/issues/read_answers.rs",
-      "line": 452,
-      "end_line": 489,
+      "line": 453,
+      "end_line": 490,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -397418,11 +397666,42 @@
       }
     },
     {
+      "id": "tests/sql_queries/issues/scan_work.rs::should_keep_a_retried_primary_key_lookup_bounded_after_insertion",
+      "name": "should_keep_a_retried_primary_key_lookup_bounded_after_insertion",
+      "current_file": "tests/sql_queries/issues/scan_work.rs",
+      "line": 482,
+      "end_line": 497,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "issues_scan_work::should_keep_a_retried_primary_key_lookup_bounded_after_insertion"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "issues",
+        "directory": "tests/sql_queries/issues",
+        "file": "tests/sql_queries/issues/scan_work.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_queries/issues/scan_work.rs::should_not_read_rows_for_a_plain_explain",
       "name": "should_not_read_rows_for_a_plain_explain",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 482,
-      "end_line": 495,
+      "line": 501,
+      "end_line": 514,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -397452,8 +397731,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_distinguish_an_unobserved_source_from_an_empty_heap_read",
       "name": "should_distinguish_an_unobserved_source_from_an_empty_heap_read",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 553,
-      "end_line": 570,
+      "line": 572,
+      "end_line": 589,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -397483,8 +397762,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_count_fetched_index_rows_before_the_remaining_filter",
       "name": "should_count_fetched_index_rows_before_the_remaining_filter",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 574,
-      "end_line": 595,
+      "line": 593,
+      "end_line": 614,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -397514,8 +397793,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_report_mixed_paths_when_a_second_input_reads_the_heap",
       "name": "should_report_mixed_paths_when_a_second_input_reads_the_heap",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 599,
-      "end_line": 617,
+      "line": 618,
+      "end_line": 636,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -397545,8 +397824,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_distinguish_completed_typed_aggregates_from_declined_ones",
       "name": "should_distinguish_completed_typed_aggregates_from_declined_ones",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 621,
-      "end_line": 650,
+      "line": 640,
+      "end_line": 669,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -397576,8 +397855,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_read_in_proportion_to_the_page_for_a_deep_cursor_over_tied_timestamps",
       "name": "should_read_in_proportion_to_the_page_for_a_deep_cursor_over_tied_timestamps",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 676,
-      "end_line": 691,
+      "line": 695,
+      "end_line": 717,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -397607,8 +397886,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_report_the_ordered_access_path_of_a_deep_cursor",
       "name": "should_report_the_ordered_access_path_of_a_deep_cursor",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 695,
-      "end_line": 704,
+      "line": 721,
+      "end_line": 730,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -397638,8 +397917,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_probe_at_most_one_order_for_a_checkpoint_left_join",
       "name": "should_probe_at_most_one_order_for_a_checkpoint_left_join",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 708,
-      "end_line": 738,
+      "line": 734,
+      "end_line": 764,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -397669,8 +397948,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_decode_each_scalar_column_type_into_typed_lanes",
       "name": "should_decode_each_scalar_column_type_into_typed_lanes",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 774,
-      "end_line": 819,
+      "line": 800,
+      "end_line": 845,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -397700,8 +397979,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_keep_typed_lanes_after_schema_changes_as_well_as_for_omitted_columns",
       "name": "should_keep_typed_lanes_after_schema_changes_as_well_as_for_omitted_columns",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 823,
-      "end_line": 868,
+      "line": 849,
+      "end_line": 894,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -477579,9 +477858,9 @@
       "current_file": "tests/catalog_security/catalogs/catalog_empty_registries.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 723,
-      "sha256": "17e81194d8e5f7b38f207504cb97b188dee93f0e4842eccba2afabb941e80034",
-      "test_declarations": 36,
+      "lines": 767,
+      "sha256": "56414c92fca790337d765169b4b05ab9c389e40462ce17c480d6fc50c71f9bd2",
+      "test_declarations": 38,
       "registered_suites": [
         "catalog_security"
       ],
@@ -478824,9 +479103,9 @@
       "current_file": "tests/catalog_security/issues/catalogs.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 697,
-      "sha256": "ef4bff7f44d55efe0b3d1dd515c53e839bf5913fef134578b2d8c530d0677355",
-      "test_declarations": 24,
+      "lines": 847,
+      "sha256": "6714764df57d797e27621e33046d82ba0ede4fbe769657ddae26fd4d63b4efea",
+      "test_declarations": 30,
       "registered_suites": [
         "catalog_security"
       ],
@@ -504478,8 +504757,8 @@
       "current_file": "tests/sql_queries/issues/read_answers.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 489,
-      "sha256": "6d5ccfbeb2ba75f54203ddfc13162ca4dcd5235d0de45383f47373c71f3d5af0",
+      "lines": 490,
+      "sha256": "f484b340f91fa6dc0715c14facfbba6673376e9887d0db6d1e800035fc84d618",
       "test_declarations": 12,
       "registered_suites": [
         "sql_queries"
@@ -504568,9 +504847,9 @@
       "current_file": "tests/sql_queries/issues/scan_work.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 868,
-      "sha256": "1a4f0d368eff8d228805aa7a341a4f6a60f688c9f1b3ff94e7b519170bbb3294",
-      "test_declarations": 24,
+      "lines": 894,
+      "sha256": "f922c88081baaf1f0b35e60db1d52222199f893826cb4c43794ef2680c1ada77",
+      "test_declarations": 25,
       "registered_suites": [
         "sql_queries"
       ],

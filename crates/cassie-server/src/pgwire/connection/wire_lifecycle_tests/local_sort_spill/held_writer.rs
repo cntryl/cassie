@@ -6,7 +6,9 @@ use super::{
     assert_complete, assert_error, begin_sorted_portal, refuse_next_local_sort_workspace, run_test,
     send_execute, Client, Frame, Server,
 };
-use crate::app::transport::portal::held_scratch_test::{open_local, NativeCancelProbe, ScratchIo};
+use crate::app::transport::portal::held_scratch_test::{
+    open_local, NativeCancelProbe, ScratchIo, ScratchIoCounts,
+};
 use std::future::Future;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::time::Duration;
@@ -208,7 +210,7 @@ fn should_finish_two_key_scratch_without_publishing_to_wal() {
                 .memory_bytes
                 .get();
             let baseline = wal_position(&server);
-            assert_eq!(io.take_counts(), Default::default());
+            assert_eq!(io.take_counts(), ScratchIoCounts::default());
             protocol.send(&mut client).await;
             let fitting = client.through_ready().await;
             protocol.close_statement(&mut client).await;
@@ -242,7 +244,7 @@ fn should_finish_two_key_scratch_without_publishing_to_wal() {
             assert_eq!(server.run_count(), 0);
             assert_eq!(after_fit, baseline);
             assert_eq!(after_spill, baseline);
-            assert_eq!(fitting_io, Default::default());
+            assert_eq!(fitting_io, ScratchIoCounts::default());
             assert!(spill_io.writes > 0 && spill_io.reads > 0);
             assert!(spill_io.written_bytes >= written);
             assert_eq!(spill_io.read_bytes, spill_io.written_bytes);

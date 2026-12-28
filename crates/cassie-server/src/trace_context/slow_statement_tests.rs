@@ -66,14 +66,16 @@ pub(crate) struct TestClock;
 
 impl TestClock {
     pub(crate) fn receipt(self) -> TestReceipt {
-        POLICY.with_borrow_mut(|state| {
+        let receipt = POLICY.with_borrow_mut(|state| {
             state
                 .as_mut()
                 .expect("active test clock")
                 .receipt
                 .take()
                 .expect("statement completion")
-        })
+        });
+        drop(self);
+        receipt
     }
 }
 

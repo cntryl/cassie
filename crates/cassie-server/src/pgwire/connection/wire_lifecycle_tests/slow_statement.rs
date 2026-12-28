@@ -197,7 +197,7 @@ fn should_export_slow_scan_evidence_given_parent_sampling_when_ratio_is_zero() {
         let [root] = roots.as_slice() else {
             panic!("expected one independent root");
         };
-        assert!(root.parent_span_id.is_empty());
+        assert_eq!(root.parent_span_id, [0_u8; 0]);
         assert_ne!(root.trace_id, unsampled.trace_id);
         let [link] = root.links.as_slice() else {
             panic!("expected one link");
@@ -206,9 +206,9 @@ fn should_export_slow_scan_evidence_given_parent_sampling_when_ratio_is_zero() {
         assert_eq!(link.span_id, unsampled.span_id);
         assert_ne!(link.span_id, CLIENT_SPAN.to_be_bytes());
         assert_summary(&root.attributes, 5.0);
-        assert!(statement(&spans, 0x1103).events.is_empty());
+        assert_eq!(statement(&spans, 0x1103).events, []);
         let disabled = statement(&spans, 0x1104);
-        assert!(disabled.events.is_empty());
+        assert_eq!(disabled.events, []);
         assert!(disabled
             .attributes
             .iter()

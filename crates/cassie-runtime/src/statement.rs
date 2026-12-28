@@ -72,6 +72,7 @@ pub struct StatementControlState {
     // A plain SQL request needs neither the graph cache nor an EXPLAIN observer.
     executor: std::sync::OnceLock<Arc<ExecutorCache>>,
     typed_predicates: std::sync::OnceLock<Arc<ExecutorCache>>,
+    prepared_inputs: std::sync::OnceLock<Arc<ExecutorCache>>,
     ordered_join: Option<Arc<parking_lot::Mutex<OrderedReadObservation>>>,
     /// Shared with every derivation of the statement's controls.
     work: Arc<StatementWork>,
@@ -80,6 +81,10 @@ pub struct StatementControlState {
 impl StatementControlState {
     fn executor(&self) -> &Arc<ExecutorCache> {
         self.executor.get_or_init(Arc::default)
+    }
+
+    fn prepared_inputs(&self) -> &Arc<ExecutorCache> {
+        self.prepared_inputs.get_or_init(Arc::default)
     }
 
     fn typed_predicates(&self) -> &Arc<ExecutorCache> {
@@ -110,6 +115,7 @@ impl StatementControlState {
             rest_deadline: self.rest_deadline,
             executor: Arc::clone(self.executor()).into(),
             typed_predicates: Arc::clone(self.typed_predicates()).into(),
+            prepared_inputs: Arc::clone(self.prepared_inputs()).into(),
             ordered_join: Some(Arc::default()),
             work: Arc::clone(&self.work),
         }
@@ -121,6 +127,7 @@ impl StatementControlState {
             rest_deadline: self.rest_deadline,
             executor: std::sync::OnceLock::new(),
             typed_predicates: std::sync::OnceLock::new(),
+            prepared_inputs: std::sync::OnceLock::new(),
             ordered_join: self.ordered_join.clone(),
             work: Arc::clone(&self.work),
         }
@@ -284,6 +291,13 @@ impl StatementControlState {
         visit: impl FnOnce(&mut Option<Box<dyn std::any::Any + Send>>) -> R,
     ) -> R {
         visit(&mut self.executor().lock())
+    }
+
+    pub fn with_prepared_inputs<R>(
+        &self,
+        visit: impl FnOnce(&mut Option<Box<dyn std::any::Any + Send>>) -> R,
+    ) -> R {
+        visit(&mut self.prepared_inputs().lock())
     }
 
     pub fn with_typed_predicate_state<R>(

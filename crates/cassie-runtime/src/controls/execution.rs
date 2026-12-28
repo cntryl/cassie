@@ -594,6 +594,15 @@ impl QueryExecutionControls {
         self.request.statement().with_statement_state(visit)
     }
 
+    /// Visits the statement-local expression preparation slot.
+    #[doc(hidden)]
+    pub fn with_prepared_inputs<R>(
+        &self,
+        visit: impl FnOnce(&mut Option<Box<dyn std::any::Any + Send>>) -> R,
+    ) -> R {
+        self.request.statement().with_prepared_inputs(visit)
+    }
+
     pub fn with_typed_predicate_state<R>(
         &self,
         visit: impl FnOnce(&mut Option<Box<dyn std::any::Any + Send>>) -> R,

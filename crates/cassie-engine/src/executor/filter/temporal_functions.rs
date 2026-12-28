@@ -9,6 +9,7 @@ use crate::types::extended::temporal::{TemporalSession, TimeTz};
 use crate::types::extended::{convert_temporal, ExtendedType, TypeInputError};
 use crate::types::typed::TypedValue;
 use crate::types::Value;
+use cassie_expressions::prepared::{named_zone, ResolvedZone};
 
 #[path = "temporal_extract.rs"]
 mod extract;
@@ -103,14 +104,18 @@ fn typed(value: TypedValue) -> Value {
     Value::Typed(value)
 }
 
-fn zone_argument(value: &Value, session: &TemporalSession) -> Result<Zone, QueryError> {
+fn zone_argument(
+    value: &Value,
+    session: &TemporalSession,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+) -> Result<ResolvedZone, QueryError> {
     match value {
-        Value::Typed(TypedValue::Interval(interval)) => {
-            temporal::zone_interval(interval).map_err(type_error)
-        }
+        Value::Typed(TypedValue::Interval(interval)) => temporal::zone_interval(interval)
+            .map(ResolvedZone::Direct)
+            .map_err(type_error),
         other => {
             let name = text(other).ok_or_else(|| execution("time zone argument must be text"))?;
-            temporal::zone_named(&name, session).map_err(type_error)
+            named_zone(&name, session, controls).map_err(type_error)
         }
     }
 }
@@ -298,8 +303,8 @@ fn constructor(
                 Ok(typed(TypedValue::Timestamp(local)))
             } else {
                 let zone = match rest {
-                    [zone] => zone_argument(zone, session)?,
-                    _ => session.zone.clone(),
+                    [zone] => zone_argument(zone, session, None)?,
+                    _ => ResolvedZone::Direct(session.zone.clone()),
                 };
                 let instant = temporal::utc_of(local, &zone);
                 if crate::types::extended::temporal::calendar::is_valid_timestamp(instant) {
@@ -405,8 +410,8 @@ fn dispatch_with_memory(
         }
         ("timezone", [zone, value]) => {
             let zone = match posix_timezone::resolve(zone, value, session, controls)? {
-                Some(zone) => zone,
-                None => zone_argument(zone, session)?,
+                Some(zone) => ResolvedZone::Direct(zone),
+                None => zone_argument(zone, session, controls)?,
             };
             timezone(&zone, value, session, controls)
         }
@@ -425,8 +430,8 @@ fn dispatch_with_memory(
                     .map_err(|_| execution("interval out of range"))?;
             }
             let zone = match rest {
-                [zone] => zone_argument(zone, session)?,
-                _ => session.zone.clone(),
+                [zone] => zone_argument(zone, session, None)?,
+                _ => ResolvedZone::Direct(session.zone.clone()),
             };
             ops::timestamp_plus_interval(instant, &span, Some(&zone))
                 .map(|value| typed(TypedValue::TimestampTz(value)))
@@ -471,13 +476,15 @@ fn date_trunc(
     controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
 ) -> Result<Value, QueryError> {
     let unit = text(field).ok_or_else(|| execution("date_trunc unit must be text"))?;
-    let zone = zone.map(|zone| zone_argument(zone, session)).transpose()?;
+    let zone = zone
+        .map(|zone| zone_argument(zone, session, controls))
+        .transpose()?;
     match source_value(source, session, controls)? {
         TypedValue::Timestamp(value) => {
             temporal::trunc_timestamp(&unit, value).map(TypedValue::Timestamp)
         }
         TypedValue::TimestampTz(value) => {
-            temporal::trunc_timestamptz(&unit, value, zone.as_ref().unwrap_or(&session.zone))
+            temporal::trunc_timestamptz(&unit, value, zone.as_deref().unwrap_or(&session.zone))
                 .map(TypedValue::TimestampTz)
         }
         TypedValue::Interval(value) => {

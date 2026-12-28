@@ -4,7 +4,7 @@
 //! compiler auxiliary scratch are separate pending qualification, not measured
 //! by the native NFA size limit. No process-RSS bound is claimed here.
 
-use std::{cell::RefCell, mem::size_of};
+use std::{cell::RefCell, mem::size_of, sync::Arc};
 
 use regex_automata::{
     nfa::thompson::{
@@ -24,15 +24,42 @@ use super::{check_interruption, invalid_regular_expression, resource_limit, Cass
 const MAX_NFA_BYTES: usize = 10 * 1024 * 1024;
 const MIN_NFA_BYTES: usize = 256;
 
-pub struct Regex {
+pub(crate) struct Program {
     vm: PikeVM,
-    cache: RefCell<Cache>,
-    // These leases outlive both the immutable NFA and retained mutable cache.
     _compiled_memory: Option<QueryMemoryReservation>,
+}
+
+impl Program {
+    pub(crate) fn bytes(&self) -> usize {
+        self._compiled_memory
+            .as_ref()
+            .map_or(0, QueryMemoryReservation::bytes)
+    }
+}
+
+pub struct Regex {
+    program: Arc<Program>,
+    cache: RefCell<Cache>,
     _search_memory: Option<QueryMemoryReservation>,
 }
 
 impl Regex {
+    pub(super) fn program(&self) -> &Arc<Program> {
+        &self.program
+    }
+
+    pub(super) fn from_program(
+        program: Arc<Program>,
+        controls: Option<&QueryExecutionControls>,
+    ) -> Result<Self, CassieError> {
+        let (cache, search_memory) = admitted_cache(&program.vm, controls)?;
+        Ok(Self {
+            program,
+            cache,
+            _search_memory: search_memory,
+        })
+    }
+
     pub fn build(
         pattern: &str,
         syntax: syntax::Config,
@@ -59,7 +86,10 @@ impl Regex {
             check_interruption(controls)?;
             match built {
                 Ok(vm) => {
-                    let retained = retained_bytes(&vm, pattern.len())?;
+                    let retained = add(
+                        retained_bytes(&vm, pattern.len())?,
+                        size_of::<Program>() + 2 * size_of::<usize>(),
+                    )?;
                     if retained > envelope {
                         return Err(resource_limit(
                             "regular-expression native backing exceeded admission",
@@ -68,13 +98,11 @@ impl Regex {
                     if let Some(memory) = &mut compiled_memory {
                         memory.shrink_to(retained);
                     }
-                    let (cache, search_memory) = admitted_cache(&vm, controls)?;
-                    return Ok(Self {
+                    let program = Arc::new(Program {
                         vm,
-                        cache,
                         _compiled_memory: compiled_memory,
-                        _search_memory: search_memory,
                     });
+                    return Self::from_program(program, controls);
                 }
                 Err(error) if error.size_limit().is_some() && limit < MAX_NFA_BYTES => {
                     // Drop the complete failed attempt before admitting a larger
@@ -93,16 +121,19 @@ impl Regex {
     }
 
     pub fn is_match(&self, input: &str) -> bool {
-        self.vm.is_match(&mut self.cache.borrow_mut(), input)
+        self.program
+            .vm
+            .is_match(&mut self.cache.borrow_mut(), input)
     }
 
     pub fn find(&self, input: Input<'_>) -> Option<Match> {
-        self.vm.find(&mut self.cache.borrow_mut(), input)
+        self.program.vm.find(&mut self.cache.borrow_mut(), input)
     }
 
     /// The number of parenthesized subexpressions.
     pub fn capture_groups(&self) -> usize {
-        self.vm
+        self.program
+            .vm
             .get_nfa()
             .group_info()
             .group_len(PatternID::ZERO)
@@ -112,11 +143,12 @@ impl Regex {
     pub fn create_captures(&self) -> Captures {
         // ReplacementWalk owns at most one such buffer per live wrapper. Its
         // slots were admitted with the search cache before either allocation.
-        self.vm.create_captures()
+        self.program.vm.create_captures()
     }
 
     pub fn search_captures(&self, input: &Input<'_>, captures: &mut Captures) {
-        self.vm
+        self.program
+            .vm
             .search(&mut self.cache.borrow_mut(), input, captures);
     }
 }

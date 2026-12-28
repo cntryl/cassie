@@ -10,12 +10,12 @@ use cassie_sql::functions::FunctionId;
 
 mod newline_classes;
 
-mod compiler;
+pub(crate) mod compiler;
 
 #[cfg(test)]
 mod prepared_tests;
 
-mod bounded;
+pub(crate) mod bounded;
 
 /// SIMILAR TO escape translation.
 pub mod similar_pattern;

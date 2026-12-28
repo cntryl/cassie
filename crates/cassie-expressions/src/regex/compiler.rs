@@ -44,10 +44,25 @@ fn compile_with_options(
     match_kind: Option<MatchKind>,
     controls: Option<&QueryExecutionControls>,
 ) -> Result<Regex, CassieError> {
+    let key = crate::prepared::Pattern {
+        options,
+        mode: match_kind.unwrap_or(MatchKind::LeftmostFirst),
+    };
+    if let Some(controls) = controls {
+        controls.check_interruption()?;
+        if let Some(program) = crate::prepared::pattern(controls, pattern, key) {
+            let regex = bounded::Regex::from_program(program, Some(controls))?;
+            return super::matcher::NativeRegex::new(regex, Some(controls)).map(Regex::Native);
+        }
+    }
     match compile_native(pattern, options, match_kind, controls) {
-        Ok(regex) => Ok(Regex::Native(super::matcher::NativeRegex::new(
-            regex, controls,
-        )?)),
+        Ok(regex) => {
+            let native = super::matcher::NativeRegex::new(regex, controls)?;
+            if let Some(controls) = controls {
+                crate::prepared::retain_pattern(controls, pattern, key, native.program());
+            }
+            Ok(Regex::Native(native))
+        }
         Err(error) if matches!(&error, cassie_runtime::CassieError::Diagnostic(diagnostic) if diagnostic.sql_state == "2201B") =>
         {
             let (prepared, quoted, advanced) = source_pattern(pattern, options, controls)?;
@@ -102,7 +117,7 @@ thread_local! {
 }
 
 #[cfg(test)]
-pub(super) fn native_builds() -> usize {
+pub(crate) fn native_builds() -> usize {
     NATIVE_BUILDS.get()
 }
 
@@ -148,8 +163,8 @@ fn syntax_config(options: RegexOptions, quoted: bool) -> syntax::Config {
         .ignore_whitespace(!quoted && matches!(options.whitespace, WhitespaceMode::Expanded))
 }
 
-#[derive(Clone, Copy)]
-struct RegexOptions {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RegexOptions {
     case: CaseMode,
     newlines: NewlineMode,
     whitespace: WhitespaceMode,
@@ -200,7 +215,7 @@ impl RegexOptions {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum PatternSyntax {
     Advanced,
     Basic,
@@ -208,13 +223,13 @@ enum PatternSyntax {
     Quoted,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum CaseMode {
     Sensitive,
     Insensitive,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum NewlineMode {
     Default,
     NewlineSensitive,
@@ -243,7 +258,7 @@ impl NewlineMode {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum WhitespaceMode {
     Tight,
     Expanded,

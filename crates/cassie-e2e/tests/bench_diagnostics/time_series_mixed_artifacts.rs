@@ -82,3 +82,52 @@ mod tests {
         assert_eq!(fs::read(raw).expect("read raw evidence"), RAW_EVIDENCE);
     }
 }
+
+#[path = "../../benches/support/workloads/time_series_mixed/window.rs"]
+mod window;
+
+mod measured_window {
+    use super::window::WindowBacklog;
+
+    /// Refs #1350
+    #[test]
+    fn should_keep_post_window_drain_out_of_the_steady_backlog() {
+        // Arrange
+        let samples = [0, 128, 256, 512, 0];
+
+        // Act
+        let window = WindowBacklog::measure(0, 512, &samples[1..4], 2);
+
+        // Assert
+        assert_eq!(window.growth, 512);
+        assert!(!window.stable);
+    }
+
+    /// Refs #1350
+    #[test]
+    fn should_exclude_bracketing_and_post_window_work_from_the_tail() {
+        // Arrange
+        let samples = [4096, 128, 128, 128, 4096];
+
+        // Act
+        let window = WindowBacklog::measure(128, 128, &samples[1..4], 2);
+
+        // Assert
+        assert_eq!(window.growth, 0);
+        assert!(window.stable);
+    }
+
+    /// Refs #1350
+    #[test]
+    fn should_preserve_exact_boundary_counts_even_without_a_sampler_tick() {
+        // Arrange
+        let samples = [];
+
+        // Act
+        let window = WindowBacklog::measure(128, 0, &samples, 2);
+
+        // Assert
+        assert_eq!(window.growth, -128);
+        assert!(!window.stable);
+    }
+}

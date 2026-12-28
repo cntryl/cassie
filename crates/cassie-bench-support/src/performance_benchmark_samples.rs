@@ -912,3 +912,34 @@ impl BenchmarkSampleSummary {
         )
     }
 }
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::validate_capacity_duration;
+    use serde_json::json;
+
+    /// Refs #1752
+    #[test]
+    fn should_require_two_hours_of_declared_and_measured_work_for_capacity() {
+        // Arrange
+        let mut artifact = json!({
+            "metadata": {"soak_total_duration_seconds": "7200"},
+            "summaries": [
+                {"metadata": {"scenario_id": "first"}, "total_wall_clock_ns": 7_200_000_000_000_u64},
+                {"metadata": {"scenario_id": "second"}, "total_wall_clock_ns": 7_199_999_999_999_u64}
+            ]
+        });
+
+        // Act
+        let short = validate_capacity_duration("tier6", &artifact);
+        artifact["summaries"][1]["total_wall_clock_ns"] = json!(7_200_000_000_000_u64);
+        let exact = validate_capacity_duration("tier6", &artifact);
+        artifact["metadata"]["soak_total_duration_seconds"] = json!("3600");
+        let declared_short = validate_capacity_duration("tier6", &artifact);
+
+        // Assert
+        assert!(short.unwrap_err().contains("second"));
+        assert!(exact.is_ok());
+        assert!(declared_short.is_err());
+    }
+}

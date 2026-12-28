@@ -340,7 +340,7 @@ fn should_trace_only_the_source_reads_of_each_overlapping_simple_query() {
     assert_eq!(right_rows, [b"22", b"33"]);
     assert_eq!(text_rows(&constant), [b"44"]);
     for (parent, scanned, returned) in [(FIRST, 3, 1), (SECOND, 2, 2)] {
-        assert_simple_scan_span(&exports, parent, scanned, returned);
+        assert_scan_span(&exports, parent, "pgwire.simple_query", scanned, returned);
     }
     let diagnostic = format!("{exports:?}");
     assert!(!diagnostic.contains(table_a));
@@ -355,6 +355,51 @@ fn should_trace_only_the_source_reads_of_each_overlapping_simple_query() {
     );
 }
 
+/// Refs #1614.
+#[test]
+fn should_report_fitted_prepared_scan_work_given_a_bound_parameter() {
+    let _subscriber_lock = subscriber_test_lock();
+
+    // Arrange
+    let runtime = runtime();
+    let sql = "SELECT n FROM private_prepared_scan WHERE n::text = $1::text";
+    let parameter = "882331";
+
+    // Act
+    let (exports, messages) = runtime.block_on(export_transport_traces(async {
+        let fixture = Fixture::start().await;
+        let mut wire = fixture.connect().await;
+        for sql in [
+            "CREATE TABLE private_prepared_scan (n INT)",
+            "INSERT INTO private_prepared_scan VALUES (882331), (882332)",
+        ] {
+            let setup = wire.cycle(&[frame(b'Q', format!("{sql}\0").as_bytes())]).await;
+            assert_eq!(tags(&setup), b"CZ");
+        }
+        wire.prepare("scan", sql).await;
+        let messages = wire
+            .cycle(&[
+                FIRST.marker(),
+                bind("", "scan", Some(parameter)),
+                execute("", 0),
+                sync(),
+            ])
+            .await;
+        drop(wire);
+        fixture.stop().await;
+        messages
+    }));
+
+    // Assert
+    assert_eq!(tags(&messages), b"12DCZ");
+    assert_eq!(text_rows(&messages), [parameter.as_bytes()]);
+    assert_scan_span(&exports, FIRST, "pgwire.execute", 2, 1);
+    let diagnostic = format!("{exports:?}");
+    for private in ["private_prepared_scan", parameter, "882332", "$1"] {
+        assert!(!diagnostic.contains(private));
+    }
+}
+
 fn trace_attribute<'a>(span: &'a Span, key: &str) -> Option<&'a AttributeValue> {
     span.attributes
         .iter()
@@ -363,13 +408,13 @@ fn trace_attribute<'a>(span: &'a Span, key: &str) -> Option<&'a AttributeValue> 
         .and_then(|attribute| attribute.value.as_ref())
 }
 
-fn assert_simple_scan_span(exports: &[Span], parent: Parent, scanned: i64, returned: i64) {
+fn assert_scan_span(exports: &[Span], parent: Parent, name: &str, scanned: i64, returned: i64) {
     let span = exports
         .iter()
         .find(|span| {
-            span.trace_id == parent.trace.to_be_bytes() && span.name == "pgwire.simple_query"
+            span.trace_id == parent.trace.to_be_bytes() && span.name == name
         })
-        .expect("joined Simple Query span");
+        .expect("joined statement span");
     assert_eq!(span.parent_span_id, parent.span.to_be_bytes());
     let mut keys = span
         .attributes

@@ -158,10 +158,19 @@ independently of trace sampling. Sampled statements receive a
 receive a single independently sampled `cassie.pgwire.slow_statement` root
 linked to the original context. The original trace retains its sampling
 decision. Both paths omit SQL, parameters, object names and row values. When
-a fitted Simple Query SELECT reports observed source work, both the event
+a fitted Simple Query or fresh, unpaged Execute reports observed source work, both the event
 and the linked root include the six source, returned-row and memory attributes
 listed below. Both carry `db.system.name`, the available operation,
 `cassie.query.duration_ms` and the SQLSTATE when the statement reports one.
+When slow observation is enabled, `cassie.query.worker_ms` measures the
+admitted SQL call on its worker. This includes any binding, planning and
+execution inside that call. `cassie.query.commit_ms` measures an implicit
+commit on the statement worker or the deferred implicit commit this statement
+owns. The attributes appear only for measured work. They accompany the sampled
+statement and its slow event or the independently sampled root. Parsing before
+the statement span and separate plan work have no individual measurements.
+The terminal write child remains the response boundary.
+
 The root links to the unsampled server statement's context. Slow observation
 is disabled when the variable is absent. The bounded exporter can drop spans
 under pressure.
@@ -245,13 +254,24 @@ uses the caller's trace ID and parent span ID within the existing sampling polic
 Cassie does not retain the context for later requests or export the comment as an
 attribute.
 
-When a sampled Simple Query sends its fitted SELECT rows, the statement span
+When a sampled Simple Query or fresh, unpaged Execute sends fitted SELECT rows, the statement span
 includes observations from any covered source cursor.
 `cassie.query.source_path`, `cassie.query.source_storage` and
 `cassie.query.source_rows` use the same boundaries as EXPLAIN ANALYZE.
 `db.response.returned_rows` counts the rows sent to the client.
 `cassie.query.memory_peak_bytes` and `cassie.query.memory_budget_bytes`
-describe that execution's admitted memory.
+describe that execution's admitted memory. For an attempted single-table
+typed selection the same summary adds `cassie.query.typed_aggregate_`
+or `cassie.query.typed_grouped_aggregate_` with `attempts`, `declines`
+and `completions` suffixes, using the EXPLAIN ANALYZE boundaries. These
+describe actual aggregate selections. The summary omits unavailable fields.
+Column eligibility, streamed pages, suspended portals and spill output have
+no inferred work counts.
+
+The locked Midge adapter lacks the retained commit-context link needed for
+late cloud uploads. Midge's global meter and the server's private OTLP
+provider also have separate lifetimes. Native storage series need a verified
+host integration before publication.
 
 Cassie advertises `cassie_traceparent=1` in a startup `ParameterStatus` message
 for clients that can send a per-execution parent with the extended protocol.

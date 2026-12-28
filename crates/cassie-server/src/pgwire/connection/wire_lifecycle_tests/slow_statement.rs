@@ -12,6 +12,7 @@ mod storage_spans;
 #[path = "../../../observability/trace_export.rs"]
 mod trace_export;
 
+static SLOW_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const CLIENT_SPAN: u64 = 0x4142;
 const SCAN: &str = "SELECT id FROM wire_commit_rows WHERE id = 7 /* private_slow_fixture */";
 
@@ -47,17 +48,25 @@ fn assert_summary(attributes: &[KeyValue], elapsed_ms: f64) {
     assert_eq!(
         names,
         [
+            "cassie.query.commit_ms",
             "cassie.query.duration_ms",
             "cassie.query.memory_budget_bytes",
             "cassie.query.memory_peak_bytes",
             "cassie.query.source_path",
             "cassie.query.source_rows",
             "cassie.query.source_storage",
+            "cassie.query.worker_ms",
             "db.operation.name",
             "db.response.returned_rows",
             "db.system.name",
         ]
     );
+    for phase in ["cassie.query.worker_ms", "cassie.query.commit_ms"] {
+        let Value::DoubleValue(millis) = attribute(attributes, phase) else {
+            panic!("measured phase");
+        };
+        assert!(millis.is_finite() && *millis >= 0.0);
+    }
     for (name, expected) in [
         ("db.system.name", "cassie"),
         ("db.operation.name", "SELECT"),
@@ -105,6 +114,7 @@ fn statement(spans: &[Span], trace: u128) -> &Span {
 /// Refs #1614.
 #[test]
 fn should_export_slow_scan_evidence_given_parent_sampling_when_ratio_is_zero() {
+    let _serial = SLOW_TESTS.lock().expect("slow test isolation");
     run_test(async {
         // Arrange
         let (server, mut client) = WireHarness::bind(1).await;
@@ -114,10 +124,11 @@ fn should_export_slow_scan_evidence_given_parent_sampling_when_ratio_is_zero() {
         let before = slow_statement::crossings();
 
         // Act
-        let (spans, (sampled, unsampled, below)) = trace_export::export_traces(0.0, false, async {
+        let (spans, (sampled, unsampled, below, quiet)) = trace_export::export_traces(0.0, false, async {
             let sampled = scan(&mut client, 0x1101, true, 6).await;
             let unsampled = scan(&mut client, 0x1102, false, 5).await;
             let below = scan(&mut client, 0x1103, true, 4).await;
+            let quiet = scan(&mut client, 0x1105, false, 4).await;
             client
                 .simple(
                     format!(
@@ -130,7 +141,7 @@ fn should_export_slow_scan_evidence_given_parent_sampling_when_ratio_is_zero() {
             assert_row(&client.through_ready().await, b'7');
             drop(client);
             server.stop().await;
-            (sampled, unsampled, below)
+            (sampled, unsampled, below, quiet)
         })
         .await;
 
@@ -178,7 +189,10 @@ fn should_export_slow_scan_evidence_given_parent_sampling_when_ratio_is_zero() {
         assert_ne!(link.span_id, CLIENT_SPAN.to_be_bytes());
         assert_summary(&root.attributes, 5.0);
         assert!(statement(&spans, 0x1103).events.is_empty());
-        assert!(statement(&spans, 0x1104).events.is_empty());
+        let disabled = statement(&spans, 0x1104);
+        assert!(disabled.events.is_empty());
+        assert!(disabled.attributes.iter().all(|field| !field.key.ends_with("_ms")));
+        assert!(spans.iter().all(|span| span.trace_id != quiet.trace_id));
         assert_eq!(
             [sampled.millis, unsampled.millis, below.millis].map(f64::to_bits),
             [6.0, 5.0, 4.0].map(f64::to_bits)
@@ -187,5 +201,107 @@ fn should_export_slow_scan_evidence_given_parent_sampling_when_ratio_is_zero() {
         assert!(!diagnostic.contains("wire_commit_rows"));
         assert!(!diagnostic.contains("private_slow_fixture"));
         assert!(!diagnostic.contains("SELECT id"));
+    });
+}
+
+/// Refs #1614.
+#[test]
+fn should_distinguish_typed_grouped_success_given_a_declined_aggregate() {
+    let _serial = SLOW_TESTS.lock().expect("slow test isolation");
+    run_test(async {
+        // Arrange
+        let (server, mut client) = WireHarness::bind(1).await;
+        server
+            .query("INSERT INTO wire_commit_rows VALUES (3), (7), (9)")
+            .unwrap();
+        let queries = [
+            (0x1201_u128, "SELECT SUM(id) FROM wire_commit_rows", "typed_aggregate"),
+            (
+                0x1202,
+                "SELECT id, COUNT(*) FROM wire_commit_rows GROUP BY id",
+                "typed_grouped_aggregate",
+            ),
+            (
+                0x1203,
+                "SELECT SUM(DISTINCT id) FROM wire_commit_rows",
+                "typed_aggregate",
+            ),
+        ];
+
+        // Act
+        let (spans, ()) = trace_export::export_traces(0.0, false, async {
+            for (trace, sql, _) in queries {
+                let clock = slow_statement::test_clock(Duration::from_millis(5), Duration::from_millis(6));
+                let sql = format!("/*traceparent='00-{trace:032x}-{CLIENT_SPAN:016x}-01'*/ {sql}\0");
+                client.simple(sql.as_bytes()).await;
+                let messages = client.through_ready().await;
+                assert!(messages.iter().all(|(tag, _)| *tag != b'E'));
+                assert_eq!(clock.receipt().trace_id, trace.to_be_bytes());
+            }
+            drop(client);
+            server.stop().await;
+        }).await;
+
+        // Assert
+        for (trace, _, prefix) in queries {
+            let span = statement(&spans, trace);
+            let [event] = span.events.as_slice() else {
+                panic!("one slow event");
+            };
+            for attrs in [&span.attributes, &event.attributes] {
+                let declined = trace == 0x1203;
+                for (key, count) in [
+                    ("attempts", 1),
+                    ("declines", i64::from(declined)),
+                    ("completions", i64::from(!declined)),
+                ] {
+                    let name = format!("cassie.query.{prefix}_{key}");
+                    assert_eq!(attribute(attrs, &name), &Value::IntValue(count));
+                }
+                assert_eq!(attribute(attrs, "cassie.query.source_rows"), &Value::IntValue(3));
+                assert_eq!(
+                    attribute(attrs, "db.response.returned_rows"),
+                    &Value::IntValue(if trace == 0x1202 { 3 } else { 1 })
+                );
+                assert_eq!(attrs.iter().filter(|field| field.key.contains("aggregate_")).count(), 3);
+            }
+        }
+    });
+}
+
+/// Refs #1614.
+#[test]
+fn should_link_only_the_fresh_prepared_scan_given_unsampled_execute() {
+    let _serial = SLOW_TESTS.lock().expect("slow test isolation");
+    run_test(async {
+        // Arrange
+        let (server, mut client) = WireHarness::bind(1).await;
+        server
+            .query("INSERT INTO wire_commit_rows VALUES (3), (7), (9)")
+            .unwrap();
+
+        // Act
+        let (spans, receipt) = trace_export::export_traces(0.0, false, async {
+            let clock = slow_statement::test_clock(Duration::from_millis(5), Duration::from_millis(6));
+            client.extended(SCAN.as_bytes()).await;
+            assert_row(&client.through_ready().await, b'7');
+            let receipt = clock.receipt();
+            drop(client);
+            server.stop().await;
+            receipt
+        }).await;
+
+        // Assert
+        let [root] = spans.as_slice() else {
+            panic!("one linked root");
+        };
+        assert_eq!(root.name, slow_statement::ROOT_NAME);
+        assert_eq!(root.links.len(), 1);
+        assert_eq!(root.links[0].trace_id, receipt.trace_id);
+        assert_eq!(root.links[0].span_id, receipt.span_id);
+        assert_eq!(attribute(&root.attributes, "cassie.query.source_rows"), &Value::IntValue(3));
+        assert_eq!(attribute(&root.attributes, "db.response.returned_rows"), &Value::IntValue(1));
+        assert!(matches!(attribute(&root.attributes, "cassie.query.worker_ms"), Value::DoubleValue(_)));
+        assert!(!format!("{spans:?}").contains("private_slow_fixture"));
     });
 }

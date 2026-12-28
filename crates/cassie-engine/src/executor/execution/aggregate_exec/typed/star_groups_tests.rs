@@ -73,8 +73,15 @@ fn should_keep_null_groups_separate_from_the_windowed_rollup_total() {
 
     // Act
     let (rows, joins) = answer(&cassie, &session, sql);
+    let ((pulled, pull_joins), work) =
+        super::star::pull::observe(|| answer(&cassie, &session, sql));
 
     // Assert
+    assert_eq!(pulled, rows);
+    assert_eq!(pull_joins, 0);
+    assert_eq!(work.joined_rows, 6);
+    assert_eq!(work.groups, 3);
+    assert_eq!(work.retained_joined_rows, 0);
     assert_eq!(
         rows,
         [
@@ -193,6 +200,26 @@ fn should_emit_only_the_grand_total_when_no_fact_row_joins() {
         ]]
     );
     assert_eq!(joins, 0);
+}
+
+/// Refs #1851.
+#[test]
+fn should_pull_hidden_having_sums_given_two_dimensions() {
+    // Arrange
+    let (cassie, session) = ledger();
+    let sql = "SELECT a.kind FROM postings p JOIN accounts a ON a.id = p.account_id         JOIN journals j ON j.id = p.journal_id GROUP BY a.kind         HAVING SUM(p.credit) > SUM(p.debit) ORDER BY 1";
+
+    // Act
+    let (star, star_joins) = answer(&cassie, &session, sql);
+    let ((pulled, pull_joins), work) =
+        super::star::pull::observe(|| answer(&cassie, &session, sql));
+
+    // Assert
+    assert_eq!(star, [vec![text("revenue")]]);
+    assert_eq!(pulled, star);
+    assert_eq!((star_joins, pull_joins), (0, 0));
+    assert_eq!(work.joined_rows, 6);
+    assert_eq!(work.retained_joined_rows, 0);
 }
 
 #[test]

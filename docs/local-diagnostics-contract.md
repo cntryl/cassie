@@ -163,6 +163,13 @@ both the event and the linked root include the source, returned-row, memory
 and applicable typed aggregate attributes
 listed below. Both carry `db.system.name`, the available operation,
 `cassie.query.duration_ms` and the SQLSTATE when the statement reports one.
+On fitted SELECTs, `cassie.query.bind_ms` covers parameter preparation,
+`cassie.query.plan_ms` covers statement plan resolution including lookup,
+and `cassie.query.execution_ms` covers the bound result call. These intervals
+are inside the worker. A prepared Execute does not inherit frontend Parse
+or Bind message time. Simple Query parsing precedes statement admission.
+Unobserved phases are omitted.
+
 When slow observation is enabled, `cassie.query.worker_ms` measures the
 successful admitted SQL call on its worker for fitted output. This includes
 any binding, planning and execution inside that call. `cassie.query.commit_ms` measures an implicit

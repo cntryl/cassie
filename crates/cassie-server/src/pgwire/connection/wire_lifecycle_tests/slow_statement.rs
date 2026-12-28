@@ -48,10 +48,13 @@ fn assert_summary(attributes: &[KeyValue], elapsed_ms: f64) {
     assert_eq!(
         names,
         [
+            "cassie.query.bind_ms",
             "cassie.query.commit_ms",
             "cassie.query.duration_ms",
+            "cassie.query.execution_ms",
             "cassie.query.memory_budget_bytes",
             "cassie.query.memory_peak_bytes",
+            "cassie.query.plan_ms",
             "cassie.query.source_path",
             "cassie.query.source_rows",
             "cassie.query.source_storage",
@@ -61,7 +64,13 @@ fn assert_summary(attributes: &[KeyValue], elapsed_ms: f64) {
             "db.system.name",
         ]
     );
-    for phase in ["cassie.query.worker_ms", "cassie.query.commit_ms"] {
+    for phase in [
+        "cassie.query.worker_ms",
+        "cassie.query.commit_ms",
+        "cassie.query.bind_ms",
+        "cassie.query.plan_ms",
+        "cassie.query.execution_ms",
+    ] {
         let Value::DoubleValue(millis) = attribute(attributes, phase) else {
             panic!("measured phase");
         };
@@ -306,7 +315,15 @@ fn should_link_only_the_fresh_prepared_scan_given_unsampled_execute() {
         assert_eq!(root.links[0].span_id, receipt.span_id);
         assert_eq!(attribute(&root.attributes, "cassie.query.source_rows"), &Value::IntValue(3));
         assert_eq!(attribute(&root.attributes, "db.response.returned_rows"), &Value::IntValue(1));
-        assert!(matches!(attribute(&root.attributes, "cassie.query.worker_ms"), Value::DoubleValue(_)));
+        for phase in [
+            "cassie.query.worker_ms",
+            "cassie.query.bind_ms",
+            "cassie.query.plan_ms",
+            "cassie.query.execution_ms",
+        ] {
+            assert!(matches!(attribute(&root.attributes, phase), Value::DoubleValue(_)));
+        }
+        assert!(!root.attributes.iter().any(|field| field.key == "cassie.query.parse_ms"));
         assert!(!format!("{spans:?}").contains("private_slow_fixture"));
     });
 }

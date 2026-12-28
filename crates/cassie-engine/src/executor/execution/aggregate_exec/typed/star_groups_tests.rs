@@ -72,7 +72,7 @@ fn should_keep_null_groups_separate_from_the_windowed_rollup_total() {
         GROUP BY ROLLUP(j.activity) ORDER BY 2, 1 NULLS LAST";
 
     // Act
-    let (rows, joins) = answer(&cassie, &session, sql);
+    let (rows, joins) = super::star::pull::callback(|| answer(&cassie, &session, sql));
     let ((pulled, pull_joins), work) =
         super::star::pull::observe(|| answer(&cassie, &session, sql));
 
@@ -124,11 +124,53 @@ fn should_deduplicate_unindexed_paths_without_losing_distinct_terminal_payloads(
         JOIN tags t ON t.account_id = s.account_id ORDER BY 1";
 
     // Act
-    let (rows, joins) = answer(&cassie, &session, sql);
+    let (rows, joins) = super::star::pull::callback(|| answer(&cassie, &session, sql));
+    let ((pulled, pull_joins), work) =
+        super::star::pull::observe(|| answer(&cassie, &session, sql));
 
     // Assert
     assert_eq!(rows, [vec![text("x")], vec![text("y")], vec![text("z")]]);
+    assert_eq!(pulled, rows);
+    assert_eq!((joins, pull_joins), (0, 0));
+    assert_eq!(work.joined_rows, 3);
+    assert_eq!(work.groups, 3);
+    assert_eq!(work.retained_joined_rows, 0);
+}
+
+/// Refs #1851. Equal calendar keys do not imply equal region keys.
+#[test]
+fn should_deduplicate_only_the_terminal_probe_given_independent_fact_keys() {
+    // Arrange
+    let (cassie, session) = ledger();
+    for statement in [
+        "CREATE TABLE events (day_id INT, owner_id INT)",
+        "CREATE TABLE days (id INT)",
+        "CREATE TABLE owners (id INT, label TEXT)",
+        "INSERT INTO events VALUES (1, 1), (1, 2), (1, 1), (NULL, 3), (2, 3), (1, NULL)",
+        "INSERT INTO days VALUES (1), (1)",
+        "INSERT INTO owners VALUES (1, 'one'), (1, 'other'), (2, NULL), (3, 'missing')",
+    ] {
+        cassie.execute_sql(&session, statement, vec![]).unwrap();
+    }
+    let sql = "SELECT DISTINCT o.label FROM events e JOIN days d ON d.id = e.day_id \
+        JOIN owners o ON o.id = e.owner_id ORDER BY 1 NULLS LAST";
+
+    // Act
+    let (star, _) = super::star::pull::callback(|| answer(&cassie, &session, sql));
+    let ((pulled, joins), work) = super::star::pull::observe(|| answer(&cassie, &session, sql));
+    let (ordinary, _) = answer(&cassie, &session, &sql.replace("DISTINCT ", ""));
+
+    // Assert
+    assert_eq!(pulled, star);
+    assert_eq!(
+        pulled,
+        [vec![text("one")], vec![text("other")], vec![Value::Null]]
+    );
+    assert_eq!(ordinary.len(), 10);
     assert_eq!(joins, 0);
+    assert_eq!(work.joined_rows, 3);
+    assert_eq!(work.groups, 3);
+    assert_eq!(work.retained_joined_rows, 0);
 }
 
 const ROLLUP: &str = "SELECT a.kind, GROUPING(a.kind) AS is_total, SUM(p.debit), COUNT(*) \
@@ -210,7 +252,7 @@ fn should_pull_hidden_having_sums_given_two_dimensions() {
     let sql = "SELECT a.kind FROM postings p JOIN accounts a ON a.id = p.account_id         JOIN journals j ON j.id = p.journal_id GROUP BY a.kind         HAVING SUM(p.credit) > SUM(p.debit) ORDER BY 1";
 
     // Act
-    let (star, star_joins) = answer(&cassie, &session, sql);
+    let (star, star_joins) = super::star::pull::callback(|| answer(&cassie, &session, sql));
     let ((pulled, pull_joins), work) =
         super::star::pull::observe(|| answer(&cassie, &session, sql));
 
@@ -763,7 +805,7 @@ fn should_pull_the_full_sales_report_given_the_original_memory_limit() {
     let sql = "SELECT r.name,         SUM(CASE WHEN s.kind = 'debit' THEN s.net ELSE 0 END),         SUM(CASE WHEN s.kind = 'credit' THEN -s.net ELSE 0 END)         FROM sales s JOIN cal d ON d.day_id = s.day_id JOIN reg r ON r.id = s.region_id         WHERE d.holiday AND r.name <> 'zz' GROUP BY r.name ORDER BY 1";
 
     // Act
-    let (star, star_joins) = answer(&cassie, &session, sql);
+    let (star, star_joins) = super::star::pull::callback(|| answer(&cassie, &session, sql));
     let ((pulled, pull_joins), work) =
         super::star::pull::observe(|| answer(&cassie, &session, sql));
 
@@ -802,7 +844,7 @@ fn should_pull_conditional_sums_given_duplicate_dimensions_dates_and_nulls() {
     let fallback = sql.replace("d.day_id = s.day_id", "d.day_id + 0 = s.day_id");
 
     // Act
-    let (star, star_joins) = answer(&cassie, &session, sql);
+    let (star, star_joins) = super::star::pull::callback(|| answer(&cassie, &session, sql));
     let ((pulled, pull_joins), work) =
         super::star::pull::observe(|| answer(&cassie, &session, sql));
     let ((rows, row_joins), declined) =
@@ -843,7 +885,7 @@ fn should_preserve_lazy_negation_given_unselected_minimum_and_staged_credit() {
     }
 
     // Act
-    let (star, _) = answer(&cassie, &session, sql);
+    let (star, _) = super::star::pull::callback(|| answer(&cassie, &session, sql));
     let ((pulled, joins), work) = super::star::pull::observe(|| answer(&cassie, &session, sql));
     cassie
         .execute_sql(
@@ -923,7 +965,7 @@ fn should_match_the_sales_report_totals_given_preaggregated_fixture_inputs() {
     let sql = "SELECT r.name,          SUM(CASE WHEN s.kind = 'debit' THEN s.net ELSE 0 END),          SUM(CASE WHEN s.kind = 'credit' THEN -s.net ELSE 0 END)          FROM sales s JOIN cal d ON d.day_id = s.day_id JOIN reg r ON r.id = s.region_id          WHERE d.holiday AND r.name <> 'zz' GROUP BY r.name ORDER BY 1";
 
     // Act
-    let (star, _) = answer(&cassie, &session, sql);
+    let (star, _) = super::star::pull::callback(|| answer(&cassie, &session, sql));
     let ((pulled, _), work) = super::star::pull::observe(|| answer(&cassie, &session, sql));
 
     // Assert

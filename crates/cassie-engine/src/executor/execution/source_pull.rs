@@ -70,6 +70,8 @@ enum Predicate {
 struct JoinCursor<'a> {
     left: Cursor<'a>,
     right: Option<Cursor<'a>>,
+    lookup: Option<Box<super::source_join::PullLookup>>,
+    lookup_checked: bool,
     current: Option<BatchRow>,
     template: BatchRow,
     kind: JoinKind,
@@ -160,6 +162,8 @@ impl<'a> Cursor<'a> {
                 Ok(Self::Join(Box::new(JoinCursor {
                     left,
                     right: None,
+                    lookup: None,
+                    lookup_checked: false,
                     current: None,
                     template,
                     kind: *kind,
@@ -508,6 +512,59 @@ fn projected(
 }
 
 impl<'a> JoinCursor<'a> {
+    fn open_right(
+        &mut self,
+        env: &SourceExecutionEnv<'a>,
+        ctes: &mut CteContext,
+        left: &BatchRow,
+    ) -> Result<(), QueryError> {
+        let QuerySource::Join {
+            right: right_source,
+            ..
+        } = &self.source
+        else {
+            unreachable!("join cursor specification")
+        };
+        if !self.lookup_checked {
+            self.lookup_checked = true;
+            self.lookup =
+                super::source_join::PullLookup::select(env, &self.source, left, &self.template)?;
+        }
+        if let Some(lookup) = &mut self.lookup {
+            if !lookup.start(env, right_source, left)? {
+                self.lookup = None;
+                self.right = None;
+            }
+        }
+        if self.right.is_none()
+            && self
+                .lookup
+                .as_ref()
+                .is_none_or(|lookup| lookup.needs_scan())
+        {
+            let preceding;
+            let visible = if let Some(parent) = &self.scopes.1 {
+                preceding = super::source_rows::clone_outer_row(left, env.controls)?
+                    .with_outer_scope(Arc::clone(parent));
+                &preceding
+            } else {
+                left
+            };
+            self.right = Some(Cursor::open(
+                env,
+                right_source,
+                ctes,
+                SourceRowScope {
+                    preceding: Some(visible),
+                    ..enclosing_scope(self.scopes.0.as_deref())
+                },
+                true,
+                self.traversal,
+            )?);
+        }
+        Ok(())
+    }
+
     fn next(
         &mut self,
         env: &SourceExecutionEnv<'a>,
@@ -515,15 +572,11 @@ impl<'a> JoinCursor<'a> {
     ) -> Result<Option<BatchRow>, QueryError> {
         loop {
             env.controls.check_interruption()?;
-            let QuerySource::Join {
-                right: right_source,
-                on,
-                ..
-            } = &self.source
-            else {
-                unreachable!("join cursor specification")
-            };
             if self.current.is_none() {
+                let QuerySource::Join { on, .. } = &self.source else {
+                    unreachable!("join cursor specification")
+                };
+
                 let Some(left) = self.left.next(env, ctes)? else {
                     return Ok(None);
                 };
@@ -543,36 +596,30 @@ impl<'a> JoinCursor<'a> {
                     }
                     continue;
                 }
-                let preceding;
-                let visible = if let Some(parent) = &self.scopes.1 {
-                    preceding = super::source_rows::clone_outer_row(&left, env.controls)?
-                        .with_outer_scope(Arc::clone(parent));
-                    &preceding
-                } else {
-                    &left
-                };
-                self.right = Some(Cursor::open(
-                    env,
-                    right_source,
-                    ctes,
-                    SourceRowScope {
-                        preceding: Some(visible),
-                        ..enclosing_scope(self.scopes.0.as_deref())
-                    },
-                    true,
-                    self.traversal,
-                )?);
+                self.open_right(env, ctes, &left)?;
                 self.current = Some(left);
                 self.matched = false;
             }
             let left = self.current.as_ref().expect("active left row");
-            if let Some(right) = self
-                .right
-                .as_mut()
-                .expect("active right cursor")
-                .next(env, ctes)?
-            {
-                let mut joined = combine(env, left, &right)?;
+            let joined = if let Some(lookup) = &mut self.lookup {
+                let right = &mut self.right;
+                lookup
+                    .next(env, || right.as_mut().expect("active scan").next(env, ctes))?
+                    .map(|right| combine(env, left, right))
+                    .transpose()?
+            } else {
+                self.right
+                    .as_mut()
+                    .expect("active right cursor")
+                    .next(env, ctes)?
+                    .map(|right| combine(env, left, &right))
+                    .transpose()?
+            };
+            if let Some(mut joined) = joined {
+                let QuerySource::Join { on, .. } = &self.source else {
+                    unreachable!("join cursor specification")
+                };
+
                 joined.set_outer_scope(self.scopes.0.clone());
                 let passes = matches!(self.kind, JoinKind::Cross)
                     || matches!(
@@ -598,7 +645,9 @@ impl<'a> JoinCursor<'a> {
                 .then(|| combine(env, left, &self.template))
                 .transpose()?;
             self.current = None;
-            self.right = None;
+            if self.lookup.is_none() {
+                self.right = None;
+            }
             if result.is_some() {
                 return Ok(result);
             }

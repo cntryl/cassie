@@ -124,11 +124,23 @@ fn controls_of(
         })
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static CONSTANT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_constant_visits() -> usize {
+    CONSTANT_VISITS.with(|visits| visits.replace(0))
+}
+
 fn resolve<R: RowAccess + ?Sized>(
     expr: &Expr,
     row: &R,
     context: ConstantContext<'_>,
 ) -> Result<Option<ScalarValue>, QueryError> {
+    #[cfg(test)]
+    CONSTANT_VISITS.with(|visits| visits.set(visits.get() + 1));
     if let Some(session) = context.evaluation.session {
         session.check_statement_interruption()?;
     }

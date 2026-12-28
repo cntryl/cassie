@@ -1,7 +1,9 @@
 //! #1674. Real loopback Sqrzl provider, distinct from the filesystem simulator.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt::Write as _;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use cntryl_midge::{CloudObjectLayout, DurabilityFrontiersSnapshot};
@@ -16,7 +18,7 @@ use super::ordered_scratch_fixture::{
     assert_sorted_rows, durable_state, seed_durable_row, wait_for_opening_publications,
     write_sort_rows, ScratchDirectory, HANG_GUARD, ROWS, SORT_LIMITS,
 };
-use super::scratch_transport::Capture;
+use super::scratch_transport::{Attempt, Capture};
 use super::storage_config::{open_config_from, StorageConfig, WritePolicy};
 use super::{Midge, StorageError};
 
@@ -100,7 +102,7 @@ impl Namespace {
             "missing real provider request evidence"
         );
         assert!(
-            requests.iter().all(|event| event.is_successful_read()),
+            requests.iter().all(Attempt::is_successful_read),
             "unexpected inventory traffic"
         );
         println!(
@@ -202,7 +204,7 @@ fn assert_recovered(namespace: &Namespace, capture: &Capture, payload: &serde_js
         json!({"phase":"restore", "requests":recovery, "rows":rows.len()})
     );
     assert!(
-        recovery.iter().any(|event| event.is_successful_read()),
+        recovery.iter().any(Attempt::is_successful_read),
         "fresh recovery did not read from the provider"
     );
     let [row] = rows.as_slice() else {
@@ -260,9 +262,7 @@ pub fn run_sqrzl_scratch_probe() {
     drop(seeded);
     let seed_requests = capture.take();
     assert!(
-        seed_requests
-            .iter()
-            .any(|event| event.is_successful_write()),
+        seed_requests.iter().any(Attempt::is_successful_write),
         "no provider write observed"
     );
     println!(
@@ -305,7 +305,8 @@ pub fn run_sqrzl_scratch_probe() {
     assert!(objects
         .keys()
         .any(|key| key.starts_with(CloudObjectLayout::SST_PREFIX)
-            || (key.starts_with(CloudObjectLayout::WAL_PREFIX) && key.ends_with(".wal"))));
+            || (key.starts_with(CloudObjectLayout::WAL_PREFIX)
+                && Path::new(key).extension() == Some(OsStr::new("wal")))));
     assert_unchanged(&objects, &during);
     assert_unchanged(&objects, &after);
     assert_eq!(before, live);

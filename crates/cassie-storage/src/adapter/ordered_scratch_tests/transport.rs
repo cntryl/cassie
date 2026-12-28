@@ -36,7 +36,7 @@ impl Visit for Attempt {
 
     fn record_str(&mut self, field: &Field, value: &str) {
         if field.name() == "method" {
-            self.method = value.to_owned();
+            value.clone_into(&mut self.method);
         }
     }
 

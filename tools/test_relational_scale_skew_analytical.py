@@ -210,3 +210,38 @@ class AnalyticalMeasurementTests(TestCase):
         self.assertEqual(worker.request.call_count, 3)
         self.assertEqual(answer.call_count, 2)
         self.assertEqual(load.call_count, 1)
+
+    def test_reports_invalid_profile_values_without_losing_the_raw_profile(self):
+        import json
+
+        fixture = Fanout(1).fixture(3)
+        connection = Mock()
+        connection.execute.return_value = connection
+        connection.fetchall.return_value = list(fixture.expected)
+        raw = {"system_peak_buffer_memory": None, "cumulative_rows_scanned": -1,
+               "children": {}}
+        with patch.object(driver.Path, "read_text", return_value=json.dumps(raw)):
+            profile = driver.profile_duckdb(connection, fixture, RuntimeError)
+
+        self.assertEqual(profile["status"], "incomplete")
+        self.assertEqual(profile["raw"], raw)
+        self.assertEqual(set(profile["invalid_fields"]), set(raw))
+        self.assertEqual(profile["rows_returned"], len(fixture.expected))
+
+    def test_missing_native_duckdb_fails_before_building_cassie(self):
+        import json
+        import sys
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as directory:
+            output = driver.Path(directory) / "receipt.json"
+            with (
+                patch.dict(sys.modules, {"duckdb": None}),
+                patch.object(sys, "argv", ["analytical", "--output", str(output)]),
+                patch.object(driver, "build_cassie") as build,
+                patch.object(driver, "docker") as docker,
+            ):
+                self.assertEqual(driver.main(), 1)
+            build.assert_not_called()
+            docker.assert_not_called()
+            self.assertIn("duckdb", json.loads(output.read_text())["setup_error"]["message"])

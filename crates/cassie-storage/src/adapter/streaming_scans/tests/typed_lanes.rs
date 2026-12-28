@@ -243,6 +243,77 @@ fn should_leave_a_row_with_an_unordered_directory_to_the_document_cursor() {
     assert_eq!((tail.rows(), lane(&tail, "qty")), (1, &[30][..]));
 }
 
+/// Refs #1870.
+#[test]
+fn should_leave_invalid_unselected_field_bounds_to_the_document_cursor() {
+    use crate::adapter::{CassieError, StorageFamily};
+    use crate::StorageCodecError;
+
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let midge = fixture();
+    put(&midge, "a", json!({"day": 1, "qty": 10, "note": "valid"}));
+    let schema = midge.row_schema(TABLE).expect("row schema");
+    let mut damaged = crate::row_blob::encode_row(
+        &schema,
+        &json!({"day": 2, "qty": 20, "note": "outside the projection"}),
+    )
+    .expect("encode row");
+    let bitmap_bytes = schema.fields.len().div_ceil(8);
+    // Magic, format byte, schema version, highest field ID, bitmap length,
+    // presence and NULL bitmaps, then directory count.
+    let directory = 4 + 1 + 4 + 4 + 4 + 2 * bitmap_bytes + 4;
+    // The third entry is the unread note field. Its length follows the ID,
+    // type tag and offset.
+    let note_length = directory + 2 * 13 + 4 + 1 + 4;
+    damaged[note_length..note_length + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+    midge
+        .raw_put(
+            StorageFamily::Data,
+            &Midge::row_key(schema.relation_id, "b"),
+            &damaged,
+        )
+        .expect("store invalid row");
+    let owner = TestRequest::default();
+    let request = owner.context();
+    let mut documents = cursor(&midge, &["day", "qty"]);
+    let mut lanes = cursor(&midge, &["day", "qty"]);
+
+    // Act
+    let documented = documents
+        .try_next_typed_documents(&midge, 1, &request)
+        .expect("read valid document")
+        .expect("document page");
+    let direct_error = documents.try_next_typed_documents(&midge, 1, &request);
+    let prefix = lanes
+        .try_next_lanes(&midge, 2, &request)
+        .expect("read valid lane prefix")
+        .expect("lane page");
+    let declined = lanes
+        .try_next_lanes(&midge, 1, &request)
+        .expect("leave invalid row for fallback");
+    let fallback_error = lanes.try_next_typed_documents(&midge, 1, &request);
+
+    // Assert
+    assert_eq!(documented[0].id(), "a");
+    assert_eq!(
+        documented[0].document().payload,
+        json!({"day": 1, "qty": 10})
+    );
+    assert_eq!(prefix.rows(), 1);
+    assert_eq!(lane(&prefix, "day"), [1]);
+    assert_eq!(lane(&prefix, "qty"), [10]);
+    assert!(declined.is_none());
+    for error in [direct_error, fallback_error] {
+        let Err(CassieError::Codec(StorageCodecError::InvalidEncoding(message))) = error else {
+            panic!("document cursor must surface the malformed row's codec error");
+        };
+        assert_eq!(message, "invalid row blob field bounds");
+    }
+    drop((prefix, documented, lanes, documents));
+    assert_eq!(owner.current_query_memory_bytes(), 0);
+}
+
 #[test]
 fn should_decline_selections_with_a_field_that_has_no_lane_carrier() {
     // Arrange

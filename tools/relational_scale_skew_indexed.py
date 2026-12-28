@@ -179,9 +179,10 @@ def replay_runtime_evidence(cursor, fixture: Fixture, scale: int, metrics) -> di
         deltas[key] = (current - previous
                        if type(current) is int and type(previous) is int
                        and current >= previous >= 0 else None)
+    namespace = f"postgres.scale_indexed_{scale}"
     expected_route = {
-        "last_index_scan_collection": f"postgres.scale_indexed_{scale}.scale_pages",
-        "last_index_scan_index": "scale_pages_score_id",
+        "last_index_scan_collection": f"{namespace}.scale_pages",
+        "last_index_scan_index": f"{namespace}.scale_pages_score_id",
         "last_index_scan_mode": "range_scan",
         "last_index_scan_rows": len(fixture.expected),
     }

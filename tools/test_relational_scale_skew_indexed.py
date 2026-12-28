@@ -108,7 +108,8 @@ class IndexedTimingArchitectureTests(TestCase):
 
 class IndexedRuntimeEvidenceTests(TestCase):
     @staticmethod
-    def metrics(scans, rows, *, index="scale_pages_score_id", mode="range_scan"):
+    def metrics(scans, rows, *,
+                index="postgres.scale_indexed_10000.scale_pages_score_id", mode="range_scan"):
         return {
             "read_paths": {
                 "range_scans": scans,
@@ -152,7 +153,9 @@ class IndexedRuntimeEvidenceTests(TestCase):
         for after in [
             self.metrics(8, 20),
             self.metrics(10, 20),
-            self.metrics(9, 20, index="unrelated_scale_pages_score_id"),
+            self.metrics(9, 20, index="postgres.scale_indexed_10000.unrelated_scale_pages_score_id"),
+            self.metrics(9, 20, index="postgres.scale_indexed_100000.scale_pages_score_id"),
+            self.metrics(9, 20, index="scale_pages_score_id"),
             self.metrics(9, 0),
             self.metrics(9, 21),
             self.metrics(9, 20, mode="prefix_scan"),

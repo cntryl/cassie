@@ -31,13 +31,14 @@ fn open_after_kill(path: &std::path::Path) -> Cassie {
 }
 
 fn start_midge(midge: Midge) -> Cassie {
-    let cassie = Cassie::new_with_midge_and_config(
-        std::sync::Arc::new(midge),
-        CassieRuntimeConfig::default(),
-    )
-    .unwrap();
+    let cassie = configure_midge(midge);
     cassie.startup().unwrap();
     cassie
+}
+
+fn configure_midge(midge: Midge) -> Cassie {
+    Cassie::new_with_midge_and_config(std::sync::Arc::new(midge), CassieRuntimeConfig::default())
+        .unwrap()
 }
 
 fn reopen_midge_after_kill(path: &std::path::Path) -> Midge {
@@ -486,10 +487,10 @@ fn should_reconcile_owned_stale_hashes_across_terminal_process_loss() {
 
         // Act
         commit_in_a_child_with_failure_that_aborts(&path, "replayable", false, boundary);
-        let midge = reopen_midge_after_kill(&path);
-        let collection = midge.canonical_collection_name("restart_data");
-        let durable = read_stale_event_prefix(&midge, &collection);
-        let recovered = start_midge(midge);
+        let recovered = configure_midge(reopen_midge_after_kill(&path));
+        let collection = recovered.midge.canonical_collection_name("restart_data");
+        let durable = read_stale_event_prefix(&recovered.midge, &collection);
+        recovered.startup().unwrap();
         let session = recovered.create_session("projector", None);
         let recovered_checkpoint = count(&recovered, &session, "restart_z_checkpoint");
         if recovered_checkpoint == 0 {

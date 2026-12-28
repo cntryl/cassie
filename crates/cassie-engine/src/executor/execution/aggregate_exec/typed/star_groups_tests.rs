@@ -770,3 +770,30 @@ fn should_preserve_lazy_negation_given_unselected_minimum_and_staged_credit() {
     assert_eq!(work.joined_rows, 3);
     assert!(failure.is_err());
 }
+
+/// Refs #1851
+#[test]
+fn should_keep_pinned_facts_given_a_commit_between_build_and_probe() {
+    use std::sync::Arc;
+
+    // Arrange
+    let (cassie, session) = ledger();
+    let cassie = Arc::new(cassie);
+    let writer = cassie.create_session("tester", None);
+    let commit = Arc::clone(&cassie);
+    let hook = crate::executor::JoinReadProbe::install(move || {
+        commit.execute_sql(&writer, "INSERT INTO postings VALUES (10, 7, 1, 0, 30)", vec![]).unwrap();
+    });
+    let sql = "SELECT a.kind, SUM(CASE WHEN p.credit > 0 THEN p.credit ELSE 0 END),         SUM(CASE WHEN p.debit > 0 THEN -p.debit ELSE 0 END)         FROM postings p JOIN accounts a ON a.id = p.account_id         JOIN journals j ON j.id = p.journal_id WHERE a.kind = 'revenue' GROUP BY a.kind";
+
+    // Act
+    let ((pinned, _), before) = super::star::pull::observe(|| answer(&cassie, &session, sql));
+    drop(hook);
+    let ((fresh, _), after) = super::star::pull::observe(|| answer(&cassie, &session, sql));
+
+    // Assert
+    assert_eq!(pinned, [vec![text("revenue"), Value::Int64(1400), Value::Int64(0)]]);
+    assert_eq!(fresh, [vec![text("revenue"), Value::Int64(1430), Value::Int64(0)]]);
+    assert_eq!(before.joined_rows, 2);
+    assert_eq!(after.joined_rows, 3);
+}

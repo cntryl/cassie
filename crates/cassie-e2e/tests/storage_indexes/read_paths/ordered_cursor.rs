@@ -479,3 +479,39 @@ fn should_preserve_the_original_filter_for_disjunctions_with_distinct_bounds() {
         assert_eq!(indexed[2], (56..=80).collect::<Vec<_>>());
     });
 }
+
+/// Refs #1860.
+#[test]
+fn should_keep_timestamp_cast_cursor_work_bounded() {
+    // Arrange
+    with_fixture("cast_timestamp_cursor", |cassie, session| {
+        seed(cassie, session);
+        index(cassie, session, "created_at");
+        let boundary = "'2026-01-01 00:00:02'::timestamp";
+        let cursors = [
+            format!("(created_at, id) < ({boundary}, 35)"),
+            format!("(created_at < {boundary} OR (created_at = {boundary} AND id < 35))"),
+        ];
+
+        // Act
+        let observed = cursors.map(|cursor| {
+            let query = format!("{FEED} AND {cursor} {ORDER}");
+            (
+                ids(cassie, session, &query),
+                analyze(cassie, session, &query),
+            )
+        });
+
+        // Assert
+        let expected = (10..35).rev().collect::<Vec<_>>();
+        for (rows, plan) in observed {
+            assert_eq!(rows, expected);
+            assert!(
+                plan.contains("actual_access_path=ordered_bounded_scan"),
+                "{plan}"
+            );
+            assert!(plan.contains("actual_fallback_reason=none"), "{plan}");
+            assert!(entries(&plan) <= 32, "{plan}");
+        }
+    });
+}

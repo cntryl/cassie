@@ -23,12 +23,12 @@ const OWNER_DISK_QUOTA: u64 = 20 * 1024;
 const SHARED_QUERY_BUDGET: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
-enum QuotaProtocol {
+enum TwoKeyProtocol {
     Simple,
     UnnamedExtended,
 }
 
-impl QuotaProtocol {
+impl TwoKeyProtocol {
     async fn send(self, client: &mut Client) {
         match self {
             Self::Simple => client.simple(TWO_KEY_QUERY).await,
@@ -40,7 +40,7 @@ impl QuotaProtocol {
         }
     }
 
-    fn assert_refused(self, reply: &[Frame], live_bytes: u64) {
+    fn assert_failed(self, reply: &[Frame], state: &[u8]) {
         let expected = match self {
             Self::Simple => b"EZ".as_slice(),
             Self::UnnamedExtended => b"12EZ",
@@ -50,7 +50,11 @@ impl QuotaProtocol {
             expected
         );
         super::super::assert_idle(reply);
-        assert_error(reply, b"C54000");
+        assert_error(reply, state);
+    }
+
+    fn assert_refused(self, reply: &[Frame], live_bytes: u64) {
+        self.assert_failed(reply, b"C54000");
         let message = reply
             .iter()
             .find(|frame| frame.0 == b'E')
@@ -103,7 +107,7 @@ fn owner_run_bytes(directory: &Path) -> u64 {
 #[test]
 fn should_retire_two_key_scratch_after_a_native_disk_quota_refusal() {
     run_test(async {
-        for protocol in [QuotaProtocol::Simple, QuotaProtocol::UnnamedExtended] {
+        for protocol in [TwoKeyProtocol::Simple, TwoKeyProtocol::UnnamedExtended] {
             // Arrange
             let mut config = Server::config(None);
             config.limits.shared_query_memory_budget_bytes = NonZeroUsize::new(SHARED_QUERY_BUDGET);
@@ -167,6 +171,123 @@ fn should_retire_two_key_scratch_after_a_native_disk_quota_refusal() {
             assert_eq!(server.run_count(), 0);
             server.stop().await;
         }
+    });
+}
+
+async fn isolated_two_key_server(io: ScratchIo) -> Server {
+    let mut config = Server::config(None);
+    config.limits.execution_result_cache_enabled =
+        crate::config::ExecutionResultCacheEnabled::disabled();
+    // Keep durable plan promotion and feedback out of the WAL observation.
+    config.limits.operator_feedback_enabled = false;
+    config.limits.cf2_plan_ttl_seconds = 0;
+    config.limits.cf2_plan_candidate_ttl_seconds = 0;
+    Server::bind_with(config, |directory, config| {
+        open_local(directory, config, io)
+    })
+    .await
+}
+
+fn wal_position(server: &Server) -> (u64, u64) {
+    let metrics = server.cassie.midge.native_durability_metrics().unwrap();
+    (metrics.wal_append_count, metrics.current_sequence)
+}
+
+/// Refs #1674.
+#[test]
+fn should_finish_two_key_scratch_without_publishing_to_wal() {
+    run_test(async {
+        let io = ScratchIo::default();
+        let server = isolated_two_key_server(io.clone()).await;
+        let mut client = server.connect().await;
+        server
+            .cassie
+            .midge
+            .flush_data_family_for_collection("event_sort")
+            .unwrap();
+
+        for protocol in [TwoKeyProtocol::Simple, TwoKeyProtocol::UnnamedExtended] {
+            // Arrange
+            let baseline = wal_position(&server);
+            protocol.send(&mut client).await;
+            let fitting = client.through_ready().await;
+            protocol.close_statement(&mut client).await;
+            let after_fit = wal_position(&server);
+            let mut gate = io.arm();
+            let pressure = refuse_next_local_sort_workspace(&server.cassie);
+
+            // Act
+            protocol.send(&mut client).await;
+            let run = phase("successful two-key physical write", gate.write_started()).await;
+            let written = run.metadata().unwrap().len();
+            gate.release_write();
+            let owner = phase("successful two-key retirement", gate.unlink_started()).await;
+            gate.release_unlink();
+            let spilled = phase("completed two-key response", client.through_ready()).await;
+            drop(pressure);
+            protocol.close_statement(&mut client).await;
+            let after_spill = wal_position(&server);
+
+            // Assert
+            assert_complete(&fitting, b"SELECT 24\0");
+            assert_eq!(super::rows(&fitting).len(), super::ROWS);
+            assert_eq!(spilled, fitting);
+            assert_eq!(run.parent(), Some(owner.as_path()));
+            assert!(written > 0);
+            assert!(!owner.exists());
+            assert_eq!(server.run_count(), 0);
+            assert_eq!(after_fit, baseline);
+            assert_eq!(after_spill, baseline);
+        }
+        server.stop().await;
+    });
+}
+
+/// Refs #1674.
+#[test]
+fn should_cancel_two_key_scratch_without_emitting_rows() {
+    run_test(async {
+        let io = ScratchIo::default();
+        let server = isolated_two_key_server(io.clone()).await;
+        let mut client = server.connect().await;
+        let mut observer = server.connect().await;
+        let runtime = server.cassie.runtime();
+
+        for protocol in [TwoKeyProtocol::Simple, TwoKeyProtocol::UnnamedExtended] {
+            // Arrange
+            let mut gate = io.arm();
+            let pressure = refuse_next_local_sort_workspace(&server.cassie);
+
+            // Act
+            protocol.send(&mut client).await;
+            let run = phase("canceled two-key physical write", gate.write_started()).await;
+            let mut native = NativeCancelProbe::install();
+            phase("authenticated CancelRequest", client.cancel(server.address)).await;
+            phase("native cancellation flag", native.requested()).await;
+            drop(native);
+            let independent = phase("independent SELECT 1", async {
+                observer.simple(b"SELECT 1\0").await;
+                observer.through_ready().await
+            })
+            .await;
+            gate.release_write();
+            let owner = phase("canceled two-key retirement", gate.unlink_started()).await;
+            let slot_held = runtime.try_acquire_pgwire_sort_spill().is_err();
+            gate.release_unlink();
+            let canceled = phase("canceled two-key response", client.through_ready()).await;
+            drop(pressure);
+
+            // Assert
+            assert_eq!(run.parent(), Some(owner.as_path()));
+            assert_row(&independent, b'1');
+            assert!(slot_held);
+            protocol.assert_failed(&canceled, b"C57014");
+            assert!(!owner.exists());
+            assert_eq!(server.run_count(), 0);
+            assert!(runtime.try_acquire_pgwire_sort_spill().unwrap().is_some());
+            protocol.close_statement(&mut client).await;
+        }
+        server.stop().await;
     });
 }
 

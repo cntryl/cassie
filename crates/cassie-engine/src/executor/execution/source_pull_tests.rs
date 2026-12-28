@@ -934,21 +934,46 @@ fn should_project_only_demanded_fields_given_wide_rows_when_unnest_probes_a_key(
     let before = index_seeks(&cassie);
 
     // Act
-    let (result, generated, decoded, indexed) = super::source_set_function::probe::run_join(|| {
-        cassie.execute_sql_with_controls(
-            &session,
-            "SELECT t.id FROM unnest(ARRAY[1, 1, 1, 1]) k(id) JOIN wide_keys t ON t.id = k.id",
-            vec![],
-            ExecutionMode::SimpleQuery,
-            &controls,
-        )
-    });
+    let ((result, fields), generated, decoded, indexed) =
+        super::source_set_function::probe::run_join(|| {
+            let result = cassie.execute_sql_with_controls(
+                &session,
+                "SELECT t.id FROM unnest(ARRAY[1, 1, 1, 1]) k(id) JOIN wide_keys t ON t.id = k.id",
+                vec![],
+                ExecutionMode::SimpleQuery,
+                &controls,
+            );
+            (result, super::source_set_function::probe::document_fields())
+        });
 
     // Assert
     let rows = result.expect("project only the integer key");
     assert_eq!(rows.rows(), vec![vec![Value::Int64(1)]; 4]);
     assert_eq!((generated, decoded, indexed), (4, 0, 4));
+    assert_eq!(fields, 4, "one decoded field per indexed row");
     assert_eq!(index_seeks(&cassie) - before, 4);
     drop(rows);
     assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+/// Refs #2042.
+#[test]
+fn should_evaluate_correlated_predicates_given_unnest_join_candidates() {
+    // Arrange
+    let cassie = unnest_join_fixture();
+    let session = cassie.create_session("tester", None);
+    let sql = "SELECT k.id, t.id FROM unnest(ARRAY[2, 4]) k(id) LEFT JOIN keyed t \
+        ON t.id = k.id AND EXISTS (SELECT 1 FROM plain p WHERE p.id = k.id AND p.id = 2)";
+
+    // Act
+    let rows = cassie.execute_sql(&session, sql, vec![]);
+
+    // Assert
+    assert_eq!(
+        rows.expect("correlated join").rows(),
+        &[
+            vec![Value::Int64(2), Value::Int64(2)],
+            vec![Value::Int64(4), Value::Null],
+        ]
+    );
 }

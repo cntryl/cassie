@@ -167,6 +167,10 @@ impl Relation<'_> {
             }
             (Some(PointRow::Document(source)), _) => {
                 let (document, memory) = source.into_parts();
+                #[cfg(test)]
+                crate::executor::execution::source::source_set_function::probe::after_point_document(
+                    document.payload.as_object().map_or(0, serde_json::Map::len),
+                );
                 (Hit::Document(document), memory)
             }
             (Some(PointRow::Proven { .. }), None) => {

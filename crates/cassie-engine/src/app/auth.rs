@@ -678,7 +678,7 @@ mod tests {
 
     /// Refs #2072.
     #[test]
-    fn should_verify_each_admitted_network_login_and_stop_on_throttling() {
+    fn should_verify_only_admitted_network_logins_when_buckets_are_exhausted() {
         // Arrange
         let password = fixture_password();
         let config = crate::config::CassieRuntimeConfig {

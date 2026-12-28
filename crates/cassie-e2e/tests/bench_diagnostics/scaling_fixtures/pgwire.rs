@@ -298,7 +298,7 @@ mod login_samples;
 
 /// Refs #2072.
 #[test]
-fn should_count_password_verification_stacks_once_and_retain_unresolved_samples() {
+fn should_count_each_password_sample_once_when_frames_overlap_or_are_missing() {
     use login_samples::{LoginSamples, Sample};
 
     // Arrange

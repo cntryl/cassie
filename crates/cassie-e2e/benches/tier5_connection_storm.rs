@@ -14,6 +14,10 @@ pub mod stress;
 #[path = "support/workloads.rs"]
 mod workloads;
 
+#[cfg(all(unix, feature = "replay-benchmark-observation"))]
+#[path = "tier5_connection_storm/login.rs"]
+mod login;
+
 const OWNER: &str = "tier5_connection_storm";
 const ROWS: usize = 10_000;
 const SESSIONS: usize = 4;
@@ -316,6 +320,17 @@ fn client_config(
 }
 
 fn main() {
+    if std::env::var_os("BENCH_PASSWORD_LOGIN_PROFILE").is_some() {
+        assert_eq!(
+            std::env::var("BENCH_PASSWORD_LOGIN_PROFILE").as_deref(),
+            Ok("1")
+        );
+        #[cfg(all(unix, feature = "replay-benchmark-observation"))]
+        return login::run();
+        #[cfg(not(all(unix, feature = "replay-benchmark-observation")))]
+        panic!("password login profiling requires Unix and replay-benchmark-observation");
+    }
+
     let mut runner = stress::runner(performance_benchmarks::BenchmarkTier::Tier5, OWNER);
     let case = stress::StressCase::new("connection_storm", "10k").runtime_contract(
         stress::FixtureDeclaration::new(performance_benchmarks::FixtureClass::Scaling, ROWS, OWNER),

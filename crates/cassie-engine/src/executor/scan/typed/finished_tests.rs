@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::{SessionReadScope, StatementReadControls, StatementReadScope};
 use crate::config::CassieRuntimeConfig;
 use crate::types::Value;
 use std::num::NonZeroUsize;
@@ -25,8 +26,16 @@ fn should_reuse_a_finished_heap_input_given_two_complete_scans_when_reading_agai
     let cache = &cassie.runtime.finished_inputs;
     let read = |column: &str, demand: usize| {
         let controls = cassie.runtime.query_controls(Instant::now());
+        let owner = session
+            .capture_statement_read(&cassie.midge, &cassie.default_database, &controls)
+            .expect("capture the statement snapshot");
+        let captured = controls.with_statement_read(Some(owner));
+        let read_scope = StatementReadScope::enter(captured.statement_read());
+        let overlay = SessionReadScope::enter(
+            captured.statement_read().and_then(|owner| owner.overlay()),
+        );
         let mut stream = TypedScanStream::open(
-            &cassie, Some(&session), "facts", &[column.to_owned()], &controls,
+            &cassie, Some(&session), "facts", &[column.to_owned()], &captured,
         )
         .expect("open")
         .expect("typed scan");
@@ -38,6 +47,9 @@ fn should_reuse_a_finished_heap_input_given_two_complete_scans_when_reading_agai
             }
         }
         drop(stream);
+        drop(overlay);
+        drop(read_scope);
+        drop(captured);
         let retained = cache.metrics()["retained_bytes"].as_u64().unwrap();
         assert!(u64::try_from(controls.current_query_memory_bytes()).unwrap() <= retained);
         (values, cache.metrics())
@@ -87,7 +99,9 @@ fn should_bypass_finished_input_retention_given_a_disabled_shared_cap() {
     for shared in [None, NonZeroUsize::new(64 * 1024 * 1024)] {
         let mut config = CassieRuntimeConfig::default();
         config.limits.shared_query_memory_budget_bytes = shared;
-        config.limits.lane_cache_max_bytes = 0;
+        if shared.is_some() {
+            config.limits.lane_cache_max_bytes = 0;
+        }
         let cassie = Cassie::new_in_memory_with_config(config).unwrap();
         cassie.startup().unwrap();
         let session = cassie.create_session("root", None);

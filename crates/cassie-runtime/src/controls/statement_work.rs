@@ -22,6 +22,7 @@ pub struct StatementWork {
     reads: OnceLock<read::StatementReads>,
     observe_phases: AtomicBool,
     phases: OnceLock<StatementPhases>,
+    parse: OnceLock<Duration>,
 }
 
 /// Measured intervals within one admitted SELECT worker.
@@ -51,6 +52,18 @@ impl StatementWork {
     #[must_use]
     pub fn observes_phases(&self) -> bool {
         self.observe_phases.load(Ordering::Relaxed)
+    }
+
+    /// Only a parse within this statement's admitted execution belongs here.
+    pub fn record_parse(&self, elapsed: Duration) {
+        if self.observes_phases() {
+            let _ = self.parse.set(elapsed);
+        }
+    }
+
+    #[must_use]
+    pub fn parse_time(&self) -> Option<Duration> {
+        self.parse.get().copied()
     }
 
     pub fn record_phases(&self, phases: StatementPhases) {

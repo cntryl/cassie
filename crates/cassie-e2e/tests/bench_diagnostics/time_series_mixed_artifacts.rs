@@ -96,7 +96,7 @@ mod measured_window {
         let samples = [0, 128, 256, 512, 0];
 
         // Act
-        let window = WindowBacklog::measure(0, 512, &samples[1..4], 2);
+        let window = WindowBacklog::measure(0, 512, &samples[1..4], 2, 128);
 
         // Assert
         assert_eq!(window.growth, 512);
@@ -110,7 +110,7 @@ mod measured_window {
         let samples = [4096, 128, 128, 128, 4096];
 
         // Act
-        let window = WindowBacklog::measure(128, 128, &samples[1..4], 2);
+        let window = WindowBacklog::measure(128, 128, &samples[1..4], 2, 128);
 
         // Assert
         assert_eq!(window.growth, 0);
@@ -124,7 +124,7 @@ mod measured_window {
         let samples = [];
 
         // Act
-        let window = WindowBacklog::measure(128, 0, &samples, 2);
+        let window = WindowBacklog::measure(128, 0, &samples, 2, 128);
 
         // Assert
         assert_eq!(window.growth, -128);

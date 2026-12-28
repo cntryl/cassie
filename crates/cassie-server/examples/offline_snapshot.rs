@@ -1,3 +1,69 @@
+//! Offline snapshot and restore for the release rehearsal. Stop the writer first.
+use cassie::app::{CassieSnapshotManifest, CassieSnapshotOptions};
+use cassie::Cassie;
+use std::error::Error;
+use std::path::Path;
+use std::time::Instant;
+
+#[derive(Debug, serde::Serialize)]
+struct Receipt {
+    architecture: &'static str,
+    snapshot_ms: u128,
+    restore_ms: u128,
+    manifest: CassieSnapshotManifest,
+}
+
+fn rehearse(source: &Path, snapshot: &Path, target: &Path) -> Result<Receipt, Box<dyn Error>> {
+    // The snapshot API checks source/snapshot and snapshot/target. Check the
+    // third pair before the first copy so restore cannot modify the source.
+    if target.exists() && (!target.is_dir() || target.read_dir()?.next().is_some()) {
+        return Err("restore target must be empty".into());
+    }
+    let source_path = source.canonicalize()?;
+    let target_path = if target.exists() {
+        target.canonicalize()?
+    } else {
+        let name = target
+            .file_name()
+            .ok_or("expected a restore directory name")?;
+        let parent = target
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        parent.canonicalize()?.join(name)
+    };
+    if target_path.starts_with(&source_path) || source_path.starts_with(&target_path) {
+        return Err("source and restore directories overlap".into());
+    }
+
+    let started = Instant::now();
+    let manifest =
+        Cassie::create_snapshot_from_data_dir(source, snapshot, CassieSnapshotOptions::default())?;
+    let snapshot_ms = started.elapsed().as_millis();
+    let started = Instant::now();
+    let restored = Cassie::restore_snapshot(snapshot, target)?;
+    let restore_ms = started.elapsed().as_millis();
+    if restored != manifest {
+        return Err("restored manifest differs from the snapshot".into());
+    }
+    Ok(Receipt {
+        architecture: std::env::consts::ARCH,
+        snapshot_ms,
+        restore_ms,
+        manifest,
+    })
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let paths: Vec<_> = std::env::args_os().skip(1).collect();
+    let [source, snapshot, target] = paths.as_slice() else {
+        return Err("usage: offline_snapshot <source> <snapshot> <restore>".into());
+    };
+    let receipt = rehearse(Path::new(source), Path::new(snapshot), Path::new(target))?;
+    println!("{}", serde_json::to_string_pretty(&receipt)?);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::rehearse;
@@ -13,8 +79,9 @@ mod tests {
     }
 
     fn open(path: &Path) -> Cassie {
-        let engine = Cassie::new_local_with_data_dir_and_config(path, CassieRuntimeConfig::default())
-            .expect("open local storage");
+        let engine =
+            Cassie::new_local_with_data_dir_and_config(path, CassieRuntimeConfig::default())
+                .expect("open local storage");
         engine.startup().expect("start engine");
         engine
     }
@@ -44,7 +111,13 @@ mod tests {
         let receipt = rehearse(&source, &snapshot, &target).unwrap();
         let restored = open(&target);
         let session = restored.create_session("tester", None);
-        let result = restored.execute_sql(&session, "SELECT score FROM orders WHERE score = 10", vec![]).unwrap();
+        let result = restored
+            .execute_sql(
+                &session,
+                "SELECT score FROM orders WHERE score = 10",
+                vec![],
+            )
+            .unwrap();
 
         // Assert
         assert_eq!(result.rows(), &[vec![cassie::types::Value::Int64(10)]]);

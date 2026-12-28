@@ -1,7 +1,9 @@
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-use cassie_bench_support::performance_benchmarks::validate_complete_benchmark_suite;
+use cassie_bench_support::performance_benchmarks::{
+    validate_capacity_suite, validate_complete_benchmark_suite,
+};
 use cassie_bench_support::registry::{registered_targets, validate_cargo_metadata};
 use serde_json::json;
 
@@ -37,12 +39,16 @@ fn run() -> Result<(), String> {
                 json!({"ok": true, "registered_targets": registered_targets().len()})
             );
         }
-        "validate" => {
+        "validate" | "validate-capacity" => {
             let path = args.next().ok_or_else(usage)?;
             if args.next().is_some() {
                 return Err(usage());
             }
-            validate_complete_benchmark_suite(Path::new(&path))?;
+            if command == "validate-capacity" {
+                validate_capacity_suite(Path::new(&path))?;
+            } else {
+                validate_complete_benchmark_suite(Path::new(&path))?;
+            }
             println!("{}", json!({"ok": true}));
         }
         _ => return Err(usage()),
@@ -51,7 +57,7 @@ fn run() -> Result<(), String> {
 }
 
 fn usage() -> String {
-    "usage: cassie-bench registry | check | validate <stress-output-directory>".to_owned()
+    "usage: cassie-bench registry | check | validate <stress-output-directory> | validate-capacity <stress-output-directory>".to_owned()
 }
 
 fn main() -> ExitCode {

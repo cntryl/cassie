@@ -28,14 +28,17 @@ mod retention;
 mod runtime;
 use retention::{enforce_retention, retention_accounting, retention_pending};
 use runtime::{
-    backlog_growth, backlog_is_stable, bracket_ingest_rate, current_fallback_scans,
-    infer_limiting_resource, percentile_us, producer_loop, run_paced_window, start_maintenance,
-    start_readers, start_sampler, value_text, verify_final_mixed_state, wait_for_duration,
-    wait_for_writer_drain, writer_loop, FinalStateEvidence, MixedWindow,
+    bracket_ingest_rate, current_fallback_scans, infer_limiting_resource, percentile_us,
+    producer_loop, run_paced_window, start_maintenance, start_readers, start_sampler, value_text,
+    verify_final_mixed_state, wait_for_duration, wait_for_writer_drain, writer_loop,
+    FinalStateEvidence, MixedWindow,
 };
 #[path = "workers_mixed.rs"]
 mod mixed;
 use mixed::run_mixed_window;
+#[path = "window.rs"]
+mod window;
+use window::WindowBacklog;
 
 const READER_COUNT: usize = 4;
 const PAGE_ROWS: usize = 128;
@@ -59,7 +62,9 @@ pub struct ScenarioReport {
     pub window_offered_events: u64,
     pub window_acknowledged_events: u64,
     pub peak_backlog_events: u64,
+    pub backlog_events_at_window_start: u64,
     pub backlog_events_at_window_end: u64,
+    pub window_sample_range: std::ops::Range<usize>,
     pub backlog_growth_events: i64,
     pub backlog_stable: bool,
     pub sustainable_rate: u64,
@@ -67,6 +72,8 @@ pub struct ScenarioReport {
     pub reader_queries: u64,
     pub reader_p50_us: f64,
     pub reader_p95_us: f64,
+    pub reader_baseline_p95_us: Option<f64>,
+    pub mixed_to_reader_p95_ratio: Option<f64>,
     #[serde(flatten)]
     pub maintenance: MaintenanceFlags,
     pub fallback_scans: u64,
@@ -514,10 +521,6 @@ pub fn run_scenario(
             sustainable_rate.is_some_and(|rate| rate > 0),
             "mixed profile requires a nonzero sustainable ingest-only bracket"
         );
-        assert!(
-            reader_baseline_p95.is_some_and(|p95| p95 > 0.0),
-            "mixed profile requires a measured reader-only p95 baseline"
-        );
     }
     let mut run = ScenarioRun::start(&fixture, kind);
     let outcome = run.execute(&fixture, kind, duration, sustainable_rate);
@@ -545,6 +548,7 @@ struct WindowCounters {
     acknowledged: u64,
     reader_samples: usize,
     writer_samples: usize,
+    sampler_ticks: usize,
     backlog: u64,
 }
 
@@ -552,6 +556,7 @@ impl WindowCounters {
     fn capture(shared: &SharedMetrics) -> Self {
         // Read completions first. A concurrent offer can be pending at the
         // boundary, but its acknowledgement cannot precede its offer.
+        let samples = shared.samples.lock().expect("sample vector mutex");
         let acknowledged = shared.acknowledged_events.load(Ordering::Acquire);
         Self {
             scheduled: shared.scheduled_events.load(Ordering::Acquire),
@@ -567,6 +572,7 @@ impl WindowCounters {
                 .lock()
                 .expect("writer latency mutex")
                 .len(),
+            sampler_ticks: samples.len(),
             backlog: shared.steady_backlog(),
         }
     }
@@ -760,7 +766,6 @@ impl ScenarioRun {
         outcome: ScenarioOutcome,
         fallback_scans: u64,
     ) -> ScenarioReport {
-        let backlog_at_window_end = outcome.window.after.backlog;
         let final_state = verify_final_mixed_state(
             fixture,
             &self.shared,
@@ -790,7 +795,6 @@ impl ScenarioRun {
                 elapsed,
                 reader_baseline_p95,
                 outcome,
-                backlog_events_at_window_end: backlog_at_window_end,
                 final_state,
                 pending_retention,
                 rollup_refresh_completed,
@@ -804,7 +808,6 @@ struct ReportInput {
     elapsed: Duration,
     reader_baseline_p95: Option<f64>,
     outcome: ScenarioOutcome,
-    backlog_events_at_window_end: u64,
     final_state: FinalStateEvidence,
     pending_retention: bool,
     rollup_refresh_completed: bool,
@@ -816,7 +819,6 @@ fn build_report(shared: &SharedMetrics, input: ReportInput) -> ScenarioReport {
         elapsed,
         reader_baseline_p95,
         outcome,
-        backlog_events_at_window_end,
         final_state,
         pending_retention,
         rollup_refresh_completed,
@@ -829,7 +831,25 @@ fn build_report(shared: &SharedMetrics, input: ReportInput) -> ScenarioReport {
         window.checked_writer_counts(offered_events, acknowledged_events);
     let samples = shared.samples.lock().expect("sample vector mutex").clone();
     let latencies = capture_window_latencies(shared, window);
-    let backlog_stable = backlog_is_stable(kind, backlog_events_at_window_end, &samples);
+    let backlog_events_at_window_end = window.after.backlog;
+    let window_sample_range = window.before.sampler_ticks..window.after.sampler_ticks;
+    let window_samples = samples[window_sample_range.clone()]
+        .iter()
+        .map(|sample| sample.backlog_events)
+        .collect::<Vec<_>>();
+    let tail_seconds = usize::try_from(model::scaled_seconds(60)).expect("tail seconds fit usize");
+    let backlog = WindowBacklog::measure(
+        window.before.backlog,
+        backlog_events_at_window_end,
+        &window_samples,
+        tail_seconds,
+        u64::try_from(model::WRITER_BATCH_EVENTS).expect("batch size fits u64"),
+    );
+    let backlog_stable = if matches!(kind, RunKind::Mixed) {
+        backlog.stable
+    } else {
+        backlog_events_at_window_end == 0
+    };
     let writer_rate = writer_rate(window_acknowledged_events, elapsed);
     let peak_backlog_events = shared.peak_backlog_events.load(Ordering::Acquire);
     let sampled_peak_rss_bytes = sampled_peak_rss_bytes(&samples);
@@ -865,14 +885,19 @@ fn build_report(shared: &SharedMetrics, input: ReportInput) -> ScenarioReport {
         window_offered_events,
         window_acknowledged_events,
         peak_backlog_events,
+        backlog_events_at_window_start: window.before.backlog,
         backlog_events_at_window_end,
-        backlog_growth_events: backlog_growth(&samples),
+        window_sample_range,
+        backlog_growth_events: backlog.growth,
         backlog_stable,
         sustainable_rate: outcome.sustainable_rate,
         target_writer_rate: outcome.target_writer_rate,
         reader_queries: latencies.reader_queries,
         reader_p50_us: latencies.reader_p50_us,
         reader_p95_us: latencies.reader_p95_us,
+        reader_baseline_p95_us: reader_baseline_p95,
+        mixed_to_reader_p95_ratio: reader_baseline_p95
+            .map(|baseline| latencies.reader_p95_us / baseline),
         maintenance: MaintenanceFlags {
             rollup_debt: final_state.rollup_debt,
             rollup_refresh_completed,

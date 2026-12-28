@@ -332,6 +332,11 @@ records.
   for `workstation-apple-m5-arm64-apfs` and the selected native Linux amd64 and
   arm64 profiles. Use three comparable native runs and a holdout to establish
   sustainable load, admission, cancellation and disk growth thresholds.
+  Set `CASSIE_BENCH_SOAK_DURATION_SECONDS=7200` for the capacity campaign.
+  Run `cargo run --locked -p cassie-bench-support --bin cassie-bench -- validate-capacity <stress-root>`
+  on each bundle. This adds the two-hour configured and observed duration
+  checks to the complete-suite validator. Record the predeclared holdout and
+  compare matched runs separately.
 - Follow [Cross-Architecture Release Rehearsal](cross-architecture-rehearsal.md)
   for startup, health, snapshot, restore to a fresh path, rebuild, repair,
   interruption and restart on each release architecture. Record elapsed

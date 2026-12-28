@@ -106,7 +106,12 @@ The report keeps scenario-wide offered and acknowledged totals for drain
 accounting. The measured window has separate event deltas and reader and
 writer latency samples captured at its start and end. Bracket attempts and
 post-window drain are excluded from those measurements. The sampler retains
-scenario-wide samples, including backlog and peak RSS.
+scenario-wide samples, including backlog and peak RSS. The half-open
+`window_sample_range` selects the ticks inside the measured interval. Steady
+growth uses the two boundary counts, excluding the correction burst. A later
+drain cannot erase growth inside the window. The mixed report includes the
+reader-only p95 and the ratio whenever that baseline was measured. A pinned
+smoke or product run leaves both values absent.
 
 Clean smoke run (20,000 seed events, 16 devices, 5% time scale, loaded machine, so
 all rates are not-quiet and decide nothing): `correctness verdict: PASS`. The run

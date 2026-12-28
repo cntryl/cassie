@@ -93,7 +93,6 @@ pub fn run() {
             };
             if smoke_mixed_rate.is_some() {
                 sustainable_rate = smoke_mixed_rate;
-                reader_baseline_p95 = Some(1.0e12);
             }
             for kind in RunKind::ALL {
                 if smoke_mixed_rate.is_some() && !matches!(kind, RunKind::Mixed) {
@@ -103,6 +102,12 @@ pub fn run() {
                     .is_ok_and(|only_kind| only_kind != kind.slug())
                 {
                     continue;
+                }
+                if matches!(kind, RunKind::Mixed) && smoke_mixed_rate.is_none() {
+                    assert!(
+                        reader_baseline_p95.is_some_and(|p95| p95 > 0.0),
+                        "mixed profile requires a measured reader-only p95 baseline"
+                    );
                 }
                 let report = run_scenario_spec(
                     &mut runner,

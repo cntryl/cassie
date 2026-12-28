@@ -399,6 +399,7 @@ pub(super) fn start_sampler(shared: Arc<SharedMetrics>) -> JoinHandle<()> {
         let mut previous = Counters::capture(&shared);
         loop {
             thread::sleep(Duration::from_secs(1));
+            let mut samples = shared.samples.lock().expect("sample vector mutex");
             let now = Counters::capture(&shared);
             let sample = SecondSample {
                 elapsed_seconds: started.elapsed().as_secs(),
@@ -412,11 +413,7 @@ pub(super) fn start_sampler(shared: Arc<SharedMetrics>) -> JoinHandle<()> {
                 reader_queries: now.reader_queries,
                 sampled_rss_bytes: crate::workload::evidence::process_rss_bytes(),
             };
-            shared
-                .samples
-                .lock()
-                .expect("sample vector mutex")
-                .push(sample);
+            samples.push(sample);
             previous = now;
             if !shared.running.load(Ordering::Acquire) {
                 break;
@@ -787,44 +784,6 @@ pub(super) fn infer_limiting_resource(
         return "writer_backlog_at_window_end".to_owned();
     }
     "no_limit_observed_in_profile".to_owned()
-}
-
-pub(super) fn backlog_growth(samples: &[SecondSample]) -> i64 {
-    let mut samples = samples.iter().collect::<Vec<_>>();
-    samples.sort_by_key(|sample| sample.elapsed_seconds);
-    match (samples.first(), samples.last()) {
-        (Some(first), Some(last)) => {
-            i64::try_from(last.backlog_events).unwrap_or(i64::MAX)
-                - i64::try_from(first.backlog_events).unwrap_or(i64::MAX)
-        }
-        _ => 0,
-    }
-}
-
-pub(super) fn backlog_is_stable(
-    kind: RunKind,
-    backlog_at_end: u64,
-    samples: &[SecondSample],
-) -> bool {
-    if !matches!(kind, RunKind::Mixed) {
-        return backlog_at_end == 0;
-    }
-    let tail = samples
-        .iter()
-        .filter(|sample| {
-            (model::scaled_seconds(540)..=model::scaled_seconds(model::MIXED_SECONDS))
-                .contains(&sample.elapsed_seconds)
-        })
-        .collect::<Vec<_>>();
-    let (Some(minimum), Some(maximum)) = (
-        tail.iter().map(|sample| sample.backlog_events).min(),
-        tail.iter().map(|sample| sample.backlog_events).max(),
-    ) else {
-        return false;
-    };
-    backlog_at_end <= u64::try_from(model::WRITER_BATCH_EVENTS * 2).unwrap_or(u64::MAX)
-        && maximum.saturating_sub(minimum)
-            <= u64::try_from(model::WRITER_BATCH_EVENTS * 4).unwrap_or(u64::MAX)
 }
 
 pub(super) fn percentile_us(latencies_ns: &[u128], percentile_basis_points: u32) -> f64 {

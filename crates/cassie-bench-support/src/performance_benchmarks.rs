@@ -242,6 +242,15 @@ pub fn validate_complete_benchmark_artifacts(
     performance_benchmark_samples::validate_complete_benchmark_artifacts(manifest, artifacts)
 }
 
+/// Checks the complete suite and the two-hour Tier 6 capacity requirement.
+///
+/// # Errors
+///
+/// Returns the first invalid owner, scenario or duration.
+pub fn validate_capacity_suite(stress_root: &std::path::Path) -> Result<(), String> {
+    performance_benchmark_samples::validate_capacity_suite(stress_root)
+}
+
 /// # Errors
 ///
 /// Returns an error when canonical owner artifacts are missing or violate the suite manifest.

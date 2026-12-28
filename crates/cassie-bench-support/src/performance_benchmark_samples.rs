@@ -202,6 +202,14 @@ pub fn expected_complete_benchmark_manifest() -> Result<BenchmarkSuiteManifest, 
 }
 
 pub fn validate_complete_benchmark_suite(stress_root: &Path) -> Result<(), String> {
+    validate_suite(stress_root, false)
+}
+
+pub(super) fn validate_capacity_suite(stress_root: &Path) -> Result<(), String> {
+    validate_suite(stress_root, true)
+}
+
+fn validate_suite(stress_root: &Path, capacity: bool) -> Result<(), String> {
     if stress_root.file_name().and_then(std::ffi::OsStr::to_str) == Some("diagnostic") {
         return Err("diagnostic benchmark paths cannot satisfy the complete suite".to_string());
     }
@@ -236,12 +244,41 @@ pub fn validate_complete_benchmark_suite(stress_root: &Path) -> Result<(), Strin
             artifacts.insert(owner, artifact);
         }
     }
-    validate_complete_benchmark_artifacts(&manifest, &artifacts)
+    validate_artifacts(&manifest, &artifacts, capacity)
+}
+
+fn validate_capacity_duration(owner: &str, artifact: &serde_json::Value) -> Result<(), String> {
+    let seconds = require_f64_metadata(&artifact["metadata"], "soak_total_duration_seconds")?;
+    if seconds < 7_200.0 {
+        return Err(format!(
+            "capacity owner {owner} requires 7200 configured soak seconds"
+        ));
+    }
+    let summaries = artifact["summaries"]
+        .as_array()
+        .ok_or("missing capacity summaries")?;
+    for summary in summaries {
+        let scenario = required_metadata_string(&summary["metadata"], "scenario_id")?;
+        if summary["total_wall_clock_ns"].as_u64().unwrap_or_default() < 7_200_000_000_000 {
+            return Err(format!(
+                "capacity scenario {scenario} requires 7200 measured seconds"
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub fn validate_complete_benchmark_artifacts(
     manifest: &BenchmarkSuiteManifest,
     artifacts: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    validate_artifacts(manifest, artifacts, false)
+}
+
+fn validate_artifacts(
+    manifest: &BenchmarkSuiteManifest,
+    artifacts: &BTreeMap<String, String>,
+    capacity: bool,
 ) -> Result<(), String> {
     let expected_owners = manifest.keys().map(String::as_str).collect::<BTreeSet<_>>();
     let actual_owners = artifacts
@@ -279,6 +316,9 @@ pub fn validate_complete_benchmark_artifacts(
             .map_err(|error| format!("invalid benchmark artifact for {owner}: {error}"))?;
         let (identity, elapsed_ns) =
             validate_complete_owner_artifact(owner, owner_manifest, &artifact)?;
+        if capacity && owner_manifest.tier == 6 {
+            validate_capacity_duration(owner, &artifact)?;
+        }
         if let Some(expected) = &expected_identity {
             validate_suite_identity(expected, &identity, owner)?;
         } else {

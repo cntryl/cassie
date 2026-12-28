@@ -52,6 +52,21 @@ Exercise snapshot and restore to a new directory using the documented
 the restored directory and verify row results, indexes, projections, catalog state, and the
 absence of partial sidecars before serving traffic.
 
+Stop the writer and wait for container exit. From the exact release checkout,
+run the offline example against the three sibling host directories.
+
+```sh
+cargo run --locked --release -p cassie --example offline_snapshot -- \
+  "$DATA_DIR/midge" "$SNAPSHOT_DIR" "$RESTORE_DIR" > "$DATA_DIR/offline-receipt.json"
+```
+
+Keep the receipt with the source revision, toolchain and release image digest.
+It records the architecture, both elapsed times and the validated manifest.
+Start the same image with `CASSIE_STORAGE_PATH=/data/restore`. Compare the
+source checkpoint, projection root, row results, indexes and catalog with the
+original service. The pgwire database-image round trip is a separate logical
+control. Its exclusions are documented in [Snapshot And Restore](snapshot-restore.md).
+
 Exercise rebuild and repair using the documented [Projection Repair Runbook](projection-repair-runbook.md):
 
 1. Capture `VERIFY PROJECTION ... MODE full` and the pre-repair integrity report.

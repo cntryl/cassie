@@ -113,3 +113,45 @@ fn should_bypass_finished_input_retention_given_a_disabled_shared_cap() {
         assert_eq!(metrics["hits"], 0);
     }
 }
+
+/// Refs #1875. Cached pages still feed the current WHERE and aggregate.
+#[test]
+fn should_recompute_a_filtered_sum_given_multiple_finished_heap_pages() {
+    // Arrange
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.shared_query_memory_budget_bytes = NonZeroUsize::new(64 * 1024 * 1024);
+    config.limits.parallel_aggregation_workers = 1;
+    config.limits.execution_result_cache_enabled =
+        crate::config::ExecutionResultCacheEnabled::disabled();
+    let cassie = Cassie::new_in_memory_with_config(config).unwrap();
+    cassie.startup().unwrap();
+    let session = cassie.create_session("root", None);
+    for sql in [
+        "CREATE TABLE sales (id INT PRIMARY KEY, day_id INT, net_cents BIGINT) USING heap",
+        "INSERT INTO sales SELECT x, x, x FROM generate_series(1, 513) s(x)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).unwrap();
+    }
+    let query = |upper: usize| {
+        let sql = format!(
+            "SELECT SUM(net_cents), COUNT(*) FROM sales WHERE day_id BETWEEN 1 AND {upper}"
+        );
+        cassie.execute_sql(&session, &sql, vec![]).unwrap().rows().to_vec()
+    };
+    let direct = query(256);
+    cassie.enable_finished_heap_inputs_for_diagnostics();
+
+    // Act
+    let first = query(256);
+    let second = query(256);
+    let warm = query(513);
+
+    // Assert
+    assert_eq!(direct, [vec![Value::Int64(32_896), Value::Int64(256)]]);
+    assert_eq!(first, direct);
+    assert_eq!(second, direct);
+    assert_eq!(warm, [vec![Value::Int64(131_841), Value::Int64(513)]]);
+    let metrics = cassie.runtime.finished_inputs.metrics();
+    assert_eq!(metrics["hits"], 1);
+    assert!(metrics["retained_bytes"].as_u64().unwrap() > 0);
+}

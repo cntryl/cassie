@@ -121,9 +121,9 @@ fn should_keep_aggregate_state_private_to_each_concurrent_execution() {
 fn should_discard_a_descriptor_after_editing_the_last_shared_plan_owner() {
     // Arrange
     let (cassie, session) = ledger();
-    let mut physical = plan(&cassie, &session, LEDGER);
+    let mut physical = plan(&cassie, &session, COUNT);
     let old = run(&cassie, &session, &physical).expect("prepare");
-    let replacement = plan(&cassie, &session, COUNT);
+    let replacement = plan(&cassie, &session, &format!("{COUNT} AND a.kind = 'asset'"));
     take_preparations();
 
     // Act
@@ -131,8 +131,8 @@ fn should_discard_a_descriptor_after_editing_the_last_shared_plan_owner() {
     let changed = run(&cassie, &session, &physical).expect("edited query");
 
     // Assert
-    assert_eq!(old, [Value::Int64(500), Value::Int64(200), Value::Int64(2)]);
-    assert_eq!(changed, [Value::Int64(5)]);
+    assert_eq!(old, [Value::Int64(5)]);
+    assert_eq!(changed, [Value::Int64(2)]);
     assert_eq!(take_preparations(), 1);
 }
 

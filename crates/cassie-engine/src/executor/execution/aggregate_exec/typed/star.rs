@@ -36,6 +36,7 @@ use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
 mod fold;
 use fold::{filter, fold, qualify};
+mod executable;
 pub(super) mod pull;
 
 #[cfg(test)]
@@ -51,8 +52,8 @@ pub(super) fn take_preparations() -> usize {
 /// Wider joins stay on the general executor.
 const MAX_RELATIONS: usize = 4;
 
-struct Relation<'p> {
-    collection: &'p str,
+struct Relation {
+    collection: String,
     /// The row qualifier the binder gave this relation's column references.
     qualifier: String,
     schema: cassie_catalog::CollectionSchema,
@@ -62,14 +63,14 @@ struct Relation<'p> {
     filter: Vec<Expr>,
 }
 
-impl Relation<'_> {
+impl Relation {
     fn canonical(&self, field: &str) -> String {
         format!("{}.{field}", self.qualifier)
     }
 
     fn record_scan(&self, env: &SourceExecutionEnv<'_>, rows: usize) {
         env.cassie.runtime.record_read_path_collection_scan(
-            self.collection,
+            &self.collection,
             self.fields.len(),
             rows,
         );
@@ -99,30 +100,38 @@ struct Edge {
 
 enum Output {
     Aggregate(usize),
-    Expression { expr: Expr, name: String },
+    Expression { expr: Expr, name: ColumnName },
+}
+
+struct Definition {
+    function: String,
+    name: ColumnName,
+    filter: Option<Expr>,
+    expression: Option<Expr>,
 }
 
 /// The planned inner-join chain: relations, probe edges and pushed-down filters.
-pub(super) struct StarJoin<'p> {
-    relations: Vec<Relation<'p>>,
+pub(super) struct StarJoin {
+    relations: Vec<Relation>,
     edges: Vec<Edge>,
     joined_filter: Vec<Expr>,
     /// The settings of each searched column, by its canonical name.
     search: Option<SearchContext>,
 }
 
-struct Star<'p> {
-    join: StarJoin<'p>,
-    specs: Vec<Spec>,
+struct Star {
+    join: StarJoin,
+    specs: Vec<Definition>,
     /// Specs whose finished values an output expression reads by signature.
     hidden: Vec<usize>,
     outputs: Vec<Output>,
-    _memory: cassie_runtime::controls::QueryMemoryReservation,
+    inputs: Option<super::shared::Inputs>,
 }
 
 pub(in crate::executor::execution) fn try_execute(
     env: &SourceExecutionEnv<'_>,
     plan: &LogicalPlan,
+    owner: Option<&Arc<crate::planner::physical::PhysicalPlan>>,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     if env.session.is_none()
         || !eligible(plan)
@@ -138,22 +147,13 @@ pub(in crate::executor::execution) fn try_execute(
     {
         return Ok(None);
     }
-    let Some(mut star) = Star::plan(env, plan)? else {
-        return Ok(None);
-    };
-    if !star.join.reads_statement_snapshot(env)? {
-        return Ok(None);
-    }
-    star.join.search = star.search_settings(env)?;
-    check_controls(env.controls)?;
-    let selected = crate::executor::execution::source::selective_first_relation_rows(env, plan)?;
-    star.execute(env, selected.as_ref())
+    executable::execute(env, plan, owner)
 }
 
-impl<'p> StarJoin<'p> {
+impl StarJoin {
     /// Plans `plan.source` as a star join with its WHERE conjuncts pushed down,
     /// or `None` when the source or a conjunct is outside the shape.
-    pub(super) fn plan(env: &SourceExecutionEnv<'_>, plan: &'p LogicalPlan) -> Option<Self> {
+    pub(super) fn plan(env: &SourceExecutionEnv<'_>, plan: &LogicalPlan) -> Option<Self> {
         if input_calls_routine_subquery(plan, env.user_functions) {
             return None;
         }
@@ -182,6 +182,14 @@ impl<'p> StarJoin<'p> {
                 }
             }
         }
+        for relation in &mut join.relations[1..] {
+            if relation.filter.len() > 1 {
+                let terms = std::mem::take(&mut relation.filter);
+                relation
+                    .filter
+                    .push(terms.into_iter().reduce(and).expect("terms"));
+            }
+        }
         Some(join)
     }
 
@@ -192,7 +200,9 @@ impl<'p> StarJoin<'p> {
     ) -> Result<bool, QueryError> {
         statement_snapshot::covers(
             env,
-            self.relations.iter().map(|relation| relation.collection),
+            self.relations
+                .iter()
+                .map(|relation| relation.collection.as_str()),
         )
     }
 
@@ -369,7 +379,7 @@ impl<'p> StarJoin<'p> {
             let Some(stream) = TypedScanStream::open(
                 env.cassie,
                 env.session,
-                relation.collection,
+                &relation.collection,
                 &relation.fields,
                 env.controls,
             )?
@@ -480,25 +490,23 @@ fn read_selected(
     Ok(Some(batches))
 }
 
-impl<'p> Star<'p> {
+impl Star {
     fn plan(
         env: &SourceExecutionEnv<'_>,
-        plan: &'p LogicalPlan,
-    ) -> Result<Option<Self>, QueryError> {
+        plan: &LogicalPlan,
+    ) -> Result<Option<(Self, cassie_runtime::controls::QueryMemoryReservation)>, QueryError> {
         #[cfg(test)]
         PREPARES.with(|count| count.set(count.get() + 1));
         let Some(join) = StarJoin::plan(env, plan) else {
             return Ok(None);
         };
-        let memory = env
-            .controls
-            .reserve_query_memory(mul(plan.projection.len(), add(size_of::<Spec>(), 256)?)?)?;
+        let memory = reserve_specs(env, plan)?;
         let mut star = Self {
             join,
             specs: Vec::new(),
             hidden: Vec::new(),
             outputs: Vec::new(),
-            _memory: memory,
+            inputs: None,
         };
         let types = star.join.types();
         for item in &plan.projection {
@@ -506,7 +514,7 @@ impl<'p> Star<'p> {
                 return Ok(None);
             }
         }
-        Ok(Some(star))
+        Ok(Some((star, memory)))
     }
 
     /// The settings of the columns that the filters and the aggregates search:
@@ -537,7 +545,7 @@ impl<'p> Star<'p> {
             }
             let references = names.iter().collect::<Vec<_>>();
             let statistics = searched.needs_statistics();
-            let context = stored_table_context(env, relation.collection, &references, statistics)?;
+            let context = stored_table_context(env, &relation.collection, &references, statistics)?;
             let context = Arc::new(context);
             settings.extend(names.into_iter().map(|name| (name, Arc::clone(&context))));
         }
@@ -614,7 +622,10 @@ impl<'p> Star<'p> {
             _ => false,
         });
         if reads_only_aggregates {
-            self.outputs.push(Output::Expression { expr: outer, name });
+            self.outputs.push(Output::Expression {
+                expr: outer,
+                name: name.into(),
+            });
         }
         reads_only_aggregates
     }
@@ -625,7 +636,7 @@ impl<'p> Star<'p> {
         function: &FunctionCall,
         name: String,
         types: &crate::types::Schema,
-    ) -> Option<Spec> {
+    ) -> Option<Definition> {
         if function.is_distinct() || !function.order_by.is_empty() {
             return None;
         }
@@ -644,35 +655,55 @@ impl<'p> Star<'p> {
             None
         } else {
             let (expression, _) = self.join.canonical(argument)?;
+            let binding = crate::executor::plan_work::Work::start();
             let data_type = crate::sql::binder::infer_expr_type(
                 &expression,
                 types,
                 env.user_functions,
                 env.parameter_type_oids,
             )?;
+            binding.finish("expression", "bound", 0);
             if !input_supported(&state, &data_type) {
                 return None;
             }
             Some(expression)
         };
-        Some(Spec {
-            column: None,
-            name,
-            state,
-            merge_safe: false,
-            distinct: None,
+        Some(Definition {
+            function: function.name.clone(),
+            name: name.into(),
             filter,
             expression,
         })
     }
 
+    fn bind(&self) -> Vec<Spec<&Expr>> {
+        self.specs
+            .iter()
+            .map(|spec| Spec {
+                column: None,
+                name: String::new(),
+                state: State::new(&spec.function).expect("validated aggregate"),
+                distinct: None,
+                merge_safe: false,
+                filter: spec.filter.as_ref(),
+                expression: spec.expression.as_ref(),
+            })
+            .collect()
+    }
+
     fn execute(
-        mut self,
+        &self,
         env: &SourceExecutionEnv<'_>,
         selected: Option<&SelectedRows>,
     ) -> Result<Option<Vec<BatchRow>>, QueryError> {
-        let specs = &mut self.specs;
-        let inputs = super::shared::Inputs::prepare(specs, env.controls);
+        let mut specs = self.bind();
+        let ordinary;
+        let inputs = if let Some(inputs) = &self.inputs {
+            inputs
+        } else {
+            ordinary = super::shared::Inputs::prepare(&specs, env.controls);
+            &ordinary
+        };
         let scope = predicate::Scope {
             params: env.params,
             session: env.session,
@@ -680,15 +711,19 @@ impl<'p> Star<'p> {
             search: self.join.search.as_ref(),
         };
         let served = self.join.run(env, selected, false, false, &mut |batch| {
-            inputs.consume(specs, batch, scope, env.controls)
+            inputs.consume(&mut specs, batch, scope, env.controls)
         })?;
         if !served {
             return Ok(None);
         }
-        self.finish(env).map(Some)
+        self.finish(env, specs).map(Some)
     }
 
-    fn finish(self, env: &SourceExecutionEnv<'_>) -> Result<Vec<BatchRow>, QueryError> {
+    fn finish(
+        &self,
+        env: &SourceExecutionEnv<'_>,
+        specs: Vec<Spec<&Expr>>,
+    ) -> Result<Vec<BatchRow>, QueryError> {
         if env.controls.max_result_rows == 0 {
             return Err(cassie_runtime::CassieError::ResourceLimit(
                 "query result row limit exceeded".to_owned(),
@@ -697,8 +732,8 @@ impl<'p> Star<'p> {
         }
         let mut names = Vec::with_capacity(self.specs.len());
         let mut values = Vec::with_capacity(self.specs.len());
-        for spec in self.specs {
-            names.push(ColumnName::from(spec.name));
+        for (template, spec) in self.specs.iter().zip(specs) {
+            names.push(template.name.clone());
             values.push(spec.state.finish()?);
         }
         let hidden = BatchRow::from_projected_values(
@@ -708,20 +743,20 @@ impl<'p> Star<'p> {
                 .collect(),
         );
         let mut entries = Vec::with_capacity(self.outputs.len());
-        for output in self.outputs {
+        for output in &self.outputs {
             entries.push(match output {
-                Output::Aggregate(index) => (names[index].clone(), values[index].clone()),
+                Output::Aggregate(index) => (names[*index].clone(), values[*index].clone()),
                 Output::Expression { expr, name } => {
                     let value = crate::executor::filter::evaluate_expr_value(
                         &hidden,
-                        &expr,
+                        expr,
                         env.params,
                         None,
                         env.user_functions,
                         env.session,
                         None,
                     )?;
-                    (name.into(), value)
+                    (name.clone(), value)
                 }
             });
         }
@@ -747,11 +782,20 @@ impl<'p> Star<'p> {
     }
 }
 
+fn reserve_specs(
+    env: &SourceExecutionEnv<'_>,
+    plan: &LogicalPlan,
+) -> Result<cassie_runtime::controls::QueryMemoryReservation, QueryError> {
+    Ok(env
+        .controls
+        .reserve_query_memory(mul(plan.projection.len(), add(size_of::<Spec>(), 256)?)?)?)
+}
+
 /// The inner-join chain's relations in source order and each join's condition.
 fn relations<'p>(
     env: &SourceExecutionEnv<'_>,
     source: &'p QuerySource,
-) -> Option<(Vec<Relation<'p>>, Vec<&'p Expr>)> {
+) -> Option<(Vec<Relation>, Vec<&'p Expr>)> {
     let mut joins = Vec::new();
     let mut first = source;
     while let QuerySource::Join {
@@ -770,7 +814,7 @@ fn relations<'p>(
         first = left;
     }
     joins.reverse();
-    let mut relations: Vec<Relation<'p>> = Vec::with_capacity(joins.len() + 1);
+    let mut relations: Vec<Relation> = Vec::with_capacity(joins.len() + 1);
     for source in std::iter::once(first).chain(joins.iter().map(|(right, _)| *right)) {
         let (collection, qualifier) = match source {
             QuerySource::Collection(name) => {
@@ -804,7 +848,7 @@ fn relations<'p>(
             return None;
         }
         relations.push(Relation {
-            collection,
+            collection: collection.to_owned(),
             qualifier,
             schema: env.cassie.catalog.get_schema(collection)?,
             fields: Vec::new(),
@@ -824,10 +868,10 @@ struct Dimension {
 fn load(
     env: &SourceExecutionEnv<'_>,
     stream: &mut TypedScanStream<'_>,
-    relation: &Relation<'_>,
+    relation: &Relation,
     search: Option<&SearchContext>,
 ) -> Result<Dimension, QueryError> {
-    let predicate = conjunction(&relation.filter);
+    let predicate = relation.filter.first();
     let runtime = &env.cassie.runtime;
     let cache = &runtime.finished_inputs;
     let version = if runtime.can_retain_inputs(env.controls) {
@@ -838,7 +882,7 @@ fn load(
     if let Some(key) = version {
         if let Some(input) = cache.lookup(key, stream.input_schema(), env.controls)? {
             let batch = qualify(env, input.batch(), relation)?;
-            let batch = filter(env, batch, predicate.as_ref(), search)?;
+            let batch = filter(env, batch, predicate, search)?;
             return Ok(Dimension {
                 batch,
                 _input: Some(input),
@@ -857,7 +901,7 @@ fn load(
         }
         rows += batch.len();
         let batch = qualify(env, &batch, relation)?;
-        let batch = filter(env, batch, predicate.as_ref(), search)?;
+        let batch = filter(env, batch, predicate, search)?;
         if batch.len() > 0 {
             parts.push(batch);
         }
@@ -887,11 +931,15 @@ fn load(
 }
 
 fn conjunction(terms: &[Expr]) -> Option<Expr> {
-    terms.iter().cloned().reduce(|left, right| Expr::Binary {
+    terms.iter().cloned().reduce(and)
+}
+
+fn and(left: Expr, right: Expr) -> Expr {
+    Expr::Binary {
         left: Box::new(left),
         op: BinaryOp::And,
         right: Box::new(right),
-    })
+    }
 }
 
 fn rename(expr: &Expr, names: &HashMap<String, String>) -> Expr {

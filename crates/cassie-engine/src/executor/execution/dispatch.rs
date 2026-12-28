@@ -162,15 +162,29 @@ pub(super) fn execute_physical_plan(
         &[],
         controls,
     );
-    execute_physical_plan_with_parameter_oids(&env, physical, cte_context)
+    execute_plan_with_physical(
+        &env,
+        Some(physical),
+        &physical.logical,
+        cte_context,
+        None,
+        None,
+    )
 }
 
 pub(super) fn execute_physical_plan_with_parameter_oids(
     env: &PlanExecutionEnv<'_>,
-    physical: &PhysicalPlan,
+    physical: &std::sync::Arc<PhysicalPlan>,
     cte_context: &mut CteContext,
 ) -> Result<super::owned_rows::OwnedRows, QueryError> {
-    execute_plan_with_physical(env, Some(physical), &physical.logical, cte_context, None)
+    execute_plan_with_physical(
+        env,
+        Some(physical),
+        &physical.logical,
+        cte_context,
+        None,
+        Some(physical),
+    )
 }
 
 pub(super) fn plan_execution_env_with_parameter_oids<'a>(
@@ -218,7 +232,7 @@ pub(super) fn execute_plan_with_outer_row(
     cte_context: &mut CteContext,
     outer_row: Option<&BatchRow>,
 ) -> Result<Vec<BatchRow>, QueryError> {
-    execute_plan_with_physical(env, None, plan, cte_context, outer_row)
+    execute_plan_with_physical(env, None, plan, cte_context, outer_row, None)
         .map(super::owned_rows::OwnedRows::into_legacy)
 }
 
@@ -242,7 +256,9 @@ fn execute_plan_with_physical(
     plan: &LogicalPlan,
     cte_context: &mut CteContext,
     outer_row: Option<&BatchRow>,
+    owner: Option<&std::sync::Arc<PhysicalPlan>>,
 ) -> Result<super::owned_rows::OwnedRows, QueryError> {
+    let dispatch = crate::executor::plan_work::Work::start();
     let _own_settings = crate::executor::filter::SearchScope::nested(outer_row.is_some());
     check_timeout(env.controls)?;
     if plan.command.is_some() {
@@ -338,6 +354,7 @@ fn execute_plan_with_physical(
             has_literal_limit,
         };
         if let Some(rows) = execute_access_path_registry(&mut access_path_context)? {
+            dispatch.finish("dispatch", "shortcut", 0);
             return Ok(super::owned_rows::OwnedRows::untracked(rows));
         }
     }
@@ -347,7 +364,15 @@ fn execute_plan_with_physical(
             .runtime
             .record_mixed_execution_fallback(plan.collection.clone(), reason);
     }
-    execute_source_plan(env, plan, cte_context, outer_row)
+    dispatch.finish("dispatch", "source", 0);
+    let owner = owner.filter(|owner| {
+        outer_row.is_none()
+            && plan.ctes.is_empty()
+            && cte_context.is_empty()
+            && std::ptr::eq(plan, &owner.logical)
+            && physical.is_some_and(|current| std::ptr::eq(current, owner.as_ref()))
+    });
+    execute_source_plan(env, plan, cte_context, outer_row, owner)
 }
 
 fn execute_source_plan(
@@ -355,6 +380,7 @@ fn execute_source_plan(
     plan: &LogicalPlan,
     cte_context: &mut CteContext,
     outer_row: Option<&BatchRow>,
+    owner: Option<&std::sync::Arc<PhysicalPlan>>,
 ) -> Result<super::owned_rows::OwnedRows, QueryError> {
     let relational_controls =
         plan_has_cte_boundary(plan).then(|| env.controls.for_relational_scalar_cte());
@@ -370,7 +396,7 @@ fn execute_source_plan(
         binding_context: env.binding_context,
         ..source_env
     };
-    source::execute_source_query_with_outer_row(&source_env, plan, cte_context, outer_row)
+    source::execute_source_query_with_outer_row(&source_env, plan, cte_context, outer_row, owner)
 }
 
 fn plan_has_cte_boundary(plan: &LogicalPlan) -> bool {
@@ -508,6 +534,13 @@ fn analytical_projection_path(context: &mut AccessPathContext<'_>) -> AccessPath
 }
 
 fn scalar_index_path(context: &mut AccessPathContext<'_>) -> AccessPathResult {
+    let index = crate::executor::plan_work::Work::start();
+    let result = run_scalar_index_path(context);
+    index.finish("index", if result.is_ok() { "checked" } else { "error" }, 0);
+    result
+}
+
+fn run_scalar_index_path(context: &mut AccessPathContext<'_>) -> AccessPathResult {
     if context
         .physical
         .is_some_and(|p| p.join.strategy.as_deref() == Some(index_read::ordered_join::STRATEGY))

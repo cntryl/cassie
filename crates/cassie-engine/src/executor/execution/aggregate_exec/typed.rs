@@ -22,6 +22,7 @@ use cassie_executor::aggregate::boolean::BooleanState;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, mul};
 use cassie_storage::adapter::RowTraversal;
+use std::borrow::Borrow;
 use std::mem::size_of;
 use std::sync::Arc;
 
@@ -150,14 +151,14 @@ impl State {
     }
 }
 
-struct Spec {
+struct Spec<E = Expr> {
     column: Option<usize>,
     name: String,
     state: State,
     merge_safe: bool,
     distinct: Option<Distinct>,
-    filter: Option<Expr>,
-    expression: Option<Expr>,
+    filter: Option<E>,
+    expression: Option<E>,
 }
 
 struct Distinct {
@@ -220,21 +221,21 @@ fn consume(
     Ok(())
 }
 
-fn consume_spec(
-    spec: &mut Spec,
+fn consume_spec<E: Borrow<Expr>>(
+    spec: &mut Spec<E>,
     batch: &TypedBatch,
     scope: predicate::Scope<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {
     let params = scope.params;
     let filtered;
-    let input = if let Some(filter) = spec.filter.as_ref() {
+    let input = if let Some(filter) = spec.filter.as_ref().map(Borrow::borrow) {
         filtered = predicate::filter_batch(batch, filter, scope, controls)?;
         &filtered
     } else {
         batch
     };
-    if let Some(expression) = spec.expression.as_ref() {
+    if let Some(expression) = spec.expression.as_ref().map(Borrow::borrow) {
         if spec.distinct.is_none()
             && !controls.pauses_aggregate_input()
             && consume_expression_chunks(&mut spec.state, input, expression, params, controls)?
@@ -265,7 +266,7 @@ fn consume_spec(
         return check_controls(controls);
     }
     let projected;
-    let (batch, column) = if let Some(expression) = spec.expression.as_ref() {
+    let (batch, column) = if let Some(expression) = spec.expression.as_ref().map(Borrow::borrow) {
         projected = input.project_searching(
             controls,
             &[SelectItem::Expr {
@@ -367,8 +368,8 @@ fn fold_integer_visit(
 /// Folds a COUNT, SUM or AVG of stored integers without per-lane cell
 /// dispatch, exactly as the per-lane loop folds them. `false` leaves the spec
 /// untouched for that loop.
-fn consume_integer_lanes(
-    spec: &mut Spec,
+fn consume_integer_lanes<E>(
+    spec: &mut Spec<E>,
     batch: &TypedBatch,
     controls: &QueryExecutionControls,
 ) -> Result<bool, QueryError> {

@@ -74,13 +74,13 @@ pub(in super::super) fn complete(groups: usize, group_bytes: usize, compiled: us
     }
 }
 
-struct Qualified<'a, 'p, 's> {
+struct Qualified<'a, 's> {
     input: Scan<'s>,
-    relation: &'a Relation<'p>,
+    relation: &'a Relation,
     env: &'a SourceExecutionEnv<'a>,
 }
 
-impl Operator for Qualified<'_, '_, '_> {
+impl Operator for Qualified<'_, '_> {
     fn next_batch(&mut self, demand: Demand) -> Result<Option<TypedBatch>, QueryError> {
         self.input
             .next_batch(demand)?
@@ -100,7 +100,7 @@ impl Operator for Qualified<'_, '_, '_> {
 pub(super) fn run(
     env: &SourceExecutionEnv<'_>,
     fact: TypedScanStream<'_>,
-    relation: &Relation<'_>,
+    relation: &Relation,
     builds: &[(HashJoinBuild<'_>, &str)],
     seen: &mut Option<&mut [KeyedSet<i64>]>,
     leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,

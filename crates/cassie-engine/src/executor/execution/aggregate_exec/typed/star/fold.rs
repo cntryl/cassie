@@ -54,7 +54,7 @@ pub(super) fn fold(
 pub(super) fn qualify(
     env: &SourceExecutionEnv<'_>,
     batch: &TypedBatch,
-    relation: &Relation<'_>,
+    relation: &Relation,
 ) -> Result<TypedBatch, QueryError> {
     let names = batch
         .schema()

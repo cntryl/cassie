@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import MagicMock, Mock, patch
+from io import BytesIO
 
 from psycopg import OperationalError
 
@@ -13,6 +14,35 @@ from tools.parity import plan_cache_qualification as probe
 
 
 class PlanCacheQualificationTests(TestCase):
+    def test_uses_authenticated_metrics_for_the_same_disposable_server(self):
+        server = probe.Server("cassie", 5432, "test-password", 8080)
+        login = MagicMock()
+        login.headers.get_all.return_value = ["cassie_session=test-session; HttpOnly"]
+        login.__enter__.return_value = login
+        metrics = BytesIO(b'{"plan_cache":{"hits":11,"misses":2,"entries":2},"query_cache":{"candidate_promotions":1}}')
+        with patch.object(probe.METRICS_OPENER, "open", side_effect=[login, metrics]) as transport:
+            read = probe.metrics_reader(server)
+            result = probe.snapshot(read)
+        self.assertEqual(result["plan_cache.hits"], 11)
+        self.assertEqual(result["query_cache.candidate_promotions"], 1)
+        login_request, metrics_request = [call.args[0] for call in transport.call_args_list]
+        self.assertEqual(login_request.full_url, "http://127.0.0.1:8080/api/v1/auth/login")
+        self.assertEqual(metrics_request.full_url, "http://127.0.0.1:8080/metrics")
+        self.assertEqual(metrics_request.get_header("Cookie"), "cassie_session=test-session")
+        self.assertNotIn("test-password", metrics_request.full_url)
+
+    def test_separates_cache_gauges_from_counter_deltas_and_rejects_resets(self):
+        reader = Mock()
+        reader.fetchall.return_value = [(1, "user-000001")]
+        query = probe.queries()[0]
+        before = {"plan_cache": {"hits": 10, "misses": 2, "entries": 6}}
+        after = {"plan_cache": {"hits": 11, "misses": 2, "entries": 5}}
+        result = probe.read_once(reader, query, Mock(side_effect=[before, after]))
+        self.assertEqual(result["cache_delta"], {"plan_cache.hits": 1, "plan_cache.misses": 0})
+        self.assertEqual(result["cache_entries"], {"before": 6, "after": 5})
+        with self.assertRaisesRegex(RuntimeError, "counter"):
+            probe.read_once(reader, query, Mock(side_effect=[after, before]))
+
     def test_cycles_check_exact_reads_and_separate_writer_operations(self):
         reader = Mock()
         writer = Mock()
@@ -78,6 +108,7 @@ class PlanCacheQualificationTests(TestCase):
                 )),
                 patch.object(probe, "start", side_effect=start_with_failed_cleanup),
                 patch.object(probe, "load"),
+                patch.object(probe, "metrics_reader"),
                 patch.object(probe, "run_cycles", return_value={"pass": True, "cycles": [{"id": 1}]}),
             ):
                 result = probe.main()

@@ -296,6 +296,13 @@ An event only describes its own batch or operator. The plan comes from a
 separate plain `EXPLAIN` request and is serialized as structured data by
 the embedded API. It describes the planned work.
 
+`typed_join_probe_keys` counts keys reached by one completed hash probe call.
+`direct_integer_heads` counts reads from stored integer lanes or one gather
+over them. `cell_heads` counts reads through the general cell accessor.
+Both include NULL and unmatched keys, even if the call produced no rows.
+A resumed duplicate chain adds no count for its already probed key. Zero
+demand, an exhausted input and failed calls emit no new probe event.
+
 Observation mode emits no latency samples and rejects combinations with
 `BENCH_APPLICATION_CLIENT=pgwire` or `BENCH_APPLICATION_PROFILE`.
 The receipt is part of the work tracked in [#1869](https://github.com/cntryl/cassie/issues/1869).

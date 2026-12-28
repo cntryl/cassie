@@ -14,6 +14,29 @@ use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul, value_cl
 #[derive(Debug, Clone)]
 pub(crate) struct Column(Arc<Accounted<ColumnData>>);
 
+/// The integer join key's validated domains, borrowed for one probe.
+pub(super) struct IntegerProbe<'a> {
+    selection: Option<&'a [usize]>,
+    gather: Option<&'a [usize]>,
+    values: &'a [i64],
+    validity: &'a Validity,
+}
+
+impl IntegerProbe<'_> {
+    /// The cursor bounds the logical lane. Batch selection and gather
+    /// construction have already validated each position in its own domain.
+    #[inline]
+    pub(super) fn key(&self, lane: usize) -> Option<i64> {
+        let position = self.selection.map_or(lane, |positions| positions[lane]);
+        let position = self
+            .gather
+            .map_or(position, |positions| positions[position]);
+        self.validity
+            .is_valid(position)
+            .then(|| self.values[position])
+    }
+}
+
 #[derive(Debug)]
 struct ColumnData {
     data_type: DataType,
@@ -225,6 +248,30 @@ impl Column {
             }
             _ => None,
         }
+    }
+
+    /// Resolve only integer storage and one gather over it. Unlike the more
+    /// general lane resolver, this never builds a dictionary validity owner.
+    pub(super) fn integer_probe<'a>(
+        &'a self,
+        selection: Option<&'a [usize]>,
+    ) -> Option<IntegerProbe<'a>> {
+        let data = self.0.get();
+        let (source, gather) = match &data.storage {
+            Storage::Gather { parent, positions }
+                if matches!(data.validity, Validity::AllValid) =>
+            {
+                (parent, Some(positions.get().get(..data.domain)?))
+            }
+            _ => (self, None),
+        };
+        let (values, validity) = source.integer_lanes()?;
+        Some(IntegerProbe {
+            selection,
+            gather,
+            values,
+            validity,
+        })
     }
 
     pub(crate) fn cell(&self, lane: usize) -> Result<Cell<'_>, QueryError> {

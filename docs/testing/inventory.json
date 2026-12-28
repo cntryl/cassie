@@ -74,8 +74,8 @@
     ],
     "files": 2308,
     "rust_files": 2276,
-    "rust_test_declarations": 15386,
-    "registered_rust_instances": 15394,
+    "rust_test_declarations": 15390,
+    "registered_rust_instances": 15398,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -9683,6 +9683,105 @@
         "category": "semantics",
         "directory": "tests/bench_diagnostics/semantics",
         "file": "tests/bench_diagnostics/semantics/tests.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::measured_window::should_keep_post_window_drain_out_of_the_steady_backlog",
+      "name": "should_keep_post_window_drain_out_of_the_steady_backlog",
+      "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
+      "line": 94,
+      "end_line": 104,
+      "inline_modules": [
+        "measured_window"
+      ],
+      "inline_module_lines": 45,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "time_series_mixed_artifacts::measured_window::should_keep_post_window_drain_out_of_the_steady_backlog"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/measured_window.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::measured_window::should_exclude_bracketing_and_post_window_work_from_the_tail",
+      "name": "should_exclude_bracketing_and_post_window_work_from_the_tail",
+      "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
+      "line": 108,
+      "end_line": 118,
+      "inline_modules": [
+        "measured_window"
+      ],
+      "inline_module_lines": 45,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "time_series_mixed_artifacts::measured_window::should_exclude_bracketing_and_post_window_work_from_the_tail"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/measured_window.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::measured_window::should_preserve_exact_boundary_counts_even_without_a_sampler_tick",
+      "name": "should_preserve_exact_boundary_counts_even_without_a_sampler_tick",
+      "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
+      "line": 122,
+      "end_line": 132,
+      "inline_modules": [
+        "measured_window"
+      ],
+      "inline_module_lines": 45,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "time_series_mixed_artifacts::measured_window::should_preserve_exact_boundary_counts_even_without_a_sampler_tick"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/measured_window.rs",
         "basis": "focused_source_module",
         "review": "recommended",
         "migration": "preserve_module_alias_and_fixture_scope"
@@ -454058,11 +454157,43 @@
       }
     },
     {
+      "id": "tests/storage_indexes/issues/storage_cost.rs::should_recover_the_eager_root_after_crossing_the_local_row_limit_twice",
+      "name": "should_recover_the_eager_root_after_crossing_the_local_row_limit_twice",
+      "current_file": "tests/storage_indexes/issues/storage_cost.rs",
+      "line": 209,
+      "end_line": 274,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "issues_storage_cost::should_recover_the_eager_root_after_crossing_the_local_row_limit_twice"
+        }
+      ],
+      "attributes": [
+        "#[cfg(feature = \"replay-benchmark-observation\")]",
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "issues",
+        "directory": "tests/storage_indexes/issues",
+        "file": "tests/storage_indexes/issues/storage_cost.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/storage_indexes/issues/storage_cost.rs::should_switch_hash_publication_at_the_resulting_row_limit",
       "name": "should_switch_hash_publication_at_the_resulting_row_limit",
       "current_file": "tests/storage_indexes/issues/storage_cost.rs",
-      "line": 208,
-      "end_line": 252,
+      "line": 278,
+      "end_line": 322,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -454092,8 +454223,8 @@
       "id": "tests/storage_indexes/issues/storage_cost.rs::should_rename_a_table_without_rewriting_its_rows_as_well_as_index_entries",
       "name": "should_rename_a_table_without_rewriting_its_rows_as_well_as_index_entries",
       "current_file": "tests/storage_indexes/issues/storage_cost.rs",
-      "line": 284,
-      "end_line": 297,
+      "line": 354,
+      "end_line": 367,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -454124,8 +454255,8 @@
       "id": "tests/storage_indexes/issues/storage_cost.rs::should_keep_the_answers_of_swapped_tables_after_a_restart",
       "name": "should_keep_the_answers_of_swapped_tables_after_a_restart",
       "current_file": "tests/storage_indexes/issues/storage_cost.rs",
-      "line": 301,
-      "end_line": 338,
+      "line": 371,
+      "end_line": 408,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -454155,8 +454286,8 @@
       "id": "tests/storage_indexes/issues/storage_cost.rs::should_keep_the_answers_of_renamed_tables_after_a_swap_as_well_as_a_rollback",
       "name": "should_keep_the_answers_of_renamed_tables_after_a_swap_as_well_as_a_rollback",
       "current_file": "tests/storage_indexes/issues/storage_cost.rs",
-      "line": 342,
-      "end_line": 401,
+      "line": 412,
+      "end_line": 471,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -454186,8 +454317,8 @@
       "id": "tests/storage_indexes/issues/storage_cost.rs::should_leave_no_entry_of_a_dropped_table_with_a_unique_json_column",
       "name": "should_leave_no_entry_of_a_dropped_table_with_a_unique_json_column",
       "current_file": "tests/storage_indexes/issues/storage_cost.rs",
-      "line": 419,
-      "end_line": 431,
+      "line": 489,
+      "end_line": 501,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -454217,8 +454348,8 @@
       "id": "tests/storage_indexes/issues/storage_cost.rs::should_remove_the_column_segments_that_an_update_replaced",
       "name": "should_remove_the_column_segments_that_an_update_replaced",
       "current_file": "tests/storage_indexes/issues/storage_cost.rs",
-      "line": 443,
-      "end_line": 460,
+      "line": 513,
+      "end_line": 530,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -454248,8 +454379,8 @@
       "id": "tests/storage_indexes/issues/storage_cost.rs::should_rebuild_a_damaged_column_index_at_startup",
       "name": "should_rebuild_a_damaged_column_index_at_startup",
       "current_file": "tests/storage_indexes/issues/storage_cost.rs",
-      "line": 464,
-      "end_line": 500,
+      "line": 534,
+      "end_line": 570,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -454279,8 +454410,8 @@
       "id": "tests/storage_indexes/issues/storage_cost.rs::should_have_the_row_count_of_a_table_after_a_restart",
       "name": "should_have_the_row_count_of_a_table_after_a_restart",
       "current_file": "tests/storage_indexes/issues/storage_cost.rs",
-      "line": 504,
-      "end_line": 526,
+      "line": 574,
+      "end_line": 596,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -478202,14 +478333,15 @@
     {
       "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
       "role": "test_module",
-      "action": "move_with_module_alias",
-      "lines": 84,
-      "sha256": "6344fb44fa2a1324c33332a80601abf3638a2540152d94cdd3a2f31383487fee",
-      "test_declarations": 3,
+      "action": "split_by_contract",
+      "lines": 133,
+      "sha256": "82b9e02232e4724cae3f349ddcbcf05a4c35c2e9caf0b8aab061114049f328ed",
+      "test_declarations": 6,
       "registered_suites": [
         "bench_diagnostics"
       ],
       "destinations": [
+        "tests/bench_diagnostics/semantics/measured_window.rs",
         "tests/bench_diagnostics/semantics/tests.rs"
       ],
       "line_limit": 1000
@@ -508507,9 +508639,9 @@
       "current_file": "tests/storage_indexes/issues/storage_cost.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 526,
-      "sha256": "2166185f74f693a57575848cfdef29617bd9305a0abf4e7d085c723b9c60c85e",
-      "test_declarations": 11,
+      "lines": 596,
+      "sha256": "b8ac3e6a340176cc99da0f9c08650475cca7d42b7421117bdf298c8896261b99",
+      "test_declarations": 12,
       "registered_suites": [
         "storage_indexes"
       ],

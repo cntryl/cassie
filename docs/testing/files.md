@@ -64,7 +64,7 @@ Every file under `tests/`, including support, fixtures, Python harness tests and
 | `tests/bench_diagnostics/scaling_fixtures/tier6_bootstrap.rs` | test_module | 215 | 3 | bench_diagnostics | keep | `tests/bench_diagnostics/scaling_fixtures/tier6_bootstrap.rs` |
 | `tests/bench_diagnostics/scaling_fixtures/transport.rs` | test_module | 466 | 9 | bench_diagnostics | keep | `tests/bench_diagnostics/scaling_fixtures/transport.rs` |
 | `tests/bench_diagnostics/scaling_fixtures.rs` | module_registration | 39 | 0 | bench_diagnostics | keep | `tests/bench_diagnostics/scaling_fixtures.rs` |
-| `tests/bench_diagnostics/time_series_mixed_artifacts.rs` | test_module | 84 | 3 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/tests.rs` |
+| `tests/bench_diagnostics/time_series_mixed_artifacts.rs` | test_module | 133 | 6 | bench_diagnostics | split_by_contract | `tests/bench_diagnostics/semantics/measured_window.rs`; `tests/bench_diagnostics/semantics/tests.rs` |
 | `tests/bench_diagnostics.rs` | cargo_target | 33 | 0 | bench_diagnostics | keep | `tests/bench_diagnostics.rs` |
 | `tests/bench_operations/artifacts/ann_recall.rs` | test_module | 258 | 5 | bench_diagnostics | keep | `tests/bench_operations/artifacts/ann_recall.rs` |
 | `tests/bench_operations/artifacts/host_identity.rs` | test_module | 252 | 11 | bench_diagnostics | keep | `tests/bench_operations/artifacts/host_identity.rs` |
@@ -2088,7 +2088,7 @@ Every file under `tests/`, including support, fixtures, Python harness tests and
 | `tests/storage_indexes/issues/retention.rs` | test_module | 100 | 4 | storage_indexes | keep | `tests/storage_indexes/issues/retention.rs` |
 | `tests/storage_indexes/issues/retention_behavior.rs` | test_module | 167 | 4 | storage_indexes | keep | `tests/storage_indexes/issues/retention_behavior.rs` |
 | `tests/storage_indexes/issues/rollups.rs` | test_module | 285 | 7 | storage_indexes | keep | `tests/storage_indexes/issues/rollups.rs` |
-| `tests/storage_indexes/issues/storage_cost.rs` | test_module | 526 | 11 | storage_indexes | keep | `tests/storage_indexes/issues/storage_cost.rs` |
+| `tests/storage_indexes/issues/storage_cost.rs` | test_module | 596 | 12 | storage_indexes | keep | `tests/storage_indexes/issues/storage_cost.rs` |
 | `tests/storage_indexes/issues/time_series.rs` | test_module | 113 | 3 | storage_indexes | keep | `tests/storage_indexes/issues/time_series.rs` |
 | `tests/storage_indexes/issues/view_replacement.rs` | test_module | 85 | 3 | storage_indexes | keep | `tests/storage_indexes/issues/view_replacement.rs` |
 | `tests/storage_indexes/issues/views.rs` | test_module | 162 | 6 | storage_indexes | keep | `tests/storage_indexes/issues/views.rs` |

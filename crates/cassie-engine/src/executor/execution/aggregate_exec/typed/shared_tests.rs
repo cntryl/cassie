@@ -5,6 +5,8 @@ use crate::config::CassieRuntimeLimits;
 use crate::executor::typed_batch::input_work;
 use crate::sql::ast::{BinaryOp, Expr};
 use crate::types::{DataType, IntegerOperation, IntegerWidth, Value};
+use cassie_core::request::RequestMemory;
+use cassie_runtime::controls::QueryCancellationHandle;
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -495,6 +497,71 @@ fn should_decline_optional_scratch_before_evaluating_under_the_original_peak() {
     assert_eq!(work.arithmetic, 8);
     drop(input);
     assert_eq!(limited.current_query_memory_bytes(), 0);
+}
+
+/// Refs #1864
+#[test]
+fn should_charge_only_live_scratch_above_the_ordinary_fold_peak() {
+    // Arrange
+    let reference = controls(1 << 20);
+    let input = batch(&reference);
+    let expr = guarded(positive("d"), divide());
+    let ordinary = fold(vec![sum(expr.clone(), None)], &input, &reference).expect("ordinary");
+    let expected_peak =
+        reference.peak_query_memory_bytes() + input.input_memo_bytes().expect("scratch size");
+    let candidate = controls(1 << 20);
+    let input = batch(&candidate);
+
+    // Act
+    let values = fold(
+        vec![sum(expr.clone(), None), sum(expr, None)],
+        &input,
+        &candidate,
+    )
+    .expect("shared fold");
+    let work = input_work::take();
+
+    // Assert
+    assert_eq!(values, [ordinary[0].clone(), ordinary[0].clone()]);
+    assert_eq!(work.arithmetic, 3);
+    assert_eq!(candidate.peak_query_memory_bytes(), expected_peak);
+}
+
+/// Refs #1864
+#[test]
+fn should_decline_under_shared_pressure_without_recording_an_admission_refusal() {
+    // Arrange
+    let reference = controls(1 << 20);
+    let input = batch(&reference);
+    let expr = guarded(positive("d"), divide());
+    let ordinary = fold(vec![sum(expr.clone(), None)], &input, &reference).expect("ordinary");
+    let peak = reference.peak_query_memory_bytes();
+    let pool = RequestMemory::new(peak);
+    let query = RequestMemory::with_shared_budget(1 << 20, &pool);
+    let candidate = QueryExecutionControls::with_memory(
+        &CassieRuntimeLimits::default(),
+        Instant::now(),
+        QueryCancellationHandle::new(),
+        query,
+    );
+    let input = batch(&candidate);
+
+    // Act
+    let values = fold(
+        vec![sum(expr.clone(), None), sum(expr, None)],
+        &input,
+        &candidate,
+    )
+    .expect("ordinary path fits");
+    let work = input_work::take();
+
+    // Assert
+    assert_eq!(values, [ordinary[0].clone(), ordinary[0].clone()]);
+    assert_eq!(work.arithmetic, 8);
+    assert_eq!(candidate.request_memory().budget_refusal_revision(), 0);
+    assert_eq!(pool.peak_bytes(), peak);
+    drop(input);
+    assert_eq!(pool.current_bytes(), 0);
 }
 
 /// Refs #1864

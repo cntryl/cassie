@@ -361,11 +361,15 @@ a skipped arm leaves its slot available for a later consumer.
 Only simple Boolean column filters and their negations qualify. Existing
 dictionary binding and chunk evaluation apply to the guard and the requested
 input. A declined chunk resumes at its first lane with lazy evaluation.
-The list checks room for scratch, the largest ordinary fold and its selection
-before starting work. If the optional storage cannot fit, the ordinary fold
-runs once. Storage ends at the batch boundary or before non-native, DISTINCT
-or unsupported work. Test pauses retain the ordinary path. The SQL admission
-rules for aggregate arguments are unchanged.
+Before starting work, the list checks room for scratch, the largest ordinary
+fold and its selection. The check observes pending claims and live leases in
+the request and every shared ancestor without affecting peaks, refusals or
+reclamation. The list reserves only scratch and checks room for the ordinary
+workspace again before evaluating. This observation can go stale. Every
+allocation still needs its own ordinary admission. If optional storage cannot
+fit, the ordinary fold runs once. Storage ends at the batch boundary or before
+non-native, DISTINCT or unsupported work. Test pauses retain the ordinary
+path. The SQL admission rules for aggregate arguments are unchanged.
 
 **Direction for the next kernels.** Jev selected in-house kernels over
 `arrow-rs` for the column-at-a-time work: integer-width overflow,

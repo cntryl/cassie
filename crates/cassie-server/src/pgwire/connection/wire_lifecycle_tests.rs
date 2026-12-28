@@ -119,10 +119,14 @@ struct WireHarness {
 
 impl WireHarness {
     async fn bind(max_connections: usize) -> (Self, Client) {
-        let mut config = CassieRuntimeConfig {
-            password: uuid::Uuid::new_v4().to_string(),
-            ..CassieRuntimeConfig::default()
-        };
+        Self::bind_with_config(max_connections, CassieRuntimeConfig::default()).await
+    }
+
+    async fn bind_with_config(
+        max_connections: usize,
+        mut config: CassieRuntimeConfig,
+    ) -> (Self, Client) {
+        config.password = uuid::Uuid::new_v4().to_string();
         config.limits.pgwire_max_connections = max_connections;
         let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
         cassie.startup().unwrap();

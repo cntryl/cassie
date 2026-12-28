@@ -130,7 +130,11 @@ fn should_export_slow_scan_evidence_given_parent_sampling_when_ratio_is_zero() {
     let _serial = SLOW_TESTS.lock().expect("slow test isolation");
     run_test(async {
         // Arrange
-        let (server, mut client) = WireHarness::bind(1).await;
+        // Repeated requests must each execute the scan under the same SQL.
+        let mut config = crate::config::CassieRuntimeConfig::default();
+        config.limits.execution_result_cache_enabled =
+            crate::config::ExecutionResultCacheEnabled::disabled();
+        let (server, mut client) = WireHarness::bind_with_config(1, config).await;
         server
             .query("INSERT INTO wire_commit_rows VALUES (3), (7), (9)")
             .unwrap();

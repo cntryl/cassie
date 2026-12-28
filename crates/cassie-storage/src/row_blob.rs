@@ -287,12 +287,19 @@ pub enum RowBlobValueError {
 
 mod encode;
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static ROW_ENCODINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// # Errors
 /// Returns an encoding error when a document value cannot be represented by the schema or value encoder.
 pub fn encode_row(
     schema: &RowSchema,
     document: &serde_json::Value,
 ) -> Result<Vec<u8>, RowBlobEncodeError<RowBlobValueError>> {
+    #[cfg(test)]
+    ROW_ENCODINGS.with(|count| count.set(count.get() + 1));
     encode_row_with(schema, document, encode::encode_value)
 }
 

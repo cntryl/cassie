@@ -203,6 +203,76 @@ fn should_publish_owned_stale_hashes_in_one_commit_per_table() {
     }
 }
 
+#[cfg(feature = "replay-benchmark-observation")]
+/// Refs #1630.
+#[test]
+fn should_recover_the_eager_root_after_crossing_the_local_row_limit_twice() {
+    use cassie::catalog::ProjectionVerificationState::{Current, Stale};
+
+    // Arrange
+    let path = PathBuf::from(crate::support_sql::data_dir("local-hash-boundary"));
+    let open =
+        || Store::opened(Cassie::new_local_with_data_dir_and_config(&path, config()).unwrap());
+    let store = open();
+    let table = "postgres.public.boundary_rows";
+    store.run("CREATE TABLE boundary_rows (id INT PRIMARY KEY)");
+    store.run("INSERT INTO boundary_rows SELECT x FROM generate_series(1, 511) AS s(x)");
+    let initial_generation = store.cassie.midge.collection_generation(table).unwrap();
+
+    // Act
+    let publications = [
+        "INSERT INTO boundary_rows VALUES (512)",
+        "INSERT INTO boundary_rows VALUES (513)",
+        "DELETE FROM boundary_rows WHERE id = 513",
+    ]
+    .map(|sql| {
+        let counts = store.observe_write(sql);
+        let manifest = store
+            .cassie
+            .midge
+            .projection_manifest_snapshot(table, true)
+            .unwrap();
+        (counts, manifest)
+    });
+    store.cassie.shutdown();
+    drop(store);
+    let reopened = open();
+    let midge = &reopened.cassie.midge;
+    let recovered = midge.projection_manifest_snapshot(table, true).unwrap();
+
+    // Assert
+    for ((native, appends), manifest) in &publications {
+        assert_eq!(native.primary_attempts, 1);
+        assert_eq!(native.hash_maintenance_attempts, 1);
+        assert_eq!(native.attempted, 2);
+        assert_eq!(native.succeeded, 2);
+        assert_eq!(*appends, 2);
+        assert_eq!(manifest.metadata.hashes.rows.state, Current);
+    }
+    let [(_, first), (_, stale), (_, last)] = publications;
+    assert_eq!(first.root.unwrap().built_generation, initial_generation + 1);
+    assert!(stale.root.is_none());
+    assert_eq!(stale.metadata.hashes.root.state, Stale);
+    assert_eq!(stale.metadata.hashes.root.row_count, 513);
+    assert_eq!(last.metadata.hashes.root.state, Current);
+    let root = last.root.unwrap();
+    assert_eq!(root.row_count, 512);
+    assert_eq!(root.built_generation, initial_generation + 3);
+    assert_eq!(
+        midge.collection_generation(table).unwrap(),
+        root.built_generation
+    );
+    assert_eq!(recovered.root.unwrap().digest, root.digest);
+    assert_eq!(recovered.rows, last.rows);
+    assert!(!midge.has_projection_hash_maintenance_debt(table).unwrap());
+    assert_eq!(
+        reopened.run("SELECT count(*) FROM boundary_rows"),
+        [vec![Value::Int64(512)]]
+    );
+    drop(reopened);
+    let _ = std::fs::remove_dir_all(path);
+}
+
 /// Refs #1630.
 #[test]
 fn should_switch_hash_publication_at_the_resulting_row_limit() {

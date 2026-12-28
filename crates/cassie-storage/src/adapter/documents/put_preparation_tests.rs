@@ -64,3 +64,119 @@ fn should_build_a_row_blob_for_a_row_authoritative_put() {
     // Assert
     assert!(prepared.is_some_and(|blob| !blob.is_empty()));
 }
+
+/// Refs #1630. Inspect the primary write before eager maintenance can replace its hashes.
+#[test]
+fn should_encode_each_row_once_and_hash_the_stored_canonical_payload() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").expect("memory Midge");
+    let collection = midge.canonical_collection_name("primary_hash");
+    let schema = Schema {
+        fields: vec![
+            FieldSchema {
+                name: "bytes".to_owned(),
+                data_type: DataType::Bytea,
+                nullable: false,
+            },
+            FieldSchema {
+                name: "note".to_owned(),
+                data_type: DataType::Text,
+                nullable: true,
+            },
+        ],
+    };
+    midge.create_collection(&collection, schema).unwrap();
+    let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+    options.refresh_after_commit = false;
+    let writes = [
+        ("missing", serde_json::json!({"bytes": r"\xAA"})),
+        ("null", serde_json::json!({"bytes": r"\xAA", "note": null})),
+    ]
+    .map(|(id, payload)| DocumentWriteOp::Put {
+        id: id.to_owned(),
+        payload,
+    });
+    let expected_encodings = writes.len();
+    let before = crate::row_blob::ROW_ENCODINGS.get();
+
+    // Act
+    let report = midge
+        .apply_document_write_batch_with_options(&collection, Vec::from(writes), &options)
+        .unwrap();
+    let encodings = crate::row_blob::ROW_ENCODINGS.get() - before;
+
+    // Assert
+    assert_eq!(encodings, expected_encodings);
+    assert_eq!(report.row_delta, 2);
+    assert!(midge
+        .has_projection_hash_maintenance_debt(&collection)
+        .unwrap());
+    let tx = midge.begin_data_readonly_tx_for(&collection).unwrap();
+    for id in ["missing", "null"] {
+        let payload = midge
+            .get_document(&collection, id)
+            .unwrap()
+            .unwrap()
+            .payload;
+        assert_eq!(payload["bytes"], r"\xaa");
+        assert_eq!(payload.get("note").is_some(), id == "null");
+        let expected = midge
+            .compute_expected_row_hash(&collection, id, &payload)
+            .unwrap();
+        let (key, bytes) = expected.stored_entry().unwrap();
+        let stored = tx.get(&key).unwrap().unwrap();
+        // The computation timestamp occupies bytes 10 through 17.
+        assert_eq!(stored.len(), bytes.len());
+        assert_eq!(stored[..10], bytes[..10]);
+        assert_eq!(stored[18..], bytes[18..]);
+    }
+}
+
+/// Refs #2070. A plain write has no normalized vectors to stamp under the epoch lock.
+#[test]
+fn should_skip_the_second_schema_read_for_empty_vector_work() {
+    // Arrange
+    let (midge, collection, context) = fixture(CollectionStorageMode::RowStore);
+    let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+    options.refresh_after_commit = false;
+    let writes = [DocumentWriteOp::Put {
+        id: "one".to_owned(),
+        payload: serde_json::json!({"body": "plain"}),
+    }];
+    let prepared =
+        Midge::prepare_document_writes(&collection, &[&writes], &context, &midge.value_hooks())
+            .unwrap();
+    let (family, publication) = midge
+        .data_epoch_publication_for_collection(&collection)
+        .unwrap();
+    let epoch = midge.data_epoch().unwrap();
+    let guard = publication.lock_data_epoch_write().unwrap();
+    let mut tx = midge.begin_data_rw_tx(family).unwrap();
+    let applied = midge
+        .apply_prepared_document_write_batches(
+            &mut tx,
+            vec![(&collection, context, prepared)],
+            &options,
+        )
+        .unwrap();
+    let before = publication.epochs.metadata.metrics();
+
+    // Act
+    let reports = midge
+        .finish_document_write_batches(&options, tx, applied, guard)
+        .unwrap();
+    let after = publication.epochs.metadata.metrics();
+
+    // Assert
+    assert_eq!(after, before);
+    assert_eq!(reports[&collection].data_epoch, Some(epoch + 1));
+    assert_eq!(midge.data_epoch().unwrap(), epoch + 1);
+    assert_eq!(
+        midge
+            .get_document(&collection, "one")
+            .unwrap()
+            .unwrap()
+            .payload,
+        serde_json::json!({"body": "plain"})
+    );
+}

@@ -53,3 +53,76 @@ class AnalyticalCorrectnessTests(TestCase):
         self.assertEqual(outcome["status"], "setup_error")
         self.assertEqual(outcome["phase"], "insert")
         self.assertEqual(outcome["rows_loaded"], 3)
+
+
+class AnalyticalMeasurementTests(TestCase):
+    def test_preserves_reported_zero_and_separates_runtime_window_values(self):
+        plan = [
+            "scan_rows=1000 fallback_reason=planned "
+            "actual_rows=1 statement_peak_accounted_memory_bytes=4096 "
+            "runtime_diagnostics_scope=runtime_window "
+            "column_vector_workers_delta=0 "
+            "diagnostics=storage_reads_delta:3,candidate_count_delta:0,"
+            "parallel_aggregation_workers_delta:2,result_count_delta:1"
+        ]
+        work = driver.cassie_work(plan, 1)
+
+        self.assertEqual(work["status"], "pass")
+        self.assertEqual(work["statement"]["candidate_count_delta"], 0)
+        self.assertEqual(work["statement"]["statement_peak_accounted_memory_bytes"], 4096)
+        self.assertEqual(work["runtime_window"]["column_vector_workers_delta"], 0)
+        self.assertEqual(work["runtime_window"]["parallel_aggregation_workers_delta"], 2)
+        self.assertIsNone(work["statement"]["observed_source_rows"])
+        self.assertIsNone(work["statement"]["actual_fallback_reason"])
+        self.assertNotIn("scan_rows", work["statement"])
+
+    def test_rejects_missing_peak_and_wrong_explain_row_count(self):
+        self.assertEqual(driver.cassie_work(["actual_rows=1"], 1)["status"], "incomplete")
+        plan = ["actual_rows=2 statement_peak_accounted_memory_bytes=0"]
+        self.assertEqual(driver.cassie_work(plan, 1)["status"], "incomplete")
+
+    def test_runs_the_profile_after_checked_timing_with_the_same_parameters(self):
+        from .relational_scale_skew_timing import Timing
+
+        fixture = Fanout(1).fixture(3)
+        connection = Mock()
+        connection.execute.return_value = connection
+        connection.fetchall.side_effect = [list(fixture.expected), [("analyze", "plan")]]
+        calls = []
+        with (
+            patch.object(driver, "sample_queries",
+                         side_effect=lambda *_: calls.append("timing") or {"status": "pass"}),
+            patch.object(driver, "profile_duckdb",
+                         side_effect=lambda *_: calls.append("profile") or {"status": "pass"}),
+        ):
+            arm = driver.answer_duckdb(connection, fixture, RuntimeError, Timing(2, 1),
+                                       profile=True)
+
+        self.assertEqual(calls, ["timing", "profile"])
+        self.assertEqual(arm["timing"]["status"], "pass")
+        self.assertEqual(arm["profile"]["status"], "pass")
+        self.assertEqual(connection.execute.call_args_list[1].args,
+                         ("EXPLAIN ANALYZE " + fixture.query("duckdb"), fixture.parameters))
+
+    def test_sidecar_uses_registered_cases_and_keeps_profile_engine_specific(self):
+        from io import StringIO
+        import json
+
+        cases = {"fanout-1": [Fanout(1)]}
+        connect = Mock(return_value=nullcontext(Mock()))
+        requests = StringIO(
+            '{"action":"load","scale":10000,"group":"fanout-1"}\n'
+            '{"action":"answer","case":0,"timing":{"samples":2,"warmups":1}}\n'
+        )
+        responses = StringIO()
+        with (
+            patch.object(driver, "case_groups", return_value=cases),
+            patch.object(driver, "load_duckdb", return_value={"status": "pass"}),
+            patch.object(driver, "answer_duckdb", return_value={"status": "pass"}) as answer,
+        ):
+            driver.serve_duckdb(requests, responses, connect, RuntimeError)
+
+        self.assertEqual([json.loads(line)["status"] for line in responses.getvalue().splitlines()],
+                         ["pass", "pass"])
+        self.assertEqual(answer.call_args.args[1].query("duckdb"), Fanout(1).fixture(10000).sql)
+        self.assertTrue(answer.call_args.kwargs["profile"])

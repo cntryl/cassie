@@ -812,13 +812,13 @@ fn should_bound_unnest_join_reads_given_duplicate_keys_when_joining_tables() {
         QueryExecutionControls::from_limits(&CassieRuntimeConfig::default().limits, Instant::now());
 
     // Act
-    let observations = queries.map(|sql| {
+    let measure = |sql: &str| {
         let before = index_seeks(&cassie);
         let (result, generated, decoded, indexed) =
             super::source_set_function::probe::run_join(|| {
                 cassie.execute_sql_with_controls(
                     &session,
-                    &sql,
+                    sql,
                     vec![],
                     ExecutionMode::SimpleQuery,
                     &controls,
@@ -832,7 +832,16 @@ fn should_bound_unnest_join_reads_given_duplicate_keys_when_joining_tables() {
             indexed,
             index_seeks(&cassie) - before,
         )
-    });
+    };
+    let observations = queries.each_ref().map(String::as_str).map(measure);
+    cassie
+        .execute_sql(
+            &session,
+            "INSERT INTO keyed SELECT n FROM generate_series(10, 100) s(n)",
+            vec![],
+        )
+        .expect("grow the indexed table without adding key 9");
+    let grown = measure(&queries[0]);
 
     // Assert
     let row = |position, id| vec![Value::Int64(position), id];
@@ -848,6 +857,7 @@ fn should_bound_unnest_join_reads_given_duplicate_keys_when_joining_tables() {
     duplicates.insert(4, row(3, Value::Int64(2)));
     assert_eq!(observations[0], (expected, 5, 0, 3, 4));
     assert_eq!(observations[1], (duplicates, 5, 7, 0, 0));
+    assert_eq!(grown, observations[0]);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
 

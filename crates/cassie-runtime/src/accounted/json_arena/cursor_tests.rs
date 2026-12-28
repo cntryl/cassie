@@ -231,7 +231,10 @@ fn should_read_the_deadline_by_block_when_parsing_stored_json_whitespace() {
 
     // Assert
     assert!(result.is_ok());
-    assert!(reads > 0 && reads <= 128, "observed {reads} deadline reads");
+    assert!(
+        (1..=128).contains(&reads),
+        "observed {reads} deadline reads"
+    );
     drop(result);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
@@ -287,4 +290,35 @@ fn should_stop_cursor_at_the_next_block_after_the_deadline() {
         Err(CursorError::Interrupted(CassieError::DeadlineExceeded))
     ));
     assert_eq!(cursor.position().offset, 1024);
+}
+
+/// Refs #2421.
+#[test]
+fn should_read_the_deadline_by_block_when_parsing_a_stored_json_string() {
+    use super::super::parse_value;
+
+    // Arrange
+    let controls = QueryExecutionControls::from_limits(
+        ExecutionSettings {
+            query_timeout_ms: 30_000,
+            ..ExecutionSettings::default()
+        },
+        Instant::now(),
+    );
+    let expected = "aé🙂Z".repeat(512);
+    let source = serde_json::to_vec(&expected).expect("serialize JSON string");
+    let before = QueryExecutionControls::deadline_reads();
+
+    // Act
+    let result = parse_value(&source, &controls).expect("parse stored JSON");
+    let reads = QueryExecutionControls::deadline_reads() - before;
+
+    // Assert
+    assert_eq!(result.get().as_str(), Some(expected.as_str()));
+    assert!(
+        (1..=128).contains(&reads),
+        "observed {reads} deadline reads"
+    );
+    drop(result);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
 }

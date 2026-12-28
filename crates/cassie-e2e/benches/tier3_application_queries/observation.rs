@@ -35,7 +35,27 @@ pub(super) fn enabled(
     }
 }
 
-pub(super) fn receipt(db: &Database, workload: &str, query: &Query) -> Value {
+pub(super) fn receipt(db: &Database, workload: &str, query: &Query, warmups: usize) -> Value {
+    let first = execution(db, query);
+    for _ in 0..warmups {
+        query
+            .verify(&db.execute(&query.sql))
+            .unwrap_or_else(|error| panic!("{}: {error}", query.name));
+    }
+    let repeat = execution(db, query);
+    // EXPLAIN must not prime the plan before either observation.
+    let plan = db.explain(&query.sql);
+    json!({
+        "event": "query_observation",
+        "workload": workload,
+        "query": query.name,
+        "first_execution": first,
+        "execution": repeat,
+        "planned": { "source": "EXPLAIN", "plan": plan },
+    })
+}
+
+fn execution(db: &Database, query: &Query) -> Value {
     let before = db.cassie.runtime().snapshot();
     let scan_before = db.cassie.midge.query_scan_entries_for_diagnostics();
     let ((result, memory, statement), CaptureData { events, omitted }) =
@@ -63,32 +83,24 @@ pub(super) fn receipt(db: &Database, workload: &str, query: &Query) -> Value {
         "{}: outstanding request bytes after result drop",
         query.name
     );
-    // Planning occurs only after the execution counters and traces are fixed.
-    let plan = db.explain(&query.sql);
     json!({
-        "event": "query_observation",
-        "workload": workload,
-        "query": query.name,
-        "execution": {
-            "scope": "one_checked_embedded_statement",
-            "verified_rows": verified_rows,
-            "work": observed,
-            "cache_and_feedback": cache_and_feedback,
-            "statement_work": {
-                "data_reads": statement.data_reads,
-                "data_writes": statement.data_writes,
-                "temp_writes": statement.temp_writes,
-                "search_candidates": statement.candidates,
-                "search_results": statement.results,
-            },
-            "scan_entries": { "unit": "instrumented_scan_entry", "count": scan_entries },
-            "typed_profile": {
-                "scope": "calling_thread_only",
-                "events": events,
-                "omitted_events": omitted,
-            },
+        "scope": "one_checked_embedded_statement",
+        "verified_rows": verified_rows,
+        "work": observed,
+        "cache_and_feedback": cache_and_feedback,
+        "statement_work": {
+            "data_reads": statement.data_reads,
+            "data_writes": statement.data_writes,
+            "temp_writes": statement.temp_writes,
+            "search_candidates": statement.candidates,
+            "search_results": statement.results,
         },
-        "planned": { "source": "EXPLAIN", "plan": plan },
+        "scan_entries": { "unit": "instrumented_scan_entry", "count": scan_entries },
+        "typed_profile": {
+            "scope": "calling_thread_only",
+            "events": events,
+            "omitted_events": omitted,
+        },
     })
 }
 
@@ -158,6 +170,7 @@ impl<S: Subscriber> Layer<S> for Capture {
             fields.0.get("event").and_then(Value::as_str),
             Some(
                 "typed_transport_batch"
+                    | "typed_plan_work"
                     | "typed_aggregate_complete"
                     | "typed_grouped_aggregate_complete"
                     | "typed_cached_lane_selection_complete"

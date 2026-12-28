@@ -59,7 +59,7 @@ fn should_separate_the_checked_request_from_the_planned_sql() {
     let before = db.cassie.runtime().snapshot().query.count;
 
     // Act
-    let receipt = observation::receipt(&db, &workload.name, query);
+    let receipt = observation::receipt(&db, &workload.name, query, 0);
 
     // Assert
     assert_eq!(receipt["event"], "query_observation");

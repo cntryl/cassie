@@ -107,6 +107,11 @@ pub(super) fn posting_decode_bytes(bytes: &[u8]) -> Result<usize, CassieError> {
     let mut cursor = Cursor::new(bytes);
     cursor.expect(POSTINGS_MAGIC)?;
     let count = cursor.read_usize()?;
+    if count > cursor.remaining() / 3 {
+        return Err(CassieError::Parse(
+            "truncated fulltext posting block".into(),
+        ));
+    }
     let mut allocation = count
         .checked_mul(std::mem::size_of::<PersistedFulltextPosting>())
         .ok_or_else(accounting_overflow)?;

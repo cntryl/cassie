@@ -21,9 +21,10 @@ const TABLE: &str = "bench_frequent_term_rows";
 const TERM: &str = "catalog";
 const WORDS: usize = 32;
 // The specialized ranker orders score ties by document ID. A second SQL
-// sort key would select a different execution path.
-const RANKED: &str = "SELECT _id, search_score(body, $1, 'query') AS score \
-    FROM bench_frequent_term_rows WHERE search(body, $1, 'query') \
+// sort key would select a different execution path. The two-argument forms
+// use Terms syntax and select the single-term indexed path.
+const RANKED: &str = "SELECT _id, search_score(body, $1) AS score \
+    FROM bench_frequent_term_rows WHERE search(body, $1) \
     ORDER BY score DESC LIMIT 10";
 
 fn expected_id(rank: u32) -> String {
@@ -173,8 +174,10 @@ fn observe(
                 assert_ranked_rows(black_box(result.rows()), documents);
                 let peak = controls.peak_query_memory_bytes();
                 assert!((1..=QUERY_BUDGET_BYTES).contains(&peak));
+                let candidates = controls.statement_work().counts().candidates;
+                assert_eq!(candidates, u64::from(documents / 2));
                 Ok(Observation {
-                    candidates: controls.statement_work().counts().candidates,
+                    candidates,
                     peak: u64::try_from(peak).expect("memory peak fits"),
                 })
             },

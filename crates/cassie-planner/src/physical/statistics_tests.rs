@@ -128,3 +128,35 @@ fn should_track_the_derived_table_without_walking_the_filter_as_cte_input() {
     assert_eq!(dependencies[0].collection, "kept");
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+/// Refs #1871.
+#[test]
+fn should_admit_shallow_set_branches_without_reserving_the_maximum_scope_depth() {
+    // Arrange
+    let parsed = cassie_sql::parse_statement("SELECT 1 UNION ALL SELECT 2").expect("parse");
+    let cassie_sql::ast::QueryStatement::Select(select) = parsed.statement else {
+        panic!("expected SELECT");
+    };
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        cassie_runtime::controls::ExecutionSettings {
+            query_memory_budget_bytes: 512,
+            ..Default::default()
+        },
+        std::time::Instant::now(),
+    );
+    let mut dependencies = Vec::new();
+
+    // Act
+    let outcome = PlannedStatistics::track_nested_reads(
+        &mut dependencies,
+        &crate::SelectParts::of(&select),
+        &HashMap::new(),
+        &controls,
+    );
+
+    // Assert
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert!(dependencies.is_empty());
+    assert!(controls.peak_query_memory_bytes() <= 512);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

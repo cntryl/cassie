@@ -34,6 +34,11 @@ use crate::types::semantic_index::KeyedSet;
 use crate::types::{ColumnName, DataType, Value};
 use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
+mod fold;
+use fold::{filter, fold, qualify};
+#[cfg(test)]
+pub(super) mod pull;
+
 /// Wider joins stay on the general executor.
 const MAX_RELATIONS: usize = 4;
 
@@ -372,6 +377,17 @@ impl<'p> StarJoin<'p> {
             builds.push((build, edge.probe_key.as_str()));
         }
         let fact_relation = &self.relations[0];
+        #[cfg(test)]
+        if pull::enabled()
+            && !pack_cached_facts
+            && selected.is_none()
+            && seen.is_none()
+            && builds.len() == 2
+            && fact_relation.filter.is_empty()
+            && self.joined_filter.is_empty()
+        {
+            return pull::run(env, fact, fact_relation, &builds, leaf);
+        }
         let fact_filter = conjunction(&fact_relation.filter);
         let joined_filter = conjunction(&self.joined_filter);
         let mut fold_fact = |batch: &TypedBatch, probe_rows| {
@@ -876,85 +892,6 @@ fn concat(
         }
     }
     TypedBatch::from_columns(env.controls, schema, &columns, rows, None)
-}
-
-/// Folds one batch through the remaining dimension probes into `leaf`.
-/// `joined_filter` is the filter of the joined rows and what it searches with.
-fn fold(
-    env: &SourceExecutionEnv<'_>,
-    batch: &TypedBatch,
-    builds: &[(HashJoinBuild<'_>, &str)],
-    joined_filter: (Option<&Expr>, Option<&SearchContext>),
-    probe_rows: usize,
-    mut seen: Option<&mut [KeyedSet<i64>]>,
-    leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
-) -> Result<(), QueryError> {
-    if batch.len() == 0 {
-        return Ok(());
-    }
-    let Some(((build, key), rest)) = builds.split_first() else {
-        let batch = filter(env, batch.clone(), joined_filter.0, joined_filter.1)?;
-        if batch.len() == 0 {
-            return Ok(());
-        }
-        return leaf(&batch);
-    };
-    let key = batch.column_index(key).ok_or_else(missing_key)?;
-    let compact;
-    let batch = if seen.as_ref().is_some_and(|keys| keys.len() == builds.len()) {
-        let keys = seen.take().expect("probes have a distinct set");
-        let (current, tail) = keys.split_first_mut().expect("one set per probe");
-        compact = batch.first_integer_keys(env.controls, key, current)?;
-        seen = Some(tail);
-        &compact
-    } else {
-        batch
-    };
-    let mut probe = build.probe_batch(batch, key, false, probe_rows)?;
-    while let Some(matched) = probe.next_batch(usize::MAX)? {
-        fold(
-            env,
-            &matched.batch,
-            rest,
-            joined_filter,
-            probe_rows,
-            seen.as_deref_mut(),
-            leaf,
-        )?;
-    }
-    Ok(())
-}
-
-fn qualify(
-    env: &SourceExecutionEnv<'_>,
-    batch: &TypedBatch,
-    relation: &Relation<'_>,
-) -> Result<TypedBatch, QueryError> {
-    let names = batch
-        .schema()
-        .iter()
-        .map(|(name, _)| relation.canonical(name))
-        .collect();
-    batch.renamed(env.controls, names)
-}
-
-fn filter(
-    env: &SourceExecutionEnv<'_>,
-    batch: TypedBatch,
-    predicate: Option<&Expr>,
-    search: Option<&SearchContext>,
-) -> Result<TypedBatch, QueryError> {
-    match predicate {
-        Some(predicate) if batch.len() > 0 => batch.filter_searching(
-            env.controls,
-            predicate,
-            env.params,
-            env.user_functions,
-            env.session,
-            search,
-        ),
-        _ => Ok(batch),
-    }
 }
 
 fn conjunction(terms: &[Expr]) -> Option<Expr> {

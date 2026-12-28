@@ -167,15 +167,39 @@ fn should_resume_each_matching_dimension_lane_given_changing_demand() {
     let (source, demands) = scripted(&controls, &[&[], &[3, 1, 2], &[1]]);
     let dimension = TypedBatch::from_columns(
         &controls,
-        &[("k".into(), DataType::BigInt), ("v".into(), DataType::BigInt)],
         &[
-            vec![Value::Int64(1), Value::Null, Value::Int64(1), Value::Int64(1), Value::Int64(2)],
-            vec![Value::Int64(4), Value::Int64(5), Value::Int64(6), Value::Int64(7), Value::Int64(8)],
+            ("k".into(), DataType::BigInt),
+            ("v".into(), DataType::BigInt),
+        ],
+        &[
+            vec![
+                Value::Int64(1),
+                Value::Null,
+                Value::Int64(1),
+                Value::Int64(1),
+                Value::Int64(2),
+            ],
+            vec![
+                Value::Int64(4),
+                Value::Int64(5),
+                Value::Int64(6),
+                Value::Int64(7),
+                Value::Int64(8),
+            ],
         ],
         5,
         None,
-    ).unwrap();
-    let build = HashJoinBuild::new(&controls, &dimension, 0, NumericComparisonDomain::Exact, false, |_| Ok(())).unwrap();
+    )
+    .unwrap();
+    let build = HashJoinBuild::new(
+        &controls,
+        &dimension,
+        0,
+        NumericComparisonDomain::Exact,
+        false,
+        |_| Ok(()),
+    )
+    .unwrap();
     let mut join = InnerJoin::new(source, &build, "n");
 
     // Act
@@ -214,20 +238,36 @@ fn should_release_resumed_join_state_given_cancellation_or_refusal() {
     let run = |budget, cancel| {
         let cancellation = QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
-            &CassieRuntimeLimits { query_memory_budget_bytes: budget, ..CassieRuntimeLimits::default() },
+            &CassieRuntimeLimits {
+                query_memory_budget_bytes: budget,
+                ..CassieRuntimeLimits::default()
+            },
             Instant::now(),
             cancellation.clone(),
         );
         let (source, _) = scripted(&controls, &[&[1]]);
         let right = batch(&controls, &[1, 1, 1]);
-        let build = HashJoinBuild::new(&controls, &right, 0, NumericComparisonDomain::Exact, false, |_| Ok(())).unwrap();
+        let build = HashJoinBuild::new(
+            &controls,
+            &right,
+            0,
+            NumericComparisonDomain::Exact,
+            false,
+            |_| Ok(()),
+        )
+        .unwrap();
         let mut join = InnerJoin::new(source, &build, "n");
         drop(join.next_batch(Demand::up_to(1)).unwrap().unwrap());
+        let pressure = controls.reserve_query_memory(4096).unwrap();
         if cancel {
             cancellation.cancel();
         }
-        let result = join.next_batch(Demand::up_to(2)).map(|output| output.map(|batch| batch.len())).map_err(CassieError::from);
+        let result = join
+            .next_batch(Demand::up_to(2))
+            .map(|output| output.map(|batch| batch.len()))
+            .map_err(CassieError::from);
         let peak = controls.peak_query_memory_bytes();
+        drop(pressure);
         drop(join);
         drop(build);
         drop(right);

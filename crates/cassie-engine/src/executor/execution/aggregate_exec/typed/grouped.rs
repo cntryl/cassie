@@ -208,12 +208,9 @@ pub(super) fn execute(
         parallel = Some(waves);
     }
     if parallel.is_none() {
-        while let Some(batch) = input.next_batch(Demand::up_to(DEFAULT_BATCH_SIZE))? {
-            shape.fold(&batch, &mut groups, scope, controls)?;
-            drop(batch);
-            #[cfg(test)]
-            super::workers::cancel_after_completed_wave();
-        }
+        consume_batches(&mut input, |batch| {
+            shape.fold(batch, &mut groups, scope, controls)
+        })?;
     }
     check_controls(controls)?;
     let rows = finish_groups(&shape, groups, plan, scope, controls)?;
@@ -237,6 +234,20 @@ pub(super) fn execute(
         peak_admitted_query_bytes = controls.peak_query_memory_bytes(),
     );
     Ok(Some(rows))
+}
+
+/// Drain the blocking aggregate's input without retaining a joined batch.
+pub(super) fn consume_batches(
+    input: &mut impl Operator,
+    mut fold: impl FnMut(&TypedBatch) -> Result<(), QueryError>,
+) -> Result<(), QueryError> {
+    while let Some(batch) = input.next_batch(Demand::up_to(DEFAULT_BATCH_SIZE))? {
+        fold(&batch)?;
+        drop(batch);
+        #[cfg(test)]
+        super::workers::cancel_after_completed_wave();
+    }
+    Ok(())
 }
 
 /// The groups' output rows, keeping only those that pass HAVING.

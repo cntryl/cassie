@@ -122,6 +122,40 @@ cancellation/deadline contract above; exact fallback for unproven rows,
 historical aliases and NULL vs missing; EXPLAIN and read-path diagnostics; result
 caps, LIMIT/EXISTS early stop and portal behavior.
 
+### Two-dimension conditional sum comparison
+
+The #1851 comparison uses an operator over each existing charged hash build.
+A probe owns the active upstream batch and resumes at the next match under
+the next demand. The grouped kernel and the comparison drain the same pull
+loop. Source qualification, dimension filters, finished inputs and snapshot
+coverage still come from the star path. The two conditional projections
+prepare their column bindings and native or scalar selection once, at the
+first joined batch. The physical views are rebound at each batch. Integer
+negation stays on the checked scalar evaluator when the native capability
+does not support it.
+
+The comparison is a scoped test control. Its direct integer keys, two
+dimensions, and no residual join filter exclude selected-key scans, packed
+facts, DISTINCT and other shapes. The ordinary dispatch remains the oracle.
+The count of retained joined rows tests whether the consumer kept the final
+batch's column directory after folding. It does not measure upstream probe
+buffers, independently retained values or whole-request peak memory.
+
+| Obligation | Regression |
+| --- | --- |
+| Changing demand, duplicates, NULLs and missing matches | `should_resume_each_matching_dimension_lane_given_changing_demand` |
+| Cancellation, refusal and release | `should_release_resumed_join_state_given_cancellation_or_refusal` |
+| Two dimensions, date bounds, boolean and text filters, signs, fallback | `should_pull_conditional_sums_given_duplicate_dimensions_dates_and_nulls` |
+| Staged rows and lazy overflow | `should_preserve_lazy_negation_given_unselected_minimum_and_staged_credit` |
+| Pinned read across a commit | `should_keep_pinned_facts_given_a_commit_between_build_and_probe` |
+| Compact report totals | `should_match_the_sales_report_totals_given_preaggregated_fixture_inputs` |
+| Original sales report | `should_sum_conditions_over_dimension_joins_without_keeping_the_joined_rows` |
+
+The original sales report still needs a pull-path comparison at its full
+scale before dispatch can switch. Also required are the broader M2 and M3
+exit evidence, a full run with the replaced path disabled and paired workload
+measurements.
+
 ## 6. Migration strategy
 
 Incremental replacement: each step adds the operator form of a behavior, proves

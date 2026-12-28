@@ -58,6 +58,10 @@ struct Group {
 struct Fold<'a> {
     keys: &'a [String],
     inputs: &'a [Input],
+    #[cfg(test)]
+    programs: Vec<Option<crate::executor::typed_batch::Program<'a>>>,
+    #[cfg(test)]
+    _program_memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
     groups: KeyedMap<SemanticKey, Group>,
     /// Every lane's inputs again, for the ROLLUP grand total.
     total: Option<Vec<State>>,
@@ -131,6 +135,10 @@ pub(in crate::executor::execution) fn try_execute(
     let mut fold = Fold {
         keys: &keys,
         inputs: &inputs,
+        #[cfg(test)]
+        programs: Vec::new(),
+        #[cfg(test)]
+        _program_memory: None,
         groups: KeyedMap::new(Some(env.controls))?,
         total: plan.grouping_subtotal.then(|| templates(&inputs)),
         memory: GroupMemory::new(env.controls)?,
@@ -156,7 +164,13 @@ pub(in crate::executor::execution) fn try_execute(
     }
     let groups = fold.groups.len();
     let group_bytes = fold.memory.bytes();
+    #[cfg(test)]
+    let compiled = fold.programs.iter().flatten().count();
     let batches = finish_groups(fold, env, plan, key_expressions, &specs)?;
+    #[cfg(test)]
+    if compiled != 0 {
+        super::star::pull::complete(groups, group_bytes, compiled);
+    }
     if !distinct {
         env.controls
             .statement_work()
@@ -291,6 +305,17 @@ impl Fold<'_> {
                 .expression
                 .as_ref()
                 .map(|item| {
+                    #[cfg(test)]
+                    if let Some(program) = self.programs.get(columns.len()).and_then(Option::as_ref)
+                    {
+                        return program.project(
+                            batch,
+                            controls,
+                            env.params,
+                            env.user_functions,
+                            env.session,
+                        );
+                    }
                     batch.project(
                         controls,
                         std::slice::from_ref(item),
@@ -340,6 +365,26 @@ impl Fold<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         let _column_memory =
             controls.reserve_query_memory(mul(self.inputs.len(), size_of::<InputColumn<'_>>())?)?;
+        #[cfg(test)]
+        if super::star::pull::enabled() && self.programs.is_empty() {
+            self._program_memory = Some(controls.reserve_query_memory(mul(
+                self.inputs.len(),
+                size_of::<Option<crate::executor::typed_batch::Program<'_>>>(),
+            )?)?);
+            self.programs = self
+                .inputs
+                .iter()
+                .map(|input| {
+                    let Some(SelectItem::Expr { expr, .. }) = input.expression.as_ref() else {
+                        return Ok(None);
+                    };
+                    crate::executor::typed_batch::Program::compile(
+                        batch, controls, expr, env.params,
+                    )
+                    .map(Some)
+                })
+                .collect::<Result<Vec<_>, QueryError>>()?;
+        }
         let columns = self.input_columns(env, batch)?;
         // A lane whose key columns all read directly is identified by a few
         // numbers, so a group seen earlier in this batch is found without

@@ -123,6 +123,8 @@ pub struct QueryPlanAnalyze {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_read: Option<cassie_runtime::controls::ObservedSourceRead>,
     pub typed_aggregate: cassie_runtime::controls::TypedAggregateCounts,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grouped_star: Option<cassie_runtime::controls::GroupedStarCounts>,
 }
 
 /// Work attributed to the ordered join as a whole, independent of legacy

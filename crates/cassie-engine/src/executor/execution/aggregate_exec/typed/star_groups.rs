@@ -140,7 +140,12 @@ pub(in crate::executor::execution) fn try_execute(
         )?,
     };
     let pack_cached_facts = allows_cached_fact_packing(plan, &inputs, &types);
-    let mut consume = |batch: &TypedBatch| fold.batch(env, batch);
+    let mut joined_rows = 0_usize;
+    let mut consume = |batch: &TypedBatch| {
+        fold.batch(env, batch)?;
+        joined_rows = joined_rows.saturating_add(batch.len());
+        Ok(())
+    };
     let executed = if distinct {
         join.run_distinct(env, &mut consume)?
     } else {
@@ -149,13 +154,15 @@ pub(in crate::executor::execution) fn try_execute(
     if !executed {
         return Ok(None);
     }
-    Ok(Some(finish_groups(
-        fold,
-        env,
-        plan,
-        key_expressions,
-        &specs,
-    )?))
+    let groups = fold.groups.len();
+    let group_bytes = fold.memory.bytes();
+    let batches = finish_groups(fold, env, plan, key_expressions, &specs)?;
+    if !distinct {
+        env.controls
+            .statement_work()
+            .record_grouped_star(joined_rows, groups, group_bytes);
+    }
+    Ok(Some(batches))
 }
 
 fn finish_groups(

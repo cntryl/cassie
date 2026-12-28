@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 mod read;
 pub use read::{
-    ObservedSourcePath, ObservedSourceRead, ObservedStorageMode, SourceReadKind,
+    GroupedStarCounts, ObservedSourcePath, ObservedSourceRead, ObservedStorageMode, SourceReadKind,
     StatementReadCounts, TypedAggregateCounts,
 };
 
@@ -69,6 +69,13 @@ impl StatementWork {
     pub fn record_typed_aggregate_completion(&self) {
         if let Some(reads) = self.reads.get() {
             reads.typed_completions.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Records one completed typed grouping without including output or container memory.
+    pub fn record_grouped_star(&self, rows: usize, groups: usize, bytes: usize) {
+        if let Some(reads) = self.reads.get() {
+            reads.record_grouped_star(rows, groups, bytes);
         }
     }
 

@@ -495,6 +495,8 @@ pub(crate) fn structured_analyze(
         diagnostics: structured_analyze_diagnostics(report),
         source_read: report.reads.source(),
         typed_aggregate: report.reads.typed_aggregate,
+        grouped_star: (report.reads.grouped_star.completed > 0)
+            .then_some(report.reads.grouped_star),
     })
 }
 

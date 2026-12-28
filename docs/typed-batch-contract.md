@@ -316,6 +316,14 @@ of a domain check, a validity check and a storage match at every layer. A
 column with any NULL, and any other shape, keeps `Column::cell`.
 `should_read_resolved_lanes_like_cells` compares both reads lane by lane.
 
+For an exact integer hash build where NULL keys never match, the join probe
+can borrow stored integer keys directly or through one gather. The probe
+applies the batch selection before the gather and checks the source validity
+before reading each value. The join does not resolve a dictionary or allocate
+a validity owner for this lookup. Other key representations and comparison
+domains keep the cell path. This optimization changes neither the duplicate
+chain nor where the cursor resumes an interrupted output batch.
+
 Two fused nodes cut the walk of a bound tree. An operator over two leaves
 (stored lanes or constants) is one node that reads both and answers. An
 operator or `IN` list over one dictionary-coded column and constants, with at

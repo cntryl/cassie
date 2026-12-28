@@ -3,6 +3,7 @@ use crate::types::semantic_index::KeyedMap;
 use std::mem::size_of;
 use std::sync::Arc;
 
+use super::column::IntegerProbe;
 use super::{
     check_controls, check_lane_controls, invalid, owner_bytes, Column, QueryError, TypedBatch,
 };
@@ -62,12 +63,48 @@ pub(crate) struct ProbeCursor {
     matched: bool,
 }
 
+impl ProbeCursor {
+    /// A lane already being expanded has demanded its key, even if the
+    /// duplicate chain crosses an output boundary.
+    fn heads(&self) -> usize {
+        self.left_lane + usize::from(self.probing)
+    }
+}
+
 struct ProbeContext<'a> {
     left: &'a TypedBatch,
     left_key: usize,
+    integer: Option<IntegerProbe<'a>>,
     outer: bool,
     batch_size: usize,
     cursor: ProbeCursor,
+}
+
+impl<'a> ProbeContext<'a> {
+    fn new(
+        left: &'a TypedBatch,
+        left_key: usize,
+        outer: bool,
+        batch_size: usize,
+        build: &Index,
+    ) -> Self {
+        let integer = match build {
+            Index::Integer(_) => left
+                .columns
+                .get()
+                .get(left_key)
+                .and_then(|column| column.integer_probe(left.selected_positions())),
+            Index::Semantic(_) => None,
+        };
+        Self {
+            left,
+            left_key,
+            integer,
+            outer,
+            batch_size: batch_size.max(1),
+            cursor: ProbeCursor::default(),
+        }
+    }
 }
 
 pub(crate) struct HashJoinProbe<'build, 'dimension> {
@@ -97,16 +134,8 @@ impl<'a> HashJoin<'a> {
             return Err(invalid("unsupported typed join key domains"));
         }
         let build = HashJoinBuild::new(controls, right, keys.1, keys.2, keys.3, build_probe)?;
-        Ok(Self {
-            build,
-            probe: ProbeContext {
-                left,
-                left_key: keys.0,
-                outer,
-                batch_size: batch_size.max(1),
-                cursor: ProbeCursor::default(),
-            },
-        })
+        let probe = ProbeContext::new(left, keys.0, outer, batch_size, &build.build);
+        Ok(Self { build, probe })
     }
 
     pub(crate) const fn build_rows(&self) -> usize {
@@ -272,13 +301,7 @@ impl<'a> HashJoinBuild<'a> {
         }
         Ok(HashJoinProbe {
             build: self,
-            probe: ProbeContext {
-                left,
-                left_key,
-                outer,
-                batch_size: batch_size.max(1),
-                cursor: ProbeCursor::default(),
-            },
+            probe: ProbeContext::new(left, left_key, outer, batch_size, &self.build),
         })
     }
 
@@ -297,6 +320,11 @@ impl<'a> HashJoinBuild<'a> {
         if remaining == 0 || cursor.left_lane >= left_batch.len() {
             return Ok(None);
         }
+        let direct = match (&self.build, &probe_context.integer) {
+            (Index::Integer(index), Some(keys)) => Some((index, keys)),
+            _ => None,
+        };
+        let start = cursor.heads();
         let count = batch_size.min(remaining);
         let memory = self.controls.reserve_query_memory(mul(
             count,
@@ -313,7 +341,12 @@ impl<'a> HashJoinBuild<'a> {
             probe();
             check_lane_controls(&self.controls, cursor.left_lane)?;
             if !cursor.probing {
-                cursor.right_lane = self.head(left_batch.cell(left_key, cursor.left_lane)?)?;
+                cursor.right_lane = if let Some((index, keys)) = direct {
+                    keys.key(cursor.left_lane)
+                        .and_then(|key| index.get(&key).map(|(head, _)| *head))
+                } else {
+                    self.head(left_batch.cell(left_key, cursor.left_lane)?)?
+                };
                 cursor.probing = true;
                 cursor.matched = cursor.right_lane.is_some();
             }
@@ -330,17 +363,23 @@ impl<'a> HashJoinBuild<'a> {
                 cursor.probing = false;
             }
         }
-        if left.is_empty() {
-            return Ok(None);
-        }
-        let batch = gather_output(&self.controls, left_batch, self.right, &left, &right)?;
-        check_controls(&self.controls)?;
-        Ok(Some(MatchBatch {
-            batch,
-            left,
-            right,
-            _memory: memory,
-        }))
+        let output = if left.is_empty() {
+            None
+        } else {
+            let batch = gather_output(&self.controls, left_batch, self.right, &left, &right)?;
+            check_controls(&self.controls)?;
+            Some(MatchBatch {
+                batch,
+                left,
+                right,
+                _memory: memory,
+            })
+        };
+        tracing::trace!(target: "cassie::typed_profile", event = "typed_join_probe_keys",
+            direct_integer_heads = if direct.is_some() { cursor.heads() - start } else { 0 },
+            cell_heads = if direct.is_none() { cursor.heads() - start } else { 0 },
+        );
+        Ok(output)
     }
 }
 

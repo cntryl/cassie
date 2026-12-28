@@ -127,29 +127,30 @@ impl Midge {
         let validate = visit_postings(&context, term, record.as_ref(), |id| {
             validate_controlled_source_row(&context, id)
         })?;
-        let stats_check = visit_postings::<CassieError>(&context, term, record.as_ref(), |id| {
+        if metadata.built_generation != self.collection_generation(&collection)? {
+            return Err(CassieError::Execution("fulltext fallback:stale-generation".into()).into());
+        }
+        // Read each statistics record once. A failed scorer stops private
+        // ranking, but later artifacts still receive validation.
+        let mut scoring_error = None;
+        let score = visit_postings::<E>(&context, term, record.as_ref(), |id| {
             let mut memory = controls.reserve(0)?;
-            load_controlled_document_stat(&context, id, &mut memory, true)?;
+            let stats = load_controlled_document_stat(&context, id, &mut memory, true)?;
+            if scoring_error.is_none() {
+                scoring_error = visit(&header, id, &stats).err();
+            }
             Ok(())
         })?;
         if metadata.built_generation != self.collection_generation(&collection)? {
             return Err(CassieError::Execution("fulltext fallback:stale-generation".into()).into());
         }
-        let score = visit_postings(&context, term, record.as_ref(), |id| {
-            let mut memory = controls.reserve(0)?;
-            let stats = load_controlled_document_stat(&context, id, &mut memory, true)?;
-            visit(&header, id, &stats)
-        })?;
-        if metadata.built_generation != self.collection_generation(&collection)? {
-            return Err(CassieError::Execution("fulltext fallback:stale-generation".into()).into());
-        }
         controls.check_interruption()?;
+        if let Some(error) = scoring_error {
+            return Err(error);
+        }
         Ok((
             count,
-            inspect
-                .saturating_add(validate)
-                .saturating_add(stats_check)
-                .saturating_add(score),
+            inspect.saturating_add(validate).saturating_add(score),
         ))
     }
 }

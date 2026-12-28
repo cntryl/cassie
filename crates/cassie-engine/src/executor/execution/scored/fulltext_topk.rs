@@ -326,16 +326,15 @@ fn execute_one_term(
                 if let Some(score) =
                     search.evaluate(search_context, Some(&spec.text_field), &term_stats)
                 {
-                    if top.is_none() {
-                        top = Some(memory::AccountedScoredCandidates::try_new(
-                            controls,
-                            spec.top_needed(),
-                        )?);
-                    }
-                    if let Some(top) = top.as_mut() {
-                        top.try_push(spec.top_needed(), -score, score, id)?;
-                    }
+                    let mut ranking = match top.take() {
+                        Some(ranking) => ranking,
+                        None => {
+                            memory::AccountedScoredCandidates::try_new(controls, spec.top_needed())?
+                        }
+                    };
+                    ranking.try_push(spec.top_needed(), -score, score, id)?;
                     controls.scored_candidate(QueryScoringTestBoundary::PersistedFulltext)?;
+                    top = Some(ranking);
                 }
                 Ok(())
             },

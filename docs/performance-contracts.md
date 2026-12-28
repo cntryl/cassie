@@ -574,8 +574,8 @@ For the two-column identity-and-score top-k path, an exact matching
 stream the persisted index without keeping candidate IDs or document
 statistics for every match. Within the captured read, it validates ordered
 posting blocks and their recorded counts, then validates source membership,
-then verifies that the statistics records can be decoded before ranking.
-It visits one charged statistics record at a time. The same corpus-wide
+then decodes one charged statistics record at a time for private ranking.
+If scoring fails, remaining artifact validation finishes before publishing that error. The same corpus-wide
 BM25 scorer and bounded `OFFSET + LIMIT` ranking heap retain the existing
 score and identity tie ordering. Result rows remain private until all
 artifacts, the generation fence and interruption checks succeed. The

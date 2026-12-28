@@ -375,15 +375,6 @@ pub const EMBEDDED: &[PerformanceBenchmarkScenario] = &[
     embedded!(
         "tier3_system_query",
         "search_ranked_half_corpus",
-        "10k-search",
-        10_000,
-        "query",
-        "fulltext",
-        "search"
-    ),
-    embedded!(
-        "tier3_system_query",
-        "search_ranked_half_corpus",
         "100k-search",
         100_000,
         "query",

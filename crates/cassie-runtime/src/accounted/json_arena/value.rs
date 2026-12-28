@@ -44,17 +44,18 @@ pub fn parse_value_in_reserved_memory(
         .check_interruption()
         .map_err(ValueParseError::Controlled)?;
     let sources = SourceStack::from_bytes(input, controls).map_err(map_source_error)?;
-    let parsed =
-        Document::parse_sources_with_policy(sources, controls, ObjectPolicy::Plain, |_| {})
-            .map_err(map_document_error)?;
-    let value = parsed
-        .forest
-        .to_serde_value(parsed.root)
-        .map_err(ValueParseError::Controlled)?;
+    let value = super::stored_work::within(|| {
+        let parsed =
+            Document::parse_sources_with_policy(sources, controls, ObjectPolicy::Plain, |_| {})
+                .map_err(map_document_error)?;
+        parsed
+            .forest
+            .to_serde_value(parsed.root)
+            .map_err(ValueParseError::Controlled)
+    })?;
     controls
         .check_interruption()
         .map_err(ValueParseError::Controlled)?;
-    drop(parsed);
     Ok(value)
 }
 

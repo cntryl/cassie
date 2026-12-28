@@ -242,7 +242,7 @@ impl<'a> Cursor<'a> {
 
     pub(super) fn skip_whitespace(&mut self) -> Result<Option<u8>, CursorError> {
         self.controls
-            .check_interruption()
+            .check_json_work()
             .map_err(CursorError::Interrupted)?;
         while matches!(self.peek(), Some(b' ' | b'\n' | b'\t' | b'\r')) {
             let _ = self.next()?;

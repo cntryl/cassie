@@ -23,6 +23,8 @@ pub mod raw_number;
 mod slots;
 #[path = "json_arena/sources.rs"]
 mod sources;
+#[path = "json_arena/stored_work.rs"]
+mod stored_work;
 #[path = "json_arena/value.rs"]
 mod value;
 

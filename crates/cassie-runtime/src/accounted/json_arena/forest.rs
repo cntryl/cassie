@@ -89,7 +89,7 @@ pub(super) enum TextArrayElement<'a> {
 
 impl Forest {
     pub(super) fn to_serde_value(&self, root: NodeId) -> Result<serde_json::Value, CassieError> {
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         let node = self.nodes.get(root)?;
         match &node.kind {
             Kind::Scalar => Ok(serde_json::Value::Null),
@@ -110,32 +110,32 @@ impl Forest {
                     .try_reserve_exact(array.len())
                     .map_err(|error| crate::memory::owned::allocation_error(&error))?;
                 for position in 0..array.len() {
-                    self.controls.check_interruption()?;
+                    self.controls.check_json_work()?;
                     let child = array.get(position).ok_or_else(invalid_owner)?;
                     values.push(self.to_serde_value(child)?);
                 }
-                self.controls.check_interruption()?;
+                self.controls.check_json_work()?;
                 Ok(serde_json::Value::Array(values))
             }
             Kind::Object(object) => {
                 let mut values = serde_json::Map::new();
                 let mut next = object.first_index()?;
                 while let Some(index) = next {
-                    self.controls.check_interruption()?;
+                    self.controls.check_json_work()?;
                     let (key, child) = object.item(index);
                     let key = self.copy_text(key)?;
                     let value = self.to_serde_value(child)?;
                     values.insert(key, value);
                     next = object.next_index(index, &mut || {})?;
                 }
-                self.controls.check_interruption()?;
+                self.controls.check_json_work()?;
                 Ok(serde_json::Value::Object(values))
             }
         }
     }
 
     fn copy_text(&self, text: &str) -> Result<String, CassieError> {
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         let mut copied = String::new();
         copied
             .try_reserve_exact(text.len())
@@ -147,7 +147,7 @@ impl Forest {
         }
         let mut start = 0;
         while start < text.len() {
-            self.controls.check_interruption()?;
+            self.controls.check_json_work()?;
             let mut end = start.saturating_add(1024).min(text.len());
             while !text.is_char_boundary(end) {
                 end -= 1;
@@ -155,7 +155,7 @@ impl Forest {
             copied.push_str(&text[start..end]);
             start = end;
         }
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         Ok(copied)
     }
 
@@ -179,23 +179,23 @@ impl Forest {
         key: &str,
         mut observe: impl FnMut(),
     ) -> Result<bool, CassieError> {
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         match &self.nodes.get(root)?.kind {
             Kind::Object(index) => Ok(index.find(key)?.is_some()),
             Kind::Array(index) => {
                 for position in 0..index.len() {
-                    self.controls.check_interruption()?;
+                    self.controls.check_json_work()?;
                     let child = index.get(position).ok_or_else(invalid_owner)?;
                     if let Kind::Text(text) = &self.nodes.get(child)?.kind {
                         let equal = self.equal_text(text.as_str(), key)?;
                         observe();
-                        self.controls.check_interruption()?;
+                        self.controls.check_json_work()?;
                         if equal {
                             return Ok(true);
                         }
                     } else {
                         observe();
-                        self.controls.check_interruption()?;
+                        self.controls.check_json_work()?;
                     }
                 }
                 Ok(false)
@@ -214,7 +214,7 @@ impl Forest {
             .chunks(1024)
             .zip(right.as_bytes().chunks(1024))
         {
-            self.controls.check_interruption()?;
+            self.controls.check_json_work()?;
             if left != right {
                 return Ok(false);
             }
@@ -282,10 +282,10 @@ impl Forest {
         token: DecodedText,
         mut observer: impl FnMut(),
     ) -> Result<NodeId, CassieError> {
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         let text = OwnedText::adopt(token, &self.controls)?;
         observer();
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         self.new_node(Kind::Text(text))
     }
 
@@ -307,10 +307,10 @@ impl Forest {
         token: NumberToken,
         mut observer: impl FnMut(),
     ) -> Result<NodeId, CassieError> {
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         let text = OwnedText::adopt_number(token, &self.controls)?;
         observer();
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         self.new_node(Kind::Number(text))
     }
 
@@ -384,7 +384,7 @@ impl Forest {
     }
 
     pub(super) fn mark_root(&mut self, node: NodeId) -> Result<(), CassieError> {
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         let value = self.nodes.get_mut(node)?;
         if value.owner != Owner::Unattached {
             return Err(invalid_owner());
@@ -395,7 +395,7 @@ impl Forest {
 
     #[cfg(test)]
     fn detach_root(&mut self, node: NodeId) -> Result<(), CassieError> {
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         let value = self.nodes.get_mut(node)?;
         if value.owner != Owner::Root {
             return Err(invalid_owner());
@@ -490,7 +490,7 @@ impl Forest {
         let displaced = self.displaced_for(parent, key)?;
         let owned_key = Key::new(key, &self.controls)?;
         observer(Progress::BeforeInsert);
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         self.commit_key(parent, child, displaced, owned_key)
     }
 
@@ -500,11 +500,11 @@ impl Forest {
         token: DecodedText,
         child: NodeId,
     ) -> Result<Option<NodeId>, CassieError> {
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         let owned_key = Key::adopt(token, &self.controls)?;
         self.validate_attachment(parent, child, &mut |_| {})?;
         let displaced = self.displaced_for(parent, owned_key.as_str())?;
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         self.commit_key(parent, child, displaced, owned_key)
     }
 
@@ -549,19 +549,19 @@ impl Forest {
         child: NodeId,
         observer: &mut impl FnMut(Progress),
     ) -> Result<(), CassieError> {
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         if self.nodes.get(child)?.owner != Owner::Unattached {
             return Err(invalid_owner());
         }
         let mut current = parent;
         loop {
-            self.controls.check_interruption()?;
+            self.controls.check_json_work()?;
             if current == child {
                 return Err(invalid_owner());
             }
             let owner = self.nodes.get(current)?.owner;
             observer(Progress::ParentWalk);
-            self.controls.check_interruption()?;
+            self.controls.check_json_work()?;
             match owner {
                 Owner::Parent(next) => current = next,
                 Owner::Unattached | Owner::Root => break,

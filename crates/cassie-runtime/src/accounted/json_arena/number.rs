@@ -104,7 +104,7 @@ impl Cursor<'_> {
             return result;
         }
         self.controls
-            .check_interruption()
+            .check_json_work()
             .map_err(CursorError::Interrupted)?;
         if self.peek().is_some() {
             drop(result);
@@ -118,7 +118,7 @@ impl Cursor<'_> {
         mut observer: impl FnMut(),
     ) -> Result<NumberToken, CursorError> {
         self.controls
-            .check_interruption()
+            .check_json_work()
             .map_err(CursorError::Interrupted)?;
         match self.peek() {
             None => return Err(self.number_peek_error(NumberError::Eof)?),
@@ -175,7 +175,7 @@ impl Cursor<'_> {
             self.number_digits::<OBSERVE>(&mut text, &mut observer)?;
         }
         self.controls
-            .check_interruption()
+            .check_json_work()
             .map_err(CursorError::Interrupted)?;
         Ok(NumberToken(text))
     }

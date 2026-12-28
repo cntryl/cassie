@@ -218,7 +218,7 @@ impl Cursor<'_> {
         mut observer: impl FnMut(),
     ) -> Result<DecodedText, CursorError> {
         self.controls
-            .check_interruption()
+            .check_json_work()
             .map_err(CursorError::Interrupted)?;
         if self.peek() != Some(b'"') {
             return Err(self.syntax(ErrorKind::ExpectedQuote));
@@ -228,7 +228,7 @@ impl Cursor<'_> {
         loop {
             let Some(byte) = self.peek() else {
                 self.controls
-                    .check_interruption()
+                    .check_json_work()
                     .map_err(CursorError::Interrupted)?;
                 return Err(self.syntax(ErrorKind::EofString));
             };
@@ -236,7 +236,7 @@ impl Cursor<'_> {
                 b'"' => {
                     let _ = self.next()?;
                     self.controls
-                        .check_interruption()
+                        .check_json_work()
                         .map_err(CursorError::Interrupted)?;
                     return Ok(text);
                 }

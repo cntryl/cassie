@@ -150,7 +150,7 @@ impl<'a> SourceStack<'a> {
         source: DecodedText,
         mut observer: impl FnMut(SourceProgress),
     ) -> Result<(), CassieError> {
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         if !source.shares_tracker(&self.controls) {
             return Err(CassieError::Execution(
                 "JSON source uses a different query tracker".into(),
@@ -189,7 +189,7 @@ impl<'a> SourceStack<'a> {
     }
 
     pub(super) fn enter_container(&mut self) -> Result<bool, CassieError> {
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         let frame = self.frames.get_mut(self.length - 1).expect("active source");
         if frame.remaining_depth <= 1 {
             return Ok(false);
@@ -204,7 +204,7 @@ impl<'a> SourceStack<'a> {
     }
 
     pub(super) fn pop(&mut self) -> Result<(), CassieError> {
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         if self.length == 1 {
             return Err(CassieError::Execution("cannot pop root JSON source".into()));
         }

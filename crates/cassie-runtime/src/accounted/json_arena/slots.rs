@@ -68,7 +68,7 @@ pub(super) struct ValueSlots<T> {
 
 impl<T> ValueSlots<T> {
     pub(super) fn new(controls: &QueryExecutionControls) -> Result<Self, CassieError> {
-        controls.check_interruption()?;
+        controls.check_json_work()?;
         let namespace = allocate_namespace(&NEXT_NAMESPACE)?;
         Ok(Self {
             chunks: Directory::new(controls)?,
@@ -104,7 +104,7 @@ impl<T> ValueSlots<T> {
         mut observer: impl FnMut(Progress) -> Result<(), CassieError>,
     ) -> Result<NodeId, CassieError> {
         self.ensure_usable()?;
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         if !value.shares_tracker(&self.controls) {
             return Err(CassieError::Execution(
                 "JSON arena value uses a different query tracker".into(),
@@ -123,7 +123,7 @@ impl<T> ValueSlots<T> {
             return Ok(NodeId::new(self.namespace, index, generation));
         }
         self.grow(&mut observer)?;
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         let index = self.length;
         let next_length = index
             .checked_add(1)
@@ -163,7 +163,7 @@ impl<T> ValueSlots<T> {
     #[cfg(test)]
     pub(super) fn remove(&mut self, id: NodeId) -> Result<Accounted<T>, CassieError> {
         self.ensure_usable()?;
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         self.slot(id)?;
         Ok(self.remove_validated(id))
     }
@@ -226,7 +226,7 @@ impl<T> ValueSlots<T> {
         let mut slots;
         (slots, memory) = crate::memory::owned::try_reserve_vec(CHUNK_SIZE, &admission)?;
         for _ in 0..CHUNK_SIZE {
-            self.controls.check_interruption()?;
+            self.controls.check_json_work()?;
             slots.push(None);
         }
         self.chunks.push_observed(
@@ -242,7 +242,7 @@ impl<T> ValueSlots<T> {
             },
         )?;
         observer(Progress::ChunkPublished)?;
-        self.controls.check_interruption()
+        self.controls.check_json_work()
     }
 }
 

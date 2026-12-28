@@ -24,7 +24,7 @@ impl Plan {
         controls: &QueryExecutionControls,
         observer: &mut impl FnMut(Progress),
     ) -> Result<(), CassieError> {
-        controls.check_interruption()?;
+        controls.check_json_work()?;
         if self.ids.len() == self.ids.capacity() {
             let capacity = self
                 .ids
@@ -38,10 +38,10 @@ impl Plan {
             let mut replacement;
             (replacement, memory) = crate::memory::owned::try_reserve_vec(capacity, &self.memory)?;
             for previous in self.ids.iter().copied() {
-                controls.check_interruption()?;
+                controls.check_json_work()?;
                 replacement.push(previous);
                 observer(Progress::RetirementMove);
-                controls.check_interruption()?;
+                controls.check_json_work()?;
             }
             let old = std::mem::replace(&mut self.ids, replacement);
             let old_memory = std::mem::replace(&mut self.memory, memory);
@@ -75,7 +75,7 @@ impl Forest {
         root: NodeId,
         mut observer: impl FnMut(Progress),
     ) -> Result<(), CassieError> {
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         if self.nodes.get(root)?.owner != Owner::Unattached {
             return Err(invalid_owner());
         }
@@ -83,7 +83,7 @@ impl Forest {
         plan.push(root, &self.controls, &mut observer)?;
         let mut cursor = 0;
         while cursor < plan.ids.len() {
-            self.controls.check_interruption()?;
+            self.controls.check_json_work()?;
             let parent = plan.ids[cursor];
             let kind = &self.nodes.get(parent)?.kind;
             let length = match kind {
@@ -92,7 +92,7 @@ impl Forest {
                 Kind::Scalar | Kind::Boolean(_) | Kind::Text(_) | Kind::Number(_) => 0,
             };
             for position in 0..length {
-                self.controls.check_interruption()?;
+                self.controls.check_json_work()?;
                 let child = match kind {
                     Kind::Object(index) => index.value_at(position),
                     Kind::Array(index) => index.get(position).expect("valid array position"),
@@ -106,10 +106,10 @@ impl Forest {
                 plan.push(child, &self.controls, &mut observer)?;
             }
             observer(Progress::RetirementVisit);
-            self.controls.check_interruption()?;
+            self.controls.check_json_work()?;
             cursor += 1;
         }
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         // The exclusive borrow and sealed single-parent invariant keep every
         // prevalidated ID live until its one non-fallible removal below.
         for id in plan.ids.iter().copied() {

@@ -107,12 +107,12 @@ impl<T> Directory<T> {
         value: T,
         mut observer: impl FnMut(Progress) -> Result<(), CassieError>,
     ) -> Result<(), CassieError> {
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         if self.migration.is_none() && self.current.items.len() == self.current.items.capacity() {
             self.prepare_migration(&mut observer)?;
         }
         self.finish_migration(&mut observer)?;
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         self.current.items.push(Some(value));
         Ok(())
     }
@@ -130,11 +130,11 @@ impl<T> Directory<T> {
         let mut items;
         (items, memory) = crate::memory::owned::try_reserve_vec(capacity, &self.current.memory)?;
         for index in 0..length {
-            self.controls.check_interruption()?;
+            self.controls.check_json_work()?;
             items.push(None);
             observer(Progress::initialized(index + 1))?;
         }
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         self.migration = Some(Migration {
             next: OwnedDirectory { items, memory },
             frontier: 0,
@@ -153,12 +153,12 @@ impl<T> Directory<T> {
                 drop(old);
                 break;
             }
-            self.controls.check_interruption()?;
+            self.controls.check_json_work()?;
             let index = migration.frontier;
             migration.next.items[index] = self.current.items[index].take();
             migration.frontier += 1;
             observer(Progress::moved(migration.frontier))?;
-            self.controls.check_interruption()?;
+            self.controls.check_json_work()?;
         }
         Ok(())
     }

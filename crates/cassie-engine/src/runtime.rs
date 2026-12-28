@@ -116,6 +116,8 @@ pub use cassie_storage::runtime_feedback::{RuntimeFeedbackKey, RuntimeFeedbackRe
 use cassie_runtime::engine_support::{
     adjust_signed, current_time_millis, duration_ms, status_class, touch,
 };
+#[cfg(test)]
+pub(crate) use feedback::predicate_shape_computations;
 pub use feedback::RuntimeFeedbackObservation;
 pub(crate) use feedback::{
     normalized_feedback_key, observation_is_outlier, recompute_feedback_confidence,

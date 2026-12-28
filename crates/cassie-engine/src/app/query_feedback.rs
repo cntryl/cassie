@@ -541,3 +541,7 @@ mod cardinality_tests;
 #[cfg(test)]
 #[path = "feedback_attribution_tests.rs"]
 mod feedback_attribution_tests;
+
+#[cfg(test)]
+#[path = "query_feedback/shape_tests.rs"]
+mod shape_tests;

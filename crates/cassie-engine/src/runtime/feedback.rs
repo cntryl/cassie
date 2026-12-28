@@ -205,7 +205,19 @@ fn collect_relation_names(source: &QuerySource, relations: &mut BTreeSet<String>
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static PREDICATE_SHAPE_COMPUTATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn predicate_shape_computations() -> usize {
+    PREDICATE_SHAPE_COMPUTATIONS.get()
+}
+
 fn predicate_shape_hash(plan: &LogicalPlan) -> u64 {
+    #[cfg(test)]
+    PREDICATE_SHAPE_COMPUTATIONS.set(PREDICATE_SHAPE_COMPUTATIONS.get() + 1);
     stable_fingerprint(&NormalizedPredicateShape::from(plan))
 }
 

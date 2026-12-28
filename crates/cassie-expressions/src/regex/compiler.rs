@@ -96,6 +96,16 @@ fn source_pattern(
     Ok((pattern, quoted, advanced))
 }
 
+#[cfg(test)]
+thread_local! {
+    static NATIVE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn native_builds() -> usize {
+    NATIVE_BUILDS.get()
+}
+
 fn compile_native(
     pattern: &str,
     options: RegexOptions,
@@ -125,6 +135,8 @@ fn compile_native(
         // the same path, which the backend's nesting visitor counts separately.
         syntax = syntax.nest_limit(syntax.get_nest_limit().saturating_mul(3));
     }
+    #[cfg(test)]
+    NATIVE_BUILDS.set(NATIVE_BUILDS.get() + 1);
     bounded::Regex::build(pattern.as_str(), syntax, match_kind, controls)
 }
 

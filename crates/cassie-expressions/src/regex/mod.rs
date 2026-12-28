@@ -12,6 +12,9 @@ mod newline_classes;
 
 mod compiler;
 
+#[cfg(test)]
+mod prepared_tests;
+
 mod bounded;
 
 /// SIMILAR TO escape translation.

@@ -296,6 +296,8 @@ fn should_fallback_when_document_statistics_overstate_their_term_count() {
     // Arrange
     let mut config =
         crate::support_sql::with_test_root_password(cassie::config::CassieRuntimeConfig::default());
+    config.limits.execution_result_cache_enabled =
+        cassie::config::ExecutionResultCacheEnabled::disabled();
     config.limits.query_memory_budget_bytes = 256 * 1024;
     let cassie = Cassie::new_in_memory_with_config(config).expect("create memory fixture");
     install_index(&cassie, [("d1".to_owned(), "alpha".to_owned())]);

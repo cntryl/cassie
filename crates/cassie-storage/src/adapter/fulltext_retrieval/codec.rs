@@ -502,6 +502,23 @@ impl<'a> Cursor<'a> {
 mod tests {
     use super::*;
 
+    /// Refs #2046.
+    #[test]
+    fn should_reject_malformed_utf8_before_computing_posting_decode_bytes() {
+        // Arrange
+        let bad_suffix = b"FTB1\x01\x00\x01\xff\x01";
+        let split_inherited_prefix = b"FTB1\x03\x00\x02\xc3\xa9\x01\x02\x01x\x01\x01\x01y\x01";
+
+        // Act
+        let outcomes =
+            [bad_suffix.as_slice(), split_inherited_prefix.as_slice()].map(posting_decode_bytes);
+
+        // Assert
+        for outcome in outcomes {
+            assert!(matches!(outcome, Err(CassieError::Parse(_))));
+        }
+    }
+
     #[test]
     fn should_encode_current_version_fulltext_metadata() {
         // Arrange

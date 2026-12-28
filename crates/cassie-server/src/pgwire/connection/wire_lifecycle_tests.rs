@@ -932,3 +932,6 @@ pub(super) mod copy_write_pressure;
 
 #[path = "wire_lifecycle_tests/dml_precedence.rs"]
 mod dml_precedence;
+
+#[path = "wire_lifecycle_tests/slow_statement.rs"]
+mod slow_statement;

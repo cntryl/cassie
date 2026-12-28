@@ -705,6 +705,57 @@ fn should_admit_duplicate_star_matches_in_bounded_packed_probes() {
     assert_eq!((packed_remaining, unpacked_remaining), (0, 0));
 }
 
+/// Refs #1851. Match the SQL suite's original four-MiB sales report.
+#[test]
+fn should_pull_the_full_sales_report_given_the_original_memory_limit() {
+    // Arrange
+    let mut config = crate::config::CassieRuntimeConfig::default();
+    config.limits.query_memory_budget_bytes = 4 * 1024 * 1024;
+    config.limits.execution_result_cache_enabled =
+        crate::config::ExecutionResultCacheEnabled::disabled();
+    let cassie = crate::Cassie::new_in_memory_with_config(config).unwrap();
+    cassie.startup().unwrap();
+    let session = cassie.create_session("root", None);
+    for statement in [
+        "CREATE TABLE cal (day_id INTEGER PRIMARY KEY, holiday BOOLEAN)",
+        "CREATE TABLE reg (id INTEGER PRIMARY KEY, name TEXT)",
+        "CREATE TABLE sales (id INTEGER PRIMARY KEY, day_id INTEGER, region_id INTEGER,             net INTEGER, kind TEXT)",
+        "INSERT INTO cal SELECT x, x % 2 = 0 FROM generate_series(1, 100) s(x)",
+        "INSERT INTO reg VALUES (1, 'a'), (2, 'b'), (3, NULL), (4, 'd')",
+    ] {
+        cassie.execute_sql(&session, statement, vec![]).unwrap();
+    }
+    for start in (0..8).map(|batch| batch * 1000) {
+        let statement = format!(
+            "INSERT INTO sales SELECT x, x % 100 + 1, x % 4 + 1, x % 7,              CASE WHEN x % 3 = 0 THEN 'debit' ELSE 'credit' END              FROM generate_series({}, {}) s(x)",
+            start + 1,
+            start + 1000
+        );
+        cassie.execute_sql(&session, &statement, vec![]).unwrap();
+    }
+    let sql = "SELECT r.name,         SUM(CASE WHEN s.kind = 'debit' THEN s.net ELSE 0 END),         SUM(CASE WHEN s.kind = 'credit' THEN -s.net ELSE 0 END)         FROM sales s JOIN cal d ON d.day_id = s.day_id JOIN reg r ON r.id = s.region_id         WHERE d.holiday AND r.name <> 'zz' GROUP BY r.name ORDER BY 1";
+
+    // Act
+    let (star, star_joins) = answer(&cassie, &session, sql);
+    let ((pulled, pull_joins), work) =
+        super::star::pull::observe(|| answer(&cassie, &session, sql));
+
+    // Assert
+    assert_eq!(
+        star,
+        [
+            vec![text("b"), Value::Int64(1997), Value::Int64(-4005)],
+            vec![text("d"), Value::Int64(1999), Value::Int64(-3999)],
+        ]
+    );
+    assert_eq!(pulled, star);
+    assert_eq!((star_joins, pull_joins), (0, 0));
+    assert_eq!(work.joined_rows, 4000);
+    assert_eq!(work.groups, 2);
+    assert_eq!(work.compiled, 2);
+    assert_eq!(work.retained_joined_rows, 0);
+}
+
 /// Refs #1851
 #[test]
 fn should_pull_conditional_sums_given_duplicate_dimensions_dates_and_nulls() {

@@ -48,6 +48,11 @@ fn should_reuse_a_finished_heap_input_given_two_complete_scans_when_reading_agai
     let filled = read("n", 256);
     let warm = read("n", 256);
     let narrow = read("n", 1);
+    cassie.execute_sql(&session, "BEGIN", vec![]).unwrap();
+    cassie.execute_sql(&session, "UPDATE facts SET n = 77 WHERE id = 1", vec![]).unwrap();
+    let staged = read("n", 256);
+    cassie.execute_sql(&session, "ROLLBACK", vec![]).unwrap();
+    let restored = read("n", 256);
     let other = read("id", 256);
     cassie.execute_sql(&session, "UPDATE facts SET n = 11 WHERE id = 1", vec![]).unwrap();
     let changed = read("n", 256);
@@ -58,14 +63,53 @@ fn should_reuse_a_finished_heap_input_given_two_complete_scans_when_reading_agai
     assert_eq!(filled.0, original);
     assert_eq!(warm.0, original);
     assert_eq!(narrow.0, original);
+    assert_eq!(staged.0, vec![Value::Int64(77), Value::Int64(4)]);
+    assert_eq!(restored.0, original);
     assert_eq!(other.0, vec![Value::Int64(1), Value::Int64(2)]);
     assert_eq!(changed.0, vec![Value::Int64(11), Value::Int64(4)]);
     assert_eq!(cold.1["hits"], 0);
     assert_eq!(filled.1["hits"], 0);
     assert_eq!(warm.1["hits"], 1);
     assert_eq!(narrow.1["hits"], 1);
-    assert_eq!(other.1["hits"], 1);
-    assert_eq!(changed.1["hits"], 1);
+    assert_eq!(staged.1["hits"], 1);
+    assert_eq!(restored.1["hits"], 2);
+    assert_eq!(other.1["hits"], 2);
+    assert_eq!(changed.1["hits"], 2);
     assert!(filled.1["retained_bytes"].as_u64().unwrap() > 0);
-    assert_eq!(cassie.midge.lane_cache_metrics().fills, 0);
+    assert!(cold.1["retained_bytes"].as_u64().unwrap()
+        < filled.1["retained_bytes"].as_u64().unwrap());
+}
+
+/// Refs #1875.
+#[test]
+fn should_bypass_finished_input_retention_given_a_disabled_shared_cap() {
+    // Arrange
+    for shared in [None, NonZeroUsize::new(64 * 1024 * 1024)] {
+        let mut config = CassieRuntimeConfig::default();
+        config.limits.shared_query_memory_budget_bytes = shared;
+        config.limits.lane_cache_max_bytes = 0;
+        let cassie = Cassie::new_in_memory_with_config(config).unwrap();
+        cassie.startup().unwrap();
+        let session = cassie.create_session("root", None);
+        cassie.execute_sql(&session, "CREATE TABLE facts (n INT) USING heap", vec![]).unwrap();
+        cassie.execute_sql(&session, "INSERT INTO facts VALUES (9), (4)", vec![]).unwrap();
+        cassie.enable_finished_heap_inputs_for_diagnostics();
+
+        // Act
+        for _ in 0..3 {
+            let controls = cassie.runtime.query_controls(Instant::now());
+            let mut stream = TypedScanStream::open(
+                &cassie, Some(&session), "facts", &["n".to_owned()], &controls,
+            ).unwrap().unwrap();
+            stream.enable_finished_heap_input();
+            assert_eq!(stream.next_batch().unwrap().unwrap().len(), 2);
+            assert!(stream.next_batch().unwrap().is_none());
+        }
+
+        // Assert
+        let metrics = cassie.runtime.finished_inputs.metrics();
+        assert_eq!(metrics["max_bytes"], 0);
+        assert_eq!(metrics["retained_bytes"], 0);
+        assert_eq!(metrics["hits"], 0);
+    }
 }

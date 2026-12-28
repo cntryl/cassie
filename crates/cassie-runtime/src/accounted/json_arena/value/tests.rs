@@ -172,12 +172,13 @@ fn should_restore_exact_deadline_checks_given_a_failed_stored_document_parse() {
     // Act
     let parsed = parse_value(malformed.as_bytes(), &controls);
     let before = QueryExecutionControls::deadline_reads();
-    let boundary = controls.check_interruption();
+    let first = controls.check_json_work();
+    let second = controls.check_json_work();
 
     // Assert
     assert!(matches!(parsed, Err(ValueParseError::Invalid)));
-    assert!(boundary.is_ok());
-    assert_eq!(QueryExecutionControls::deadline_reads() - before, 1);
+    assert!(first.is_ok() && second.is_ok());
+    assert_eq!(QueryExecutionControls::deadline_reads() - before, 2);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
 
@@ -209,4 +210,29 @@ fn should_stop_at_the_structural_checkpoint_given_an_expired_stored_document() {
     assert!(matches!(expired, Err(CassieError::DeadlineExceeded)));
     assert!(matches!(stopped, Err(CassieError::QueryCanceled)));
     assert!(matches!(controls.check_interruption(), Err(CassieError::DeadlineExceeded)));
+}
+
+/// Refs #2421. Small tokens must not pay a clock read on each allocation.
+#[test]
+fn should_bound_clock_reads_given_many_short_numbers_and_strings() {
+    // Arrange
+    let controls = QueryExecutionControls::from_limits(
+        ExecutionSettings {
+            query_timeout_ms: 30_000,
+            ..ExecutionSettings::default()
+        },
+        Instant::now(),
+    );
+    let source = format!("[{}0]", r#"1,"a","#.repeat(1024));
+
+    // Act
+    let before = QueryExecutionControls::deadline_reads();
+    let parsed = parse_value(source.as_bytes(), &controls).unwrap();
+    let reads = QueryExecutionControls::deadline_reads() - before;
+
+    // Assert
+    assert_eq!(parsed.get().as_array().unwrap().len(), 2049);
+    assert!(reads <= source.len().div_ceil(8) + 16, "{reads} clock reads");
+    drop(parsed);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
 }

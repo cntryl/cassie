@@ -33,6 +33,7 @@ fn should_hide_ambiguous_scalar_join_observations() {
     let regular = StatementControlState::default();
     let multiple = regular.observe_ordered_join();
     let incomplete = regular.observe_ordered_join();
+    let completed_then_unmeasured = regular.observe_ordered_join();
     let work = ScalarJoinWork {
         operator: "merge",
         left_rows: 1,
@@ -48,10 +49,15 @@ fn should_hide_ambiguous_scalar_join_observations() {
     multiple.captured_read().record_scalar_join(Some(work));
     incomplete.record_scalar_join(None);
     incomplete.record_scalar_join(Some(work));
+    completed_then_unmeasured.record_scalar_join(Some(work));
+    completed_then_unmeasured
+        .captured_read()
+        .record_scalar_join(None);
 
     // Assert
     assert_eq!(single.map(|work| work.output_rows), Some(1));
     assert!(regular.scalar_join_work().is_none());
     assert!(multiple.scalar_join_work().is_none());
     assert!(incomplete.scalar_join_work().is_none());
+    assert!(completed_then_unmeasured.scalar_join_work().is_none());
 }

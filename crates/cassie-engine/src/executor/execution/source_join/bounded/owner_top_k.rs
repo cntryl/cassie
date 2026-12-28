@@ -120,6 +120,7 @@ pub(in crate::executor::execution) fn try_execute_indexed_owner_top_k(
         rows.len(),
         None,
     );
+    env.controls.record_scalar_join(None);
     #[cfg(test)]
     super::owner_top_k_tests::completed(super::owner_top_k_tests::Observation {
         parent_probes: 1,

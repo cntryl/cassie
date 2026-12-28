@@ -104,3 +104,97 @@ class IndexedTimingArchitectureTests(TestCase):
                          {"cassie": "arm64", "postgres": "amd64"})
         self.assertFalse(receipt["timing_profile"]["matched_engine_boundaries"])
         self.assertIn("architecture", receipt["setup_error"]["message"])
+
+
+class IndexedRuntimeEvidenceTests(TestCase):
+    @staticmethod
+    def metrics(scans, rows, *, index="scale_pages_score_id", mode="range_scan"):
+        return {
+            "read_paths": {
+                "range_scans": scans,
+                "collection_scans": 5,
+                "last_index_scan_collection": "postgres.scale_indexed_10000.scale_pages",
+                "last_index_scan_index": index,
+                "last_index_scan_mode": mode,
+                "last_index_scan_rows": rows,
+            },
+            "storage": {"data": {"reads": 20}},
+            "parallel_scans": {"workers": 0},
+        }
+
+    def test_replays_exact_same_page_and_keeps_scope_and_unavailable_counters(self):
+        fixture = IndexedPage(1, 20).fixture(10000)
+        cursor = Mock()
+        cursor.fetchall.return_value = list(fixture.expected)
+        before = self.metrics(8, 800)
+        after = self.metrics(9, 20)
+        after["storage"]["data"]["reads"] = 23
+        metrics = Mock(side_effect=[before, after])
+
+        result = driver.replay_runtime_evidence(cursor, fixture, 10000, metrics)
+
+        self.assertEqual(result["status"], "pass")
+        self.assertEqual(result["scope"], "runtime_window")
+        self.assertEqual(result["route"]["last_index_scan_rows"], 20)
+        self.assertEqual(result["runtime_deltas"]["range_scans"], 1)
+        self.assertEqual(result["runtime_deltas"]["data_reads"], 3)
+        self.assertIsNone(result["runtime_deltas"]["index_candidate_rows"])
+        self.assertEqual(result["runtime_deltas"]["parallel_scan_workers"], 0)
+        self.assertEqual(result["rows"], list(fixture.expected))
+        cursor.execute.assert_called_once_with(fixture.query("cassie"), fixture.parameters)
+        self.assertEqual(metrics.call_count, 2)
+
+    def test_rejects_stale_multiple_wrong_index_and_zero_row_observations(self):
+        fixture = IndexedPage(1, 20).fixture(10000)
+        cursor = Mock()
+        cursor.fetchall.return_value = list(fixture.expected)
+        for after in [
+            self.metrics(8, 20),
+            self.metrics(10, 20),
+            self.metrics(9, 20, index="unrelated_scale_pages_score_id"),
+            self.metrics(9, 0),
+            self.metrics(9, 20, mode="prefix_scan"),
+        ]:
+            with self.subTest(after=after):
+                result = driver.replay_runtime_evidence(
+                    cursor, fixture, 10000, Mock(side_effect=[self.metrics(8, 20), after]),
+                )
+                self.assertEqual(result["status"], "unverified_route")
+
+    def test_replays_after_existing_check_without_rewriting_timed_samples(self):
+        cursor = Mock()
+        report = {"pass": True, "scales": [{"rows": 10000, "cases": [{
+            "selectivity": 1, "limit": 20, "arms": {"cassie": {
+                "status": "pass", "timing": {"status": "pass", "latencies_ns": [42]},
+            }},
+        }]}]}
+        replay = {"status": "unverified_route"}
+        with patch.object(driver, "replay_runtime_evidence", return_value=replay) as replay_page:
+            driver.add_runtime_evidence(report, cursor, Mock())
+
+        self.assertFalse(report["pass"])
+        arm = report["scales"][0]["cases"][0]["arms"]["cassie"]
+        self.assertEqual(arm["timing"]["latencies_ns"], [42])
+        self.assertEqual(arm["runtime_evidence"], replay)
+        fixture = replay_page.call_args.args[1]
+        expected = IndexedPage(1, 20).fixture(10000)
+        self.assertEqual((fixture.sql, fixture.parameters, fixture.expected),
+                         (expected.sql, expected.parameters, expected.expected))
+
+    def test_metrics_login_is_only_to_disposable_loopback_and_uses_session_cookie(self):
+        from io import BytesIO
+        from email.message import Message
+
+        login = BytesIO()
+        login.headers = Message()
+        login.headers["Set-Cookie"] = "cassie_session=fixture-token; HttpOnly; Path=/"
+        with patch.object(driver, "METRICS_OPENER") as opener:
+            opener.open.side_effect = [login, BytesIO(b'{"read_paths": {}}')]
+            fetch = driver.indexed_metrics(driver.Server("cassie", 15432, "private", 18080))
+            self.assertEqual(fetch(), {"read_paths": {}})
+
+        request, metrics = [call.args[0] for call in opener.open.call_args_list]
+        self.assertEqual(request.full_url, "http://127.0.0.1:18080/api/v1/auth/login")
+        self.assertEqual(metrics.full_url, "http://127.0.0.1:18080/metrics")
+        self.assertEqual(metrics.get_header("Cookie"), "cassie_session=fixture-token")
+        self.assertIsNone(metrics.get_header("Authorization"))

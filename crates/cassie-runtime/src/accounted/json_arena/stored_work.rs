@@ -28,6 +28,19 @@ pub(super) fn within<T>(parse: impl FnOnce() -> T) -> T {
 }
 
 impl QueryExecutionControls {
+    /// A multi-block copy makes progress without using the source cursor.
+    /// Keep its own byte checks even during a sampled stored parse.
+    pub(in crate::accounted::json_arena) fn check_json_copy(
+        &self,
+        bytes: usize,
+    ) -> Result<(), CassieError> {
+        if bytes >= super::cursor::INTERRUPTION_BLOCK_BYTES {
+            self.check_interruption()
+        } else {
+            self.check_json_work()
+        }
+    }
+
     /// Structural operations have their own cadence because tree and output
     /// work can continue without consuming a new byte. A standalone caller
     /// gets the ordinary full check, including all observable test hooks.

@@ -50,7 +50,7 @@ impl CursorError {
     }
 }
 
-const INTERRUPTION_BLOCK_BYTES: usize = 1024;
+pub(super) const INTERRUPTION_BLOCK_BYTES: usize = 1024;
 
 #[cfg(test)]
 std::thread_local! {

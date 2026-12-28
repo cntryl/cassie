@@ -147,7 +147,7 @@ impl Forest {
         }
         let mut start = 0;
         while start < text.len() {
-            self.controls.check_json_work()?;
+            self.controls.check_json_copy(text.len())?;
             let mut end = start.saturating_add(1024).min(text.len());
             while !text.is_char_boundary(end) {
                 end -= 1;

@@ -153,3 +153,50 @@ fn should_read_unbounded_offset_rows_without_a_limit() {
     assert_eq!(demands.borrow().as_slice(), &[Demand::up_to(9)]);
     assert_eq!(values(&rows.expect("rows")), vec![Value::Int64(3)]);
 }
+
+/// Refs #1851
+#[test]
+fn should_resume_each_matching_dimension_lane_given_changing_demand() {
+    use super::InnerJoin;
+    use crate::executor::typed_batch::join::HashJoinBuild;
+    use crate::sql::numeric_comparison::NumericComparisonDomain;
+    use crate::types::DataType;
+
+    // Arrange
+    let controls = controls();
+    let (source, demands) = scripted(&controls, &[&[], &[3, 1, 2], &[1]]);
+    let dimension = TypedBatch::from_columns(
+        &controls,
+        &[("k".into(), DataType::BigInt), ("v".into(), DataType::BigInt)],
+        &[
+            vec![Value::Int64(1), Value::Null, Value::Int64(1), Value::Int64(1), Value::Int64(2)],
+            vec![Value::Int64(4), Value::Int64(5), Value::Int64(6), Value::Int64(7), Value::Int64(8)],
+        ],
+        5,
+        None,
+    ).unwrap();
+    let build = HashJoinBuild::new(&controls, &dimension, 0, NumericComparisonDomain::Exact, false, |_| Ok(())).unwrap();
+    let mut join = InnerJoin::new(source, &build, "n");
+
+    // Act
+    let mut payloads = Vec::new();
+    for count in [1, 0, 2, 1, 3] {
+        let next = join.next_batch(Demand::up_to(count)).unwrap();
+        if count == 0 {
+            assert!(next.is_none());
+        } else {
+            let batch = next.unwrap();
+            assert!(batch.len() <= count);
+            payloads.extend((0..batch.len()).map(|lane| batch.value(2, lane).unwrap()));
+        }
+    }
+
+    // Assert
+    assert_eq!(payloads, [4, 6, 7, 8, 4, 6, 7].map(Value::Int64));
+    assert!(join.next_batch(Demand::up_to(1)).unwrap().is_none());
+    assert_eq!(demands.borrow().len(), 4);
+    drop(join);
+    drop(build);
+    drop(dimension);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

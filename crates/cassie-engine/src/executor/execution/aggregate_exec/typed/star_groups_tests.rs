@@ -704,3 +704,69 @@ fn should_admit_duplicate_star_matches_in_bounded_packed_probes() {
     );
     assert_eq!((packed_remaining, unpacked_remaining), (0, 0));
 }
+
+/// Refs #1851
+#[test]
+fn should_pull_conditional_sums_given_duplicate_dimensions_dates_and_nulls() {
+    // Arrange
+    let (cassie, session) = ledger();
+    for statement in [
+        "CREATE TABLE cal (day_id INT, holiday BOOLEAN, day DATE)",
+        "CREATE TABLE reg (id INT, name TEXT)",
+        "CREATE TABLE sales (day_id INT, region_id INT, net INT, kind TEXT)",
+        "INSERT INTO cal VALUES (1, true, DATE '2026-01-01'), (1, true, DATE '2026-01-02'),          (2, NULL, DATE '2026-01-01'), (3, true, DATE '2025-12-31'), (4, true, DATE '2026-02-01')",
+        "INSERT INTO reg VALUES (1, 'b'), (1, 'b'), (2, 'd'), (3, NULL), (4, 'zz')",
+        "INSERT INTO sales VALUES (1, 1, 5, 'debit'), (1, 1, 3, 'credit'), (1, 2, NULL, 'debit'),          (1, 2, 7, 'credit'), (1, 2, 42, NULL), (2, 2, 9, 'credit'), (3, 2, 9, 'credit'),          (4, 2, 9, 'credit'), (1, 3, 9, 'debit'), (1, 4, 9, 'debit'), (1, NULL, 1, 'debit'),          (1, 99, 1, 'debit'), (NULL, 1, 1, 'debit')",
+    ] {
+        cassie.execute_sql(&session, statement, vec![]).unwrap();
+    }
+    let sql = "SELECT r.name, SUM(CASE WHEN s.kind = 'debit' THEN s.net ELSE 0 END),         SUM(CASE WHEN s.kind = 'credit' THEN -s.net ELSE 0 END)         FROM sales s JOIN cal d ON d.day_id = s.day_id JOIN reg r ON r.id = s.region_id         WHERE d.holiday AND d.day >= DATE '2026-01-01' AND d.day < DATE '2026-02-01'         AND r.name <> 'zz' GROUP BY r.name ORDER BY 1";
+    let fallback = sql.replace("d.day_id = s.day_id", "d.day_id + 0 = s.day_id");
+
+    // Act
+    let (star, star_joins) = answer(&cassie, &session, sql);
+    let ((pulled, pull_joins), work) = super::star::pull::observe(|| answer(&cassie, &session, sql));
+    let ((rows, row_joins), declined) = super::star::pull::observe(|| answer(&cassie, &session, &fallback));
+
+    // Assert
+    assert_eq!(star, [
+        vec![text("b"), Value::Int64(20), Value::Int64(-12)],
+        vec![text("d"), Value::Int64(0), Value::Int64(-14)],
+    ]);
+    assert_eq!(pulled, star);
+    assert_eq!(rows, star);
+    assert_eq!(star_joins, 0);
+    assert_eq!(pull_joins, 0);
+    assert!(row_joins > 0);
+    assert_eq!(work.joined_rows, 14);
+    assert_eq!(work.groups, 2);
+    assert!(work.group_bytes > 0);
+    assert_eq!(work.compiled, 2);
+    assert_eq!(work.retained_joined_rows, 0);
+    assert_eq!(declined.joined_rows, 0);
+}
+
+/// Refs #1851
+#[test]
+fn should_preserve_lazy_negation_given_unselected_minimum_and_staged_credit() {
+    // Arrange
+    let (cassie, session) = ledger();
+    let sql = "SELECT a.kind, SUM(CASE WHEN p.credit > 0 THEN -p.debit ELSE 0 END),         SUM(CASE WHEN p.credit > 0 THEN p.credit ELSE 0 END)         FROM postings p JOIN accounts a ON a.id = p.account_id         JOIN journals j ON j.id = p.journal_id         WHERE a.kind = 'revenue' GROUP BY a.kind ORDER BY 1";
+    for statement in ["BEGIN", "INSERT INTO postings VALUES (10, 5, 1, -2147483648, 0)"] {
+        cassie.execute_sql(&session, statement, vec![]).unwrap();
+    }
+
+    // Act
+    let (star, _) = answer(&cassie, &session, sql);
+    let ((pulled, joins), work) = super::star::pull::observe(|| answer(&cassie, &session, sql));
+    cassie.execute_sql(&session, "UPDATE postings SET credit = 1 WHERE line_no = 5", vec![]).unwrap();
+    let (failure, _) = super::star::pull::observe(|| cassie.execute_sql(&session, sql, vec![]));
+    cassie.execute_sql(&session, "ROLLBACK", vec![]).unwrap();
+
+    // Assert
+    assert_eq!(star, [vec![text("revenue"), Value::Int64(0), Value::Int64(1400)]]);
+    assert_eq!(pulled, star);
+    assert_eq!(joins, 0);
+    assert_eq!(work.joined_rows, 3);
+    assert!(failure.is_err());
+}

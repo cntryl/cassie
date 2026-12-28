@@ -113,7 +113,7 @@ fn should_finish_pending_schema_cleanup_before_the_read_worker_starts() {
 
 /// Refs #2096
 #[test]
-fn should_keep_copy_dispatch_for_streaming_and_in_transaction_reads() {
+fn should_keep_copy_dispatch_given_streaming_or_an_open_transaction() {
     run_test(async {
         // Arrange
         let (harness, mut client) = WireHarness::bind(1).await;

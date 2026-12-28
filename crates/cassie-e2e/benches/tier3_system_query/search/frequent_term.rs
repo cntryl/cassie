@@ -78,6 +78,12 @@ pub(super) fn run(runner: &mut CassieStressRunner) {
         &QueryCancellationHandle::new(),
     );
     let after = cassie.runtime().snapshot();
+    // Candidate reporting uses the runtime delta over the full timed sample.
+    // The runner divides that delta by the number of completed queries.
+    assert_eq!(
+        after.search.candidate_count_total - before.search.candidate_count_total,
+        observed.candidates
+    );
     assert!(after.search.posting_reads_total > before.search.posting_reads_total);
     assert_eq!(
         after.search.row_scan_fallback_total,
@@ -204,10 +210,6 @@ struct Observation {
 impl BenchmarkObservation for Observation {
     fn cardinality(&self) -> u64 {
         u64::from(LIMIT)
-    }
-
-    fn candidate_count(&self) -> Option<u64> {
-        Some(self.candidates)
     }
 
     fn peak_query_memory_bytes(&self) -> Option<u64> {

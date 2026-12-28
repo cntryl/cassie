@@ -203,10 +203,12 @@ fn should_finish_two_key_scratch_without_publishing_to_wal() {
             let initial_memory = runtime.shared_query_memory_bytes_for_sort_test();
             let native_memory = runtime.limits().pgwire_sort_spill.unwrap().memory_bytes.get();
             let baseline = wal_position(&server);
+            assert_eq!(io.take_counts(), Default::default());
             protocol.send(&mut client).await;
             let fitting = client.through_ready().await;
             protocol.close_statement(&mut client).await;
             let after_fit = wal_position(&server);
+            let fitting_io = io.take_counts();
             let mut gate = io.arm();
             let pressure = refuse_next_local_sort_workspace(&server.cassie);
 
@@ -223,6 +225,7 @@ fn should_finish_two_key_scratch_without_publishing_to_wal() {
             drop(pressure);
             protocol.close_statement(&mut client).await;
             let after_spill = wal_position(&server);
+            let spill_io = io.take_counts();
 
             // Assert
             assert_complete(&fitting, b"SELECT 24\0");
@@ -234,6 +237,11 @@ fn should_finish_two_key_scratch_without_publishing_to_wal() {
             assert_eq!(server.run_count(), 0);
             assert_eq!(after_fit, baseline);
             assert_eq!(after_spill, baseline);
+            assert_eq!(fitting_io, Default::default());
+            assert!(spill_io.writes > 0 && spill_io.reads > 0);
+            assert!(spill_io.written_bytes >= written);
+            assert_eq!(spill_io.read_bytes, spill_io.written_bytes);
+            assert_eq!(spill_io.nonsequential, 0);
             let admitted = initial_memory + native_memory..=SHARED_QUERY_BUDGET;
             assert!(admitted.contains(&staging_memory));
             assert!(admitted.contains(&retiring_memory));

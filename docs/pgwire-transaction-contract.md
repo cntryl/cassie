@@ -1000,6 +1000,11 @@ cleanup. An active Execute accounts for the native memory along with its
 decoded and encoded page. The retained connection and active request share
 one backing charge when their budgets share a pool.
 
+The local scratch test fixture counts completed reads and writes of native run
+files, including merge work. These totals cover the actual file handles and
+exclude WAL and catalog traffic. They measure cumulative I/O separately from
+live run bytes. The counts are test observations, with no production metric.
+
 The selected owner repair for #1290 stamps wire portals with their transaction
 UUID and generation, or the captured idle preparation segment. Bind publication
 validates its captured UUID, generation and rollback epoch under the transaction

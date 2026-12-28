@@ -644,6 +644,7 @@ fn should_distinguish_completed_typed_aggregates_from_declined_ones() {
         ("SELECT SUM(n), COUNT(*) FROM observed", 3, false),
         ("SELECT SUM(n), COUNT(*) FROM observed_empty", 0, false),
         ("SELECT SUM(DISTINCT n), COUNT(*) FROM observed", 3, true),
+        ("SELECT SUM(n + 1), COUNT(*) FROM observed", 3, true),
     ];
 
     // Act
@@ -657,6 +658,7 @@ fn should_distinguish_completed_typed_aggregates_from_declined_ones() {
         vec![vec![Value::Int64(17), Value::Int64(3)]],
         vec![vec![Value::Null, Value::Int64(0)]],
         vec![vec![Value::Int64(13), Value::Int64(3)]],
+        vec![vec![Value::Int64(20), Value::Int64(3)]],
     ];
     for ((plan, actual, rows, declined), expected) in results.into_iter().zip(answers) {
         assert_source_read(&plan, "collection_scan", rows);

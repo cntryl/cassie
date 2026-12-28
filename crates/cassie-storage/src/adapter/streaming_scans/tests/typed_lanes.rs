@@ -527,10 +527,7 @@ fn should_decode_rows_of_every_schema_version_like_the_document_cursor() {
     let documents = cursor(&midge, &selected)
         .try_next_typed_documents(&midge, 10, &request)
         .expect("documents")
-        .expect("typed documents")
-        .iter()
-        .map(|row| row.document().payload.clone())
-        .collect::<Vec<_>>();
+        .expect("typed documents");
 
     // Act
     let page = cursor(&midge, &selected)
@@ -540,7 +537,16 @@ fn should_decode_rows_of_every_schema_version_like_the_document_cursor() {
 
     // Assert
     assert_eq!((page.rows(), documents.len()), (5, 5));
-    for (lane, document) in documents.iter().enumerate() {
+    let ids = documents.iter().map(|row| row.id()).collect::<Vec<_>>();
+    assert_eq!(ids, ["a", "b", "c", "d", "e"]);
+    assert_eq!(documents[1].document().payload.get("r"), Some(&json!(null)));
+    assert!(documents[2].document().payload.get("r").is_none());
+    assert!(documents[0].document().payload.get("late").is_none());
+    assert_eq!(documents[0].document().payload["label"], "ab");
+    assert_eq!(documents[2].document().payload["label"], "cd");
+    assert_eq!(documents[4].document().payload["late"], 5);
+    for (lane, row) in documents.iter().enumerate() {
+        let document = &row.document().payload;
         for field in selected {
             assert_eq!(
                 lane_json(raw(&page, field), lane),
@@ -549,6 +555,8 @@ fn should_decode_rows_of_every_schema_version_like_the_document_cursor() {
             );
         }
     }
+    drop((page, documents));
+    assert_eq!(owner.current_query_memory_bytes(), 0);
 }
 
 /// Refs #1870.

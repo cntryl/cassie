@@ -77,6 +77,8 @@ def metrics_reader(server: Server) -> Callable[[], dict]:
 def snapshot(metrics: Callable[[], dict]) -> dict:
     """Select only counters exposed by the authenticated Cassie metrics schema."""
     raw = metrics()
+    if not isinstance(raw, dict) or any(not isinstance(raw.get(group), dict) for group in METRIC_FIELDS):
+        raise RuntimeError("missing plan-cache metrics")
     counters = {f"{group}.{name}": raw[group][name] for group, names in METRIC_FIELDS.items()
                 for name in names if name in raw.get(group, {})}
     if len(counters) != sum(len(names) for names in METRIC_FIELDS.values()):

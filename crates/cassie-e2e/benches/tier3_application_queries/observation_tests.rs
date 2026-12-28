@@ -20,7 +20,7 @@ fn should_capture_each_typed_plan_phase_with_its_request_outcome() {
     // Act
     let ((), CaptureData { events, omitted }) = capture_typed_work(|| {
         record("memo", "installed", 8192);
-        record("index", "excluded", 0);
+        record("anchor", "excluded", 0);
         std::thread::spawn(|| record("execute", "served", 0))
             .join()
             .expect("worker");
@@ -33,7 +33,7 @@ fn should_capture_each_typed_plan_phase_with_its_request_outcome() {
         [
             json!({"event":"typed_plan_work", "phase":"memo", "outcome":"installed",
                 "elapsed_ns":5_000_000_000_u64, "count":1, "retained_bytes":8192}),
-            json!({"event":"typed_plan_work", "phase":"index", "outcome":"excluded",
+            json!({"event":"typed_plan_work", "phase":"anchor", "outcome":"excluded",
                 "elapsed_ns":5_000_000_000_u64, "count":1, "retained_bytes":0}),
             json!({"event":"typed_plan_work", "phase":"execute", "outcome":"declined",
                 "elapsed_ns":5_000_000_000_u64, "count":1, "retained_bytes":0}),

@@ -300,9 +300,10 @@ embedded API.
 Each `typed_plan_work` event records `phase`, `outcome`, `elapsed_ns`, `count`
 and `retained_bytes` for one invocation. `binding` records the top-level lookup,
 `expression` records scalar projection binding, and `dispatch` identifies the
-selected route. `index` distinguishes checks from structural exclusions.
+selected route. `index` reports the scalar registry check. `anchor` distinguishes
+index checks from structural exclusions for star joins.
 `prepare` and `execute` report their outcomes separately. `memo` reports
-retained descriptor bytes on installation or a hit. Compare the
+admission separately from retained descriptor bytes on installation or a hit. Compare the
 first and repeat traces separately. A plan-cache hit alone gives no evidence
 of descriptor reuse. Check `omitted_events` before interpreting totals.
 Nested phase timings may overlap.

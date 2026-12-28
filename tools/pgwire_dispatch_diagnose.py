@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from enum import Enum
 from ipaddress import ip_address
 import json
 import os
@@ -27,6 +28,18 @@ PROTOCOLS = ("simple", "extended")
 QUERY = b"SELECT 1"
 SESSION_TOKEN = re.compile(r"[A-Za-z0-9_.-]+")
 
+
+
+class _ValidationCode(Enum):
+    THREAD_IDENTITY_CHANGED = "thread_identity_changed"
+    COUNTER_REGRESSION = "counter_regression"
+    FRONTEND_MESSAGE_MISMATCH = "frontend_message_mismatch"
+
+
+class _ObservationValidationError(ValueError):
+    def __init__(self, code: _ValidationCode, detail: str):
+        super().__init__(detail)
+        self.code = code
 
 
 class NoMetricsRedirect(HTTPRedirectHandler):
@@ -68,12 +81,17 @@ def thread_switches(tasks: Path) -> dict[tuple[int, int], tuple[int, int]]:
 
 def switch_delta(before: dict, after: dict) -> tuple[int, int]:
     if before.keys() != after.keys():
-        raise ValueError("server thread identities changed during the arm")
+        raise _ObservationValidationError(
+            _ValidationCode.THREAD_IDENTITY_CHANGED,
+            "server thread identities changed during the arm",
+        )
     voluntary = involuntary = 0
     for identity, (old_voluntary, old_involuntary) in before.items():
         new_voluntary, new_involuntary = after[identity]
         if new_voluntary < old_voluntary or new_involuntary < old_involuntary:
-            raise ValueError(f"thread {identity[0]} counter went backwards")
+            raise _ObservationValidationError(
+                _ValidationCode.COUNTER_REGRESSION, f"thread {identity[0]} counter went backwards",
+            )
         voluntary += new_voluntary - old_voluntary
         involuntary += new_involuntary - old_involuntary
     return voluntary, involuntary
@@ -103,7 +121,9 @@ def counter_delta(before: dict, after: dict) -> dict:
     totals = {key: after.get(key, 0) - before.get(key, 0)
               for key in sorted(before.keys() | after.keys())}
     if any(value < 0 for value in totals.values()):
-        raise ValueError("runtime observation counter went backwards")
+        raise _ObservationValidationError(
+            _ValidationCode.COUNTER_REGRESSION, "runtime observation counter went backwards",
+        )
     return {key: value for key, value in totals.items() if value}
 
 
@@ -121,7 +141,10 @@ def worker_elapsed_delta(before: dict, after: dict) -> dict:
             if baseline is not None and current is not None:
                 delta = current - baseline
                 if delta < 0:
-                    raise ValueError(f"worker elapsed counter {label}.{field} went backwards")
+                    raise _ObservationValidationError(
+                        _ValidationCode.COUNTER_REGRESSION,
+                        f"worker elapsed counter {label}.{field} went backwards",
+                    )
             observed[field] = {"before": previous, "after": current, "delta": delta}
         observations[label] = observed
     return observations
@@ -179,7 +202,10 @@ def measure(pool, connections, protocol: str, samples: int, tasks: Path, metrics
     if any(messages.get(label) != requests for label in required) or any(
         messages.get(label, 0) for label in forbidden
     ):
-        raise ValueError(f"{protocol} message counts disagree with {requests} requests: {messages}")
+        raise _ObservationValidationError(
+            _ValidationCode.FRONTEND_MESSAGE_MISMATCH,
+            f"{protocol} message counts disagree with {requests} requests: {messages}",
+        )
     return {
         "protocol": protocol,
         "requests": requests,
@@ -205,6 +231,8 @@ def failure_category(error: Exception) -> str:
         return "metrics_connection_error"
     if isinstance(error, OSError):
         return "os_error"
+    if isinstance(error, _ObservationValidationError):
+        return error.code.value
     if isinstance(error, (ValueError, KeyError)):
         return "invalid_result_or_observation"
     return "driver_error"

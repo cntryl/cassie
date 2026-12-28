@@ -379,7 +379,6 @@ impl<'p> StarJoin<'p> {
         let fact_relation = &self.relations[0];
         #[cfg(test)]
         if pull::enabled()
-            && !pack_cached_facts
             && selected.is_none()
             && seen.is_none()
             && builds.len() == 2

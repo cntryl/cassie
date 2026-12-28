@@ -1,4 +1,4 @@
-//! Differential-only execution of the two-dimension conditional report.
+//! Differential-only execution of two-dimension grouped reports.
 //! The ordinary star path still owns admission, snapshot and dimension setup.
 use super::super::grouped::consume_batches;
 use super::{qualify, HashJoinBuild, Relation, SourceExecutionEnv, TypedBatch, TypedScanStream};
@@ -9,6 +9,7 @@ use std::cell::Cell;
 
 #[derive(Clone, Copy, Default)]
 pub(in super::super) struct Work {
+    active: bool,
     pub(in super::super) joined_rows: usize,
     pub(in super::super) groups: usize,
     pub(in super::super) group_bytes: usize,
@@ -37,8 +38,12 @@ pub(in super::super) fn enabled() -> bool {
     PROBE.get().is_some()
 }
 
+pub(in super::super) fn active() -> bool {
+    PROBE.get().is_some_and(|work| work.active)
+}
+
 pub(in super::super) fn complete(groups: usize, group_bytes: usize, compiled: usize) {
-    if let Some(mut work) = PROBE.get() {
+    if let Some(mut work) = PROBE.get().filter(|work| work.active) {
         work.groups = groups;
         work.group_bytes = group_bytes;
         work.compiled = compiled;
@@ -87,6 +92,8 @@ pub(super) fn run(
     let first = InnerJoin::new(input, first, first_key);
     let mut joined = InnerJoin::new(first, second, second_key);
     let mut work = PROBE.get().expect("active comparison");
+    work.active = true;
+    PROBE.set(Some(work));
     consume_batches(&mut joined, |batch| {
         leaf(batch)?;
         work.joined_rows = work.joined_rows.saturating_add(batch.len());

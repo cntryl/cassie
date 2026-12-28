@@ -168,9 +168,7 @@ pub(in crate::executor::execution) fn try_execute(
     let compiled = fold.programs.iter().flatten().count();
     let batches = finish_groups(fold, env, plan, key_expressions, &specs)?;
     #[cfg(test)]
-    if compiled != 0 {
-        super::star::pull::complete(groups, group_bytes, compiled);
-    }
+    super::star::pull::complete(groups, group_bytes, compiled);
     if !distinct {
         env.controls
             .statement_work()
@@ -366,7 +364,7 @@ impl Fold<'_> {
         let _column_memory =
             controls.reserve_query_memory(mul(self.inputs.len(), size_of::<InputColumn<'_>>())?)?;
         #[cfg(test)]
-        if super::star::pull::enabled() && self.programs.is_empty() {
+        if super::star::pull::active() && self.programs.is_empty() {
             self._program_memory = Some(controls.reserve_query_memory(mul(
                 self.inputs.len(),
                 size_of::<Option<crate::executor::typed_batch::Program<'_>>>(),

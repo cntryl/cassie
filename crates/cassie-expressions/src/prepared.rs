@@ -99,6 +99,11 @@ fn retain(
     };
     controls.with_prepared_inputs(|slot| {
         if slot.is_none() {
+            // Admitting the key may itself have reclaimed the directory.
+            // Only recreate it if this reservation included its capacity.
+            if directory == 0 {
+                return;
+            }
             *slot = Some(Box::new(Cache {
                 entries: Vec::with_capacity(MAX_ENTRIES),
                 bytes: directory_bytes(),
@@ -336,5 +341,35 @@ mod tests {
         );
         assert_eq!(controls.current_query_memory_bytes(), retained);
         assert!(retained <= MAX_BYTES);
+    }
+
+    /// Refs #2054.
+    #[test]
+    fn should_skip_insertion_if_the_key_reservation_reclaims_the_directory() {
+        // Arrange
+        let budget = 8 * 1024 * 1024;
+        let controls = QueryExecutionControls::from_limits(
+            ExecutionSettings {
+                query_memory_budget_bytes: budget,
+                ..ExecutionSettings::default()
+            },
+            Instant::now(),
+        );
+        let compiled = crate::regex::compiler::compile("a", "", Some(&controls)).unwrap();
+        let pressure = controls
+            .reserve_query_memory(budget - controls.current_query_memory_bytes() - 1)
+            .unwrap();
+
+        // Act
+        retain(&controls, "other", 0, 0, || {
+            panic!("the directory no longer has a reservation")
+        });
+        let empty = controls.with_prepared_inputs(|slot| slot.is_none());
+        drop(pressure);
+        drop(compiled);
+
+        // Assert
+        assert!(empty);
+        assert_eq!(controls.current_query_memory_bytes(), 0);
     }
 }

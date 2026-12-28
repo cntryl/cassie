@@ -38,7 +38,7 @@ mod mixed;
 use mixed::run_mixed_window;
 #[path = "window.rs"]
 mod window;
-use window::WindowBacklog;
+use window::{SteadyAcknowledgements, WindowBacklog};
 
 const READER_COUNT: usize = 4;
 const PAGE_ROWS: usize = 128;
@@ -151,6 +151,7 @@ struct SharedMetrics {
     scheduled_events: AtomicU64,
     offered_events: AtomicU64,
     acknowledged_events: AtomicU64,
+    steady_acknowledgements: SteadyAcknowledgements,
     /// Correction-burst events offered and acknowledged. The burst lands as one
     /// 2% step by contract, so it is accounted separately from the steady
     /// ingest backlog.
@@ -197,13 +198,10 @@ impl SharedMetrics {
         self.observe_backlog();
     }
 
-    /// Steady-ingest backlog: offered minus acknowledged events, excluding the
+    /// Steady-ingest backlog: scheduled minus acknowledged events, excluding the
     /// correction burst, which is verified by exact drain accounting instead.
     fn steady_backlog(&self) -> u64 {
-        let acknowledged = self
-            .acknowledged_events
-            .load(Ordering::Acquire)
-            .saturating_sub(self.acknowledged_correction_events.load(Ordering::Acquire));
+        let acknowledged = self.steady_acknowledgements.count();
         self.scheduled_events
             .load(Ordering::Acquire)
             .saturating_sub(acknowledged)
@@ -222,12 +220,12 @@ impl SharedMetrics {
             .lock()
             .expect("writer latency mutex")
             .push(latency.as_nanos());
+        let corrections = correction_events(mutations);
+        let total = u64::try_from(mutations.len()).expect("acknowledged events fit u64");
+        self.steady_acknowledgements.record(total, corrections);
         self.acknowledged_correction_events
-            .fetch_add(correction_events(mutations), Ordering::Relaxed);
-        self.acknowledged_events.fetch_add(
-            u64::try_from(mutations.len()).expect("acknowledged events fit u64"),
-            Ordering::Release,
-        );
+            .fetch_add(corrections, Ordering::Relaxed);
+        self.acknowledged_events.fetch_add(total, Ordering::Release);
         self.observe_backlog();
     }
 

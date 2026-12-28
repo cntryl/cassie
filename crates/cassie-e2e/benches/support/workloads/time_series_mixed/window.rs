@@ -1,3 +1,20 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// A sampler can run between the total and correction updates. Publish the
+/// steady delta once so a partially observed correction cannot create backlog.
+#[derive(Default)]
+pub(super) struct SteadyAcknowledgements(AtomicU64);
+
+impl SteadyAcknowledgements {
+    pub(super) fn record(&self, total: u64, corrections: u64) {
+        self.0.fetch_add(total - corrections, Ordering::Release);
+    }
+
+    pub(super) fn count(&self) -> u64 {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
 pub(super) struct WindowBacklog {
     pub(super) growth: i64,
     pub(super) stable: bool,

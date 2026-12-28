@@ -25,6 +25,7 @@ from .parity.columnar import error_details
 from .parity.docker import build_cassie, docker, git, start
 from .parity.perf import INSERT_BATCH, difference
 from .relational_scale_skew import CASES, SCALES, Fanout, Fixture, GroupReport
+from .relational_scale_skew_duckdb import DuckdbTransportError
 from .relational_scale_skew_indexed import answer as answer_cassie
 from .relational_scale_skew_indexed import load as load_cassie
 
@@ -72,10 +73,18 @@ def profile_duckdb(connection, fixture: Fixture, duckdb_error: type[Exception]) 
         except (duckdb_error, OSError, ValueError) as error:
             return {"status": "profile_error", "error": error_details(error)}
     mismatch = difference(rows, fixture.expected)
-    required = ("system_peak_buffer_memory", "cumulative_rows_scanned", "children")
-    missing = [key for key in required if key not in profile]
-    status = "mismatch" if mismatch else "incomplete" if missing else "pass"
+    required = {"system_peak_buffer_memory": int, "cumulative_rows_scanned": int,
+                "children": list}
+    fields = profile if isinstance(profile, dict) else {}
+    missing = [key for key in required if key not in fields]
+    invalid = [
+        key for key, expected in required.items()
+        if key in fields and (type(fields[key]) is not expected
+                              or (expected is int and fields[key] < 0))
+    ]
+    status = "mismatch" if mismatch else "incomplete" if missing or invalid else "pass"
     return {"status": status, "difference": mismatch, "missing_fields": missing,
+            "invalid_fields": invalid,
             "rows_returned": len(rows), "scope": "duckdb_query_profile",
             "actual_workers": None, "candidate_count": None,
             "request_accounted_memory_bytes": None, "raw": profile}
@@ -194,6 +203,7 @@ def check(cassie, connect_duckdb, duckdb_error: type[Exception], scales: tuple[i
     """Compare full ordered answers, retaining failures in either arm."""
     groups = case_groups()
     results = []
+    worker_error = None
     for scale in scales:
         loads = {}
         pages = []
@@ -213,10 +223,13 @@ def check(cassie, connect_duckdb, duckdb_error: type[Exception], scales: tuple[i
                 else:
                     try:
                         setup["duckdb"] = worker.request(action="load", scale=scale, group=label)
-                    except RuntimeError as error:
+                    except DuckdbTransportError as error:
+                        worker_error = error_details(error)
                         setup["duckdb"] = {"status": "setup_error", "phase": "worker",
-                                           "error": error_details(error)}
+                                           "error": worker_error}
                 loads[label] = setup
+                if worker_error is not None:
+                    break
                 for case_index, case in enumerate(cases):
                     fixture = case.fixture(scale)
                     arms = {name: {"status": "not_run"} for name in setup}
@@ -235,12 +248,19 @@ def check(cassie, connect_duckdb, duckdb_error: type[Exception], scales: tuple[i
                                     action="answer", case=case_index,
                                     timing=asdict(timing) if timing is not None else None,
                                 )
-                            except RuntimeError as error:
-                                arms["duckdb"] = {"status": "worker_error", "error": error_details(error)}
+                            except DuckdbTransportError as error:
+                                worker_error = error_details(error)
+                                arms["duckdb"] = {"status": "worker_error", "error": worker_error}
                     pages.append({"input": label, **asdict(case), "sql": fixture.sql,
                                   "parameters": fixture.parameters, "expected": fixture.expected,
                                   "rows_expected": len(fixture.expected), "arms": arms})
+                    if worker_error is not None:
+                        break
+                if worker_error is not None:
+                    break
         results.append({"rows": scale, "setup": loads, "cases": pages})
+        if worker_error is not None:
+            return {"scales": results, "pass": False, "worker_error": worker_error}
     passed = all(
         arm_passed(arm, timing)
         for result in results for page in result["cases"] for arm in page["arms"].values()
@@ -271,6 +291,10 @@ def main() -> int:
     if timing is not None:
         report["timing_profile"] = timing_profile(timing, "duckdb", asdict(PROFILE))
     try:
+        if not args.duckdb_image:
+            import duckdb
+
+            report["duckdb_version"] = duckdb.__version__
         report["revision"] = git("rev-parse", "HEAD")
         image = args.cassie_image or build_cassie()
         details = json.loads(docker("image", "inspect", image))[0]
@@ -293,10 +317,6 @@ def main() -> int:
                         matched_resource_limits=True,
                         native_pressure_counters="separate diagnostics with engine-specific scopes",
                     )
-            else:
-                import duckdb
-
-                report["duckdb_version"] = duckdb.__version__
             server = start(stack, "cassie", details["Id"], PROFILE)
             cursor = stack.enter_context(stack.enter_context(server.connect()).cursor())
             if worker is None:

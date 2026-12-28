@@ -156,7 +156,7 @@ fn should_admit_shallow_set_branches_without_reserving_the_maximum_scope_depth()
 
     // Assert
     assert!(outcome.is_ok(), "{outcome:?}");
-    assert!(dependencies.is_empty());
+    assert_eq!(dependencies, [] as [PlannedStatistics; 0]);
     assert!(controls.peak_query_memory_bytes() <= 512);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

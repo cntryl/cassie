@@ -120,3 +120,101 @@ fn should_reject_invalid_tls_identity_given_an_owned_listener_when_serving_is_re
     );
     let _ = std::fs::remove_dir_all(path);
 }
+
+async fn fresh_login(address: std::net::SocketAddr, password: &str) -> Result<(), String> {
+    let mut config = tokio_postgres::Config::new();
+    config
+        .host("127.0.0.1")
+        .port(address.port())
+        .user("reader")
+        .password(password)
+        .dbname("postgres")
+        .ssl_mode(tokio_postgres::config::SslMode::Disable);
+    match config.connect(tokio_postgres::NoTls).await {
+        Ok(_) => Ok(()),
+        Err(error) => {
+            let rejection = error.as_db_error().expect("pgwire authentication response");
+            assert_eq!(rejection.severity(), "FATAL");
+            assert!(!rejection.message().contains(password));
+            Err(rejection.code().code().to_owned())
+        }
+    }
+}
+
+/// Refs #2072.
+#[test]
+fn should_recheck_login_authority_on_every_new_pgwire_connection() {
+    // Arrange
+    let config = authenticated_config();
+    let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
+    cassie.startup().unwrap();
+    let original = uuid::Uuid::new_v4().to_string();
+    let rotated = uuid::Uuid::new_v4().to_string();
+    let replacement = uuid::Uuid::new_v4().to_string();
+    cassie
+        .create_role("reader", true, Some(original.clone()), false)
+        .unwrap();
+    runtime().block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let shutdown = Arc::new(cassie::shutdown::Shutdown::new());
+        let server = tokio::spawn(cassie::pgwire::server::run_with_listener_and_shutdown(
+            listener,
+            Arc::clone(&cassie),
+            config,
+            Arc::clone(&shutdown),
+        ));
+
+        // Act
+        let outcomes = tokio::time::timeout(Duration::from_secs(30), async {
+            let first = fresh_login(address, &original).await;
+            let repeated = fresh_login(address, &original).await;
+            cassie
+                .alter_role("reader", None, Some(rotated.clone()))
+                .unwrap();
+            let old = fresh_login(address, &original).await;
+            let current = fresh_login(address, &rotated).await;
+            cassie.alter_role("reader", Some(false), None).unwrap();
+            let revoked = fresh_login(address, &rotated).await;
+            cassie.drop_role("reader", false).unwrap();
+            let dropped = fresh_login(address, &rotated).await;
+            cassie
+                .create_role("reader", true, Some(replacement.clone()), false)
+                .unwrap();
+            let stale = fresh_login(address, &rotated).await;
+            let recreated = fresh_login(address, &replacement).await;
+            [
+                first, repeated, old, current, revoked, dropped, stale, recreated,
+            ]
+        })
+        .await
+        .expect("login lifecycle");
+        shutdown.request();
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("shutdown")
+            .expect("server task")
+            .expect("graceful stop");
+
+        // Assert
+        let denied = || Err("28P01".to_owned());
+        assert_eq!(
+            outcomes,
+            [
+                Ok(()),
+                Ok(()),
+                denied(),
+                Ok(()),
+                denied(),
+                denied(),
+                denied(),
+                Ok(())
+            ]
+        );
+        let pgwire = cassie.runtime().snapshot().pgwire;
+        assert_eq!(pgwire.auth_ok_total, 4);
+        assert_eq!(pgwire.auth_failed_total, 4);
+        assert_eq!(pgwire.active_password_auth_workers, 0);
+        assert_eq!(pgwire.active_sessions, 0);
+    });
+}

@@ -676,6 +676,54 @@ mod tests {
         assert_eq!(generated_after_second, 2);
     }
 
+    /// Refs #2072.
+    #[test]
+    fn should_verify_each_admitted_network_login_and_stop_on_throttling() {
+        // Arrange
+        let password = fixture_password();
+        let config = crate::config::CassieRuntimeConfig {
+            password: password.clone(),
+            auth_user_attempts_per_minute: 1,
+            auth_ip_attempts_per_minute: 1,
+            ..crate::config::CassieRuntimeConfig::default()
+        };
+        let cassie = Cassie::new_in_memory_with_config(config).unwrap();
+        cassie.startup().unwrap();
+        let wrong = fixture_password();
+        let attempt = |user: &str, candidate: &str, peer: u8| {
+            let before = PASSWORD_VERIFICATION_COUNT.get();
+            let login = cassie.authenticate_network_principal(
+                user,
+                Some(candidate),
+                None,
+                std::net::Ipv4Addr::new(127, 0, 0, peer).into(),
+            );
+            (login, PASSWORD_VERIFICATION_COUNT.get() - before)
+        };
+
+        // Act
+        let first = attempt("root", &password, 1);
+        let repeated = attempt("root", &password, 1);
+        let known = attempt("root", &wrong, 1);
+        let unknown = attempt("missing", &wrong, 2);
+        let limited_user = attempt("ROOT", &password, 3);
+        let limited_peer = attempt("another", &wrong, 2);
+
+        // Assert
+        for (login, count) in [first, repeated] {
+            assert!(login.is_ok());
+            assert_eq!(count, 1);
+        }
+        for (login, count) in [known, unknown] {
+            assert!(matches!(login, Err(CassieError::Unauthorized)));
+            assert_eq!(count, 1);
+        }
+        for (login, count) in [limited_user, limited_peer] {
+            assert!(matches!(login, Err(CassieError::AuthenticationRateLimited)));
+            assert_eq!(count, 0);
+        }
+    }
+
     #[test]
     fn should_verify_invalid_user_password_with_constant_cost() {
         // Arrange

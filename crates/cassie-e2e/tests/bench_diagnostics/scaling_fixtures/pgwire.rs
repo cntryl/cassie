@@ -292,3 +292,58 @@ fn should_release_owned_pgwire_socket_when_the_driver_is_cancelled() {
             .expect("bind immediately after shutdown with a cancelled driver");
     });
 }
+
+#[path = "../../../benches/tier5_connection_storm/login_samples.rs"]
+mod login_samples;
+
+/// Refs #2072.
+#[test]
+fn should_count_password_verification_stacks_once_and_retain_unresolved_samples() {
+    use login_samples::{LoginSamples, Sample};
+
+    // Arrange
+    let fixtures = [
+        (
+            vec![
+                "argon2::fill_memory",
+                "cassie_engine::app::auth::verify_password",
+            ],
+            3,
+        ),
+        (
+            vec!["<argon2::Argon2 as password_hash::PasswordVerifier>::verify_password"],
+            4,
+        ),
+        (vec!["cassie_engine::app::auth::verify_password"], 5),
+        (vec!["cassie_engine::app::auth::hash_password"], 1),
+        (vec!["tokio_postgres::connect"], 2),
+        (vec!["Unknown", "tokio::runtime::poll"], 6),
+        (vec![], 7),
+    ];
+    let mut counts = LoginSamples::default();
+
+    // Act
+    let categories = fixtures.map(|(stack, count)| {
+        let category = Sample::classify(stack.into_iter());
+        counts.record(category, count);
+        category
+    });
+
+    // Assert
+    assert_eq!(
+        categories,
+        [
+            Sample::Verification,
+            Sample::Verification,
+            Sample::Verification,
+            Sample::Other,
+            Sample::Other,
+            Sample::Unresolved,
+            Sample::Unresolved,
+        ]
+    );
+    assert_eq!(counts.verification, 12);
+    assert_eq!(counts.other, 3);
+    assert_eq!(counts.unresolved, 13);
+    assert_eq!(counts.total(), 28);
+}

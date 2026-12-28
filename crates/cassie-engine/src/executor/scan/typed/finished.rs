@@ -1,9 +1,16 @@
 use super::{DataType, QueryError, TypedBatch, TypedScanStream};
-use crate::runtime::finished_inputs::InputView;
+use crate::runtime::finished_inputs::{Capture, InputView};
 use crate::CassieError;
 
 pub(super) enum Scan {
     Fresh,
+    Cold((u32, u64, u32, u64)),
+    Collect(Capture),
+    Replay {
+        view: InputView,
+        page: usize,
+        offset: usize,
+    },
     Done { _lease: Option<InputView> },
 }
 
@@ -25,33 +32,70 @@ impl TypedScanStream<'_> {
         &mut self,
         max_rows: usize,
     ) -> Result<Option<TypedBatch>, QueryError> {
-        if matches!(self.finished, Some(Scan::Done { .. })) {
+        let cache = &self.cassie.runtime.finished_inputs;
+        let mut scan = self.finished.take().expect("enabled diagnostic");
+        if matches!(scan, Scan::Fresh) {
+            let Some(version) = self.prepare_finished_input() else {
+                return self.next_heap_batch(max_rows);
+            };
+            // The input is unfiltered. The aggregate still evaluates WHERE.
+            self.cached_filter = None;
+            match cache.lookup_bounded(version, &self.schema, self.controls, Some(max_rows)) {
+                Ok(Some(view)) => {
+                    scan = Scan::Replay { view, page: 0, offset: 0 };
+                }
+                Ok(None) | Err(CassieError::ResourceLimit(_)) => {
+                    scan = cache.begin_capture(version, &self.schema, self.controls)
+                        .map_or(Scan::Cold(version), Scan::Collect);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        if let Scan::Replay { view, mut page, mut offset } = scan {
+            let Some(batch) = view.page(page) else {
+                self.finished = Some(Scan::Done { _lease: Some(view) });
+                return Ok(None);
+            };
+            let rows = max_rows.min(batch.len() - offset);
+            let output = batch.slice(self.controls, offset, rows)?;
+            offset += rows;
+            if offset == batch.len() {
+                page += 1;
+                offset = 0;
+            }
+            self.finished = Some(Scan::Replay { view, page, offset });
+            return Ok(Some(output));
+        }
+        if matches!(scan, Scan::Done { .. }) {
+            self.finished = Some(scan);
             return Ok(None);
         }
-        self.finished = None;
-        if self.cached_filter.is_some() {
-            return self.next_heap_batch(max_rows);
-        }
-        let Some(version) = self.prepare_finished_input() else {
-            return self.next_heap_batch(max_rows);
-        };
-        let cache = &self.cassie.runtime.finished_inputs;
-        match cache.lookup_bounded(version, &self.schema, self.controls, max_rows) {
-            Ok(Some(view)) => {
-                let batch = view.batch().clone();
-                self.finished = Some(Scan::Done { _lease: Some(view) });
-                return Ok(Some(batch));
-            }
-            Ok(None) | Err(CassieError::ResourceLimit(_)) => {}
-            Err(error) => return Err(error.into()),
-        }
         let batch = self.next_heap_batch(max_rows)?;
-        if let Some(batch) = &batch {
-            if self.finished_input_exhausted() {
-                let lease = cache.observe_complete_scan(version, batch, self.controls);
-                self.finished = Some(Scan::Done { _lease: lease });
-            }
+        let Some(input) = &batch else {
+            return Ok(None);
+        };
+        if self.lane_slots.is_none() || input.finished_bytes(self.controls).is_none() {
+            return Ok(batch);
         }
+        let exhausted = self.finished_input_exhausted();
+        self.finished = match scan {
+            Scan::Cold(version) if exhausted => {
+                let _ = cache.remember(version, &self.schema, self.controls);
+                Some(Scan::Done { _lease: None })
+            }
+            Scan::Cold(version) => Some(Scan::Cold(version)),
+            Scan::Collect(mut capture) => {
+                if capture.append(input, self.controls).is_none() {
+                    return Ok(batch);
+                }
+                if exhausted {
+                    Some(Scan::Done { _lease: Some(capture.publish(cache)) })
+                } else {
+                    Some(Scan::Collect(capture))
+                }
+            }
+            _ => unreachable!("the scan is collecting a complete input"),
+        };
         Ok(batch)
     }
 }

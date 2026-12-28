@@ -122,11 +122,12 @@ Point reads of heap rows, through primary-key and secondary-index lookups, keep 
 Scalar index probes keep an index probe cache under the same rule, with a quarter of the `CASSIE_ROW_CACHE_MAX_BYTES` budget. An entry holds the ordered index entries one read-only snapshot found for one exact probe (index, equality values, bounds, direction and limit), at most 64 entries and 8 KiB, and only when the scan visited every entry. A hit replays those entries through the same cancellation, deadline and per-entry memory checks as a native scan. A write of a scalar index entry counts as a change of its table, like a heap row write, and a range delete that may hold index entries counts as a change of every table in the database, so index builds, repairs and drops retire cached probes. Activity is reported under `storage.index_probe_cache` in `/metrics`.
 
 The #1875 finished heap input experiment is opt-in on a diagnostic instance.
-Only a complete, single-page integer projection with a proven snapshot and
+Enabling it with a nonzero shared cap retires the instance's raw lane cache.
+Only a complete integer projection with a proven snapshot and
 shared budget can enter the existing finished-input cache. The second
 matching scan may admit it. The first scan remembers only its version and
 field set. A matching read keeps its owner through the scan and recomputes
-the current filter and aggregate. A smaller demand bypasses reuse. Ordinary
+the current filter and aggregate. An initially smaller demand bypasses reuse. Ordinary
 dispatch keeps its current lane policy pending paired direct-path evidence.
 
 Every commit published for a database family advances the family's publication epoch, so two read-only snapshots that report the same epoch hold the same committed family state. Catalog metadata decodes (row schemas, collection metadata, constraints and scalar index records) are shared among snapshots at exactly one epoch: each family keeps the decodes of its latest observed epoch, bounded to 4096 entries and 8 MiB of stored bytes, and a read at a newer epoch replaces them. A cached decode reserves the same query memory as a stored decode. Snapshots without a known epoch (writable, staged, native-writer, shared-writer, cloud, retired or dropped families) read storage as before.

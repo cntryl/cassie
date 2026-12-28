@@ -22,6 +22,7 @@ const SLOTS: usize = 16;
 struct Entry {
     version: Version,
     batch: TypedBatch,
+    tail: Vec<TypedBatch>,
     descriptor: RequestMemoryReservation,
     resident: RequestMemoryReservation,
 }
@@ -33,6 +34,15 @@ pub(crate) struct InputView {
 }
 
 impl InputView {
+    #[cfg(any(test, feature = "replay-benchmark-observation"))]
+    pub(crate) fn page(&self, index: usize) -> Option<&TypedBatch> {
+        if index == 0 {
+            Some(&self.entry.batch)
+        } else {
+            self.entry.tail.get(index - 1)
+        }
+    }
+
     pub(crate) fn batch(&self) -> &TypedBatch {
         &self.entry.batch
     }
@@ -88,7 +98,7 @@ impl FinishedInputs {
         schema: &[(ColumnName, DataType)],
         controls: &QueryExecutionControls,
     ) -> Result<Option<InputView>, CassieError> {
-        self.lookup_bounded(version, schema, controls, usize::MAX)
+        self.lookup_bounded(version, schema, controls, None)
     }
 
     pub(crate) fn lookup_bounded(
@@ -96,7 +106,7 @@ impl FinishedInputs {
         version: Version,
         schema: &[(ColumnName, DataType)],
         controls: &QueryExecutionControls,
-        max_rows: usize,
+        max_rows: Option<usize>,
     ) -> Result<Option<InputView>, CassieError> {
         controls.check_interruption()?;
         let entry = self
@@ -108,7 +118,11 @@ impl FinishedInputs {
             .flatten()
             .find(|entry| {
                 entry.version == version && entry.batch.schema() == schema
-                    && entry.batch.len() <= max_rows
+                    && max_rows.map_or_else(
+                        || entry.tail.is_empty(),
+                        |limit| entry.batch.len() <= limit
+                            && entry.tail.iter().all(|page| page.len() <= limit),
+                    )
             })
             .cloned();
         let Some(entry) = entry else {
@@ -153,9 +167,16 @@ impl FinishedInputs {
         let entry = Arc::new(Entry {
             version,
             batch: batch.clone(),
+            tail: Vec::new(),
             descriptor,
             resident,
         });
+        Some(self.publish(entry))
+    }
+
+    fn publish(&self, entry: Arc<Entry>) -> InputView {
+        let version = entry.version;
+        let batch = &entry.batch;
         let mut entries = self.entries.lock().expect("finished inputs");
         let existing = entries.slots.iter().position(|old| {
             old.as_ref().is_some_and(|old| {
@@ -172,10 +193,10 @@ impl FinishedInputs {
         if entries.slots[slot].replace(Arc::clone(&entry)).is_some() {
             self.evictions.fetch_add(1, Ordering::Relaxed);
         }
-        Some(InputView {
+        InputView {
             entry,
             _exposure: None,
-        })
+        }
     }
 
     pub(super) fn try_reclaim(&self) -> bool {
@@ -222,7 +243,11 @@ impl crate::Cassie {
     /// Enable the paired direct-path experiment on this diagnostic instance.
     #[doc(hidden)]
     pub fn enable_finished_heap_inputs_for_diagnostics(&self) {
-        self.runtime.finished_inputs.diagnostic.store(true, Ordering::Relaxed);
+        let inputs = &self.runtime.finished_inputs;
+        if inputs.capacity.budget() > 0 {
+            self.midge.configure_lane_cache_budget(0);
+            inputs.diagnostic.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -232,30 +257,38 @@ impl FinishedInputs {
         self.diagnostic.load(Ordering::Relaxed)
     }
 
-    /// Only remember a validated complete scan. Never reserve with the
-    /// entries mutex held, since shared pressure can reclaim these entries.
-    pub(crate) fn observe_complete_scan(
+    /// Claim the previous complete observation before holding any pages.
+    pub(crate) fn begin_capture(
         &self,
         version: Version,
-        batch: &TypedBatch,
+        schema: &[(ColumnName, DataType)],
         controls: &QueryExecutionControls,
-    ) -> Option<InputView> {
-        batch.finished_bytes(controls)?;
-        let schema = batch.schema();
-        let repeated = {
-            let mut entries = self.entries.lock().expect("finished inputs");
-            let matches = entries.pending.as_ref().is_some_and(|pending| {
-                pending.version == version && pending.schema == schema
-            });
-            if matches {
-                entries.pending.take();
-            }
-            matches
-        };
-        if repeated {
-            return self.insert(version, batch, controls);
+    ) -> Option<Capture> {
+        let mut entries = self.entries.lock().expect("finished inputs");
+        let previous = entries.pending.as_ref()?;
+        if previous.version != version || previous.schema != schema {
+            return None;
         }
-        let bytes = schema.len().checked_mul(size_of::<(ColumnName, DataType)>())?;
+        entries.pending.take();
+        drop(entries);
+        let bytes = size_of::<Entry>() + 2 * size_of::<usize>();
+        Some(Capture {
+            version,
+            pages: Vec::new(),
+            resident: self.capacity.reserve(bytes).ok()?,
+            descriptor: controls.request_memory().reserve(bytes).ok()?,
+        })
+    }
+
+    pub(crate) fn remember(
+        &self,
+        version: Version,
+        schema: &[(ColumnName, DataType)],
+        controls: &QueryExecutionControls,
+    ) -> Option<()> {
+        let bytes = schema
+            .len()
+            .checked_mul(size_of::<(ColumnName, DataType)>())?;
         let bytes = schema.iter().try_fold(bytes, |sum, (name, _)| {
             sum.checked_add(name.len())?.checked_add(2 * size_of::<usize>())
         })?;
@@ -268,7 +301,55 @@ impl FinishedInputs {
             _resident: resident,
         };
         self.entries.lock().expect("finished inputs").pending = Some(pending);
-        None
+        Some(())
+    }
+}
+
+#[cfg(any(test, feature = "replay-benchmark-observation"))]
+pub(crate) struct Capture {
+    version: Version,
+    pages: Vec<TypedBatch>,
+    descriptor: RequestMemoryReservation,
+    resident: RequestMemoryReservation,
+}
+
+#[cfg(any(test, feature = "replay-benchmark-observation"))]
+impl Capture {
+    /// A failed admission discards the whole candidate. Original batch
+    /// reservations stay with the pages, including during pressure eviction.
+    pub(crate) fn append(
+        &mut self,
+        batch: &TypedBatch,
+        controls: &QueryExecutionControls,
+    ) -> Option<()> {
+        let (bytes, spare) = batch.finished_bytes(controls)?;
+        let growth = if self.pages.len() == self.pages.capacity() {
+            self.pages.len().max(1)
+        } else {
+            0
+        };
+        let descriptor = spare.checked_add(growth.checked_mul(size_of::<TypedBatch>())?)?;
+        self.resident.try_grow(bytes.checked_add(descriptor)?).ok()?;
+        self.descriptor.try_grow(descriptor).ok()?;
+        if growth > 0 {
+            self.pages.try_reserve_exact(growth).ok()?;
+            if self.pages.capacity() > self.pages.len() + growth {
+                return None;
+            }
+        }
+        self.pages.push(batch.clone());
+        Some(())
+    }
+
+    pub(crate) fn publish(mut self, cache: &FinishedInputs) -> InputView {
+        let batch = self.pages.remove(0);
+        cache.publish(Arc::new(Entry {
+            version: self.version,
+            batch,
+            tail: self.pages,
+            descriptor: self.descriptor,
+            resident: self.resident,
+        }))
     }
 }
 

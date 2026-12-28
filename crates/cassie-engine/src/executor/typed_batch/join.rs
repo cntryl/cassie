@@ -347,7 +347,6 @@ impl<'a> HashJoinBuild<'a> {
 impl HashJoinProbe<'_, '_> {
     /// Continue a probe after the caller has released its borrowed left batch
     /// view. The caller must keep the same owned left batch until exhausted.
-    #[cfg(test)]
     pub(crate) fn pull(
         &mut self,
         cursor: &mut ProbeCursor,

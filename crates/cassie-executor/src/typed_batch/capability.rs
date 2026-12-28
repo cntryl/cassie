@@ -111,19 +111,7 @@ pub fn expression<A>(
             branches,
             else_expr,
         } => {
-            let conditions = branches.iter().all(|(condition, _)| {
-                expression(condition, schema, params) == Capability::NativeTyped
-                    && boolean_type(condition, schema, params)
-            });
-            let values = branches
-                .iter()
-                .map(|(_, value)| value)
-                .chain(else_expr.as_deref())
-                .all(|value| {
-                    expression(value, schema, params) == Capability::NativeTyped
-                        && integer_type(value, schema, params)
-                });
-            if conditions && values {
+            if native_integer_case(branches, else_expr.as_deref(), schema, params) {
                 Capability::NativeTyped
             } else {
                 Capability::BoundedScalarExpression
@@ -145,6 +133,27 @@ pub fn expression<A>(
         Expr::Exists(_) | Expr::Subquery(_) => Capability::ExistingUnsupported,
         _ => Capability::BoundedScalarExpression,
     }
+}
+
+fn native_integer_case<A>(
+    branches: &[(Expr<A>, Expr<A>)],
+    otherwise: Option<&Expr<A>>,
+    schema: &[(ColumnName, DataType)],
+    params: &[Value],
+) -> bool {
+    let conditions = branches.iter().all(|(condition, _)| {
+        expression(condition, schema, params) == Capability::NativeTyped
+            && boolean_type(condition, schema, params)
+    });
+    conditions
+        && branches
+            .iter()
+            .map(|(_, value)| value)
+            .chain(otherwise)
+            .all(|value| {
+                expression(value, schema, params) == Capability::NativeTyped
+                    && integer_type(value, schema, params)
+            })
 }
 
 fn reads_column<A>(expr: &Expr<A>) -> bool {

@@ -32,7 +32,6 @@ fn projection_width(projection: &[SelectItem], schema_width: usize) -> usize {
 
 /// A statement owns the expression and its resolved schema. Only the physical
 /// column views and their dictionary shortcuts are bound per input batch.
-#[cfg(test)]
 pub(crate) struct Program<'a> {
     expr: &'a Expr,
     schema: Arc<cassie_runtime::accounted::Accounted<super::Schema>>,
@@ -41,7 +40,6 @@ pub(crate) struct Program<'a> {
     _memory: QueryMemoryReservation,
 }
 
-#[cfg(test)]
 impl<'a> Program<'a> {
     pub(crate) fn compile(
         batch: &TypedBatch,

@@ -1,12 +1,16 @@
-//! Differential-only execution of two-dimension grouped reports.
+//! Pull execution of two-dimension grouped reports.
 //! The ordinary star path still owns admission, snapshot and dimension setup.
 use super::super::grouped::consume_batches;
 use super::{qualify, HashJoinBuild, Relation, SourceExecutionEnv, TypedBatch, TypedScanStream};
 use crate::executor::execution::ExecutionBreakdownDurations;
 use crate::executor::operator::{Demand, InnerJoin, Operator, Scan};
 use crate::executor::QueryError;
+use crate::types::semantic_index::KeyedSet;
+
+#[cfg(test)]
 use std::cell::Cell;
 
+#[cfg(test)]
 #[derive(Clone, Copy, Default)]
 pub(in super::super) struct Work {
     active: bool,
@@ -17,10 +21,26 @@ pub(in super::super) struct Work {
     pub(in super::super) retained_joined_rows: usize,
 }
 
+#[cfg(test)]
 thread_local! {
+    static CALLBACK: Cell<bool> = const { Cell::new(false) };
     static PROBE: Cell<Option<Work>> = const { Cell::new(None) };
 }
 
+#[cfg(test)]
+pub(in super::super) fn callback<T>(query: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CALLBACK.set(false);
+        }
+    }
+    assert!(!CALLBACK.replace(true));
+    let _reset = Reset;
+    query()
+}
+
+#[cfg(test)]
 pub(in super::super) fn observe<T>(query: impl FnOnce() -> T) -> (T, Work) {
     struct Reset;
     impl Drop for Reset {
@@ -34,14 +54,15 @@ pub(in super::super) fn observe<T>(query: impl FnOnce() -> T) -> (T, Work) {
     (result, PROBE.take().unwrap())
 }
 
-pub(in super::super) fn enabled() -> bool {
-    PROBE.get().is_some()
+pub(super) fn enabled() -> bool {
+    #[cfg(test)]
+    if CALLBACK.get() {
+        return false;
+    }
+    true
 }
 
-pub(in super::super) fn active() -> bool {
-    PROBE.get().is_some_and(|work| work.active)
-}
-
+#[cfg(test)]
 pub(in super::super) fn complete(groups: usize, group_bytes: usize, compiled: usize) {
     if let Some(mut work) = PROBE.get().filter(|work| work.active) {
         work.groups = groups;
@@ -79,6 +100,7 @@ pub(super) fn run(
     fact: TypedScanStream<'_>,
     relation: &Relation<'_>,
     builds: &[(HashJoinBuild<'_>, &str)],
+    seen: Option<&mut [KeyedSet<i64>]>,
     leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
 ) -> Result<bool, QueryError> {
     let [(first, first_key), (second, second_key)] = builds else {
@@ -89,21 +111,39 @@ pub(super) fn run(
         env,
         relation,
     };
-    let first = InnerJoin::new(input, first, first_key);
+    let (first_seen, second_seen) = match seen {
+        None => (None, None),
+        Some([last]) => (None, Some(last)),
+        Some([first, last]) => (Some(first), Some(last)),
+        Some(_) => unreachable!("two-edge DISTINCT has one or two probe sets"),
+    };
+    let mut first = InnerJoin::new(input, first, first_key);
+    if let Some(seen) = first_seen {
+        first = first.distinct(env.controls, seen);
+    }
     let mut joined = InnerJoin::new(first, second, second_key);
-    let mut work = PROBE.get().expect("active comparison");
-    work.active = true;
-    PROBE.set(Some(work));
+    if let Some(seen) = second_seen {
+        joined = joined.distinct(env.controls, seen);
+    }
+    #[cfg(test)]
+    let mut work = PROBE.get();
     consume_batches(&mut joined, |batch| {
         leaf(batch)?;
-        work.joined_rows = work.joined_rows.saturating_add(batch.len());
-        if batch.retained_by_consumer() {
-            work.retained_joined_rows = work.retained_joined_rows.saturating_add(batch.len());
+        #[cfg(test)]
+        if let Some(work) = work.as_mut() {
+            work.joined_rows = work.joined_rows.saturating_add(batch.len());
+            if batch.retained_by_consumer() {
+                work.retained_joined_rows = work.retained_joined_rows.saturating_add(batch.len());
+            }
         }
         Ok(())
     })?;
     env.controls.check_interruption()?;
     relation.record_scan(env, joined.source_rows());
-    PROBE.set(Some(work));
+    #[cfg(test)]
+    if let Some(mut work) = work {
+        work.active = true;
+        PROBE.set(Some(work));
+    }
     Ok(true)
 }

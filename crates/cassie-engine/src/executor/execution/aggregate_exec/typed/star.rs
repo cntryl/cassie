@@ -36,7 +36,6 @@ use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 
 mod fold;
 use fold::{filter, fold, qualify};
-#[cfg(test)]
 pub(super) mod pull;
 
 /// Wider joins stay on the general executor.
@@ -282,6 +281,17 @@ impl<'p> StarJoin<'p> {
             .is_some_and(|(index, _)| index + 1 == self.relations.len())
     }
 
+    /// Grouped two-edge joins with all predicates already applied by dimension
+    /// loading can use the common pull operator. Selection, fact predicates and
+    /// residual expressions retain their original demand and fallback behavior.
+    pub(super) fn grouped_pull(&self, selected: Option<&SelectedRows>) -> bool {
+        pull::enabled()
+            && selected.is_none()
+            && self.edges.len() == 2
+            && self.relations[0].filter.is_empty()
+            && self.joined_filter.is_empty()
+    }
+
     /// Reads every relation once and hands each joined, filtered fact batch to `leaf`.
     /// `Ok(false)` declines before any row is read.
     ///
@@ -293,9 +303,10 @@ impl<'p> StarJoin<'p> {
         env: &SourceExecutionEnv<'_>,
         selected: Option<&SelectedRows>,
         pack_cached_facts: bool,
+        pull: bool,
         leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
     ) -> Result<bool, QueryError> {
-        self.run_with_probes(env, selected, pack_cached_facts, None, leaf)
+        self.run_with_probes(env, selected, pack_cached_facts, pull, None, leaf)
     }
 
     /// For a terminal DISTINCT, only the next integer probe key determines
@@ -323,7 +334,14 @@ impl<'p> StarJoin<'p> {
         let mut seen = (0..probes)
             .map(|_| KeyedSet::new(Some(env.controls)))
             .collect::<Result<Vec<_>, _>>()?;
-        self.run_with_probes(env, None, false, Some(&mut seen), leaf)
+        self.run_with_probes(
+            env,
+            None,
+            false,
+            self.grouped_pull(None),
+            Some(&mut seen),
+            leaf,
+        )
     }
 
     fn run_with_probes(
@@ -331,6 +349,7 @@ impl<'p> StarJoin<'p> {
         env: &SourceExecutionEnv<'_>,
         selected: Option<&SelectedRows>,
         pack_cached_facts: bool,
+        pull: bool,
         mut seen: Option<&mut [KeyedSet<i64>]>,
         leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
     ) -> Result<bool, QueryError> {
@@ -377,15 +396,8 @@ impl<'p> StarJoin<'p> {
             builds.push((build, edge.probe_key.as_str()));
         }
         let fact_relation = &self.relations[0];
-        #[cfg(test)]
-        if pull::enabled()
-            && selected.is_none()
-            && seen.is_none()
-            && builds.len() == 2
-            && fact_relation.filter.is_empty()
-            && self.joined_filter.is_empty()
-        {
-            return pull::run(env, fact, fact_relation, &builds, leaf);
+        if pull {
+            return pull::run(env, fact, fact_relation, &builds, seen, leaf);
         }
         let fact_filter = conjunction(&fact_relation.filter);
         let joined_filter = conjunction(&self.joined_filter);
@@ -654,7 +666,7 @@ impl<'p> Star<'p> {
             functions: env.user_functions,
             search: self.join.search.as_ref(),
         };
-        let served = self.join.run(env, selected, false, &mut |batch| {
+        let served = self.join.run(env, selected, false, false, &mut |batch| {
             for spec in specs.iter_mut() {
                 consume_spec(spec, batch, scope, env.controls)?;
             }

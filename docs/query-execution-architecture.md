@@ -122,7 +122,7 @@ cancellation/deadline contract above; exact fallback for unproven rows,
 historical aliases and NULL vs missing; EXPLAIN and read-path diagnostics; result
 caps, LIMIT/EXISTS early stop and portal behavior.
 
-### Two-dimension conditional sum comparison
+### Two-dimension grouped execution
 
 The #1851 comparison uses an operator over each existing charged hash build.
 A probe owns the active upstream batch and resumes at the next match under
@@ -130,13 +130,24 @@ the next demand. The grouped kernel and the comparison drain the same pull
 loop. Source qualification, dimension filters, finished inputs and snapshot
 coverage still come from the star path. The two conditional projections
 prepare their column bindings and native or scalar selection once, at the
-first joined batch. The physical views are rebound at each batch. The candidate admits bound integer negation only for a native integer operand.
+first joined batch. The physical views are rebound at each batch. The
+candidate admits bound integer negation only for a native integer operand.
 The kernel uses the scalar width check on the selected CASE branch. Unsupported
 unary forms retain the bounded scalar evaluator.
 
-The comparison is a scoped test control. Its direct integer keys, two
-dimensions, and no residual join filter exclude selected-key scans, packed
-facts, DISTINCT and other shapes. The ordinary dispatch remains the oracle.
+The grouped candidate selects this pull path for two integer equijoins after
+the snapshot and shape checks, with no selected fact rows, fact predicate or
+residual join predicate. Dimension filters still run before the hash build.
+Scalar aggregates, selected-key scans, packed facts and wider joins use their
+existing paths. A test-only control selects the callback oracle. Neither path
+retries once output has begun. If the optional program directory cannot fit,
+the normal per-batch expression projection remains available.
+
+A terminal DISTINCT may suppress repeated probe keys at both edges when the
+second edge depends only on the first dimension. With independent fact keys
+only the terminal probe may be suppressed. The first probe retains all
+matching payloads. Indexed joins keep their separate access rules.
+
 The count of retained joined rows tests whether the consumer kept the final
 batch's column directory after folding. It does not measure upstream probe
 buffers, independently retained values or whole-request peak memory.
@@ -148,6 +159,11 @@ buffers, independently retained values or whole-request peak memory.
 | Two dimensions, date bounds, boolean and text filters, signs, fallback | `should_pull_conditional_sums_given_duplicate_dimensions_dates_and_nulls` |
 | Staged rows and lazy overflow | `should_preserve_lazy_negation_given_unselected_minimum_and_staged_credit` |
 | Pinned read across a commit | `should_keep_pinned_facts_given_a_commit_between_build_and_probe` |
+| Checked negation and branch selection | `should_negate_only_selected_integer_case_lanes_at_the_declared_width` |
+| ROLLUP, real NULL and window order | `should_keep_null_groups_separate_from_the_windowed_rollup_total` |
+| Hidden HAVING inputs | `should_pull_hidden_having_sums_given_two_dimensions` |
+| Repeated links and distinct payloads | `should_deduplicate_unindexed_paths_without_losing_distinct_terminal_payloads` |
+| Independent probe keys | `should_deduplicate_only_the_terminal_probe_given_independent_fact_keys` |
 | Compact report totals | `should_match_the_sales_report_totals_given_preaggregated_fixture_inputs` |
 | Original sales report | `should_sum_conditions_over_dimension_joins_without_keeping_the_joined_rows` |
 

@@ -20,7 +20,6 @@ pub(crate) mod join;
 mod native_scalar;
 mod operations;
 pub(crate) use operations::ChunkVisit;
-#[cfg(test)]
 pub(crate) use operations::Program;
 pub(crate) mod relational;
 pub(crate) use cassie_executor::typed_batch::relational_diagnostics;

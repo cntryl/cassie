@@ -306,10 +306,9 @@ impl Bound<'_> {
                     .all(|(condition, value)| condition.is_chunked() && value.is_chunked())
                     && otherwise.as_deref().is_none_or(Self::is_chunked)
             }
-            Self::Column(_)
-            | Self::InList { .. }
-            | Self::Negate { .. }
-            | Self::Interpret { .. } => false,
+            Self::Column(_) | Self::InList { .. } | Self::Negate(..) | Self::Interpret { .. } => {
+                false
+            }
         }
     }
 
@@ -385,10 +384,9 @@ impl Bound<'_> {
                 }
                 Some(Vector::Int { values, valid })
             }
-            Self::Column(_)
-            | Self::InList { .. }
-            | Self::Negate { .. }
-            | Self::Interpret { .. } => None,
+            Self::Column(_) | Self::InList { .. } | Self::Negate(..) | Self::Interpret { .. } => {
+                None
+            }
         }
     }
 }

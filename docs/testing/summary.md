@@ -85,7 +85,7 @@ These groups already exceed 800 lines of test bodies, before imports and helpers
 | `tests/catalog_security/issues/client_catalogs.rs` | 880 | 31 |
 | `tests/compatibility/lifecycle/indexes/pgvector_profile.rs` | 825 | 10 |
 | `tests/compatibility/lifecycle/tables/table_forms/semantics.rs` | 819 | 16 |
-| `tests/executor/commands/semantics.rs` | 804 | 13 |
+| `tests/executor/commands/semantics.rs` | 805 | 13 |
 | `tests/parser_types/grammar/expressions/semantics.rs` | 813 | 37 |
 | `tests/parser_types/grammar/indexes/semantics.rs` | 905 | 30 |
 | `tests/pgwire_extended/functions/math/math.rs` | 908 | 16 |

@@ -187,7 +187,7 @@ fn should_keep_lazy_and_or_and_case_demand_when_a_divisor_is_zero() {
             Value::Int64(10)
         ]
     );
-    assert_eq!(input_work::take().arithmetic, 8);
+    assert_eq!(input_work::take().arithmetic, 6);
 }
 
 /// Refs #1864
@@ -237,6 +237,54 @@ fn should_report_the_first_missed_lane_before_a_later_zero_divisor() {
 
     // Assert
     assert_eq!(error.to_string(), "bigint out of range");
+}
+
+/// Refs #1864
+#[test]
+fn should_keep_incompatible_case_inputs_on_the_existing_count_path() {
+    // Arrange
+    let controls = controls(1 << 20);
+    let input = batch(&controls);
+    let expr = guarded(column("a"), column("b"));
+    let mut specs = vec![sum(expr.clone(), None), sum(expr, None)];
+    for spec in &mut specs {
+        spec.state = State::new("count").expect("count");
+    }
+
+    // Act
+    let values = fold(specs, &input, &controls).expect("projected boolean");
+
+    // Assert
+    assert_eq!(values, [Value::Int64(4), Value::Int64(4)]);
+}
+
+/// Refs #1864
+#[test]
+fn should_distinguish_nested_case_guards_with_different_tail_branches() {
+    // Arrange
+    let controls = controls(1 << 20);
+    let input = batch(&controls);
+    let nested = |otherwise| Expr::Case {
+        operand: None,
+        branches: vec![
+            (column("a"), Expr::IntegerLiteral(1)),
+            (column("b"), Expr::IntegerLiteral(otherwise)),
+        ],
+        else_expr: Some(Box::new(Expr::IntegerLiteral(0))),
+    };
+    let expr = |otherwise| {
+        guarded(
+            binary(nested(otherwise), BinaryOp::Eq, Expr::IntegerLiteral(1)),
+            Expr::IntegerLiteral(1),
+        )
+    };
+    let specs = vec![sum(expr(1), None), sum(expr(0), None)];
+
+    // Act
+    let values = fold(specs, &input, &controls).expect("nested guards");
+
+    // Assert
+    assert_eq!(values, [Value::Int64(5), Value::Int64(4)]);
 }
 
 /// Refs #1864
@@ -354,6 +402,7 @@ fn should_reuse_a_chunked_integer_pair_only_within_its_batch() {
     );
     assert_eq!(controls.current_query_memory_bytes(), 0);
     assert_eq!(work.chunks, 2);
+    assert_eq!(work.folds, 4);
     assert_eq!(work.arithmetic, 6);
 }
 
@@ -380,6 +429,7 @@ fn should_keep_the_dictionary_table_for_a_repeated_case() {
     // Assert
     assert_eq!(values, [Value::Int64(8), Value::Int64(8)]);
     assert_eq!(work.tables, 1);
+    assert_eq!(work.folds, 2);
     assert_eq!(work.cases, 16);
 }
 
@@ -391,7 +441,13 @@ fn should_release_optional_scratch_before_distinct_work() {
     let input = batch(&controls);
     let mut distinct = sum(divide(), Some("a"));
     distinct.distinct = Some(Distinct::new(&controls).expect("distinct state"));
-    let specs = vec![sum(divide(), Some("a")), distinct, sum(divide(), Some("a"))];
+    let specs = vec![
+        sum(divide(), Some("a")),
+        sum(divide(), Some("a")),
+        distinct,
+        sum(divide(), Some("a")),
+        sum(divide(), Some("a")),
+    ];
 
     // Act
     let values = fold(specs, &input, &controls).expect("distinct fold");
@@ -400,9 +456,15 @@ fn should_release_optional_scratch_before_distinct_work() {
     // Assert
     assert_eq!(
         values,
-        [Value::Int64(19), Value::Int64(12), Value::Int64(19)]
+        [
+            Value::Int64(19),
+            Value::Int64(19),
+            Value::Int64(12),
+            Value::Int64(19),
+            Value::Int64(19)
+        ]
     );
-    assert_eq!(work.arithmetic, 12);
+    assert_eq!(work.arithmetic, 10);
     drop(input);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

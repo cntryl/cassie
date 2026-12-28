@@ -750,7 +750,14 @@ fn date_literal_count(
     count
 }
 
-fn prepared_date_literals(
+pub(super) fn prepared_bytes(count: usize, references: usize) -> Result<usize, QueryError> {
+    Ok(add(
+        mul(count, size_of::<(usize, Value)>())?,
+        mul(references, size_of::<(usize, usize)>())?,
+    )?)
+}
+
+pub(super) fn prepared_date_literals(
     controls: &QueryExecutionControls,
     expr: &Expr,
     batch: &TypedBatch,
@@ -762,10 +769,7 @@ fn prepared_date_literals(
     let schema = batch.schema();
     let count = date_literal_count(expr, schema);
     let references = column_reference_count(expr);
-    let memory = controls.reserve_query_memory(add(
-        mul(count, size_of::<(usize, Value)>())?,
-        mul(references, size_of::<(usize, usize)>())?,
-    )?)?;
+    let memory = controls.reserve_query_memory(prepared_bytes(count, references)?)?;
     let mut literals = Vec::with_capacity(count);
     if count > 0 {
         collect_date_literals(expr, schema, &mut literals)?;

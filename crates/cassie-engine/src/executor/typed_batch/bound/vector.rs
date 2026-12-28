@@ -27,7 +27,7 @@ pub(in crate::executor::typed_batch) const NODE_BYTES: usize =
 
 /// The lanes of one chunk, as positions of the batch's stored columns.
 pub(in crate::executor::typed_batch) struct Chunk {
-    positions: Vec<usize>,
+    pub(in crate::executor::typed_batch) positions: Vec<usize>,
 }
 
 impl Chunk {
@@ -76,7 +76,10 @@ impl Vector {
         }
     }
 
-    fn into_bool(self, len: usize) -> Option<(Vec<bool>, Vec<bool>)> {
+    pub(in crate::executor::typed_batch) fn into_bool(
+        self,
+        len: usize,
+    ) -> Option<(Vec<bool>, Vec<bool>)> {
         match self {
             Self::Null => Some((vec![false; len], vec![false; len])),
             Self::Bool { values, valid } => Some((values, valid)),

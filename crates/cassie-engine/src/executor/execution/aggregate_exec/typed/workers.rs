@@ -72,13 +72,14 @@ pub(super) fn consume_stream(
         fallback,
     };
     let mut input = WhereFilter::new(Scan::new(stream), predicate, scope, controls);
+    let inputs = super::shared::Inputs::prepare(specs, controls);
     loop {
         let wave = read_wave(&mut input, workers, &mut diagnostic)?;
         if wave.is_empty() {
             break;
         }
         if wave.len() == 1 {
-            super::shared::consume(specs, &wave[0], scope, controls)?;
+            inputs.consume(specs, &wave[0], scope, controls)?;
         } else {
             merge_wave(specs, wave, controls)?;
         }

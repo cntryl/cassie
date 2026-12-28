@@ -349,6 +349,24 @@ raises the error as before. A chunked fold never runs under a test pause
 chunk. `should_visit_integer_chunks_like_the_interpreter` compares every form
 with the interpreter lane by lane.
 
+Scalar typed aggregate lists of up to 16 specs can share repeated native
+integer inputs within one batch. The list identifies identical simple
+searched CASE expressions and integer operators over two columns used
+directly or in a single THEN arm. Operator identity includes width and
+operand order. Each aggregate still sees its own FILTER and folds in spec
+order. A shared slot belongs to the original stored position, including
+through compacted FILTER selections. SQL NULL is a completed result and
+a skipped arm leaves its slot available for a later consumer.
+
+Only simple Boolean column filters and their negations qualify. Existing
+dictionary binding and chunk evaluation apply to the guard and the requested
+input. A declined chunk resumes at its first lane with lazy evaluation.
+The list checks room for scratch, the largest ordinary fold and its selection
+before starting work. If the optional storage cannot fit, the ordinary fold
+runs once. Storage ends at the batch boundary or before non-native, DISTINCT
+or unsupported work. Test pauses retain the ordinary path. The SQL admission
+rules for aggregate arguments are unchanged.
+
 **Direction for the next kernels.** Jev selected in-house kernels over
 `arrow-rs` for the column-at-a-time work: integer-width overflow,
 three-valued logic, NUMERIC as a value and DATE literal handling already
@@ -356,9 +374,8 @@ follow the scalar oracle, and the lanes, validity and selection vectors those
 kernels need already exist. The slice order, each with its own measured
 instruction-count and differential evidence:
 
-1. Evaluate each distinct subexpression of an aggregate list once per batch
-   into a scratch column, so six aggregates share one `account_kind` compare
-   and one `debit - credit` per lane.
+1. Extend input sharing to more distinct subexpressions, including repeated
+   comparisons, where measuring the full workload justifies the cost.
 2. Compile bound trees to flat kernel programs over whole columns and
    selection vectors (compare, integer arithmetic with overflow checks,
    boolean masks, CASE as a mask select), chunked over 1,024 lanes, with the

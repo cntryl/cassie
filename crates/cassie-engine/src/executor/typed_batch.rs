@@ -10,7 +10,9 @@ use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
 use cassie_runtime::CassieError;
 
+mod aggregate_inputs;
 mod bound;
+pub(super) use aggregate_inputs::IntegerMemo;
 pub(crate) use cassie_executor::typed_batch::capability;
 mod column;
 

@@ -69,12 +69,13 @@ pub(super) fn consume_ungrouped(
             },
         )?
     } else {
+        let inputs = super::shared::Inputs::prepare(specs, controls);
         scan.run(
             0,
             |batches| filtered_batches(batches, predicate, scope, controls, &rows),
             |filtered| {
                 for batch in &filtered {
-                    super::shared::consume(specs, batch, scope, controls)?;
+                    inputs.consume(specs, batch, scope, controls)?;
                 }
                 Ok(())
             },

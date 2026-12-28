@@ -169,7 +169,7 @@ fn table_nodes(expr: &Expr) -> usize {
     count
 }
 
-fn node_count(expr: &Expr) -> usize {
+pub(super) fn node_count(expr: &Expr) -> usize {
     let mut count = 1_usize;
     expr.for_each_child(|child| count = count.saturating_add(node_count(child)));
     count
@@ -184,11 +184,14 @@ pub(super) fn admit(
     controls: &QueryExecutionControls,
     expr: &Expr,
 ) -> Result<QueryMemoryReservation, QueryError> {
-    let bytes = add(
+    Ok(controls.reserve_query_memory(bound_bytes(expr)?)?)
+}
+
+pub(super) fn bound_bytes(expr: &Expr) -> Result<usize, QueryError> {
+    Ok(add(
         mul(node_count(expr), 2 * size_of::<Bound<'_>>())?,
         mul(table_nodes(expr), TABLE_ENTRIES * size_of::<Cell<'_>>())?,
-    )?;
-    Ok(controls.reserve_query_memory(bytes)?)
+    )?)
 }
 
 /// Memory for the vectors chunked evaluation of `expr` holds.
@@ -196,7 +199,11 @@ pub(super) fn admit_vectors(
     controls: &QueryExecutionControls,
     expr: &Expr,
 ) -> Result<QueryMemoryReservation, QueryError> {
-    Ok(controls.reserve_query_memory(mul(node_count(expr), NODE_BYTES)?)?)
+    Ok(controls.reserve_query_memory(vector_bytes(expr)?)?)
+}
+
+pub(super) fn vector_bytes(expr: &Expr) -> Result<usize, QueryError> {
+    Ok(mul(node_count(expr), NODE_BYTES)?)
 }
 
 impl<'a> Bound<'a> {

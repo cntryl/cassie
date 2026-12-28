@@ -660,6 +660,7 @@ impl<'p> Star<'p> {
         selected: Option<&SelectedRows>,
     ) -> Result<Option<Vec<BatchRow>>, QueryError> {
         let specs = &mut self.specs;
+        let inputs = super::shared::Inputs::prepare(specs, env.controls);
         let scope = predicate::Scope {
             params: env.params,
             session: env.session,
@@ -667,7 +668,7 @@ impl<'p> Star<'p> {
             search: self.join.search.as_ref(),
         };
         let served = self.join.run(env, selected, false, false, &mut |batch| {
-            super::shared::consume(specs, batch, scope, env.controls)
+            inputs.consume(specs, batch, scope, env.controls)
         })?;
         if !served {
             return Ok(None);

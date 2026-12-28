@@ -16,6 +16,7 @@ use super::{
 };
 
 const LIMIT: u32 = 10;
+const QUERIES_PER_BATCH: usize = 2;
 
 const TABLE: &str = "bench_frequent_term_rows";
 const TERM: &str = "catalog";
@@ -105,9 +106,19 @@ pub(super) fn run(runner: &mut CassieStressRunner) {
             .metadata("scope_candidate_count", observed.candidates.to_string())
             .preflight_evidence("fulltext_postings", "none")
             .runtime_evidence(move || evidence.metrics()),
-        1,
-        || (parameters(), QueryCancellationHandle::new()),
-        |(params, cancellation)| observe(&cassie, &session, documents, params, &cancellation),
+        u64::try_from(QUERIES_PER_BATCH).expect("batch query count fits"),
+        || [(); QUERIES_PER_BATCH].map(|()| (parameters(), QueryCancellationHandle::new())),
+        |inputs| {
+            // Each query checks the same candidate count. Report the highest
+            // per-query memory peak observed in this batch.
+            inputs
+                .into_iter()
+                .map(|(params, cancellation)| {
+                    observe(&cassie, &session, documents, params, &cancellation)
+                })
+                .max_by_key(|query| query.peak)
+                .expect("batch contains queries")
+        },
     );
     assert_released(&cassie, &session);
     drop(session);

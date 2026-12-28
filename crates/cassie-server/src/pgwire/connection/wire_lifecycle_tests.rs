@@ -939,3 +939,6 @@ mod dml_precedence;
 
 #[path = "wire_lifecycle_tests/slow_statement.rs"]
 mod slow_statement;
+
+#[path = "wire_lifecycle_tests/read_dispatch.rs"]
+pub(super) mod read_dispatch;

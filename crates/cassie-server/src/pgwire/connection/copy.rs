@@ -107,6 +107,9 @@ pub(super) async fn handle_simple_copy_candidate(
     (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> SimpleCopyOutcome {
+    if can_skip_copy_probe(&cassie, session, sql) {
+        return SimpleCopyOutcome::NotCopy;
+    }
     let streaming = super::simple_query::is_streaming_copy(sql);
     let operation_session = streaming.then(|| session.with_new_wire_operation());
     let session = operation_session.as_ref().unwrap_or(session);
@@ -148,6 +151,44 @@ pub(super) async fn handle_simple_copy_candidate(
         super::transactions::clear_owned_idle_portals(runtime, state, session);
     }
     outcome
+}
+
+/// The negative COPY worker also sweeps deferred schema cleanup before SQL
+/// preflight. Skip it only when that sweep would already be a no-op.
+fn can_skip_copy_probe(cassie: &Cassie, session: &CassieSession, sql: &str) -> bool {
+    // The splitter can retain leading whitespace. Inspect a bounded prefix
+    // only. Neither COPY nor a database transfer can start with these tokens.
+    let bytes = sql.as_bytes();
+    let Some(start) = bytes
+        .iter()
+        .take(32)
+        .position(|byte| !byte.is_ascii_whitespace())
+    else {
+        return false;
+    };
+    let statement = &bytes[start..];
+    let ordinary = [b"SELECT".as_slice(), b"WITH"].into_iter().any(|keyword| {
+        statement
+            .get(keyword.len())
+            .is_some_and(u8::is_ascii_whitespace)
+            && statement[..keyword.len()].eq_ignore_ascii_case(keyword)
+    });
+    if !ordinary
+        || session.transaction_status_snapshot() != crate::app::SessionTransactionStatus::Idle
+        || cassie.check_storage_recovery_required().is_err()
+    {
+        return false;
+    }
+    // An injected worker refusal must still precede even a malformed SELECT.
+    #[cfg(debug_assertions)]
+    if super::blocking::retryable_failure_armed(cassie) {
+        return false;
+    }
+    #[cfg(test)]
+    if super::wire_lifecycle_tests::read_dispatch::take_clean_observation(cassie) {
+        return true;
+    }
+    cassie.midge.schema_cleanup_check_generation().is_none()
 }
 
 fn binding_context(cassie: &Cassie, session: &CassieSession) -> cassie_binder::BindingContext {

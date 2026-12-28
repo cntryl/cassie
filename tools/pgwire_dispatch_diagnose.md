@@ -41,9 +41,12 @@ once execution starts. Earlier results remain available in the same file,
 and the driver exits on the first failed arm. Use a fresh output file for
 each run.
 
-Runtime counters and OS counters cover different boundaries. Simple requests
-can start the COPY classifier `pgwire_copy_parse` and the actual
-`pgwire_simple_query` worker. Extended traffic can use
+Runtime counters and OS counters cover different boundaries. A single idle
+simple `SELECT` or `WITH` with a recognized ASCII keyword can reach
+`pgwire_simple_query` directly when storage is healthy and a clean schema
+cleanup check covers the current commit generation. Otherwise the request
+can also start `pgwire_copy_parse`. Compare the worker labels per arm, since
+an intervening commit can require another cleanup check. Extended traffic can use
 `pgwire_parse_wait` or `pgwire_parse_snapshot` for parse admission,
 `pgwire_bind_plan` for authoritative bind planning,
 `pgwire_describe` for applicable descriptor work, and

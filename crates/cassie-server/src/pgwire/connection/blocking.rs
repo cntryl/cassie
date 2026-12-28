@@ -210,6 +210,18 @@ pub(super) fn arm_next_retryable_failure_for_test(cassie: &Cassie, message: impl
 }
 
 #[cfg(debug_assertions)]
+pub(super) fn retryable_failure_armed(cassie: &Cassie) -> bool {
+    NEXT_RETRYABLE_FAILURES_FOR_TEST
+        .get()
+        .is_some_and(|failures| {
+            failures
+                .lock()
+                .expect("pgwire retryable failure test registry")
+                .contains_key(&runtime_key_for_test(cassie))
+        })
+}
+
+#[cfg(debug_assertions)]
 fn take_retryable_failure_for_test(cassie: &Cassie) -> Option<String> {
     retryable_failures_for_test()
         .lock()

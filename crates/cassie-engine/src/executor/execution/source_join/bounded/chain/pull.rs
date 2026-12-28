@@ -7,12 +7,13 @@ use super::super::super::super::{
 use super::{
     probe, visit_index, IndexMeta, PreparedScalarIndexScan, Relation, Seek, LOCATOR_BYTES,
 };
+use crate::catalog::{CatalogQueryIndexes, IndexKind};
 use crate::executor::execution::statement_snapshot;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::types::semantic_index::KeyedMap;
 use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryMemoryReservation;
-use cassie_runtime::memory::retained::add;
+use cassie_runtime::memory::retained::{add, mul};
 use std::cell::OnceCell;
 use std::mem::size_of;
 
@@ -66,6 +67,45 @@ fn relation<'a>(
     }))
 }
 
+// The retained locator and prepared scan each copy the descriptor. Admit
+// both before cloning, including option nodes and normalized key scratch.
+fn unique_index(
+    env: &SourceExecutionEnv<'_>,
+    relation: &Relation<'_>,
+    field: &str,
+    memory: &mut QueryMemoryReservation,
+) -> Result<Option<IndexMeta>, QueryError> {
+    let indexes = env.cassie.catalog.list_query_indexes(relation.collection);
+    let Some(index) = indexes.iter().find(|index| {
+        index.kind == IndexKind::Scalar
+            && probe::single_unique_key(index)
+            && index.predicate.is_none()
+            && index.expressions.is_empty()
+            && index.include_fields.is_empty()
+            && crate::sql::ColumnIdentifierPath::matches_stored_field(
+                field,
+                index.fields.first().unwrap_or(&index.field),
+            )
+    }) else {
+        return Ok(None);
+    };
+    let mut bytes = add(
+        index.collection.len(),
+        add(index.name.len(), index.field.len())?,
+    )?;
+    if let Some(key) = index.fields.first() {
+        bytes = add(bytes, add(size_of::<String>(), key.len())?)?;
+    }
+    for (name, value) in &index.options {
+        let node = 32 * size_of::<(String, String)>();
+        bytes = add(bytes, add(node, add(name.len(), value.len())?)?)?;
+    }
+    memory.try_grow(mul(3, bytes)?)?;
+    Ok(relation
+        .can_use_integer_index(env, index)
+        .then(|| index.clone()))
+}
+
 impl PullLookup {
     pub(in crate::executor::execution) fn select(
         env: &SourceExecutionEnv<'_>,
@@ -101,7 +141,7 @@ impl PullLookup {
         {
             return Ok(None);
         }
-        let memory = env.controls.reserve_query_memory(add(
+        let mut memory = env.controls.reserve_query_memory(add(
             add(size_of::<Self>() + size_of::<Unique>(), LOCATOR_BYTES)?,
             super::super::super::combined_row_bytes(left_row, template)?,
         )?)?;
@@ -123,7 +163,7 @@ impl PullLookup {
         if relation.key_type(&field).is_none() {
             return Ok(None);
         }
-        let mut index = relation.index(env, &field).filter(probe::single_unique_key);
+        let mut index = unique_index(env, &relation, &field, &mut memory)?;
         if !relation.verify_index_locator(env, index.as_mut())? {
             return Ok(None);
         }
@@ -166,22 +206,25 @@ impl PullLookup {
             Access::Unique(unique) => {
                 unique.hit = None;
                 if let Some(key) = self.key {
-                    let Some((relation, _schema)) = relation(env, source)? else {
+                    let Some((mut relation, _schema)) = relation(env, source)? else {
                         return Ok(false);
                     };
+                    relation.project_pulled(env)?;
                     let entries = visit_index(
                         env,
                         &relation,
                         (&unique.index, &unique.prepared),
                         Seek::Equality(key),
                         |row, accepted| {
-                            if accepted {
+                            if accepted
+                                && matches!(row.get(&self.right_key), Some(Value::Int64(actual)) if *actual == key)
+                            {
                                 unique.hit = Some(row);
                             }
                             Ok(())
                         },
                     )?;
-                    if entries > 1 {
+                    if entries > 1 || (entries == 1 && unique.hit.is_none()) {
                         return Ok(false);
                     }
                 }

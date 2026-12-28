@@ -10,7 +10,9 @@ use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
 use cassie_runtime::CassieError;
 
+mod aggregate_inputs;
 mod bound;
+pub(super) use aggregate_inputs::IntegerMemo;
 pub(crate) use cassie_executor::typed_batch::capability;
 mod column;
 
@@ -23,6 +25,8 @@ pub(crate) use operations::ChunkVisit;
 pub(crate) use operations::Program;
 pub(crate) mod relational;
 pub(crate) use cassie_executor::typed_batch::relational_diagnostics;
+#[cfg(test)]
+pub(crate) mod input_work;
 pub(crate) mod row_bridge;
 pub(crate) mod scalar;
 #[cfg(test)]

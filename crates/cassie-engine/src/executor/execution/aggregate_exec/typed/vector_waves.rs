@@ -8,7 +8,7 @@
 use super::grouped::{Groups, Shape};
 use super::predicate::{self, Scope};
 use super::workers::Diagnostics;
-use super::{consume, consume_spec, Spec, State};
+use super::{consume, Spec, State};
 use crate::executor::scan::PartitionedScan;
 use crate::executor::typed_batch::{check_controls, TypedBatch};
 use crate::executor::QueryError;
@@ -69,14 +69,13 @@ pub(super) fn consume_ungrouped(
             },
         )?
     } else {
+        let inputs = super::shared::Inputs::prepare(specs, controls);
         scan.run(
             0,
             |batches| filtered_batches(batches, predicate, scope, controls, &rows),
             |filtered| {
                 for batch in &filtered {
-                    for spec in &mut *specs {
-                        consume_spec(spec, batch, scope, controls)?;
-                    }
+                    inputs.consume(specs, batch, scope, controls)?;
                 }
                 Ok(())
             },

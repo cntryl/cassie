@@ -30,6 +30,7 @@ mod grouped;
 mod having;
 mod partials;
 mod predicate;
+mod shared;
 mod star;
 mod star_groups;
 mod table;
@@ -309,7 +310,21 @@ fn consume_expression_chunks(
     if matches!(state, State::Boolean(_) | State::MinMax { .. }) {
         return Ok(false);
     }
-    batch.visit_integer_chunks(controls, expression, params, |visit| match visit {
+    batch.visit_integer_chunks(controls, expression, params, |visit| {
+        fold_integer_visit(state, controls, visit)
+    })
+}
+
+fn fold_integer_visit(
+    state: &mut State,
+    controls: &QueryExecutionControls,
+    visit: ChunkVisit<'_>,
+) -> Result<(), QueryError> {
+    #[cfg(test)]
+    if matches!(visit, ChunkVisit::Chunk { .. }) {
+        crate::executor::typed_batch::input_work::record_fold();
+    }
+    match visit {
         ChunkVisit::Chunk { values, valid } => match &mut *state {
             State::Count(count) => {
                 let valid = i64::try_from(valid.iter().filter(|valid| **valid).count())
@@ -346,7 +361,7 @@ fn consume_expression_chunks(
             state.update(cell)?;
             check_lane_controls(controls, lane.saturating_add(1))
         }
-    })
+    }
 }
 
 /// Folds a COUNT, SUM or AVG of stored integers without per-lane cell
@@ -834,3 +849,6 @@ mod vector_tests;
 
 #[cfg(test)]
 mod expression_sql_tests;
+
+#[cfg(test)]
+mod shared_tests;

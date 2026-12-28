@@ -359,6 +359,27 @@ impl RequestMemory {
         self.0.budget_refusals.load(Ordering::Acquire)
     }
 
+    /// Observe whether an optional allocation appears to fit this request and
+    /// its shared ancestors, including claims awaiting admission. This can
+    /// become stale immediately. A real allocation still requires a lease.
+    #[must_use]
+    #[doc(hidden)]
+    pub fn has_headroom(&self, bytes: usize) -> bool {
+        let mut tracker = Some(self.0.as_ref());
+        while let Some(current) = tracker {
+            if current
+                .used
+                .load(Ordering::Acquire)
+                .checked_add(bytes)
+                .is_none_or(|total| total > current.budget)
+            {
+                return false;
+            }
+            tracker = current.shared.as_deref();
+        }
+        true
+    }
+
     /// Creates a standalone lease, used when a bounded owner outlives its request controls.
     ///
     /// # Errors

@@ -1,7 +1,7 @@
 //! Bounded streaming waves; each worker owns one contiguous input batch.
 use super::grouped::{Groups, Shape};
 use super::predicate::{Scope, WhereFilter};
-use super::{consume, consume_spec, Spec, State};
+use super::{consume, Spec, State};
 use crate::app::Cassie;
 use crate::executor::batch::DEFAULT_BATCH_SIZE;
 use crate::executor::operator::{Demand, Operator, Scan};
@@ -72,15 +72,14 @@ pub(super) fn consume_stream(
         fallback,
     };
     let mut input = WhereFilter::new(Scan::new(stream), predicate, scope, controls);
+    let inputs = super::shared::Inputs::prepare(specs, controls);
     loop {
         let wave = read_wave(&mut input, workers, &mut diagnostic)?;
         if wave.is_empty() {
             break;
         }
         if wave.len() == 1 {
-            for spec in &mut *specs {
-                consume_spec(spec, &wave[0], scope, controls)?;
-            }
+            inputs.consume(specs, &wave[0], scope, controls)?;
         } else {
             merge_wave(specs, wave, controls)?;
         }

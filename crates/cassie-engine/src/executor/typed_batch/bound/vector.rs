@@ -27,7 +27,7 @@ pub(in crate::executor::typed_batch) const NODE_BYTES: usize =
 
 /// The lanes of one chunk, as positions of the batch's stored columns.
 pub(in crate::executor::typed_batch) struct Chunk {
-    positions: Vec<usize>,
+    pub(in crate::executor::typed_batch) positions: Vec<usize>,
 }
 
 impl Chunk {
@@ -76,7 +76,10 @@ impl Vector {
         }
     }
 
-    fn into_bool(self, len: usize) -> Option<(Vec<bool>, Vec<bool>)> {
+    pub(in crate::executor::typed_batch) fn into_bool(
+        self,
+        len: usize,
+    ) -> Option<(Vec<bool>, Vec<bool>)> {
         match self {
             Self::Null => Some((vec![false; len], vec![false; len])),
             Self::Bool { values, valid } => Some((values, valid)),
@@ -142,6 +145,8 @@ fn table_vector(
     chunk: &Chunk,
 ) -> Option<Vector> {
     let len = chunk.len();
+    #[cfg(test)]
+    super::super::input_work::record(|work| work.tables += 1);
     let mut integers = Vec::with_capacity(len);
     let mut booleans = Vec::with_capacity(len);
     let mut valid = Vec::with_capacity(len);
@@ -177,6 +182,11 @@ fn table_vector(
 fn operator(op: &BinaryOp, left: Vector, right: Vector, len: usize) -> Option<Vector> {
     match op {
         BinaryOp::Integer { operation, width } => {
+            #[cfg(test)]
+            super::super::input_work::record(|work| {
+                work.chunks += 1;
+                work.arithmetic += len;
+            });
             let ((left, left_valid), (right, right_valid)) =
                 (left.into_int(len)?, right.into_int(len)?);
             let mut values = vec![0; len];
@@ -359,6 +369,8 @@ impl Bound<'_> {
                 branches,
                 otherwise,
             } => {
+                #[cfg(test)]
+                super::super::input_work::record(|work| work.cases += len);
                 let mut values = vec![0; len];
                 let mut valid = vec![false; len];
                 let mut decided = vec![false; len];

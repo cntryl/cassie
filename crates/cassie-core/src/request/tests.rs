@@ -302,6 +302,113 @@ fn should_reclaim_optional_owners_only_on_shared_budget_pressure() {
     assert_eq!(query.budget_refusal_revision(), 0);
 }
 
+/// Refs #1864
+#[test]
+fn should_observe_request_headroom_without_mutating_any_tracker() {
+    // Arrange
+    use super::MemoryDenialObservation;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let root = RequestMemory::new(10);
+    let pool = RequestMemory::with_shared_budget(8, &root);
+    let request = RequestMemory::with_shared_budget(6, &pool);
+    let trackers = [&request, &pool, &root];
+    let observation = Arc::new(MemoryDenialObservation::default());
+    request.observe_denials(&observation);
+    let calls = Arc::new(AtomicUsize::new(0));
+    for tracker in trackers {
+        let calls = Arc::clone(&calls);
+        tracker.install_pressure_reclaimer(move || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            false
+        });
+    }
+    let own = request.reserve(3).expect("request bytes");
+
+    // Act
+    let local = (request.has_headroom(3), request.has_headroom(4));
+    let peer = pool.reserve(4).expect("peer bytes");
+    let intermediate = (request.has_headroom(1), request.has_headroom(2));
+    drop(peer);
+    let other = root.reserve(6).expect("shared bytes");
+    let ancestor = (request.has_headroom(1), request.has_headroom(2));
+    drop(other);
+    let after_release = request.has_headroom(3);
+
+    // Assert
+    assert_eq!(local, (true, false));
+    assert_eq!(intermediate, (true, false));
+    assert_eq!(ancestor, (true, false));
+    assert!(after_release);
+    assert_eq!(trackers.map(RequestMemory::current_bytes), [3; 3]);
+    assert_eq!(trackers.map(RequestMemory::peak_bytes), [3, 7, 9]);
+    assert_eq!(trackers.map(RequestMemory::budget_refusal_revision), [0; 3]);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    assert!(observation.snapshot().is_none());
+    drop(own);
+}
+
+/// Refs #1864
+#[test]
+fn should_reject_overflow_in_an_ancestor_headroom_check() {
+    // Arrange
+    let root = RequestMemory::new(usize::MAX);
+    let query = RequestMemory::with_shared_budget(usize::MAX, &root);
+    let held = root.reserve(usize::MAX - 1).expect("root allowance");
+
+    // Act
+    let available = (query.has_headroom(1), query.has_headroom(2));
+
+    // Assert
+    assert_eq!(available, (true, false));
+    assert_eq!(query.peak_bytes(), 0);
+    assert_eq!(query.budget_refusal_revision(), 0);
+    drop(held);
+}
+
+/// Refs #1864
+#[test]
+fn should_include_pending_local_claims_in_request_headroom() {
+    // Arrange
+    use std::sync::{mpsc, Mutex};
+    use std::time::Duration;
+
+    let root = RequestMemory::new(10);
+    let query = RequestMemory::with_shared_budget(10, &root);
+    let held = root.reserve(5).expect("partially full parent");
+    let (entered, pressure) = mpsc::channel();
+    let (resume, paused) = mpsc::channel();
+    let paused = Mutex::new(paused);
+    root.install_pressure_reclaimer(move || {
+        entered.send(()).expect("pending claim");
+        paused
+            .lock()
+            .expect("pressure lock")
+            .recv()
+            .expect("resume");
+        false
+    });
+
+    // Act
+    let pending_query = query.clone();
+    let pending = std::thread::spawn(move || pending_query.reserve(6));
+    pressure
+        .recv_timeout(Duration::from_secs(10))
+        .expect("waiting on parent");
+    let available = (query.has_headroom(4), query.has_headroom(5));
+    let observed = (query.current_bytes(), query.peak_bytes());
+    resume.send(()).expect("finish the pending claim");
+    let refusal = pending.join().expect("pending worker exits");
+
+    // Assert
+    assert_eq!(available, (true, false));
+    assert_eq!(observed, (0, 0));
+    assert_eq!(refusal.expect_err("full parent").budget, 10);
+    assert!(query.has_headroom(5));
+    drop(held);
+}
+
 #[test]
 fn should_exclude_a_provisional_refusal_from_another_lease_peak() {
     // Arrange

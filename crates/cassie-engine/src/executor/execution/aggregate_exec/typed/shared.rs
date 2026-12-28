@@ -270,18 +270,13 @@ fn admit(
         return None;
     }
     let bytes = batch.input_memo_bytes()?.checked_mul(count)?;
-    let required = bytes.checked_add(floor)?.checked_add(selection)?;
-    if required
-        > controls
-            .request_memory()
-            .budget()
-            .saturating_sub(controls.current_query_memory_bytes())
-    {
+    let workspace = floor.checked_add(selection)?;
+    let tracker = controls.request_memory();
+    if !tracker.has_headroom(bytes.checked_add(workspace)?) {
         return None;
     }
-    let mut memory = controls.reserve_query_memory(required).ok()?;
-    memory.shrink_to(bytes);
-    Some(memory)
+    let memory = controls.reserve_query_memory(bytes).ok()?;
+    tracker.has_headroom(workspace).then_some(memory)
 }
 
 fn ordinary(

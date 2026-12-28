@@ -2,7 +2,7 @@ use super::{
     predicate, shared, Distinct, QueryError, QueryExecutionControls, Spec, State, TypedBatch,
 };
 use crate::config::CassieRuntimeLimits;
-use crate::executor::typed_batch::input_work;
+use crate::executor::typed_batch::{input_work, Column};
 use crate::sql::ast::{BinaryOp, Expr};
 use crate::types::{DataType, IntegerOperation, IntegerWidth, Value};
 use cassie_core::request::RequestMemory;
@@ -413,10 +413,20 @@ fn should_reuse_a_chunked_integer_pair_only_within_its_batch() {
 fn should_keep_the_dictionary_table_for_a_repeated_case() {
     // Arrange
     let controls = controls(1 << 20);
-    let input = TypedBatch::from_columns(
+    let entries = Column::from_distinct_values(
+        &controls,
+        &DataType::BigInt,
+        &[Value::Int64(0), Value::Int64(1)],
+    )
+    .expect("stored dictionary entries");
+    let codes = (0..16).map(|index| index % 2).collect::<Vec<_>>();
+    let dictionary = entries
+        .dictionary(&controls, &codes, &[true; 16])
+        .expect("coded column");
+    let input = TypedBatch::from_views(
         &controls,
         &[("k".into(), DataType::BigInt)],
-        &[(0..16).map(|index| Value::Int64(index % 2)).collect()],
+        &[dictionary],
         16,
         None,
     )

@@ -95,72 +95,76 @@ fn should_export_native_meter_data_given_a_live_pgwire_write() {
             .unwrap();
 
         // Assert
-        let scopes = &receipt.resource_metrics[0].scope_metrics;
-        let native = scopes
-            .iter()
-            .find(|scope| {
-                scope
-                    .scope
-                    .as_ref()
-                    .is_some_and(|id| id.name == "cntryl-midge")
-            })
-            .expect("engine meter");
-        for name in [
-            "midge.write.stalls",
-            "midge.transaction.conflicts",
-            "midge.memory.limit",
-            "midge.memory.usage",
-        ] {
-            assert!(
-                native.metrics.iter().any(|metric| metric.name == name),
-                "{name}"
-            );
-        }
-        let commits = native
-            .metrics
-            .iter()
-            .find(|metric| metric.name == "midge.commit.duration")
-            .expect("commit duration");
-        let Some(Data::Histogram(commit)) = &commits.data else {
-            panic!("expected a native histogram");
-        };
-        assert!(commit.data_points.iter().any(|point| point.count > 0));
-        let host = scopes
-            .iter()
-            .find(|scope| scope.scope.as_ref().is_some_and(|id| id.name == "cassie"))
-            .unwrap();
-        assert!(host
-            .metrics
-            .iter()
-            .any(|metric| metric.name == "cassie.storage.wal_pending_writes"));
-        assert!(!host
-            .metrics
-            .iter()
-            .any(|metric| metric.name == "cassie.storage.hybrid_bytes"));
-        let abort = host
-            .metrics
-            .iter()
-            .find(|metric| metric.name == "cassie.pgwire.transaction_rollbacks")
-            .unwrap();
-        let Some(Data::Sum(rollbacks)) = &abort.data else {
-            panic!("expected a rollback counter");
-        };
-        assert!(rollbacks.is_monotonic);
-        assert_eq!(rollbacks.data_points[0].value, Some(Value::AsInt(1)));
-        let diagnostic = format!("{receipt:?}");
-        for secret in [
-            "private_native_metrics",
-            "private_metric_payload",
-            "private_metrics_fixture",
-        ] {
-            assert!(!diagnostic.contains(secret));
-        }
+        assert_native_meter_samples(&receipt);
         pgwire.stop().await;
         tokio::task::spawn_blocking(move || shutdown(Some(provider)))
             .await
             .unwrap();
         collector.abort();
     });
+}
+
+fn assert_native_meter_samples(receipt: &ExportMetricsServiceRequest) {
+    let scopes = &receipt.resource_metrics[0].scope_metrics;
+    let native = scopes
+        .iter()
+        .find(|scope| {
+            scope
+                .scope
+                .as_ref()
+                .is_some_and(|id| id.name == "cntryl-midge")
+        })
+        .expect("engine meter");
+    for name in [
+        "midge.write.stalls",
+        "midge.transaction.conflicts",
+        "midge.memory.limit",
+        "midge.memory.usage",
+    ] {
+        assert!(
+            native.metrics.iter().any(|metric| metric.name == name),
+            "{name}"
+        );
+    }
+    let commits = native
+        .metrics
+        .iter()
+        .find(|metric| metric.name == "midge.commit.duration")
+        .expect("commit duration");
+    let Some(Data::Histogram(commit)) = &commits.data else {
+        panic!("expected a native histogram");
+    };
+    assert!(commit.data_points.iter().any(|point| point.count > 0));
+    let host = scopes
+        .iter()
+        .find(|scope| scope.scope.as_ref().is_some_and(|id| id.name == "cassie"))
+        .unwrap();
+    assert!(host
+        .metrics
+        .iter()
+        .any(|metric| metric.name == "cassie.storage.wal_pending_writes"));
+    assert!(!host
+        .metrics
+        .iter()
+        .any(|metric| metric.name == "cassie.storage.hybrid_bytes"));
+    let abort = host
+        .metrics
+        .iter()
+        .find(|metric| metric.name == "cassie.pgwire.transaction_rollbacks")
+        .unwrap();
+    let Some(Data::Sum(rollbacks)) = &abort.data else {
+        panic!("expected a rollback counter");
+    };
+    assert!(rollbacks.is_monotonic);
+    assert_eq!(rollbacks.data_points[0].value, Some(Value::AsInt(1)));
+    let diagnostic = format!("{receipt:?}");
+    for secret in [
+        "private_native_metrics",
+        "private_metric_payload",
+        "private_metrics_fixture",
+    ] {
+        assert!(!diagnostic.contains(secret));
+    }
 }
 
 #[test]

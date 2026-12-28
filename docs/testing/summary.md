@@ -6,8 +6,8 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 | --- | ---: |
 | Files under `tests/` | 2308 |
 | Rust files | 2276 |
-| Rust test declarations | 15391 |
-| Static Rust registration instances | 15399 |
+| Rust test declarations | 15397 |
+| Static Rust registration instances | 15405 |
 | Cargo test targets | 17 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -26,7 +26,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 
 | Owner | Source declarations | Review required |
 | --- | ---: | ---: |
-| [bench_diagnostics](inventory/bench_diagnostics.md) | 105 | 0 |
+| [bench_diagnostics](inventory/bench_diagnostics.md) | 106 | 0 |
 | [cassie_test_support](inventory/cassie_test_support.md) | 6 | 0 |
 | [catalog_security](inventory/catalog_security.md) | 1372 | 0 |
 | [compatibility](inventory/compatibility.md) | 587 | 0 |
@@ -34,7 +34,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [everyday_queries](inventory/everyday_queries.md) | 49 | 0 |
 | [graph](inventory/graph.md) | 504 | 0 |
 | [native_wal_background](inventory/native_wal_background.md) | 1 | 0 |
-| [pgwire](inventory/pgwire.md) | 3079 | 0 |
+| [pgwire](inventory/pgwire.md) | 3084 | 0 |
 | [search](inventory/search.md) | 557 | 0 |
 | [server](inventory/server.md) | 182 | 0 |
 | [sql_grammar](inventory/sql_grammar.md) | 1658 | 0 |

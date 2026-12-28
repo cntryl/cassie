@@ -74,8 +74,8 @@
     ],
     "files": 2308,
     "rust_files": 2276,
-    "rust_test_declarations": 15391,
-    "registered_rust_instances": 15399,
+    "rust_test_declarations": 15397,
+    "registered_rust_instances": 15405,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -8828,6 +8828,37 @@
         {
           "suite": "bench_diagnostics",
           "name": "scaling_fixtures::pgwire::should_release_owned_pgwire_socket_when_the_driver_is_cancelled"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "scaling_fixtures",
+        "directory": "tests/bench_diagnostics/scaling_fixtures",
+        "file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs::should_count_each_password_sample_once_when_frames_overlap_or_are_missing",
+      "name": "should_count_each_password_sample_once_when_frames_overlap_or_are_missing",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
+      "line": 301,
+      "end_line": 349,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::pgwire::should_count_each_password_sample_once_when_frames_overlap_or_are_missing"
         }
       ],
       "attributes": [
@@ -123568,6 +123599,37 @@
       }
     },
     {
+      "id": "tests/pgwire_core/startup/bound_listener.rs::should_recheck_login_authority_on_every_new_pgwire_connection",
+      "name": "should_recheck_login_authority_on_every_new_pgwire_connection",
+      "current_file": "tests/pgwire_core/startup/bound_listener.rs",
+      "line": 146,
+      "end_line": 220,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire",
+          "name": "bound_listener::should_recheck_login_authority_on_every_new_pgwire_connection"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire",
+        "category": "startup",
+        "directory": "tests/pgwire_core/startup",
+        "file": "tests/pgwire_core/startup/bound_listener.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_core/startup/negotiation.rs::should_reject_startup_given_no_user_parameter",
       "name": "should_reject_startup_given_no_user_parameter",
       "current_file": "tests/pgwire_core/startup/negotiation.rs",
@@ -227586,6 +227648,130 @@
         {
           "suite": "pgwire",
           "name": "plan_reuse::should_plan_for_the_current_schema_in_an_older_transaction"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire",
+        "category": "transactions",
+        "directory": "tests/pgwire_extended/transactions",
+        "file": "tests/pgwire_extended/transactions/plan_reuse.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/transactions/plan_reuse.rs::should_reuse_the_plan_only_within_its_resolved_search_path",
+      "name": "should_reuse_the_plan_only_within_its_resolved_search_path",
+      "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
+      "line": 330,
+      "end_line": 371,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire",
+          "name": "plan_reuse::should_reuse_the_plan_only_within_its_resolved_search_path"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire",
+        "category": "transactions",
+        "directory": "tests/pgwire_extended/transactions",
+        "file": "tests/pgwire_extended/transactions/plan_reuse.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/transactions/plan_reuse.rs::should_replan_when_only_a_nested_source_outgrows_its_estimate",
+      "name": "should_replan_when_only_a_nested_source_outgrows_its_estimate",
+      "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
+      "line": 375,
+      "end_line": 412,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire",
+          "name": "plan_reuse::should_replan_when_only_a_nested_source_outgrows_its_estimate"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire",
+        "category": "transactions",
+        "directory": "tests/pgwire_extended/transactions",
+        "file": "tests/pgwire_extended/transactions/plan_reuse.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/transactions/plan_reuse.rs::should_ignore_growth_of_an_unused_cte_or_a_table_named_like_an_alias",
+      "name": "should_ignore_growth_of_an_unused_cte_or_a_table_named_like_an_alias",
+      "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
+      "line": 416,
+      "end_line": 457,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire",
+          "name": "plan_reuse::should_ignore_growth_of_an_unused_cte_or_a_table_named_like_an_alias"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire",
+        "category": "transactions",
+        "directory": "tests/pgwire_extended/transactions",
+        "file": "tests/pgwire_extended/transactions/plan_reuse.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/transactions/plan_reuse.rs::should_keep_a_long_filter_over_a_derived_source_out_of_cte_depth_accounting",
+      "name": "should_keep_a_long_filter_over_a_derived_source_out_of_cte_depth_accounting",
+      "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
+      "line": 461,
+      "end_line": 476,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire",
+          "name": "plan_reuse::should_keep_a_long_filter_over_a_derived_source_out_of_cte_depth_accounting"
         }
       ],
       "attributes": [
@@ -478245,9 +478431,9 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 294,
-      "sha256": "7de546e4fe4bac15b2b06218d2b29ff578c271c47198ff5ea5f032fea4f26e0d",
-      "test_declarations": 6,
+      "lines": 349,
+      "sha256": "430c64db1ff2258fe713c5578c1eb1f90ed983f25afa4c204b1aead176c45b96",
+      "test_declarations": 7,
       "registered_suites": [
         "bench_diagnostics"
       ],
@@ -487911,9 +488097,9 @@
       "current_file": "tests/pgwire_core/startup/bound_listener.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 122,
-      "sha256": "194f86ca24cd47f165c011fe8cde50683c92b77aeef8c737b097dd6641b349e8",
-      "test_declarations": 3,
+      "lines": 220,
+      "sha256": "50cebc37630af8a76f93005f6edad8163a202edb9256fd8f6a446207eabab6bf",
+      "test_declarations": 4,
       "registered_suites": [
         "pgwire"
       ],
@@ -494226,9 +494412,9 @@
       "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 326,
-      "sha256": "43264c06b0ea74c04cd319690e6e8a738ea6eb340e2c03860a8d8fa433710362",
-      "test_declarations": 6,
+      "lines": 476,
+      "sha256": "9694d0f035fd65b5c022bc6c368b0b64d447870f14a6da21f207392117bdaf50",
+      "test_declarations": 10,
       "registered_suites": [
         "pgwire"
       ],

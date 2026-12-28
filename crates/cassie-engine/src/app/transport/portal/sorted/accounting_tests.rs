@@ -99,3 +99,109 @@ fn should_charge_binary_integer_and_null_frames_at_the_wire_boundary() {
     assert!(oversized.is_err());
     assert!(nulls.is_ok());
 }
+
+/// Refs #1674. Compare exact byte keys against the ordinary sort, including
+/// NUL and prefix boundaries without involving the wire parser.
+#[test]
+fn should_match_the_fitting_order_given_mixed_directions_and_nullable_prefixes() {
+    // Arrange
+    use super::{BatchRow, Encoding, Expr, NullsOrder, OrderExpr, SortDirection, Value};
+    use crate::executor::sort::{sort_rows_with_controls, EvalInput};
+    use crate::types::row_identity::ROW_IDENTITY_COLUMN;
+    use std::collections::HashMap;
+
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
+    let request = runtime.query_controls(Instant::now());
+    let connection = runtime.query_controls(Instant::now());
+    let transfer = request.reserve_query_memory(0).unwrap();
+    let fields = ["id".to_owned(), "payload".to_owned()];
+    let rows = [
+        (Some(i64::MIN), Some("a")),
+        (Some(i64::MAX), Some("a")),
+        (Some(-1), Some("a")),
+        (Some(0), None),
+        (Some(0), Some("")),
+        (Some(0), Some("\0")),
+        (Some(0), Some("a")),
+        (Some(0), Some("a\0")),
+        (Some(0), Some("aa")),
+        (Some(0), Some("雪")),
+        (None, Some("a")),
+        (None, None),
+        (Some(0), Some("a")),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(identity, (id, text))| {
+        BatchRow::new(vec![
+            (
+                ROW_IDENTITY_COLUMN.into(),
+                Value::String(identity.to_string()),
+            ),
+            ("id".into(), id.map_or(Value::Null, Value::Int64)),
+            (
+                "payload".into(),
+                text.map_or(Value::Null, |value| Value::String(value.into())),
+            ),
+        ])
+    })
+    .collect::<Vec<_>>();
+    let functions = HashMap::new();
+    let mut order = [
+        OrderExpr {
+            expr: Expr::Column(fields[0].clone()),
+            direction: SortDirection::Desc,
+            nulls: Some(NullsOrder::Last),
+            position: None,
+        },
+        OrderExpr {
+            expr: Expr::Column(fields[1].clone()),
+            direction: SortDirection::Asc,
+            nulls: Some(NullsOrder::First),
+            position: None,
+        },
+    ];
+
+    // Act
+    let mut comparisons = Vec::new();
+    for _ in 0..2 {
+        let eval = EvalInput {
+            order: &order,
+            projection: &[],
+            params: &[],
+            user_functions: &functions,
+            session: None,
+            search_context: None,
+        };
+        let expected = sort_rows_with_controls(rows.clone(), &eval, &request).unwrap();
+        let wire = Encoding {
+            order: &order,
+            fields: &fields,
+            connection: &connection,
+            binary_id_bytes: None,
+            frame_limit: usize::MAX,
+        };
+        let mut encoded = rows
+            .iter()
+            .map(|row| (wire.encode(row, &request, &transfer).unwrap(), row))
+            .collect::<Vec<_>>();
+        encoded.sort_by(|(a, _), (b, _)| a.bytes[..a.key_bytes].cmp(&b.bytes[..b.key_bytes]));
+        comparisons.push((expected, encoded));
+        order.swap(0, 1);
+    }
+
+    // Assert
+    for (expected, encoded) in comparisons {
+        for (row, (record, actual)) in expected.iter().zip(encoded) {
+            assert_eq!(actual.entries(), row.entries());
+            let text_bytes = match &actual.entries()[2].1 {
+                Value::String(text) => text.len(),
+                Value::Null => 0,
+                _ => unreachable!("fixture has text or null"),
+            };
+            assert_eq!(record.bytes.len(), record.key_bytes + 9 + text_bytes);
+        }
+    }
+    assert_eq!(connection.current_query_memory_bytes(), 0);
+    assert_eq!(request.current_query_memory_bytes(), 0);
+}

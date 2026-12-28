@@ -64,7 +64,7 @@ Every file under `tests/`, including support, fixtures, Python harness tests and
 | `tests/bench_diagnostics/scaling_fixtures/tier6_bootstrap.rs` | test_module | 215 | 3 | bench_diagnostics | keep | `tests/bench_diagnostics/scaling_fixtures/tier6_bootstrap.rs` |
 | `tests/bench_diagnostics/scaling_fixtures/transport.rs` | test_module | 466 | 9 | bench_diagnostics | keep | `tests/bench_diagnostics/scaling_fixtures/transport.rs` |
 | `tests/bench_diagnostics/scaling_fixtures.rs` | module_registration | 39 | 0 | bench_diagnostics | keep | `tests/bench_diagnostics/scaling_fixtures.rs` |
-| `tests/bench_diagnostics/time_series_mixed_artifacts.rs` | test_module | 133 | 6 | bench_diagnostics | split_by_contract | `tests/bench_diagnostics/semantics/measured_window.rs`; `tests/bench_diagnostics/semantics/tests.rs` |
+| `tests/bench_diagnostics/time_series_mixed_artifacts.rs` | test_module | 150 | 7 | bench_diagnostics | split_by_contract | `tests/bench_diagnostics/semantics/measured_window.rs`; `tests/bench_diagnostics/semantics/tests.rs`; `tests/bench_diagnostics/semantics/time_series_mixed_artifacts.rs` |
 | `tests/bench_diagnostics.rs` | cargo_target | 33 | 0 | bench_diagnostics | keep | `tests/bench_diagnostics.rs` |
 | `tests/bench_operations/artifacts/ann_recall.rs` | test_module | 258 | 5 | bench_diagnostics | keep | `tests/bench_operations/artifacts/ann_recall.rs` |
 | `tests/bench_operations/artifacts/host_identity.rs` | test_module | 252 | 11 | bench_diagnostics | keep | `tests/bench_operations/artifacts/host_identity.rs` |

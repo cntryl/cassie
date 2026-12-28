@@ -74,8 +74,8 @@
     ],
     "files": 2308,
     "rust_files": 2276,
-    "rust_test_declarations": 15390,
-    "registered_rust_instances": 15398,
+    "rust_test_declarations": 15391,
+    "registered_rust_instances": 15399,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -9782,6 +9782,37 @@
         "category": "semantics",
         "directory": "tests/bench_diagnostics/semantics",
         "file": "tests/bench_diagnostics/semantics/measured_window.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::should_exclude_corrections_from_steady_acknowledgements_at_every_boundary",
+      "name": "should_exclude_corrections_from_steady_acknowledgements_at_every_boundary",
+      "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
+      "line": 137,
+      "end_line": 150,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "time_series_mixed_artifacts::should_exclude_corrections_from_steady_acknowledgements_at_every_boundary"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/time_series_mixed_artifacts.rs",
         "basis": "focused_source_module",
         "review": "recommended",
         "migration": "preserve_module_alias_and_fixture_scope"
@@ -478334,15 +478365,16 @@
       "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
       "role": "test_module",
       "action": "split_by_contract",
-      "lines": 133,
-      "sha256": "82b9e02232e4724cae3f349ddcbcf05a4c35c2e9caf0b8aab061114049f328ed",
-      "test_declarations": 6,
+      "lines": 150,
+      "sha256": "61c40e78ed76476f21ba62991e13cefdfa7e0d9c6aaf3cac700719f52a89b35a",
+      "test_declarations": 7,
       "registered_suites": [
         "bench_diagnostics"
       ],
       "destinations": [
         "tests/bench_diagnostics/semantics/measured_window.rs",
-        "tests/bench_diagnostics/semantics/tests.rs"
+        "tests/bench_diagnostics/semantics/tests.rs",
+        "tests/bench_diagnostics/semantics/time_series_mixed_artifacts.rs"
       ],
       "line_limit": 1000
     },

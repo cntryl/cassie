@@ -776,3 +776,91 @@ fn should_stop_filtering_joined_rows_when_the_statement_is_canceled() {
     let error = result.expect_err("a canceled statement evaluates no row");
     assert!(error.to_string().contains("query canceled"), "{error}");
 }
+
+fn unnest_join_fixture() -> Cassie {
+    let cassie = fixture();
+    let session = cassie.create_session("tester", None);
+    for sql in [
+        "CREATE TABLE keyed (id INTEGER PRIMARY KEY)",
+        "CREATE TABLE plain (id INTEGER)",
+        "INSERT INTO keyed VALUES (1), (2), (3), (4), (5), (6)",
+        "INSERT INTO plain VALUES (1), (2), (3), (4), (5), (6), (2)",
+    ] {
+        cassie
+            .execute_sql(&session, sql, vec![])
+            .expect("join fixture");
+    }
+    cassie
+}
+
+fn index_rows(cassie: &Cassie) -> u64 {
+    cassie.metrics()["read_paths"]["index_candidate_rows"]
+        .as_u64()
+        .expect("index counter")
+}
+
+/// Refs #2042.
+#[test]
+fn should_bound_unnest_join_reads_given_duplicate_keys_when_joining_tables() {
+    // Arrange
+    let cassie = unnest_join_fixture();
+    let session = cassie.create_session("tester", None);
+    let queries = ["keyed", "plain"].map(|table| format!(
+        "SELECT k.pos, t.id FROM unnest(ARRAY[2, NULL, 2, 9, 4]) WITH ORDINALITY k(id, pos)          LEFT JOIN {table} t ON t.id = k.id"
+    ));
+    let controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeConfig::default().limits, Instant::now());
+
+    // Act
+    let observations = queries.map(|sql| {
+        let before = index_rows(&cassie);
+        let (result, generated, decoded) = super::source_set_function::probe::run_all(None, || {
+            cassie.execute_sql_with_controls(
+                &session,
+                &sql,
+                vec![],
+                ExecutionMode::SimpleQuery,
+                &controls,
+            )
+        });
+        let rows = result.expect("joined rows").rows().to_vec();
+        (rows, generated, decoded, index_rows(&cassie) - before)
+    });
+
+    // Assert
+    let row = |position, id| vec![Value::Int64(position), id];
+    let expected = vec![
+        row(1, Value::Int64(2)),
+        row(2, Value::Null),
+        row(3, Value::Int64(2)),
+        row(4, Value::Null),
+        row(5, Value::Int64(4)),
+    ];
+    let mut duplicates = expected.clone();
+    duplicates.insert(1, row(1, Value::Int64(2)));
+    duplicates.insert(4, row(3, Value::Int64(2)));
+    assert_eq!(observations[0], (expected, 5, 0, 3));
+    assert_eq!(observations[1], (duplicates, 5, 7, 0));
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+/// Refs #2042.
+#[test]
+fn should_stop_unnest_join_reads_given_a_limit_when_the_first_key_matches() {
+    // Arrange
+    let cassie = unnest_join_fixture();
+    let session = cassie.create_session("tester", None);
+    let before = index_rows(&cassie);
+    let sql = "SELECT t.id FROM unnest(ARRAY[4, 2, 1]) k(id) JOIN keyed t ON k.id = t.id LIMIT 1";
+
+    // Act
+    let (result, generated, decoded) = super::source_set_function::probe::run_all(None, || {
+        cassie.execute_sql(&session, sql, vec![])
+    });
+
+    // Assert
+    assert_eq!(result.expect("first hit").rows(), &[vec![Value::Int64(4)]]);
+    assert_eq!(generated, 1);
+    assert_eq!(decoded, 0);
+    assert_eq!(index_rows(&cassie) - before, 1);
+}

@@ -184,8 +184,10 @@ impl Column {
                 }
             }
         }
-        if let Some(dictionary) = Self::dictionary_values(controls, data_type, values)? {
-            return Ok(dictionary);
+        if values.len() >= 16 && values.iter().all(DictionaryEntry::can_code) {
+            if let Some(dictionary) = Self::dictionary_values(controls, data_type, values)? {
+                return Ok(dictionary);
+            }
         }
         Self::plain(controls, data_type, values)
     }
@@ -580,17 +582,45 @@ impl Column {
     }
 }
 
+/// Dictionary search works on both the original owned input and cells
+/// borrowed from dimension pages. Only the chosen entries need ownership.
+trait DictionaryEntry {
+    fn can_code(&self) -> bool;
+    fn same(&self, other: &Self) -> bool;
+    fn valid(&self) -> bool;
+    fn heap_bytes(&self) -> Result<usize, cassie_runtime::CassieError>;
+    fn owned(&self) -> Value;
+}
+
+impl DictionaryEntry for Value {
+    fn can_code(&self) -> bool {
+        !matches!(self, Self::Json(_) | Self::Vector(_))
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        same_carrier(self, other)
+    }
+
+    fn valid(&self) -> bool {
+        !self.is_null()
+    }
+
+    fn heap_bytes(&self) -> Result<usize, cassie_runtime::CassieError> {
+        value_clone_bytes(self)
+    }
+
+    fn owned(&self) -> Value {
+        self.clone()
+    }
+}
+
 impl Column {
-    fn dictionary_values(
+    fn dictionary_values<T: DictionaryEntry>(
         controls: &QueryExecutionControls,
         data_type: &DataType,
-        values: &[Value],
+        values: &[T],
     ) -> Result<Option<Self>, QueryError> {
-        if values.len() < 16
-            || values
-                .iter()
-                .any(|value| matches!(value, Value::Json(_) | Value::Vector(_)))
-        {
+        if values.len() < 16 {
             return Ok(None);
         }
         let bytes = mul(
@@ -598,7 +628,7 @@ impl Column {
             add(2 * size_of::<usize>(), size_of::<bool>())?,
         )?;
         let mut memory = controls.reserve_query_memory(bytes)?;
-        let mut entries = Vec::<&Value>::with_capacity(values.len());
+        let mut entries = Vec::<&T>::with_capacity(values.len());
         let mut codes = Vec::with_capacity(values.len());
         let mut flags = Vec::with_capacity(values.len());
         // Sorted and clustered inputs repeat the previous lane's value, so try
@@ -606,9 +636,9 @@ impl Column {
         let mut previous = None;
         for (lane, value) in values.iter().enumerate() {
             check_lane_controls(controls, lane)?;
-            let repeated = previous.filter(|&code: &usize| same_carrier(entries[code], value));
+            let repeated = previous.filter(|&code: &usize| entries[code].same(value));
             let code = if let Some(code) =
-                repeated.or_else(|| entries.iter().position(|entry| same_carrier(entry, value)))
+                repeated.or_else(|| entries.iter().position(|entry| entry.same(value)))
             {
                 code
             } else {
@@ -620,18 +650,18 @@ impl Column {
             };
             previous = Some(code);
             codes.push(code);
-            flags.push(!value.is_null());
+            flags.push(value.valid());
         }
         if entries.len() > values.len() / 4 {
             return Ok(None);
         }
         memory.try_grow(mul(entries.len(), size_of::<Value>())?)?;
         for value in &entries {
-            memory.try_grow(value_clone_bytes(value)?)?;
+            memory.try_grow(value.heap_bytes()?)?;
         }
         let entries = entries
-            .iter()
-            .map(|value| (*value).clone())
+            .into_iter()
+            .map(DictionaryEntry::owned)
             .collect::<Vec<_>>();
         let column = Self::from_values(controls, data_type, &entries)?;
         Ok(Some(column.dictionary(controls, &codes, &flags)?))
@@ -831,6 +861,8 @@ mod boolean_tests;
 
 #[path = "column/lanes.rs"]
 mod lanes;
+
+mod dimension;
 
 #[cfg(test)]
 #[path = "column/view_tests.rs"]

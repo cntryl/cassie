@@ -130,6 +130,13 @@ field set. A matching read keeps its owner through the scan and recomputes
 the current filter and aggregate. An initially smaller demand bypasses reuse. Ordinary
 dispatch keeps its current lane policy pending paired direct-path evidence.
 
+The #1875 direct star join path combines surviving dimension pages with
+one column of charged scratch for integer, DATE and TEXT projections.
+It preserves page and selection order and uses the existing dictionary
+threshold. Each statement applies its predicates and builds its own hash
+index. The existing finished-input lookup remains limited to a complete
+single-page dimension on this path.
+
 Every commit published for a database family advances the family's publication epoch, so two read-only snapshots that report the same epoch hold the same committed family state. Catalog metadata decodes (row schemas, collection metadata, constraints and scalar index records) are shared among snapshots at exactly one epoch: each family keeps the decodes of its latest observed epoch, bounded to 4096 entries and 8 MiB of stored bytes, and a read at a newer epoch replaces them. A cached decode reserves the same query memory as a stored decode. Snapshots without a known epoch (writable, staged, native-writer, shared-writer, cloud, retired or dropped families) read storage as before.
 
 ColumnStore table scans enumerate bounded marker pages and reconstruct only requested fields

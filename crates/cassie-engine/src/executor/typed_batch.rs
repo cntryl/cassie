@@ -15,6 +15,7 @@ mod bound;
 pub(super) use aggregate_inputs::IntegerMemo;
 pub(crate) use cassie_executor::typed_batch::capability;
 mod column;
+pub(crate) mod dimension;
 
 mod integer_filter;
 mod integer_lanes;

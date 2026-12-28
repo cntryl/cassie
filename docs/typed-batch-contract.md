@@ -316,13 +316,20 @@ of a domain check, a validity check and a storage match at every layer. A
 column with any NULL, and any other shape, keeps `Column::cell`.
 `should_read_resolved_lanes_like_cells` compares both reads lane by lane.
 
-For an exact integer hash build where NULL keys never match, the join probe
-can borrow stored integer keys directly or through one gather. The probe
-applies the batch selection before the gather and checks the source validity
-before reading each value. The join does not resolve a dictionary or allocate
-a validity owner for this lookup. Other key representations and comparison
-domains keep the cell path. This optimization changes neither the duplicate
-chain nor where the cursor resumes an interrupted output batch.
+For an exact integer hash join where NULL keys never match, the build and
+probe can borrow stored integer keys directly or through one gather. They
+apply the batch selection before the gather and check the source validity
+before reading each value. The build links duplicates by logical lane in
+input order. Other key representations and comparison domains keep the
+cell path. This lookup creates no dictionary or validity owner.
+
+When several filtered star dimension pages survive, the integer, DATE and
+TEXT projection can be assembled one column at a time. The assembler borrows
+cells in each page's selected order, including repeated positions, and admits
+the final column before copying its payload. DATE keeps its logical scalar
+carrier. TEXT copies bytes into a single UTF-8 buffer or stores distinct
+dictionary entries. Constant, integer sequence and dictionary choices use
+the existing bounds. Other projections retain the owned-value builder.
 
 Two fused nodes cut the walk of a bound tree. An operator over two leaves
 (stored lanes or constants) is one node that reads both and answers. An

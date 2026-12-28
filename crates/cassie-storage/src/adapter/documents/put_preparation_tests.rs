@@ -67,7 +67,7 @@ fn should_build_a_row_blob_for_a_row_authoritative_put() {
 
 /// Refs #1630. Inspect the primary write before eager maintenance can replace its hashes.
 #[test]
-fn should_encode_each_row_once_and_hash_the_stored_canonical_payload() {
+fn should_encode_each_row_once_when_hashing_canonical_payloads() {
     // Arrange
     let midge = Midge::new_in_memory("postgres").expect("memory Midge");
     let collection = midge.canonical_collection_name("primary_hash");
@@ -213,7 +213,7 @@ fn should_reuse_the_fresh_row_encoding_for_both_loader_hashes() {
 
 /// Refs #1630. A failed row put takes precedence over a failed canonical hash decode.
 #[test]
-fn should_preserve_row_failure_precedence_and_roll_back_a_rejected_json_hash() {
+fn should_preserve_row_failure_precedence_when_json_hash_decoding_fails() {
     use crate::adapter::{
         document_write_failure_point_test_guard, set_document_write_failure_point, CassieError,
         DocumentWriteFailurePoint, StorageValueHooks,

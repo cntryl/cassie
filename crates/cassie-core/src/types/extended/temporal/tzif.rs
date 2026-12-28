@@ -148,7 +148,6 @@ impl RawTzif {
         })
     }
 
-    #[cfg(test)]
     #[must_use]
     pub(crate) fn bytes(&self) -> &[u8] {
         &self.bytes

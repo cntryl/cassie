@@ -298,9 +298,11 @@ separate plain `EXPLAIN` request and is serialized in `planned` by the
 embedded API.
 
 Each `typed_plan_work` event records `phase`, `outcome`, `elapsed_ns`, `count`
-and `retained_bytes` for one invocation. The phases cover binding, dispatch,
-the index check, preparation, execution and memo decisions. The memo event
-reports retained descriptor bytes on installation or a hit. Compare the
+and `retained_bytes` for one invocation. `binding` records the top-level lookup,
+`expression` records scalar projection binding, and `dispatch` identifies the
+selected route. `index` distinguishes checks from structural exclusions.
+`prepare` and `execute` report their outcomes separately. `memo` reports
+retained descriptor bytes on installation or a hit. Compare the
 first and repeat traces separately. A plan-cache hit alone gives no evidence
 of descriptor reuse. Check `omitted_events` before interpreting totals.
 Nested phase timings may overlap.

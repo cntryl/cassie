@@ -645,6 +645,16 @@ pub(super) fn left_terms_pass(
     Ok(true)
 }
 
+/// An accepted pull lookup has only a column equality and needs no subquery scope.
+pub(super) fn evaluate_pulled_equality(
+    env: &SourceExecutionEnv<'_>,
+    row: &BatchRow,
+    on: &Expr,
+) -> Result<bool, QueryError> {
+    check_timeout(env.controls)?;
+    evaluate_join_on(env, None, row, on)
+}
+
 fn evaluate_join_on(
     env: &SourceExecutionEnv<'_>,
     context: Option<JoinPredicateContext<'_>>,

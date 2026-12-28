@@ -621,18 +621,22 @@ impl<'a> JoinCursor<'a> {
                 };
 
                 joined.set_outer_scope(self.scopes.0.clone());
-                let passes = matches!(self.kind, JoinKind::Cross)
-                    || matches!(
-                        super::super::exists_phase::evaluate(
-                            env,
-                            ctes,
-                            &Subqueries::of(&self.source, []),
-                            &joined,
-                            on,
-                            None
-                        )?,
-                        super::Value::Bool(true)
-                    );
+                let passes = if self.lookup.is_some() {
+                    super::source_join::evaluate_pulled_equality(env, &joined, on)?
+                } else {
+                    matches!(self.kind, JoinKind::Cross)
+                        || matches!(
+                            super::super::exists_phase::evaluate(
+                                env,
+                                ctes,
+                                &Subqueries::of(&self.source, []),
+                                &joined,
+                                on,
+                                None
+                            )?,
+                            super::Value::Bool(true)
+                        )
+                };
                 if passes {
                     self.matched = true;
                     joined.set_outer_scope(None);

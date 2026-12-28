@@ -277,7 +277,7 @@ fn should_commit_then_abort_as_the_kill_child() {
             Box::new(move || {
                 let prefix = read_stale_event_prefix(&midge, &collection);
                 assert_eq!((prefix.rows, prefix.checkpoints), (513, 1));
-                assert_stale_event_prefix(prefix, &stale_boundary);
+                assert_stale_event_prefix(&prefix, &stale_boundary);
                 if after_commit {
                     // Make the exact completed prefix recoverable without
                     // depending on the buffered WAL scheduler.

@@ -94,7 +94,8 @@ class PlanCacheQualificationTests(TestCase):
         self.assertIn("readback disconnected", verification["error"]["message"])
 
     def test_fails_the_command_when_cleanup_fails_after_success(self):
-        def start_with_failed_cleanup(stack, *_):
+        def start_with_failed_cleanup(stack, *_, expose_rest):
+            self.assertTrue(expose_rest)
             stack.callback(Mock(side_effect=RuntimeError("container cleanup failed")))
             return MagicMock()
 

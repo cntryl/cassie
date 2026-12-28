@@ -324,3 +324,48 @@ fn should_plan_for_the_current_schema_in_an_older_transaction() {
         assert_eq!((pinned, current), (expected.clone(), expected.clone()));
     }
 }
+
+/// Refs #1871.
+#[test]
+fn should_reuse_the_plan_only_within_its_resolved_search_path() {
+    // Arrange
+    let query = "SELECT amount FROM scoped_amount WHERE id = 1";
+    let reads = with_wire_fixture_result_cache(
+        ExecutionResultCacheEnabled::disabled(),
+        |fixture| async move {
+            let mut writer = fixture.connect().await;
+            let mut reader = fixture.connect().await;
+            for sql in [
+                "CREATE SCHEMA other_scope",
+                "CREATE TABLE public.scoped_amount (id INT PRIMARY KEY, amount INT)",
+                "CREATE TABLE other_scope.scoped_amount (id INT PRIMARY KEY, amount INT)",
+                "INSERT INTO public.scoped_amount VALUES (1, 10)",
+                "INSERT INTO other_scope.scoped_amount VALUES (1, 20)",
+            ] {
+                writer.rows(sql).await;
+            }
+            let first = read_with_plan_deltas(&fixture, &mut reader, query).await;
+            reader.rows("SET search_path TO other_scope, public").await;
+            let other = read_with_plan_deltas(&fixture, &mut reader, query).await;
+            writer
+                .rows("UPDATE public.scoped_amount SET amount = 11 WHERE id = 1")
+                .await;
+            let unchanged = read_with_plan_deltas(&fixture, &mut reader, query).await;
+            reader.rows("SET search_path TO public").await;
+            let current = read_with_plan_deltas(&fixture, &mut reader, query).await;
+            [first, other, unchanged, current]
+        },
+    );
+
+    // Act
+    let [first, other, unchanged, current] = reads;
+
+    // Assert
+    assert_eq!(first.0, single(10));
+    assert_eq!(other.0, single(20));
+    assert_eq!(unchanged.0, single(20));
+    assert_eq!(current.0, single(11));
+    assert!(first.2 > 0 && other.2 > 0);
+    assert!(unchanged.1 > 0 && current.1 > 0);
+    assert_eq!((unchanged.2, current.2), (0, 0));
+}

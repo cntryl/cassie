@@ -9,14 +9,13 @@ fn fixture() -> (Cassie, CassieSession) {
         Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
     cassie.startup().expect("start fixture");
     let session = cassie.create_session("root", None);
-    for sql in [
-        "CREATE TABLE explain_memory_rows (value INT)",
-        "INSERT INTO explain_memory_rows VALUES (42)",
-    ] {
-        cassie
-            .execute_sql(&session, sql, vec![])
-            .expect("seed memory fixture");
-    }
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE explain_memory_rows (value TEXT)",
+            vec![],
+        )
+        .expect("create memory fixture");
     (cassie, session)
 }
 
@@ -25,6 +24,14 @@ fn fixture() -> (Cassie, CassieSession) {
 fn should_report_the_request_peak_at_execution_completion_in_both_formats() {
     // Arrange
     let (cassie, session) = fixture();
+    let payload_bytes = 64 * 1024;
+    cassie
+        .execute_sql(
+            &session,
+            "INSERT INTO explain_memory_rows VALUES ($1)",
+            vec![Value::String("x".repeat(payload_bytes))],
+        )
+        .expect("seed one accounted payload");
     let controls = cassie.runtime.query_controls(Instant::now());
     let sql = "SELECT value FROM explain_memory_rows";
     let parsed = cassie
@@ -37,6 +44,7 @@ fn should_report_the_request_peak_at_execution_completion_in_both_formats() {
         .expect("render base text");
     let structured =
         structured_plan(&cassie, &physical, &[], &controls).expect("render base structure");
+    let base_plan_peak = controls.peak_query_memory_bytes();
     let process_peak = 8 * 1024 * 1024;
     cassie.runtime.record_query_peak_memory(process_peak);
 
@@ -64,7 +72,15 @@ fn should_report_the_request_peak_at_execution_completion_in_both_formats() {
     let plan = serde_json::to_value(structured).expect("serialize plan");
 
     // Assert
-    assert!((1..process_peak).contains(&execution_peak));
+    assert_eq!(report.result.row_count(), 1);
+    assert!(
+        matches!(&report.result.rows()[0][0], Value::String(value) if value.len() == payload_bytes)
+    );
+    assert!(
+        base_plan_peak < execution_peak,
+        "execution should raise the request peak: {base_plan_peak} -> {execution_peak}"
+    );
+    assert!((payload_bytes..process_peak).contains(&execution_peak));
     assert!(controls.peak_query_memory_bytes() > execution_peak);
     assert_eq!(
         plan["analyze"]["statement_peak_accounted_memory_bytes"],

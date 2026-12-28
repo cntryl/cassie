@@ -269,3 +269,55 @@ fn should_bound_mixed_direction_index_queries_given_a_finite_window() {
         0
     );
 }
+
+/// Refs #1859.
+#[test]
+fn should_cancel_a_primary_key_probe_with_residuals_before_reading_rows() {
+    // Arrange
+    let _hook_guard = query_scan_control_test_guard();
+    let cassie = configured_cassie(64 * 1_024);
+    let session = cassie.create_session("tester", None);
+    for sql in [
+        "CREATE TABLE lookup_orders (id BIGINT PRIMARY KEY, tenant INT, status TEXT)",
+        "INSERT INTO lookup_orders VALUES (1, 7, 'open'), (2, 7, 'closed'), (3, 3, 'open')",
+    ] {
+        cassie
+            .execute_sql(&session, sql, vec![])
+            .expect("seed orders");
+    }
+    let query = "SELECT id FROM lookup_orders WHERE tenant = 7 AND id = 1 AND status = 'open'";
+    let before = cassie.metrics();
+    let first_entry = cassie.midge.query_scan_entries_for_diagnostics();
+
+    // Act
+    set_query_scan_cancellation_after_entries(Some(1));
+    let canceled = cassie.execute_sql(&session, query, vec![]);
+    set_query_scan_cancellation_after_entries(None);
+    let cancel_entries = cassie.midge.query_scan_entries_for_diagnostics() - first_entry;
+    let after_cancel = cassie.metrics();
+    let retry = cassie
+        .execute_sql(&session, query, vec![])
+        .expect("retry the same lookup");
+    let after_retry = cassie.metrics();
+
+    // Assert
+    assert!(matches!(canceled, Err(CassieError::QueryCanceled)));
+    assert_eq!(cancel_entries, 1);
+    assert_eq!(after_cancel["query"]["current_accounted_memory_bytes"], 0);
+    assert_eq!(
+        after_cancel["query"]["rows_returned_total"],
+        before["query"]["rows_returned_total"]
+    );
+    assert_eq!(retry.rows(), [[Value::Int64(1)]]);
+    assert_eq!(
+        after_retry["read_paths"]["collection_scan_rows"],
+        before["read_paths"]["collection_scan_rows"]
+    );
+    let named = |metrics: &serde_json::Value| {
+        metrics["read_paths"]["index_candidate_rows"]
+            .as_u64()
+            .expect("named counter")
+    };
+    assert_eq!(named(&after_cancel), named(&before));
+    assert_eq!(named(&after_retry) - named(&after_cancel), 1);
+}

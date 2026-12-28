@@ -75,10 +75,11 @@ impl PlannedStatistics {
         if select.ctes.is_empty() && select.set.is_none() && !has_subquery(select.source) {
             return Ok(());
         }
-        let _stack =
-            controls.reserve_query_memory(size_of::<crate::Scope<'_, A>>() * crate::MAX_DEPTH)?;
+        // The depth limit is a ceiling, not a requirement to allocate a
+        // full CTE stack for a two-branch set or a single derived source.
         let mut walk = crate::Walk {
-            scopes: Vec::with_capacity(crate::MAX_DEPTH),
+            scopes: Vec::new(),
+            scope_memory: controls.reserve_query_memory(0)?,
             controls,
             collections: Some((Vec::new(), controls.reserve_query_memory(0)?)),
         };

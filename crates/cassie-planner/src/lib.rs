@@ -64,6 +64,7 @@ struct Scope<'a, A> {
 }
 struct Walk<'a, A> {
     scopes: Vec<Scope<'a, A>>,
+    scope_memory: QueryMemoryReservation,
     controls: &'a QueryExecutionControls,
     collections: Option<(Vec<&'a str>, QueryMemoryReservation)>,
 }
@@ -84,9 +85,10 @@ pub fn used<'a, A>(
         });
     }
     // Bound the scope stack before allocating it; every live mask has its own lease.
-    let _stack_memory = controls.reserve_query_memory(size_of::<Scope<'_, A>>() * MAX_DEPTH)?;
+    let scope_memory = controls.reserve_query_memory(size_of::<Scope<'_, A>>() * MAX_DEPTH)?;
     Walk {
         scopes: Vec::with_capacity(MAX_DEPTH),
+        scope_memory,
         controls,
         collections: None,
     }
@@ -110,6 +112,7 @@ impl<'a, A> Walk<'a, A> {
     ) -> Result<LiveCtes, CassieError> {
         self.check(depth)?;
         let memory = self.controls.reserve_query_memory(select.ctes.len())?;
+        cassie_runtime::memory::owned::grow_vec(&mut self.scopes, 1, &mut self.scope_memory)?;
         self.scopes.push(Scope {
             ctes: select.ctes,
             visible: select.ctes.len(),

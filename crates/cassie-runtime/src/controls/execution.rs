@@ -600,7 +600,9 @@ impl QueryExecutionControls {
         &self,
         visit: impl FnOnce(&mut Option<Box<dyn std::any::Any + Send>>) -> R,
     ) -> R {
-        self.request.statement().with_prepared_inputs(visit)
+        self.request
+            .statement()
+            .with_prepared_inputs(self.request_memory(), visit)
     }
 
     pub fn with_typed_predicate_state<R>(

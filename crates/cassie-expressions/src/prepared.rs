@@ -26,7 +26,7 @@ pub(crate) struct Pattern {
 
 enum Prepared {
     Pattern(Pattern, Arc<Program>),
-    Zone(Weak<TemporalSession>, Arc<Zone>),
+    Zone(Weak<TemporalSession>, Arc<SharedZone>),
 }
 
 struct Entry {
@@ -167,7 +167,14 @@ pub(crate) fn retain_pattern(
 #[doc(hidden)]
 pub enum ResolvedZone {
     Direct(Zone),
-    Shared(Arc<Zone>),
+    Shared(Arc<SharedZone>),
+}
+
+/// A live evaluation can outlast eviction of the directory entry.
+#[doc(hidden)]
+pub struct SharedZone {
+    zone: Zone,
+    _memory: QueryMemoryReservation,
 }
 
 impl std::ops::Deref for ResolvedZone {
@@ -176,7 +183,7 @@ impl std::ops::Deref for ResolvedZone {
     fn deref(&self) -> &Zone {
         match self {
             Self::Direct(zone) => zone,
-            Self::Shared(zone) => zone,
+            Self::Shared(zone) => &zone.zone,
         }
     }
 }
@@ -216,13 +223,25 @@ pub fn named_zone(
     #[cfg(test)]
     ZONE_RESOLUTIONS.set(ZONE_RESOLUTIONS.get() + 1);
     let zone = zone_named(name, session)?;
-    let Some(bytes) = zone.bundled_retained_bytes() else {
+    let Some(bytes) = zone
+        .bundled_retained_bytes()
+        .and_then(|bytes| bytes.checked_add(size_of::<QueryMemoryReservation>()))
+    else {
+        return Ok(ResolvedZone::Direct(zone));
+    };
+    if bytes > limit(controls).saturating_sub(directory_bytes()) {
+        return Ok(ResolvedZone::Direct(zone));
+    }
+    let Ok(memory) = controls.reserve_query_memory(bytes) else {
         return Ok(ResolvedZone::Direct(zone));
     };
     let mut direct = Some(zone);
     let mut shared = None;
-    retain(controls, name, bytes, 0, || {
-        let zone = Arc::new(direct.take().expect("one zone preparation"));
+    retain(controls, name, bytes, bytes, || {
+        let zone = Arc::new(SharedZone {
+            zone: direct.take().expect("one zone preparation"),
+            _memory: memory,
+        });
         shared = Some(Arc::clone(&zone));
         Prepared::Zone(identity, zone)
     });
@@ -274,8 +293,10 @@ mod tests {
         assert_eq!(other.name(), name);
         assert!(invalid.is_err());
         assert!((1..=MAX_BYTES).contains(&memory.current_bytes()));
-        drop(other);
         drop(controls);
+        assert!(memory.current_bytes() > 0);
+        assert_eq!(other.name(), name);
+        drop(other);
         assert_eq!(memory.current_bytes(), 0);
     }
 

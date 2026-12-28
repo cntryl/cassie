@@ -295,9 +295,26 @@ impl StatementControlState {
 
     pub fn with_prepared_inputs<R>(
         &self,
+        memory: &cassie_core::request::RequestMemory,
         visit: impl FnOnce(&mut Option<Box<dyn std::any::Any + Send>>) -> R,
     ) -> R {
-        visit(&mut self.prepared_inputs().lock())
+        let inputs = self.prepared_inputs();
+        let mut slot = inputs.lock();
+        if slot.is_none() {
+            // Retention is optional. The memory tracker must not own the
+            // cache, since every retained reservation owns that tracker.
+            let weak = Arc::downgrade(inputs);
+            memory.install_pressure_reclaimer(move || {
+                let Some(cache) = weak.upgrade() else {
+                    return false;
+                };
+                let Some(mut entry) = cache.try_lock() else {
+                    return false;
+                };
+                entry.take().is_some()
+            });
+        }
+        visit(&mut slot)
     }
 
     pub fn with_typed_predicate_state<R>(

@@ -119,3 +119,56 @@ fn should_keep_normal_evaluation_when_the_cache_cannot_fit() {
     assert_eq!(compiler::native_builds() - before, 2);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+/// Refs #2054.
+#[test]
+fn should_reclaim_optional_inputs_before_refusing_an_ordinary_reservation() {
+    // Arrange
+    let budget = 8 * 1024 * 1024;
+    let controls = controls(budget);
+    let args = [Value::from("abc"), Value::from("a")];
+    let before = compiler::native_builds();
+    assert_eq!(
+        regexp_like(&args, Some(&controls)).unwrap(),
+        Value::Bool(true)
+    );
+    let retained = controls.current_query_memory_bytes();
+
+    // Act
+    let ordinary = controls
+        .reserve_query_memory(budget)
+        .expect("reclaim cached program");
+    let admitted = controls.current_query_memory_bytes();
+    drop(ordinary);
+    let after = controls.current_query_memory_bytes();
+    let repeated = regexp_like(&args, Some(&controls));
+
+    // Assert
+    assert!(retained > 0);
+    assert_eq!(admitted, budget);
+    assert_eq!(after, 0);
+    assert_eq!(repeated.unwrap(), Value::Bool(true));
+    assert_eq!(compiler::native_builds() - before, 2);
+}
+
+/// Refs #2054.
+#[test]
+fn should_keep_a_live_search_charged_after_cache_reclamation() {
+    // Arrange
+    let budget = 8 * 1024 * 1024;
+    let controls = controls(budget);
+    let live = compiler::compile("x", "", Some(&controls)).unwrap();
+    let before = controls.current_query_memory_bytes();
+
+    // Act
+    let refused = controls.reserve_query_memory(budget);
+    let after = controls.current_query_memory_bytes();
+    let matched = live.is_match("x", Some(&controls));
+    drop(live);
+
+    // Assert
+    assert!(refused.is_err());
+    assert!((1..before).contains(&after));
+    assert!(matched.unwrap());
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

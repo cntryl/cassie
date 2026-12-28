@@ -74,8 +74,8 @@
     ],
     "files": 2307,
     "rust_files": 2275,
-    "rust_test_declarations": 15376,
-    "registered_rust_instances": 15384,
+    "rust_test_declarations": 15378,
+    "registered_rust_instances": 15386,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -281882,8 +281882,8 @@
       "id": "tests/search/retrieval/fulltext_index_completeness.rs::should_fallback_when_one_posting_block_is_missing_among_valid_blocks",
       "name": "should_fallback_when_one_posting_block_is_missing_among_valid_blocks",
       "current_file": "tests/search/retrieval/fulltext_index_completeness.rs",
-      "line": 96,
-      "end_line": 116,
+      "line": 100,
+      "end_line": 120,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -281913,8 +281913,8 @@
       "id": "tests/search/retrieval/fulltext_index_completeness.rs::should_fallback_when_a_candidate_is_missing_document_statistics",
       "name": "should_fallback_when_a_candidate_is_missing_document_statistics",
       "current_file": "tests/search/retrieval/fulltext_index_completeness.rs",
-      "line": 119,
-      "end_line": 140,
+      "line": 123,
+      "end_line": 144,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -281944,8 +281944,8 @@
       "id": "tests/search/retrieval/fulltext_index_completeness.rs::should_fallback_before_top_k_publishes_a_dangling_candidate",
       "name": "should_fallback_before_top_k_publishes_a_dangling_candidate",
       "current_file": "tests/search/retrieval/fulltext_index_completeness.rs",
-      "line": 143,
-      "end_line": 172,
+      "line": 147,
+      "end_line": 176,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -281975,8 +281975,8 @@
       "id": "tests/search/retrieval/fulltext_index_completeness.rs::should_rebuild_a_malformed_term_record_during_startup",
       "name": "should_rebuild_a_malformed_term_record_during_startup",
       "current_file": "tests/search/retrieval/fulltext_index_completeness.rs",
-      "line": 175,
-      "end_line": 195,
+      "line": 179,
+      "end_line": 199,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -282006,8 +282006,8 @@
       "id": "tests/search/retrieval/fulltext_index_completeness.rs::should_rebuild_old_fulltext_metadata_during_startup",
       "name": "should_rebuild_old_fulltext_metadata_during_startup",
       "current_file": "tests/search/retrieval/fulltext_index_completeness.rs",
-      "line": 198,
-      "end_line": 227,
+      "line": 202,
+      "end_line": 231,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -282016,6 +282016,68 @@
         {
           "suite": "search",
           "name": "fulltext_index_completeness::should_rebuild_old_fulltext_metadata_during_startup"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "search",
+        "category": "retrieval",
+        "directory": "tests/search/retrieval",
+        "file": "tests/search/retrieval/fulltext_index_completeness.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/search/retrieval/fulltext_index_completeness.rs::should_rank_a_frequent_term_within_a_fixed_query_budget",
+      "name": "should_rank_a_frequent_term_within_a_fixed_query_budget",
+      "current_file": "tests/search/retrieval/fulltext_index_completeness.rs",
+      "line": 267,
+      "end_line": 291,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "search",
+          "name": "fulltext_index_completeness::should_rank_a_frequent_term_within_a_fixed_query_budget"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "search",
+        "category": "retrieval",
+        "directory": "tests/search/retrieval",
+        "file": "tests/search/retrieval/fulltext_index_completeness.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/search/retrieval/fulltext_index_completeness.rs::should_fallback_when_document_statistics_overstate_their_term_count",
+      "name": "should_fallback_when_document_statistics_overstate_their_term_count",
+      "current_file": "tests/search/retrieval/fulltext_index_completeness.rs",
+      "line": 295,
+      "end_line": 318,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "search",
+          "name": "fulltext_index_completeness::should_fallback_when_document_statistics_overstate_their_term_count"
         }
       ],
       "attributes": [
@@ -396553,8 +396615,8 @@
       "id": "tests/sql_queries/issues/read_memory.rs::should_sort_more_rows_than_fit_in_memory_by_using_local_disk",
       "name": "should_sort_more_rows_than_fit_in_memory_by_using_local_disk",
       "current_file": "tests/sql_queries/issues/read_memory.rs",
-      "line": 223,
-      "end_line": 292,
+      "line": 272,
+      "end_line": 369,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -498251,9 +498313,9 @@
       "current_file": "tests/search/retrieval/fulltext_index_completeness.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 227,
-      "sha256": "cc9ba10997afa7d8331c5587e490fae0a5b0693bb357c760a0beae44bc791500",
-      "test_declarations": 5,
+      "lines": 318,
+      "sha256": "7f97d372abe31356e9dce6ba5deca36c107260f51a594e8f6d8c6eeb17ffbc13",
+      "test_declarations": 7,
       "registered_suites": [
         "search"
       ],
@@ -504896,8 +504958,8 @@
       "current_file": "tests/sql_queries/issues/read_memory.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 292,
-      "sha256": "10b9d4c586e6ef30504bd76003a349c17dba2f4269e8480ebdc9a315321f3a30",
+      "lines": 369,
+      "sha256": "9e4775f9e559965774849e8cb5154ab2b8422f283d69b12f9c8cf1bbe2c8174d",
       "test_declarations": 6,
       "registered_suites": [
         "sql_queries"

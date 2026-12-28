@@ -33,9 +33,12 @@ fn auth_worker(cassie: &Cassie) -> PgwireWorkerTotals {
 
 #[derive(serde::Serialize)]
 struct Login {
-    connect_to_ready_ns: u128,
-    select_ns: u128,
-    close_ns: u128,
+    #[serde(rename = "connect_to_ready_ns")]
+    connect_to_ready: u128,
+    #[serde(rename = "select_ns")]
+    select: u128,
+    #[serde(rename = "close_ns")]
+    close: u128,
 }
 
 async fn exchange(config: &tokio_postgres::Config) -> Login {
@@ -59,9 +62,9 @@ async fn exchange(config: &tokio_postgres::Config) -> Login {
     let selected = Instant::now();
     close(connection).await;
     Login {
-        connect_to_ready_ns: ready.duration_since(start).as_nanos(),
-        select_ns: selected.duration_since(ready).as_nanos(),
-        close_ns: selected.elapsed().as_nanos(),
+        connect_to_ready: ready.duration_since(start).as_nanos(),
+        select: selected.duration_since(ready).as_nanos(),
+        close: selected.elapsed().as_nanos(),
     }
 }
 
@@ -179,7 +182,7 @@ async fn measure(clients: usize, repeat: usize, profile: bool) {
     );
     cassie.shutdown();
 
-    let mut result = json!({
+    let result = json!({
         "event": "password_login",
         "repeat": repeat,
         "clients": clients,
@@ -191,6 +194,15 @@ async fn measure(clients: usize, repeat: usize, profile: bool) {
         "exchanges": logins,
         "profiled": profile,
     });
+    report_window(result, samples, completed, wall_ns);
+}
+
+fn report_window(
+    mut result: serde_json::Value,
+    samples: Option<LoginSamples>,
+    completed: usize,
+    wall_ns: u128,
+) {
     if let Some(samples) = samples {
         result["samples"] = json!(samples);
         result["sample_total"] = json!(samples.total());

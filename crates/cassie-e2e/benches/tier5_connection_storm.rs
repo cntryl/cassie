@@ -331,6 +331,10 @@ fn main() {
         panic!("password login profiling requires Unix and replay-benchmark-observation");
     }
 
+    run_connection_storm();
+}
+
+fn run_connection_storm() {
     let mut runner = stress::runner(performance_benchmarks::BenchmarkTier::Tier5, OWNER);
     let case = stress::StressCase::new("connection_storm", "10k").runtime_contract(
         stress::FixtureDeclaration::new(performance_benchmarks::FixtureClass::Scaling, ROWS, OWNER),

@@ -20,16 +20,16 @@ impl ByteBuffer {
         })
     }
 
-    fn push(
+    fn push<const OBSERVE: bool>(
         &mut self,
         value: u8,
         controls: &QueryExecutionControls,
         observe: &mut impl FnMut(),
     ) -> Result<(), CursorError> {
-        controls
-            .check_interruption()
-            .map_err(CursorError::Interrupted)?;
         if self.bytes.len() == self.bytes.capacity() {
+            controls
+                .check_interruption()
+                .map_err(CursorError::Interrupted)?;
             let capacity = self
                 .bytes
                 .len()
@@ -57,7 +57,9 @@ impl ByteBuffer {
                     .check_interruption()
                     .map_err(CursorError::Interrupted)?;
                 replacement.bytes.extend_from_slice(chunk);
-                observe();
+                if OBSERVE {
+                    observe();
+                }
                 controls
                     .check_interruption()
                     .map_err(CursorError::Interrupted)?;
@@ -68,10 +70,13 @@ impl ByteBuffer {
             drop(old_memory);
         }
         self.bytes.push(value);
-        observe();
-        controls
-            .check_interruption()
-            .map_err(CursorError::Interrupted)
+        if OBSERVE {
+            observe();
+            controls
+                .check_interruption()
+                .map_err(CursorError::Interrupted)?;
+        }
+        Ok(())
     }
 }
 
@@ -82,7 +87,15 @@ fn overflow() -> CursorError {
 }
 
 impl Cursor<'_> {
+    #[cfg(test)]
     pub(in crate::accounted::json_arena) fn read_row_string_observing(
+        &mut self,
+        observe: impl FnMut(),
+    ) -> Result<DecodedText, CursorError> {
+        self.read_row_string::<true>(observe)
+    }
+
+    pub(super) fn read_row_string<const OBSERVE: bool>(
         &mut self,
         mut observe: impl FnMut(),
     ) -> Result<DecodedText, CursorError> {
@@ -104,11 +117,11 @@ impl Cursor<'_> {
                     let value = self.read_escape()?;
                     let mut encoded = [0_u8; 4];
                     for byte in value.encode_utf8(&mut encoded).bytes() {
-                        bytes.push(byte, &self.controls, &mut observe)?;
+                        bytes.push::<OBSERVE>(byte, &self.controls, &mut observe)?;
                     }
                 }
                 0..=0x1f => return Err(self.syntax(ErrorKind::Control)),
-                _ => bytes.push(byte, &self.controls, &mut observe)?,
+                _ => bytes.push::<OBSERVE>(byte, &self.controls, &mut observe)?,
             }
         }
 
@@ -140,10 +153,13 @@ impl Cursor<'_> {
                 }
             };
             for character in valid.chars() {
-                output.push(character, &self.controls, &mut observe)?;
+                output.push::<OBSERVE>(character, &self.controls, &mut observe)?;
             }
             start += valid.len();
         }
+        self.controls
+            .check_interruption()
+            .map_err(CursorError::Interrupted)?;
         Ok(output)
     }
 }

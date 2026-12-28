@@ -120,15 +120,15 @@ impl DecodedText {
         (self.value, self.memory)
     }
 
-    pub(super) fn push(
+    // Unobserved callers already check input progress through the cursor or the
+    // row decoder's UTF-8 blocks. Keep growth and observed copy boundaries
+    // independently interruptible.
+    pub(super) fn push<const OBSERVE: bool>(
         &mut self,
         value: char,
         controls: &QueryExecutionControls,
         observer: &mut impl FnMut(),
     ) -> Result<(), CursorError> {
-        controls
-            .check_interruption()
-            .map_err(CursorError::Interrupted)?;
         let needed = self
             .value
             .len()
@@ -139,6 +139,9 @@ impl DecodedText {
                 ))
             })?;
         if needed > self.value.capacity() {
+            controls
+                .check_interruption()
+                .map_err(CursorError::Interrupted)?;
             let capacity = needed.max(4).checked_next_power_of_two().ok_or_else(|| {
                 CursorError::Interrupted(CassieError::ResourceLimit(
                     "JSON string capacity overflow".into(),
@@ -168,7 +171,9 @@ impl DecodedText {
                 }
                 replacement.push_str(&self.value[start..end]);
                 start = end;
-                observer();
+                if OBSERVE {
+                    observer();
+                }
                 controls
                     .check_interruption()
                     .map_err(CursorError::Interrupted)?;
@@ -179,10 +184,13 @@ impl DecodedText {
             drop(old_memory);
         }
         self.value.push(value);
-        observer();
-        controls
-            .check_interruption()
-            .map_err(CursorError::Interrupted)
+        if OBSERVE {
+            observer();
+            controls
+                .check_interruption()
+                .map_err(CursorError::Interrupted)?;
+        }
+        Ok(())
     }
 }
 
@@ -192,9 +200,9 @@ impl Cursor<'_> {
     ) -> Result<DecodedText, CursorError> {
         #[cfg(any(test, feature = "test-hooks"))]
         if self.row_bytes {
-            return self.read_row_string_observing(|| {});
+            return self.read_row_string::<false>(|| {});
         }
-        self.read_string_with_observer(|| {})
+        self.read_string_with_observer::<false>(|| {})
     }
 
     #[cfg(any(test, feature = "test-hooks"))]
@@ -202,10 +210,10 @@ impl Cursor<'_> {
         &mut self,
         observer: impl FnMut(),
     ) -> Result<DecodedText, CursorError> {
-        self.read_string_with_observer(observer)
+        self.read_string_with_observer::<true>(observer)
     }
 
-    fn read_string_with_observer(
+    fn read_string_with_observer<const OBSERVE: bool>(
         &mut self,
         mut observer: impl FnMut(),
     ) -> Result<DecodedText, CursorError> {
@@ -218,21 +226,24 @@ impl Cursor<'_> {
         let _ = self.next()?;
         let mut text = DecodedText::new(&self.controls)?;
         loop {
-            self.controls
-                .check_interruption()
-                .map_err(CursorError::Interrupted)?;
-            let byte = self
-                .peek()
-                .ok_or_else(|| self.syntax(ErrorKind::EofString))?;
+            let Some(byte) = self.peek() else {
+                self.controls
+                    .check_interruption()
+                    .map_err(CursorError::Interrupted)?;
+                return Err(self.syntax(ErrorKind::EofString));
+            };
             match byte {
                 b'"' => {
                     let _ = self.next()?;
+                    self.controls
+                        .check_interruption()
+                        .map_err(CursorError::Interrupted)?;
                     return Ok(text);
                 }
                 b'\\' => {
                     let _ = self.next()?;
                     let value = self.read_escape()?;
-                    text.push(value, &self.controls, &mut observer)?;
+                    text.push::<OBSERVE>(value, &self.controls, &mut observer)?;
                 }
                 0..=0x1f => {
                     let _ = self.next()?;
@@ -240,7 +251,7 @@ impl Cursor<'_> {
                 }
                 0x20..=0x7f => {
                     let _ = self.next()?;
-                    text.push(char::from(byte), &self.controls, &mut observer)?;
+                    text.push::<OBSERVE>(char::from(byte), &self.controls, &mut observer)?;
                 }
                 _ => {
                     let width = match byte {
@@ -265,7 +276,7 @@ impl Cursor<'_> {
                     for _ in 0..width {
                         let _ = self.next()?;
                     }
-                    text.push(value, &self.controls, &mut observer)?;
+                    text.push::<OBSERVE>(value, &self.controls, &mut observer)?;
                 }
             }
         }

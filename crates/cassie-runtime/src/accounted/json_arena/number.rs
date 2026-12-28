@@ -85,12 +85,12 @@ impl Cursor<'_> {
     pub(in crate::accounted::json_arena) fn read_number(
         &mut self,
     ) -> Result<NumberToken, CursorError> {
-        self.read_number_with_observer(|| {})
+        self.read_number_with_observer::<false>(|| {})
     }
 
     #[cfg(test)]
     fn read_number_observed(&mut self, observer: impl FnMut()) -> Result<NumberToken, CursorError> {
-        self.read_number_with_observer(observer)
+        self.read_number_with_observer::<true>(observer)
     }
 
     pub(in crate::accounted::json_arena) fn read_strict_number(
@@ -113,7 +113,7 @@ impl Cursor<'_> {
         result
     }
 
-    fn read_number_with_observer(
+    fn read_number_with_observer<const OBSERVE: bool>(
         &mut self,
         mut observer: impl FnMut(),
     ) -> Result<NumberToken, CursorError> {
@@ -128,25 +128,25 @@ impl Cursor<'_> {
         let mut text = DecodedText::new(&self.controls)?;
         if self.peek() == Some(b'-') {
             let _ = self.next()?;
-            text.push('-', &self.controls, &mut observer)?;
+            text.push::<OBSERVE>('-', &self.controls, &mut observer)?;
         }
         let first = self.number_required()?;
         match first {
             b'0' => {
-                text.push('0', &self.controls, &mut observer)?;
+                text.push::<OBSERVE>('0', &self.controls, &mut observer)?;
                 if matches!(self.peek(), Some(b'0'..=b'9')) {
                     return Err(self.number_peek_error(NumberError::Invalid)?);
                 }
             }
             b'1'..=b'9' => {
-                text.push(char::from(first), &self.controls, &mut observer)?;
-                self.number_digits(&mut text, &mut observer)?;
+                text.push::<OBSERVE>(char::from(first), &self.controls, &mut observer)?;
+                self.number_digits::<OBSERVE>(&mut text, &mut observer)?;
             }
             _ => return Err(self.number_error(NumberError::Invalid)),
         }
         if self.peek() == Some(b'.') {
             let _ = self.next()?;
-            text.push('.', &self.controls, &mut observer)?;
+            text.push::<OBSERVE>('.', &self.controls, &mut observer)?;
             if !matches!(self.peek(), Some(b'0'..=b'9')) {
                 let kind = if self.peek().is_some() {
                     NumberError::Invalid
@@ -155,24 +155,24 @@ impl Cursor<'_> {
                 };
                 return Err(self.number_peek_error(kind)?);
             }
-            self.number_digits(&mut text, &mut observer)?;
+            self.number_digits::<OBSERVE>(&mut text, &mut observer)?;
         }
         if matches!(self.peek(), Some(b'e' | b'E')) {
             let _ = self.next()?;
-            text.push('e', &self.controls, &mut observer)?;
+            text.push::<OBSERVE>('e', &self.controls, &mut observer)?;
             match self.peek() {
                 Some(sign @ (b'+' | b'-')) => {
                     let _ = self.next()?;
-                    text.push(char::from(sign), &self.controls, &mut observer)?;
+                    text.push::<OBSERVE>(char::from(sign), &self.controls, &mut observer)?;
                 }
-                _ => text.push('+', &self.controls, &mut observer)?,
+                _ => text.push::<OBSERVE>('+', &self.controls, &mut observer)?,
             }
             let first_exponent = self.number_required()?;
             if !first_exponent.is_ascii_digit() {
                 return Err(self.number_error(NumberError::Invalid));
             }
-            text.push(char::from(first_exponent), &self.controls, &mut observer)?;
-            self.number_digits(&mut text, &mut observer)?;
+            text.push::<OBSERVE>(char::from(first_exponent), &self.controls, &mut observer)?;
+            self.number_digits::<OBSERVE>(&mut text, &mut observer)?;
         }
         self.controls
             .check_interruption()
@@ -180,14 +180,14 @@ impl Cursor<'_> {
         Ok(NumberToken(text))
     }
 
-    fn number_digits(
+    fn number_digits<const OBSERVE: bool>(
         &mut self,
         text: &mut DecodedText,
         observer: &mut impl FnMut(),
     ) -> Result<(), CursorError> {
         while let Some(digit @ b'0'..=b'9') = self.peek() {
             let _ = self.next()?;
-            text.push(char::from(digit), &self.controls, observer)?;
+            text.push::<OBSERVE>(char::from(digit), &self.controls, observer)?;
         }
         Ok(())
     }

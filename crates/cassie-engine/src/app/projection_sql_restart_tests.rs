@@ -504,7 +504,7 @@ fn should_reconcile_owned_stale_hashes_across_terminal_process_loss() {
 
         // Assert
         assert_eq!(recovered_checkpoint, durable.checkpoints);
-        assert_stale_event_prefix(durable, boundary);
+        assert_stale_event_prefix(&durable, boundary);
         let event = recovered
             .execute_sql(
                 &session,
@@ -570,7 +570,7 @@ fn read_stale_event_prefix(midge: &Midge, collection: &str) -> StaleEventPrefix 
     }
 }
 
-fn assert_stale_event_prefix(prefix: StaleEventPrefix, boundary: &str) {
+fn assert_stale_event_prefix(prefix: &StaleEventPrefix, boundary: &str) {
     use crate::catalog::ProjectionVerificationState::{Current, Stale};
 
     match (prefix.rows, prefix.checkpoints, prefix.debt) {

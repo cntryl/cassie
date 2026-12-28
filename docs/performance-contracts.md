@@ -467,6 +467,12 @@ temporary write, candidate and result totals in `diagnostics` belong to the
 statement. Use the scope and the optional operator measurement when attributing
 work. Keep diagnostic collection outside acceptance timing.
 
+`statement_peak_accounted_memory_bytes` reports the analyzed statement's
+request memory high-water mark in bytes at execution completion. The value
+includes earlier allocations charged to the same request, including its base
+plan, and excludes subsequent analyzed-report formatting and result delivery.
+It is a statement-wide measure of accounted memory. Plain `EXPLAIN` omits it.
+
 ### Ordered partial-index reads with unique dimension joins
 
 A covering scalar btree can supply a tenant equality prefix and a requested

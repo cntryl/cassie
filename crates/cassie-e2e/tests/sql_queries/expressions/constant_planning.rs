@@ -243,3 +243,53 @@ fn should_defer_row_dependent_subquery_power_failure_until_its_branch_is_reached
         matches!(reached, Err(CassieError::TypeInput(ref error)) if error.sqlstate == "22003" && error.message == "value out of range: underflow")
     );
 }
+
+/// Refs #2055.
+#[test]
+fn should_prune_a_row_dependent_error_with_a_decisive_right_operand() {
+    // Arrange
+    let fixture = planning_fixture("logical_right_decision");
+    // Division rules out projected predicate pushdown; ordering rules out the typed read.
+    let left = "1 / (id - 1) > 0";
+
+    // Act
+    let reached = fixture.execute(&format!(
+        "SELECT id + 0 FROM cp WHERE {left} OR false ORDER BY id"
+    ));
+    let disjunction = fixture.rows(&format!(
+        "SELECT id + 0 FROM cp WHERE {left} OR true ORDER BY id"
+    ));
+    let conjunction = fixture.rows(&format!(
+        "SELECT id + 0 FROM cp WHERE {left} AND false ORDER BY id"
+    ));
+
+    // Assert
+    assert!(is_division_by_zero(&reached), "{reached:?}");
+    assert_eq!(disjunction, [[Value::Int64(1)], [Value::Int64(2)]]);
+    assert!(conjunction.is_empty());
+}
+
+/// Refs #2055.
+#[test]
+fn should_report_the_first_competing_constant_error_in_predicate_order() {
+    // Arrange
+    let fixture = planning_fixture("logical_constant_error_order");
+    let division = "1 / 0 = 1";
+    let overflow = "power(1e308::float8, 2::float8) = 1::float8";
+
+    // Act
+    let division_first = fixture.execute(&format!(
+        "SELECT id + 0 FROM cp WHERE ({division}) OR ({overflow}) ORDER BY id"
+    ));
+    let overflow_first = fixture.execute(&format!(
+        "SELECT id + 0 FROM cp WHERE ({overflow}) OR ({division}) ORDER BY id"
+    ));
+
+    // Assert
+    assert!(is_division_by_zero(&division_first), "{division_first:?}");
+    assert!(
+        matches!(overflow_first, Err(CassieError::TypeInput(ref error))
+            if error.sqlstate == "22003" && error.message == "value out of range: overflow"),
+        "{overflow_first:?}"
+    );
+}

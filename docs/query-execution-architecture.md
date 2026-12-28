@@ -130,9 +130,9 @@ the next demand. The grouped kernel and the comparison drain the same pull
 loop. Source qualification, dimension filters, finished inputs and snapshot
 coverage still come from the star path. The two conditional projections
 prepare their column bindings and native or scalar selection once, at the
-first joined batch. The physical views are rebound at each batch. Integer
-negation stays on the checked scalar evaluator when the native capability
-does not support it.
+first joined batch. The physical views are rebound at each batch. The candidate admits bound integer negation only for a native integer operand.
+The kernel uses the scalar width check on the selected CASE branch. Unsupported
+unary forms retain the bounded scalar evaluator.
 
 The comparison is a scoped test control. Its direct integer keys, two
 dimensions, and no residual join filter exclude selected-key scans, packed
@@ -151,10 +151,11 @@ buffers, independently retained values or whole-request peak memory.
 | Compact report totals | `should_match_the_sales_report_totals_given_preaggregated_fixture_inputs` |
 | Original sales report | `should_sum_conditions_over_dimension_joins_without_keeping_the_joined_rows` |
 
-The original sales report still needs a pull-path comparison at its full
-scale before dispatch can switch. Also required are the broader M2 and M3
-exit evidence, a full run with the replaced path disabled and paired workload
-measurements.
+The full sales comparison is `should_pull_the_full_sales_report_given_the_original_memory_limit`.
+The candidate implements the grouped dispatch for the two-edge shape behind
+the same comparison interface. Before publication, verify the M2 and M3
+prerequisites, run the suite with the replaced path disabled and collect the
+paired workload measurements.
 
 ## 6. Migration strategy
 

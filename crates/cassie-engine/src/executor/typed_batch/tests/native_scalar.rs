@@ -317,3 +317,71 @@ pub(super) fn expressions_over_two_columns() -> Vec<Expr> {
         ),
     ]
 }
+
+/// Refs #1851. A masked minimum must not overflow until the branch is taken.
+#[test]
+fn should_negate_only_selected_integer_case_lanes_at_the_declared_width() {
+    // Arrange
+    let controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+    let expression = case(
+        vec![(
+            binary(column("kind"), BinaryOp::Eq, text("credit")),
+            Expr::IntegerNegate {
+                expr: Box::new(column("net")),
+                width: IntegerWidth::I32,
+            },
+        )],
+        Some(Expr::IntegerLiteral(0)),
+    );
+    let batch = TypedBatch::from_columns(
+        &controls,
+        &[
+            ("kind".into(), DataType::Text),
+            ("net".into(), DataType::Int),
+        ],
+        &[
+            vec![
+                Value::String("debit".into()),
+                Value::String("credit".into()),
+                Value::String("credit".into()),
+                Value::String("credit".into()),
+            ],
+            vec![
+                Value::Int64(i64::from(i32::MIN)),
+                Value::Int64(7),
+                Value::Null,
+                Value::Int64(i64::from(i32::MIN)),
+            ],
+        ],
+        4,
+        None,
+    )
+    .unwrap();
+    let functions = HashMap::new();
+    let env = super::super::scalar::Environment {
+        controls: &controls,
+        params: &[],
+        functions: &functions,
+        session: None,
+        search: None,
+    };
+
+    // Act
+    let mut seen = Vec::new();
+    let result = batch.visit_native(&controls, &expression, &[], |_, cell| {
+        seen.push(cell.to_owned());
+        Ok(())
+    });
+    let scalar = env.evaluate(&batch, 3, &expression).unwrap_err();
+
+    // Assert
+    assert_eq!(
+        capability::expression(&expression, batch.schema(), &[]),
+        Capability::NativeTyped
+    );
+    assert_eq!(seen, [Value::Int64(0), Value::Int64(-7), Value::Null]);
+    assert_eq!(result.unwrap_err().to_string(), scalar.to_string());
+    drop(batch);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

@@ -23,7 +23,8 @@ use cassie_runtime::QueryResult;
 // Exact admitted parameter OIDs and distinct JSONB semantics also namespace rebuildable plans.
 // Graph identifier binding and typed key-part argument admission require fresh bound plans.
 // Nested output shapes and wildcard positions are resolved by the binder.
-const PLAN_CACHE_COST_MODEL_VERSION: u32 = 38;
+// Nested source dependencies replace the former top-level-only list.
+const PLAN_CACHE_COST_MODEL_VERSION: u32 = 39;
 
 pub(super) struct QueryCacheContext {
     pub(super) is_select: bool,

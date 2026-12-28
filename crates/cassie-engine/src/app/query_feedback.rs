@@ -386,6 +386,14 @@ impl Cassie {
         if let Some(index) = ordered_join {
             apply_ordered_join(&mut physical, index);
         }
+        if physical.logical.command.is_none() {
+            cassie_planner::physical::PlannedStatistics::track_nested_reads(
+                &mut physical.statistics,
+                &crate::planner::cte_reachability::plan_parts(&physical.logical),
+                cardinality_stats,
+                source_controls,
+            )?;
+        }
         physical.collection_schema = self.catalog.get_schema(&physical.logical.collection);
         Ok(Arc::new(physical))
     }

@@ -65,6 +65,7 @@ struct Scope<'a, A> {
 struct Walk<'a, A> {
     scopes: Vec<Scope<'a, A>>,
     controls: &'a QueryExecutionControls,
+    collections: Option<(Vec<&'a str>, QueryMemoryReservation)>,
 }
 
 /// Compute the reached CTEs and retain the reservation for the returned mask.
@@ -87,6 +88,7 @@ pub fn used<'a, A>(
     Walk {
         scopes: Vec::with_capacity(MAX_DEPTH),
         controls,
+        collections: None,
     }
     .select(select, 0)
 }
@@ -197,7 +199,7 @@ impl<'a, A> Walk<'a, A> {
         }
         Ok(())
     }
-    fn relation(&mut self, name: &str) {
+    fn relation(&mut self, name: &str) -> bool {
         for scope in self.scopes.iter_mut().rev() {
             if let Some(index) = scope.ctes[..scope.visible]
                 .iter()
@@ -206,19 +208,26 @@ impl<'a, A> Walk<'a, A> {
                 if scope.live.states[index] == 0 {
                     scope.live.states[index] = 1;
                 }
-                return;
+                return true;
             }
         }
+        false
     }
     fn source(&mut self, source: &'a QuerySource<A>, depth: usize) -> Result<(), CassieError> {
         self.check(depth)?;
         match source {
-            QuerySource::Cte(name) => self.relation(name),
+            QuerySource::Cte(name) => {
+                self.relation(name);
+            }
             QuerySource::Collection(path) => {
                 let mut names = path.values();
-                if let Some(name) = names.next() {
-                    if names.next().is_none() {
-                        self.relation(name);
+                let is_cte = names
+                    .next()
+                    .is_some_and(|name| names.next().is_none() && self.relation(name));
+                if !is_cte {
+                    if let Some((collections, memory)) = &mut self.collections {
+                        cassie_runtime::memory::owned::grow_vec(collections, 1, memory)?;
+                        collections.push(path.as_str());
                     }
                 }
             }

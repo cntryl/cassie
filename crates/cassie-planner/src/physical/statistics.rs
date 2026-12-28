@@ -5,6 +5,8 @@ use std::hash::BuildHasher;
 
 use cassie_core::catalog::scope::name_matches;
 use cassie_core::catalog::storage_metadata::CollectionCardinalityStats;
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 use cassie_sql::ast::QuerySource;
 use serde::{Deserialize, Serialize};
 
@@ -53,8 +55,43 @@ impl PlannedStatistics {
         plan: &LogicalPlan<A>,
         statistics: &HashMap<String, CollectionCardinalityStats, S>,
     ) -> Vec<Self> {
-        let mut collections = vec![plan.collection.as_str()];
+        let mut collections = Vec::new();
         scanned_collections(&plan.source, &mut collections);
+        Self::from_collections(collections, statistics)
+    }
+
+    /// Replace the direct FROM list for plans that contain nested sources.
+    /// Reuse the same reachability and shadowing rules as execution.
+    ///
+    /// # Errors
+    ///
+    /// Returns an interruption, depth or allocation error from the scope walk.
+    pub fn track_nested_reads<A, S: BuildHasher>(
+        dependencies: &mut Vec<Self>,
+        select: &crate::SelectParts<'_, A>,
+        statistics: &HashMap<String, CollectionCardinalityStats, S>,
+        controls: &QueryExecutionControls,
+    ) -> Result<(), CassieError> {
+        if select.ctes.is_empty() && select.set.is_none() && !has_subquery(select.source) {
+            return Ok(());
+        }
+        let _stack =
+            controls.reserve_query_memory(size_of::<crate::Scope<'_, A>>() * crate::MAX_DEPTH)?;
+        let mut walk = crate::Walk {
+            scopes: Vec::with_capacity(crate::MAX_DEPTH),
+            controls,
+            collections: Some((Vec::new(), controls.reserve_query_memory(0)?)),
+        };
+        walk.select(select, 0)?;
+        let (collections, _memory) = walk.collections.expect("collection tracking enabled");
+        *dependencies = Self::from_collections(collections, statistics);
+        Ok(())
+    }
+
+    fn from_collections<S: BuildHasher>(
+        mut collections: Vec<&str>,
+        statistics: &HashMap<String, CollectionCardinalityStats, S>,
+    ) -> Vec<Self> {
         collections.sort_unstable();
         collections.dedup();
         collections
@@ -87,6 +124,17 @@ impl PlannedStatistics {
             (Some(planned), Some(current)) => planned.holds_for(current),
             (planned, current) => planned.is_none() && current.is_none(),
         }
+    }
+}
+
+fn has_subquery<A>(source: &QuerySource<A>) -> bool {
+    match source {
+        QuerySource::Subquery { .. } => true,
+        QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
+            has_subquery(source)
+        }
+        QuerySource::Join { left, right, .. } => has_subquery(left) || has_subquery(right),
+        _ => false,
     }
 }
 

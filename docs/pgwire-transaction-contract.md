@@ -967,7 +967,7 @@ Persisted local instances can opt in to ordered scratch with the three
 [`CASSIE_PGWIRE_SORT_SPILL_*` settings](environment-variables.md).
 A simple query, an unnamed unlimited Execute, or a named positively paged
 Execute can spill a direct integer and text projection from a single RowStore
-scan ordered by the text column and then the integer column. The input, keys
+scan ordered by both projected columns in either order. The input, keys
 or sort workspace may reach the local query budget. The retry requires a
 matching local memory refusal, a pinned source and no staged changes. It
 builds ordered runs a row at a time and sends the result in bounded pages.

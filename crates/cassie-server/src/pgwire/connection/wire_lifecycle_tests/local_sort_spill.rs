@@ -47,14 +47,23 @@ fn should_match_fitting_two_key_rows_on_both_wire_protocols() {
             .simple(b"CREATE TABLE pairs (id INT, payload TEXT)\0")
             .await;
         assert_complete(&client.through_ready().await, b"CREATE TABLE\0");
-        client.simple("INSERT INTO pairs VALUES (2, 'a'), (-1, 'a'), (NULL, 'a'), (1, 'aa'), (3, NULL), (2, 'a'), (-2, '雪')\0".as_bytes()).await;
-        assert_complete(&client.through_ready().await, b"INSERT 0 7\0");
+        client
+            .simple(
+                "INSERT INTO pairs VALUES (2, 'a'), (-1, 'a'), (NULL, 'a'), (1, 'aa'), \
+                 (3, NULL), (2, 'a'), (-2, '雪'), (2, ''), (2, 'aa'), (2, NULL), \
+                 (-2147483648, 'a'), (2147483647, 'a'), (NULL, NULL)\0"
+                    .as_bytes(),
+            )
+            .await;
+        assert_complete(&client.through_ready().await, b"INSERT 0 13\0");
 
         // Act
         let mut results = Vec::new();
         for query in [
             b"SELECT id, payload FROM pairs ORDER BY payload, id\0".as_slice(),
             b"SELECT id, payload FROM pairs ORDER BY payload DESC NULLS LAST, id DESC NULLS FIRST\0",
+            b"SELECT id, payload FROM pairs ORDER BY id, payload DESC\0",
+            b"SELECT id, payload FROM pairs ORDER BY id DESC NULLS LAST, payload ASC NULLS FIRST\0",
         ] {
             client.simple(query).await;
             let fitting = client.through_ready().await;
@@ -84,8 +93,8 @@ fn should_match_fitting_two_key_rows_on_both_wire_protocols() {
 
         // Assert
         for (fitting, simple, extended_fitting, extended) in results {
-            assert_complete(&fitting, b"SELECT 7\0");
-            assert_eq!(rows(&fitting).len(), 7);
+            assert_complete(&fitting, b"SELECT 13\0");
+            assert_eq!(rows(&fitting).len(), 13);
             assert_eq!(simple, fitting);
             assert_eq!(extended, extended_fitting);
             assert_eq!(
@@ -136,15 +145,29 @@ fn should_continue_a_two_key_named_portal_on_its_original_snapshot() {
         );
 
         // Act
-        let _pressure = refuse_next_local_sort_workspace(&server.cassie);
-        let first = execute(&mut client, 1).await;
+        let pressure = refuse_next_local_sort_workspace(&server.cassie);
+        let mut retry =
+            crate::app::transport::portal::test_hooks::pause_before_sort_retry(&server.cassie);
+        send_execute(&mut client, 1).await;
+        retry.wait().await;
         other
-            .simple(b"INSERT INTO event_sort VALUES (999, 'after', 17)\0")
+            .simple(b"INSERT INTO event_sort VALUES (999, 'before-stage', 17)\0")
+            .await;
+        assert_complete(&other.through_ready().await, b"INSERT 0 1\0");
+        retry.release();
+        let first = client.through_ready().await;
+        drop(pressure);
+        let runs = server.run_count();
+        other
+            .simple(b"INSERT INTO event_sort VALUES (1000, 'after-stage', 17)\0")
             .await;
         assert_complete(&other.through_ready().await, b"INSERT 0 1\0");
         let rest = execute(&mut client, 0).await;
+        let fresh = fitting_rows(&mut other, TWO_KEY_QUERY).await;
 
         // Assert
+        assert!(runs > 0);
+        assert_eq!(fresh.len(), ROWS + 2);
         assert_eq!(first[0].0, b'D');
         assert_eq!(first[first.len() - 2].0, b's');
         assert_complete(&rest, b"SELECT 23\0");
@@ -294,6 +317,11 @@ fn should_preserve_a_live_two_key_owner_given_full_capacity_when_another_portal_
             .read_paths
             .collection_scans
             - scans;
+        let limited = fitting_rows(
+            &mut fitting,
+            "SELECT account, message FROM event_sort ORDER BY message, account LIMIT 2",
+        )
+        .await;
         let pressure = refuse_next_local_sort_workspace(&server.cassie);
         let refused = execute(&mut contender, 1).await;
         drop(pressure);
@@ -312,6 +340,7 @@ fn should_preserve_a_live_two_key_owner_given_full_capacity_when_another_portal_
         assert_eq!(expected.len(), ROWS);
         assert_eq!([rows(&fitted), rows(&fitted_rest)].concat(), expected);
         assert_eq!(fitting_scans, 1);
+        assert_eq!(limited, expected[..2]);
         assert_eq!(
             refused.iter().map(|frame| frame.0).collect::<Vec<_>>(),
             *b"EZ"

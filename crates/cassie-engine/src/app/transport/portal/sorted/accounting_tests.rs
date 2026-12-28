@@ -71,3 +71,31 @@ fn should_hold_the_active_native_charge_until_the_last_worker_exposure_drops() {
         (1, 1)
     );
 }
+
+/// Refs #1674. The two output fields share the ordinary DataRow length word.
+#[test]
+fn should_charge_binary_integer_and_null_frames_at_the_wire_boundary() {
+    // Arrange
+    use super::Encoding;
+
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
+    let connection = runtime.query_controls(Instant::now());
+    let mut wire = Encoding {
+        order: &[],
+        fields: &[],
+        connection: &connection,
+        binary_id_bytes: Some(4),
+        frame_limit: 19,
+    };
+
+    // Act
+    let exact = wire.check_frame(Some(i64::from(i32::MIN)), "x");
+    let oversized = wire.check_frame(Some(i64::from(i32::MIN)), "xy");
+    wire.frame_limit = 14;
+    let nulls = wire.check_frame(None, "");
+
+    // Assert
+    assert!(exact.is_ok());
+    assert!(oversized.is_err());
+    assert!(nulls.is_ok());
+}

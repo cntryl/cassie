@@ -214,7 +214,7 @@ impl Forest {
             .chunks(1024)
             .zip(right.as_bytes().chunks(1024))
         {
-            self.controls.check_json_work()?;
+            self.controls.check_json_copy(left.len())?;
             if left != right {
                 return Ok(false);
             }

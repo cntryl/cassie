@@ -49,7 +49,7 @@ impl Key {
         }
         let mut start = 0;
         while start < text.len() {
-            controls.check_json_work()?;
+            controls.check_json_copy(text.len())?;
             let mut end = start.saturating_add(1024).min(text.len());
             while !text.is_char_boundary(end) {
                 end -= 1;
@@ -431,10 +431,11 @@ fn compare(
         .chunks(1024)
         .zip(right.as_bytes().chunks(1024))
     {
-        controls.check_json_work()?;
+        let bytes = left.len().min(right.len());
+        controls.check_json_copy(bytes)?;
         let order = left.cmp(right);
         observer(Progress::Compare)?;
-        controls.check_json_work()?;
+        controls.check_json_copy(bytes)?;
         if order != Ordering::Equal {
             return Ok(order);
         }

@@ -179,9 +179,12 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
 ) -> Result<ScalarValue, QueryError> {
     let expression = (left, op, right);
     if let Some(plan) = cache.and_then(OnceLock::get) {
-        if let Some(session) = context.session {
+        let _scratch = if let Some(session) = context.session {
             session.check_statement_interruption()?;
-        }
+            session.reserve_statement_text_scratch(plan.nodes[0].functions)?
+        } else {
+            None
+        };
         return run(row, expression, context, &plan.nodes);
     }
     let size = count(expression);
@@ -200,7 +203,17 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
         .into());
     }
     let mut reusable = cache.is_some();
-    layout(expression, &mut nodes, context, &mut reusable);
+    let functions = layout(expression, &mut nodes, context, &mut reusable);
+    // A filter owns its root reservation here. Scalar callers already hold
+    // theirs in eval_scalar_with_context before dispatching the binary node.
+    let _scratch = if cache.is_some() {
+        context
+            .session
+            .map(|session| session.reserve_statement_text_scratch(functions))
+            .transpose()?
+    } else {
+        None
+    };
     resolve(row, expression, context, &mut nodes)?;
     let plan = Plan {
         nodes,
@@ -228,12 +241,5 @@ pub(in crate::executor::filter) fn filter<R: RowAccess + ?Sized>(
         return eval_scalar_with_context(row, expr, context);
     };
     super::super::evaluation::admit_leaf(row, expr, context)?;
-    let _scratch = context
-        .session
-        .map(|session| match cache.get() {
-            Some(plan) => session.reserve_statement_text_scratch(plan.nodes[0].functions),
-            None => session.statement_text_scratch(expr),
-        })
-        .transpose()?;
     evaluate(row, left, op, right, context, Some(cache))
 }

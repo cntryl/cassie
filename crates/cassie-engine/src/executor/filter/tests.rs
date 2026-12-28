@@ -701,7 +701,10 @@ fn should_bound_filter_visits_given_long_predicates_when_scanning_rows() {
     for (terms, operator, last, lane, matched, constants, scratch) in observations {
         assert!(matched);
         if lane == 1 {
-            assert_eq!(constants, 0, "repeated constant walk for {terms} terms{operator}{last}");
+            assert_eq!(
+                constants, 0,
+                "repeated constant walk for {terms} terms{operator}{last}"
+            );
         }
         // Each comparison has three nodes. The last IN adds up to one
         // extra member per term. Scratch counts also include reservations

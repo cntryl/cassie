@@ -725,14 +725,19 @@ fn should_pull_conditional_sums_given_duplicate_dimensions_dates_and_nulls() {
 
     // Act
     let (star, star_joins) = answer(&cassie, &session, sql);
-    let ((pulled, pull_joins), work) = super::star::pull::observe(|| answer(&cassie, &session, sql));
-    let ((rows, row_joins), declined) = super::star::pull::observe(|| answer(&cassie, &session, &fallback));
+    let ((pulled, pull_joins), work) =
+        super::star::pull::observe(|| answer(&cassie, &session, sql));
+    let ((rows, row_joins), declined) =
+        super::star::pull::observe(|| answer(&cassie, &session, &fallback));
 
     // Assert
-    assert_eq!(star, [
-        vec![text("b"), Value::Int64(20), Value::Int64(-12)],
-        vec![text("d"), Value::Int64(0), Value::Int64(-14)],
-    ]);
+    assert_eq!(
+        star,
+        [
+            vec![text("b"), Value::Int64(20), Value::Int64(-12)],
+            vec![text("d"), Value::Int64(0), Value::Int64(-14)],
+        ]
+    );
     assert_eq!(pulled, star);
     assert_eq!(rows, star);
     assert_eq!(star_joins, 0);
@@ -752,19 +757,31 @@ fn should_preserve_lazy_negation_given_unselected_minimum_and_staged_credit() {
     // Arrange
     let (cassie, session) = ledger();
     let sql = "SELECT a.kind, SUM(CASE WHEN p.credit > 0 THEN -p.debit ELSE 0 END),         SUM(CASE WHEN p.credit > 0 THEN p.credit ELSE 0 END)         FROM postings p JOIN accounts a ON a.id = p.account_id         JOIN journals j ON j.id = p.journal_id         WHERE a.kind = 'revenue' GROUP BY a.kind ORDER BY 1";
-    for statement in ["BEGIN", "INSERT INTO postings VALUES (10, 5, 1, -2147483648, 0)"] {
+    for statement in [
+        "BEGIN",
+        "INSERT INTO postings VALUES (10, 5, 1, -2147483648, 0)",
+    ] {
         cassie.execute_sql(&session, statement, vec![]).unwrap();
     }
 
     // Act
     let (star, _) = answer(&cassie, &session, sql);
     let ((pulled, joins), work) = super::star::pull::observe(|| answer(&cassie, &session, sql));
-    cassie.execute_sql(&session, "UPDATE postings SET credit = 1 WHERE line_no = 5", vec![]).unwrap();
+    cassie
+        .execute_sql(
+            &session,
+            "UPDATE postings SET credit = 1 WHERE line_no = 5",
+            vec![],
+        )
+        .unwrap();
     let (failure, _) = super::star::pull::observe(|| cassie.execute_sql(&session, sql, vec![]));
     cassie.execute_sql(&session, "ROLLBACK", vec![]).unwrap();
 
     // Assert
-    assert_eq!(star, [vec![text("revenue"), Value::Int64(0), Value::Int64(1400)]]);
+    assert_eq!(
+        star,
+        [vec![text("revenue"), Value::Int64(0), Value::Int64(1400)]]
+    );
     assert_eq!(pulled, star);
     assert_eq!(joins, 0);
     assert_eq!(work.joined_rows, 3);
@@ -782,7 +799,13 @@ fn should_keep_pinned_facts_given_a_commit_between_build_and_probe() {
     let writer = cassie.create_session("tester", None);
     let commit = Arc::clone(&cassie);
     let hook = crate::executor::JoinReadProbe::install(move || {
-        commit.execute_sql(&writer, "INSERT INTO postings VALUES (10, 7, 1, 0, 30)", vec![]).unwrap();
+        commit
+            .execute_sql(
+                &writer,
+                "INSERT INTO postings VALUES (10, 7, 1, 0, 30)",
+                vec![],
+            )
+            .unwrap();
     });
     let sql = "SELECT a.kind, SUM(CASE WHEN p.credit > 0 THEN p.credit ELSE 0 END),         SUM(CASE WHEN p.debit > 0 THEN -p.debit ELSE 0 END)         FROM postings p JOIN accounts a ON a.id = p.account_id         JOIN journals j ON j.id = p.journal_id WHERE a.kind = 'revenue' GROUP BY a.kind";
 
@@ -792,8 +815,48 @@ fn should_keep_pinned_facts_given_a_commit_between_build_and_probe() {
     let ((fresh, _), after) = super::star::pull::observe(|| answer(&cassie, &session, sql));
 
     // Assert
-    assert_eq!(pinned, [vec![text("revenue"), Value::Int64(1400), Value::Int64(0)]]);
-    assert_eq!(fresh, [vec![text("revenue"), Value::Int64(1430), Value::Int64(0)]]);
+    assert_eq!(
+        pinned,
+        [vec![text("revenue"), Value::Int64(1400), Value::Int64(0)]]
+    );
+    assert_eq!(
+        fresh,
+        [vec![text("revenue"), Value::Int64(1430), Value::Int64(0)]]
+    );
     assert_eq!(before.joined_rows, 2);
     assert_eq!(after.joined_rows, 3);
+}
+
+/// Refs #1851. The full read_memory fixture exercises the same report at scale.
+#[test]
+fn should_match_the_sales_report_totals_given_preaggregated_fixture_inputs() {
+    // Arrange
+    let (cassie, session) = ledger();
+    for statement in [
+        "CREATE TABLE cal (day_id INT, holiday BOOLEAN)",
+        "CREATE TABLE reg (id INT, name TEXT)",
+        "CREATE TABLE sales (day_id INT, region_id INT, net INT, kind TEXT)",
+        "INSERT INTO cal VALUES (1, false), (2, true)",
+        "INSERT INTO reg VALUES (1, 'a'), (2, 'b'), (3, NULL), (4, 'd')",
+        "INSERT INTO sales VALUES (2, 2, 1997, 'debit'), (2, 2, 4005, 'credit'),          (2, 4, 1999, 'debit'), (2, 4, 3999, 'credit'), (1, 1, 10, 'credit'), (1, 3, 7, 'debit')",
+    ] {
+        cassie.execute_sql(&session, statement, vec![]).unwrap();
+    }
+    let sql = "SELECT r.name,          SUM(CASE WHEN s.kind = 'debit' THEN s.net ELSE 0 END),          SUM(CASE WHEN s.kind = 'credit' THEN -s.net ELSE 0 END)          FROM sales s JOIN cal d ON d.day_id = s.day_id JOIN reg r ON r.id = s.region_id          WHERE d.holiday AND r.name <> 'zz' GROUP BY r.name ORDER BY 1";
+
+    // Act
+    let (star, _) = answer(&cassie, &session, sql);
+    let ((pulled, _), work) = super::star::pull::observe(|| answer(&cassie, &session, sql));
+
+    // Assert
+    assert_eq!(pulled, star);
+    assert_eq!(
+        pulled,
+        [
+            vec![text("b"), Value::Int64(1997), Value::Int64(-4005)],
+            vec![text("d"), Value::Int64(1999), Value::Int64(-3999)],
+        ]
+    );
+    assert_eq!(work.joined_rows, 4);
+    assert_eq!(work.compiled, 2);
 }

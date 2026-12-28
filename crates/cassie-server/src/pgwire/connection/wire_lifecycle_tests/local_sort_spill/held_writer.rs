@@ -270,9 +270,10 @@ fn should_cancel_two_key_scratch_without_emitting_rows() {
                 observer.through_ready().await
             })
             .await;
+            let slot_held_during_write = runtime.try_acquire_pgwire_sort_spill().is_err();
             gate.release_write();
             let owner = phase("canceled two-key retirement", gate.unlink_started()).await;
-            let slot_held = runtime.try_acquire_pgwire_sort_spill().is_err();
+            let slot_held_during_unlink = runtime.try_acquire_pgwire_sort_spill().is_err();
             gate.release_unlink();
             let canceled = phase("canceled two-key response", client.through_ready()).await;
             drop(pressure);
@@ -280,7 +281,8 @@ fn should_cancel_two_key_scratch_without_emitting_rows() {
             // Assert
             assert_eq!(run.parent(), Some(owner.as_path()));
             assert_row(&independent, b'1');
-            assert!(slot_held);
+            assert!(slot_held_during_write);
+            assert!(slot_held_during_unlink);
             protocol.assert_failed(&canceled, b"C57014");
             assert!(!owner.exists());
             assert_eq!(server.run_count(), 0);

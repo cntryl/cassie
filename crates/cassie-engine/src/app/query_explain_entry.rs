@@ -248,6 +248,7 @@ impl Cassie {
                 )
             },
         )?;
+        let statement_peak_accounted_memory_bytes = controls.peak_query_memory_bytes();
         let reads = controls.statement_work().read_counts().since(reads_before);
         let vector = self
             .midge
@@ -263,6 +264,7 @@ impl Cassie {
             scalar_join: controls.scalar_join_work(),
             result,
             elapsed_ms,
+            statement_peak_accounted_memory_bytes,
             deltas,
             vector,
             column_vector_top_k: controls.column_vector_top_k_executed(),

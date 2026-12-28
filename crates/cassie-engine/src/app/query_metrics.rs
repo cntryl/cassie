@@ -89,6 +89,7 @@ pub(crate) struct ExplainAnalyzeReport {
     pub(crate) scalar_join: Option<cassie_runtime::statement::ScalarJoinWork>,
     pub(crate) result: QueryResult,
     pub(crate) elapsed_ms: u128,
+    pub(crate) statement_peak_accounted_memory_bytes: usize,
     pub(crate) deltas: ExplainAnalyzeDeltas,
     /// Runtime-wide column vector reader work during the execution window.
     pub(crate) vector: cassie_storage::adapter::ColumnVectorReadSnapshot,
@@ -392,8 +393,9 @@ fn append_measurement_scopes(
 ) -> Result<(), CassieError> {
     plan.try_append(controls, |allocation| {
         allocation.format(format_args!(
-            " operator_actual_counts_scope={} operator_elapsed_scope={STATEMENT_TIME_SCOPE} runtime_diagnostics_scope={RUNTIME_WINDOW_SCOPE}",
+            " operator_actual_counts_scope={} operator_elapsed_scope={STATEMENT_TIME_SCOPE} runtime_diagnostics_scope={RUNTIME_WINDOW_SCOPE} statement_peak_accounted_memory_bytes={}",
             report.operator_actual_counts_scope(),
+            report.statement_peak_accounted_memory_bytes,
         ))
     })?;
     if let Some(work) = report.observed_operator_work() {
@@ -483,6 +485,7 @@ pub(crate) fn structured_analyze(
     Ok(QueryPlanAnalyze {
         actual_rows: report.result.row_count(),
         actual_ms: report.elapsed_ms,
+        statement_peak_accounted_memory_bytes: report.statement_peak_accounted_memory_bytes,
         operator_actuals,
         operator_actual_counts_scope: report.operator_actual_counts_scope(),
         operator_elapsed_scope: STATEMENT_TIME_SCOPE,

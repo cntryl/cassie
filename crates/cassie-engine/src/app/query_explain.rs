@@ -110,6 +110,7 @@ pub struct QueryPlanDiagnostics {
 pub struct QueryPlanAnalyze {
     pub actual_rows: usize,
     pub actual_ms: u128,
+    pub statement_peak_accounted_memory_bytes: usize,
     pub operator_actuals: Vec<QueryPlanOperatorActual>,
     pub operator_actual_counts_scope: &'static str,
     pub operator_elapsed_scope: &'static str,

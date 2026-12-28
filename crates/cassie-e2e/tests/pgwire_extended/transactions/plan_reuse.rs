@@ -455,3 +455,22 @@ fn should_ignore_growth_of_an_unused_cte_or_a_table_named_like_an_alias() {
         assert_eq!(misses, 0);
     }
 }
+
+/// Refs #1871.
+#[test]
+fn should_keep_a_long_filter_over_a_derived_source_out_of_cte_depth_accounting() {
+    // Arrange
+    let predicate = vec!["id > 0"; 128].join(" AND ");
+    let sql = format!("SELECT COUNT(*) FROM (SELECT id FROM kept) t WHERE {predicate}");
+
+    // Act
+    let result = with_wire_fixture(|fixture| async move {
+        let mut reader = fixture.connect().await;
+        reader.rows("CREATE TABLE kept (id INT PRIMARY KEY)").await;
+        reader.rows("INSERT INTO kept VALUES (1)").await;
+        reader.rows(&sql).await
+    });
+
+    // Assert
+    assert_eq!(result, single(1));
+}

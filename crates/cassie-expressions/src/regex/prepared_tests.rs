@@ -172,3 +172,32 @@ fn should_keep_a_live_search_charged_after_cache_reclamation() {
     assert!(matched.unwrap());
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+/// Refs #2054.
+#[test]
+fn should_release_prepared_inputs_after_capturing_a_statement_read() {
+    // Arrange
+    let budget = 8 * 1024 * 1024;
+    let parent = controls(budget);
+    let args = [Value::from("abc"), Value::from("a")];
+    let before = compiler::native_builds();
+    assert_eq!(
+        regexp_like(&args, Some(&parent)).unwrap(),
+        Value::Bool(true)
+    );
+
+    // Act
+    let captured = parent.with_statement_read_owner(None);
+    drop(parent);
+    let matched = regexp_like(&args, Some(&captured)).unwrap();
+    let retained = captured.current_query_memory_bytes();
+    let ordinary = captured.reserve_query_memory(budget);
+
+    // Assert
+    assert_eq!(matched, Value::Bool(true));
+    assert_eq!(compiler::native_builds() - before, 1);
+    assert!(retained > 0);
+    assert!(ordinary.is_ok());
+    drop(ordinary);
+    assert_eq!(captured.current_query_memory_bytes(), 0);
+}

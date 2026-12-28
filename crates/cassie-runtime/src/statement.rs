@@ -127,7 +127,9 @@ impl StatementControlState {
             rest_deadline: self.rest_deadline,
             executor: std::sync::OnceLock::new(),
             typed_predicates: std::sync::OnceLock::new(),
-            prepared_inputs: std::sync::OnceLock::new(),
+            // Captured reads have independent graph and predicate state but
+            // share immutable preparations and their request-wide reclaimer.
+            prepared_inputs: Arc::clone(self.prepared_inputs()).into(),
             ordered_join: self.ordered_join.clone(),
             work: Arc::clone(&self.work),
         }

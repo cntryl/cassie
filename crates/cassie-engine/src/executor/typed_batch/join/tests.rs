@@ -507,6 +507,62 @@ fn matched_lanes(build: &HashJoinBuild<'_>, left: &TypedBatch) -> Vec<(usize, Op
     pairs
 }
 
+/// Refs #1864
+#[test]
+fn should_build_duplicate_chains_directly_from_selected_integer_keys() {
+    // Arrange
+    let controls = controls();
+    let keys = batch(
+        &controls,
+        DataType::BigInt,
+        vec![Value::Int64(7), Value::Null, Value::Int64(2)],
+    );
+    let gathered = keys.columns.get()[0]
+        .gather(&controls, &[2, 0, 1])
+        .expect("gathered keys");
+    let right = TypedBatch::from_views(
+        &controls,
+        keys.schema(),
+        &[gathered],
+        3,
+        Some(&[1, 2, 0, 1]),
+    )
+    .expect("selected keys");
+    let left = batch(
+        &controls,
+        DataType::BigInt,
+        vec![Value::Int64(7), Value::Int64(2)],
+    );
+    let before = controls.current_query_memory_bytes();
+    let probes = std::cell::Cell::new(0);
+    super::BUILD_CELLS.with(std::cell::Cell::take);
+
+    // Act
+    let build = HashJoinBuild::new(
+        &controls,
+        &right,
+        0,
+        NumericComparisonDomain::Exact,
+        false,
+        |lane| {
+            assert_eq!(lane, probes.get());
+            probes.set(lane + 1);
+            Ok(())
+        },
+    )
+    .expect("integer build");
+    let pairs = matched_lanes(&build, &left);
+    let build_rows = build.build_rows();
+    drop(build);
+
+    // Assert
+    assert_eq!(pairs, [(0, Some(0)), (0, Some(3)), (1, Some(2))]);
+    assert_eq!(build_rows, 3);
+    assert_eq!(probes.get(), 4);
+    assert_eq!(controls.current_query_memory_bytes(), before);
+    assert_eq!(super::BUILD_CELLS.with(std::cell::Cell::take), 0);
+}
+
 #[test]
 fn should_match_integer_build_keys_exactly_for_every_numeric_probe() {
     // Arrange

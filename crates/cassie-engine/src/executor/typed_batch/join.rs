@@ -20,6 +20,11 @@ type Semantic = KeyedMap<SemanticValue, (usize, usize)>;
 /// large share of every probe, and the seed keeps planted collisions out.
 type Integers = std::collections::HashMap<i64, (usize, usize), foldhash::fast::RandomState>;
 
+#[cfg(test)]
+thread_local! {
+    static BUILD_CELLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Each distinct build key's first and last lane; `next` chains the rest.
 enum Index {
     Semantic(Semantic),
@@ -202,6 +207,8 @@ impl<'a> HashJoinBuild<'a> {
                 check_lane_controls(controls, lane)?;
                 build_probe(lane)?;
                 check_lane_controls(controls, lane.saturating_add(1))?;
+                #[cfg(test)]
+                BUILD_CELLS.with(|count| count.set(count.get() + 1));
                 if let Some(key) = integer_key(right.cell(right_key, lane)?) {
                     build_rows += 1;
                     map.entry(key)

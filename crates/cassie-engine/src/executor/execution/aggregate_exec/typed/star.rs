@@ -869,38 +869,9 @@ fn load(
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Dimension {
-        batch: concat(env, &schema, &parts)?,
+        batch: TypedBatch::concat_dimension(env.controls, &schema, &parts)?,
         _input: input,
     })
-}
-
-fn concat(
-    env: &SourceExecutionEnv<'_>,
-    schema: &[(ColumnName, DataType)],
-    parts: &[TypedBatch],
-) -> Result<TypedBatch, QueryError> {
-    let rows = parts.iter().map(TypedBatch::len).sum::<usize>();
-    let mut scratch = env
-        .controls
-        .reserve_query_memory(mul(mul(rows, schema.len())?, size_of::<Value>())?)?;
-    let mut columns = vec![Vec::with_capacity(rows); schema.len()];
-    let mut lane = 0_usize;
-    for part in parts {
-        let positions = schema
-            .iter()
-            .map(|(name, _)| part.column_index(name).ok_or_else(missing_key))
-            .collect::<Result<Vec<_>, _>>()?;
-        for part_lane in 0..part.len() {
-            env.controls.check_interruption_at(lane)?;
-            lane += 1;
-            for (column, position) in columns.iter_mut().zip(&positions) {
-                let value = part.cell(*position, part_lane)?.to_owned();
-                scratch.try_grow(value_clone_bytes(&value)?)?;
-                column.push(value);
-            }
-        }
-    }
-    TypedBatch::from_columns(env.controls, schema, &columns, rows, None)
 }
 
 fn conjunction(terms: &[Expr]) -> Option<Expr> {

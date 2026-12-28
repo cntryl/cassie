@@ -57,6 +57,38 @@ pub(super) fn answer(
     (rows, cassie.runtime.snapshot().joins.executions - before)
 }
 
+/// Refs #1875
+#[test]
+fn should_assemble_only_qualified_journals_across_the_page_boundary() {
+    // Arrange
+    use crate::executor::typed_batch::dimension::take_materialized;
+
+    let (cassie, session) = ledger();
+    let rows = (14..=266)
+        .map(|id| format!("({id}, DATE '2025-08-01', NULL)"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    cassie
+        .execute_sql(
+            &session,
+            &format!("INSERT INTO journals VALUES {rows}"),
+            vec![],
+        )
+        .expect("257 journals");
+    let sql = "SELECT SUM(CASE WHEN j.activity = 'operating' THEN p.credit ELSE 0 END), COUNT(*) \
+        FROM postings p JOIN journals j ON j.id = p.journal_id \
+        WHERE j.posted_on < DATE '2025-10-01'";
+    take_materialized();
+
+    // Act
+    let (rows, joins) = answer(&cassie, &session, sql);
+
+    // Assert
+    assert_eq!(rows, [vec![Value::Int64(500), Value::Int64(7)]]);
+    assert_eq!(joins, 0);
+    assert_eq!(take_materialized(), 0);
+}
+
 #[test]
 fn should_fold_a_ledger_report_through_filtered_dimensions_without_row_joins() {
     // Arrange

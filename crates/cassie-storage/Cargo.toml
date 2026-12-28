@@ -46,6 +46,10 @@ workspace = true
 cassie-catalog.workspace = true
 cassie-bench-support.workspace = true
 
+[[example]]
+name = "sqrzl_scratch"
+required-features = ["sqrzl-scratch-probe"]
+
 [[bench]]
 name = "tier1_hotpath_row_codec"
 harness = false

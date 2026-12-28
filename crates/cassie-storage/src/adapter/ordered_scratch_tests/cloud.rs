@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use cntryl_midge::{CloudObjectLayout, OpenOptions};
 use serde_json::json;
@@ -13,12 +13,11 @@ use super::{
     assert_sorted_rows, durable_state, seed_durable_row, write_sort_rows, Midge, ScratchDirectory,
     WritePolicy, HANG_GUARD, SORT_LIMITS,
 };
+use crate::adapter::ordered_scratch_fixture::{
+    metadata_publications, wait_for_opening_publications, OPENING_PUBLICATIONS,
+};
 
 const PROVIDER_DIRECTORY: &str = "cloud_store";
-
-/// How often opening the seeded store publishes its metadata. The last
-/// publication runs in the background and can end after the open returns.
-const OPENING_PUBLICATIONS: u64 = 4;
 
 #[test]
 fn should_keep_cloud_provider_objects_unchanged_during_local_scratch() {
@@ -118,33 +117,6 @@ fn close_cloud(store: &mut Midge) {
         .engine
         .shutdown(HANG_GUARD)
         .expect("stop cloud fixture");
-}
-
-/// Metadata publications to the provider that have finished since the open.
-fn metadata_publications(store: &Midge) -> u64 {
-    store
-        .engine
-        .metrics()
-        .get_runtime_metrics_with_timeout(HANG_GUARD)
-        .expect("read Midge runtime metrics")
-        .latency
-        .cloud_metadata_mirror
-        .count
-}
-
-fn wait_for_opening_publications(store: &Midge) {
-    let begin = Instant::now();
-    loop {
-        let finished = metadata_publications(store);
-        if finished >= OPENING_PUBLICATIONS {
-            return;
-        }
-        assert!(
-            begin.elapsed() < HANG_GUARD,
-            "opening published metadata {finished} times, not {OPENING_PUBLICATIONS}"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
 }
 
 fn scratch_disk_bytes(store: &Midge) -> u64 {

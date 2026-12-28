@@ -587,6 +587,7 @@ pub(super) fn native_value_with_date_literals<'a>(
 
 /// One non-logical binary operator over two evaluated operands.
 /// What [`TypedBatch::visit_integer_chunks`] hands its visitor.
+#[derive(Clone, Copy)]
 pub(crate) enum ChunkVisit<'a> {
     /// The values a chunk answered, with `valid` false for a NULL.
     Chunk {

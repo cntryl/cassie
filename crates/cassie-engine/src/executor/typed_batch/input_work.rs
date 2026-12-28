@@ -25,7 +25,7 @@ pub(super) fn record(update: impl FnOnce(&mut Work)) {
 }
 
 pub(crate) fn take() -> Work {
-    WORK.with(|slot| slot.take())
+    WORK.with(Cell::take)
 }
 
 pub(crate) fn record_fold() {

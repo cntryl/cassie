@@ -11,8 +11,12 @@ use super::{
 };
 
 #[cfg(feature = "storage-test-hooks")]
+type StalePublicationHook = (String, bool, Box<dyn FnOnce()>);
+
+#[cfg(feature = "storage-test-hooks")]
 thread_local! {
     static REPLAYABLE_PUBLICATION_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    static STALE_PUBLICATION_HOOK: std::cell::RefCell<Option<StalePublicationHook>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The stored hashes that a rebuild replaces.
@@ -59,6 +63,36 @@ impl Midge {
     #[doc(hidden)]
     pub fn set_replayable_hash_publication_hook_for_test(&self, hook: Box<dyn FnOnce()>) {
         REPLAYABLE_PUBLICATION_HOOK.with(|slot| slot.replace(Some(hook)));
+    }
+
+    /// Installs a one-shot test hook around the named stale publication.
+    #[cfg(feature = "storage-test-hooks")]
+    #[doc(hidden)]
+    pub fn set_stale_hash_publication_hook_for_test(
+        &self,
+        collection: String,
+        after_commit: bool,
+        hook: Box<dyn FnOnce()>,
+    ) {
+        STALE_PUBLICATION_HOOK.with(|slot| slot.replace(Some((collection, after_commit, hook))));
+    }
+
+    /// Reads physical root presence without hiding it behind maintenance debt.
+    #[cfg(feature = "storage-test-hooks")]
+    #[doc(hidden)]
+    /// # Errors
+    /// Returns an error when the storage snapshot or root cannot be read.
+    pub fn stored_hash_root_for_test(
+        &self,
+        collection: &str,
+    ) -> Result<Option<RootHashRecord>, CassieError> {
+        let tx = self.begin_data_readonly_tx_for(collection)?;
+        tx.get(&Self::root_hash_key(collection))
+            .map_err(CassieError::from)?
+            .map(|raw| {
+                serde_json::from_slice(&raw).map_err(|error| CassieError::Parse(error.to_string()))
+            })
+            .transpose()
     }
 
     pub(super) fn update_projection_hash_metadata(
@@ -207,7 +241,7 @@ impl Midge {
             Some(_) => {
                 return Err(HashRefreshError::PreserveDebt(CassieError::Execution(
                     "projection generation changed before hash publication".to_owned(),
-                )))
+                )));
             }
         };
         let publish = || -> Result<(), CassieError> {
@@ -235,8 +269,17 @@ impl Midge {
                     hook();
                 }
             });
+            #[cfg(feature = "storage-test-hooks")]
+            if stale {
+                run_stale_publication_hook(collection, false);
+            }
             tx.commit(self.write_options_buffered())
-                .map_err(CassieError::from)
+                .map_err(CassieError::from)?;
+            #[cfg(feature = "storage-test-hooks")]
+            if stale {
+                run_stale_publication_hook(collection, true);
+            }
+            Ok(())
         };
         publish().map_err(|error| {
             if matches!(cleanup, HashDebtCleanup::Unmatched)
@@ -291,12 +334,12 @@ impl Midge {
         let metadata_key = Self::projection_key(collection);
         let raw_metadata = tx.get(&metadata_key).map_err(CassieError::from)?;
         let metadata = Self::load_projection_metadata_from_tx(tx, collection)?;
-        if let Some(expected) = retire_against_count {
-            if metadata.as_ref().map(|meta| meta.hashes.rows.row_count) != Some(expected) {
-                return Err(CassieError::Execution(
-                    "published row count changed before stale hash publication".to_owned(),
-                ));
-            }
+        if retire_against_count.is_some_and(|expected| {
+            metadata.as_ref().map(|meta| meta.hashes.rows.row_count) != Some(expected)
+        }) {
+            return Err(CassieError::Execution(
+                "published row count changed before stale hash publication".to_owned(),
+            ));
         }
         let metadata =
             metadata.unwrap_or_else(|| ProjectionMeta::new(collection, row_schema.schema_version));
@@ -306,5 +349,23 @@ impl Midge {
         tx.assert_value(Self::root_hash_key(collection), None)
             .map_err(CassieError::from)?;
         Ok(metadata)
+    }
+}
+
+#[cfg(feature = "storage-test-hooks")]
+fn run_stale_publication_hook(collection: &str, after_commit: bool) {
+    let hook = STALE_PUBLICATION_HOOK.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot
+            .as_ref()
+            .is_some_and(|(target, after, _)| target == collection && *after == after_commit)
+        {
+            slot.take().map(|(_, _, hook)| hook)
+        } else {
+            None
+        }
+    });
+    if let Some(hook) = hook {
+        hook();
     }
 }

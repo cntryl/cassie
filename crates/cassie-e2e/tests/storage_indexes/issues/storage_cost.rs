@@ -149,8 +149,10 @@ fn should_publish_owned_stale_hashes_in_one_commit_per_table() {
 
     for with_checkpoint in [false, true] {
         // Arrange
-        let path = data_path("owned-stale-commits");
-        let store = Store::local(&path);
+        let path = PathBuf::from(crate::support_sql::data_dir("owned-stale-commits"));
+        let store = Store::opened(
+            Cassie::new_local_with_data_dir_and_config(&path, config()).expect("open local Cassie"),
+        );
         store.run("CREATE TABLE growing (id INT PRIMARY KEY)");
         store.run("INSERT INTO growing SELECT x FROM generate_series(1, 512) AS s(x)");
         let write = if with_checkpoint {

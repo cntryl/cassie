@@ -2,6 +2,8 @@
 
 use std::io::Write;
 
+use cassie_storage::adapter::Midge;
+
 use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
 
@@ -25,6 +27,20 @@ fn open(path: &std::path::Path) -> Cassie {
 /// expires, so opening is retried for a bounded time; this waits on an external
 /// expiry, not on a scheduling race.
 fn open_after_kill(path: &std::path::Path) -> Cassie {
+    start_midge(reopen_midge_after_kill(path))
+}
+
+fn start_midge(midge: Midge) -> Cassie {
+    let cassie = Cassie::new_with_midge_and_config(
+        std::sync::Arc::new(midge),
+        CassieRuntimeConfig::default(),
+    )
+    .unwrap();
+    cassie.startup().unwrap();
+    cassie
+}
+
+fn reopen_midge_after_kill(path: &std::path::Path) -> Midge {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let config = CassieRuntimeConfig::default();
@@ -34,12 +50,7 @@ fn open_after_kill(path: &std::path::Path) -> Cassie {
             LEASE,
         );
         match midge {
-            Ok(midge) => {
-                let cassie =
-                    Cassie::new_with_midge_and_config(std::sync::Arc::new(midge), config).unwrap();
-                cassie.startup().unwrap();
-                return cassie;
-            }
+            Ok(midge) => return midge,
             Err(error) if std::time::Instant::now() < deadline => {
                 let message = error.to_string();
                 assert!(message.contains("Writer lease held"));
@@ -180,6 +191,7 @@ const KILL_MODE: &str = "CASSIE_TEST_KILL_CHILD_MODE";
 const KILL_METADATA_FAILURE: &str = "CASSIE_TEST_KILL_METADATA_FAILURE";
 const KILL_STALE_BOUNDARY: &str = "CASSIE_TEST_KILL_STALE_BOUNDARY";
 const STALE_PRECOMMIT_MARKER: &str = "cassie-restart-child-before-stale-publication";
+const STALE_POSTCOMMIT_MARKER: &str = "cassie-restart-child-after-stale-publication";
 const COMMITTED_MARKER: &str = "cassie-restart-child-commit-acknowledged";
 const KILL_CHILD: &str =
     "app::projection_sql_restart_tests::should_commit_then_abort_as_the_kill_child";
@@ -215,10 +227,10 @@ fn commit_in_a_child_with_failure_that_aborts(
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(output.status.signal(), Some(6), "child did not abort");
     }
-    let marker = if stale_boundary == "before" {
-        STALE_PRECOMMIT_MARKER
-    } else {
-        COMMITTED_MARKER
+    let marker = match stale_boundary {
+        "before" => STALE_PRECOMMIT_MARKER,
+        "after" => STALE_POSTCOMMIT_MARKER,
+        _ => COMMITTED_MARKER,
     };
     assert!(
         String::from_utf8_lossy(&output.stderr).contains(marker),
@@ -254,12 +266,26 @@ fn should_commit_then_abort_as_the_kill_child() {
     } else {
         stage_stale_event(&cassie, &session);
     }
-    if stale_boundary == "before" {
-        cassie
-            .midge
-            .set_replayable_hash_publication_hook_for_test(Box::new(|| {
+    if !stale_boundary.is_empty() {
+        let after_commit = stale_boundary == "after";
+        let collection = cassie.midge.canonical_collection_name("restart_data");
+        let midge = std::sync::Arc::clone(&cassie.midge);
+        cassie.midge.set_stale_hash_publication_hook_for_test(
+            collection.clone(),
+            after_commit,
+            Box::new(move || {
+                let prefix = read_stale_event_prefix(&midge, &collection);
+                assert_eq!((prefix.rows, prefix.checkpoints), (513, 1));
+                assert_stale_event_prefix(prefix, &stale_boundary);
+                if after_commit {
+                    // Make the exact completed prefix recoverable without
+                    // depending on the buffered WAL scheduler.
+                    midge.flush_data_family_for_collection(&collection).unwrap();
+                    abort_at_marker(STALE_POSTCOMMIT_MARKER);
+                }
                 abort_at_marker(STALE_PRECOMMIT_MARKER);
-            }));
+            }),
+        );
     }
     let metadata_failure = std::env::var(KILL_METADATA_FAILURE).as_deref() == Ok("1");
     if metadata_failure {
@@ -442,8 +468,8 @@ fn should_reconcile_owned_stale_hashes_across_terminal_process_loss() {
         let cassie = open(&path);
         let session = cassie.create_session("projector", None);
         run(&cassie, &session, "CREATE TABLE restart_data (value INT)");
-        // Maintenance visits tables in name order, so the one-shot
-        // prepublication hook stops the growing table before the checkpoint.
+        // Maintenance visits tables in name order. The named growing
+        // table hook fires before the checkpoint's eager hash publication.
         run(
             &cassie,
             &session,
@@ -460,26 +486,24 @@ fn should_reconcile_owned_stale_hashes_across_terminal_process_loss() {
 
         // Act
         commit_in_a_child_with_failure_that_aborts(&path, "replayable", false, boundary);
-        let recovered = open_after_kill(&path);
+        let midge = reopen_midge_after_kill(&path);
+        let collection = midge.canonical_collection_name("restart_data");
+        let durable = read_stale_event_prefix(&midge, &collection);
+        let recovered = start_midge(midge);
         let session = recovered.create_session("projector", None);
-        let recovered_rows = count(&recovered, &session, "restart_data");
         let recovered_checkpoint = count(&recovered, &session, "restart_z_checkpoint");
         if recovered_checkpoint == 0 {
             stage_stale_event(&recovered, &session);
             run(&recovered, &session, "COMMIT");
         }
-        let collection = recovered.midge.canonical_collection_name("restart_data");
         let manifest = recovered
             .midge
             .projection_manifest_snapshot(&collection, false)
             .unwrap();
 
         // Assert
-        assert!(
-            (recovered_rows == 512 && recovered_checkpoint == 0)
-                || (recovered_rows == 513 && recovered_checkpoint == 1),
-            "{boundary}: rows={recovered_rows} checkpoint={recovered_checkpoint}"
-        );
+        assert_eq!(recovered_checkpoint, durable.checkpoints);
+        assert_stale_event_prefix(durable, boundary);
         let event = recovered
             .execute_sql(
                 &session,
@@ -506,5 +530,65 @@ fn should_reconcile_owned_stale_hashes_across_terminal_process_loss() {
         recovered.shutdown();
         drop(recovered);
         std::fs::remove_dir_all(path).unwrap();
+    }
+}
+
+struct StaleEventPrefix {
+    rows: usize,
+    checkpoints: usize,
+    debt: bool,
+    root: Option<u64>,
+    state: crate::catalog::ProjectionVerificationState,
+    published_rows: u64,
+}
+
+fn read_stale_event_prefix(midge: &Midge, collection: &str) -> StaleEventPrefix {
+    let checkpoint = midge.canonical_collection_name("restart_z_checkpoint");
+    let metadata = midge.projection_metadata(collection).unwrap().unwrap();
+    let debt = midge
+        .maintenance_debt_for(collection, "projection_hash")
+        .unwrap();
+    if let Some(debt) = &debt {
+        assert_eq!(debt.collection, collection);
+        assert_eq!(debt.artifact, "projection_hash");
+        assert_eq!(
+            debt.target_generation,
+            midge.collection_generation(collection).unwrap()
+        );
+    }
+    StaleEventPrefix {
+        rows: midge.scan_documents(collection).unwrap().len(),
+        checkpoints: midge.scan_documents(&checkpoint).unwrap().len(),
+        debt: debt.is_some(),
+        root: midge
+            .stored_hash_root_for_test(collection)
+            .unwrap()
+            .map(|root| root.row_count),
+        state: metadata.hashes.root.state,
+        published_rows: metadata.hashes.root.row_count,
+    }
+}
+
+fn assert_stale_event_prefix(prefix: StaleEventPrefix, boundary: &str) {
+    use crate::catalog::ProjectionVerificationState::{Current, Stale};
+
+    match (prefix.rows, prefix.checkpoints, prefix.debt) {
+        (512, 0, false) if boundary == "before" => {
+            assert_eq!(prefix.root, Some(512));
+            assert_eq!(prefix.state, Current);
+            assert_eq!(prefix.published_rows, 512);
+        }
+        (513, 1, true) if boundary == "before" => {
+            assert_eq!(prefix.root, None);
+            assert_eq!(prefix.state, Current);
+            assert_eq!(prefix.published_rows, 512);
+        }
+        (513, 1, false) => {
+            assert_eq!(boundary, "after");
+            assert_eq!(prefix.root, None);
+            assert_eq!(prefix.state, Stale);
+            assert_eq!(prefix.published_rows, 513);
+        }
+        state => panic!("{boundary}: invalid recovered row/checkpoint/debt state {state:?}"),
     }
 }

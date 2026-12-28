@@ -538,6 +538,20 @@ mod tests {
         }
     }
 
+    /// Refs #2046.
+    #[test]
+    fn should_reject_impossible_posting_count_before_computing_allocation() {
+        // Arrange
+        let mut bytes = POSTINGS_MAGIC.to_vec();
+        write_varint(u64::MAX, &mut bytes);
+
+        // Act
+        let outcome = posting_decode_bytes(&bytes);
+
+        // Assert
+        assert!(matches!(outcome, Err(CassieError::Parse(_))));
+    }
+
     #[test]
     fn should_encode_current_version_fulltext_metadata() {
         // Arrange

@@ -98,6 +98,14 @@ That version belongs to the tables a statement reads, followed through views, jo
 
 Cached query plans outlive writes. Rows change which plan is cheapest, not whether a plan is right, so a plan records the row count and sample generation that its estimates used for each table in its `FROM` clause. Both the in-process and the stored plan cache reuse it until one of those tables gains or loses more than 50 rows plus a tenth of its planned row count, or its statistics are built again. Startup builds statistics again for a table written since they were last built, so its stored plans are made again from the new samples. Schema, role, feedback and settings changes invalidate plans as before.
 
+For #1871, the planner follows live FROM subqueries, set branches and CTE
+definitions when recording dependencies. It uses the existing scope and
+reachability rules, excludes unused SELECT definitions and resolves physical
+relations independently of aliases. The estimate algorithm and change
+threshold stay the same. The compiled-plan cache key advances to 39 so older
+stored plans with incomplete dependency lists are rebuilt. The persisted
+plan representation stays the same.
+
 When SQL execution-result caching is disabled, a cacheable statement still
 prepares its normal plan-cache identity and checks the request controls.
 It skips the separate execution-result key and its query-memory admission.

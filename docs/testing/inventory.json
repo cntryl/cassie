@@ -74,8 +74,8 @@
     ],
     "files": 2307,
     "rust_files": 2275,
-    "rust_test_declarations": 15378,
-    "registered_rust_instances": 15386,
+    "rust_test_declarations": 15381,
+    "registered_rust_instances": 15389,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -271466,8 +271466,8 @@
       "id": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs::should_apply_limit_while_iterating_scalar_index_entries",
       "name": "should_apply_limit_while_iterating_scalar_index_entries",
       "current_file": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs",
-      "line": 59,
-      "end_line": 91,
+      "line": 64,
+      "end_line": 96,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -271497,8 +271497,8 @@
       "id": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs::should_reject_scalar_index_hit_before_retaining_it_given_low_memory",
       "name": "should_reject_scalar_index_hit_before_retaining_it_given_low_memory",
       "current_file": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs",
-      "line": 94,
-      "end_line": 162,
+      "line": 99,
+      "end_line": 167,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -271528,8 +271528,8 @@
       "id": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs::should_cancel_at_a_deterministic_scalar_index_entry_without_leaking_reservations",
       "name": "should_cancel_at_a_deterministic_scalar_index_entry_without_leaking_reservations",
       "current_file": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs",
-      "line": 165,
-      "end_line": 195,
+      "line": 170,
+      "end_line": 200,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -271559,8 +271559,8 @@
       "id": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs::should_bound_mixed_direction_index_queries_given_a_finite_window",
       "name": "should_bound_mixed_direction_index_queries_given_a_finite_window",
       "current_file": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs",
-      "line": 198,
-      "end_line": 271,
+      "line": 203,
+      "end_line": 276,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -271569,6 +271569,68 @@
         {
           "suite": "sql_queries",
           "name": "scalar_index_resource_controls::should_bound_mixed_direction_index_queries_given_a_finite_window"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "resources",
+        "directory": "tests/query_scan_controls/resources",
+        "file": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs::should_cancel_a_primary_key_probe_with_residuals_before_reading_rows",
+      "name": "should_cancel_a_primary_key_probe_with_residuals_before_reading_rows",
+      "current_file": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs",
+      "line": 295,
+      "end_line": 357,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "scalar_index_resource_controls::should_cancel_a_primary_key_probe_with_residuals_before_reading_rows"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "resources",
+        "directory": "tests/query_scan_controls/resources",
+        "file": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs::should_release_a_named_primary_key_candidate_refused_under_memory_pressure",
+      "name": "should_release_a_named_primary_key_candidate_refused_under_memory_pressure",
+      "current_file": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs",
+      "line": 361,
+      "end_line": 440,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "scalar_index_resource_controls::should_release_a_named_primary_key_candidate_refused_under_memory_pressure"
         }
       ],
       "attributes": [
@@ -455112,6 +455174,37 @@
       }
     },
     {
+      "id": "tests/storage_indexes/read_paths/ordered_cursor.rs::should_keep_timestamp_cast_cursor_work_bounded",
+      "name": "should_keep_timestamp_cast_cursor_work_bounded",
+      "current_file": "tests/storage_indexes/read_paths/ordered_cursor.rs",
+      "line": 485,
+      "end_line": 517,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "ordered_cursor::should_keep_timestamp_cast_cursor_work_bounded"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "read_paths",
+        "directory": "tests/storage_indexes/read_paths",
+        "file": "tests/storage_indexes/read_paths/ordered_cursor.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs::should_preserve_constant_expression_bounds_after_scalar_index_creation",
       "name": "should_preserve_constant_expression_bounds_after_scalar_index_creation",
       "current_file": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs",
@@ -497293,9 +497386,9 @@
       "current_file": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 271,
-      "sha256": "5c37ffe9db4717f9e08d92ba55164f61afab314e65701ec5fdd46f5e97c17b76",
-      "test_declarations": 4,
+      "lines": 440,
+      "sha256": "849b5e0ea2c6510d81ab73f8d9d73a7cb9d5ee247ca6479b88dd81216cef777b",
+      "test_declarations": 6,
       "registered_suites": [
         "sql_queries"
       ],
@@ -508348,9 +508441,9 @@
       "current_file": "tests/storage_indexes/read_paths/ordered_cursor.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 481,
-      "sha256": "7f0c37896fe235fda2801b28151ad0477edb9454910932904efb98f515203656",
-      "test_declarations": 12,
+      "lines": 517,
+      "sha256": "6a9fe1ca81deccf010c50ce884264a3eca896bafefc99b9d3893ad6d09780b00",
+      "test_declarations": 13,
       "registered_suites": [
         "storage_indexes"
       ],

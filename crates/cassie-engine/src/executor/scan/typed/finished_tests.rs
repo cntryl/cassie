@@ -67,7 +67,10 @@ fn should_reuse_a_finished_heap_input_given_two_complete_scans_when_reading_agai
     let restored = read("n", 256);
     let other = read("id", 256);
     cassie.execute_sql(&session, "UPDATE facts SET n = 11 WHERE id = 1", vec![]).unwrap();
-    let changed = read("n", 256);
+    // At exactly one page, the cursor needs a separate EOF read.
+    let changed = read("n", 2);
+    let exact_fill = read("n", 2);
+    let exact_warm = read("n", 2);
 
     // Assert
     let original = vec![Value::Int64(9), Value::Int64(4)];
@@ -87,6 +90,10 @@ fn should_reuse_a_finished_heap_input_given_two_complete_scans_when_reading_agai
     assert_eq!(restored.1["hits"], 2);
     assert_eq!(other.1["hits"], 2);
     assert_eq!(changed.1["hits"], 2);
+    assert_eq!(exact_fill.0, changed.0);
+    assert_eq!(exact_warm.0, changed.0);
+    assert_eq!(exact_fill.1["hits"], 2);
+    assert_eq!(exact_warm.1["hits"], 3);
     assert!(filled.1["retained_bytes"].as_u64().unwrap() > 0);
     assert!(cold.1["retained_bytes"].as_u64().unwrap()
         < filled.1["retained_bytes"].as_u64().unwrap());

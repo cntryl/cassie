@@ -26,7 +26,10 @@ impl Source<'_> {
 struct SourceFrame<'a> {
     source: Source<'a>,
     position: Position,
-    remaining_depth: usize,
+    // Depth is capped at 128. The remaining byte interval fits in the
+    // same space as the former usize depth without growing the frame.
+    remaining_depth: u8,
+    until_check: u16,
     #[cfg(any(test, feature = "test-hooks"))]
     row_bytes: bool,
 }
@@ -41,6 +44,7 @@ impl<'a> SourceFrame<'a> {
                 column: 0,
             },
             remaining_depth: 128,
+            until_check: 0,
             #[cfg(any(test, feature = "test-hooks"))]
             row_bytes: false,
         }
@@ -51,13 +55,26 @@ impl<'a> SourceFrame<'a> {
         controls: &QueryExecutionControls,
         action: impl FnOnce(&mut Cursor<'cursor>) -> Result<T, CursorError>,
     ) -> Result<T, CursorError> {
-        let mut cursor = Cursor::restore_validated(self.source.bytes(), self.position, controls);
+        controls
+            .check_canceled()
+            .map_err(CursorError::Interrupted)?;
+        let mut cursor = Cursor::resume_source(
+            self.source.bytes(),
+            self.position,
+            controls,
+            self.until_check,
+        );
         #[cfg(any(test, feature = "test-hooks"))]
         if self.row_bytes {
             cursor.enable_row_bytes();
         }
         let result = action(&mut cursor);
         self.position = cursor.position();
+        self.until_check = if result.is_ok() {
+            cursor.bytes_until_check()
+        } else {
+            0
+        };
         result
     }
 }
@@ -193,6 +210,10 @@ impl<'a> SourceStack<'a> {
         }
         let frame = self.frames.take(self.length - 1).expect("active source");
         self.length -= 1;
+        self.frames
+            .get_mut(self.length - 1)
+            .expect("parent source")
+            .until_check = 0;
         drop(frame);
         Ok(())
     }
@@ -211,14 +232,14 @@ impl SourceStack<'_> {
             .position
     }
 
-    fn test_set_remaining(&mut self, remaining: usize) {
+    fn test_set_remaining(&mut self, remaining: u8) {
         self.frames
             .get_mut(self.length - 1)
             .expect("active source")
             .remaining_depth = remaining;
     }
 
-    fn test_remaining(&self) -> usize {
+    fn test_remaining(&self) -> u8 {
         self.frames
             .get(self.length - 1)
             .expect("active source")

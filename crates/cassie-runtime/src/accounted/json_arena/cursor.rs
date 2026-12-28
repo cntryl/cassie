@@ -164,6 +164,24 @@ impl<'a> Cursor<'a> {
         }
     }
 
+    // Only SourceFrame may continue an already checked span. A caller
+    // restoring an independent position must use restore_validated instead.
+    pub(super) fn resume_source(
+        source: &'a [u8],
+        position: Position,
+        controls: &QueryExecutionControls,
+        until_check: u16,
+    ) -> Self {
+        let mut cursor = Self::restore_validated(source, position, controls);
+        cursor.next_check_offset = position.offset.saturating_add(usize::from(until_check));
+        cursor
+    }
+
+    pub(super) fn bytes_until_check(&self) -> u16 {
+        u16::try_from(self.next_check_offset.saturating_sub(self.position.offset))
+            .expect("JSON checkpoint distance is at most one block")
+    }
+
     pub(super) fn position(&self) -> Position {
         self.position
     }

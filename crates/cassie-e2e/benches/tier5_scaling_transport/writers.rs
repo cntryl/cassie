@@ -364,6 +364,7 @@ async fn measure(
         .map(|index| Writer::new(index, layout, &tables, repeat))
         .collect();
     let before = cassie.runtime().snapshot();
+    let initial_epoch = cassie.midge.data_epoch().expect("initial data epoch");
     assert_eq!(before.pgwire.simple_queries_total, 0);
     assert_eq!(before.pgwire.query_worker_admission.immediate_grants, 0);
     assert_eq!(before.pgwire.query_worker_admission.queued_grants, 0);
@@ -405,12 +406,21 @@ async fn measure(
     let expected = expected_rows(&writers, &tables);
     let sums = verify(&cassie, &tables, &expected);
     assert_eq!(sums.iter().sum::<u64>(), updates);
+    // One successful autocommit UPDATE advances the data epoch exactly once.
+    // Read it outside the timed window and verify it again after reopening.
+    let final_epoch = cassie.midge.data_epoch().expect("committed data epoch");
+    assert_eq!(final_epoch, initial_epoch + updates);
     cassie.shutdown();
     drop(cassie);
     let reopened = open(&path, config);
     let recovered = verify(&reopened, &tables, &expected);
     assert_eq!(sums, recovered);
+    let recovered_epoch = reopened.midge.data_epoch().expect("recovered data epoch");
+    assert_eq!(recovered_epoch, final_epoch);
     reopened.shutdown();
+    report["initial_data_epoch"] = json!(initial_epoch);
+    report["committed_data_epoch"] = json!(final_epoch);
+    report["reopened_data_epoch"] = json!(recovered_epoch);
     report["table_sums"] = json!(sums);
     report["reopened_table_sums"] = json!(recovered);
     report

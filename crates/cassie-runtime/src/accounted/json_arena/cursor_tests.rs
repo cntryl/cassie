@@ -208,3 +208,83 @@ fn should_cancel_after_a_real_binary_utf8_validation_chunk() {
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+/// Refs #2421.
+#[test]
+fn should_read_the_deadline_by_block_when_parsing_stored_json_whitespace() {
+    use super::super::parse_value;
+
+    // Arrange
+    let controls = QueryExecutionControls::from_limits(
+        ExecutionSettings {
+            query_timeout_ms: 30_000,
+            ..ExecutionSettings::default()
+        },
+        Instant::now(),
+    );
+    let source = format!("{}null", " ".repeat(4 * 1024));
+    let before = QueryExecutionControls::deadline_reads();
+
+    // Act
+    let result = parse_value(source.as_bytes(), &controls);
+    let reads = QueryExecutionControls::deadline_reads() - before;
+
+    // Assert
+    assert!(result.is_ok());
+    assert!(reads > 0 && reads <= 128, "observed {reads} deadline reads");
+    drop(result);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+/// Refs #2421.
+#[test]
+fn should_stop_cursor_at_the_next_block_after_cancellation() {
+    // Arrange
+    let cancellation = QueryCancellationHandle::new();
+    let controls = QueryExecutionControls::with_cancellation(
+        ExecutionSettings::default(),
+        Instant::now(),
+        cancellation.clone(),
+    );
+    let source = "x".repeat(1025);
+    let mut cursor = Cursor::from_str(&source, &controls);
+    assert_eq!(cursor.next().expect("first byte"), Some(b'x'));
+
+    // Act
+    cancellation.cancel();
+    for _ in 1..1024 {
+        assert_eq!(cursor.next().expect("rest of first block"), Some(b'x'));
+    }
+    let stopped = cursor.next();
+
+    // Assert
+    assert!(matches!(
+        stopped,
+        Err(CursorError::Interrupted(CassieError::QueryCanceled))
+    ));
+    assert_eq!(cursor.position().offset, 1024);
+}
+
+/// Refs #2421.
+#[test]
+fn should_stop_cursor_at_the_next_block_after_the_deadline() {
+    // Arrange
+    let controls = controls();
+    let source = "x".repeat(1025);
+    let mut cursor = Cursor::from_str(&source, &controls);
+    assert_eq!(cursor.next().expect("first byte"), Some(b'x'));
+
+    // Act
+    cursor.controls.deadline = Some(Instant::now());
+    for _ in 1..1024 {
+        assert_eq!(cursor.next().expect("rest of first block"), Some(b'x'));
+    }
+    let stopped = cursor.next();
+
+    // Assert
+    assert!(matches!(
+        stopped,
+        Err(CursorError::Interrupted(CassieError::DeadlineExceeded))
+    ));
+    assert_eq!(cursor.position().offset, 1024);
+}

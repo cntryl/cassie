@@ -23,7 +23,10 @@ pub enum TypedDecline {
 const REASONS: [(&str, TypedDecline); 6] = [
     ("memory_floor", TypedDecline::MemoryFloor),
     ("unsupported_source", TypedDecline::UnsupportedSource),
-    ("unsupported_projection", TypedDecline::UnsupportedProjection),
+    (
+        "unsupported_projection",
+        TypedDecline::UnsupportedProjection,
+    ),
     ("unsupported_predicate", TypedDecline::UnsupportedPredicate),
     ("unsupported_distinct", TypedDecline::UnsupportedDistinct),
     ("unavailable_transport", TypedDecline::UnavailableTransport),
@@ -85,10 +88,15 @@ impl Snapshot {
     }
 
     pub(super) fn reason(self) -> Option<&'static str> {
-        let mut reasons = REASONS.into_iter()
+        let mut reasons = REASONS
+            .into_iter()
             .filter(|(_, reason)| self.declines[*reason as usize] != 0);
         let (first, _) = reasons.next()?;
-        Some(if reasons.next().is_some() { "mixed" } else { first })
+        Some(if reasons.next().is_some() {
+            "mixed"
+        } else {
+            first
+        })
     }
 }
 

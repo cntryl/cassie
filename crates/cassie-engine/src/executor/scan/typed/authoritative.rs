@@ -128,7 +128,9 @@ impl AuthoritativeSource {
             return self.lane_batch(cassie, schema, batch, controls).map(Some);
         }
         if self.current.is_none() && !self.staged.has_pending() {
-            controls.statement_work().record_source_page(SourceReadKind::ColumnScan, 0);
+            controls
+                .statement_work()
+                .record_source_page(SourceReadKind::ColumnScan, 0);
             return Ok(None);
         }
         self.merged_batch(cassie, schema, limit, controls)
@@ -223,8 +225,12 @@ impl AuthoritativeSource {
         cassie
             .runtime
             .record_statement_storage_access(controls, "data", false, true);
-        controls.statement_work().record_source_page(SourceReadKind::ColumnScan, rows);
-        controls.statement_work().record_typed_transport(TypedTransport::Column);
+        controls
+            .statement_work()
+            .record_source_page(SourceReadKind::ColumnScan, rows);
+        controls
+            .statement_work()
+            .record_typed_transport(TypedTransport::Column);
         profile_batch(
             "authoritative-merged",
             &batch,
@@ -312,10 +318,14 @@ pub(super) fn lane_batch(
     cassie
         .runtime
         .record_statement_storage_access(controls, "data", false, true);
-    controls.statement_work().record_source_page(SourceReadKind::ColumnScan, rows);
-        controls.statement_work().record_typed_transport(TypedTransport::Column);
-        profile_batch(
-            "authoritative",
+    controls
+        .statement_work()
+        .record_source_page(SourceReadKind::ColumnScan, rows);
+    controls
+        .statement_work()
+        .record_typed_transport(TypedTransport::Column);
+    profile_batch(
+        "authoritative",
         &batch,
         ProfileLanes {
             values: rows.saturating_mul(schema.len()),

@@ -31,11 +31,14 @@ fn should_reuse_a_finished_heap_input_given_two_complete_scans_when_reading_agai
             .expect("capture the statement snapshot");
         let captured = controls.with_statement_read(Some(owner));
         let read_scope = StatementReadScope::enter(captured.statement_read());
-        let overlay = SessionReadScope::enter(
-            captured.statement_read().and_then(|owner| owner.overlay()),
-        );
+        let overlay =
+            SessionReadScope::enter(captured.statement_read().and_then(|owner| owner.overlay()));
         let mut stream = TypedScanStream::open(
-            &cassie, Some(&session), "facts", &[column.to_owned()], &captured,
+            &cassie,
+            Some(&session),
+            "facts",
+            &[column.to_owned()],
+            &captured,
         )
         .expect("open")
         .expect("typed scan");
@@ -61,12 +64,16 @@ fn should_reuse_a_finished_heap_input_given_two_complete_scans_when_reading_agai
     let warm = read("n", 256);
     let narrow = read("n", 1);
     cassie.execute_sql(&session, "BEGIN", vec![]).unwrap();
-    cassie.execute_sql(&session, "UPDATE facts SET n = 77 WHERE id = 1", vec![]).unwrap();
+    cassie
+        .execute_sql(&session, "UPDATE facts SET n = 77 WHERE id = 1", vec![])
+        .unwrap();
     let staged = read("n", 256);
     cassie.execute_sql(&session, "ROLLBACK", vec![]).unwrap();
     let restored = read("n", 256);
     let other = read("id", 256);
-    cassie.execute_sql(&session, "UPDATE facts SET n = 11 WHERE id = 1", vec![]).unwrap();
+    cassie
+        .execute_sql(&session, "UPDATE facts SET n = 11 WHERE id = 1", vec![])
+        .unwrap();
     // At exactly one page, the cursor needs a separate EOF read.
     let changed = read("n", 2);
     let exact_fill = read("n", 2);
@@ -95,8 +102,9 @@ fn should_reuse_a_finished_heap_input_given_two_complete_scans_when_reading_agai
     assert_eq!(exact_fill.1["hits"], 2);
     assert_eq!(exact_warm.1["hits"], 3);
     assert!(filled.1["retained_bytes"].as_u64().unwrap() > 0);
-    assert!(cold.1["retained_bytes"].as_u64().unwrap()
-        < filled.1["retained_bytes"].as_u64().unwrap());
+    assert!(
+        cold.1["retained_bytes"].as_u64().unwrap() < filled.1["retained_bytes"].as_u64().unwrap()
+    );
 }
 
 /// Refs #1875.
@@ -112,16 +120,26 @@ fn should_bypass_finished_input_retention_given_a_disabled_shared_cap() {
         let cassie = Cassie::new_in_memory_with_config(config).unwrap();
         cassie.startup().unwrap();
         let session = cassie.create_session("root", None);
-        cassie.execute_sql(&session, "CREATE TABLE facts (n INT) USING heap", vec![]).unwrap();
-        cassie.execute_sql(&session, "INSERT INTO facts VALUES (9), (4)", vec![]).unwrap();
+        cassie
+            .execute_sql(&session, "CREATE TABLE facts (n INT) USING heap", vec![])
+            .unwrap();
+        cassie
+            .execute_sql(&session, "INSERT INTO facts VALUES (9), (4)", vec![])
+            .unwrap();
         cassie.enable_finished_heap_inputs_for_diagnostics();
 
         // Act
         for _ in 0..3 {
             let controls = cassie.runtime.query_controls(Instant::now());
             let mut stream = TypedScanStream::open(
-                &cassie, Some(&session), "facts", &["n".to_owned()], &controls,
-            ).unwrap().unwrap();
+                &cassie,
+                Some(&session),
+                "facts",
+                &["n".to_owned()],
+                &controls,
+            )
+            .unwrap()
+            .unwrap();
             stream.enable_finished_heap_input();
             assert_eq!(stream.next_batch().unwrap().unwrap().len(), 2);
             assert!(stream.next_batch().unwrap().is_none());
@@ -157,7 +175,11 @@ fn should_recompute_a_filtered_sum_given_multiple_finished_heap_pages() {
         let sql = format!(
             "SELECT SUM(net_cents), COUNT(*) FROM sales WHERE day_id BETWEEN 1 AND {upper}"
         );
-        cassie.execute_sql(&session, &sql, vec![]).unwrap().rows().to_vec()
+        cassie
+            .execute_sql(&session, &sql, vec![])
+            .unwrap()
+            .rows()
+            .to_vec()
     };
     let direct = query(256);
     cassie.enable_finished_heap_inputs_for_diagnostics();

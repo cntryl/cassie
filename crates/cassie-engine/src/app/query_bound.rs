@@ -660,11 +660,13 @@ impl Cassie {
             (controls, authority, offer),
         );
         if let (Some(bind), Some(plan), Some(start)) = (bind, plan, execution_start) {
-            controls.statement_work().record_phases(cassie_runtime::controls::StatementPhases {
-                bind,
-                plan,
-                execution: start.elapsed(),
-            });
+            controls
+                .statement_work()
+                .record_phases(cassie_runtime::controls::StatementPhases {
+                    bind,
+                    plan,
+                    execution: start.elapsed(),
+                });
         }
         result
     }

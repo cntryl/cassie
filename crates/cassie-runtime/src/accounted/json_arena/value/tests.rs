@@ -199,7 +199,9 @@ fn should_stop_at_the_structural_checkpoint_given_an_expired_stored_document() {
         controls.check_json_work().expect("initial work");
         controls.deadline = Some(Instant::now());
         for _ in 1..128 {
-            controls.check_json_work().expect("within the structural interval");
+            controls
+                .check_json_work()
+                .expect("within the structural interval");
         }
         let expired = controls.check_json_work();
         cancellation.cancel();
@@ -209,7 +211,10 @@ fn should_stop_at_the_structural_checkpoint_given_an_expired_stored_document() {
     // Assert
     assert!(matches!(expired, Err(CassieError::DeadlineExceeded)));
     assert!(matches!(stopped, Err(CassieError::QueryCanceled)));
-    assert!(matches!(controls.check_interruption(), Err(CassieError::DeadlineExceeded)));
+    assert!(matches!(
+        controls.check_interruption(),
+        Err(CassieError::DeadlineExceeded)
+    ));
 }
 
 /// Refs #2421. Small tokens must not pay a clock read on each allocation.
@@ -232,7 +237,10 @@ fn should_bound_clock_reads_given_many_short_numbers_and_strings() {
 
     // Assert
     assert_eq!(parsed.get().as_array().unwrap().len(), 2049);
-    assert!(reads <= source.len().div_ceil(8) + 16, "{reads} clock reads");
+    assert!(
+        reads <= source.len().div_ceil(8) + 16,
+        "{reads} clock reads"
+    );
     drop(parsed);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

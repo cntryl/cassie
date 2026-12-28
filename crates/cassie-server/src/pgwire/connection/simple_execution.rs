@@ -453,13 +453,12 @@ fn execute_on_worker(
     // registration alive until the last page, then commit in finish_query.
     let committed = if let PreparedPortalOutput::Fitted(result) = &result {
         session.statement_completed(result.affected_rows());
-        (finishes_query && transactions::commits_on_statement_worker(session))
-            .then(|| {
-                let start = observe_slow.then(Instant::now);
-                let committed = cassie.commit_transaction_with_controls(session, &controls);
-                commit = start.map(|start| start.elapsed());
-                committed
-            })
+        (finishes_query && transactions::commits_on_statement_worker(session)).then(|| {
+            let start = observe_slow.then(Instant::now);
+            let committed = cassie.commit_transaction_with_controls(session, &controls);
+            commit = start.map(|start| start.elapsed());
+            committed
+        })
     } else {
         None
     };

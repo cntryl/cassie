@@ -475,7 +475,9 @@ pub(super) fn apply(
         Some(expression) => filter_batch(&batch, expression, scope, controls)?,
         None => batch,
     };
-    controls.statement_work().record_typed_filter(input, selected.len());
+    controls
+        .statement_work()
+        .record_typed_filter(input, selected.len());
     Ok(selected)
 }
 

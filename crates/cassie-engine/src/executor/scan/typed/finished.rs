@@ -11,7 +11,9 @@ pub(super) enum Scan {
         page: usize,
         offset: usize,
     },
-    Done { _lease: Option<InputView> },
+    Done {
+        _lease: Option<InputView>,
+    },
 }
 
 impl TypedScanStream<'_> {
@@ -42,25 +44,35 @@ impl TypedScanStream<'_> {
             self.cached_filter = None;
             match cache.lookup_bounded(version, &self.schema, self.controls, Some(max_rows)) {
                 Ok(Some(view)) => {
-                    scan = Scan::Replay { view, page: 0, offset: 0 };
+                    scan = Scan::Replay {
+                        view,
+                        page: 0,
+                        offset: 0,
+                    };
                 }
                 Ok(None) | Err(CassieError::ResourceLimit(_)) => {
-                    scan = cache.begin_capture(version, &self.schema, self.controls)
+                    scan = cache
+                        .begin_capture(version, &self.schema, self.controls)
                         .map_or(Scan::Cold(version), Scan::Collect);
                 }
                 Err(error) => return Err(error.into()),
             }
         }
-        if let Scan::Replay { view, mut page, mut offset } = scan {
+        if let Scan::Replay {
+            view,
+            mut page,
+            mut offset,
+        } = scan
+        {
             let Some(batch) = view.page(page) else {
                 self.finished = Some(Scan::Done { _lease: Some(view) });
                 return Ok(None);
             };
             let rows = max_rows.min(batch.len() - offset);
             let output = batch.slice(self.controls, offset, rows)?;
-            self.controls.statement_work().record_typed_transport(
-                cassie_runtime::controls::TypedTransport::Replay,
-            );
+            self.controls
+                .statement_work()
+                .record_typed_transport(cassie_runtime::controls::TypedTransport::Replay);
             offset += rows;
             if offset == batch.len() {
                 page += 1;
@@ -77,7 +89,9 @@ impl TypedScanStream<'_> {
         // A page that fills the demand needs one more read to establish EOF.
         // Only a proven lane cursor can certify the entire input.
         if self.lane_slots.is_none()
-            || batch.as_ref().is_some_and(|input| input.finished_bytes(self.controls).is_none())
+            || batch
+                .as_ref()
+                .is_some_and(|input| input.finished_bytes(self.controls).is_none())
         {
             return Ok(batch);
         }
@@ -89,11 +103,16 @@ impl TypedScanStream<'_> {
             }
             Scan::Cold(version) => Some(Scan::Cold(version)),
             Scan::Collect(mut capture) => {
-                if batch.as_ref().is_some_and(|input| capture.append(input, self.controls).is_none()) {
+                if batch
+                    .as_ref()
+                    .is_some_and(|input| capture.append(input, self.controls).is_none())
+                {
                     return Ok(batch);
                 }
                 if exhausted {
-                    Some(Scan::Done { _lease: Some(capture.publish(cache)) })
+                    Some(Scan::Done {
+                        _lease: Some(capture.publish(cache)),
+                    })
                 } else {
                     Some(Scan::Collect(capture))
                 }

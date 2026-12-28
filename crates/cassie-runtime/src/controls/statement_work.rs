@@ -6,11 +6,11 @@ use std::time::Duration;
 
 mod read;
 mod typed;
-pub use typed::{TypedDecline, TypedOperatorWork, TypedTransport};
 pub use read::{
     GroupedStarCounts, ObservedSourcePath, ObservedSourceRead, ObservedStorageMode, SourceReadKind,
     StatementReadCounts, TypedAggregateCounts,
 };
+pub use typed::{TypedDecline, TypedOperatorWork, TypedTransport};
 
 #[derive(Debug, Default)]
 pub struct StatementWork {

@@ -77,9 +77,9 @@ fn should_release_a_multi_page_input_only_after_the_last_reader_drops() {
     cache.remember(key, &schema, &producer).unwrap();
     let mut capture = cache.begin_capture(key, &schema, &producer).unwrap();
     for value in [9, 4] {
-        let page = TypedBatch::from_columns(
-            &producer, &schema, &[vec![Value::Int64(value)]], 1, None,
-        ).unwrap();
+        let page =
+            TypedBatch::from_columns(&producer, &schema, &[vec![Value::Int64(value)]], 1, None)
+                .unwrap();
         capture.append(&page, &producer).unwrap();
     }
     drop(capture.publish(cache));
@@ -90,8 +90,14 @@ fn should_release_a_multi_page_input_only_after_the_last_reader_drops() {
     let second = runtime.query_controls(Instant::now());
 
     // Act
-    let a = cache.lookup_bounded(key, &schema, &first, Some(1)).unwrap().unwrap();
-    let b = cache.lookup_bounded(key, &schema, &second, Some(1)).unwrap().unwrap();
+    let a = cache
+        .lookup_bounded(key, &schema, &first, Some(1))
+        .unwrap()
+        .unwrap();
+    let b = cache
+        .lookup_bounded(key, &schema, &second, Some(1))
+        .unwrap()
+        .unwrap();
     let pressure = pool.reserve(budget);
     let retired = cache.lookup_bounded(key, &schema, &first, Some(1)).unwrap();
     drop(a);

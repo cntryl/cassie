@@ -373,7 +373,9 @@ fn should_report_fitted_prepared_scan_work_given_a_bound_parameter() {
             "CREATE TABLE private_prepared_scan (n INT)",
             "INSERT INTO private_prepared_scan VALUES (882331), (882332)",
         ] {
-            let setup = wire.cycle(&[frame(b'Q', format!("{sql}\0").as_bytes())]).await;
+            let setup = wire
+                .cycle(&[frame(b'Q', format!("{sql}\0").as_bytes())])
+                .await;
             assert_eq!(tags(&setup), b"CZ");
         }
         wire.prepare("scan", sql).await;
@@ -385,10 +387,18 @@ fn should_report_fitted_prepared_scan_work_given_a_bound_parameter() {
                 sync(),
             ])
             .await;
-        wire.prepare("failure", "SELECT 1 / (n - 882331) FROM private_prepared_scan")
-            .await;
+        wire.prepare(
+            "failure",
+            "SELECT 1 / (n - 882331) FROM private_prepared_scan",
+        )
+        .await;
         let failure = wire
-            .cycle(&[SECOND.marker(), bind("", "failure", None), execute("", 0), sync()])
+            .cycle(&[
+                SECOND.marker(),
+                bind("", "failure", None),
+                execute("", 0),
+                sync(),
+            ])
             .await;
         drop(wire);
         fixture.stop().await;
@@ -423,9 +433,7 @@ fn trace_attribute<'a>(span: &'a Span, key: &str) -> Option<&'a AttributeValue> 
 fn assert_scan_span(exports: &[Span], parent: Parent, name: &str, scanned: i64, returned: i64) {
     let span = exports
         .iter()
-        .find(|span| {
-            span.trace_id == parent.trace.to_be_bytes() && span.name == name
-        })
+        .find(|span| span.trace_id == parent.trace.to_be_bytes() && span.name == name)
         .expect("joined statement span");
     assert_eq!(span.parent_span_id, parent.span.to_be_bytes());
     let mut keys = span

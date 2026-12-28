@@ -117,11 +117,14 @@ impl FinishedInputs {
             .iter()
             .flatten()
             .find(|entry| {
-                entry.version == version && entry.batch.schema() == schema
+                entry.version == version
+                    && entry.batch.schema() == schema
                     && max_rows.map_or_else(
                         || entry.tail.is_empty(),
-                        |limit| entry.batch.len() <= limit
-                            && entry.tail.iter().all(|page| page.len() <= limit),
+                        |limit| {
+                            entry.batch.len() <= limit
+                                && entry.tail.iter().all(|page| page.len() <= limit)
+                        },
                     )
             })
             .cloned();
@@ -290,7 +293,8 @@ impl FinishedInputs {
             .len()
             .checked_mul(size_of::<(ColumnName, DataType)>())?;
         let bytes = schema.iter().try_fold(bytes, |sum, (name, _)| {
-            sum.checked_add(name.len())?.checked_add(2 * size_of::<usize>())
+            sum.checked_add(name.len())?
+                .checked_add(2 * size_of::<usize>())
         })?;
         let resident = self.capacity.reserve(bytes).ok()?;
         let physical = controls.request_memory().reserve(bytes).ok()?;
@@ -329,7 +333,9 @@ impl Capture {
             0
         };
         let descriptor = spare.checked_add(growth.checked_mul(size_of::<TypedBatch>())?)?;
-        self.resident.try_grow(bytes.checked_add(descriptor)?).ok()?;
+        self.resident
+            .try_grow(bytes.checked_add(descriptor)?)
+            .ok()?;
         self.descriptor.try_grow(descriptor).ok()?;
         if growth > 0 {
             self.pages.try_reserve_exact(growth).ok()?;

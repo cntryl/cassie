@@ -1,11 +1,11 @@
 //! Ordinary prepared execution and its optional sorted portal output.
 
+use super::super::statement_trace::{self, ExecuteTrace};
 use super::portal_state::{write_fresh_result, FreshPortalWriteRequest};
 use super::{
     sorted_portal, transaction_boundary, Arc, AsyncWrite, Cassie, CassieSession,
     ExtendedQueryError, PortalExecution, PreparedStatement, RuntimeState, SessionState,
 };
-use super::super::statement_trace::{self, ExecuteTrace};
 use crate::runtime::PgwireQueryCancellationGuard;
 use cassie_runtime::cache::ExecutionMode;
 use cassie_runtime::controls::QueryCancellationHandle;

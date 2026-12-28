@@ -72,10 +72,10 @@
         "file": "tests/types.rs"
       }
     ],
-    "files": 2308,
-    "rust_files": 2276,
-    "rust_test_declarations": 15400,
-    "registered_rust_instances": 15408,
+    "files": 2309,
+    "rust_files": 2277,
+    "rust_test_declarations": 15402,
+    "registered_rust_instances": 15410,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -392188,8 +392188,8 @@
       "id": "tests/sql_queries/issues/bounded_reads.rs::should_keep_staged_dimension_values_private_until_rollback",
       "name": "should_keep_staged_dimension_values_private_until_rollback",
       "current_file": "tests/sql_queries/issues/bounded_reads.rs",
-      "line": 332,
-      "end_line": 349,
+      "line": 333,
+      "end_line": 366,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -392219,8 +392219,8 @@
       "id": "tests/sql_queries/issues/bounded_reads.rs::should_leave_an_older_snapshot_on_its_original_dimension",
       "name": "should_leave_an_older_snapshot_on_its_original_dimension",
       "current_file": "tests/sql_queries/issues/bounded_reads.rs",
-      "line": 353,
-      "end_line": 376,
+      "line": 370,
+      "end_line": 393,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -392250,8 +392250,8 @@
       "id": "tests/sql_queries/issues/bounded_reads.rs::should_reload_a_dimension_after_a_schema_change",
       "name": "should_reload_a_dimension_after_a_schema_change",
       "current_file": "tests/sql_queries/issues/bounded_reads.rs",
-      "line": 380,
-      "end_line": 394,
+      "line": 397,
+      "end_line": 411,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -392281,8 +392281,8 @@
       "id": "tests/sql_queries/issues/bounded_reads.rs::should_recheck_grants_on_a_cached_dimension",
       "name": "should_recheck_grants_on_a_cached_dimension",
       "current_file": "tests/sql_queries/issues/bounded_reads.rs",
-      "line": 398,
-      "end_line": 434,
+      "line": 415,
+      "end_line": 451,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -392312,8 +392312,8 @@
       "id": "tests/sql_queries/issues/bounded_reads.rs::should_scan_a_dimension_that_exceeds_the_finished_input_cap",
       "name": "should_scan_a_dimension_that_exceeds_the_finished_input_cap",
       "current_file": "tests/sql_queries/issues/bounded_reads.rs",
-      "line": 438,
-      "end_line": 453,
+      "line": 455,
+      "end_line": 470,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -392343,8 +392343,8 @@
       "id": "tests/sql_queries/issues/bounded_reads.rs::should_reuse_finished_dimension_bytes_without_a_duplicate_lane_fill",
       "name": "should_reuse_finished_dimension_bytes_without_a_duplicate_lane_fill",
       "current_file": "tests/sql_queries/issues/bounded_reads.rs",
-      "line": 457,
-      "end_line": 494,
+      "line": 474,
+      "end_line": 511,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -397951,6 +397951,68 @@
       }
     },
     {
+      "id": "tests/sql_queries/issues/scan_work/typed_lanes.rs::should_decode_each_scalar_column_type_into_typed_lanes",
+      "name": "should_decode_each_scalar_column_type_into_typed_lanes",
+      "current_file": "tests/sql_queries/issues/scan_work/typed_lanes.rs",
+      "line": 37,
+      "end_line": 82,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "issues_scan_work::typed_lanes::should_decode_each_scalar_column_type_into_typed_lanes"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/typed_lanes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_queries/issues/scan_work/typed_lanes.rs::should_keep_typed_lanes_after_schema_changes_as_well_as_for_omitted_columns",
+      "name": "should_keep_typed_lanes_after_schema_changes_as_well_as_for_omitted_columns",
+      "current_file": "tests/sql_queries/issues/scan_work/typed_lanes.rs",
+      "line": 86,
+      "end_line": 131,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "issues_scan_work::typed_lanes::should_keep_typed_lanes_after_schema_changes_as_well_as_for_omitted_columns"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/typed_lanes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/sql_queries/issues/scan_work.rs::should_read_the_inner_table_of_a_lateral_subquery_once_for_all_outer_rows",
       "name": "should_read_the_inner_table_of_a_lateral_subquery_once_for_all_outer_rows",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
@@ -398540,11 +398602,42 @@
       }
     },
     {
+      "id": "tests/sql_queries/issues/scan_work.rs::should_attribute_typed_rows_given_a_filter_an_empty_table_and_a_decline",
+      "name": "should_attribute_typed_rows_given_a_filter_an_empty_table_and_a_decline",
+      "current_file": "tests/sql_queries/issues/scan_work.rs",
+      "line": 640,
+      "end_line": 679,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "issues_scan_work::should_attribute_typed_rows_given_a_filter_an_empty_table_and_a_decline"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "issues",
+        "directory": "tests/sql_queries/issues",
+        "file": "tests/sql_queries/issues/scan_work.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_queries/issues/scan_work.rs::should_distinguish_completed_typed_aggregates_from_declined_ones",
       "name": "should_distinguish_completed_typed_aggregates_from_declined_ones",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 640,
-      "end_line": 669,
+      "line": 683,
+      "end_line": 714,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -398571,11 +398664,42 @@
       }
     },
     {
+      "id": "tests/sql_queries/issues/scan_work.rs::should_report_grouped_selection_given_single_table_queries_when_analyzing_execution",
+      "name": "should_report_grouped_selection_given_single_table_queries_when_analyzing_execution",
+      "current_file": "tests/sql_queries/issues/scan_work.rs",
+      "line": 718,
+      "end_line": 790,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "issues_scan_work::should_report_grouped_selection_given_single_table_queries_when_analyzing_execution"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "issues",
+        "directory": "tests/sql_queries/issues",
+        "file": "tests/sql_queries/issues/scan_work.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_queries/issues/scan_work.rs::should_read_in_proportion_to_the_page_for_a_deep_cursor_over_tied_timestamps",
       "name": "should_read_in_proportion_to_the_page_for_a_deep_cursor_over_tied_timestamps",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 695,
-      "end_line": 717,
+      "line": 816,
+      "end_line": 838,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -398605,8 +398729,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_report_the_ordered_access_path_of_a_deep_cursor",
       "name": "should_report_the_ordered_access_path_of_a_deep_cursor",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 721,
-      "end_line": 730,
+      "line": 842,
+      "end_line": 851,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -398633,73 +398757,11 @@
       }
     },
     {
-      "id": "tests/sql_queries/issues/scan_work.rs::should_decode_each_scalar_column_type_into_typed_lanes",
-      "name": "should_decode_each_scalar_column_type_into_typed_lanes",
-      "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 769,
-      "end_line": 814,
-      "inline_modules": [],
-      "inline_module_lines": 0,
-      "language": "rust",
-      "registration": "registered",
-      "instances": [
-        {
-          "suite": "sql_queries",
-          "name": "issues_scan_work::should_decode_each_scalar_column_type_into_typed_lanes"
-        }
-      ],
-      "attributes": [
-        "#[test]"
-      ],
-      "ignored": false,
-      "execution_status": "not_assessed",
-      "placement": {
-        "suite": "sql_queries",
-        "category": "issues",
-        "directory": "tests/sql_queries/issues",
-        "file": "tests/sql_queries/issues/scan_work.rs",
-        "basis": "reviewed_physical_layout",
-        "review": "selected",
-        "migration": "keep"
-      }
-    },
-    {
-      "id": "tests/sql_queries/issues/scan_work.rs::should_keep_typed_lanes_after_schema_changes_as_well_as_for_omitted_columns",
-      "name": "should_keep_typed_lanes_after_schema_changes_as_well_as_for_omitted_columns",
-      "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 818,
-      "end_line": 863,
-      "inline_modules": [],
-      "inline_module_lines": 0,
-      "language": "rust",
-      "registration": "registered",
-      "instances": [
-        {
-          "suite": "sql_queries",
-          "name": "issues_scan_work::should_keep_typed_lanes_after_schema_changes_as_well_as_for_omitted_columns"
-        }
-      ],
-      "attributes": [
-        "#[test]"
-      ],
-      "ignored": false,
-      "execution_status": "not_assessed",
-      "placement": {
-        "suite": "sql_queries",
-        "category": "issues",
-        "directory": "tests/sql_queries/issues",
-        "file": "tests/sql_queries/issues/scan_work.rs",
-        "basis": "reviewed_physical_layout",
-        "review": "selected",
-        "migration": "keep"
-      }
-    },
-    {
       "id": "tests/sql_queries/issues/scan_work.rs::should_label_legacy_operator_values_by_their_measurement_scope",
       "name": "should_label_legacy_operator_values_by_their_measurement_scope",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 867,
-      "end_line": 895,
+      "line": 861,
+      "end_line": 889,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -398729,8 +398791,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_attest_operator_work_only_after_an_ordered_join_runs",
       "name": "should_attest_operator_work_only_after_an_ordered_join_runs",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 899,
-      "end_line": 936,
+      "line": 893,
+      "end_line": 930,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -398760,8 +398822,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_report_staged_aggregate_work_only_for_the_current_request",
       "name": "should_report_staged_aggregate_work_only_for_the_current_request",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 940,
-      "end_line": 968,
+      "line": 934,
+      "end_line": 962,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -505440,8 +505502,8 @@
       "current_file": "tests/sql_queries/issues/bounded_reads.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 494,
-      "sha256": "2d909653b0c9d593dffed1ec1a50bac4aebf83123da257309e56510cd419912f",
+      "lines": 511,
+      "sha256": "b126495d1087cac50f33504dcb8bedddc6bee3eb5cb2e042f36c62530fc61904",
       "test_declarations": 13,
       "registered_suites": [
         "sql_queries"
@@ -505737,11 +505799,26 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/sql_queries/issues/scan_work/typed_lanes.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 131,
+      "sha256": "925d26d086dcb99806d6bbc21a7751e30204214591121c96c670eae1f40750b1",
+      "test_declarations": 2,
+      "registered_suites": [
+        "sql_queries"
+      ],
+      "destinations": [
+        "tests/sql_queries/expressions/typed_lanes.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/sql_queries/issues/scan_work.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 968,
-      "sha256": "8275081a0a912ccada006525089e067aa092b066db8b6d65bd3884d211348464",
+      "lines": 962,
+      "sha256": "c04ddcf0faee869c4020c278f07d4794770d7506dc6e147d47d0a5b92e9f9f26",
       "test_declarations": 27,
       "registered_suites": [
         "sql_queries"

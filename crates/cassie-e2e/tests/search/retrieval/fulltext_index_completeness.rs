@@ -230,7 +230,7 @@ fn should_rebuild_old_fulltext_metadata_during_startup() {
     let _ = std::fs::remove_dir_all(path);
 }
 
-fn frequent_ranked_rows(matches: usize, budget: usize) -> Vec<Vec<Value>> {
+fn frequent_ranked_rows(matches: usize, budget: usize, query: &str) -> Vec<Vec<Value>> {
     let mut config =
         crate::support_sql::with_test_root_password(cassie::config::CassieRuntimeConfig::default());
     config.limits.query_memory_budget_bytes = budget;
@@ -242,12 +242,7 @@ fn frequent_ranked_rows(matches: usize, budget: usize) -> Vec<Vec<Value>> {
     );
     let session = cassie.create_session("root", None);
     let result = cassie
-        .execute_sql(
-            &session,
-            "SELECT _id, search_score(body, 'alpha') AS score FROM fulltext_index_completeness \
-             WHERE search(body, 'alpha') ORDER BY score DESC LIMIT 3",
-            vec![],
-        )
+        .execute_sql(&session, query, vec![])
         .expect("rank the frequent term within the query budget");
     let metrics = &cassie.metrics()["search"];
     assert!(
@@ -269,10 +264,18 @@ fn should_rank_a_frequent_term_within_a_fixed_query_budget() {
     let match_counts = [8, 256];
     let ample_budget = 16 * 1024 * 1024;
     let tight_budget = 256 * 1024;
+    let materialized_query =
+        "SELECT _id, search_score(body, 'alpha', 'query') AS score FROM fulltext_index_completeness \
+         WHERE search(body, 'alpha', 'query') ORDER BY score DESC LIMIT 3";
+    let bounded_query =
+        "SELECT _id, search_score(body, 'alpha') AS score FROM fulltext_index_completeness \
+         WHERE search(body, 'alpha') ORDER BY score DESC LIMIT 3";
 
     // Act
-    let ample = match_counts.map(|matches| frequent_ranked_rows(matches, ample_budget));
-    let tight = match_counts.map(|matches| frequent_ranked_rows(matches, tight_budget));
+    let ample =
+        match_counts.map(|matches| frequent_ranked_rows(matches, ample_budget, materialized_query));
+    let tight =
+        match_counts.map(|matches| frequent_ranked_rows(matches, tight_budget, bounded_query));
 
     // Assert
     assert_eq!(tight, ample);

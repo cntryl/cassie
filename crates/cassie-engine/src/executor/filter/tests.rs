@@ -699,6 +699,14 @@ fn should_bound_filter_visits_given_long_predicates_when_scanning_rows() {
 
     // Assert
     for (terms, operator, last, lane, matched, constants, scratch) in observations {
+        let shape = if last.starts_with("id IN") {
+            "AND with IN"
+        } else {
+            operator.trim()
+        };
+        println!(
+            "{terms} terms {shape}, row {lane}: {constants} constant visits, {scratch} scratch visits"
+        );
         assert!(matched);
         if lane == 1 {
             assert_eq!(

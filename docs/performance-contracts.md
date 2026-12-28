@@ -372,6 +372,13 @@ arguments do not populate the cache. Entries share a 64-entry ceiling and a
 byte budget of min(1 MiB, query budget / 8), with query admission before
 retention. Optional refusal leaves the ordinary evaluation available.
 
+The stored JSON byte cursor checks interruption before the first byte, after each
+1,024 consumed bytes and at end of input. A resumed cursor checks at its restored
+position. A contiguous scan of a nonempty span of N bytes through EOF therefore
+checks ceil(N / 1024) + 1 times. Parsing also checks at token, allocation and
+materialization boundaries. Count those separately when measuring a dense
+document (#2421).
+
 Streaming scan, filter, projection, limit, scoring, and eligible aggregation paths must keep memory proportional to batch size or the requested result window. Blocking operators may materialize only accounted state. Result-row limits are enforced while producing rows. Embedded APIs may materialize the final bounded result; pgwire portals retain resumable execution state. A portal's result-row limit is cumulative across resumes, and retained portal memory is charged cumulatively across all live portals on the connection. A resume or bind that would exceed either limit fails with `54000` without publishing a partial page; close, rollback, and disconnect release the retained state.
 
 SQL parsing rejects text over 1 MiB, more than 100,000 lexical tokens, nesting deeper than 128, nested block comments deeper than 128, and pgwire simple-query batches over 256 statements. These failures are HTTP `400` or SQLSTATE `54000`. REST request bodies are collected through an 8 MiB limiter. Once a body crosses the bound, Cassie discards subsequent frames through end-of-stream before returning HTTP `413`; excess bytes are never retained, and a well-formed HTTP/1 connection remains reusable. Body idle and complete-request deadlines continue to bound that drain. Pgwire emits row descriptions, rows, and command completion incrementally through an 8 KiB per-connection send buffer, as PostgreSQL does: the buffer leaves in one write at `ReadyForQuery`, a frontend `Flush`, a COPY or authentication request, an error, when it fills, and before the server waits for the next frontend message unless pipelined input is already readable. Pgwire caps each backend frame at 16 MiB, and retains the generic 16 MiB frontend-frame cap for non-SQL bind and COPY data. Admin UI files retain their 8 MiB cap and stream in chunks no larger than 64 KiB.

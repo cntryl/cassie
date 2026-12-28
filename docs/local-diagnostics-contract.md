@@ -106,6 +106,14 @@ the aggregate produced its result, including for an empty input. The
 statement's workers share these
 observations within one execution. Plain `EXPLAIN` only describes the plan.
 
+For single-collection plans with `GROUP BY`, `analyze.typed_grouped_aggregate`
+reports the same three counts separately. The text fields use the prefix
+`typed_grouped_aggregate_`. An attempt begins after the initial eligibility
+and routine checks. A grouped fold that returns no groups still completes.
+A selection that yields to ordinary execution declines. An error during typed
+selection or folding records only the attempt. Plans excluded before selection
+omit this observation. Grouped star joins retain their own success counters.
+
 ## Metrics
 
 `GET /metrics` requires the normal authenticated admin boundary. `Cassie::metrics()` returns the

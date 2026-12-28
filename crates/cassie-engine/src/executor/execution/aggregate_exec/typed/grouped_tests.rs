@@ -804,3 +804,37 @@ fn should_fold_runs_of_repeated_keys_into_the_groups_they_revisit() {
         ]
     );
 }
+
+/// Refs #1851.
+#[test]
+fn should_fold_masked_ledger_sums_after_a_where_filter() {
+    // Arrange
+    let (cassie, session) = fixture();
+    for sql in [
+        "CREATE TABLE ledger (g INT, picked BOOLEAN, side TEXT, booked DATE, debit INT, credit INT)",
+        "INSERT INTO ledger VALUES          (1, true, 'debit', '2026-01-01', 7, NULL),          (1, true, 'credit', '2026-01-02', NULL, 4),          (1, NULL, 'credit', '2026-01-02', NULL, 99),          (1, true, NULL, '2026-01-02', 99, 99),          (1, true, 'debit', NULL, 99, NULL),          (1, true, 'debit', '2026-01-02', NULL, NULL),          (0, true, 'credit', '2026-01-02', NULL, 99)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect("ledger fixture");
+    }
+    let sql = "SELECT g,         SUM(CASE WHEN picked AND side = 'debit' AND booked >= DATE '2026-01-01' THEN debit ELSE 0 END),         SUM(CASE WHEN picked AND side = 'credit' AND booked >= DATE '2026-01-01' THEN credit ELSE 0 END)         FROM ledger WHERE g > 0 GROUP BY g";
+    let plan = plan(&cassie, &session, sql);
+    let controls = controls(&cassie);
+
+    // Act
+    let typed = try_execute(
+        &cassie,
+        Some(&session),
+        &plan,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    );
+
+    // Assert
+    let rows = typed.expect("grouped evaluation").expect("typed fold");
+    assert_eq!(rows.len(), 1);
+    let entries = rows[0].entries();
+    assert_eq!(entries[0].1, Value::Int64(1));
+    assert_eq!(entries[1].1, Value::Int64(7));
+    assert_eq!(entries[2].1, Value::Int64(4));
+}

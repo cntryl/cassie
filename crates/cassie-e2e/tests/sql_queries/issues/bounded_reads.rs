@@ -328,11 +328,13 @@ fn should_apply_the_current_predicate_to_an_unfiltered_dimension() {
 }
 
 /// Refs #2097.
+/// Refs #1875.
 #[test]
 fn should_keep_staged_dimension_values_private_until_rollback() {
     // Arrange
     let fixture = star_fixture(64 * 1024 * 1024);
     let original = fixture.rows(STAR);
+    let warm = fixture.cassie.metrics();
     fixture.execute("BEGIN").unwrap();
     fixture
         .execute("UPDATE d SET name = 'private' WHERE id = 0")
@@ -340,12 +342,27 @@ fn should_keep_staged_dimension_values_private_until_rollback() {
 
     // Act
     let staged = fixture.rows(STAR);
+    let during = fixture.cassie.metrics();
     fixture.execute("ROLLBACK").unwrap();
     let restored = fixture.rows(STAR);
+    let after = fixture.cassie.metrics();
 
     // Assert
     assert!(staged.contains(&vec![Value::from("private"), Value::Int64(10)]));
     assert_eq!(restored, original);
+    let before = &warm["finished_inputs"];
+    let staged_inputs = &during["finished_inputs"];
+    let restored_inputs = &after["finished_inputs"];
+    assert!(before["retained_bytes"].as_u64().unwrap() > 0);
+    for key in ["retained_bytes", "misses", "evictions"] {
+        assert_eq!(staged_inputs[key], before[key]);
+        assert_eq!(restored_inputs[key], before[key]);
+    }
+    assert_eq!(staged_inputs["hits"], before["hits"]);
+    assert_eq!(
+        restored_inputs["hits"].as_u64().unwrap(),
+        before["hits"].as_u64().unwrap() + 1
+    );
 }
 
 /// Refs #2097.

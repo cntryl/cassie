@@ -668,6 +668,73 @@ fn should_distinguish_completed_typed_aggregates_from_declined_ones() {
     }
 }
 
+/// Refs #1869.
+#[test]
+fn should_report_grouped_selection_given_single_table_queries_when_analyzing_execution() {
+    // Arrange
+    let fixture = observed_reads();
+    let queries = [
+        (
+            "SELECT n, COUNT(*) FROM observed WHERE n > 4 GROUP BY n",
+            3,
+            false,
+        ),
+        (
+            "SELECT n, COUNT(*) FROM observed_empty GROUP BY n",
+            0,
+            false,
+        ),
+        (
+            "SELECT n, SUM(DISTINCT id) FROM observed GROUP BY n",
+            3,
+            true,
+        ),
+    ];
+    let ordinary = "SELECT n, COUNT(*) FROM observed GROUP BY n ORDER BY n LIMIT 1";
+
+    // Act
+    let results = queries.map(|(sql, rows, declined)| {
+        let plan = structured_explain(&fixture, &format!("EXPLAIN ANALYZE {sql}"));
+        let mut answer = fixture.rows(sql);
+        answer.sort_by_key(|row| match row[0] {
+            Value::Int64(n) => n,
+            _ => panic!("integer key"),
+        });
+        (plan, answer, rows, declined)
+    });
+    let plain = structured_explain(&fixture, &format!("EXPLAIN {}", queries[0].0));
+    let fallback = structured_explain(&fixture, &format!("EXPLAIN ANALYZE {ordinary}"));
+    let ordinary_rows = fixture.rows(ordinary);
+    let text = text_of(&fixture.rows(&format!("EXPLAIN ANALYZE {}", queries[0].0)));
+
+    // Assert
+    let answers = [
+        vec![vec![Value::Int64(9), Value::Int64(1)]],
+        vec![],
+        vec![
+            vec![Value::Int64(4), Value::Int64(3)],
+            vec![Value::Int64(9), Value::Int64(3)],
+        ],
+    ];
+    for ((plan, actual, rows, declined), expected) in results.into_iter().zip(answers) {
+        assert_source_read(&plan, "collection_scan", rows);
+        let analyze = &plan["analyze"];
+        assert_eq!(
+            analyze["typed_grouped_aggregate"],
+            serde_json::json!({
+                "attempts": 1, "declines": u64::from(declined), "completions": u64::from(!declined)
+            })
+        );
+        assert_eq!(analyze["typed_aggregate"]["attempts"], 0);
+        assert!(analyze.get("grouped_star").is_none());
+        assert_eq!(actual, expected);
+    }
+    assert!(plain.get("analyze").is_none_or(serde_json::Value::is_null));
+    assert!(fallback["analyze"].get("typed_grouped_aggregate").is_none());
+    assert_eq!(ordinary_rows, [vec![Value::Int64(4), Value::Int64(2)]]);
+    assert!(text.contains("typed_grouped_aggregate_attempts=1 typed_grouped_aggregate_declines=0 typed_grouped_aggregate_completions=1"));
+}
+
 /// Tenant 99 has 500 open orders in each of four seconds.
 fn ordered_orders(label: &str) -> SqlFixture {
     sql_fixture(

@@ -253,6 +253,7 @@ fn should_leave_invalid_unselected_field_bounds_to_the_document_cursor() {
     let _guard = query_scan_control_test_guard();
     let midge = fixture();
     put(&midge, "a", json!({"day": 1, "qty": 10, "note": "valid"}));
+    put(&midge, "c", json!({"day": 3, "qty": 30, "note": "next"}));
     let schema = midge.row_schema(TABLE).expect("row schema");
     let mut damaged = crate::row_blob::encode_row(
         &schema,
@@ -278,6 +279,7 @@ fn should_leave_invalid_unselected_field_bounds_to_the_document_cursor() {
     let request = owner.context();
     let mut documents = cursor(&midge, &["day", "qty"]);
     let mut lanes = cursor(&midge, &["day", "qty"]);
+    let mut scalar = cursor(&midge, &["day"]);
 
     // Act
     let documented = documents
@@ -293,6 +295,12 @@ fn should_leave_invalid_unselected_field_bounds_to_the_document_cursor() {
         .try_next_lanes(&midge, 1, &request)
         .expect("leave invalid row for fallback");
     let fallback_error = lanes.try_next_typed_documents(&midge, 1, &request);
+    let scalar_prefix = scalar
+        .try_next_lanes(&midge, 3, &request)
+        .expect("scalar read")
+        .expect("valid prefix");
+    let scalar_decline = scalar.try_next_lanes(&midge, 1, &request);
+    let scalar_error = scalar.try_next_typed_documents(&midge, 1, &request);
 
     // Assert
     assert_eq!(documented[0].id(), "a");
@@ -304,13 +312,18 @@ fn should_leave_invalid_unselected_field_bounds_to_the_document_cursor() {
     assert_eq!(lane(&prefix, "day"), [1]);
     assert_eq!(lane(&prefix, "qty"), [10]);
     assert!(declined.is_none());
-    for error in [direct_error, fallback_error] {
+    assert_eq!(scalar_prefix.rows(), 1);
+    assert_eq!(lane(&scalar_prefix, "day"), [1]);
+    assert!(scalar_decline
+        .expect("decline malformed scalar row")
+        .is_none());
+    for error in [direct_error, fallback_error, scalar_error] {
         let Err(CassieError::Codec(StorageCodecError::InvalidEncoding(message))) = error else {
             panic!("document cursor must surface the malformed row's codec error");
         };
         assert_eq!(message, "invalid row blob field bounds");
     }
-    drop((prefix, documented, lanes, documents));
+    drop((prefix, scalar_prefix, scalar, documented, lanes, documents));
     assert_eq!(owner.current_query_memory_bytes(), 0);
 }
 

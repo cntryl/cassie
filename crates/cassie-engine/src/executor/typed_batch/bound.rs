@@ -383,6 +383,10 @@ impl<'a> Bound<'a> {
             Self::Lanes(lanes) => lanes.cell(batch.position(lane)?),
             Self::Pair(pair) => {
                 let position = batch.position(lane)?;
+                #[cfg(test)]
+                if matches!(pair.op, BinaryOp::Integer { .. }) {
+                    super::input_work::record(|work| work.arithmetic += 1);
+                }
                 native_operator(
                     pair.op,
                     pair.left.read(position)?,
@@ -404,6 +408,10 @@ impl<'a> Bound<'a> {
             Self::Binary { op, left, right } => {
                 let left = left.eval(batch, lane)?;
                 let right = right.eval(batch, lane)?;
+                #[cfg(test)]
+                if matches!(op, BinaryOp::Integer { .. }) {
+                    super::input_work::record(|work| work.arithmetic += 1);
+                }
                 native_operator(op, left, right)
             }
             Self::Logical { op, left, right } => {
@@ -419,6 +427,8 @@ impl<'a> Bound<'a> {
                 branches,
                 otherwise,
             } => {
+                #[cfg(test)]
+                super::input_work::record(|work| work.cases += 1);
                 for (condition, value) in branches {
                     if truth(condition.eval(batch, lane)?)? == Some(true) {
                         return value.eval(batch, lane);

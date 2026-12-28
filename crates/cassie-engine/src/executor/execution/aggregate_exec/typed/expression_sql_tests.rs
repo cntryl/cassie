@@ -87,6 +87,25 @@ fn should_preserve_each_case_input_in_typed_sql_aggregates() {
 }
 
 #[test]
+/// Refs #1864
+fn should_evaluate_an_admitted_integer_case_once_for_sum_and_count() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let controls = cassie.runtime.query_controls(Instant::now());
+    let sql = "SELECT SUM(CASE WHEN picked THEN n ELSE 0 END), +        COUNT(CASE WHEN picked THEN n ELSE 0 END) FROM expression_inputs";
+    crate::executor::typed_batch::input_work::take();
+
+    // Act
+    let result = typed(&cassie, &session, &controls, sql).expect("typed CASE");
+    let work = crate::executor::typed_batch::input_work::take();
+
+    // Assert
+    assert_eq!(result, [vec![Value::Int64(2), Value::Int64(3)]]);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+    assert_eq!(work.cases, 3);
+}
+
+#[test]
 fn should_keep_unsupported_arithmetic_aggregate_arguments_on_sql_fallback() {
     // Arrange
     let (cassie, session) = fixture();

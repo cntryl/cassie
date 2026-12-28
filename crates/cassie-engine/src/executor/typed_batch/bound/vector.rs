@@ -142,6 +142,8 @@ fn table_vector(
     chunk: &Chunk,
 ) -> Option<Vector> {
     let len = chunk.len();
+    #[cfg(test)]
+    super::super::input_work::record(|work| work.tables += 1);
     let mut integers = Vec::with_capacity(len);
     let mut booleans = Vec::with_capacity(len);
     let mut valid = Vec::with_capacity(len);
@@ -177,6 +179,11 @@ fn table_vector(
 fn operator(op: &BinaryOp, left: Vector, right: Vector, len: usize) -> Option<Vector> {
     match op {
         BinaryOp::Integer { operation, width } => {
+            #[cfg(test)]
+            super::super::input_work::record(|work| {
+                work.chunks += 1;
+                work.arithmetic += len;
+            });
             let ((left, left_valid), (right, right_valid)) =
                 (left.into_int(len)?, right.into_int(len)?);
             let mut values = vec![0; len];
@@ -359,6 +366,8 @@ impl Bound<'_> {
                 branches,
                 otherwise,
             } => {
+                #[cfg(test)]
+                super::super::input_work::record(|work| work.cases += len);
                 let mut values = vec![0; len];
                 let mut valid = vec![false; len];
                 let mut decided = vec![false; len];

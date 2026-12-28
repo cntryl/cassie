@@ -30,6 +30,7 @@ mod grouped;
 mod having;
 mod partials;
 mod predicate;
+mod shared;
 mod star;
 mod star_groups;
 mod table;
@@ -834,3 +835,6 @@ mod vector_tests;
 
 #[cfg(test)]
 mod expression_sql_tests;
+
+#[cfg(test)]
+mod shared_tests;

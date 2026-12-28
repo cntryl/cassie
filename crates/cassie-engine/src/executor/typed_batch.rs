@@ -23,6 +23,8 @@ pub(crate) use operations::ChunkVisit;
 pub(crate) use operations::Program;
 pub(crate) mod relational;
 pub(crate) use cassie_executor::typed_batch::relational_diagnostics;
+#[cfg(test)]
+pub(crate) mod input_work;
 pub(crate) mod row_bridge;
 pub(crate) mod scalar;
 #[cfg(test)]

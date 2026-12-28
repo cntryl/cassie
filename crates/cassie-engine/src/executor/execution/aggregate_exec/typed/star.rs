@@ -11,8 +11,8 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use super::{
-    check_controls, consume_spec, eligible, input_calls_routine_subquery, input_supported,
-    predicate, QueryError, Spec, State,
+    check_controls, eligible, input_calls_routine_subquery, input_supported, predicate, QueryError,
+    Spec, State,
 };
 use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
 use crate::executor::execution::plan_inspection::SearchFields;
@@ -667,10 +667,7 @@ impl<'p> Star<'p> {
             search: self.join.search.as_ref(),
         };
         let served = self.join.run(env, selected, false, false, &mut |batch| {
-            for spec in specs.iter_mut() {
-                consume_spec(spec, batch, scope, env.controls)?;
-            }
-            Ok(())
+            super::shared::consume(specs, batch, scope, env.controls)
         })?;
         if !served {
             return Ok(None);

@@ -175,3 +175,38 @@ class AnalyticalMeasurementTests(TestCase):
         cassie = report["scales"][0]["cases"][0]["arms"]["cassie"]
         self.assertEqual(cassie["work"]["status"], "incomplete")
         self.assertEqual(cassie["timing"]["latencies_ns"], [40])
+
+    def test_stops_timing_after_worker_transport_failure_and_retains_completed_cases(self):
+        from .relational_scale_skew_duckdb import DuckdbTransportError
+        from .relational_scale_skew_timing import Timing
+
+        worker = Mock()
+        worker.request.side_effect = [
+            {"status": "pass"},
+            {"status": "pass", "plan": ["duckdb"], "profile": {"status": "pass"},
+             "timing": {"status": "pass", "latencies_ns": [30]}},
+            DuckdbTransportError("container transport failed"),
+        ]
+        with (
+            patch.object(driver, "case_groups", return_value={
+                "report-4": [GroupReport(1, 4), GroupReport(10, 4), GroupReport(50, 4)],
+                "fanout-1": [Fanout(1)],
+            }),
+            patch.object(driver, "load_cassie", return_value={"status": "pass"}) as load,
+            patch.object(driver, "answer_cassie", return_value={
+                "status": "pass", "plan": ["actual_rows=1"],
+                "timing": {"status": "pass", "latencies_ns": [40]},
+            }) as answer,
+        ):
+            report = driver.check(Mock(), None, RuntimeError, (10000, 100000),
+                                  Timing(1, 0), worker=worker)
+
+        self.assertFalse(report["pass"])
+        self.assertIn("container transport failed", report["worker_error"]["message"])
+        self.assertEqual(len(report["scales"]), 1)
+        preserved, interrupted = report["scales"][0]["cases"]
+        self.assertEqual(preserved["arms"]["duckdb"]["timing"]["latencies_ns"], [30])
+        self.assertEqual(interrupted["arms"]["duckdb"]["status"], "worker_error")
+        self.assertEqual(worker.request.call_count, 3)
+        self.assertEqual(answer.call_count, 2)
+        self.assertEqual(load.call_count, 1)

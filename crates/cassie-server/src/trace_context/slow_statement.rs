@@ -1,6 +1,6 @@
 //! Bounded, sampling-independent slow statement evidence.
 
-use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::{QueryExecutionControls, TypedAggregateCounts};
 use opentelemetry::metrics::Histogram;
 use opentelemetry::trace::TraceContextExt as _;
 use opentelemetry::KeyValue;
@@ -117,28 +117,77 @@ pub(crate) struct SlowStatement {
     operation: &'static str,
     status: Option<&'static str>,
     scan: Option<ScanSummary>,
+    worker: Option<Duration>,
+    commit: Option<Duration>,
+    deferred_commit: Option<Instant>,
 }
 
 #[derive(Debug)]
-struct ScanSummary {
+pub(crate) struct ScanSummary {
     path: &'static str,
     storage: &'static str,
     source_rows: i64,
     returned_rows: i64,
     peak_bytes: i64,
     budget_bytes: i64,
+    typed: TypedAggregateCounts,
+    grouped: TypedAggregateCounts,
 }
 
 impl ScanSummary {
-    fn attributes(&self) -> [KeyValue; 6] {
-        [
+    pub(crate) fn observed(
+        controls: &QueryExecutionControls,
+        returned_rows: usize,
+    ) -> Option<Self> {
+        let reads = controls.statement_work().read_counts();
+        let source = reads.source()?;
+        Some(Self {
+            path: source.path.as_str(),
+            storage: source.storage_mode.as_str(),
+            source_rows: i64::try_from(source.rows).unwrap_or(i64::MAX),
+            returned_rows: i64::try_from(returned_rows).unwrap_or(i64::MAX),
+            peak_bytes: i64::try_from(controls.peak_query_memory_bytes()).unwrap_or(i64::MAX),
+            budget_bytes: i64::try_from(controls.query_memory_budget_bytes).unwrap_or(i64::MAX),
+            typed: reads.typed_aggregate,
+            grouped: reads.typed_grouped_aggregate,
+        })
+    }
+
+    pub(crate) fn attributes(&self) -> Vec<KeyValue> {
+        let mut attributes = vec![
             KeyValue::new("cassie.query.source_path", self.path),
             KeyValue::new("cassie.query.source_storage", self.storage),
             KeyValue::new("cassie.query.source_rows", self.source_rows),
             KeyValue::new("db.response.returned_rows", self.returned_rows),
             KeyValue::new("cassie.query.memory_peak_bytes", self.peak_bytes),
             KeyValue::new("cassie.query.memory_budget_bytes", self.budget_bytes),
-        ]
+        ];
+        for (counts, names) in [
+            (
+                self.typed,
+                [
+                    "cassie.query.typed_aggregate_attempts",
+                    "cassie.query.typed_aggregate_declines",
+                    "cassie.query.typed_aggregate_completions",
+                ],
+            ),
+            (
+                self.grouped,
+                [
+                    "cassie.query.typed_grouped_aggregate_attempts",
+                    "cassie.query.typed_grouped_aggregate_declines",
+                    "cassie.query.typed_grouped_aggregate_completions",
+                ],
+            ),
+        ] {
+            if counts.attempts != 0 {
+                let values = [counts.attempts, counts.declines, counts.completions];
+                for (name, count) in names.into_iter().zip(values) {
+                    attributes.push(KeyValue::new(name, i64::try_from(count).unwrap_or(i64::MAX)));
+                }
+            }
+        }
+        attributes
     }
 }
 
@@ -149,6 +198,9 @@ impl SlowStatement {
             operation,
             status: None,
             scan: None,
+            worker: None,
+            commit: None,
+            deferred_commit: None,
         })
     }
 
@@ -157,18 +209,23 @@ impl SlowStatement {
     }
 
     pub(crate) fn record_scan(&mut self, controls: &QueryExecutionControls, returned_rows: usize) {
-        self.scan = controls
-            .statement_work()
-            .read_counts()
-            .source()
-            .map(|source| ScanSummary {
-                path: source.path.as_str(),
-                storage: source.storage_mode.as_str(),
-                source_rows: i64::try_from(source.rows).unwrap_or(i64::MAX),
-                returned_rows: i64::try_from(returned_rows).unwrap_or(i64::MAX),
-                peak_bytes: i64::try_from(controls.peak_query_memory_bytes()).unwrap_or(i64::MAX),
-                budget_bytes: i64::try_from(controls.query_memory_budget_bytes).unwrap_or(i64::MAX),
-            });
+        self.scan = ScanSummary::observed(controls, returned_rows);
+    }
+
+    pub(crate) fn record_worker(&mut self, worker: Duration, commit: Option<Duration>) {
+        self.worker = Some(worker);
+        self.commit = commit;
+    }
+
+    fn phases(&self) -> impl Iterator<Item = KeyValue> {
+        [
+            ("cassie.query.worker_ms", self.worker),
+            ("cassie.query.commit_ms", self.commit),
+        ]
+        .into_iter()
+        .filter_map(|(name, duration)| {
+            duration.map(|duration| KeyValue::new(name, duration.as_secs_f64() * 1_000.0))
+        })
     }
 
     pub(crate) fn set_status(&mut self, status: &'static str) {
@@ -180,7 +237,15 @@ impl SlowStatement {
     }
 
     pub(crate) fn resume_for_commit(&mut self) {
-        self.elapsed.resume(Instant::now());
+        let start = Instant::now();
+        self.elapsed.resume(start);
+        self.deferred_commit = Some(start);
+    }
+
+    pub(crate) fn commit_finished(&mut self) {
+        if let Some(start) = self.deferred_commit.take() {
+            self.commit = Some(start.elapsed());
+        }
     }
 
     pub(crate) fn finish(self, statement: &Span) {
@@ -190,6 +255,9 @@ impl SlowStatement {
         let millis = elapsed.as_secs_f64() * 1_000.0;
         if let Some(instrument) = DURATION.get() {
             instrument.record(millis, &[]);
+        }
+        for phase in self.phases() {
+            statement.set_attribute(phase.key, phase.value);
         }
         let context = statement.context();
         let original = context.span();
@@ -210,6 +278,7 @@ impl SlowStatement {
             if let Some(status) = self.status {
                 attributes.push(KeyValue::new("db.response.status_code", status));
             }
+            attributes.extend(self.phases());
             if let Some(scan) = &self.scan {
                 attributes.extend(scan.attributes());
             }
@@ -228,6 +297,9 @@ impl SlowStatement {
             root.add_link(span_context.clone());
             if let Some(status) = self.status {
                 root.record("db.response.status_code", status);
+            }
+            for phase in self.phases() {
+                root.set_attribute(phase.key, phase.value);
             }
             if let Some(scan) = self.scan {
                 for attribute in scan.attributes() {

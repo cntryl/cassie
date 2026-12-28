@@ -158,16 +158,17 @@ independently of trace sampling. Sampled statements receive a
 receive a single independently sampled `cassie.pgwire.slow_statement` root
 linked to the original context. The original trace retains its sampling
 decision. Both paths omit SQL, parameters, object names and row values. When
-a fitted Simple Query or fresh, unpaged Execute reports observed source work, both the event
-and the linked root include the six source, returned-row and memory attributes
+a fitted Simple Query or fresh, unpaged Execute reports observed source work,
+both the event and the linked root include the source, returned-row, memory
+and applicable typed aggregate attributes
 listed below. Both carry `db.system.name`, the available operation,
 `cassie.query.duration_ms` and the SQLSTATE when the statement reports one.
 When slow observation is enabled, `cassie.query.worker_ms` measures the
-admitted SQL call on its worker. This includes any binding, planning and
-execution inside that call. `cassie.query.commit_ms` measures an implicit
-commit on the statement worker or the deferred implicit commit this statement
-owns. The attributes appear only for measured work. They accompany the sampled
-statement and its slow event or the independently sampled root. Parsing before
+successful admitted SQL call on its worker for fitted output. This includes
+any binding, planning and execution inside that call. `cassie.query.commit_ms` measures an implicit
+commit on the Simple Query worker or the deferred implicit commit this
+statement owns. The attributes appear only for measured work. They accompany
+the sampled statement and its slow event or the independently sampled root. Parsing before
 the statement span and separate plan work have no individual measurements.
 The terminal write child remains the response boundary.
 
@@ -254,8 +255,8 @@ uses the caller's trace ID and parent span ID within the existing sampling polic
 Cassie does not retain the context for later requests or export the comment as an
 attribute.
 
-When a sampled Simple Query or fresh, unpaged Execute sends fitted SELECT rows, the statement span
-includes observations from any covered source cursor.
+When a sampled Simple Query or fresh, unpaged Execute sends fitted SELECT
+rows, the statement span includes observations from any covered source cursor.
 `cassie.query.source_path`, `cassie.query.source_storage` and
 `cassie.query.source_rows` use the same boundaries as EXPLAIN ANALYZE.
 `db.response.returned_rows` counts the rows sent to the client.

@@ -5,9 +5,11 @@ use crate::sql::ast::{
     DomainAction, ExtensionAction, QueryStatement, SessionObjectStatement, TransactionAction,
     TypeAction,
 };
-use crate::trace_context::{finish_span, slow_statement::SlowStatement};
+use crate::trace_context::finish_span;
+use crate::trace_context::slow_statement::{ScanSummary, SlowStatement};
 use cassie_runtime::controls::QueryExecutionControls;
 use opentelemetry::trace::{SpanContext, TraceContextExt as _};
+use std::time::Duration;
 use tracing::Span;
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
@@ -47,16 +49,10 @@ pub(super) fn simple_statement_span(operation: &'static str) -> Span {
         db.system.name = DB_SYSTEM_NAME,
         db.operation.name = operation,
         db.response.status_code = tracing::field::Empty,
-        db.response.returned_rows = tracing::field::Empty,
-        cassie.query.source_path = tracing::field::Empty,
-        cassie.query.source_rows = tracing::field::Empty,
-        cassie.query.source_storage = tracing::field::Empty,
-        cassie.query.memory_peak_bytes = tracing::field::Empty,
-        cassie.query.memory_budget_bytes = tracing::field::Empty,
     )
 }
 
-pub(super) fn observe_simple_scan(
+pub(super) fn observe_scan(
     trace: &Span,
     statement: &QueryStatement,
     admission: Option<&crate::runtime::PgwireQueryAdmission>,
@@ -73,33 +69,45 @@ pub(super) fn observe_simple_scan(
 }
 
 /// Adds the scan summary only after sending the corresponding fitted rows.
-pub(super) fn record_simple_scan_result(
+pub(super) fn record_scan_result(
     trace: &Span,
     controls: &QueryExecutionControls,
     rows: usize,
 ) {
-    let Some(source) = controls.statement_work().read_counts().source() else {
+    if trace.is_disabled() || !trace.context().span().span_context().is_sampled() {
         return;
-    };
-    trace.record("cassie.query.source_path", source.path.as_str());
-    trace.record("cassie.query.source_storage", source.storage_mode.as_str());
-    trace.record(
-        "cassie.query.source_rows",
-        i64::try_from(source.rows).unwrap_or(i64::MAX),
-    );
-    trace.record("db.response.returned_rows", diagnostic_count(rows));
-    trace.record(
-        "cassie.query.memory_peak_bytes",
-        diagnostic_count(controls.peak_query_memory_bytes()),
-    );
-    trace.record(
-        "cassie.query.memory_budget_bytes",
-        diagnostic_count(controls.query_memory_budget_bytes),
-    );
+    }
+    if let Some(scan) = ScanSummary::observed(controls, rows) {
+        for field in scan.attributes() {
+            trace.set_attribute(field.key, field.value);
+        }
+    }
 }
 
-fn diagnostic_count(count: usize) -> i64 {
-    i64::try_from(count).unwrap_or(i64::MAX)
+/// The exact span and slow observation owned by a single Execute.
+pub(super) struct ExecuteTrace<'a> {
+    pub(super) span: &'a Span,
+    pub(super) slow: Option<&'a mut SlowStatement>,
+}
+
+impl ExecuteTrace<'_> {
+    pub(super) fn record_fitted(
+        self,
+        worker: Option<Duration>,
+        scan: Option<(&QueryExecutionControls, usize)>,
+    ) {
+        if let Some((controls, rows)) = scan {
+            record_scan_result(self.span, controls, rows);
+        }
+        if let Some(slow) = self.slow {
+            if let Some(worker) = worker {
+                slow.record_worker(worker, None);
+            }
+            if let Some((controls, rows)) = scan {
+                slow.record_scan(controls, rows);
+            }
+        }
+    }
 }
 
 /// The span of one extended Execute. Its operation is recorded once the portal
@@ -130,6 +138,12 @@ impl CompletedStatement {
     pub(super) fn resume_for_commit(&mut self) {
         if let Some(slow) = &mut self.slow {
             slow.resume_for_commit();
+        }
+    }
+
+    pub(super) fn commit_finished(&mut self) {
+        if let Some(slow) = &mut self.slow {
+            slow.commit_finished();
         }
     }
 

@@ -619,6 +619,7 @@ fn should_keep_cancellation_registered_while_prepared_portal_pages_are_written()
                 max_rows,
                 standalone: false,
             },
+            None,
         ));
 
         // Assert

@@ -366,7 +366,7 @@ fn should_report_fitted_prepared_scan_work_given_a_bound_parameter() {
     let parameter = "882331";
 
     // Act
-    let (exports, messages) = runtime.block_on(export_transport_traces(async {
+    let (exports, (messages, failure)) = runtime.block_on(export_transport_traces(async {
         let fixture = Fixture::start().await;
         let mut wire = fixture.connect().await;
         for sql in [
@@ -385,15 +385,27 @@ fn should_report_fitted_prepared_scan_work_given_a_bound_parameter() {
                 sync(),
             ])
             .await;
+        wire.prepare("failure", "SELECT 1 / (n - 882331) FROM private_prepared_scan")
+            .await;
+        let failure = wire
+            .cycle(&[SECOND.marker(), bind("", "failure", None), execute("", 0), sync()])
+            .await;
         drop(wire);
         fixture.stop().await;
-        messages
+        (messages, failure)
     }));
 
     // Assert
     assert_eq!(tags(&messages), b"12DCZ");
     assert_eq!(text_rows(&messages), [parameter.as_bytes()]);
     assert_scan_span(&exports, FIRST, "pgwire.execute", 2, 1);
+    assert_eq!(tags(&failure), b"12EZ");
+    let failed = exports
+        .iter()
+        .find(|span| span.name == "pgwire.execute" && span.trace_id == SECOND.trace.to_be_bytes())
+        .expect("failed Execute");
+    assert_eq!(failed.parent_span_id, SECOND.span.to_be_bytes());
+    assert_statement_attributes(failed, "SELECT", Some("22012"));
     let diagnostic = format!("{exports:?}");
     for private in ["private_prepared_scan", parameter, "882332", "$1"] {
         assert!(!diagnostic.contains(private));

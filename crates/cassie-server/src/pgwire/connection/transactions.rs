@@ -241,6 +241,9 @@ pub(super) async fn finish_query(
                 super::statement_trace::CompletedStatement::span,
             ))
             .await;
+        if let Some(trace) = &mut trace {
+            trace.commit_finished();
+        }
         failed = result.err();
     }
     if let Some(error) = failed {

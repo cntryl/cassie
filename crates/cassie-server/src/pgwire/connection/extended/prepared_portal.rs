@@ -5,10 +5,12 @@ use super::{
     sorted_portal, transaction_boundary, Arc, AsyncWrite, Cassie, CassieSession,
     ExtendedQueryError, PortalExecution, PreparedStatement, RuntimeState, SessionState,
 };
+use super::super::statement_trace::{self, ExecuteTrace};
 use crate::runtime::PgwireQueryCancellationGuard;
 use cassie_runtime::cache::ExecutionMode;
 use cassie_runtime::controls::QueryCancellationHandle;
 use cassie_runtime::controls::QueryExecutionControls;
+use std::time::{Duration, Instant};
 
 pub(super) struct PreparedPortalRequest<'a> {
     pub(super) portal_name: &'a str,
@@ -27,6 +29,7 @@ struct PreparedPortalExecution {
     transaction_owner: transaction_boundary::TransactionOwner,
     output: sorted_portal::Output,
     controls: QueryExecutionControls,
+    worker: Option<Duration>,
 }
 
 pub(super) async fn execute_prepared_portal(
@@ -36,7 +39,12 @@ pub(super) async fn execute_prepared_portal(
     state: &mut SessionState,
     session: &CassieSession,
     request: PreparedPortalRequest<'_>,
+    observation: Option<ExecuteTrace<'_>>,
 ) -> Result<(), ExtendedQueryError> {
+    let select = matches!(
+        &request.parsed.statement,
+        crate::sql::ast::QueryStatement::Select(_)
+    );
     let notice =
         super::super::simple_execution::statement_notice(&cassie, session, &request.parsed, true);
     let PreparedPortalRequest {
@@ -55,7 +63,8 @@ pub(super) async fn execute_prepared_portal(
         transaction_owner,
         output,
         controls,
-    } = run_prepared_portal(&cassie, state, session, request).await?;
+        worker,
+    } = run_prepared_portal(&cassie, state, session, request, observation.as_ref()).await?;
     let result = match output {
         sorted_portal::Output::Fitted(result) => {
             session.statement_completed(result.affected_rows());
@@ -79,10 +88,14 @@ pub(super) async fn execute_prepared_portal(
             .await;
         }
     };
+    let rows = (select && max_rows == 0 && observation.is_some()).then(|| result.row_count());
     let standalone_publication = standalone && session.is_implicit_transaction();
-    if standalone_publication {
+    let controls = if standalone_publication {
         commit_standalone_portal_transaction(cassie, session, controls).await?;
-    }
+        None
+    } else {
+        Some(controls)
+    };
     let publication_complete = explicit_commit || (standalone && !session.is_transaction_active());
     if publication_complete {
         drop(cancellation.take());
@@ -111,6 +124,9 @@ pub(super) async fn execute_prepared_portal(
         },
     )
     .await?;
+    if let Some(observation) = observation {
+        observation.record_fitted(worker, controls.as_ref().zip(rows));
+    }
     if standalone && state.remove_portal(portal_name).is_some() {
         runtime.record_pgwire_portal_delta(-1);
     }
@@ -122,6 +138,7 @@ async fn run_prepared_portal(
     state: &SessionState,
     session: &CassieSession,
     request: PreparedPortalRequest<'_>,
+    observation: Option<&ExecuteTrace<'_>>,
 ) -> Result<PreparedPortalExecution, ExtendedQueryError> {
     let PreparedPortalRequest {
         portal_name,
@@ -149,6 +166,16 @@ async fn run_prepared_portal(
     )
     .await
     .map_err(|error| ExtendedQueryError::cassie(&error))?;
+    let observation = observation.filter(|_| max_rows == 0);
+    let observe_slow = observation.is_some_and(|observation| observation.slow.is_some());
+    if let Some(observation) = observation {
+        statement_trace::observe_scan(
+            observation.span,
+            &parsed.statement,
+            admission.as_ref(),
+            observe_slow,
+        );
+    }
     session.note_operation_worker_started();
     let result_cap = cassie.runtime().limits().max_result_rows;
     let explicit_commit = matches!(
@@ -163,7 +190,7 @@ async fn run_prepared_portal(
     let bound_read = state.portal_reads.get(portal_name);
     let offer = sorted_portal::offer(cassie, state, session, portal, max_rows, &parsed);
     let worker_cancel = cancellation_handle.clone();
-    let (output, controls) = sorted_portal::run_prepared(
+    let (output, (controls, worker)) = sorted_portal::run_prepared(
         cassie,
         "pgwire_extended_query",
         offer,
@@ -171,14 +198,16 @@ async fn run_prepared_portal(
         move |cassie, offer| {
             let _bound = crate::app::BoundReadScope::enter(bound_read);
             let prepared = execution_prepared;
-            cassie.execute_admitted_portal_retaining_controls(
+            let start = observe_slow.then(Instant::now);
+            let (result, controls) = cassie.execute_admitted_portal_retaining_controls(
                 &execution_session,
                 (parsed, &prepared.query),
                 prepared.sql_fingerprint,
                 (params, &prepared.parameter_types),
                 (ExecutionMode::ExtendedQuery, offer),
                 (&worker_cancel, admission),
-            )
+            )?;
+            Ok((result, (controls, start.map(|start| start.elapsed()))))
         },
     )
     .await
@@ -191,6 +220,7 @@ async fn run_prepared_portal(
         transaction_owner,
         output,
         controls,
+        worker,
     })
 }
 

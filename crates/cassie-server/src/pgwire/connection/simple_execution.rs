@@ -27,6 +27,7 @@ use crate::sql::ast::{AlterTableOperation, ParsedStatement, QueryStatement, Tran
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::CassieError;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tracing::Instrument as _;
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
@@ -299,7 +300,7 @@ async fn complete_simple_statement(
     slow: Option<&mut crate::trace_context::slow_statement::SlowStatement>,
 ) -> Result<(StatementOutcome, Option<&'static str>), ()> {
     match query_result {
-        Ok((result, (controls, committed))) => {
+        Ok((result, (controls, committed, worker, commit))) => {
             if let Some(notice) = notice {
                 write_wire_notice(write_half, &notice)
                     .await
@@ -321,8 +322,13 @@ async fn complete_simple_statement(
             .await;
             match completion {
                 Ok(completion) => {
-                    if let (Some(slow), Some(rows)) = (slow, observed_rows) {
-                        slow.record_scan(&controls, rows);
+                    if let Some(slow) = slow {
+                        if let Some(worker) = worker {
+                            slow.record_worker(worker, commit);
+                        }
+                        if let Some(rows) = observed_rows {
+                            slow.record_scan(&controls, rows);
+                        }
                     }
                     let status = committed
                         .as_ref()
@@ -368,7 +374,7 @@ async fn run_simple_worker(
         Option<crate::runtime::PgwireQueryAdmission>,
     ),
 ) -> Result<(sorted_portal::Output, SimpleCompletion), CassieError> {
-    statement_trace::observe_simple_scan(
+    statement_trace::observe_scan(
         statement.trace,
         &statement.parsed.statement,
         admission.as_ref(),
@@ -380,6 +386,7 @@ async fn run_simple_worker(
         input_memory,
         parsed,
         finishes_query,
+        observe_slow,
         ..
     } = statement;
     let execution_session = session.clone();
@@ -398,7 +405,7 @@ async fn run_simple_worker(
                 &execution_session,
                 (&sql, &frontend_sql),
                 (&worker_cancel, admission),
-                (finishes_query, offer),
+                (finishes_query, observe_slow, offer),
             )
         },
     )
@@ -410,6 +417,8 @@ async fn run_simple_worker(
 type SimpleCompletion = (
     cassie_runtime::controls::QueryExecutionControls,
     Option<Result<(), CassieError>>,
+    Option<Duration>,
+    Option<Duration>,
 );
 type WorkerOutcome = (
     crate::app::transport::portal::sorted::PreparedPortalOutput,
@@ -427,26 +436,35 @@ fn execute_on_worker(
         &cassie_runtime::controls::QueryCancellationHandle,
         Option<crate::runtime::PgwireQueryAdmission>,
     ),
-    (finishes_query, offer): (
+    (finishes_query, observe_slow, offer): (
+        bool,
         bool,
         Option<crate::app::transport::portal::sorted::SortSpillOffer>,
     ),
 ) -> Result<WorkerOutcome, CassieError> {
     use crate::app::transport::portal::sorted::PreparedPortalOutput;
 
+    let start = observe_slow.then(Instant::now);
     let (result, controls) =
         cassie.execute_admitted_pgwire_sql_with_spill(session, query, admission, offer)?;
+    let worker = start.map(|start| start.elapsed());
+    let mut commit = None;
     // Native pages still execute as this operation. Keep its transaction and
     // registration alive until the last page, then commit in finish_query.
     let committed = if let PreparedPortalOutput::Fitted(result) = &result {
         session.statement_completed(result.affected_rows());
         (finishes_query && transactions::commits_on_statement_worker(session))
-            .then(|| cassie.commit_transaction_with_controls(session, &controls))
+            .then(|| {
+                let start = observe_slow.then(Instant::now);
+                let committed = cassie.commit_transaction_with_controls(session, &controls);
+                commit = start.map(|start| start.elapsed());
+                committed
+            })
     } else {
         None
     };
     cassie.end_temporary_transaction(session);
-    Ok((result, (controls, committed)))
+    Ok((result, (controls, committed, worker, commit)))
 }
 
 /// A failed COMMIT publishes only the error, so keep the tag until its outcome.
@@ -470,7 +488,7 @@ async fn write_statement_result(
                     .await
                     .map_err(|error| result_pg_error(&error).map(Box::new))?;
                 if let Some(trace) = trace {
-                    statement_trace::record_simple_scan_result(trace, controls, rows);
+                    statement_trace::record_scan_result(trace, controls, rows);
                 }
                 return Ok(None);
             }
@@ -478,7 +496,7 @@ async fn write_statement_result(
                 .await
                 .map_err(|error| result_pg_error(&error).map(Box::new))?;
             if let Some(trace) = trace {
-                statement_trace::record_simple_scan_result(trace, controls, result.row_count());
+                statement_trace::record_scan_result(trace, controls, result.row_count());
             }
             tag
         }

@@ -36,7 +36,24 @@ class ThreadSwitchTests(unittest.TestCase):
                 "Name:\tworker\nvoluntary_ctxt_switches:\t25\n"
                 "nonvoluntary_ctxt_switches:\t4\n"
             )
-            self.assertEqual(thread_switches(Path(directory)), {(101, 338): (25, 4)})
+            self.assertEqual(thread_switches(Path(directory)), {(101, 338, "worker"): (25, 4)})
+
+    def test_retains_thread_class_contributions_without_losing_totals(self):
+        from tools.pgwire_dispatch_diagnose import switches_by_thread_name
+
+        before = {(10, 100, "worker"): (3, 2), (11, 104, "worker"): (9, 1), (12, 106, "main"): (4, 1)}
+        after = {(10, 100, "worker"): (5, 2), (11, 104, "worker"): (12, 3), (12, 106, "main"): (4, 2)}
+        self.assertEqual(switches_by_thread_name(before, after), {
+            "worker": {"threads": 2, "voluntary": 5, "involuntary": 2},
+            "main": {"threads": 1, "voluntary": 0, "involuntary": 1},
+        })
+        self.assertEqual(switch_delta(before, after), (5, 3))
+
+    def test_rejects_a_thread_name_change_during_an_arm(self):
+        from tools.pgwire_dispatch_diagnose import switches_by_thread_name
+
+        with self.assertRaisesRegex(ValueError, "thread identities"):
+            switches_by_thread_name({(10, 100, "start"): (3, 2)}, {(10, 100, "end"): (3, 2)})
 
 
 class MetricsAuthenticationTests(unittest.TestCase):
@@ -89,7 +106,7 @@ class WorkerElapsedTests(unittest.TestCase):
         pool.submit.return_value.result.return_value = [30]
         with (
             patch("tools.pgwire_dispatch_diagnose.METRICS_OPENER") as opener,
-            patch("tools.pgwire_dispatch_diagnose.thread_switches", return_value={(1, 2): (4, 5)}),
+            patch("tools.pgwire_dispatch_diagnose.thread_switches", return_value={(1, 2, "worker"): (4, 5)}),
             patch("tools.pgwire_dispatch_diagnose.perf_counter_ns", side_effect=[10, 50]),
         ):
             opener.open.side_effect = [response(7, before), response(8, after)]
@@ -99,6 +116,7 @@ class WorkerElapsedTests(unittest.TestCase):
         self.assertEqual(result["completed_blocking_workers"],
                          {"pgwire_copy_parse": 1, "pgwire_simple_query": 1})
         self.assertEqual(result["client_latencies_ns"], [[30]])
+        self.assertEqual(result["switches_by_thread_name"]["worker"]["threads"], 1)
         elapsed = result["blocking_worker_elapsed_ns"]
         self.assertEqual(elapsed["pgwire_simple_query"][phase],
                          {"before": 100, "after": 135, "delta": 35})

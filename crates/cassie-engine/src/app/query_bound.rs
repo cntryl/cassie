@@ -37,6 +37,23 @@ struct StatementAdmission<'a> {
     fence: &'a mut PublicationFenceScope,
 }
 
+fn record_query_phases(
+    controls: &QueryExecutionControls,
+    bind: Option<std::time::Duration>,
+    plan: Option<std::time::Duration>,
+    execution_start: Option<std::time::Instant>,
+) {
+    if let (Some(bind), Some(plan), Some(start)) = (bind, plan, execution_start) {
+        controls
+            .statement_work()
+            .record_phases(cassie_runtime::controls::StatementPhases {
+                bind,
+                plan,
+                execution: start.elapsed(),
+            });
+    }
+}
+
 impl Cassie {
     pub(crate) fn execute_parsed_statement_core_for_operation(
         &self,
@@ -659,15 +676,7 @@ impl Cassie {
             (params, parameter_type_oids),
             (controls, authority, offer),
         );
-        if let (Some(bind), Some(plan), Some(start)) = (bind, plan, execution_start) {
-            controls
-                .statement_work()
-                .record_phases(cassie_runtime::controls::StatementPhases {
-                    bind,
-                    plan,
-                    execution: start.elapsed(),
-                });
-        }
+        record_query_phases(controls, bind, plan, execution_start);
         result
     }
 

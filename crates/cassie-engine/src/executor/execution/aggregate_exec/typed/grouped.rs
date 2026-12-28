@@ -141,10 +141,9 @@ pub(super) fn execute(
     scope: Scope<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
+    let work = controls.statement_work();
     let Some((shape, mut prepared)) = prepare(plan, schema, controls)? else {
-        controls
-            .statement_work()
-            .record_typed_decline_reason(TypedDecline::UnsupportedProjection);
+        work.record_typed_decline_reason(TypedDecline::UnsupportedProjection);
         return Ok(None);
     };
     // The new distinct sets belong to column-vector scans. Heap GROUP BY
@@ -157,15 +156,11 @@ pub(super) fn execute(
                 crate::catalog::collections::CollectionStorageMode::uses_column_store_storage,
             )
     {
-        controls
-            .statement_work()
-            .record_typed_decline_reason(TypedDecline::UnsupportedDistinct);
+        work.record_typed_decline_reason(TypedDecline::UnsupportedDistinct);
         return Ok(None);
     }
     if !predicate::prepare(plan.filter.as_ref(), schema, scope.params, &mut prepared)? {
-        controls
-            .statement_work()
-            .record_typed_decline_reason(TypedDecline::UnsupportedPredicate);
+        work.record_typed_decline_reason(TypedDecline::UnsupportedPredicate);
         return Ok(None);
     }
     let Some(mut stream) = super::open_filtered(
@@ -177,9 +172,7 @@ pub(super) fn execute(
         controls,
     )?
     else {
-        controls
-            .statement_work()
-            .record_typed_decline_reason(TypedDecline::UnavailableTransport);
+        work.record_typed_decline_reason(TypedDecline::UnavailableTransport);
         return Ok(None);
     };
     let mut groups = Groups::new(controls)?;

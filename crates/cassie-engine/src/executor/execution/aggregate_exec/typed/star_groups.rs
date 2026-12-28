@@ -60,7 +60,7 @@ struct Fold<'a> {
     inputs: &'a [Input],
     prepare: bool,
     programs: Vec<Option<crate::executor::typed_batch::Program<'a>>>,
-    _program_memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
+    program_memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
     groups: KeyedMap<SemanticKey, Group>,
     /// Every lane's inputs again, for the ROLLUP grand total.
     total: Option<Vec<State>>,
@@ -283,7 +283,7 @@ impl<'a> Fold<'a> {
             inputs,
             prepare: pull && inputs.iter().any(|input| input.expression.is_some()),
             programs: Vec::new(),
-            _program_memory: None,
+            program_memory: None,
             groups: KeyedMap::new(Some(env.controls))?,
             total: subtotal.then(|| templates(inputs)),
             memory: GroupMemory::new(env.controls)?,
@@ -388,7 +388,7 @@ impl Fold<'_> {
                 Err(error) => return Err(error),
             }
         }
-        self._program_memory = Some(memory);
+        self.program_memory = Some(memory);
         self.programs = programs;
         Ok(())
     }
@@ -406,7 +406,7 @@ impl Fold<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         let _column_memory =
             controls.reserve_query_memory(mul(self.inputs.len(), size_of::<InputColumn<'_>>())?)?;
-        if self.prepare {
+        if self.prepare && self.program_memory.is_none() {
             self.prepare = false;
             self.prepare_expressions(env, batch)?;
         }

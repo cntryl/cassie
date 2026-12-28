@@ -54,11 +54,13 @@ pub(in super::super) fn observe<T>(query: impl FnOnce() -> T) -> (T, Work) {
     (result, PROBE.take().unwrap())
 }
 
+#[cfg(test)]
 pub(super) fn enabled() -> bool {
-    #[cfg(test)]
-    if CALLBACK.get() {
-        return false;
-    }
+    !CALLBACK.get()
+}
+
+#[cfg(not(test))]
+pub(super) const fn enabled() -> bool {
     true
 }
 
@@ -100,7 +102,7 @@ pub(super) fn run(
     fact: TypedScanStream<'_>,
     relation: &Relation<'_>,
     builds: &[(HashJoinBuild<'_>, &str)],
-    seen: Option<&mut [KeyedSet<i64>]>,
+    seen: &mut Option<&mut [KeyedSet<i64>]>,
     leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
 ) -> Result<bool, QueryError> {
     let [(first, first_key), (second, second_key)] = builds else {
@@ -111,7 +113,7 @@ pub(super) fn run(
         env,
         relation,
     };
-    let (first_seen, second_seen) = match seen {
+    let (first_seen, second_seen) = match seen.take() {
         None => (None, None),
         Some([last]) => (None, Some(last)),
         Some([first, last]) => (Some(first), Some(last)),

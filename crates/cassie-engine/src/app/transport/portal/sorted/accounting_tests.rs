@@ -72,7 +72,7 @@ fn should_hold_the_active_native_charge_until_the_last_worker_exposure_drops() {
     );
 }
 
-/// Refs #1674. The two output fields share the ordinary DataRow length word.
+/// Refs #1674. The two output fields share the ordinary `DataRow` length word.
 #[test]
 fn should_charge_binary_integer_and_null_frames_at_the_wire_boundary() {
     // Arrange

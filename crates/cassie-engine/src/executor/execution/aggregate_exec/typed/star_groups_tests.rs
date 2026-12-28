@@ -947,7 +947,7 @@ fn should_keep_pinned_facts_given_a_commit_between_build_and_probe() {
     assert_eq!(after.joined_rows, 3);
 }
 
-/// Refs #1851. The full read_memory fixture exercises the same report at scale.
+/// Refs #1851. The full `read_memory` fixture exercises the same report at scale.
 #[test]
 fn should_match_the_sales_report_totals_given_preaggregated_fixture_inputs() {
     // Arrange

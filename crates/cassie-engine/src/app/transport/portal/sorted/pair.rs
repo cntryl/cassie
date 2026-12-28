@@ -73,7 +73,7 @@ pub(super) fn encode(
     let mut zeros = 0;
     for chunk in text.as_bytes().chunks(1024) {
         controls.check_interruption()?;
-        zeros += chunk.iter().filter(|&&byte| byte == 0).count();
+        zeros += chunk.split(|byte| *byte == 0).count() - 1;
     }
     let text_key_bytes = add(3, add(text.len(), zeros)?)?;
     let key_bytes = add(add(text_key_bytes, 9)?, tie.len())?;

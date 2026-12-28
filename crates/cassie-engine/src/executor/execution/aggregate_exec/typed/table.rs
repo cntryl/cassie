@@ -64,6 +64,7 @@ fn execute_selected_table(
         controls,
         ..
     } = *env;
+    let work = controls.statement_work();
     check_controls(controls)?;
     let floor = mul(DEFAULT_BATCH_SIZE, size_of::<Value>())?;
     if controls
@@ -71,33 +72,25 @@ fn execute_selected_table(
         .saturating_sub(controls.current_query_memory_bytes())
         < floor
     {
-        controls
-            .statement_work()
-            .record_typed_decline_reason(TypedDecline::MemoryFloor);
+        work.record_typed_decline_reason(TypedDecline::MemoryFloor);
         return Ok(None);
     }
     let QuerySource::Collection(collection) = &plan.source else {
-        controls
-            .statement_work()
-            .record_typed_decline_reason(TypedDecline::UnsupportedSource);
+        work.record_typed_decline_reason(TypedDecline::UnsupportedSource);
         return Ok(None);
     };
     if crate::catalog::virtual_views::schema(collection).is_some()
         || cassie.catalog.get_view(collection).is_some()
         || !scan::uses_controlled_row_scan(cassie, collection)
     {
-        controls
-            .statement_work()
-            .record_typed_decline_reason(TypedDecline::UnsupportedSource);
+        work.record_typed_decline_reason(TypedDecline::UnsupportedSource);
         return Ok(None);
     }
     let (schema, _schema_memory) = cassie
         .catalog
         .clone_schema_with_controls(collection, controls)?;
     let Some(schema) = schema else {
-        controls
-            .statement_work()
-            .record_typed_decline_reason(TypedDecline::UnsupportedSource);
+        work.record_typed_decline_reason(TypedDecline::UnsupportedSource);
         return Ok(None);
     };
     let search = table_search(env, plan, collection, &schema)?;
@@ -111,23 +104,17 @@ fn execute_selected_table(
         return grouped::execute(cassie, plan, &schema, scope, controls);
     }
     let Some(mut prepared) = prepare_specs(plan, &schema, controls)? else {
-        controls
-            .statement_work()
-            .record_typed_decline_reason(TypedDecline::UnsupportedProjection);
+        work.record_typed_decline_reason(TypedDecline::UnsupportedProjection);
         return Ok(None);
     };
     if !predicate::prepare(plan.filter.as_ref(), &schema, params, &mut prepared)? {
-        controls
-            .statement_work()
-            .record_typed_decline_reason(TypedDecline::UnsupportedPredicate);
+        work.record_typed_decline_reason(TypedDecline::UnsupportedPredicate);
         return Ok(None);
     }
     let Some(mut stream) =
         open_filtered(cassie, session, plan, params, &prepared.fields, controls)?
     else {
-        controls
-            .statement_work()
-            .record_typed_decline_reason(TypedDecline::UnavailableTransport);
+        work.record_typed_decline_reason(TypedDecline::UnavailableTransport);
         return Ok(None);
     };
     crate::executor::execution::projected_read::prune_stream(

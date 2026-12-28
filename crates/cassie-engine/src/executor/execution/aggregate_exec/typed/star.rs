@@ -397,7 +397,7 @@ impl<'p> StarJoin<'p> {
         }
         let fact_relation = &self.relations[0];
         if pull {
-            return pull::run(env, fact, fact_relation, &builds, seen, leaf);
+            return pull::run(env, fact, fact_relation, &builds, &mut seen, leaf);
         }
         let fact_filter = conjunction(&fact_relation.filter);
         let joined_filter = conjunction(&self.joined_filter);

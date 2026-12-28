@@ -200,3 +200,50 @@ fn should_resume_each_matching_dimension_lane_given_changing_demand() {
     drop(dimension);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+/// Refs #1851
+#[test]
+fn should_release_resumed_join_state_given_cancellation_or_refusal() {
+    use super::{testing::batch, InnerJoin};
+    use crate::executor::typed_batch::join::HashJoinBuild;
+    use crate::sql::numeric_comparison::NumericComparisonDomain;
+    use cassie_runtime::controls::QueryCancellationHandle;
+    use cassie_runtime::CassieError;
+
+    // Arrange
+    let run = |budget, cancel| {
+        let cancellation = QueryCancellationHandle::new();
+        let controls = QueryExecutionControls::with_cancellation(
+            &CassieRuntimeLimits { query_memory_budget_bytes: budget, ..CassieRuntimeLimits::default() },
+            Instant::now(),
+            cancellation.clone(),
+        );
+        let (source, _) = scripted(&controls, &[&[1]]);
+        let right = batch(&controls, &[1, 1, 1]);
+        let build = HashJoinBuild::new(&controls, &right, 0, NumericComparisonDomain::Exact, false, |_| Ok(())).unwrap();
+        let mut join = InnerJoin::new(source, &build, "n");
+        drop(join.next_batch(Demand::up_to(1)).unwrap().unwrap());
+        if cancel {
+            cancellation.cancel();
+        }
+        let result = join.next_batch(Demand::up_to(2)).map(|output| output.map(|batch| batch.len())).map_err(CassieError::from);
+        let peak = controls.peak_query_memory_bytes();
+        drop(join);
+        drop(build);
+        drop(right);
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+        (peak, result)
+    };
+    let (peak, baseline) = run(1024 * 1024, false);
+    assert_eq!(baseline.unwrap(), Some(2));
+
+    // Act
+    let (_, refused) = run(peak - 1, false);
+    let (_, sufficient) = run(peak, false);
+    let (_, canceled) = run(peak, true);
+
+    // Assert
+    assert!(matches!(refused, Err(CassieError::ResourceLimit(_))));
+    assert_eq!(sufficient.unwrap(), Some(2));
+    assert!(matches!(canceled, Err(CassieError::QueryCanceled)));
+}

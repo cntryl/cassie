@@ -627,6 +627,9 @@ fn assert_error(messages: &[Frame], expected: &[u8]) {
     );
 }
 
+#[path = "local_sort_spill/two_key_lifecycle.rs"]
+mod two_key_lifecycle;
+
 #[cfg(feature = "scratch-held-write-test-hooks")]
 #[path = "local_sort_spill/held_writer.rs"]
 mod held_writer;

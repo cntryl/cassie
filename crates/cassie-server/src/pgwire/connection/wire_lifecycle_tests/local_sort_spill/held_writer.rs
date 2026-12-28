@@ -1,15 +1,14 @@
 //! Local spill ownership while the published writer holds real scratch files.
 
 use super::super::{assert_row, Pause, WorkerBoundary};
+use super::two_key_lifecycle::owner_run_bytes;
 use super::{
     assert_complete, assert_error, begin_sorted_portal, refuse_next_local_sort_workspace, run_test,
     send_execute, Client, Frame, Server,
 };
 use crate::app::transport::portal::held_scratch_test::{open_local, NativeCancelProbe, ScratchIo};
-use std::fs;
 use std::future::Future;
 use std::num::{NonZeroU64, NonZeroUsize};
-use std::path::Path;
 use std::time::Duration;
 
 async fn phase<T>(label: &str, work: impl Future<Output = T>) -> T {
@@ -94,15 +93,6 @@ impl TwoKeyProtocol {
     }
 }
 
-fn owner_run_bytes(directory: &Path) -> u64 {
-    fs::read_dir(directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "run"))
-        .map(|path| path.metadata().unwrap().len())
-        .sum()
-}
-
 /// Refs #1674.
 #[test]
 fn should_retire_two_key_scratch_after_a_native_disk_quota_refusal() {
@@ -178,6 +168,7 @@ async fn isolated_two_key_server(io: ScratchIo) -> Server {
     let mut config = Server::config(None);
     config.limits.execution_result_cache_enabled =
         crate::config::ExecutionResultCacheEnabled::disabled();
+    config.limits.shared_query_memory_budget_bytes = NonZeroUsize::new(SHARED_QUERY_BUDGET);
     // Keep durable plan promotion and feedback out of the WAL observation.
     config.limits.operator_feedback_enabled = false;
     config.limits.cf2_plan_ttl_seconds = 0;
@@ -208,6 +199,9 @@ fn should_finish_two_key_scratch_without_publishing_to_wal() {
 
         for protocol in [TwoKeyProtocol::Simple, TwoKeyProtocol::UnnamedExtended] {
             // Arrange
+            let runtime = server.cassie.runtime();
+            let initial_memory = runtime.shared_query_memory_bytes_for_sort_test();
+            let native_memory = runtime.limits().pgwire_sort_spill.unwrap().memory_bytes.get();
             let baseline = wal_position(&server);
             protocol.send(&mut client).await;
             let fitting = client.through_ready().await;
@@ -220,8 +214,10 @@ fn should_finish_two_key_scratch_without_publishing_to_wal() {
             protocol.send(&mut client).await;
             let run = phase("successful two-key physical write", gate.write_started()).await;
             let written = run.metadata().unwrap().len();
+            let staging_memory = runtime.shared_query_memory_bytes_for_sort_test();
             gate.release_write();
             let owner = phase("successful two-key retirement", gate.unlink_started()).await;
+            let retiring_memory = runtime.shared_query_memory_bytes_for_sort_test();
             gate.release_unlink();
             let spilled = phase("completed two-key response", client.through_ready()).await;
             drop(pressure);
@@ -238,6 +234,13 @@ fn should_finish_two_key_scratch_without_publishing_to_wal() {
             assert_eq!(server.run_count(), 0);
             assert_eq!(after_fit, baseline);
             assert_eq!(after_spill, baseline);
+            let admitted = initial_memory + native_memory..=SHARED_QUERY_BUDGET;
+            assert!(admitted.contains(&staging_memory));
+            assert!(admitted.contains(&retiring_memory));
+            assert_eq!(
+                runtime.shared_query_memory_bytes_for_sort_test(),
+                initial_memory
+            );
         }
         server.stop().await;
     });
@@ -255,6 +258,8 @@ fn should_cancel_two_key_scratch_without_emitting_rows() {
 
         for protocol in [TwoKeyProtocol::Simple, TwoKeyProtocol::UnnamedExtended] {
             // Arrange
+            let initial_memory = runtime.shared_query_memory_bytes_for_sort_test();
+            let native_memory = runtime.limits().pgwire_sort_spill.unwrap().memory_bytes.get();
             let mut gate = io.arm();
             let pressure = refuse_next_local_sort_workspace(&server.cassie);
 
@@ -274,6 +279,7 @@ fn should_cancel_two_key_scratch_without_emitting_rows() {
             gate.release_write();
             let owner = phase("canceled two-key retirement", gate.unlink_started()).await;
             let slot_held_during_unlink = runtime.try_acquire_pgwire_sort_spill().is_err();
+            let retiring_memory = runtime.shared_query_memory_bytes_for_sort_test();
             gate.release_unlink();
             let canceled = phase("canceled two-key response", client.through_ready()).await;
             drop(pressure);
@@ -288,6 +294,12 @@ fn should_cancel_two_key_scratch_without_emitting_rows() {
             assert_eq!(server.run_count(), 0);
             assert!(runtime.try_acquire_pgwire_sort_spill().unwrap().is_some());
             protocol.close_statement(&mut client).await;
+            let admitted = initial_memory + native_memory..=SHARED_QUERY_BUDGET;
+            assert!(admitted.contains(&retiring_memory));
+            assert_eq!(
+                runtime.shared_query_memory_bytes_for_sort_test(),
+                initial_memory
+            );
         }
         server.stop().await;
     });

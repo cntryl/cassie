@@ -23,10 +23,12 @@ const VECTOR_TO_MERGE_SWITCH_PAIR: &str = "vectorized_join_to_merge_join";
 mod bounded;
 pub(in crate::executor::execution) use bounded::try_execute_indexed_owner_top_k;
 pub(super) use bounded::PullLookup;
+pub(in crate::executor::execution) use bounded::{
+    excludes_anchor, selective_first_relation_rows, SelectedRows,
+};
 pub(super) use bounded::{
     indexed_join_chain_anchors, try_execute_indexed_join_chain, try_execute_selective_indexed_join,
 };
-pub(in crate::executor::execution) use bounded::{selective_first_relation_rows, SelectedRows};
 
 #[path = "source_join/merge.rs"]
 mod merge;

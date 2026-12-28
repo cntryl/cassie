@@ -494,6 +494,27 @@ fn bind_probe<'a>(
     None
 }
 
+/// An anchor requires a first-relation integer equality in the original
+/// conjuncts. Use the chain's own predicate and qualifier rules.
+pub(in crate::executor::execution) fn excludes_anchor(plan: &LogicalPlan, first: &str) -> bool {
+    let Some(filter) = &plan.filter else {
+        return true;
+    };
+    let mut terms = Vec::new();
+    conjuncts(filter, &mut terms);
+    terms.iter().all(|term| {
+        let Some((column, Some(_))) = integer_predicate(term) else {
+            return true;
+        };
+        ColumnIdentifierPath::parse(column)
+            .ok()
+            .is_some_and(|path| {
+                path.namespace_qualifier()
+                    .is_some_and(|qualifier| qualifier != first)
+            })
+    })
+}
+
 /// No early evaluation of volatile, correlated, casted or type-coercing terms.
 fn integer_predicate(expr: &Expr) -> Option<(&str, Option<i64>)> {
     match expr {

@@ -630,6 +630,7 @@ impl Cassie {
             &mut cache_context,
         );
         let plan_start = observe.then(std::time::Instant::now);
+        let binding = crate::executor::plan_work::Work::start();
         let (physical, provenance) = self.resolve_statement_plan(
             parsed,
             &cache_context,
@@ -649,6 +650,7 @@ impl Cassie {
                 Some(self.columns_for_plan(&physical.logical, Some(session), parameter_type_oids));
         }
         self.record_select_plan_decision(cache_context.is_select, &physical);
+        binding.finish("binding", "resolved", 0);
 
         let mut statement_controls =
             self.capture_bound_statement_read(session, &physical.logical, controls)?;

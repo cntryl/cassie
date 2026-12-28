@@ -214,7 +214,7 @@ pub(crate) fn run_with_session_parameter_oids_for_operation(
         parameter_type_oids,
         controls,
     );
-    let rows = execute_physical_plan_with_parameter_oids(&env, plan.as_ref(), &mut cte_context)?;
+    let rows = execute_physical_plan_with_parameter_oids(&env, plan, &mut cte_context)?;
 
     super::result::build_shared_select_result(
         cassie,

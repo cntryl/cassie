@@ -3,6 +3,7 @@ mod array_order;
 pub use cassie_executor::batch;
 mod execution;
 mod lineage_keys;
+pub(crate) mod plan_work;
 mod search_lineage;
 pub(crate) use execution::column_vector_eligibility;
 pub(crate) use execution::column_vector_top_k_candidate;

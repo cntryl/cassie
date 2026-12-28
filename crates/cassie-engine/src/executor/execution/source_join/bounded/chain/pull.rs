@@ -44,7 +44,7 @@ fn relation<'a>(
     source: &'a QuerySource,
 ) -> Result<Option<(Relation<'a>, Option<QueryMemoryReservation>)>, QueryError> {
     let (collection, qualifier) = match source {
-        QuerySource::Collection(name) => (name, name.clone()),
+        QuerySource::Collection(name) => (name.as_str(), name.as_str().to_owned()),
         QuerySource::Aliased {
             source,
             alias,
@@ -53,7 +53,7 @@ fn relation<'a>(
             let QuerySource::Collection(name) = source.as_ref() else {
                 return Ok(None);
             };
-            (name, cassie_binder::aliases::qualifier(alias))
+            (name.as_str(), cassie_binder::aliases::qualifier(alias))
         }
         _ => return Ok(None),
     };

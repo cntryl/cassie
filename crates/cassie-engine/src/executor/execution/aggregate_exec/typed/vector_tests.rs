@@ -368,3 +368,32 @@ fn should_read_every_partition_from_the_snapshot_the_scan_opened_on() {
         .expect("served");
     assert_eq!(fresh[0].entries()[0].1, Value::Int64(2_050));
 }
+
+/// Refs #1869. A partition delivers each batch once. An aggregate FILTER
+/// uses the selected rows without contributing a second WHERE observation.
+#[test]
+fn should_attribute_partitioned_rows_given_an_aggregate_filter_and_a_where_clause() {
+    // Arrange
+    let (cassie, session) = fixture(4);
+    let rows = 2 * crate::executor::batch::DEFAULT_BATCH_SIZE;
+    insert_rows(&cassie, 0..rows);
+    segment(&cassie);
+    let controls = controls(&cassie, None);
+    controls.statement_work().observe_source_reads();
+    let sql = "SELECT g, COUNT(*) FILTER (WHERE v > 0) FROM facts WHERE g < 4 GROUP BY g";
+
+    // Act
+    let groups = served(&cassie, &session, sql, &controls).unwrap().unwrap();
+    let reads = controls.statement_work().read_counts();
+
+    // Assert
+    let work = reads.typed_work().unwrap();
+    assert_eq!(groups.len(), 4);
+    assert_eq!(work.input_rows, rows as u64);
+    assert_eq!(work.selected_rows, (rows / 2) as u64);
+    assert_eq!(work.output_rows, 4);
+    assert_eq!(work.column_batches, work.batches);
+    assert!(work.batches > 0);
+    assert_eq!(reads.source().unwrap().rows, rows as u64);
+    assert_eq!(reads.typed_decline_reason(), None);
+}

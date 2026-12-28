@@ -128,6 +128,7 @@ impl AuthoritativeSource {
             return self.lane_batch(cassie, schema, batch, controls).map(Some);
         }
         if self.current.is_none() && !self.staged.has_pending() {
+            controls.statement_work().record_source_page(SourceReadKind::ColumnScan, 0);
             return Ok(None);
         }
         self.merged_batch(cassie, schema, limit, controls)

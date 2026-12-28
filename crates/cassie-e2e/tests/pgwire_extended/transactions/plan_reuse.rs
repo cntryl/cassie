@@ -98,6 +98,78 @@ fn should_reuse_a_read_plan_through_rollback() {
     }
 }
 
+/// Refs #1871.
+#[test]
+fn should_reuse_a_join_plan_after_the_projector_pair_commits() {
+    // Arrange
+    let old = vec![vec![Some("pending".to_owned()), Some("10".to_owned())]];
+    let new = vec![vec![Some("shipped".to_owned()), Some("11".to_owned())]];
+    let (cold, warm, pinned_before, staged, before_commit, after_commit, pinned_after) =
+        with_wire_fixture_result_cache(
+            ExecutionResultCacheEnabled::disabled(),
+            |fixture| async move {
+                let mut writer = fixture.connect().await;
+                let mut fresh = fixture.connect().await;
+                let mut pinned = fixture.connect().await;
+                for sql in [
+                    "CREATE TABLE orders (id INT PRIMARY KEY, status TEXT NOT NULL)",
+                    "CREATE TABLE checkpoint (order_id INT PRIMARY KEY, last_event INT NOT NULL)",
+                    "INSERT INTO orders VALUES (1, 'pending')",
+                    "INSERT INTO checkpoint VALUES (1, 10)",
+                ] {
+                    writer.rows(sql).await;
+                }
+                let query = "SELECT o.status, c.last_event FROM orders o JOIN checkpoint c \
+                             ON c.order_id = o.id WHERE o.id = 1";
+                let cold = read_with_plan_deltas(&fixture, &mut fresh, query).await;
+                let warm = read_with_plan_deltas(&fixture, &mut fresh, query).await;
+                pinned.rows("BEGIN ISOLATION LEVEL REPEATABLE READ").await;
+                let pinned_before = pinned.rows(query).await;
+
+                // Act
+                writer.rows("BEGIN").await;
+                writer
+                    .rows("UPDATE orders SET status = 'shipped' WHERE id = 1")
+                    .await;
+                writer
+                    .rows("UPDATE checkpoint SET last_event = 11 WHERE order_id = 1")
+                    .await;
+                let staged = writer.rows(query).await;
+                let before_commit = read_with_plan_deltas(&fixture, &mut fresh, query).await;
+                writer.rows("COMMIT").await;
+                let after_commit = read_with_plan_deltas(&fixture, &mut fresh, query).await;
+                let pinned_after = pinned.rows(query).await;
+                pinned.rows("COMMIT").await;
+
+                (
+                    cold,
+                    warm,
+                    pinned_before,
+                    staged,
+                    before_commit,
+                    after_commit,
+                    pinned_after,
+                )
+            },
+        );
+
+    // Assert
+    assert_eq!(cold.0, old);
+    assert!(cold.2 > 0, "the first read must compile a plan");
+    assert_eq!(pinned_before, old);
+    assert_eq!(staged, new);
+    assert_eq!(pinned_after, old);
+    for (phase, (rows, hits, misses), expected) in [
+        ("warm", warm, &old),
+        ("before commit", before_commit, &old),
+        ("after commit", after_commit, &new),
+    ] {
+        assert_eq!(&rows, expected, "{phase}");
+        assert!(hits > 0, "{phase} must hit the warmed join plan");
+        assert_eq!(misses, 0, "{phase} must not replan");
+    }
+}
+
 #[test]
 fn should_keep_plans_across_writes() {
     // Arrange

@@ -16,7 +16,7 @@ struct CleanOnce;
 impl CleanOnce {
     fn arm(cassie: &Cassie) -> Self {
         cassie.run_deferred_schema_cleanup().unwrap();
-        assert!(cassie.midge.pending_schema_cleanups().unwrap().is_empty());
+        assert_eq!(cassie.midge.pending_schema_cleanups().unwrap(), []);
         assert!(CLEAN_ONCE
             .replace(Some(std::ptr::from_ref(cassie)))
             .is_none());
@@ -104,7 +104,7 @@ fn should_finish_pending_schema_cleanup_before_the_read_worker_starts() {
 
         // Assert
         assert_eq!(blocked.len(), 1);
-        assert!(pending.is_empty());
+        assert_eq!(pending, []);
         assert_eq!(after, (copy + 1, query + 1));
         assert_row(&frames, b'7');
         harness.stop().await;

@@ -892,3 +892,43 @@ fn should_stop_unindexed_unnest_join_given_bound_keys_when_one_row_is_requested(
     assert_eq!(result.expect("first hit").rows(), &[vec![Value::Int64(2)]]);
     assert_eq!((generated, decoded), (1, 1));
 }
+
+/// Refs #2042.
+#[test]
+fn should_project_only_demanded_fields_given_wide_rows_when_unnest_probes_a_key() {
+    // Arrange
+    let cassie = fixture();
+    let session = cassie.create_session("tester", None);
+    for sql in [
+        "CREATE TABLE wide_keys (id INT PRIMARY KEY, unused TEXT) USING heap",
+        "INSERT INTO wide_keys VALUES (1, repeat('x', 65536))",
+    ] {
+        cassie
+            .execute_sql(&session, sql, vec![])
+            .expect("wide fixture");
+    }
+    let controls = QueryExecutionControls::from_limits(
+        &crate::config::CassieRuntimeLimits {
+            query_memory_budget_bytes: 256 * 1024,
+            ..crate::config::CassieRuntimeLimits::default()
+        },
+        Instant::now(),
+    );
+    let before = index_rows(&cassie);
+
+    // Act
+    let result = cassie.execute_sql_with_controls(
+        &session,
+        "SELECT t.id FROM unnest(ARRAY[1, 1, 1, 1]) k(id) JOIN wide_keys t ON t.id = k.id",
+        vec![],
+        ExecutionMode::SimpleQuery,
+        &controls,
+    );
+
+    // Assert
+    let rows = result.expect("project only the integer key");
+    assert_eq!(rows.rows(), vec![vec![Value::Int64(1)]; 4]);
+    assert_eq!(index_rows(&cassie) - before, 4);
+    drop(rows);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

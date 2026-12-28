@@ -369,3 +369,44 @@ fn should_reuse_the_plan_only_within_its_resolved_search_path() {
     assert!(unchanged.1 > 0 && current.1 > 0);
     assert_eq!((unchanged.2, current.2), (0, 0));
 }
+
+/// Refs #1871.
+#[test]
+fn should_replan_when_only_a_nested_source_outgrows_its_estimate() {
+    // Arrange
+    let queries = [
+        "SELECT COUNT(*) FROM (SELECT id FROM nested_growth WHERE id > 0) AS source_rows",
+        "WITH source_rows AS MATERIALIZED (SELECT id FROM nested_growth WHERE id > 0) SELECT COUNT(*) FROM source_rows",
+    ];
+    let measurements = with_wire_fixture_result_cache(
+        ExecutionResultCacheEnabled::disabled(),
+        |fixture| async move {
+            let mut reader = fixture.connect().await;
+            let mut writer = fixture.connect().await;
+            writer
+                .rows("CREATE TABLE nested_growth (id INT PRIMARY KEY)")
+                .await;
+            let mut measurements = Vec::new();
+
+            // Act
+            for (first, last) in [(1, 10), (11, 61), (62, 62), (63, 63)] {
+                writer.rows(&format!(
+                    "INSERT INTO nested_growth SELECT n FROM generate_series({first}, {last}) AS g(n)"
+                )).await;
+                for sql in queries {
+                    let before = compiled(&fixture);
+                    let answer = reader.rows(sql).await;
+                    measurements.push((answer, compiled(&fixture) - before));
+                }
+            }
+            measurements
+        },
+    );
+
+    // Assert
+    let expected = [(10, 1), (61, 0), (62, 1), (63, 0)]
+        .into_iter()
+        .flat_map(|(count, misses)| [(single(count), misses), (single(count), misses)])
+        .collect::<Vec<_>>();
+    assert_eq!(measurements, expected);
+}

@@ -292,9 +292,9 @@ dependencies = [
 
 [[package]]
 name = "aws-sdk-acm"
-version = "1.134.0"
+version = "1.136.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "153e82f7158f95275d8c02604d4ce75da5447d04abf8b7114404f01ee0feb8a4"
+checksum = "93752d4d43b6ae20e5dd831c70b7e06442b9bcb0c22fa2670913d94d6a340b80"
 dependencies = [
  "arc-swap",
  "aws-credential-types",

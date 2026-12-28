@@ -583,6 +583,32 @@ struct MeasuredWindow {
 }
 
 impl MeasuredWindow {
+    fn backlog(
+        &self,
+        kind: RunKind,
+        samples: &[SecondSample],
+    ) -> (WindowBacklog, std::ops::Range<usize>) {
+        let backlog_events_at_window_end = self.after.backlog;
+        let window_sample_range = self.before.sampler_ticks..self.after.sampler_ticks;
+        let window_samples = samples[window_sample_range.clone()]
+            .iter()
+            .map(|sample| sample.backlog_events)
+            .collect::<Vec<_>>();
+        let tail_seconds =
+            usize::try_from(model::scaled_seconds(60)).expect("tail seconds fit usize");
+        let mut backlog = WindowBacklog::measure(
+            self.before.backlog,
+            backlog_events_at_window_end,
+            &window_samples,
+            tail_seconds,
+            u64::try_from(model::WRITER_BATCH_EVENTS).expect("batch size fits u64"),
+        );
+        if !matches!(kind, RunKind::Mixed) {
+            backlog.stable = backlog_events_at_window_end == 0;
+        }
+        (backlog, window_sample_range)
+    }
+
     fn checked_writer_counts(&self, offered: u64, acknowledged: u64) -> (u64, u64, u64) {
         let window_scheduled = self.after.scheduled - self.before.scheduled;
         let window_offered = self.after.offered - self.before.offered;
@@ -811,6 +837,13 @@ struct ReportInput {
     rollup_refresh_completed: bool,
 }
 
+fn first_unsustainable_rate(attempts: &[RateAttempt]) -> Option<u64> {
+    attempts
+        .iter()
+        .find(|attempt| !attempt.sustainable)
+        .map(|attempt| attempt.target_events_per_second)
+}
+
 fn build_report(shared: &SharedMetrics, input: ReportInput) -> ScenarioReport {
     let ReportInput {
         kind,
@@ -829,44 +862,20 @@ fn build_report(shared: &SharedMetrics, input: ReportInput) -> ScenarioReport {
         window.checked_writer_counts(offered_events, acknowledged_events);
     let samples = shared.samples.lock().expect("sample vector mutex").clone();
     let latencies = capture_window_latencies(shared, window);
-    let backlog_events_at_window_end = window.after.backlog;
-    let window_sample_range = window.before.sampler_ticks..window.after.sampler_ticks;
-    let window_samples = samples[window_sample_range.clone()]
-        .iter()
-        .map(|sample| sample.backlog_events)
-        .collect::<Vec<_>>();
-    let tail_seconds = usize::try_from(model::scaled_seconds(60)).expect("tail seconds fit usize");
-    let backlog = WindowBacklog::measure(
-        window.before.backlog,
-        backlog_events_at_window_end,
-        &window_samples,
-        tail_seconds,
-        u64::try_from(model::WRITER_BATCH_EVENTS).expect("batch size fits u64"),
-    );
-    let backlog_stable = if matches!(kind, RunKind::Mixed) {
-        backlog.stable
-    } else {
-        backlog_events_at_window_end == 0
-    };
+    let (backlog, window_sample_range) = window.backlog(kind, &samples);
     let writer_rate = writer_rate(window_acknowledged_events, elapsed);
     let peak_backlog_events = shared.peak_backlog_events.load(Ordering::Acquire);
     let sampled_peak_rss_bytes = sampled_peak_rss_bytes(&samples);
     let first_limiting_resource = infer_limiting_resource(
         kind,
-        backlog_events_at_window_end,
+        window.after.backlog,
         &outcome.rate_attempts,
         latencies.reader_p95_us,
         reader_baseline_p95,
         final_state.rollup_debt,
         final_state.fallback_scans,
     );
-    let first_unsustainable_rate = outcome
-        .rate_attempts
-        .iter()
-        .find(|attempt| !attempt.sustainable)
-        .map(|attempt| attempt.target_events_per_second);
-    let correction_events_expected = outcome.correction_events_expected;
-    let correction_events_acknowledged = outcome.correction_events_acknowledged;
+    let first_unsustainable_rate = first_unsustainable_rate(&outcome.rate_attempts);
     let completed_operations = window_acknowledged_events.saturating_add(latencies.reader_queries);
     let oracle_mismatches = final_state.oracle_mismatches.saturating_add(
         usize::try_from(shared.oracle_mismatches.load(Ordering::Acquire)).unwrap_or(usize::MAX),
@@ -884,10 +893,10 @@ fn build_report(shared: &SharedMetrics, input: ReportInput) -> ScenarioReport {
         window_acknowledged_events,
         peak_backlog_events,
         backlog_events_at_window_start: window.before.backlog,
-        backlog_events_at_window_end,
+        backlog_events_at_window_end: window.after.backlog,
         window_sample_range,
         backlog_growth_events: backlog.growth,
-        backlog_stable,
+        backlog_stable: backlog.stable,
         sustainable_rate: outcome.sustainable_rate,
         target_writer_rate: outcome.target_writer_rate,
         reader_queries: latencies.reader_queries,
@@ -910,8 +919,8 @@ fn build_report(shared: &SharedMetrics, input: ReportInput) -> ScenarioReport {
             .load(Ordering::Acquire),
         first_unsustainable_rate,
         sampled_peak_rss_bytes,
-        correction_events_expected,
-        correction_events_acknowledged,
+        correction_events_expected: outcome.correction_events_expected,
+        correction_events_acknowledged: outcome.correction_events_acknowledged,
         oracle_page_checks: outcome.oracle_page_checks,
         oracle_checkpoints: outcome.oracle_checkpoints,
         oracle_rows_compared: outcome

@@ -53,6 +53,15 @@ impl RunKind {
     }
 }
 
+fn pinned_mixed_rate() -> Option<u64> {
+    if std::env::var_os("CASSIE_BENCH_PRODUCT_PROFILE").is_some() {
+        return Some(2_000);
+    }
+    std::env::var("CASSIE_BENCH_TS_MIXED_SMOKE_MIXED_ONLY_RATE")
+        .ok()
+        .and_then(|rate| rate.parse().ok())
+}
+
 pub fn run() {
     let host = HostProfile::capture_and_require();
     let mut runner = stress_runner(&host);
@@ -84,13 +93,7 @@ pub fn run() {
             let mut reader_baseline_p95 = None;
             // Harness smoke runs may pin the ingest-only point and run only the
             // mixed scenario; qualification runs never set this variable.
-            let smoke_mixed_rate = if std::env::var_os("CASSIE_BENCH_PRODUCT_PROFILE").is_some() {
-                Some(2_000)
-            } else {
-                std::env::var("CASSIE_BENCH_TS_MIXED_SMOKE_MIXED_ONLY_RATE")
-                    .ok()
-                    .and_then(|rate| rate.parse::<u64>().ok())
-            };
+            let smoke_mixed_rate = pinned_mixed_rate();
             if smoke_mixed_rate.is_some() {
                 sustainable_rate = smoke_mixed_rate;
             }
@@ -143,6 +146,20 @@ pub fn run() {
     }
 
     let _run = runner.finish();
+    report_verdict(
+        expected_scenarios,
+        completed_scenarios,
+        &failures,
+        &open_timing,
+    );
+}
+
+fn report_verdict(
+    expected_scenarios: usize,
+    completed_scenarios: usize,
+    failures: &[String],
+    open_timing: &[String],
+) {
     assert!(
         expected_scenarios > 0,
         "no mixed workload scenarios matched"
@@ -151,7 +168,7 @@ pub fn run() {
         completed_scenarios, expected_scenarios,
         "the mixed qualification campaign requires every matched scenario"
     );
-    for criterion in &open_timing {
+    for criterion in open_timing {
         eprintln!("open timing criterion (not part of the correctness verdict): {criterion}");
     }
     assert!(

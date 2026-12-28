@@ -122,7 +122,15 @@ pub struct QueryPlanAnalyze {
     pub diagnostics: QueryPlanAnalyzeDiagnostics,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_read: Option<cassie_runtime::controls::ObservedSourceRead>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typed_work: Option<cassie_runtime::controls::TypedOperatorWork>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typed_decline_reason: Option<&'static str>,
     pub typed_aggregate: cassie_runtime::controls::TypedAggregateCounts,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typed_grouped_aggregate: Option<cassie_runtime::controls::TypedAggregateCounts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grouped_star: Option<cassie_runtime::controls::GroupedStarCounts>,
 }
 
 /// Work attributed to the ordered join as a whole, independent of legacy

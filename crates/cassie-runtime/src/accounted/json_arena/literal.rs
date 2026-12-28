@@ -84,7 +84,7 @@ impl Cursor<'_> {
         mut observer: impl FnMut(),
     ) -> Result<Literal, CursorError> {
         self.controls
-            .check_interruption()
+            .check_json_work()
             .map_err(CursorError::Interrupted)?;
         let (expected, value): (&[u8], Literal) = match self.peek() {
             Some(b't') => (b"true", Literal::True),
@@ -112,7 +112,7 @@ impl Cursor<'_> {
             };
             observer();
             self.controls
-                .check_interruption()
+                .check_json_work()
                 .map_err(CursorError::Interrupted)?;
             if actual != *expected_byte {
                 return Err(CursorError::Literal(LiteralDiagnostic {

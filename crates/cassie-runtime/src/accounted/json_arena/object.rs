@@ -37,7 +37,7 @@ impl Key {
 
     #[cfg(test)]
     pub(super) fn new(text: &str, controls: &QueryExecutionControls) -> Result<Self, CassieError> {
-        controls.check_interruption()?;
+        controls.check_json_work()?;
         let memory = controls.reserve_query_memory(text.len())?;
         let mut copy = String::new();
         copy.try_reserve_exact(text.len())
@@ -49,7 +49,7 @@ impl Key {
         }
         let mut start = 0;
         while start < text.len() {
-            controls.check_interruption()?;
+            controls.check_json_copy(text.len())?;
             let mut end = start.saturating_add(1024).min(text.len());
             while !text.is_char_boundary(end) {
                 end -= 1;
@@ -57,7 +57,7 @@ impl Key {
             copy.push_str(&text[start..end]);
             start = end;
         }
-        controls.check_interruption()?;
+        controls.check_json_work()?;
         Ok(Self { text: copy, memory })
     }
 }
@@ -118,7 +118,7 @@ impl Path {
                 crate::memory::owned::try_reserve_vec(capacity, &self.memory)?;
             for (index, existing) in self.values.iter().copied().enumerate() {
                 if index.is_multiple_of(128) {
-                    controls.check_interruption()?;
+                    controls.check_json_work()?;
                 }
                 replacement.push(existing);
             }
@@ -154,7 +154,7 @@ impl<V: Copy> ObjectIndex<V> {
     pub(super) fn find(&self, key: &str) -> Result<Option<V>, CassieError> {
         let mut current = self.root;
         while let Some(index) = current {
-            self.entries.controls().check_interruption()?;
+            self.entries.controls().check_json_work()?;
             let entry = self.entry(index);
             match compare(key, &entry.key.text, self.entries.controls(), &mut |_| {
                 Ok(())
@@ -164,7 +164,7 @@ impl<V: Copy> ObjectIndex<V> {
                 Ordering::Equal => return Ok(Some(entry.value)),
             }
         }
-        self.entries.controls().check_interruption()?;
+        self.entries.controls().check_json_work()?;
         Ok(None)
     }
 
@@ -193,7 +193,7 @@ impl<V: Copy> ObjectIndex<V> {
         let mut current = self.root;
         let mut candidate = None;
         while let Some(index) = current {
-            self.entries.controls().check_interruption()?;
+            self.entries.controls().check_json_work()?;
             let entry = self.entry(index);
             match compare(key, &entry.key.text, self.entries.controls(), &mut |_| {
                 observer();
@@ -217,7 +217,7 @@ impl<V: Copy> ObjectIndex<V> {
 
     fn minimum(&self, mut current: Option<usize>) -> Result<Option<usize>, CassieError> {
         while let Some(index) = current {
-            self.entries.controls().check_interruption()?;
+            self.entries.controls().check_json_work()?;
             let left = self.entry(index).left;
             if left.is_none() {
                 return Ok(Some(index));
@@ -248,7 +248,7 @@ impl<V: Copy> ObjectIndex<V> {
                 "JSON object directory is poisoned".into(),
             ));
         }
-        self.entries.controls().check_interruption()?;
+        self.entries.controls().check_json_work()?;
         if !key.memory.shares_tracker(self.entries.controls()) {
             return Err(CassieError::Execution(
                 "JSON object key uses a different query tracker".into(),
@@ -266,7 +266,7 @@ impl<V: Copy> ObjectIndex<V> {
                 &mut observer,
             )?;
             if order == Ordering::Equal {
-                self.entries.controls().check_interruption()?;
+                self.entries.controls().check_json_work()?;
                 let previous = std::mem::replace(&mut self.entry_mut(index).value, value);
                 return Ok(Some(previous));
             }
@@ -279,7 +279,7 @@ impl<V: Copy> ObjectIndex<V> {
             .checked_add(1)
             .ok_or_else(|| CassieError::ResourceLimit("JSON object entry count overflow".into()))?;
         self.grow_entries(&mut observer)?;
-        self.entries.controls().check_interruption()?;
+        self.entries.controls().check_json_work()?;
         let chunk = self
             .entries
             .get_mut(index / CHUNK_SIZE)
@@ -335,7 +335,7 @@ impl<V: Copy> ObjectIndex<V> {
         let mut entries;
         (entries, memory) = crate::memory::owned::try_reserve_vec(CHUNK_SIZE, &admission)?;
         for _ in 0..CHUNK_SIZE {
-            self.entries.controls().check_interruption()?;
+            self.entries.controls().check_json_work()?;
             entries.push(None);
         }
         self.entries.push_observed(
@@ -351,7 +351,7 @@ impl<V: Copy> ObjectIndex<V> {
             },
         )?;
         observer(Progress::ChunkPublished)?;
-        self.entries.controls().check_interruption()
+        self.entries.controls().check_json_work()
     }
 
     fn entry(&self, index: usize) -> &Entry<V> {
@@ -431,10 +431,11 @@ fn compare(
         .chunks(1024)
         .zip(right.as_bytes().chunks(1024))
     {
-        controls.check_interruption()?;
+        let bytes = left.len().min(right.len());
+        controls.check_json_copy(bytes)?;
         let order = left.cmp(right);
         observer(Progress::Compare)?;
-        controls.check_interruption()?;
+        controls.check_json_copy(bytes)?;
         if order != Ordering::Equal {
             return Ok(order);
         }

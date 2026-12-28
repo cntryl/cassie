@@ -55,7 +55,7 @@ pub(crate) struct HashJoinBuild<'a> {
 }
 
 #[derive(Default)]
-struct ProbeCursor {
+pub(crate) struct ProbeCursor {
     left_lane: usize,
     right_lane: Option<usize>,
     probing: bool,
@@ -345,6 +345,19 @@ impl<'a> HashJoinBuild<'a> {
 }
 
 impl HashJoinProbe<'_, '_> {
+    /// Continue a probe after the caller has released its borrowed left batch
+    /// view. The caller must keep the same owned left batch until exhausted.
+    pub(crate) fn pull(
+        &mut self,
+        cursor: &mut ProbeCursor,
+        remaining: usize,
+    ) -> Result<Option<MatchBatch>, QueryError> {
+        self.probe.cursor = std::mem::take(cursor);
+        let result = self.next_batch(remaining);
+        *cursor = std::mem::take(&mut self.probe.cursor);
+        result
+    }
+
     pub(crate) fn next_batch(
         &mut self,
         remaining: usize,

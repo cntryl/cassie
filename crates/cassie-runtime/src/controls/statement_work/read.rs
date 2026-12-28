@@ -1,5 +1,6 @@
 //! Fixed-size observations of the SQL source readers.
 
+use super::typed::{Snapshot, TypedOperatorWork, TypedOperators};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 #[derive(Debug, Clone, Copy)]
@@ -62,29 +63,76 @@ pub struct TypedAggregateCounts {
     pub completions: u64,
 }
 
+impl TypedAggregateCounts {
+    fn since(self, earlier: Self) -> Self {
+        Self {
+            attempts: self.attempts.saturating_sub(earlier.attempts),
+            declines: self.declines.saturating_sub(earlier.declines),
+            completions: self.completions.saturating_sub(earlier.completions),
+        }
+    }
+}
+
+/// Work in successful grouped star folds, before output filtering.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct GroupedStarCounts {
+    pub completed: u64,
+    pub joined_rows: u64,
+    pub groups: u64,
+    pub group_payload_bytes: u64,
+}
+
+impl GroupedStarCounts {
+    fn since(self, earlier: Self) -> Self {
+        Self {
+            completed: self.completed.saturating_sub(earlier.completed),
+            joined_rows: self.joined_rows.saturating_sub(earlier.joined_rows),
+            groups: self.groups.saturating_sub(earlier.groups),
+            group_payload_bytes: self
+                .group_payload_bytes
+                .saturating_sub(earlier.group_payload_bytes),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StatementReadCounts {
     heap: PageCounts,
     named: PageCounts,
     column: PageCounts,
     pub typed_aggregate: TypedAggregateCounts,
+    pub typed_grouped_aggregate: TypedAggregateCounts,
+    pub grouped_star: GroupedStarCounts,
+    typed: Snapshot,
 }
 
 impl StatementReadCounts {
     #[must_use]
     pub fn since(self, earlier: Self) -> Self {
-        let typed = self.typed_aggregate;
-        let earlier_typed = earlier.typed_aggregate;
         Self {
+            grouped_star: self.grouped_star.since(earlier.grouped_star),
+            typed: self.typed.since(earlier.typed),
             heap: self.heap.since(earlier.heap),
             named: self.named.since(earlier.named),
             column: self.column.since(earlier.column),
-            typed_aggregate: TypedAggregateCounts {
-                attempts: typed.attempts.saturating_sub(earlier_typed.attempts),
-                declines: typed.declines.saturating_sub(earlier_typed.declines),
-                completions: typed.completions.saturating_sub(earlier_typed.completions),
-            },
+            typed_aggregate: self.typed_aggregate.since(earlier.typed_aggregate),
+            typed_grouped_aggregate: self
+                .typed_grouped_aggregate
+                .since(earlier.typed_grouped_aggregate),
         }
+    }
+
+    #[must_use]
+    pub fn typed_work(self) -> Option<TypedOperatorWork> {
+        (self.typed.work.batches > 0
+            || self.typed_aggregate.completions > 0
+            || self.typed_grouped_aggregate.completions > 0)
+            .then_some(self.typed.work)
+    }
+
+    #[must_use]
+    pub fn typed_decline_reason(self) -> Option<&'static str> {
+        self.typed.reason()
     }
 
     #[must_use]
@@ -120,9 +168,13 @@ pub(super) struct StatementReads {
     heap: PageWork,
     named: PageWork,
     column: PageWork,
-    pub(super) typed_attempts: AtomicU64,
-    pub(super) typed_declines: AtomicU64,
-    pub(super) typed_completions: AtomicU64,
+    pub(super) typed: TypedOperators,
+    pub(super) typed_aggregate: AggregateWork,
+    pub(super) typed_grouped_aggregate: AggregateWork,
+    star_completions: AtomicU64,
+    star_rows: AtomicU64,
+    star_groups: AtomicU64,
+    star_payload_bytes: AtomicU64,
 }
 
 impl StatementReads {
@@ -138,16 +190,44 @@ impl StatementReads {
         counts.pages.fetch_add(1, Relaxed);
     }
 
+    pub(super) fn record_grouped_star(&self, rows: usize, groups: usize, bytes: usize) {
+        self.star_rows.fetch_add(rows as u64, Relaxed);
+        self.star_groups.fetch_add(groups as u64, Relaxed);
+        self.star_payload_bytes.fetch_add(bytes as u64, Relaxed);
+        self.star_completions.fetch_add(1, Relaxed);
+    }
+
     pub(super) fn counts(&self) -> StatementReadCounts {
         StatementReadCounts {
+            grouped_star: GroupedStarCounts {
+                completed: self.star_completions.load(Relaxed),
+                joined_rows: self.star_rows.load(Relaxed),
+                groups: self.star_groups.load(Relaxed),
+                group_payload_bytes: self.star_payload_bytes.load(Relaxed),
+            },
+            typed: self.typed.counts(),
             heap: self.heap.counts(),
             named: self.named.counts(),
             column: self.column.counts(),
-            typed_aggregate: TypedAggregateCounts {
-                attempts: self.typed_attempts.load(Relaxed),
-                declines: self.typed_declines.load(Relaxed),
-                completions: self.typed_completions.load(Relaxed),
-            },
+            typed_aggregate: self.typed_aggregate.counts(),
+            typed_grouped_aggregate: self.typed_grouped_aggregate.counts(),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct AggregateWork {
+    pub(super) attempts: AtomicU64,
+    pub(super) declines: AtomicU64,
+    pub(super) completions: AtomicU64,
+}
+
+impl AggregateWork {
+    fn counts(&self) -> TypedAggregateCounts {
+        TypedAggregateCounts {
+            attempts: self.attempts.load(Relaxed),
+            declines: self.declines.load(Relaxed),
+            completions: self.completions.load(Relaxed),
         }
     }
 }

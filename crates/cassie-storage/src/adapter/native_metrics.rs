@@ -67,11 +67,7 @@ impl Midge {
     ///
     /// Returns the native metrics error or timeout.
     pub fn native_durability_metrics(&self) -> Result<NativeDurabilityMetrics, CassieError> {
-        let runtime = self
-            .engine
-            .metrics()
-            .get_runtime_metrics_with_timeout(Duration::from_secs(5))
-            .map_err(CassieError::from)?;
+        let runtime = self.native_runtime_metrics_within(Duration::from_secs(5))?;
         Ok(NativeDurabilityMetrics {
             wal_append_count: runtime.wal_append_count,
             wal_fsync_count: runtime.wal_fsync_count,

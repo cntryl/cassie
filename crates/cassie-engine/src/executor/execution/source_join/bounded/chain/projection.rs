@@ -73,6 +73,34 @@ pub(super) enum Hit<'a> {
 }
 
 impl Relation<'_> {
+    pub(super) fn project_pulled(
+        &mut self,
+        env: &SourceExecutionEnv<'_>,
+    ) -> Result<(), QueryError> {
+        let Some(columns) = env.columns else {
+            return Ok(());
+        };
+        let _scratch = env
+            .controls
+            .reserve_query_memory(mul(self.schema.fields.len(), size_of::<&str>())?)?;
+        let fields: Vec<_> = self
+            .schema
+            .fields
+            .iter()
+            .filter(|field| columns.reads(&field.name))
+            .map(|field| field.name.as_str())
+            .collect();
+        let projection = FieldProjection::prepare(
+            env,
+            Demand {
+                relation: self,
+                fields,
+            },
+        )?;
+        self.set_projection(projection);
+        Ok(())
+    }
+
     pub(super) fn decode(&self) -> RowDecode {
         self.projection
             .as_ref()
@@ -139,6 +167,10 @@ impl Relation<'_> {
             }
             (Some(PointRow::Document(source)), _) => {
                 let (document, memory) = source.into_parts();
+                #[cfg(test)]
+                crate::executor::execution::source::source_set_function::probe::after_point_document(
+                    document.payload.as_object().map_or(0, serde_json::Map::len),
+                );
                 (Hit::Document(document), memory)
             }
             (Some(PointRow::Proven { .. }), None) => {

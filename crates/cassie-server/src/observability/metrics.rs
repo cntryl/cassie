@@ -3,7 +3,9 @@ use std::time::Duration;
 
 use cassie::runtime::{RuntimeMetricsSnapshot, RuntimeState};
 use cassie::trace_context::slow_statement;
+use cassie::Cassie;
 use opentelemetry::metrics::{AsyncInstrument, MeterProvider as _};
+use opentelemetry::KeyValue;
 use opentelemetry_otlp::{MetricExporter, WithExportConfig, WithTonicConfig};
 use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider, Temporality};
 use url::Url;
@@ -31,31 +33,17 @@ impl MetricsConfig {
     }
 }
 
-pub(crate) fn init(runtime: &Arc<RuntimeState>) -> Option<SdkMeterProvider> {
+pub(crate) fn init() -> Option<SdkMeterProvider> {
     let configured =
         MetricsConfig::from_env_reader(|key| std::env::var(key).ok()).and_then(|config| {
             config
-                .map(|config| build_provider(&config, runtime, EXPORT_TIMEOUT))
+                .map(|config| build_provider(&config, EXPORT_TIMEOUT))
                 .transpose()
         });
     match configured {
         Ok(provider) => {
             if let Some(provider) = &provider {
-                let meter = provider.meter("cassie");
-                let duration = meter
-                    .f64_histogram("cassie.pgwire.observed_statement.duration")
-                    .with_description(
-                        "Elapsed pgwire statement time when slow observation is enabled",
-                    )
-                    .with_unit("ms")
-                    .build();
-                slow_statement::install_duration_metric(duration);
-                meter
-                    .u64_observable_counter("cassie.pgwire.slow_statements")
-                    .with_description("Completed pgwire statements at or above the slow threshold")
-                    .with_unit("{statement}")
-                    .with_callback(|observer| observer.observe(slow_statement::crossings(), &[]))
-                    .build();
+                install_host_meter(provider);
             }
             provider
         }
@@ -66,9 +54,32 @@ pub(crate) fn init(runtime: &Arc<RuntimeState>) -> Option<SdkMeterProvider> {
     }
 }
 
+/// Install once in the binary, before Midge attaches its native instruments.
+/// The embedded library never replaces a caller's global provider.
+fn install_host_meter(provider: &SdkMeterProvider) {
+    opentelemetry::global::set_meter_provider(provider.clone());
+    let meter = provider.meter("cassie");
+    let duration = meter
+        .f64_histogram("cassie.pgwire.observed_statement.duration")
+        .with_description("Elapsed pgwire statement time when slow observation is enabled")
+        .with_unit("ms")
+        .build();
+    let by_operation = meter
+        .f64_histogram("cassie.pgwire.statement.duration")
+        .with_description("Observed pgwire statement time by operation and available source path")
+        .with_unit("ms")
+        .build();
+    slow_statement::install_duration_metrics(duration, by_operation);
+    meter
+        .u64_observable_counter("cassie.pgwire.slow_statements")
+        .with_description("Completed pgwire statements at or above the slow threshold")
+        .with_unit("{statement}")
+        .with_callback(|observer| observer.observe(slow_statement::crossings(), &[]))
+        .build();
+}
+
 fn build_provider(
     config: &MetricsConfig,
-    runtime: &Arc<RuntimeState>,
     export_timeout: Duration,
 ) -> Result<SdkMeterProvider, &'static str> {
     let mut builder = MetricExporter::builder()
@@ -86,10 +97,13 @@ fn build_provider(
     let reader = PeriodicReader::builder(exporter)
         .with_interval(COLLECTION_INTERVAL)
         .build();
-    let provider = SdkMeterProvider::builder()
+    Ok(SdkMeterProvider::builder()
         .with_resource(resource())
         .with_reader(reader)
-        .build();
+        .build())
+}
+
+pub(crate) fn register_runtime(provider: &SdkMeterProvider, runtime: &Arc<RuntimeState>) {
     let meter = provider.meter("cassie");
     meter
         .u64_observable_gauge("cassie.pgwire.active_sessions")
@@ -131,7 +145,66 @@ fn build_provider(
             snapshot.query.memory_budget_rejections
         }))
         .build();
-    Ok(provider)
+}
+
+/// Only supply gauges missing from the published meter. Each callback makes
+/// at most one bounded native request and omits samples after timeout or drop.
+pub(crate) fn register_storage(provider: &SdkMeterProvider, cassie: &Arc<Cassie>) {
+    let meter = provider.meter("cassie");
+    let runtime = Arc::downgrade(cassie.runtime());
+    meter
+        .u64_observable_counter("cassie.pgwire.transaction_rollbacks")
+        .with_unit("{transaction}")
+        .with_description("Active pgwire transactions retired by rollback")
+        .with_callback(move |observer| {
+            if let Some(runtime) = runtime.upgrade() {
+                observer.observe(runtime.pgwire_transaction_rollbacks(), &[]);
+            }
+        })
+        .build();
+    let engine = Arc::downgrade(&cassie.midge);
+    meter
+        .u64_observable_gauge("cassie.storage.wal_pending_writes")
+        .with_unit("{write}")
+        .with_description("Pending native WAL writes")
+        .with_callback(move |observer| {
+            if let Some(engine) = engine.upgrade() {
+                if let Ok(snapshot) = engine.native_runtime_metrics_within(EXPORT_TIMEOUT) {
+                    observer.observe(
+                        u64::try_from(snapshot.wal_pending_writes).unwrap_or(u64::MAX),
+                        &[],
+                    );
+                }
+            }
+        })
+        .build();
+
+    if cassie.midge.native_memory_configuration().mode != "cloud" {
+        return;
+    }
+    let engine = Arc::downgrade(&cassie.midge);
+    meter
+        .u64_observable_gauge("cassie.storage.hybrid_bytes")
+        .with_unit("By")
+        .with_description("Native hybrid local storage capacity and occupancy")
+        .with_callback(move |observer| {
+            let Some(storage) = engine.upgrade().and_then(|engine| {
+                engine
+                    .native_runtime_metrics_within(EXPORT_TIMEOUT)
+                    .ok()?
+                    .local_storage
+            }) else {
+                return;
+            };
+            for (state, bytes) in [
+                ("capacity", storage.max_local_bytes),
+                ("committed", storage.total_committed_bytes),
+                ("free", storage.free_bytes),
+            ] {
+                observer.observe(bytes, &[KeyValue::new("state", state)]);
+            }
+        })
+        .build();
 }
 
 fn observe(

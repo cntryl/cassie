@@ -50,13 +50,25 @@ pub use native_metrics::{
 };
 mod object_comments;
 mod ordered_scratch;
+#[cfg(any(test, feature = "sqrzl-scratch-probe"))]
+#[path = "ordered_scratch_tests/fixture.rs"]
+mod ordered_scratch_fixture;
 #[cfg(test)]
 mod ordered_scratch_tests;
+#[cfg(feature = "sqrzl-scratch-probe")]
+#[path = "ordered_scratch_tests/sqrzl.rs"]
+mod sqrzl_scratch;
+#[cfg(feature = "sqrzl-scratch-probe")]
+#[doc(hidden)]
+pub use sqrzl_scratch::run_sqrzl_scratch_probe;
 mod publication;
 mod role_object_grants;
 #[cfg(feature = "scratch-held-write-test-hooks")]
 #[doc(hidden)]
 pub mod scratch_io_test;
+#[cfg(any(test, feature = "sqrzl-scratch-probe"))]
+#[path = "ordered_scratch_tests/transport.rs"]
+mod scratch_transport;
 pub use publication::{AdapterCommitError, RepeatableHistoryMemoryStatus, RetainedRowHistory};
 mod raw_ops;
 #[doc(hidden)]

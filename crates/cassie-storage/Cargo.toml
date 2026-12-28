@@ -7,6 +7,7 @@ publish.workspace = true
 [features]
 replay-benchmark-observation = []
 storage-test-hooks = []
+sqrzl-scratch-probe = ["dep:cntryl-midge-core", "dep:cntryl-midge-storage"]
 scratch-held-write-test-hooks = [
     "storage-test-hooks",
     "dep:cntryl-midge-core",
@@ -24,6 +25,7 @@ bytes.workspace = true
 foldhash.workspace = true
 cntryl-midge.workspace = true
 cntryl-midge-core = { version = "=0.11.2", default-features = false, optional = true }
+cntryl-midge-storage = { version = "=0.11.2", default-features = false, optional = true, features = ["sqrzl-tests"] }
 cntryl-lexkey = { package = "cntryl-lexkey", version = "0.1.1" }
 lz4_flex = "0.14"
 parking_lot = { workspace = true, features = ["arc_lock"] }
@@ -43,6 +45,10 @@ workspace = true
 [dev-dependencies]
 cassie-catalog.workspace = true
 cassie-bench-support.workspace = true
+
+[[example]]
+name = "sqrzl_scratch"
+required-features = ["sqrzl-scratch-probe"]
 
 [[bench]]
 name = "tier1_hotpath_row_codec"

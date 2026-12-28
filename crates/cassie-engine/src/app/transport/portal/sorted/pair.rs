@@ -1,4 +1,4 @@
-//! Local scratch for a direct integer and text projection ordered by text, then integer.
+//! Local scratch for a direct integer and text projection ordered by both fields.
 
 use super::{
     add, key_header, tie, BatchRow, Cassie, CassieError, DataType, Encoded, Encoding, Expr,
@@ -11,10 +11,10 @@ pub(super) fn eligible(cassie: &Cassie, plan: &PhysicalPlan, first: &str, second
         return false;
     };
     let [OrderExpr {
-        expr: Expr::Column(text),
+        expr: Expr::Column(leading),
         ..
     }, OrderExpr {
-        expr: Expr::Column(integer),
+        expr: Expr::Column(trailing),
         ..
     }] = plan.logical.order.as_slice()
     else {
@@ -22,8 +22,7 @@ pub(super) fn eligible(cassie: &Cassie, plan: &PhysicalPlan, first: &str, second
     };
     first == id
         && second == payload
-        && text == payload
-        && integer == id
+        && ((leading == payload && trailing == id) || (leading == id && trailing == payload))
         && id != payload
         && cassie
             .catalog
@@ -67,37 +66,27 @@ pub(super) fn encode(
         _ => return Err(CassieError::Execution("invalid text scratch key".into())),
     };
     let text = payload.unwrap_or_default();
-    wire.check_frame(id.unwrap_or_default(), text)?;
+    wire.check_frame(id, text)?;
     let (tie, _tie_memory) = tie::serialize(row, controls)
         .map_err(CassieError::from)?
         .into_parts();
-    let zeros = text.match_indices('\0').count();
+    let mut zeros = 0;
+    for chunk in text.as_bytes().chunks(1024) {
+        controls.check_interruption()?;
+        zeros += chunk.split(|byte| *byte == 0).count() - 1;
+    }
     let text_key_bytes = add(3, add(text.len(), zeros)?)?;
     let key_bytes = add(add(text_key_bytes, 9)?, tie.len())?;
     let bytes = add(key_bytes, add(9, text.len())?)?;
     let admission = TransferAdmission::reserve(bytes, transfer, wire.connection)?;
     let mut buffer = admission.allocate()?;
-    let order = &wire.order[0];
-    let descending = matches!(order.direction, SortDirection::Desc);
-    let nulls_first = order
-        .nulls
-        .map_or(descending, |nulls| matches!(nulls, NullsOrder::First));
-    buffer.push(u8::from(payload.is_none() != nulls_first));
-    // A zero byte sorts after the terminator and before any nonzero byte.
-    // Complement only the text component on DESC, leaving NULL order independent.
-    for byte in text.bytes() {
-        buffer.push(byte);
-        if byte == 0 {
-            buffer.push(1);
+    for order in wire.order {
+        if matches!(&order.expr, Expr::Column(name) if name.as_str() == id_name.as_str()) {
+            buffer.extend_from_slice(&key_header(id, order));
+        } else {
+            append_text_key(&mut buffer, payload, order, controls)?;
         }
     }
-    buffer.extend_from_slice(&[0, 0]);
-    if descending {
-        for byte in &mut buffer[1..] {
-            *byte = !*byte;
-        }
-    }
-    buffer.extend_from_slice(&key_header(id, &wire.order[1]));
     buffer.extend_from_slice(tie.as_bytes());
     buffer.push(u8::from(id.is_none()) | (u8::from(payload.is_none()) << 1));
     buffer.extend_from_slice(&id.unwrap_or_default().to_be_bytes());
@@ -107,4 +96,31 @@ pub(super) fn encode(
         key_bytes,
         _admission: admission,
     })
+}
+
+fn append_text_key(
+    buffer: &mut Vec<u8>,
+    payload: Option<&str>,
+    order: &OrderExpr,
+    controls: &QueryExecutionControls,
+) -> Result<(), CassieError> {
+    let descending = matches!(order.direction, SortDirection::Desc);
+    let nulls_first = order
+        .nulls
+        .map_or(descending, |nulls| matches!(nulls, NullsOrder::First));
+    buffer.push(u8::from(payload.is_none() != nulls_first));
+    // The null rank and tie are independent of the direction. Escape zero
+    // so the terminator sorts before every extension of the same prefix.
+    let mask = if descending { u8::MAX } else { 0 };
+    for chunk in payload.unwrap_or_default().as_bytes().chunks(1024) {
+        controls.check_interruption()?;
+        for &byte in chunk {
+            buffer.push(byte ^ mask);
+            if byte == 0 {
+                buffer.push(1 ^ mask);
+            }
+        }
+    }
+    buffer.extend_from_slice(&[mask, mask]);
+    Ok(())
 }

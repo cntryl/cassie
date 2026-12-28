@@ -43,14 +43,17 @@ pub(super) fn directories(
     Ok(Accounted::from_admitted(slots, memory))
 }
 
+pub(super) fn single_unique_key(index: &super::IndexMeta) -> bool {
+    index.unique
+        && (index.fields.len() == 1 || (index.fields.is_empty() && !index.field.is_empty()))
+}
+
 impl Probe<'_> {
     pub(super) fn unique_key(&self) -> bool {
         // Binding already proved a matching leading integer field on a plain
         // scalar index. The pinned locator verified that exact definition.
         // Legacy single-field descriptors keep the key in `field` alone.
-        self.index.unique
-            && (self.index.fields.len() == 1
-                || (self.index.fields.is_empty() && !self.index.field.is_empty()))
+        single_unique_key(&self.index)
     }
 
     /// Return only physical index entries read. A replay re-enters the

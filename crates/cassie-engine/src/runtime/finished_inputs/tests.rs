@@ -55,3 +55,64 @@ fn should_keep_an_evicted_dimension_charged_until_the_last_probe_drops() {
     assert_eq!(pool.current_bytes(), 0);
     assert_eq!(consumer.current_query_memory_bytes(), 0);
 }
+
+/// Refs #1875. Independent readers keep one physical owner and separate
+/// request exposure even when pressure removes its directory entry.
+#[test]
+fn should_release_a_multi_page_input_only_after_the_last_reader_drops() {
+    // Arrange
+    let budget = 64 * 1024;
+    let runtime = Arc::new(
+        RuntimeState::new(CassieRuntimeLimits {
+            shared_query_memory_budget_bytes: NonZeroUsize::new(budget),
+            ..CassieRuntimeLimits::default()
+        })
+        .unwrap(),
+    );
+    runtime.install_shared_cache_reclaimer(|| false);
+    let cache = &runtime.finished_inputs;
+    let schema = [("n".into(), DataType::Int)];
+    let key = (1, 2, 3, 4);
+    let producer = runtime.query_controls(Instant::now());
+    cache.remember(key, &schema, &producer).unwrap();
+    let mut capture = cache.begin_capture(key, &schema, &producer).unwrap();
+    for value in [9, 4] {
+        let page =
+            TypedBatch::from_columns(&producer, &schema, &[vec![Value::Int64(value)]], 1, None)
+                .unwrap();
+        capture.append(&page, &producer).unwrap();
+    }
+    drop(capture.publish(cache));
+    drop(producer);
+    let pool = runtime.shared_query_memory_for_sort_test();
+    let bytes = cache.capacity.current_bytes();
+    let first = runtime.query_controls(Instant::now());
+    let second = runtime.query_controls(Instant::now());
+
+    // Act
+    let a = cache
+        .lookup_bounded(key, &schema, &first, Some(1))
+        .unwrap()
+        .unwrap();
+    let b = cache
+        .lookup_bounded(key, &schema, &second, Some(1))
+        .unwrap()
+        .unwrap();
+    let pressure = pool.reserve(budget);
+    let retired = cache.lookup_bounded(key, &schema, &first, Some(1)).unwrap();
+    drop(a);
+    let pinned = (pool.current_bytes(), cache.capacity.current_bytes());
+
+    // Assert
+    assert!(pressure.is_err());
+    assert!(retired.is_none());
+    assert_eq!(pinned, (bytes, bytes));
+    assert_eq!(first.current_query_memory_bytes(), 0);
+    assert_eq!(second.current_query_memory_bytes(), bytes);
+    assert_eq!(b.page(1).unwrap().value(0, 0).unwrap(), Value::Int64(4));
+    assert!(b.page(2).is_none());
+    drop(b);
+    assert_eq!(second.current_query_memory_bytes(), 0);
+    assert_eq!(pool.current_bytes(), 0);
+    assert_eq!(cache.capacity.current_bytes(), 0);
+}

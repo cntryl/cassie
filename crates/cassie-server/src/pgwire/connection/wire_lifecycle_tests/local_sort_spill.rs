@@ -15,6 +15,7 @@ use tokio::net::TcpListener;
 const PORTAL: &[u8] = b"sorted\0";
 const STATEMENT: &[u8] = b"ordered_stmt\0";
 const QUERY: &str = "SELECT account, message FROM event_sort ORDER BY rank DESC NULLS LAST";
+const TWO_KEY_QUERY: &str = "SELECT account, message FROM event_sort ORDER BY message, account";
 const ROWS: usize = 24;
 type Frame = (u8, Vec<u8>);
 
@@ -46,14 +47,23 @@ fn should_match_fitting_two_key_rows_on_both_wire_protocols() {
             .simple(b"CREATE TABLE pairs (id INT, payload TEXT)\0")
             .await;
         assert_complete(&client.through_ready().await, b"CREATE TABLE\0");
-        client.simple("INSERT INTO pairs VALUES (2, 'a'), (-1, 'a'), (NULL, 'a'), (1, 'aa'), (3, NULL), (2, 'a'), (-2, '雪')\0".as_bytes()).await;
-        assert_complete(&client.through_ready().await, b"INSERT 0 7\0");
+        client
+            .simple(
+                "INSERT INTO pairs VALUES (2, 'a'), (-1, 'a'), (NULL, 'a'), (1, 'aa'), \
+                 (3, NULL), (2, 'a'), (-2, '雪'), (2, ''), (2, 'aa'), (2, NULL), \
+                 (-2147483648, 'a'), (2147483647, 'a'), (NULL, NULL)\0"
+                    .as_bytes(),
+            )
+            .await;
+        assert_complete(&client.through_ready().await, b"INSERT 0 13\0");
 
         // Act
         let mut results = Vec::new();
         for query in [
             b"SELECT id, payload FROM pairs ORDER BY payload, id\0".as_slice(),
             b"SELECT id, payload FROM pairs ORDER BY payload DESC NULLS LAST, id DESC NULLS FIRST\0",
+            b"SELECT id, payload FROM pairs ORDER BY id, payload DESC\0",
+            b"SELECT id, payload FROM pairs ORDER BY id DESC NULLS LAST, payload ASC NULLS FIRST\0",
         ] {
             client.simple(query).await;
             let fitting = client.through_ready().await;
@@ -83,8 +93,8 @@ fn should_match_fitting_two_key_rows_on_both_wire_protocols() {
 
         // Assert
         for (fitting, simple, extended_fitting, extended) in results {
-            assert_complete(&fitting, b"SELECT 7\0");
-            assert_eq!(rows(&fitting).len(), 7);
+            assert_complete(&fitting, b"SELECT 13\0");
+            assert_eq!(rows(&fitting).len(), 13);
             assert_eq!(simple, fitting);
             assert_eq!(extended, extended_fitting);
             assert_eq!(
@@ -135,15 +145,29 @@ fn should_continue_a_two_key_named_portal_on_its_original_snapshot() {
         );
 
         // Act
-        let _pressure = refuse_next_local_sort_workspace(&server.cassie);
-        let first = execute(&mut client, 1).await;
+        let pressure = refuse_next_local_sort_workspace(&server.cassie);
+        let mut retry =
+            crate::app::transport::portal::test_hooks::pause_before_sort_retry(&server.cassie);
+        send_execute(&mut client, 1).await;
+        retry.wait().await;
         other
-            .simple(b"INSERT INTO event_sort VALUES (999, 'after', 17)\0")
+            .simple(b"INSERT INTO event_sort VALUES (999, 'before-stage', 17)\0")
+            .await;
+        assert_complete(&other.through_ready().await, b"INSERT 0 1\0");
+        retry.release();
+        let first = client.through_ready().await;
+        drop(pressure);
+        let runs = server.run_count();
+        other
+            .simple(b"INSERT INTO event_sort VALUES (1000, 'after-stage', 17)\0")
             .await;
         assert_complete(&other.through_ready().await, b"INSERT 0 1\0");
         let rest = execute(&mut client, 0).await;
+        let fresh = fitting_rows(&mut other, TWO_KEY_QUERY).await;
 
         // Assert
+        assert!(runs > 0);
+        assert_eq!(fresh.len(), ROWS + 2);
         assert_eq!(first[0].0, b'D');
         assert_eq!(first[first.len() - 2].0, b's');
         assert_complete(&rest, b"SELECT 23\0");
@@ -160,7 +184,7 @@ fn should_continue_one_spilled_named_portal_after_an_independent_commit() {
         let server = Server::bind(None).await;
         let mut owner = server.connect().await;
         let mut other = server.connect().await;
-        let fitting = fitting_rows(&mut other).await;
+        let fitting = fitting_rows(&mut other, QUERY).await;
         begin_sorted_portal_with_formats(&mut owner, &[1, 0]).await;
         let _pressure = refuse_next_local_sort_workspace(&server.cassie);
         let mut retry =
@@ -178,7 +202,7 @@ fn should_continue_one_spilled_named_portal_after_an_independent_commit() {
         let runs = server.run_count();
         let last = execute(&mut owner, i32::try_from(ROWS - 1).unwrap()).await;
         let zero = execute(&mut owner, 0).await;
-        let fresh = fitting_rows(&mut other).await;
+        let fresh = fitting_rows(&mut other, QUERY).await;
 
         // Assert
         assert!(runs > 0);
@@ -211,7 +235,7 @@ fn should_keep_fitting_named_execute_independent_of_the_spill_owner_limit() {
         let server = Server::bind(None).await;
         let mut owner = server.connect().await;
         let mut other = server.connect().await;
-        let fitting = fitting_rows(&mut other).await;
+        let fitting = fitting_rows(&mut other, QUERY).await;
         let _occupied = server
             .cassie
             .runtime()
@@ -243,6 +267,96 @@ fn should_keep_fitting_named_execute_independent_of_the_spill_owner_limit() {
             scans + 1
         );
         assert_eq!(server.run_count(), 0);
+        server.stop().await;
+    });
+}
+
+/// Refs #1674.
+#[test]
+fn should_preserve_a_live_two_key_owner_given_full_capacity_when_another_portal_executes() {
+    run_test(async {
+        // Arrange
+        let mut config = Server::config(None);
+        config.limits.execution_result_cache_enabled =
+            crate::config::ExecutionResultCacheEnabled::disabled();
+        let server = Server::bind_with(config, |directory, config| {
+            Cassie::new_local_with_data_dir_and_config(directory, config)
+        })
+        .await;
+        let mut owner = server.connect().await;
+        let mut fitting = server.connect().await;
+        let mut contender = server.connect().await;
+        let expected = fitting_rows(&mut fitting, TWO_KEY_QUERY).await;
+        begin_portal(&mut owner, TWO_KEY_QUERY, &[]).await;
+        begin_portal(&mut fitting, TWO_KEY_QUERY, &[]).await;
+        begin_portal(&mut contender, TWO_KEY_QUERY, &[]).await;
+        let pressure = refuse_next_local_sort_workspace(&server.cassie);
+        let first = execute(&mut owner, 1).await;
+        drop(pressure);
+        let live_runs = server.run_count();
+        assert!(live_runs > 0);
+        assert!(server
+            .cassie
+            .runtime()
+            .try_acquire_pgwire_sort_spill()
+            .is_err());
+
+        // Act
+        let scans = server
+            .cassie
+            .runtime()
+            .snapshot()
+            .read_paths
+            .collection_scans;
+        let fitted = execute(&mut fitting, 1).await;
+        let fitted_rest = execute(&mut fitting, 0).await;
+        let fitting_scans = server
+            .cassie
+            .runtime()
+            .snapshot()
+            .read_paths
+            .collection_scans
+            - scans;
+        let limited = fitting_rows(
+            &mut fitting,
+            "SELECT account, message FROM event_sort ORDER BY message, account LIMIT 2",
+        )
+        .await;
+        let pressure = refuse_next_local_sort_workspace(&server.cassie);
+        let refused = execute(&mut contender, 1).await;
+        drop(pressure);
+        let remaining_runs = server.run_count();
+        let capacity_held = server
+            .cassie
+            .runtime()
+            .try_acquire_pgwire_sort_spill()
+            .is_err();
+        let rest = execute(&mut owner, 0).await;
+
+        // Assert
+        assert_suspended(&first, 1);
+        assert_suspended(&fitted, 1);
+        assert_complete(&fitted_rest, b"SELECT 23\0");
+        assert_eq!(expected.len(), ROWS);
+        assert_eq!([rows(&fitted), rows(&fitted_rest)].concat(), expected);
+        assert_eq!(fitting_scans, 1);
+        assert_eq!(limited, expected[..2]);
+        assert_eq!(
+            refused.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+            *b"EZ"
+        );
+        assert_error(&refused, b"C54000");
+        assert_error(&refused, b"Mpgwire sort spill instance owner limit reached");
+        assert_eq!(remaining_runs, live_runs);
+        assert!(capacity_held);
+        assert_complete(&rest, b"SELECT 23\0");
+        assert_eq!([rows(&first), rows(&rest)].concat(), expected);
+        assert_eq!(server.run_count(), 0);
+        assert!(server
+            .cassie
+            .runtime()
+            .try_acquire_pgwire_sort_spill()
+            .is_ok());
         server.stop().await;
     });
 }
@@ -411,8 +525,8 @@ fn seed(cassie: &Cassie) {
     cassie.midge.put_documents("event_sort", documents).unwrap();
 }
 
-async fn fitting_rows(client: &mut Client) -> Vec<Vec<u8>> {
-    let mut query = QUERY.as_bytes().to_vec();
+async fn fitting_rows(client: &mut Client, sql: &str) -> Vec<Vec<u8>> {
+    let mut query = sql.as_bytes().to_vec();
     query.push(0);
     client.simple(&query).await;
     let response = client.through_ready().await;
@@ -426,14 +540,18 @@ async fn begin_sorted_portal(client: &mut Client) {
 }
 
 async fn begin_sorted_portal_with_formats(client: &mut Client, formats: &[i16]) {
-    client.simple(b"BEGIN\0").await;
-    assert_complete(&client.through_ready().await, b"BEGIN\0");
-    prepare_sorted_portal(client, formats).await;
+    begin_portal(client, QUERY, formats).await;
 }
 
-async fn prepare_sorted_portal(client: &mut Client, formats: &[i16]) {
+async fn begin_portal(client: &mut Client, query: &str, formats: &[i16]) {
+    client.simple(b"BEGIN\0").await;
+    assert_complete(&client.through_ready().await, b"BEGIN\0");
+    prepare_sorted_portal(client, query, formats).await;
+}
+
+async fn prepare_sorted_portal(client: &mut Client, query: &str, formats: &[i16]) {
     let mut parse = STATEMENT.to_vec();
-    parse.extend_from_slice(QUERY.as_bytes());
+    parse.extend_from_slice(query.as_bytes());
     parse.extend_from_slice(&[0; 3]);
     client.send(b'P', &parse).await;
     let mut bind = PORTAL.to_vec();
@@ -537,6 +655,9 @@ fn assert_error(messages: &[Frame], expected: &[u8]) {
         "{messages:?}"
     );
 }
+
+#[path = "local_sort_spill/two_key_lifecycle.rs"]
+mod two_key_lifecycle;
 
 #[cfg(feature = "scratch-held-write-test-hooks")]
 #[path = "local_sort_spill/held_writer.rs"]
@@ -710,7 +831,7 @@ fn should_keep_a_captured_repeatable_read_outside_the_sort_spill_retry() {
         assert_complete(&owner.through_ready().await, b"BEGIN\0");
         owner.simple(b"SELECT COUNT(*) FROM event_sort\0").await;
         assert_complete(&owner.through_ready().await, b"SELECT 1\0");
-        prepare_sorted_portal(&mut owner, &[]).await;
+        prepare_sorted_portal(&mut owner, QUERY, &[]).await;
         let _pressure = refuse_next_local_sort_workspace(&server.cassie);
         let scans = server
             .cassie
@@ -738,73 +859,84 @@ fn should_keep_a_captured_repeatable_read_outside_the_sort_spill_retry() {
     });
 }
 
+/// Refs #1674.
 #[test]
 fn should_reclaim_the_native_reader_before_close_complete() {
     run_test(async {
-        // Arrange
-        let server = Server::bind(None).await;
-        let mut owner = server.connect().await;
-        begin_sorted_portal(&mut owner).await;
-        let _pressure = refuse_next_local_sort_workspace(&server.cassie);
-        assert_suspended(&execute(&mut owner, 1).await, 1);
-        assert!(server.run_count() > 0);
+        for query in [QUERY, TWO_KEY_QUERY] {
+            // Arrange
+            let server = Server::bind(None).await;
+            let mut owner = server.connect().await;
+            begin_portal(&mut owner, query, &[]).await;
+            let _pressure = refuse_next_local_sort_workspace(&server.cassie);
+            assert_suspended(&execute(&mut owner, 1).await, 1);
+            assert!(server.run_count() > 0);
 
-        // Act
-        owner.send(b'C', b"Psorted\0").await;
-        owner.send(b'S', &[]).await;
-        let closed = owner.through_ready().await;
+            // Act
+            owner.send(b'C', b"Psorted\0").await;
+            owner.send(b'H', &[]).await;
+            let closed = owner.read_frame().await;
+            let runs_at_close = server.run_count();
+            let released_at_close = server
+                .cassie
+                .runtime()
+                .try_acquire_pgwire_sort_spill()
+                .is_ok();
+            owner.send(b'S', &[]).await;
+            let ready = owner.through_ready().await;
 
-        // Assert
-        assert_eq!(closed, [(b'3', vec![]), (b'Z', b"T".to_vec())]);
-        assert_eq!(server.run_count(), 0);
-        assert!(server
-            .cassie
-            .runtime()
-            .try_acquire_pgwire_sort_spill()
-            .is_ok());
-        server.stop().await;
+            // Assert
+            assert_eq!(closed, (b'3', vec![]));
+            assert_eq!(runs_at_close, 0, "{query}");
+            assert!(released_at_close, "{query}");
+            assert_eq!(ready, [(b'Z', b"T".to_vec())]);
+            server.stop().await;
+        }
     });
 }
 
+/// Refs #1674.
 #[test]
 fn should_release_a_suspended_sort_before_reusing_a_disconnected_listener_slot() {
     run_test(async {
-        // Arrange
-        use super::{Pause, WorkerBoundary};
-        let mut config = Server::config(None);
-        config.limits.pgwire_max_connections = 1;
-        let server = Server::bind_with(config, |directory, config| {
-            Cassie::new_local_with_data_dir_and_config(directory, config)
-        })
-        .await;
-        let mut owner = server.connect().await;
-        begin_sorted_portal(&mut owner).await;
-        let _pressure = refuse_next_local_sort_workspace(&server.cassie);
-        let mut worker = Pause::install(
-            &server.cassie,
-            "pgwire_extended_query",
-            WorkerBoundary::Before,
-        );
-        send_execute(&mut owner, 1).await;
-        let slots = worker.wait().await.unwrap().upgrade().unwrap();
-        worker.release();
-        assert_suspended(&owner.through_ready().await, 1);
-        assert!(server.run_count() > 0);
+        for query in [QUERY, TWO_KEY_QUERY] {
+            // Arrange
+            use super::{Pause, WorkerBoundary};
+            let mut config = Server::config(None);
+            config.limits.pgwire_max_connections = 1;
+            let server = Server::bind_with(config, |directory, config| {
+                Cassie::new_local_with_data_dir_and_config(directory, config)
+            })
+            .await;
+            let mut owner = server.connect().await;
+            begin_portal(&mut owner, query, &[]).await;
+            let _pressure = refuse_next_local_sort_workspace(&server.cassie);
+            let mut worker = Pause::install(
+                &server.cassie,
+                "pgwire_extended_query",
+                WorkerBoundary::Before,
+            );
+            send_execute(&mut owner, 1).await;
+            let slots = worker.wait().await.unwrap().upgrade().unwrap();
+            worker.release();
+            assert_suspended(&owner.through_ready().await, 1);
+            assert!(server.run_count() > 0);
 
-        // Act
-        drop(owner);
-        let permit = slots.acquire().await.unwrap();
+            // Act
+            drop(owner);
+            let permit = slots.acquire().await.unwrap();
 
-        // Assert
-        assert_eq!(permit.num_permits(), 1);
-        assert_eq!(server.run_count(), 0);
-        assert!(server
-            .cassie
-            .runtime()
-            .try_acquire_pgwire_sort_spill()
-            .is_ok());
-        drop(permit);
-        server.stop().await;
+            // Assert
+            assert_eq!(permit.num_permits(), 1);
+            assert_eq!(server.run_count(), 0);
+            assert!(server
+                .cassie
+                .runtime()
+                .try_acquire_pgwire_sort_spill()
+                .is_ok());
+            drop(permit);
+            server.stop().await;
+        }
     });
 }
 

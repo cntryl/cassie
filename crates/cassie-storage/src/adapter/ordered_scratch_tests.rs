@@ -1,41 +1,22 @@
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
-use cassie_core::types::{DataType, FieldSchema, Schema};
-use cntryl_midge::{
-    DurabilityFrontiersSnapshot, MidgeError, OpenOptions, OrderedScratchLimits,
-    OrderedScratchReader, OrderedScratchWriter,
-};
+use cntryl_midge::{MidgeError, OpenOptions, OrderedScratchLimits, OrderedScratchWriter};
 use serde_json::json;
 
+use super::ordered_scratch_fixture::{
+    assert_sorted_rows, durable_state, seed_durable_row, write_sort_rows, ScratchDirectory,
+    HANG_GUARD, SORT_LIMITS,
+};
 use super::storage_config::WritePolicy;
-use super::{DocumentWriteBatchOptions, Midge};
+use super::Midge;
 
 mod cloud;
 mod interruption;
 
-const HANG_GUARD: Duration = Duration::from_secs(30);
-const SORT_LIMITS: OrderedScratchLimits = OrderedScratchLimits {
-    memory_bytes: 14 * 1024,
-    disk_bytes: 128 * 1024,
-};
 const LOCAL_DISK_BYTES: u64 = 512 * 1024;
 const ONE_LARGE_RUN_BYTES: u64 = 12 * 1024;
 const LARGE_VALUE: [u8; 8 * 1024] = [0x55; 8 * 1024];
-const ROWS: u16 = 256;
-
-struct ScratchDirectory(PathBuf);
-
 impl ScratchDirectory {
-    fn new() -> Self {
-        let path =
-            std::env::temp_dir().join(format!("cassie-ordered-scratch-{}", uuid::Uuid::new_v4()));
-        fs::create_dir(&path).expect("create isolated local Midge directory");
-        Self(path)
-    }
-
     fn open(&self, disk_bytes: u64) -> Midge {
         let options = OpenOptions::local(&self.0)
             .local_storage_budget(disk_bytes)
@@ -47,115 +28,6 @@ impl ScratchDirectory {
             .ensure_families_ready()
             .expect("initialize Cassie storage");
         store
-    }
-
-    fn live_run_bytes(&self) -> BTreeMap<PathBuf, u64> {
-        // Observe the published 0.11.0 local run layout without changing it.
-        let owners = match fs::read_dir(self.0.join("txn/ordered-scratch")) {
-            Ok(owners) => owners,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return BTreeMap::new(),
-            Err(error) => panic!("read ordered scratch directory: {error}"),
-        };
-        owners
-            .map(|owner| {
-                let owner = owner.expect("read scratch owner").path();
-                let sum = fs::read_dir(&owner)
-                    .expect("read owner's run files")
-                    .map(|entry| {
-                        let entry = entry.expect("read run file");
-                        assert_eq!(entry.path().extension(), Some(std::ffi::OsStr::new("run")));
-                        let metadata = entry.metadata().expect("read run metadata");
-                        assert!(metadata.is_file());
-                        metadata.len()
-                    })
-                    .sum();
-                (owner, sum)
-            })
-            .collect()
-    }
-}
-
-impl Drop for ScratchDirectory {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn scratch_key(ordinal: u16) -> [u8; 1] {
-    [u8::try_from((ROWS - 1 - ordinal) % 7).expect("scratch key fits in a byte")]
-}
-
-fn scratch_value(tag: u8, ordinal: u16) -> [u8; 128] {
-    let mut value = [tag; 128];
-    value[..2].copy_from_slice(&ordinal.to_be_bytes());
-    value
-}
-
-fn write_sort_rows(writer: &mut OrderedScratchWriter, tag: u8) {
-    for ordinal in 0..ROWS {
-        writer
-            .push(&scratch_key(ordinal), &scratch_value(tag, ordinal))
-            .expect("stage scratch record");
-    }
-}
-
-fn assert_sorted_rows(mut reader: OrderedScratchReader, tag: u8) {
-    let mut expected = (0..ROWS).collect::<Vec<_>>();
-    expected.sort_by_key(|&ordinal| scratch_key(ordinal));
-    for ordinal in expected {
-        let record = reader
-            .next_record()
-            .expect("read ordered record")
-            .expect("record present");
-        assert_eq!(record.key(), scratch_key(ordinal));
-        assert_eq!(record.value(), scratch_value(tag, ordinal));
-    }
-    assert!(reader
-        .next_record()
-        .expect("exhaust ordered reader")
-        .is_none());
-}
-
-fn durable_state(store: &Midge) -> (DurabilityFrontiersSnapshot, u64) {
-    let metrics = store.engine.metrics();
-    let runtime = metrics
-        .get_runtime_metrics_with_timeout(HANG_GUARD)
-        .expect("read Midge runtime counters");
-    (metrics.get_durability_frontiers(), runtime.wal_append_count)
-}
-
-fn seed_durable_row(store: &Midge, collection: &str, id: &str, payload: serde_json::Value) {
-    store
-        .create_collection(
-            collection,
-            Schema {
-                fields: vec![FieldSchema {
-                    name: "value".to_owned(),
-                    data_type: DataType::Text,
-                    nullable: false,
-                }],
-            },
-        )
-        .expect("create source collection");
-    let mut options = DocumentWriteBatchOptions::buffered(store.write_options_replayable());
-    // Keep later buffered derived writes out of the durability baseline.
-    options.refresh_after_commit = false;
-    store
-        .put_document_with_stats_and_options(collection, Some(id.to_owned()), payload, &options)
-        .expect("acknowledge a buffered Cassie row");
-
-    let metrics = store.engine.metrics();
-    let seed_sequence = metrics
-        .get_runtime_metrics_with_timeout(HANG_GUARD)
-        .expect("read committed seed sequence")
-        .current_sequence;
-    let deadline = Instant::now() + HANG_GUARD;
-    while metrics.get_durability_frontiers().wal_local_durable_seq < seed_sequence {
-        assert!(
-            Instant::now() < deadline,
-            "normal buffered WAL sync did not cover seed sequence {seed_sequence}"
-        );
-        std::thread::park_timeout(Duration::from_millis(2));
     }
 }
 

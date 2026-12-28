@@ -290,3 +290,28 @@ fn should_order_decoded_unicode_keys_by_rust_string_order() {
     drop(object);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+/// Refs #2421. A long common prefix consumes no more source bytes.
+#[test]
+fn should_poll_each_comparison_block_given_a_stored_document_with_long_keys() {
+    // Arrange
+    let controls = controls();
+    let left = format!("{}a", "x".repeat(4096));
+    let right = format!("{}b", "x".repeat(4096));
+    let mut blocks = 0;
+
+    // Act
+    let before = QueryExecutionControls::deadline_reads();
+    let order = super::super::stored_work::within(|| {
+        super::compare(&left, &right, &controls, &mut |_| {
+            blocks += 1;
+            Ok(())
+        })
+    });
+    let reads = QueryExecutionControls::deadline_reads() - before;
+
+    // Assert
+    assert_eq!(order.unwrap(), std::cmp::Ordering::Less);
+    assert_eq!(blocks, 5);
+    assert!(reads >= blocks);
+}

@@ -16,6 +16,10 @@ pub struct NativeRegex {
 }
 
 impl NativeRegex {
+    pub(super) fn program(&self) -> &std::sync::Arc<bounded::Program> {
+        self.regex.program()
+    }
+
     pub fn new(
         regex: bounded::Regex,
         controls: Option<&QueryExecutionControls>,

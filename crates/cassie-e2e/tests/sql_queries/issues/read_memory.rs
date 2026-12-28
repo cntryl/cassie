@@ -367,3 +367,64 @@ fn should_sort_more_rows_than_fit_in_memory_by_using_local_disk() {
         );
     }
 }
+
+/// Refs #1851.
+#[test]
+fn should_match_the_row_join_for_a_conditional_sum_with_duplicate_keys() {
+    // Arrange
+    let fixture = sql_fixture_with_config("conditional-sum-oracle", &[
+        "CREATE TABLE facts (day_id INT, region_id INT, kind TEXT, net INT)",
+        "CREATE TABLE days (id INT, holiday BOOLEAN, day DATE)",
+        "CREATE TABLE regions (id INT, name TEXT)",
+        "INSERT INTO facts VALUES (1, 1, 'debit', 5), (1, 1, 'credit', 3), (1, 1, 'debit', NULL), (2, 1, 'debit', 100), (1, 2, 'debit', 30), (1, NULL, 'credit', 10), (4, 1, 'credit', 20)",
+        "INSERT INTO days VALUES (1, true, '2026-01-02'), (2, false, '2026-01-01')",
+        "INSERT INTO regions VALUES (1, 'a'), (1, 'a'), (2, NULL)",
+    ], config(4 * 1024 * 1024));
+    let sql = "SELECT r.name, SUM(CASE WHEN f.kind = 'debit' THEN f.net ELSE 0 END), \
+               SUM(CASE WHEN f.kind = 'credit' THEN -f.net ELSE 0 END) \
+               FROM facts f JOIN days d ON d.id = f.day_id JOIN regions r ON r.id = f.region_id \
+               WHERE d.holiday AND d.day >= DATE '2026-01-01' AND r.name <> 'zz' GROUP BY r.name";
+    let fallback = sql.replace("d.id = f.day_id", "d.id + 0 = f.day_id");
+    let before = fixture.cassie.runtime().snapshot().joins.executions;
+
+    // Act
+    let star = fixture.rows(sql);
+    let after_star = fixture.cassie.runtime().snapshot().joins.executions;
+    let rows = fixture.rows(&fallback);
+    let after_fallback = fixture.cassie.runtime().snapshot().joins.executions;
+    let analyze = |query: &str| {
+        fixture
+            .cassie
+            .explain_sql_with_cancellation_converted(
+                &fixture.session,
+                &format!("EXPLAIN ANALYZE {query}"),
+                Vec::new(),
+                &cassie_runtime::controls::QueryCancellationHandle::new(),
+                |output, _| Ok(serde_json::to_value(output.plan()).expect("analyze plan")),
+            )
+            .expect("analyze grouped join")
+    };
+    let plan = analyze(sql);
+    let declined = analyze(&fallback);
+
+    // Assert
+    let observed = &plan["analyze"]["grouped_star"];
+    assert_eq!(observed["completed"], 1, "{plan}");
+    assert_eq!(observed["joined_rows"], 6, "{plan}");
+    assert_eq!(observed["groups"], 1, "{plan}");
+    let bytes = observed["group_payload_bytes"]
+        .as_u64()
+        .expect("group payload");
+    assert!(bytes > 0);
+    assert!(
+        bytes
+            <= plan["analyze"]["statement_peak_accounted_memory_bytes"]
+                .as_u64()
+                .unwrap()
+    );
+    assert!(declined["analyze"]["grouped_star"].is_null(), "{declined}");
+    assert_eq!(star, [vec![text("a"), Value::Int64(10), Value::Int64(-6)]]);
+    assert_eq!(rows, star);
+    assert_eq!(after_star, before);
+    assert!(after_fallback > after_star);
+}

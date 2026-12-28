@@ -5,9 +5,11 @@ use crate::sql::ast::{
     DomainAction, ExtensionAction, QueryStatement, SessionObjectStatement, TransactionAction,
     TypeAction,
 };
-use crate::trace_context::{finish_span, slow_statement::SlowStatement};
+use crate::trace_context::finish_span;
+use crate::trace_context::slow_statement::{ScanSummary, SlowStatement};
 use cassie_runtime::controls::QueryExecutionControls;
 use opentelemetry::trace::{SpanContext, TraceContextExt as _};
+use std::time::Duration;
 use tracing::Span;
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
@@ -25,10 +27,40 @@ pub(super) fn observe_simple_statement(
     statement: &QueryStatement,
 ) -> (Span, Option<SlowStatement>) {
     let operation = operation_name(statement);
-    (
-        simple_statement_span(operation),
-        SlowStatement::start(operation),
-    )
+    let trace = simple_statement_span(operation);
+    record_summary(&trace, statement);
+    (trace, SlowStatement::start(operation))
+}
+
+pub(super) fn record_summary(trace: &Span, statement: &QueryStatement) {
+    if !trace.is_disabled() && matches!(statement, QueryStatement::Select(_)) {
+        trace.set_attribute(
+            "db.query.summary",
+            summary(statement, crate::trace_context::table_names_enabled()),
+        );
+    }
+}
+
+fn summary(statement: &QueryStatement, include_names: bool) -> String {
+    let operation = operation_name(statement);
+    if include_names {
+        if let QueryStatement::Select(select) = statement {
+            if let crate::sql::ast::QuerySource::Collection(path) = &select.source {
+                if let [name] = path.components() {
+                    if !name.is_delimited()
+                        && name.value().len() <= 128
+                        && name
+                            .value()
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                    {
+                        return format!("{operation} {}", name.value());
+                    }
+                }
+            }
+        }
+    }
+    operation.to_owned()
 }
 
 /// The value of `db.system.name` on every statement span.
@@ -47,16 +79,10 @@ pub(super) fn simple_statement_span(operation: &'static str) -> Span {
         db.system.name = DB_SYSTEM_NAME,
         db.operation.name = operation,
         db.response.status_code = tracing::field::Empty,
-        db.response.returned_rows = tracing::field::Empty,
-        cassie.query.source_path = tracing::field::Empty,
-        cassie.query.source_rows = tracing::field::Empty,
-        cassie.query.source_storage = tracing::field::Empty,
-        cassie.query.memory_peak_bytes = tracing::field::Empty,
-        cassie.query.memory_budget_bytes = tracing::field::Empty,
     )
 }
 
-pub(super) fn observe_simple_scan(
+pub(super) fn observe_scan(
     trace: &Span,
     statement: &QueryStatement,
     admission: Option<&crate::runtime::PgwireQueryAdmission>,
@@ -69,37 +95,48 @@ pub(super) fn observe_simple_scan(
         admission.filter(|_| observe_slow || trace.context().span().span_context().is_sampled())
     {
         admission.observe_source_reads();
+        if observe_slow {
+            admission.observe_phases();
+        }
     }
 }
 
 /// Adds the scan summary only after sending the corresponding fitted rows.
-pub(super) fn record_simple_scan_result(
-    trace: &Span,
-    controls: &QueryExecutionControls,
-    rows: usize,
-) {
-    let Some(source) = controls.statement_work().read_counts().source() else {
+pub(super) fn record_scan_result(trace: &Span, controls: &QueryExecutionControls, rows: usize) {
+    if trace.is_disabled() || !trace.context().span().span_context().is_sampled() {
         return;
-    };
-    trace.record("cassie.query.source_path", source.path.as_str());
-    trace.record("cassie.query.source_storage", source.storage_mode.as_str());
-    trace.record(
-        "cassie.query.source_rows",
-        i64::try_from(source.rows).unwrap_or(i64::MAX),
-    );
-    trace.record("db.response.returned_rows", diagnostic_count(rows));
-    trace.record(
-        "cassie.query.memory_peak_bytes",
-        diagnostic_count(controls.peak_query_memory_bytes()),
-    );
-    trace.record(
-        "cassie.query.memory_budget_bytes",
-        diagnostic_count(controls.query_memory_budget_bytes),
-    );
+    }
+    if let Some(scan) = ScanSummary::observed(controls, rows) {
+        for field in scan.attributes() {
+            trace.set_attribute(field.key, field.value);
+        }
+    }
 }
 
-fn diagnostic_count(count: usize) -> i64 {
-    i64::try_from(count).unwrap_or(i64::MAX)
+/// The exact span and slow observation owned by a single Execute.
+pub(super) struct ExecuteTrace<'a> {
+    pub(super) span: &'a Span,
+    pub(super) slow: Option<&'a mut SlowStatement>,
+}
+
+impl ExecuteTrace<'_> {
+    pub(super) fn record_fitted(
+        self,
+        worker: Option<Duration>,
+        scan: Option<(&QueryExecutionControls, usize)>,
+    ) {
+        if let Some((controls, rows)) = scan {
+            record_scan_result(self.span, controls, rows);
+        }
+        if let Some(slow) = self.slow {
+            if let Some(worker) = worker {
+                slow.record_worker(worker, None);
+            }
+            if let Some((controls, rows)) = scan {
+                slow.record_scan(controls, rows);
+            }
+        }
+    }
 }
 
 /// The span of one extended Execute. Its operation is recorded once the portal
@@ -130,6 +167,12 @@ impl CompletedStatement {
     pub(super) fn resume_for_commit(&mut self) {
         if let Some(slow) = &mut self.slow {
             slow.resume_for_commit();
+        }
+    }
+
+    pub(super) fn commit_finished(&mut self) {
+        if let Some(slow) = &mut self.slow {
+            slow.commit_finished();
         }
     }
 
@@ -400,4 +443,25 @@ fn should_finish_terminal_diagnostics_when_the_error_frame_attempt_returns() {
     assert!(!completed_early);
     assert_eq!(result, Err(std::io::ErrorKind::BrokenPipe));
     assert!(finished.get());
+}
+
+/// Refs #1614.
+#[test]
+fn should_include_only_a_plain_collection_given_explicit_summary_opt_in() {
+    // Arrange
+    let parse = |sql: &str| crate::sql::parse_statement(sql).unwrap().statement;
+    let direct = parse("SELECT id FROM orders WHERE token = 'private_literal'");
+    let alias = parse("SELECT o.id FROM orders o");
+    let quoted = parse(r#"SELECT id FROM "private table""#);
+    let values = parse("SELECT 'private_literal'");
+
+    // Act
+    let default = summary(&direct, false);
+    let enabled = summary(&direct, true);
+    let omitted = [alias, quoted, values].map(|statement| summary(&statement, true));
+
+    // Assert
+    assert_eq!(default, "SELECT");
+    assert_eq!(enabled, "SELECT orders");
+    assert_eq!(omitted, ["SELECT", "SELECT", "SELECT"]);
 }

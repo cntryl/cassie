@@ -519,8 +519,9 @@ async fn finish_startup(
     runtime: &crate::runtime::RuntimeState,
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
-    session: CassieSession,
+    mut session: CassieSession,
 ) -> ConnectionStep {
+    session.observe_pgwire_rollbacks(cassie.runtime());
     state.authenticated = true;
     state.session = Some(session.clone());
     state.ready = ReadyState::Idle;

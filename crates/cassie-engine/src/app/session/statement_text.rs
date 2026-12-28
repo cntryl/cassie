@@ -26,7 +26,17 @@ pub(in crate::app) struct AdvisoryStatement<'a> {
     pub(in crate::app) locks: &'a StatementAdvisoryLocks,
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static SCRATCH_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl CassieSession {
+    #[cfg(test)]
+    pub(crate) fn take_scratch_visits() -> usize {
+        SCRATCH_VISITS.with(|visits| visits.replace(0))
+    }
+
     #[cfg(test)]
     pub(crate) fn with_statement_text(
         &self,
@@ -105,16 +115,32 @@ impl CassieSession {
         &self,
         expression: &Expr,
     ) -> Result<Option<QueryMemoryReservation>, CassieError> {
-        let Some(text) = &self.statement_text else {
-            return Ok(None);
-        };
+        self.reserve_statement_text_scratch(self.statement_function_count(expression))
+    }
+
+    pub(crate) fn statement_function_count(&self, expression: &Expr) -> usize {
+        if self.statement_text.is_none() {
+            return 0;
+        }
         let mut count = 0_usize;
         expression.any_descendant_or_self(&mut |expr| {
+            #[cfg(test)]
+            SCRATCH_VISITS.with(|visits| visits.set(visits.get() + 1));
             if matches!(expr, Expr::Function(_)) {
                 count = count.saturating_add(1);
             }
             false
         });
+        count
+    }
+
+    pub(crate) fn reserve_statement_text_scratch(
+        &self,
+        count: usize,
+    ) -> Result<Option<QueryMemoryReservation>, CassieError> {
+        let Some(text) = &self.statement_text else {
+            return Ok(None);
+        };
         // Without a function node there is nothing to admit for this node.
         if count == 0 {
             return Ok(None);

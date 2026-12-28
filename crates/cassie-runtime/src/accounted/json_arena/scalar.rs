@@ -52,7 +52,7 @@ impl OwnedText {
         controls: &QueryExecutionControls,
         observer: &mut impl FnMut(Progress),
     ) -> Result<Self, CassieError> {
-        controls.check_interruption()?;
+        controls.check_json_work()?;
         let memory = controls.reserve_query_memory(input.len())?;
         let mut value = String::new();
         value
@@ -65,7 +65,7 @@ impl OwnedText {
         }
         let mut start = 0;
         while start < input.len() {
-            controls.check_interruption()?;
+            controls.check_json_work()?;
             let mut end = start.saturating_add(1024).min(input.len());
             while !input.is_char_boundary(end) {
                 end -= 1;
@@ -73,7 +73,7 @@ impl OwnedText {
             value.push_str(&input[start..end]);
             start = end;
             observer(Progress::TextCopy);
-            controls.check_interruption()?;
+            controls.check_json_work()?;
         }
         Ok(Self {
             value,

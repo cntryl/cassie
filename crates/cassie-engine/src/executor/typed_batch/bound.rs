@@ -85,6 +85,7 @@ pub(super) enum Bound<'a> {
         negated: bool,
     },
     Not(Box<Self>),
+    Negate(Box<Self>, crate::types::IntegerWidth),
     Interpret {
         expr: &'a Expr,
         params: &'a [Value],
@@ -244,6 +245,7 @@ impl<'a> Bound<'a> {
                 negated: *negated,
             },
             Expr::Not { expr: operand } => Self::Not(child(operand)),
+            Expr::IntegerNegate { expr, width } => Self::Negate(child(expr), *width),
             Expr::Binary {
                 left,
                 op: op @ (BinaryOp::And | BinaryOp::Or),
@@ -434,6 +436,9 @@ impl<'a> Bound<'a> {
             Self::IsNull { operand, negated } => Ok(Cell::Boolean(
                 is_null(operand.eval(batch, lane)?) != *negated,
             )),
+            Self::Negate(operand, width) => {
+                super::native_scalar::integer_negate(*width, operand.eval(batch, lane)?)
+            }
             Self::Not(operand) => Ok(truth(operand.eval(batch, lane)?)?
                 .map_or(Cell::Null, |value| Cell::Boolean(!value))),
             Self::Interpret {

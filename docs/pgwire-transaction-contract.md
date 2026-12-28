@@ -967,7 +967,7 @@ Persisted local instances can opt in to ordered scratch with the three
 [`CASSIE_PGWIRE_SORT_SPILL_*` settings](environment-variables.md).
 A simple query, an unnamed unlimited Execute, or a named positively paged
 Execute can spill a direct integer and text projection from a single RowStore
-scan ordered by the text column and then the integer column. The input, keys
+scan ordered by both projected columns in either order. The input, keys
 or sort workspace may reach the local query budget. The retry requires a
 matching local memory refusal, a pinned source and no staged changes. It
 builds ordered runs a row at a time and sends the result in bounded pages.
@@ -999,6 +999,11 @@ retirement, and transport shutdown release the native owner through blocking
 cleanup. An active Execute accounts for the native memory along with its
 decoded and encoded page. The retained connection and active request share
 one backing charge when their budgets share a pool.
+
+The local scratch test fixture counts completed reads and writes of native run
+files, including merge work. These totals cover the actual file handles and
+exclude WAL and catalog traffic. They measure cumulative I/O separately from
+live run bytes. The counts are test observations, with no production metric.
 
 The selected owner repair for #1290 stamps wire portals with their transaction
 UUID and generation, or the captured idle preparation segment. Bind publication

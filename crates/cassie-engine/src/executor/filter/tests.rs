@@ -625,3 +625,213 @@ fn should_reject_boolean_division_before_zero_check() {
         Err(QueryError::Cassie(error)) if error.sql_state() == "42883"
     ));
 }
+
+fn logical_chain(terms: usize, operator: &str, predicate: &str, last: &str) -> String {
+    let mut parts = vec![predicate; terms - 1];
+    parts.push(last);
+    if terms == 200 {
+        format!(
+            "({}){operator}({})",
+            parts[..100].join(operator),
+            parts[100..].join(operator)
+        )
+    } else {
+        parts.join(operator)
+    }
+}
+
+/// Refs #2055.
+#[test]
+fn should_bound_filter_visits_given_long_predicates_when_scanning_rows() {
+    // Arrange
+    let functions = HashMap::new();
+    let row = BatchRow::new(vec![("id".into(), Value::Int64(1))]);
+    let mut observations = Vec::new();
+    for terms in [4, 16, 200] {
+        let members = (2..=terms)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let late_in = format!("id IN ({members}, 1)");
+        for (operator, predicate, last) in [
+            (" AND ", "id = 1", "id = 1"),
+            (" OR ", "id = 0", "id = 1"),
+            (" AND ", "id = 1", late_in.as_str()),
+        ] {
+            let sql = logical_chain(terms, operator, predicate, last);
+            let expression = crate::sql::parser::parse_expression(&sql).expect("predicate");
+            let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+                &crate::config::CassieRuntimeLimits::default(),
+                std::time::Instant::now(),
+            );
+            let session = CassieSession::new("tester".into(), None)
+                .with_statement_text(&sql, &controls)
+                .expect("statement");
+            let filter = ControlledFilter::new(
+                &expression,
+                &[],
+                None,
+                &functions,
+                Some(&session),
+                &controls,
+            );
+            constants::take_constant_visits();
+            CassieSession::take_scratch_visits();
+
+            // Act
+            for lane in 0..2 {
+                let matched = filter.matches_at(&row, lane).expect("filter");
+                observations.push((
+                    terms,
+                    operator,
+                    last.to_owned(),
+                    lane,
+                    matched,
+                    constants::take_constant_visits(),
+                    CassieSession::take_scratch_visits(),
+                ));
+            }
+            drop(filter);
+            drop(session);
+            assert_eq!(controls.current_query_memory_bytes(), 0);
+        }
+    }
+
+    // Assert
+    for (terms, operator, last, lane, matched, constants, scratch) in observations {
+        let shape = if last.starts_with("id IN") {
+            "AND with IN"
+        } else {
+            operator.trim()
+        };
+        println!(
+            "{terms} terms {shape}, row {lane}: {constants} constant visits, {scratch} scratch visits"
+        );
+        assert!(matched);
+        if lane == 1 {
+            assert_eq!(
+                constants, 0,
+                "repeated constant walk for {terms} terms{operator}{last}"
+            );
+        }
+        // Each comparison has three nodes. The last IN adds up to one
+        // extra member per term. Scratch counts also include reservations
+        // on each operand, the constant leaves and the row pass.
+        assert!(constants <= 5 * terms && scratch <= 16 * terms,
+            "{terms} terms{operator}{last}, row {lane}: {constants} constant visits, {scratch} scratch visits");
+    }
+}
+
+/// Refs #2055.
+#[test]
+fn should_preserve_predicate_order_given_competing_errors_when_evaluating_filters() {
+    // Arrange
+    let row = BatchRow::new(vec![("id".into(), Value::Int64(1))]);
+    let functions = HashMap::new();
+    let evaluate = |sql: &str| {
+        let expression = crate::sql::parser::parse_expression(sql).expect("predicate");
+        eval_scalar(&row, &expression, &[], None, &functions, None, None)
+    };
+
+    // Act
+    let pruned = evaluate("(1 / (id - 1) > 0 AND id = 1) AND FALSE");
+    let dead = evaluate("TRUE OR (id = 1 AND 1 / 0 > 0)");
+    let first = evaluate("id = 1 AND (1 / 0 > 0 OR (9223372036854775807 + 1) > 0)");
+    let reversed = evaluate("id = 1 AND ((9223372036854775807 + 1) > 0 OR 1 / 0 > 0)");
+
+    // Assert
+    assert!(matches!(pruned, Ok(ScalarValue::Bool(false))));
+    assert!(matches!(dead, Ok(ScalarValue::Bool(true))));
+    assert!(first
+        .expect_err("division")
+        .to_string()
+        .contains("division by zero"));
+    assert!(reversed
+        .expect_err("overflow")
+        .to_string()
+        .contains("out of range"));
+}
+
+/// Refs #2055.
+#[test]
+fn should_recheck_row_types_given_direct_boolean_operands_when_scanning_rows() {
+    // Arrange
+    let expression =
+        crate::sql::parser::parse_expression("flag AND (id = 1 OR TRUE)").expect("predicate");
+    let functions = HashMap::new();
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        &crate::config::CassieRuntimeLimits::default(),
+        std::time::Instant::now(),
+    );
+    let filter = ControlledFilter::new(&expression, &[], None, &functions, None, &controls);
+    let first = BatchRow::new(vec![("flag".into(), Value::Bool(true))]);
+    let second = BatchRow::new(vec![("flag".into(), Value::Int64(1))]);
+
+    // Act
+    let valid = filter.matches(&first);
+    let invalid = filter.matches(&second);
+
+    // Assert
+    assert!(valid.expect("boolean"));
+    assert!(invalid.is_err());
+}
+
+/// Refs #2055.
+#[test]
+fn should_isolate_filter_decisions_given_mixed_predicates_when_bindings_change() {
+    // Arrange
+    let expression =
+        crate::sql::parser::parse_expression("(id = 0 OR id = $1) AND (id IN (0, $1) OR FALSE)")
+            .expect("mixed predicate");
+    let functions = HashMap::new();
+    let row = BatchRow::new(vec![("id".into(), Value::Int64(1))]);
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        &crate::config::CassieRuntimeLimits::default(),
+        std::time::Instant::now(),
+    );
+
+    // Act
+    let mut results = Vec::new();
+    for bound in [1, 2] {
+        let params = [Value::Int64(bound)];
+        let filter = ControlledFilter::new(&expression, &params, None, &functions, None, &controls);
+        let first = filter.matches(&row).expect("initial match");
+        constants::take_constant_visits();
+        let repeated = filter.matches_at(&row, 1).expect("repeated match");
+        results.push((first, repeated, constants::take_constant_visits()));
+    }
+
+    // Assert
+    assert_eq!(results, [(true, true, 0), (false, false, 0)]);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+/// Refs #2055.
+#[test]
+fn should_release_logical_scratch_given_insufficient_budget_when_scanning_rows() {
+    // Arrange
+    let expression = crate::sql::parser::parse_expression("id = 1 AND (id = 1 OR id = 2)")
+        .expect("mixed predicate");
+    let functions = HashMap::new();
+    let row = BatchRow::new(vec![("id".into(), Value::Int64(1))]);
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        &crate::config::CassieRuntimeLimits {
+            query_memory_budget_bytes: 1,
+            ..crate::config::CassieRuntimeLimits::default()
+        },
+        std::time::Instant::now(),
+    );
+    let filter = ControlledFilter::new(&expression, &[], None, &functions, None, &controls);
+
+    // Act
+    let result = filter
+        .matches(&row)
+        .map_err(cassie_runtime::CassieError::from);
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
+    ));
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

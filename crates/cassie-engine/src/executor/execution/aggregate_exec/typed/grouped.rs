@@ -23,6 +23,7 @@ use crate::types::semantic_index::{Entry, KeyedMap};
 use crate::types::{ColumnName, DataType, Value};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::TypedDecline;
 use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 use std::mem::size_of;
 
@@ -140,7 +141,9 @@ pub(super) fn execute(
     scope: Scope<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
+    let work = controls.statement_work();
     let Some((shape, mut prepared)) = prepare(plan, schema, controls)? else {
+        work.record_typed_decline_reason(TypedDecline::UnsupportedProjection);
         return Ok(None);
     };
     // The new distinct sets belong to column-vector scans. Heap GROUP BY
@@ -153,9 +156,11 @@ pub(super) fn execute(
                 crate::catalog::collections::CollectionStorageMode::uses_column_store_storage,
             )
     {
+        work.record_typed_decline_reason(TypedDecline::UnsupportedDistinct);
         return Ok(None);
     }
     if !predicate::prepare(plan.filter.as_ref(), schema, scope.params, &mut prepared)? {
+        work.record_typed_decline_reason(TypedDecline::UnsupportedPredicate);
         return Ok(None);
     }
     let Some(mut stream) = super::open_filtered(
@@ -167,6 +172,7 @@ pub(super) fn execute(
         controls,
     )?
     else {
+        work.record_typed_decline_reason(TypedDecline::UnavailableTransport);
         return Ok(None);
     };
     let mut groups = Groups::new(controls)?;
@@ -208,12 +214,9 @@ pub(super) fn execute(
         parallel = Some(waves);
     }
     if parallel.is_none() {
-        while let Some(batch) = input.next_batch(Demand::up_to(DEFAULT_BATCH_SIZE))? {
-            shape.fold(&batch, &mut groups, scope, controls)?;
-            drop(batch);
-            #[cfg(test)]
-            super::workers::cancel_after_completed_wave();
-        }
+        consume_batches(&mut input, |batch| {
+            shape.fold(batch, &mut groups, scope, controls)
+        })?;
     }
     check_controls(controls)?;
     let rows = finish_groups(&shape, groups, plan, scope, controls)?;
@@ -237,6 +240,20 @@ pub(super) fn execute(
         peak_admitted_query_bytes = controls.peak_query_memory_bytes(),
     );
     Ok(Some(rows))
+}
+
+/// Drain the blocking aggregate's input without retaining a joined batch.
+pub(super) fn consume_batches(
+    input: &mut impl Operator,
+    mut fold: impl FnMut(&TypedBatch) -> Result<(), QueryError>,
+) -> Result<(), QueryError> {
+    while let Some(batch) = input.next_batch(Demand::up_to(DEFAULT_BATCH_SIZE))? {
+        fold(&batch)?;
+        drop(batch);
+        #[cfg(test)]
+        super::workers::cancel_after_completed_wave();
+    }
+    Ok(())
 }
 
 /// The groups' output rows, keeping only those that pass HAVING.

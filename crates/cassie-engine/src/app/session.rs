@@ -111,6 +111,8 @@ pub struct CassieSession {
     #[serde(skip)]
     backend: Arc<super::session_activity::SessionBackend>,
     #[serde(skip)]
+    pgwire_runtime: std::sync::Weak<crate::runtime::RuntimeState>,
+    #[serde(skip)]
     transaction: Arc<Mutex<SessionTransactionState>>,
     /// Serializes staged-storage-plus-catalog publication against readers.
     #[serde(skip)]
@@ -365,6 +367,12 @@ impl CassieSession {
         Self::authenticated(user, database, is_admin)
     }
 
+    /// Bind rollback observation to the authenticated connection's runtime.
+    #[doc(hidden)]
+    pub fn observe_pgwire_rollbacks(&mut self, runtime: &Arc<crate::runtime::RuntimeState>) {
+        self.pgwire_runtime = Arc::downgrade(runtime);
+    }
+
     fn with_access(user: String, database: Option<String>, access: SessionAccess) -> Self {
         Self {
             statement_text: None,
@@ -379,6 +387,7 @@ impl CassieSession {
             search_path: Arc::new(Mutex::new(vec![DEFAULT_SCHEMA.to_string()])),
             settings: Arc::new(Mutex::new(SessionSettings::default())),
             backend: Arc::default(),
+            pgwire_runtime: std::sync::Weak::new(),
             sequence_values: Arc::default(),
             publication_fence: Arc::default(),
             transaction: Arc::new(Mutex::new(SessionTransactionState {

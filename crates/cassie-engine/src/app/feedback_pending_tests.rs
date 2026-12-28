@@ -97,3 +97,62 @@ fn should_discard_queued_feedback_when_the_schema_epoch_advances() {
     assert!(bumped.is_ok() && flushed.is_ok());
     assert_eq!(persisted_records(&cassie), 0);
 }
+
+/// Refs #1856.
+#[test]
+fn should_persist_every_observation_when_reads_overlap_a_flush() {
+    // Arrange
+    let (cassie, session) = fixture();
+    read(&cassie, &session);
+    let start = std::sync::Barrier::new(3);
+    let reads = 4;
+
+    // Act
+    cassie
+        .flush_pending_feedback(|| {
+            std::thread::scope(|scope| {
+                for _ in 0..2 {
+                    scope.spawn(|| {
+                        let session = cassie.create_session("tester", None);
+                        start.wait();
+                        for _ in 0..reads {
+                            read(&cassie, &session);
+                        }
+                    });
+                }
+                start.wait();
+            });
+        })
+        .expect("overlapping flush");
+    let first = cassie
+        .midge
+        .list_runtime_feedback_records()
+        .expect("first flush");
+    cassie.flush_runtime_feedback().expect("final flush");
+    let persisted = cassie
+        .midge
+        .list_runtime_feedback_records()
+        .expect("durable feedback");
+    let live = cassie.runtime.feedback_records_for_persistence();
+
+    // Assert
+    let [(key, stored)] = persisted.as_slice() else {
+        panic!("one shared read shape: {persisted:?}");
+    };
+    let [(live_key, record)] = live.as_slice() else {
+        panic!("one live read shape: {live:?}");
+    };
+    let [(first_key, first_record)] = first.as_slice() else {
+        panic!("one initial record: {first:?}");
+    };
+    assert_eq!(first_key, key);
+    assert_eq!(first_record.executions, 1);
+    assert_eq!(key, live_key);
+    assert_eq!(stored.executions, 1 + 2 * reads);
+    assert_eq!(stored.rows_out_total, stored.executions);
+    assert_eq!(stored.errors_total, 0);
+    assert_eq!(stored.executions, record.executions);
+    assert_eq!(stored.rows_in_total, record.rows_in_total);
+    assert_eq!(stored.rows_out_total, record.rows_out_total);
+    assert_eq!(stored.storage_reads_total, record.storage_reads_total);
+}

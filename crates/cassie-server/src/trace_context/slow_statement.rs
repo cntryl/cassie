@@ -1,6 +1,6 @@
 //! Bounded, sampling-independent slow statement evidence.
 
-use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::{QueryExecutionControls, StatementPhases, TypedAggregateCounts};
 use opentelemetry::metrics::Histogram;
 use opentelemetry::trace::TraceContextExt as _;
 use opentelemetry::KeyValue;
@@ -19,8 +19,19 @@ mod tests;
 /// Fixed diagnostic root name used by the trace sampler.
 pub const ROOT_NAME: &str = "cassie.pgwire.slow_statement";
 static THRESHOLD: OnceLock<Option<Duration>> = OnceLock::new();
-static DURATION: OnceLock<Histogram<f64>> = OnceLock::new();
+static DURATIONS: OnceLock<(Histogram<f64>, Histogram<f64>)> = OnceLock::new();
 static CROSSINGS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+pub(crate) use tests::{test_clock, TestReceipt};
+
+fn threshold() -> Option<Duration> {
+    #[cfg(test)]
+    if let Some((threshold, _)) = tests::policy() {
+        return Some(threshold);
+    }
+    THRESHOLD.get().copied().flatten()
+}
 
 /// Installs the server process policy. Absence disables observation.
 ///
@@ -42,8 +53,8 @@ fn parse_threshold(value: &str) -> Result<Duration, &'static str> {
 }
 
 /// Installs the shared pgwire completion histogram when metrics export is enabled.
-pub fn install_duration_metric(instrument: Histogram<f64>) {
-    let _ = DURATION.set(instrument);
+pub fn install_duration_metrics(total: Histogram<f64>, by_operation: Histogram<f64>) {
+    let _ = DURATIONS.set((total, by_operation));
 }
 
 /// Number of threshold crossings independent of trace sampling.
@@ -106,58 +117,154 @@ pub(crate) struct SlowStatement {
     operation: &'static str,
     status: Option<&'static str>,
     scan: Option<ScanSummary>,
+    worker: Option<Duration>,
+    query: Option<StatementPhases>,
+    parse: Option<Duration>,
+    commit: Option<Duration>,
+    deferred_commit: Option<Instant>,
 }
 
 #[derive(Debug)]
-struct ScanSummary {
+pub(crate) struct ScanSummary {
     path: &'static str,
     storage: &'static str,
     source_rows: i64,
     returned_rows: i64,
     peak_bytes: i64,
     budget_bytes: i64,
+    typed: TypedAggregateCounts,
+    grouped: TypedAggregateCounts,
+    work: Option<cassie_runtime::controls::TypedOperatorWork>,
 }
 
 impl ScanSummary {
-    fn attributes(&self) -> [KeyValue; 6] {
-        [
+    pub(crate) fn observed(
+        controls: &QueryExecutionControls,
+        returned_rows: usize,
+    ) -> Option<Self> {
+        let reads = controls.statement_work().read_counts();
+        let source = reads.source()?;
+        Some(Self {
+            path: source.path.as_str(),
+            storage: source.storage_mode.as_str(),
+            source_rows: i64::try_from(source.rows).unwrap_or(i64::MAX),
+            returned_rows: i64::try_from(returned_rows).unwrap_or(i64::MAX),
+            peak_bytes: i64::try_from(controls.peak_query_memory_bytes()).unwrap_or(i64::MAX),
+            budget_bytes: i64::try_from(controls.query_memory_budget_bytes).unwrap_or(i64::MAX),
+            typed: reads.typed_aggregate,
+            grouped: reads.typed_grouped_aggregate,
+            work: reads.typed_work(),
+        })
+    }
+
+    pub(crate) fn attributes(&self) -> Vec<KeyValue> {
+        let mut attributes = vec![
             KeyValue::new("cassie.query.source_path", self.path),
             KeyValue::new("cassie.query.source_storage", self.storage),
             KeyValue::new("cassie.query.source_rows", self.source_rows),
             KeyValue::new("db.response.returned_rows", self.returned_rows),
             KeyValue::new("cassie.query.memory_peak_bytes", self.peak_bytes),
             KeyValue::new("cassie.query.memory_budget_bytes", self.budget_bytes),
-        ]
+        ];
+        for (counts, names) in [
+            (
+                self.typed,
+                [
+                    "cassie.query.typed_aggregate_attempts",
+                    "cassie.query.typed_aggregate_declines",
+                    "cassie.query.typed_aggregate_completions",
+                ],
+            ),
+            (
+                self.grouped,
+                [
+                    "cassie.query.typed_grouped_aggregate_attempts",
+                    "cassie.query.typed_grouped_aggregate_declines",
+                    "cassie.query.typed_grouped_aggregate_completions",
+                ],
+            ),
+        ] {
+            if counts.attempts != 0 {
+                let values = [counts.attempts, counts.declines, counts.completions];
+                for (name, count) in names.into_iter().zip(values) {
+                    attributes.push(KeyValue::new(
+                        name,
+                        i64::try_from(count).unwrap_or(i64::MAX),
+                    ));
+                }
+            }
+        }
+        if let Some(work) = self.work {
+            for (name, count) in [
+                ("cassie.query.typed_batches", work.batches),
+                ("cassie.query.typed_input_rows", work.input_rows),
+                ("cassie.query.typed_selected_rows", work.selected_rows),
+                ("cassie.query.typed_output_rows", work.output_rows),
+                (
+                    "cassie.query.typed_heap_lane_batches",
+                    work.heap_lane_batches,
+                ),
+                ("cassie.query.typed_document_batches", work.document_batches),
+                ("cassie.query.typed_column_batches", work.column_batches),
+                ("cassie.query.typed_encoded_batches", work.encoded_batches),
+                ("cassie.query.typed_replay_batches", work.replay_batches),
+            ] {
+                attributes.push(KeyValue::new(
+                    name,
+                    i64::try_from(count).unwrap_or(i64::MAX),
+                ));
+            }
+        }
+        attributes
     }
 }
 
 impl SlowStatement {
     pub(crate) fn start(operation: &'static str) -> Option<Self> {
-        THRESHOLD.get().copied().flatten().map(|_| Self {
+        threshold().map(|_| Self {
             elapsed: StatementElapsed::new(Instant::now()),
             operation,
             status: None,
             scan: None,
+            worker: None,
+            query: None,
+            parse: None,
+            commit: None,
+            deferred_commit: None,
         })
     }
 
     pub(crate) fn enabled() -> bool {
-        THRESHOLD.get().copied().flatten().is_some()
+        threshold().is_some()
     }
 
     pub(crate) fn record_scan(&mut self, controls: &QueryExecutionControls, returned_rows: usize) {
-        self.scan = controls
-            .statement_work()
-            .read_counts()
-            .source()
-            .map(|source| ScanSummary {
-                path: source.path.as_str(),
-                storage: source.storage_mode.as_str(),
-                source_rows: i64::try_from(source.rows).unwrap_or(i64::MAX),
-                returned_rows: i64::try_from(returned_rows).unwrap_or(i64::MAX),
-                peak_bytes: i64::try_from(controls.peak_query_memory_bytes()).unwrap_or(i64::MAX),
-                budget_bytes: i64::try_from(controls.query_memory_budget_bytes).unwrap_or(i64::MAX),
-            });
+        self.scan = ScanSummary::observed(controls, returned_rows);
+        self.query = controls.statement_work().phases();
+        self.parse = controls.statement_work().parse_time();
+    }
+
+    pub(crate) fn record_worker(&mut self, worker: Duration, commit: Option<Duration>) {
+        self.worker = Some(worker);
+        self.commit = commit;
+    }
+
+    fn phases(&self) -> impl Iterator<Item = KeyValue> {
+        [
+            ("cassie.query.parse_ms", self.parse),
+            ("cassie.query.bind_ms", self.query.map(|query| query.bind)),
+            ("cassie.query.plan_ms", self.query.map(|query| query.plan)),
+            (
+                "cassie.query.execution_ms",
+                self.query.map(|query| query.execution),
+            ),
+            ("cassie.query.worker_ms", self.worker),
+            ("cassie.query.commit_ms", self.commit),
+        ]
+        .into_iter()
+        .filter_map(|(name, duration)| {
+            duration.map(|duration| KeyValue::new(name, duration.as_secs_f64() * 1_000.0))
+        })
     }
 
     pub(crate) fn set_status(&mut self, status: &'static str) {
@@ -169,23 +276,46 @@ impl SlowStatement {
     }
 
     pub(crate) fn resume_for_commit(&mut self) {
-        self.elapsed.resume(Instant::now());
+        let start = Instant::now();
+        self.elapsed.resume(start);
+        self.deferred_commit = Some(start);
+    }
+
+    pub(crate) fn commit_finished(&mut self) {
+        if let Some(start) = self.deferred_commit.take() {
+            self.commit = Some(start.elapsed());
+        }
     }
 
     pub(crate) fn finish(self, statement: &Span) {
         let elapsed = self.elapsed.elapsed(Instant::now());
+        #[cfg(test)]
+        let elapsed = tests::policy().map_or(elapsed, |(_, elapsed)| elapsed);
         let millis = elapsed.as_secs_f64() * 1_000.0;
-        if let Some(instrument) = DURATION.get() {
-            instrument.record(millis, &[]);
+        if let Some((total, by_operation)) = DURATIONS.get() {
+            total.record(millis, &[]);
+            let operation = KeyValue::new("db.operation.name", self.operation);
+            if let Some(scan) = &self.scan {
+                by_operation.record(
+                    millis,
+                    &[
+                        operation,
+                        KeyValue::new("cassie.query.source_path", scan.path),
+                    ],
+                );
+            } else {
+                by_operation.record(millis, &[operation]);
+            }
+        }
+        for phase in self.phases() {
+            statement.set_attribute(phase.key, phase.value);
         }
         let context = statement.context();
         let original = context.span();
         let span_context = original.span_context();
-        let crossing = classification(
-            THRESHOLD.get().copied().flatten(),
-            elapsed,
-            span_context.is_sampled(),
-        );
+        #[cfg(test)]
+        tests::completed(span_context, millis);
+        let crossing = classification(threshold(), elapsed, span_context.is_sampled());
         if crossing == Crossing::None {
             return;
         }
@@ -199,6 +329,10 @@ impl SlowStatement {
             if let Some(status) = self.status {
                 attributes.push(KeyValue::new("db.response.status_code", status));
             }
+            if self.operation == "SELECT" {
+                attributes.push(KeyValue::new("db.query.summary", self.operation));
+            }
+            attributes.extend(self.phases());
             if let Some(scan) = &self.scan {
                 attributes.extend(scan.attributes());
             }
@@ -215,8 +349,14 @@ impl SlowStatement {
                 cassie.query.duration_ms = millis,
             );
             root.add_link(span_context.clone());
+            if self.operation == "SELECT" {
+                root.set_attribute("db.query.summary", self.operation);
+            }
             if let Some(status) = self.status {
                 root.record("db.response.status_code", status);
+            }
+            for phase in self.phases() {
+                root.set_attribute(phase.key, phase.value);
             }
             if let Some(scan) = self.scan {
                 for attribute in scan.attributes() {

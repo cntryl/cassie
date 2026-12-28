@@ -243,7 +243,7 @@ fn append_build_row(
     Ok(())
 }
 
-fn bucket<'a, T>(
+pub(super) fn bucket<'a, T>(
     env: &SourceExecutionEnv<'_>,
     groups: &'a mut KeyedMap<i64, AccountedVec<T>>,
     key: i64,

@@ -322,3 +322,67 @@ fn should_read_the_deadline_by_block_when_parsing_a_stored_json_string() {
     drop(result);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+/// Refs #2421.
+#[test]
+fn should_count_byte_checks_separately_from_dense_document_work() {
+    use super::super::parse_value;
+    use super::INTERRUPTION_BLOCK_BYTES;
+
+    // Arrange
+    let controls = QueryExecutionControls::from_limits(
+        ExecutionSettings {
+            query_timeout_ms: 30_000,
+            ..ExecutionSettings::default()
+        },
+        Instant::now(),
+    );
+    let expected = (0..64)
+        .map(|index| {
+            (
+                format!("field_{index:02}"),
+                serde_json::Value::from("x".repeat(48)),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>();
+    let expected = serde_json::Value::Object(expected);
+    let source = serde_json::to_string(&expected).expect("serialize dense object");
+    let mut cursor = Cursor::from_str(&source, &controls);
+
+    // Act
+    let before = QueryExecutionControls::deadline_reads();
+    while cursor.next().expect("consume byte").is_some() {}
+    let after_bytes = QueryExecutionControls::deadline_reads();
+    let before_parse = super::BYTE_CHECKS.with(std::cell::Cell::get);
+    let parsed = parse_value(source.as_bytes(), &controls).expect("parse dense object");
+    let parse_checks = QueryExecutionControls::deadline_reads() - after_bytes;
+    let parse_byte_checks = super::BYTE_CHECKS.with(std::cell::Cell::get) - before_parse;
+
+    // Assert
+    let byte_checks = after_bytes - before;
+    assert_eq!(
+        byte_checks,
+        source.len().div_ceil(INTERRUPTION_BLOCK_BYTES) + 1
+    );
+    // The parser tests EOF with skip_whitespace's final peek, whereas the
+    // standalone cursor above requests one more byte.
+    assert_eq!(
+        parse_byte_checks + 1,
+        byte_checks,
+        "the parser must preserve the source block"
+    );
+    assert!(parse_checks >= parse_byte_checks);
+    // Count the whole ordinary parse, including tree work and materialization.
+    // The wider bound accounts for work on keys as well as the byte checkpoints.
+    assert!(
+        parse_checks <= source.len().div_ceil(32) + 16,
+        "dense document required {parse_checks} deadline reads"
+    );
+    assert_eq!(parsed.get(), &expected);
+    drop(parsed);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+    println!(
+        "bytes={} byte_checks={byte_checks} parse_byte_checks={parse_byte_checks} parse_checks={parse_checks}",
+        source.len()
+    );
+}

@@ -1,13 +1,16 @@
 //! Per-statement work counters shared by derived controls and worker clones.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 mod read;
+mod typed;
 pub use read::{
-    ObservedSourcePath, ObservedSourceRead, ObservedStorageMode, SourceReadKind,
+    GroupedStarCounts, ObservedSourcePath, ObservedSourceRead, ObservedStorageMode, SourceReadKind,
     StatementReadCounts, TypedAggregateCounts,
 };
+pub use typed::{TypedDecline, TypedOperatorWork, TypedTransport};
 
 #[derive(Debug, Default)]
 pub struct StatementWork {
@@ -17,6 +20,17 @@ pub struct StatementWork {
     candidates: AtomicU64,
     results: AtomicU64,
     reads: OnceLock<read::StatementReads>,
+    observe_phases: AtomicBool,
+    phases: OnceLock<StatementPhases>,
+    parse: OnceLock<Duration>,
+}
+
+/// Measured intervals within one admitted SELECT worker.
+#[derive(Debug, Clone, Copy)]
+pub struct StatementPhases {
+    pub bind: Duration,
+    pub plan: Duration,
+    pub execution: Duration,
 }
 
 /// A reading of a statement's counters.
@@ -30,6 +44,39 @@ pub struct StatementWorkCounts {
 }
 
 impl StatementWork {
+    /// Only slow-statement observation requests additional clock reads.
+    pub fn observe_phases(&self) {
+        self.observe_phases.store(true, Ordering::Relaxed);
+    }
+
+    #[must_use]
+    pub fn observes_phases(&self) -> bool {
+        self.observe_phases.load(Ordering::Relaxed)
+    }
+
+    /// Only a parse within this statement's admitted execution belongs here.
+    pub fn record_parse(&self, elapsed: Duration) {
+        if self.observes_phases() {
+            let _ = self.parse.set(elapsed);
+        }
+    }
+
+    #[must_use]
+    pub fn parse_time(&self) -> Option<Duration> {
+        self.parse.get().copied()
+    }
+
+    pub fn record_phases(&self, phases: StatementPhases) {
+        if self.observes_phases() {
+            let _ = self.phases.set(phases);
+        }
+    }
+
+    #[must_use]
+    pub fn phases(&self) -> Option<StatementPhases> {
+        self.phases.get().copied()
+    }
+
     /// Enables source observations for this operation and its derived controls.
     pub fn observe_source_reads(&self) {
         self.reads.get_or_init(read::StatementReads::default);
@@ -54,21 +101,88 @@ impl StatementWork {
             .map_or_default(read::StatementReads::counts)
     }
 
+    pub fn record_typed_transport(&self, transport: TypedTransport) {
+        if let Some(reads) = self.reads.get() {
+            reads.typed.record_transport(transport);
+        }
+    }
+
+    pub fn record_typed_filter(&self, input: usize, selected: usize) {
+        if let Some(reads) = self.reads.get() {
+            reads.typed.record_filter(input, selected);
+        }
+    }
+
+    pub fn record_typed_output(&self, rows: usize) {
+        if let Some(reads) = self.reads.get() {
+            reads.typed.record_output(rows);
+        }
+    }
+
+    pub fn record_typed_decline_reason(&self, reason: TypedDecline) {
+        if let Some(reads) = self.reads.get() {
+            reads.typed.record_decline(reason);
+        }
+    }
+
     pub fn record_typed_aggregate_attempt(&self) {
         if let Some(reads) = self.reads.get() {
-            reads.typed_attempts.fetch_add(1, Ordering::Relaxed);
+            reads
+                .typed_aggregate
+                .attempts
+                .fetch_add(1, Ordering::Relaxed);
         }
     }
 
     pub fn record_typed_aggregate_decline(&self) {
         if let Some(reads) = self.reads.get() {
-            reads.typed_declines.fetch_add(1, Ordering::Relaxed);
+            reads
+                .typed_aggregate
+                .declines
+                .fetch_add(1, Ordering::Relaxed);
         }
     }
 
     pub fn record_typed_aggregate_completion(&self) {
         if let Some(reads) = self.reads.get() {
-            reads.typed_completions.fetch_add(1, Ordering::Relaxed);
+            reads
+                .typed_aggregate
+                .completions
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn record_typed_grouped_aggregate_attempt(&self) {
+        if let Some(reads) = self.reads.get() {
+            reads
+                .typed_grouped_aggregate
+                .attempts
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn record_typed_grouped_aggregate_decline(&self) {
+        if let Some(reads) = self.reads.get() {
+            reads
+                .typed_grouped_aggregate
+                .declines
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn record_typed_grouped_aggregate_completion(&self) {
+        if let Some(reads) = self.reads.get() {
+            reads
+                .typed_grouped_aggregate
+                .completions
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Records one completed typed grouping without including output or container memory.
+    pub fn record_grouped_star(&self, rows: usize, groups: usize, bytes: usize) {
+        if let Some(reads) = self.reads.get() {
+            reads.record_grouped_star(rows, groups, bytes);
         }
     }
 

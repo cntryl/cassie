@@ -58,6 +58,9 @@ struct Group {
 struct Fold<'a> {
     keys: &'a [String],
     inputs: &'a [Input],
+    prepare: bool,
+    programs: Vec<Option<crate::executor::typed_batch::Program<'a>>>,
+    program_memory: Option<cassie_runtime::controls::QueryMemoryReservation>,
     groups: KeyedMap<SemanticKey, Group>,
     /// Every lane's inputs again, for the ROLLUP grand total.
     total: Option<Vec<State>>,
@@ -128,34 +131,36 @@ pub(in crate::executor::execution) fn try_execute(
         return Ok(None);
     }
     check_controls(env.controls)?;
-    let mut fold = Fold {
-        keys: &keys,
-        inputs: &inputs,
-        groups: KeyedMap::new(Some(env.controls))?,
-        total: plan.grouping_subtotal.then(|| templates(&inputs)),
-        memory: GroupMemory::new(env.controls)?,
-        fixed: add(
-            size_of::<(SemanticKey, Group)>(),
-            mul(inputs.len(), size_of::<State>())?,
-        )?,
-    };
+    let pull = join.grouped_pull(selected);
+    let mut fold = Fold::new(env, &keys, &inputs, plan.grouping_subtotal, pull)?;
     let pack_cached_facts = allows_cached_fact_packing(plan, &inputs, &types);
-    let mut consume = |batch: &TypedBatch| fold.batch(env, batch);
+    let mut joined_rows = 0_usize;
+    let mut consume = |batch: &TypedBatch| {
+        fold.batch(env, batch)?;
+        joined_rows = joined_rows.saturating_add(batch.len());
+        Ok(())
+    };
     let executed = if distinct {
         join.run_distinct(env, &mut consume)?
     } else {
-        join.run(env, selected, pack_cached_facts, &mut consume)?
+        join.run(env, selected, pack_cached_facts, pull, &mut consume)?
     };
     if !executed {
         return Ok(None);
     }
-    Ok(Some(finish_groups(
-        fold,
-        env,
-        plan,
-        key_expressions,
-        &specs,
-    )?))
+    let groups = fold.groups.len();
+    let group_bytes = fold.memory.bytes();
+    #[cfg(test)]
+    let compiled = fold.programs.iter().flatten().count();
+    let batches = finish_groups(fold, env, plan, key_expressions, &specs)?;
+    #[cfg(test)]
+    super::star::pull::complete(groups, group_bytes, compiled);
+    if !distinct {
+        env.controls
+            .statement_work()
+            .record_grouped_star(joined_rows, groups, group_bytes);
+    }
+    Ok(Some(batches))
 }
 
 fn finish_groups(
@@ -265,6 +270,31 @@ fn allows_cached_fact_packing(
         })
 }
 
+impl<'a> Fold<'a> {
+    fn new(
+        env: &SourceExecutionEnv<'_>,
+        keys: &'a [String],
+        inputs: &'a [Input],
+        subtotal: bool,
+        pull: bool,
+    ) -> Result<Self, QueryError> {
+        Ok(Self {
+            keys,
+            inputs,
+            prepare: pull && inputs.iter().any(|input| input.expression.is_some()),
+            programs: Vec::new(),
+            program_memory: None,
+            groups: KeyedMap::new(Some(env.controls))?,
+            total: subtotal.then(|| templates(inputs)),
+            memory: GroupMemory::new(env.controls)?,
+            fixed: add(
+                size_of::<(SemanticKey, Group)>(),
+                mul(inputs.len(), size_of::<State>())?,
+            )?,
+        })
+    }
+}
+
 impl Fold<'_> {
     /// Each input's column position and its FILTER's selected positions.
     fn input_columns<'a>(
@@ -284,6 +314,16 @@ impl Fold<'_> {
                 .expression
                 .as_ref()
                 .map(|item| {
+                    if let Some(program) = self.programs.get(columns.len()).and_then(Option::as_ref)
+                    {
+                        return program.project(
+                            batch,
+                            controls,
+                            env.params,
+                            env.user_functions,
+                            env.session,
+                        );
+                    }
                     batch.project(
                         controls,
                         std::slice::from_ref(item),
@@ -320,6 +360,39 @@ impl Fold<'_> {
         Ok(columns)
     }
 
+    /// Optional preparation is attempted before the first group consumes any
+    /// input. A small budget can keep the original per-batch projection.
+    fn prepare_expressions(
+        &mut self,
+        env: &SourceExecutionEnv<'_>,
+        batch: &TypedBatch,
+    ) -> Result<(), QueryError> {
+        use crate::executor::typed_batch::Program;
+
+        let controls = env.controls;
+        let bytes = mul(self.inputs.len(), size_of::<Option<Program<'_>>>())?;
+        let Ok(memory) = controls.reserve_query_memory(bytes) else {
+            return Ok(());
+        };
+        let mut programs = Vec::with_capacity(self.inputs.len());
+        for input in self.inputs {
+            let Some(SelectItem::Expr { expr, .. }) = input.expression.as_ref() else {
+                programs.push(None);
+                continue;
+            };
+            match Program::compile(batch, controls, expr, env.params) {
+                Ok(program) => programs.push(Some(program)),
+                Err(QueryError::Cassie(cassie_runtime::CassieError::ResourceLimit(_))) => {
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        self.program_memory = Some(memory);
+        self.programs = programs;
+        Ok(())
+    }
+
     fn batch(
         &mut self,
         env: &SourceExecutionEnv<'_>,
@@ -333,6 +406,10 @@ impl Fold<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         let _column_memory =
             controls.reserve_query_memory(mul(self.inputs.len(), size_of::<InputColumn<'_>>())?)?;
+        if self.prepare && self.program_memory.is_none() {
+            self.prepare = false;
+            self.prepare_expressions(env, batch)?;
+        }
         let columns = self.input_columns(env, batch)?;
         // A lane whose key columns all read directly is identified by a few
         // numbers, so a group seen earlier in this batch is found without

@@ -101,6 +101,7 @@ fn should_keep_peak_query_memory_independent_of_input_rows_with_constant_groups(
     assert_eq!(quadruple, single);
 }
 
+/// Refs #1869.
 #[test]
 fn should_admit_the_grouped_query_at_exactly_its_peak_bytes() {
     // Arrange
@@ -139,6 +140,8 @@ fn should_admit_the_grouped_query_at_exactly_its_peak_bytes() {
     let needed = measured.peak_query_memory_bytes();
     let below = controls_with_budget(&cassie, needed - 1);
     let exact = controls_with_budget(&cassie, needed);
+    below.statement_work().observe_source_reads();
+    exact.statement_work().observe_source_reads();
     // Act
     let rejected = try_execute(
         &cassie,
@@ -163,11 +166,28 @@ fn should_admit_the_grouped_query_at_exactly_its_peak_bytes() {
     ));
     assert_eq!(below.current_query_memory_bytes(), 0);
     assert_eq!(
+        exact.statement_work().read_counts().typed_grouped_aggregate,
+        cassie_runtime::controls::TypedAggregateCounts {
+            attempts: 1,
+            declines: 0,
+            completions: 1,
+        }
+    );
+    assert_eq!(
+        below.statement_work().read_counts().typed_grouped_aggregate,
+        cassie_runtime::controls::TypedAggregateCounts {
+            attempts: 1,
+            declines: 0,
+            completions: 0,
+        }
+    );
+    assert_eq!(
         admitted.expect("admitted").expect("served").len(),
         WIDE_GROUPS
     );
 }
 
+/// Refs #1869.
 #[test]
 fn should_cancel_after_a_completed_batch_without_partial_output() {
     // Arrange
@@ -184,6 +204,7 @@ fn should_cancel_after_a_completed_batch_without_partial_output() {
         Instant::now(),
         cancellation.clone(),
     );
+    controls.statement_work().observe_source_reads();
     let _probe = workers::WaveCancellationProbe::arm(cancellation);
     let before = cassie.runtime.snapshot().parallel_aggregation;
     // Act
@@ -199,6 +220,17 @@ fn should_cancel_after_a_completed_batch_without_partial_output() {
     // Assert
     let after = cassie.runtime.snapshot().parallel_aggregation;
     assert!(failure.to_string().contains("cancel"));
+    assert_eq!(
+        controls
+            .statement_work()
+            .read_counts()
+            .typed_grouped_aggregate,
+        cassie_runtime::controls::TypedAggregateCounts {
+            attempts: 1,
+            declines: 0,
+            completions: 0,
+        }
+    );
     assert_eq!(after.fallback_aggregations, before.fallback_aggregations);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
@@ -803,4 +835,38 @@ fn should_fold_runs_of_repeated_keys_into_the_groups_they_revisit() {
             vec![Value::Int64(2), Value::Int64(3), Value::Int64(15)],
         ]
     );
+}
+
+/// Refs #1851.
+#[test]
+fn should_fold_masked_ledger_sums_after_a_where_filter() {
+    // Arrange
+    let (cassie, session) = fixture();
+    for sql in [
+        "CREATE TABLE ledger (g INT, picked BOOLEAN, side TEXT, booked DATE, debit INT, credit INT)",
+        "INSERT INTO ledger VALUES          (1, true, 'debit', '2026-01-01', 7, NULL),          (1, true, 'credit', '2026-01-02', NULL, 4),          (1, NULL, 'credit', '2026-01-02', NULL, 99),          (1, true, NULL, '2026-01-02', 99, 99),          (1, true, 'debit', NULL, 99, NULL),          (1, true, 'debit', '2026-01-02', NULL, NULL),          (0, true, 'credit', '2026-01-02', NULL, 99)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect("ledger fixture");
+    }
+    let sql = "SELECT g,         SUM(CASE WHEN picked AND side = 'debit' AND booked >= DATE '2026-01-01' THEN debit ELSE 0 END),         SUM(CASE WHEN picked AND side = 'credit' AND booked >= DATE '2026-01-01' THEN credit ELSE 0 END)         FROM ledger WHERE g > 0 GROUP BY g";
+    let plan = plan(&cassie, &session, sql);
+    let controls = controls(&cassie);
+
+    // Act
+    let typed = try_execute(
+        &cassie,
+        Some(&session),
+        &plan,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    );
+
+    // Assert
+    let rows = typed.expect("grouped evaluation").expect("typed fold");
+    assert_eq!(rows.len(), 1);
+    let entries = rows[0].entries();
+    assert_eq!(entries[0].1, Value::Int64(1));
+    assert_eq!(entries[1].1, Value::Int64(7));
+    assert_eq!(entries[2].1, Value::Int64(4));
 }

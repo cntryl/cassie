@@ -436,7 +436,7 @@ impl<'a> Document<'a> {
     ) -> Result<NodeId, DocumentError> {
         let mut pending = self.begin_value(observer)?;
         loop {
-            self.controls.check_interruption()?;
+            self.controls.check_json_work()?;
             if let Some(node) = pending.take() {
                 if matches!(
                     self.frames.top().map(|frame| frame.phase),
@@ -549,7 +549,7 @@ impl<'a> Document<'a> {
                     key: None,
                 })?;
                 observer(DocumentProgress::FramePushed);
-                self.controls.check_interruption()?;
+                self.controls.check_json_work()?;
                 Ok(None)
             }
             Some(b'"') => {
@@ -616,7 +616,7 @@ impl<'a> Document<'a> {
         }
         let source = self.sources.step(Cursor::read_string)?;
         observer(DocumentProgress::NumberSourceReady);
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         let number = {
             let mut cursor = Cursor::from_str(source.as_str(), &self.controls);
             match cursor.read_strict_number() {
@@ -628,7 +628,7 @@ impl<'a> Document<'a> {
             }
         };
         observer(DocumentProgress::NumberDecoded);
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         drop(source);
         let node = self.forest.adopt_number(number)?;
         self.frames.top_mut().expect("number frame").phase = Phase::NumberEndChecked;
@@ -659,7 +659,7 @@ impl<'a> Document<'a> {
         self.sources.push_owned(source)?;
         self.frames.top_mut().expect("raw frame").phase = Phase::RawWaiting;
         observer(DocumentProgress::RawSourcePushed);
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         self.begin_value(observer)
     }
 
@@ -672,7 +672,7 @@ impl<'a> Document<'a> {
             return Err(self.syntax(SyntaxKind::TrailingCharacters)?);
         }
         observer(DocumentProgress::RawValueReady);
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         self.sources.pop()?;
         self.frames.top_mut().expect("raw frame").phase = Phase::RawEndChecked;
         match self.whitespace()? {

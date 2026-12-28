@@ -476,6 +476,14 @@ pub(crate) fn stage(
         return Err(CassieError::QueryCanceled);
     }
 
+    let binary_id_bytes =
+        if offer.binary_id {
+            Some(usize::try_from(columns[0].typlen).map_err(|_| {
+                CassieError::Execution("invalid ordered scratch integer width".into())
+            })?)
+        } else {
+            None
+        };
     let rows = stage_rows(
         cassie,
         session,
@@ -484,7 +492,7 @@ pub(crate) fn stage(
         &mut writer,
         (
             &offer.connection_controls,
-            offer.binary_id,
+            binary_id_bytes,
             offer.frame_limit,
         ),
     )?;
@@ -510,7 +518,7 @@ fn stage_rows(
     plan: &PhysicalPlan,
     controls: &QueryExecutionControls,
     writer: &mut cassie_storage::native::OrderedScratchWriter,
-    (connection, binary_id, frame_limit): (&QueryExecutionControls, bool, usize),
+    (connection, binary_id_bytes, frame_limit): (&QueryExecutionControls, Option<usize>, usize),
 ) -> Result<usize, CassieError> {
     let mut source = projected_scan_stream_with_traversal(
         cassie,
@@ -529,7 +537,7 @@ fn stage_rows(
         order: &plan.logical.order,
         fields: &plan.read.projected_scan_fields,
         connection,
-        binary_id,
+        binary_id_bytes,
         frame_limit,
     };
     while let Some(row) = source.next_retained_row().map_err(CassieError::from)? {
@@ -617,7 +625,7 @@ struct Encoding<'a> {
     order: &'a [OrderExpr],
     fields: &'a [String],
     connection: &'a QueryExecutionControls,
-    binary_id: bool,
+    binary_id_bytes: Option<usize>,
     frame_limit: usize,
 }
 
@@ -656,7 +664,7 @@ impl Encoding<'_> {
                 ))
             }
         };
-        self.check_frame(*id, payload)?;
+        self.check_frame(Some(*id), payload)?;
         let (tie, _tie_memory) = tie::serialize(row, controls)
             .map_err(CassieError::from)?
             .into_parts();
@@ -676,12 +684,12 @@ impl Encoding<'_> {
         })
     }
 
-    fn check_frame(&self, id: i64, payload: &str) -> Result<(), CassieError> {
-        let id_bytes = if self.binary_id {
-            8
-        } else {
-            id.unsigned_abs().checked_ilog10().unwrap_or(0) as usize + 1 + usize::from(id < 0)
-        };
+    fn check_frame(&self, id: Option<i64>, payload: &str) -> Result<(), CassieError> {
+        let id_bytes = id.map_or(0, |id| {
+            self.binary_id_bytes.unwrap_or_else(|| {
+                id.unsigned_abs().checked_ilog10().unwrap_or(0) as usize + 1 + usize::from(id < 0)
+            })
+        });
         // The length word, field count and two field lengths are included.
         if add(14 + id_bytes, payload.len())? > self.frame_limit {
             return Err(CassieError::ResourceLimit(format!(

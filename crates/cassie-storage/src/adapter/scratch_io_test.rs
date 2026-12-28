@@ -18,7 +18,23 @@ const CANCEL_REQUESTED: &str = "midge::ordered_scratch::cancel_requested";
 
 /// The gate applies to one owner directory on this fixture's actual local filesystem.
 #[derive(Clone, Default)]
-pub struct ScratchIo(Arc<Mutex<Option<Selected>>>);
+pub struct ScratchIo(Arc<Mutex<State>>);
+
+#[derive(Default)]
+struct State {
+    selected: Option<Selected>,
+    counts: ScratchIoCounts,
+}
+
+/// Cumulative successful I/O on this fixture's native ordered run files.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ScratchIoCounts {
+    pub reads: u64,
+    pub read_bytes: u64,
+    pub writes: u64,
+    pub written_bytes: u64,
+    pub nonsequential: u64,
+}
 
 struct Selected {
     directory: Option<PathBuf>,
@@ -74,6 +90,15 @@ pub struct HeldScratchIo {
 }
 
 impl ScratchIo {
+    /// Returns and resets totals at an isolated statement boundary.
+    ///
+    /// # Panics
+    /// Panics if another fixture operation poisoned the lock.
+    #[must_use]
+    pub fn take_counts(&self) -> ScratchIoCounts {
+        std::mem::take(&mut self.0.lock().unwrap().counts)
+    }
+
     /// Holds one completed physical scratch file write and that owner's directory unlink.
     ///
     /// # Panics
@@ -82,7 +107,7 @@ impl ScratchIo {
     pub fn arm(&self) -> HeldScratchIo {
         let (write, worker_write) = TestBoundary::pair();
         let (unlink, worker_unlink) = TestBoundary::pair();
-        let previous = self.0.lock().unwrap().replace(Selected {
+        let previous = self.0.lock().unwrap().selected.replace(Selected {
             directory: None,
             write: Some(worker_write),
             unlink: Some(worker_unlink),
@@ -96,22 +121,34 @@ impl ScratchIo {
     }
 
     fn hold_write(&self, path: &Path) {
-        let selected = self.0.lock().unwrap().as_mut().and_then(|selected| {
-            let boundary = selected.write.take()?;
-            selected.directory = path.parent().map(Path::to_path_buf);
-            Some(boundary)
-        });
+        let selected = self
+            .0
+            .lock()
+            .unwrap()
+            .selected
+            .as_mut()
+            .and_then(|selected| {
+                let boundary = selected.write.take()?;
+                selected.directory = path.parent().map(Path::to_path_buf);
+                Some(boundary)
+            });
         if let Some(selected) = selected {
             selected.hold(path);
         }
     }
 
     fn hold_unlink(&self, directory: &Path) {
-        let selected = self.0.lock().unwrap().as_mut().and_then(|selected| {
-            (selected.directory.as_deref() == Some(directory))
-                .then(|| selected.unlink.take())
-                .flatten()
-        });
+        let selected = self
+            .0
+            .lock()
+            .unwrap()
+            .selected
+            .as_mut()
+            .and_then(|selected| {
+                (selected.directory.as_deref() == Some(directory))
+                    .then(|| selected.unlink.take())
+                    .flatten()
+            });
         if let Some(selected) = selected {
             selected.hold(directory);
         }
@@ -154,7 +191,7 @@ impl HeldScratchIo {
 
 impl Drop for HeldScratchIo {
     fn drop(&mut self) {
-        drop(self.fixture.0.lock().unwrap().take());
+        drop(self.fixture.0.lock().unwrap().selected.take());
     }
 }
 

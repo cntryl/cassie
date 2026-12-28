@@ -425,11 +425,35 @@ fn append_observed_reads(
             ))
         })?;
     }
+    if let Some(work) = reads.typed_work() {
+        plan.try_append(controls, |allocation| {
+            allocation.format(format_args!(
+                " typed_batches={} typed_input_rows={} typed_selected_rows={} typed_output_rows={} typed_heap_lane_batches={} typed_document_batches={} typed_column_batches={} typed_encoded_batches={} typed_replay_batches={}",
+                work.batches, work.input_rows, work.selected_rows, work.output_rows,
+                work.heap_lane_batches, work.document_batches, work.column_batches,
+                work.encoded_batches, work.replay_batches,
+            ))
+        })?;
+    }
+    if let Some(reason) = reads.typed_decline_reason() {
+        plan.try_append(controls, |allocation| {
+            allocation.format(format_args!(" typed_decline_reason={reason}"))
+        })?;
+    }
     let typed = reads.typed_aggregate;
     if typed.attempts != 0 {
         plan.try_append(controls, |allocation| {
             allocation.format(format_args!(
                 " typed_aggregate_attempts={} typed_aggregate_declines={} typed_aggregate_completions={}",
+                typed.attempts, typed.declines, typed.completions,
+            ))
+        })?;
+    }
+    let typed = reads.typed_grouped_aggregate;
+    if typed.attempts != 0 {
+        plan.try_append(controls, |allocation| {
+            allocation.format(format_args!(
+                " typed_grouped_aggregate_attempts={} typed_grouped_aggregate_declines={} typed_grouped_aggregate_completions={}",
                 typed.attempts, typed.declines, typed.completions,
             ))
         })?;
@@ -494,7 +518,13 @@ pub(crate) fn structured_analyze(
         observed_scalar_join: report.scalar_join,
         diagnostics: structured_analyze_diagnostics(report),
         source_read: report.reads.source(),
+        typed_work: report.reads.typed_work(),
+        typed_decline_reason: report.reads.typed_decline_reason(),
         typed_aggregate: report.reads.typed_aggregate,
+        typed_grouped_aggregate: (report.reads.typed_grouped_aggregate.attempts != 0)
+            .then_some(report.reads.typed_grouped_aggregate),
+        grouped_star: (report.reads.grouped_star.completed > 0)
+            .then_some(report.reads.grouped_star),
     })
 }
 

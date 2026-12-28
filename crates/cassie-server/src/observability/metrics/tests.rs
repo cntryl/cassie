@@ -15,9 +15,157 @@ use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{Request, Response, Status};
 
 use super::super::tests::subscriber_test_lock;
-use super::{build_provider, shutdown, MetricsConfig, EXPORT_TIMEOUT};
+use super::{shutdown, MetricsConfig, EXPORT_TIMEOUT};
 use std::sync::Arc;
 use std::time::Duration;
+
+fn build_provider(
+    config: &MetricsConfig,
+    runtime: &Arc<cassie::runtime::RuntimeState>,
+    timeout: Duration,
+) -> Result<opentelemetry_sdk::metrics::SdkMeterProvider, &'static str> {
+    let provider = super::build_provider(config, timeout)?;
+    super::register_runtime(&provider, runtime);
+    Ok(provider)
+}
+
+/// Refs #1614. Only a dedicated process can install the global meter before
+/// opening the engine without affecting unrelated embedded test instances.
+#[test]
+fn should_export_native_meter_data_given_a_live_pgwire_write() {
+    const CHILD: &str = "CASSIE_TEST_NATIVE_METER_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let name = format!("{module}::should_export_native_meter_data_given_a_live_pgwire_write");
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(&name)
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let output = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && output.contains("1 passed"),
+            "{output}"
+        );
+        return;
+    }
+
+    runtime().block_on(async {
+        // Arrange
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = metrics_config(&listener);
+        let (sender, mut receiver) = mpsc::unbounded_channel();
+        let collector = tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(MetricsServiceServer::new(Recorder(sender)))
+                .serve_with_incoming(TcpListenerStream::new(listener)),
+        );
+        let provider = super::build_provider(&config, EXPORT_TIMEOUT).unwrap();
+        super::install_host_meter(&provider);
+        let (cassie, config) = database();
+        super::register_runtime(&provider, cassie.runtime());
+        super::register_storage(&provider, &cassie);
+        let pgwire = Pgwire::new(cassie, config).await;
+
+        // Act
+        pgwire
+            .client
+            .batch_execute(concat!(
+                "CREATE TABLE private_native_metrics (id INT PRIMARY KEY, value TEXT); ",
+                "INSERT INTO private_native_metrics VALUES (1, 'private_metric_payload')",
+            ))
+            .await
+            .unwrap();
+        for sql in ["BEGIN", "ROLLBACK", "BEGIN", "COMMIT"] {
+            pgwire.client.batch_execute(sql).await.unwrap();
+        }
+        let flush = provider.clone();
+        tokio::time::timeout(
+            Duration::from_secs(6),
+            tokio::task::spawn_blocking(move || flush.force_flush()),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+        let receipt = tokio::time::timeout(Duration::from_secs(3), receiver.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Assert
+        assert_native_meter_samples(&receipt);
+        pgwire.stop().await;
+        tokio::task::spawn_blocking(move || shutdown(Some(provider)))
+            .await
+            .unwrap();
+        collector.abort();
+    });
+}
+
+fn assert_native_meter_samples(receipt: &ExportMetricsServiceRequest) {
+    let scopes = &receipt.resource_metrics[0].scope_metrics;
+    let native = scopes
+        .iter()
+        .find(|scope| {
+            scope
+                .scope
+                .as_ref()
+                .is_some_and(|id| id.name == "cntryl-midge")
+        })
+        .expect("engine meter");
+    for name in [
+        "midge.write.stalls",
+        "midge.transaction.conflicts",
+        "midge.memory.limit",
+        "midge.memory.usage",
+    ] {
+        assert!(
+            native.metrics.iter().any(|metric| metric.name == name),
+            "{name}"
+        );
+    }
+    let commits = native
+        .metrics
+        .iter()
+        .find(|metric| metric.name == "midge.commit.duration")
+        .expect("commit duration");
+    let Some(Data::Histogram(commit)) = &commits.data else {
+        panic!("expected a native histogram");
+    };
+    assert!(commit.data_points.iter().any(|point| point.count > 0));
+    let host = scopes
+        .iter()
+        .find(|scope| scope.scope.as_ref().is_some_and(|id| id.name == "cassie"))
+        .unwrap();
+    assert!(host
+        .metrics
+        .iter()
+        .any(|metric| metric.name == "cassie.storage.wal_pending_writes"));
+    assert!(!host
+        .metrics
+        .iter()
+        .any(|metric| metric.name == "cassie.storage.hybrid_bytes"));
+    let abort = host
+        .metrics
+        .iter()
+        .find(|metric| metric.name == "cassie.pgwire.transaction_rollbacks")
+        .unwrap();
+    let Some(Data::Sum(rollbacks)) = &abort.data else {
+        panic!("expected a rollback counter");
+    };
+    assert!(rollbacks.is_monotonic);
+    assert_eq!(rollbacks.data_points[0].value, Some(Value::AsInt(1)));
+    let diagnostic = format!("{receipt:?}");
+    for secret in [
+        "private_native_metrics",
+        "private_metric_payload",
+        "private_metrics_fixture",
+    ] {
+        assert!(!diagnostic.contains(secret));
+    }
+}
 
 #[test]
 fn should_use_the_signal_specific_metrics_endpoint() {

@@ -106,6 +106,27 @@ the aggregate produced its result, including for an empty input. The
 statement's workers share these
 observations within one execution. Plain `EXPLAIN` only describes the plan.
 
+For single-collection plans with `GROUP BY`, `analyze.typed_grouped_aggregate`
+reports the same three counts separately. The text fields use the prefix
+`typed_grouped_aggregate_`. An attempt begins after the initial eligibility
+and routine checks. A grouped fold that returns no groups still completes.
+A selection that yields to ordinary execution declines. An error during typed
+selection or folding records only the attempt. Plans excluded before selection
+omit this observation. Grouped star joins retain their own success counters.
+
+The optional `analyze.typed_work` reports measured aggregate operator work
+for the statement. `batches` and `input_rows` count batches and rows delivered
+to aggregate WHERE, `selected_rows` counts the rows passed to the fold, and
+`output_rows` counts the rows produced by completed typed aggregates. A
+cached lane filter can reduce delivered rows before WHERE. Transport counts
+distinguish heap lanes, document conversions, authoritative columns, encoded
+segments and finished-input replay. They include all typed inputs delivered
+during the statement, including other typed consumers. A completed empty
+aggregate reports zero input batches. A declined selection reports its reason
+in `typed_decline_reason`, with mixed reasons identified separately. A typed
+attempt that failed before completing a batch has no measured batch counts.
+Aggregate FILTER clauses do not count as a second WHERE.
+
 ## Metrics
 
 `GET /metrics` requires the normal authenticated admin boundary. `Cassie::metrics()` returns the
@@ -150,9 +171,30 @@ independently of trace sampling. Sampled statements receive a
 receive a single independently sampled `cassie.pgwire.slow_statement` root
 linked to the original context. The original trace retains its sampling
 decision. Both paths omit SQL, parameters, object names and row values. When
-a fitted Simple Query SELECT reports observed source work, the diagnostic
-includes its read and memory summary. Slow observation is disabled when the
-variable is absent. The existing bounded exporter can drop spans under pressure.
+a fitted Simple Query or fresh, unpaged Execute reports observed source work,
+both the event and the linked root include the source, returned-row, memory
+and applicable typed aggregate attributes
+listed below. Both carry `db.system.name`, the available operation,
+`cassie.query.duration_ms` and the SQLSTATE when the statement reports one.
+On fitted SELECTs, `cassie.query.bind_ms` covers parameter preparation,
+`cassie.query.plan_ms` covers statement plan resolution including lookup,
+and `cassie.query.execution_ms` covers the bound result call. These intervals
+are inside the worker. A prepared Execute does not inherit frontend Parse
+or Bind message time. `cassie.query.parse_ms` measures the Simple Query
+worker's admitted parse. Earlier preflight parsing remains outside the
+statement interval. Unobserved phases are omitted.
+
+When slow observation is enabled, `cassie.query.worker_ms` measures the
+successful admitted SQL call on its worker for fitted output. This includes
+any binding, planning and execution inside that call. `cassie.query.commit_ms` measures an implicit
+commit on the Simple Query worker or the deferred implicit commit this
+statement owns. The attributes appear only for measured work. They accompany
+the sampled statement and its slow event or the independently sampled root.
+The terminal write child remains the response boundary.
+
+The root links to the unsampled server statement's context. Slow observation
+is disabled when the variable is absent. The bounded exporter can drop spans
+under pressure.
 
 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and
 `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` override the shared endpoint for their
@@ -233,13 +275,34 @@ uses the caller's trace ID and parent span ID within the existing sampling polic
 Cassie does not retain the context for later requests or export the comment as an
 attribute.
 
-When a sampled Simple Query sends its fitted SELECT rows, the statement span
-includes observations from any covered source cursor.
+When a sampled Simple Query or fresh, unpaged Execute sends fitted SELECT
+rows, the statement span includes observations from any covered source cursor.
 `cassie.query.source_path`, `cassie.query.source_storage` and
 `cassie.query.source_rows` use the same boundaries as EXPLAIN ANALYZE.
 `db.response.returned_rows` counts the rows sent to the client.
 `cassie.query.memory_peak_bytes` and `cassie.query.memory_budget_bytes`
-describe that execution's admitted memory.
+describe that execution's admitted memory. For an attempted single-table
+typed selection the same summary adds `cassie.query.typed_aggregate_`
+or `cassie.query.typed_grouped_aggregate_` with `attempts`, `declines`
+and `completions` suffixes, using the EXPLAIN ANALYZE boundaries. These
+describe actual aggregate selections. The summary omits unavailable fields.
+The optional typed-work fields report input, selected and output rows and
+the observed batch counts by carrier. Streamed pages, suspended portals and
+spill output have no inferred work counts.
+
+For Simple Query and prepared Execute SELECTs, `db.query.summary` on the
+sampled statement contains the operation. Setting `CASSIE_OTEL_TABLE_NAMES=true`
+adds the single plain collection name from a direct SELECT. Names are
+disabled by default. Aliases, delimited names, expressions and compound
+sources do not contribute names. The summary never includes SQL, literals,
+parameters or row data. Slow SELECT events and linked roots carry the operation-only summary.
+Slow events, linked roots and metrics omit names.
+
+The locked Midge adapter lacks the retained commit-context link needed for
+late cloud uploads. The server installs the enabled OTLP meter provider before
+opening Midge. The published engine then registers its `cntryl-midge` instruments
+on the host meter. The server keeps runtime callbacks weak and registers them
+only after a successful open. Embedded clients retain control of their provider.
 
 Cassie advertises `cassie_traceparent=1` in a startup `ParameterStatus` message
 for clients that can send a per-execution parent with the extended protocol.
@@ -263,19 +326,21 @@ portal close and rollback retire the attached context. Cassie leaves SQL text,
 parameter values and the carrier out of the export.
 
 The `pgwire.response.write` child span covers the write of an already encoded
-statement terminal frame and that write's immediate flush. It covers
-`CommandComplete` for Simple Query and Execute, plus `PortalSuspended` and
-`EmptyQueryResponse` for Execute. The span uses the existing statement trace
-and reports an error status on a failed write or flush. The child omits
-statement or response data. Earlier data rows, error-response handling,
-connection-level Flush and Sync, and `ReadyForQuery` are outside this phase.
+statement terminal frame to the response writer. It covers `CommandComplete`
+for Simple Query and Execute, plus `PortalSuspended` and `EmptyQueryResponse`
+for Execute. The span uses the existing statement trace and reports an error
+status on a failed write. The child omits statement or response data. Earlier
+data rows, error-response handling, later buffer flushes, connection-level
+Flush and Sync, and `ReadyForQuery` are outside this phase.
 
 Use the platform log pipeline to collect container output or route logs to a
 Collector with an appropriate log receiver. `GET /metrics` continues to return
 authenticated JSON.
 
-The OTLP metrics reader observes five series from the live runtime every
-60 seconds. These points have no attributes.
+The OTLP metrics reader collects the following instruments every 60 seconds.
+The original runtime points have no attributes. Native points use only
+the published engine's bounded dimensions. The additional gauges read
+bounded snapshots and omit unavailable measurements.
 
 Traces and metrics share one resource:
 
@@ -301,6 +366,25 @@ docker build --build-arg CASSIE_BUILD_REVISION="$(git rev-parse HEAD)" .
 | `cassie.query.accounted_memory` | Gauge | Bytes in the runtime's current query memory observation |
 | `cassie.query.admission_rejections` | Cumulative counter | Query-worker admission rejections |
 | `cassie.query.memory_budget_rejections` | Cumulative counter | Terminal typed memory refusals at the covered heap decode boundary |
+| `cassie.pgwire.observed_statement.duration` | Histogram (ms) | Elapsed duration for statements observed with the slow threshold enabled, including those below it |
+| `cassie.pgwire.slow_statements` | Cumulative counter | Completed observations meeting or exceeding the configured threshold |
+| `cassie.pgwire.transaction_rollbacks` | Cumulative counter | Active pgwire transactions retired by rollback |
+| `cassie.storage.wal_pending_writes` | Gauge | Native pending WAL writes |
+| `cassie.storage.hybrid_bytes` | Gauge | Hybrid storage capacity, committed and free bytes, distinguished by `state` |
+| `cassie.pgwire.statement.duration` | Histogram (ms) | Observed statement duration by operation and observed source path |
+
+The native meter reports commit, read, flush, compaction, WAL sync, write
+stall and cloud upload duration in seconds. It also exports WAL bytes and
+backpressure waits, flush bytes, compaction debt, rewritten bytes and
+failures, read probes, block-cache requests, write stalls, transaction
+conflicts, per-pool memory usage and limits, pending cloud uploads and cloud
+bytes. Native write stalls and conflicts use their own reason and kind.
+The published meter has no native abort series. The pgwire rollback counter
+observes actual transaction retirement. It excludes statement forks, savepoints,
+idle rollback and commits. Hybrid storage capacity
+is available only when the engine reports a local hybrid storage budget.
+The statement histogram uses the same elapsed interval as the existing slow
+observation metric. It omits an unobserved path.
 
 The memory-refusal counter initially covers reservations to decode heap rows
 for plain unordered Simple Query reads of a resolved base heap table. It

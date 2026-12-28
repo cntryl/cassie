@@ -8,7 +8,9 @@ use crate::config::CassieRuntimeConfig;
 use cassie_runtime::CassieError;
 use cassie_storage::adapter::Midge;
 
-pub use cassie_storage::adapter::scratch_io_test::{worker_gate, NativeCancelProbe, ScratchIo};
+pub use cassie_storage::adapter::scratch_io_test::{
+    worker_gate, NativeCancelProbe, ScratchIo, ScratchIoCounts,
+};
 
 /// Opens the isolated local test storage with a held native scratch file write.
 ///

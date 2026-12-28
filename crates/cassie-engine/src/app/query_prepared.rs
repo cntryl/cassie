@@ -437,8 +437,15 @@ impl Cassie {
                     return Err(CassieError::DeadlineExceeded);
                 }
                 self.runtime.record_sql_parse();
+                let start = controls
+                    .statement_work()
+                    .observes_phases()
+                    .then(std::time::Instant::now);
                 let (parsed, sql_fingerprint) =
                     self.parse_statement_with_fingerprint_for_session(Some(session), sql)?;
+                if let Some(start) = start {
+                    controls.statement_work().record_parse(start.elapsed());
+                }
                 self.execute_pgwire_statement_with_spill_offer(
                     session,
                     parsed,

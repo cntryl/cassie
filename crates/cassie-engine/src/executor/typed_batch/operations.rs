@@ -30,6 +30,113 @@ fn projection_width(projection: &[SelectItem], schema_width: usize) -> usize {
         .sum()
 }
 
+/// A statement owns the expression and its resolved schema. Only the physical
+/// column views and their dictionary shortcuts are bound per input batch.
+pub(crate) struct Program<'a> {
+    expr: &'a Expr,
+    schema: Arc<cassie_runtime::accounted::Accounted<super::Schema>>,
+    native: bool,
+    prepared: Prepared,
+    _memory: QueryMemoryReservation,
+}
+
+impl<'a> Program<'a> {
+    pub(crate) fn compile(
+        batch: &TypedBatch,
+        controls: &QueryExecutionControls,
+        expr: &'a Expr,
+        params: &[Value],
+    ) -> Result<Self, QueryError> {
+        let native =
+            capability::expression(expr, batch.schema(), params) == Capability::NativeTyped;
+        let (prepared, memory) = prepared_date_literals(controls, expr, batch, native)?;
+        Ok(Self {
+            expr,
+            schema: Arc::clone(&batch.schema),
+            native,
+            prepared,
+            _memory: memory,
+        })
+    }
+
+    pub(crate) fn project(
+        &self,
+        batch: &TypedBatch,
+        controls: &QueryExecutionControls,
+        params: &[Value],
+        functions: &HashMap<String, FunctionMeta>,
+        session: Option<&CassieSession>,
+    ) -> Result<TypedBatch, QueryError> {
+        let env = Environment {
+            controls,
+            params,
+            functions,
+            session,
+            search: None,
+        };
+        let mut scratch = controls.reserve_query_memory(add(
+            size_of::<Column>(),
+            size_of::<(String, crate::types::DataType)>(),
+        )?)?;
+        let (column, label, ty) = self.column(batch, None, &env, &mut scratch)?;
+        TypedBatch::from_views(
+            controls,
+            &[(label.into(), ty)],
+            &[column],
+            batch.len(),
+            None,
+        )
+    }
+
+    fn column(
+        &self,
+        batch: &TypedBatch,
+        alias: Option<&str>,
+        env: &Environment<'_>,
+        scratch: &mut QueryMemoryReservation,
+    ) -> Result<(Column, String, crate::types::DataType), QueryError> {
+        let controls = env.controls;
+        let expr = self.expr;
+        if !Arc::ptr_eq(&self.schema, &batch.schema)
+            && self.schema.get().as_slice() != batch.schema()
+        {
+            return Err(invalid("compiled projection schema changed"));
+        }
+        let type_owner = env.result_type(batch, expr)?;
+        scratch.try_grow(add(
+            alias.map_or_else(|| expr.implicit_output_name().len(), str::len),
+            data_type_clone_bytes(type_owner.get())?,
+        )?)?;
+        let mut memory = controls.reserve_query_memory(mul(batch.len(), size_of::<Value>())?)?;
+        let mut values = Vec::with_capacity(batch.len());
+        let bound_memory = if self.native && batch.len() > 0 {
+            Some(bound::admit(controls, expr)?)
+        } else {
+            None
+        };
+        let bound = bound_memory
+            .as_ref()
+            .map(|_| Bound::bind(expr, batch, env.params, &self.prepared));
+        for lane in 0..batch.len() {
+            check_lane_controls(controls, lane)?;
+            if let Some(bound) = &bound {
+                let value = bound.eval(batch, lane)?;
+                memory.try_grow(super::scalar::cell_heap(value)?)?;
+                values.push(value.to_owned());
+            } else {
+                let value = env.evaluate(batch, lane, expr)?;
+                memory.try_grow(value_clone_bytes(value.get())?)?;
+                values.push(value.get().clone());
+            }
+        }
+        drop(bound);
+        drop(bound_memory);
+        let column = Column::from_values(controls, type_owner.get(), &values)?;
+        let label = alias.map_or_else(|| expr.implicit_output_name(), str::to_owned);
+        Ok((column, label, type_owner.get().clone()))
+    }
+}
+
 impl TypedBatch {
     pub(crate) fn filter(
         &self,
@@ -201,7 +308,6 @@ impl TypedBatch {
                         controls,
                         expr,
                         alias.as_deref(),
-                        params,
                         &env,
                         &mut scratch,
                     )?;
@@ -223,7 +329,6 @@ impl TypedBatch {
         controls: &QueryExecutionControls,
         expr: &Expr,
         alias: Option<&str>,
-        params: &[Value],
         env: &Environment<'_>,
         scratch: &mut QueryMemoryReservation,
     ) -> Result<(Column, String, crate::types::DataType), QueryError> {
@@ -234,7 +339,8 @@ impl TypedBatch {
         )?)?;
         let mut memory = controls.reserve_query_memory(mul(self.len(), size_of::<Value>())?)?;
         let mut values = Vec::with_capacity(self.len());
-        let native = capability::expression(expr, self.schema(), params) == Capability::NativeTyped;
+        let native =
+            capability::expression(expr, self.schema(), env.params) == Capability::NativeTyped;
         let (date_literals, literal_memory) = prepared_date_literals(controls, expr, self, native)?;
         let bound_memory = if native && self.len() > 0 {
             Some(bound::admit(controls, expr)?)
@@ -243,7 +349,7 @@ impl TypedBatch {
         };
         let bound = bound_memory
             .as_ref()
-            .map(|_| Bound::bind(expr, self, params, &date_literals));
+            .map(|_| Bound::bind(expr, self, env.params, &date_literals));
         for lane in 0..self.len() {
             check_lane_controls(controls, lane)?;
             if let Some(bound) = &bound {
@@ -431,6 +537,10 @@ pub(super) fn native_value_with_date_literals<'a>(
             date_literals,
         )?)?
         .map_or(Cell::Null, |value| Cell::Boolean(!value))),
+        Expr::IntegerNegate { expr, width } => super::native_scalar::integer_negate(
+            *width,
+            native_value_with_date_literals(batch, lane, expr, params, date_literals)?,
+        ),
         Expr::Binary {
             left,
             op: op @ (BinaryOp::And | BinaryOp::Or),

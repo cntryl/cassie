@@ -90,67 +90,22 @@ fn should_keep_otel_only_spans_disabled_under_the_normal_log_subscriber() {
     assert!(!normal_disabled);
 }
 
+use super::trace_export::{collector::received_so_far, export_traces};
 use cassie::shutdown::Shutdown;
 use opentelemetry_proto::tonic::{
-    collector::trace::v1::{
-        trace_service_server::{TraceService, TraceServiceServer},
-        ExportTraceServiceRequest, ExportTraceServiceResponse,
-    },
     common::v1::any_value::Value as AttributeValue,
     trace::v1::{status::StatusCode, Span},
 };
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio_postgres::error::SqlState;
-use tokio_stream::wrappers::TcpListenerStream;
-use tonic::{Request, Response, Status};
 
 const CLIENT_TRACEPARENT: &str = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
 const CLIENT_TRACE_ID: [u8; 16] = 0x0af7_6519_16cd_43dd_8448_eb21_1c80_319c_u128.to_be_bytes();
 const CLIENT_SPAN_ID: [u8; 8] = 0xb7ad_6b71_6920_3331_u64.to_be_bytes();
 const IGNORED_TRACEPARENT: &str = "00-50731188d1d29b09c0ad2da22cbd55a8-00f067aa0ba902b7-01";
 
-/// Spans the current collector has received, readable while a run continues.
-static RECEIVED: Mutex<Vec<Span>> = Mutex::new(Vec::new());
-
-fn received_so_far() -> Vec<Span> {
-    RECEIVED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-}
-
-fn received_so_far_reset() {
-    RECEIVED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clear();
-}
-
-#[derive(Clone)]
-struct Recorder;
-
-#[tonic::async_trait]
-impl TraceService for Recorder {
-    async fn export(
-        &self,
-        request: Request<ExportTraceServiceRequest>,
-    ) -> Result<Response<ExportTraceServiceResponse>, Status> {
-        RECEIVED
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .extend(
-                request
-                    .into_inner()
-                    .resource_spans
-                    .into_iter()
-                    .flat_map(|resource| resource.scope_spans)
-                    .flat_map(|scope| scope.spans),
-            );
-        Ok(Response::new(ExportTraceServiceResponse::default()))
-    }
-}
-
+/// Refs #1614.
 #[test]
 fn should_export_only_allowlisted_transport_trace_data() {
     let _subscriber_lock = subscriber_test_lock();
@@ -172,7 +127,7 @@ fn should_export_only_allowlisted_transport_trace_data() {
         .partition(|span| span.name == "pgwire.response.write");
     assert_eq!(responses.len(), 9);
     assert!(responses.iter().all(|span| span.attributes.is_empty()));
-    assert_eq!(exports.len(), 13, "collector span census: {:?}", {
+    assert_eq!(exports.len(), 14, "collector span census: {:?}", {
         exports
             .iter()
             .map(|span| {
@@ -189,6 +144,26 @@ fn should_export_only_allowlisted_transport_trace_data() {
     assert!(!diagnostic.contains("generate_series"));
     assert!(!diagnostic.contains("query result row limit exceeded"));
     assert!(!diagnostic.contains("division by zero"));
+    for marker in [
+        "private_trace_heap",
+        "private_heap_payload",
+        "private_heap_row",
+        "private_heap_literal",
+        "query memory budget exceeded",
+    ] {
+        assert!(!diagnostic.contains(marker));
+    }
+    for denied in exports.iter().filter(|span| {
+        span.name == "pgwire.simple_query"
+            && span
+                .status
+                .as_ref()
+                .is_some_and(|status| status.code == StatusCode::Error as i32)
+    }) {
+        assert!(responses
+            .iter()
+            .all(|child| child.parent_span_id != denied.span_id));
+    }
     let rest = exports
         .iter()
         .find(|span| span.name == "rest.request")
@@ -211,7 +186,7 @@ fn should_export_only_allowlisted_transport_trace_data() {
         .iter()
         .filter(|span| span.name.starts_with("pgwire.") && span.trace_id != CLIENT_TRACE_ID)
         .collect::<Vec<_>>();
-    assert_eq!(independent.len(), 11);
+    assert_eq!(independent.len(), 12);
     assert!(independent.iter().any(|span| span.name == "pgwire.execute"));
     assert!(independent
         .iter()
@@ -229,9 +204,10 @@ fn should_export_only_allowlisted_transport_trace_data() {
 
 fn assert_pgwire_error_attributes(
     exports: &[Span],
-    [simple_limit, execute_limit, divide]: [SqlState; 3],
+    [simple_limit, heap_limit, execute_limit, divide]: [SqlState; 4],
 ) {
     assert_eq!(simple_limit.code(), "54000");
+    assert_eq!(heap_limit.code(), "54000");
     assert_eq!(execute_limit.code(), "54000");
     assert_eq!(divide.code(), "22012");
     let simple = "pgwire.simple_query";
@@ -244,6 +220,7 @@ fn assert_pgwire_error_attributes(
         (simple, None),
         (execute, None),
         (simple, Some(simple_limit.code())),
+        (simple, Some(heap_limit.code())),
         (simple, None),
         (execute, Some(execute_limit.code())),
         (execute, None),
@@ -286,6 +263,9 @@ fn text_attributes(span: &Span) -> Vec<(&str, &str)> {
 /// The complete attribute set of a statement span.
 fn assert_statement_attributes(span: &Span, operation: &str, sqlstate: Option<&str>) {
     let mut expected = vec![("db.operation.name", operation)];
+    if operation == "SELECT" {
+        expected.push(("db.query.summary", "SELECT"));
+    }
     if let Some(sqlstate) = sqlstate {
         expected.push(("db.response.status_code", sqlstate));
     }
@@ -299,46 +279,7 @@ async fn export_transport_traces<T>(run: impl std::future::Future<Output = T>) -
     export_traces(1.0, false, run).await
 }
 
-async fn export_traces<T>(
-    sample_ratio: f64,
-    storage_spans: bool,
-    run: impl std::future::Future<Output = T>,
-) -> (Vec<Span>, T) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
-    received_so_far_reset();
-    let collector = tokio::spawn(
-        tonic::transport::Server::builder()
-            .add_service(TraceServiceServer::new(Recorder))
-            .serve_with_incoming(TcpListenerStream::new(listener)),
-    );
-    let provider = build_provider(&TraceConfig {
-        endpoint,
-        sample_ratio,
-        storage_spans,
-    })
-    .unwrap();
-    let subscriber = tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_writer(std::io::sink)
-                .with_filter(log_filter()),
-        )
-        .with(trace_layer(provider.tracer("cassie-test"), storage_spans));
-    // The current-thread runtime keeps the transport tasks under this subscriber.
-    let _subscriber = tracing::subscriber::set_default(subscriber);
-
-    let receipt = run.await;
-    tokio::task::spawn_blocking(move || provider.shutdown_with_timeout(SHUTDOWN_TIMEOUT))
-        .await
-        .unwrap()
-        .unwrap();
-    collector.abort();
-    let spans = received_so_far();
-    (spans, receipt)
-}
-
-async fn drive_database_transports() -> [SqlState; 3] {
+async fn drive_database_transports() -> [SqlState; 4] {
     use cassie::{Cassie, CassieRuntimeConfig};
 
     let mut config = CassieRuntimeConfig {
@@ -346,6 +287,7 @@ async fn drive_database_transports() -> [SqlState; 3] {
         ..CassieRuntimeConfig::default()
     };
     config.limits.max_result_rows = 2;
+    config.limits.query_memory_budget_bytes = 256 * 1024;
     let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
     cassie.startup().unwrap();
     let shutdown = Arc::new(Shutdown::new());
@@ -412,7 +354,7 @@ async fn drive_database_transports() -> [SqlState; 3] {
         .await
         .unwrap();
     assert_eq!(prepared[0].get::<_, String>(0), "private_trace_fixture");
-    let wire_errors = drive_pgwire_execution_failures(&client).await;
+    let wire_errors = drive_pgwire_execution_failures(&client, &cassie).await;
     drop(client);
     connection.await.unwrap().unwrap();
     shutdown.request();
@@ -421,13 +363,50 @@ async fn drive_database_transports() -> [SqlState; 3] {
     wire_errors
 }
 
-async fn drive_pgwire_execution_failures(client: &tokio_postgres::Client) -> [SqlState; 3] {
+async fn drive_pgwire_execution_failures(
+    client: &tokio_postgres::Client,
+    cassie: &cassie::Cassie,
+) -> [SqlState; 4] {
+    let session = cassie.create_session("root", Some("postgres".to_owned()));
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE private_trace_heap (payload TEXT, blocker JSONB) USING heap",
+            vec![],
+        )
+        .unwrap();
+    cassie
+        .midge
+        .put_documents(
+            &cassie::catalog::canonical_relation_name("postgres", "public", "private_trace_heap"),
+            vec![(
+                Some("private_heap_row".to_owned()),
+                serde_json::json!({
+                    "payload": "private_heap_payload".repeat(32 * 1024),
+                    "blocker": {"present": true},
+                }),
+            )],
+        )
+        .unwrap();
+    let refusals = || cassie.runtime().snapshot().query.memory_budget_rejections;
+    let before = refusals();
     let over_limit = "SELECT n FROM generate_series(1, 3) AS private_trace_fixture(n)";
     let simple = client.simple_query(over_limit).await.unwrap_err();
     assert_eq!(
         simple.as_db_error().unwrap().message(),
         "query result row limit exceeded"
     );
+    assert_eq!(refusals(), before);
+    let heap = client
+        .simple_query("SELECT payload, blocker FROM private_trace_heap /* private_heap_literal */")
+        .await
+        .unwrap_err();
+    assert!(heap
+        .as_db_error()
+        .unwrap()
+        .message()
+        .starts_with("query memory budget exceeded"));
+    assert_eq!(refusals(), before + 1);
     let recovered = client.simple_query("SELECT 42").await.unwrap();
     assert_eq!(scalar_rows(&recovered), ["42"]);
 
@@ -447,6 +426,7 @@ async fn drive_pgwire_execution_failures(client: &tokio_postgres::Client) -> [Sq
 
     [
         simple.code().unwrap().clone(),
+        heap.code().unwrap().clone(),
         extended.code().unwrap().clone(),
         divide.code().unwrap().clone(),
     ]

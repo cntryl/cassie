@@ -46,6 +46,10 @@ mod projection;
 use cassie_storage::adapter::fulltext_retrieval::RelationPointReader;
 use projection::FieldProjection;
 
+#[path = "chain/pull.rs"]
+mod pull;
+pub(in crate::executor::execution) use pull::PullLookup;
+
 #[path = "chain/probe.rs"]
 mod probe;
 
@@ -125,15 +129,30 @@ impl<'a> Relation<'a> {
         let QuerySource::Collection(collection) = source.as_ref() else {
             return None;
         };
-        if !column_aliases.is_empty()
-            || env.cassie.catalog.get_view(collection).is_some()
+        if !column_aliases.is_empty() {
+            return None;
+        }
+        let schema = env.cassie.catalog.get_schema(collection)?;
+        Self::from_schema(
+            env,
+            collection,
+            cassie_binder::aliases::qualifier(alias),
+            schema,
+        )
+    }
+
+    fn from_schema(
+        env: &SourceExecutionEnv<'_>,
+        collection: &'a str,
+        qualifier: String,
+        schema: CollectionSchema,
+    ) -> Option<Self> {
+        if env.cassie.catalog.get_view(collection).is_some()
             || env.cassie.catalog.is_materialized_projection(collection)
             || has_session_changes(env, collection)
         {
             return None;
         }
-        let schema = env.cassie.catalog.get_schema(collection)?;
-        let qualifier = cassie_binder::aliases::qualifier(alias);
         Some(Self {
             collection,
             rows: std::cell::RefCell::new(RowQualifier::new(&qualifier)),

@@ -50,7 +50,12 @@ impl CursorError {
     }
 }
 
-const INTERRUPTION_BLOCK_BYTES: usize = 1024;
+pub(super) const INTERRUPTION_BLOCK_BYTES: usize = 1024;
+
+#[cfg(test)]
+std::thread_local! {
+    static BYTE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 pub(super) struct Cursor<'a> {
     source: &'a [u8],
@@ -159,6 +164,24 @@ impl<'a> Cursor<'a> {
         }
     }
 
+    // Only SourceFrame may continue an already checked span. A caller
+    // restoring an independent position must use restore_validated instead.
+    pub(super) fn resume_source(
+        source: &'a [u8],
+        position: Position,
+        controls: &QueryExecutionControls,
+        until_check: u16,
+    ) -> Self {
+        let mut cursor = Self::restore_validated(source, position, controls);
+        cursor.next_check_offset = position.offset.saturating_add(usize::from(until_check));
+        cursor
+    }
+
+    pub(super) fn bytes_until_check(&self) -> u16 {
+        u16::try_from(self.next_check_offset.saturating_sub(self.position.offset))
+            .expect("JSON checkpoint distance is at most one block")
+    }
+
     pub(super) fn position(&self) -> Position {
         self.position
     }
@@ -178,6 +201,8 @@ impl<'a> Cursor<'a> {
         let byte = self.peek();
         // Check before the first byte, every 1,024 consumed bytes, and at EOF.
         if self.position.offset == self.next_check_offset || byte.is_none() {
+            #[cfg(test)]
+            BYTE_CHECKS.with(|checks| checks.set(checks.get() + 1));
             self.controls
                 .check_interruption()
                 .map_err(CursorError::Interrupted)?;
@@ -217,7 +242,7 @@ impl<'a> Cursor<'a> {
 
     pub(super) fn skip_whitespace(&mut self) -> Result<Option<u8>, CursorError> {
         self.controls
-            .check_interruption()
+            .check_json_work()
             .map_err(CursorError::Interrupted)?;
         while matches!(self.peek(), Some(b' ' | b'\n' | b'\t' | b'\r')) {
             let _ = self.next()?;

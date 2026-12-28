@@ -9,6 +9,8 @@ pub mod json_unique_keys;
 pub mod like;
 pub mod math;
 pub mod number_format;
+#[doc(hidden)]
+pub mod prepared;
 pub mod regex;
 pub mod values;
 

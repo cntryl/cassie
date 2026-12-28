@@ -224,6 +224,7 @@ pub struct RuntimeState {
     rest_blocking_workers: Arc<tokio::sync::Semaphore>,
     pgwire_sort_spill_owners: Option<Arc<tokio::sync::Semaphore>>,
     pgwire_overflow_connections: AtomicU64,
+    pub(crate) pgwire_transaction_rollbacks: AtomicU64,
     rest_overflow_connections: AtomicU64,
     pgwire_backends: pgwire_state::PgwireBackendRegistry,
     graph_exact_reads: std::sync::atomic::AtomicBool,
@@ -279,10 +280,18 @@ impl RuntimeState {
             rest_blocking_workers,
             pgwire_sort_spill_owners,
             pgwire_overflow_connections: AtomicU64::new(0),
+            pgwire_transaction_rollbacks: AtomicU64::new(0),
             rest_overflow_connections: AtomicU64::new(0),
             pgwire_backends: pgwire_state::PgwireBackendRegistry::default(),
             graph_exact_reads: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    /// Count transactions retired by rollback on this server's pgwire sessions.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn pgwire_transaction_rollbacks(&self) -> u64 {
+        self.pgwire_transaction_rollbacks.load(Ordering::Relaxed)
     }
 
     pub fn limits(&self) -> CassieRuntimeLimits {

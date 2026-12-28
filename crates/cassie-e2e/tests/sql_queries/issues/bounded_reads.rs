@@ -328,11 +328,13 @@ fn should_apply_the_current_predicate_to_an_unfiltered_dimension() {
 }
 
 /// Refs #2097.
+/// Refs #1875.
 #[test]
 fn should_keep_staged_dimension_values_private_until_rollback() {
     // Arrange
     let fixture = star_fixture(64 * 1024 * 1024);
     let original = fixture.rows(STAR);
+    let warm = fixture.cassie.metrics();
     fixture.execute("BEGIN").unwrap();
     fixture
         .execute("UPDATE d SET name = 'private' WHERE id = 0")
@@ -340,12 +342,27 @@ fn should_keep_staged_dimension_values_private_until_rollback() {
 
     // Act
     let staged = fixture.rows(STAR);
+    let during = fixture.cassie.metrics();
     fixture.execute("ROLLBACK").unwrap();
     let restored = fixture.rows(STAR);
+    let after = fixture.cassie.metrics();
 
     // Assert
     assert!(staged.contains(&vec![Value::from("private"), Value::Int64(10)]));
     assert_eq!(restored, original);
+    let before = &warm["finished_inputs"];
+    let staged_inputs = &during["finished_inputs"];
+    let restored_inputs = &after["finished_inputs"];
+    assert!(before["retained_bytes"].as_u64().unwrap() > 0);
+    for key in ["retained_bytes", "misses", "evictions"] {
+        assert_eq!(staged_inputs[key], before[key]);
+        assert_eq!(restored_inputs[key], before[key]);
+    }
+    assert_eq!(staged_inputs["hits"], before["hits"]);
+    assert_eq!(
+        restored_inputs["hits"].as_u64().unwrap(),
+        before["hits"].as_u64().unwrap() + 1
+    );
 }
 
 /// Refs #2097.
@@ -449,5 +466,46 @@ fn should_scan_a_dimension_that_exceeds_the_finished_input_cap() {
     assert_eq!(
         fixture.cassie.metrics()["finished_inputs"]["retained_bytes"],
         0
+    );
+}
+
+/// Refs #1875.
+#[test]
+fn should_reuse_finished_dimension_bytes_without_a_duplicate_lane_fill() {
+    // Arrange
+    let fixture = star_fixture(64 * 1024 * 1024);
+    let before = fixture.cassie.metrics();
+    let first = star_read(&fixture, STAR);
+    let initial = fixture.cassie.metrics();
+    let second = star_read(&fixture, STAR);
+    let warmed = fixture.cassie.metrics();
+
+    // Act
+    let third = star_read(&fixture, STAR);
+    let after = fixture.cassie.metrics();
+
+    // Assert
+    assert_eq!(first.0, second.0);
+    assert_eq!(second.0, third.0);
+    assert_eq!((first.2, second.2, third.2), (10, 0, 0));
+    let fills =
+        |metrics: &serde_json::Value| metrics["storage"]["lane_cache"]["fills"].as_u64().unwrap();
+    assert_eq!(fills(&initial), fills(&before));
+    assert_eq!(
+        fills(&warmed),
+        fills(&initial) + 1,
+        "only the fact scan fills lanes"
+    );
+    let resident = &initial["finished_inputs"]["retained_bytes"];
+    assert!(resident.as_u64().unwrap() > 0);
+    assert_eq!(warmed["finished_inputs"]["retained_bytes"], *resident);
+    assert_eq!(after["finished_inputs"]["retained_bytes"], *resident);
+    assert_eq!(
+        after["finished_inputs"]["hits"].as_u64().unwrap(),
+        initial["finished_inputs"]["hits"].as_u64().unwrap() + 2
+    );
+    assert_eq!(
+        after["storage"]["lane_cache"]["fills"],
+        warmed["storage"]["lane_cache"]["fills"]
     );
 }

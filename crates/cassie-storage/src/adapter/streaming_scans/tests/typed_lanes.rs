@@ -7,7 +7,7 @@ use cassie_core::types::{DataType, ExtendedType, FieldSchema, Schema, Value};
 use serde_json::json;
 
 use crate::adapter::request_test_support::TestRequest;
-use crate::adapter::{LanePage, MidgeRowCursor};
+use crate::adapter::{AccountedDocument, LanePage, MidgeRowCursor};
 use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
 
 use super::{Midge, RowDecode};
@@ -253,6 +253,7 @@ fn should_leave_invalid_unselected_field_bounds_to_the_document_cursor() {
     let _guard = query_scan_control_test_guard();
     let midge = fixture();
     put(&midge, "a", json!({"day": 1, "qty": 10, "note": "valid"}));
+    put(&midge, "c", json!({"day": 3, "qty": 30, "note": "next"}));
     let schema = midge.row_schema(TABLE).expect("row schema");
     let mut damaged = crate::row_blob::encode_row(
         &schema,
@@ -278,6 +279,7 @@ fn should_leave_invalid_unselected_field_bounds_to_the_document_cursor() {
     let request = owner.context();
     let mut documents = cursor(&midge, &["day", "qty"]);
     let mut lanes = cursor(&midge, &["day", "qty"]);
+    let mut scalar = cursor(&midge, &["day"]);
 
     // Act
     let documented = documents
@@ -293,6 +295,12 @@ fn should_leave_invalid_unselected_field_bounds_to_the_document_cursor() {
         .try_next_lanes(&midge, 1, &request)
         .expect("leave invalid row for fallback");
     let fallback_error = lanes.try_next_typed_documents(&midge, 1, &request);
+    let scalar_prefix = scalar
+        .try_next_lanes(&midge, 3, &request)
+        .expect("scalar read")
+        .expect("valid prefix");
+    let scalar_decline = scalar.try_next_lanes(&midge, 1, &request);
+    let scalar_error = scalar.try_next_typed_documents(&midge, 1, &request);
 
     // Assert
     assert_eq!(documented[0].id(), "a");
@@ -304,13 +312,18 @@ fn should_leave_invalid_unselected_field_bounds_to_the_document_cursor() {
     assert_eq!(lane(&prefix, "day"), [1]);
     assert_eq!(lane(&prefix, "qty"), [10]);
     assert!(declined.is_none());
-    for error in [direct_error, fallback_error] {
+    assert_eq!(scalar_prefix.rows(), 1);
+    assert_eq!(lane(&scalar_prefix, "day"), [1]);
+    assert!(scalar_decline
+        .expect("decline malformed scalar row")
+        .is_none());
+    for error in [direct_error, fallback_error, scalar_error] {
         let Err(CassieError::Codec(StorageCodecError::InvalidEncoding(message))) = error else {
             panic!("document cursor must surface the malformed row's codec error");
         };
         assert_eq!(message, "invalid row blob field bounds");
     }
-    drop((prefix, documented, lanes, documents));
+    drop((prefix, scalar_prefix, scalar, documented, lanes, documents));
     assert_eq!(owner.current_query_memory_bytes(), 0);
 }
 
@@ -514,10 +527,7 @@ fn should_decode_rows_of_every_schema_version_like_the_document_cursor() {
     let documents = cursor(&midge, &selected)
         .try_next_typed_documents(&midge, 10, &request)
         .expect("documents")
-        .expect("typed documents")
-        .iter()
-        .map(|row| row.document().payload.clone())
-        .collect::<Vec<_>>();
+        .expect("typed documents");
 
     // Act
     let page = cursor(&midge, &selected)
@@ -527,7 +537,19 @@ fn should_decode_rows_of_every_schema_version_like_the_document_cursor() {
 
     // Assert
     assert_eq!((page.rows(), documents.len()), (5, 5));
-    for (lane, document) in documents.iter().enumerate() {
+    let ids = documents
+        .iter()
+        .map(AccountedDocument::id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["a", "b", "c", "d", "e"]);
+    assert_eq!(documents[1].document().payload.get("r"), Some(&json!(null)));
+    assert!(documents[2].document().payload.get("r").is_none());
+    assert!(documents[0].document().payload.get("late").is_none());
+    assert_eq!(documents[0].document().payload["label"], "ab");
+    assert_eq!(documents[2].document().payload["label"], "cd");
+    assert_eq!(documents[4].document().payload["late"], 5);
+    for (lane, row) in documents.iter().enumerate() {
+        let document = &row.document().payload;
         for field in selected {
             assert_eq!(
                 lane_json(raw(&page, field), lane),
@@ -536,4 +558,57 @@ fn should_decode_rows_of_every_schema_version_like_the_document_cursor() {
             );
         }
     }
+    drop((page, documents));
+    assert_eq!(owner.current_query_memory_bytes(), 0);
+}
+
+/// Refs #1870.
+#[test]
+fn should_reject_malformed_directories_before_publishing_lanes() {
+    use crate::adapter::{CassieError, StorageFamily};
+    use crate::StorageCodecError;
+
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let midge = fixture();
+    let schema = midge.row_schema(TABLE).expect("row schema");
+    let raw = crate::row_blob::encode_row(
+        &schema,
+        &json!({"day": 2, "qty": 20, "note": "outside the projection"}),
+    )
+    .expect("encode row");
+    let directory = 4 + 1 + 4 + 4 + 4 + 2 * schema.fields.len().div_ceil(8) + 4;
+    let mut duplicate = raw.clone();
+    duplicate.copy_within(directory..directory + 4, directory + 2 * 13);
+    let mut trailing = raw;
+    trailing.push(0);
+    let owner = TestRequest::default();
+    let request = owner.context();
+
+    // Act
+    for damaged in [duplicate, trailing] {
+        midge
+            .raw_put(
+                StorageFamily::Data,
+                &Midge::row_key(schema.relation_id, "a"),
+                &damaged,
+            )
+            .expect("store invalid row");
+        let mut documents = cursor(&midge, &["day", "qty"]);
+        let mut lanes = cursor(&midge, &["day", "qty"]);
+        let direct = documents.try_next_typed_documents(&midge, 1, &request);
+        let page = lanes.try_next_lanes(&midge, 1, &request);
+        let fallback = lanes.try_next_typed_documents(&midge, 1, &request);
+
+        // Assert
+        assert!(page.expect("leave invalid row for fallback").is_none());
+        let Err(CassieError::Codec(StorageCodecError::InvalidEncoding(expected))) = direct else {
+            panic!("document reader must reject malformed framing");
+        };
+        let Err(CassieError::Codec(StorageCodecError::InvalidEncoding(actual))) = fallback else {
+            panic!("fallback must reject the same row");
+        };
+        assert_eq!(actual, expected);
+    }
+    assert_eq!(owner.current_query_memory_bytes(), 0);
 }

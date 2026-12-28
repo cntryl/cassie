@@ -22,6 +22,10 @@ use crate::sql::ast::{Expr, SelectItem};
 use crate::types::Value;
 use cassie_runtime::controls::QueryExecutionControls;
 
+#[path = "operator/inner_join.rs"]
+mod inner_join;
+pub(crate) use inner_join::InnerJoin;
+
 #[cfg(test)]
 #[path = "operator/testing.rs"]
 pub(crate) mod testing;

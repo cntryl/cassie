@@ -139,6 +139,21 @@ impl Midge {
         self.engine.metrics().cloud_wal_recovery_memory()
     }
 
+    /// Bounded read of the published engine's runtime observations.
+    ///
+    /// # Errors
+    /// Returns the native metrics error or timeout.
+    #[doc(hidden)]
+    pub fn native_runtime_metrics_within(
+        &self,
+        timeout: Duration,
+    ) -> Result<cntryl_midge::RuntimeMetricsSnapshot, CassieError> {
+        self.engine
+            .metrics()
+            .get_runtime_metrics_with_timeout(timeout)
+            .map_err(CassieError::from)
+    }
+
     /// Reads native runtime observations without writing or scanning SQL data.
     /// The published runtime request has a five-second hang guard.
     ///

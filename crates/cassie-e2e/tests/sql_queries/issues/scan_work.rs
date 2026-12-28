@@ -637,6 +637,49 @@ fn should_report_mixed_paths_when_a_second_input_reads_the_heap() {
 
 /// Refs #1869.
 #[test]
+fn should_attribute_typed_rows_given_a_filter_an_empty_table_and_a_decline() {
+    // Arrange
+    let fixture = observed_reads();
+    let query = "SELECT SUM(n), COUNT(*) FROM observed WHERE n > 4";
+
+    // Act
+    let plan = structured_explain(&fixture, &format!("EXPLAIN ANALYZE {query}"));
+    let text = text_of(&fixture.rows(&format!("EXPLAIN ANALYZE {query}")));
+    let empty = structured_explain(
+        &fixture,
+        "EXPLAIN ANALYZE SELECT SUM(n), COUNT(*) FROM observed_empty",
+    );
+    let declined = structured_explain(
+        &fixture,
+        "EXPLAIN ANALYZE SELECT SUM(n + 1), COUNT(*) FROM observed",
+    );
+    let estimate = structured_explain(&fixture, &format!("EXPLAIN {query}"));
+
+    // Assert
+    assert_eq!(
+        fixture.rows(query),
+        [vec![Value::Int64(9), Value::Int64(1)]]
+    );
+    let work = &plan["analyze"]["typed_work"];
+    assert_eq!(work["batches"], 1);
+    assert_eq!(work["input_rows"], 3);
+    assert_eq!(work["selected_rows"], 1);
+    assert_eq!(work["output_rows"], 1);
+    assert_eq!(work["heap_lane_batches"], 1);
+    assert_eq!(work["document_batches"], 0);
+    assert!(text.contains("typed_input_rows=3 typed_selected_rows=1 typed_output_rows=1"));
+    assert_eq!(empty["analyze"]["typed_work"]["batches"], 0);
+    assert_eq!(empty["analyze"]["typed_work"]["output_rows"], 1);
+    assert!(declined["analyze"].get("typed_work").is_none());
+    assert_eq!(
+        declined["analyze"]["typed_decline_reason"],
+        "unsupported_projection"
+    );
+    assert!(estimate["analyze"].is_null());
+}
+
+/// Refs #1869.
+#[test]
 fn should_distinguish_completed_typed_aggregates_from_declined_ones() {
     // Arrange
     let fixture = observed_reads();
@@ -644,6 +687,7 @@ fn should_distinguish_completed_typed_aggregates_from_declined_ones() {
         ("SELECT SUM(n), COUNT(*) FROM observed", 3, false),
         ("SELECT SUM(n), COUNT(*) FROM observed_empty", 0, false),
         ("SELECT SUM(DISTINCT n), COUNT(*) FROM observed", 3, true),
+        ("SELECT SUM(n + 1), COUNT(*) FROM observed", 3, true),
     ];
 
     // Act
@@ -657,6 +701,7 @@ fn should_distinguish_completed_typed_aggregates_from_declined_ones() {
         vec![vec![Value::Int64(17), Value::Int64(3)]],
         vec![vec![Value::Null, Value::Int64(0)]],
         vec![vec![Value::Int64(13), Value::Int64(3)]],
+        vec![vec![Value::Int64(20), Value::Int64(3)]],
     ];
     for ((plan, actual, rows, declined), expected) in results.into_iter().zip(answers) {
         assert_source_read(&plan, "collection_scan", rows);
@@ -666,6 +711,82 @@ fn should_distinguish_completed_typed_aggregates_from_declined_ones() {
         assert_eq!(typed["completions"], u64::from(!declined), "{plan}");
         assert_eq!(actual, expected);
     }
+}
+
+/// Refs #1869.
+#[test]
+fn should_report_grouped_selection_given_single_table_queries_when_analyzing_execution() {
+    // Arrange
+    let fixture = observed_reads();
+    let queries = [
+        (
+            "SELECT n, COUNT(*) FROM observed WHERE n > 4 GROUP BY n",
+            3,
+            false,
+        ),
+        (
+            "SELECT n, COUNT(*) FROM observed_empty GROUP BY n",
+            0,
+            false,
+        ),
+        (
+            "SELECT n, SUM(DISTINCT id) FROM observed GROUP BY n",
+            3,
+            true,
+        ),
+    ];
+    let ordinary = "SELECT n, COUNT(*) FROM observed GROUP BY n ORDER BY n LIMIT 1";
+
+    // Act
+    let results = queries.map(|(sql, rows, declined)| {
+        let plan = structured_explain(&fixture, &format!("EXPLAIN ANALYZE {sql}"));
+        let mut answer = fixture.rows(sql);
+        answer.sort_by_key(|row| match row[0] {
+            Value::Int64(n) => n,
+            _ => panic!("integer key"),
+        });
+        (plan, answer, rows, declined)
+    });
+    let plain = structured_explain(&fixture, &format!("EXPLAIN {}", queries[0].0));
+    let fallback = structured_explain(&fixture, &format!("EXPLAIN ANALYZE {ordinary}"));
+    let ordinary_rows = fixture.rows(ordinary);
+    let text = text_of(&fixture.rows(&format!("EXPLAIN ANALYZE {}", queries[0].0)));
+
+    // Assert
+    let answers = [
+        vec![vec![Value::Int64(9), Value::Int64(1)]],
+        vec![],
+        vec![
+            vec![Value::Int64(4), Value::Int64(3)],
+            vec![Value::Int64(9), Value::Int64(3)],
+        ],
+    ];
+    for ((plan, actual, rows, declined), expected) in results.into_iter().zip(answers) {
+        assert_source_read(&plan, "collection_scan", rows);
+        let analyze = &plan["analyze"];
+        assert_eq!(
+            analyze["typed_grouped_aggregate"],
+            serde_json::json!({
+                "attempts": 1, "declines": u64::from(declined), "completions": u64::from(!declined)
+            })
+        );
+        assert_eq!(analyze["typed_aggregate"]["attempts"], 0);
+        assert!(analyze.get("grouped_star").is_none());
+        if declined {
+            assert!(analyze.get("typed_work").is_none());
+            // SUM(DISTINCT ...) declines before the COUNT(DISTINCT ...) heap guard.
+            assert_eq!(analyze["typed_decline_reason"], "unsupported_projection");
+        } else {
+            assert_eq!(analyze["typed_work"]["input_rows"], rows);
+            assert_eq!(analyze["typed_work"]["selected_rows"], expected.len());
+            assert_eq!(analyze["typed_work"]["output_rows"], expected.len());
+        }
+        assert_eq!(actual, expected);
+    }
+    assert!(plain.get("analyze").is_none_or(serde_json::Value::is_null));
+    assert!(fallback["analyze"].get("typed_grouped_aggregate").is_none());
+    assert_eq!(ordinary_rows, [vec![Value::Int64(4), Value::Int64(2)]]);
+    assert!(text.contains("typed_grouped_aggregate_attempts=1 typed_grouped_aggregate_declines=0 typed_grouped_aggregate_completions=1"));
 }
 
 /// Tenant 99 has 500 open orders in each of four seconds.
@@ -732,135 +853,8 @@ fn should_report_the_ordered_access_path_of_a_deep_cursor() {
 #[path = "scan_work/checkpoint_join.rs"]
 mod checkpoint_join;
 
-/// A table of 600 rows whose column `v` has the given type and values.
-fn typed_table(fixture: &SqlFixture, name: &str, data_type: &str, value: &str) {
-    for sql in [
-        format!("CREATE TABLE {name} (grp INTEGER, v {data_type}, other INTEGER)"),
-        format!("INSERT INTO {name} SELECT x % 3, {value}, x FROM generate_series(1, 600) s(x)"),
-    ] {
-        fixture.execute(&sql).expect("typed table");
-    }
-}
-
-/// How many decoded columns five scans of `name` leave in the lane cache, which
-/// only holds values that were decoded into typed lanes.
-fn lane_fills(fixture: &SqlFixture, name: &str) -> u64 {
-    let fills = || {
-        fixture.cassie.metrics()["storage"]["lane_cache"]["fills"]
-            .as_u64()
-            .expect("lane cache fills")
-    };
-    let before = fills();
-    for bound in 0..5 {
-        let rows = fixture.rows(&format!(
-            "SELECT grp, count(v) FROM {name} WHERE grp >= -{bound} GROUP BY grp ORDER BY grp"
-        ));
-        assert_eq!(
-            rows,
-            [0, 1, 2].map(|group| vec![Value::Int64(group), Value::Int64(200)]),
-            "{name}"
-        );
-    }
-    fills() - before
-}
-
-/// Refs #1870.
-#[test]
-fn should_decode_each_scalar_column_type_into_typed_lanes() {
-    // Arrange
-    let fixture = sql_fixture("typed-lane-types", &[]);
-    let types = [
-        ("INTEGER", "x"),
-        ("DOUBLE PRECISION", "x"),
-        ("REAL", "x"),
-        ("NUMERIC(12,2)", "x"),
-        ("VARCHAR(10)", "'v' || x"),
-        ("CHAR(6)", "'v' || x"),
-        (
-            "UUID",
-            "('00000000-0000-0000-0000-' || lpad(x::text, 12, '0'))::uuid",
-        ),
-        ("TIME", "TIME '00:00' + x * INTERVAL '1 second'"),
-        (
-            "TIMESTAMP",
-            "TIMESTAMP '2026-01-01' + x * INTERVAL '1 second'",
-        ),
-        (
-            "TIMESTAMPTZ",
-            "TIMESTAMPTZ '2026-01-01 00:00+00' + x * INTERVAL '1 second'",
-        ),
-    ];
-    let names = (0..types.len())
-        .map(|index| format!("typed_{index}"))
-        .collect::<Vec<_>>();
-    for (name, (data_type, value)) in names.iter().zip(types) {
-        typed_table(&fixture, name, data_type, value);
-    }
-
-    // Act
-    let fills = names
-        .iter()
-        .map(|name| lane_fills(&fixture, name))
-        .collect::<Vec<_>>();
-
-    // Assert
-    let declined = types
-        .iter()
-        .zip(fills)
-        .filter(|(_, fills)| *fills == 0)
-        .map(|((data_type, _), _)| *data_type)
-        .collect::<Vec<_>>();
-    assert!(declined.is_empty(), "read as documents: {declined:?}");
-}
-
-/// Refs #1870.
-#[test]
-fn should_keep_typed_lanes_after_schema_changes_as_well_as_for_omitted_columns() {
-    // Arrange
-    let fixture = sql_fixture("typed-lane-history", &[]);
-    let histories = [
-        (
-            "dropped_column",
-            "ALTER TABLE dropped_column DROP COLUMN other",
-        ),
-        (
-            "renamed_column",
-            "ALTER TABLE renamed_column RENAME COLUMN other TO renamed",
-        ),
-        (
-            "added_column",
-            "ALTER TABLE added_column ADD COLUMN later INTEGER",
-        ),
-    ];
-    for (name, change) in histories {
-        typed_table(&fixture, name, "INTEGER", "x");
-        fixture.execute(change).expect("schema change");
-    }
-    for sql in [
-        "CREATE TABLE omitted_column (grp INTEGER, v INTEGER, other INTEGER)",
-        "INSERT INTO omitted_column (grp, v) SELECT x % 3, x FROM generate_series(1, 600) s(x)",
-    ] {
-        fixture.execute(sql).expect("sparse rows");
-    }
-    let names = [
-        "dropped_column",
-        "renamed_column",
-        "added_column",
-        "omitted_column",
-    ];
-
-    // Act
-    let fills = names.map(|name| lane_fills(&fixture, name));
-
-    // Assert
-    let declined = names
-        .iter()
-        .zip(fills)
-        .filter(|(_, fills)| *fills == 0)
-        .map(|(name, _)| *name)
-        .collect::<Vec<_>>();
-    assert!(declined.is_empty(), "read as documents: {declined:?}");
-}
+#[path = "scan_work/typed_lanes.rs"]
+mod typed_lanes;
 
 /// Refs #1869.
 #[test]
@@ -933,4 +927,36 @@ fn should_attest_operator_work_only_after_an_ordered_join_runs() {
         "{analyzed}"
     );
     assert!(!fallback.contains("observed_operator_work="), "{fallback}");
+}
+
+/// Refs #1869.
+#[test]
+fn should_report_staged_aggregate_work_only_for_the_current_request() {
+    // Arrange
+    let fixture = observed_reads();
+    let sql = "SELECT SUM(n), COUNT(*) FROM observed";
+    let explain = format!("EXPLAIN ANALYZE {sql}");
+    fixture.execute("BEGIN").unwrap();
+    fixture
+        .execute("INSERT INTO observed VALUES (4, 14)")
+        .unwrap();
+
+    // Act
+    let staged = structured_explain(&fixture, &explain);
+    let staged_rows = fixture.rows(sql);
+    fixture.execute("ROLLBACK").unwrap();
+    let current = structured_explain(&fixture, &explain);
+    let current_rows = fixture.rows(sql);
+
+    // Assert
+    assert_eq!(staged_rows, [vec![Value::Int64(31), Value::Int64(4)]]);
+    assert_eq!(current_rows, [vec![Value::Int64(17), Value::Int64(3)]]);
+    assert_source_read(&staged, "collection_scan", 4);
+    assert_source_read(&current, "collection_scan", 3);
+    for plan in [staged, current] {
+        let typed = &plan["analyze"]["typed_aggregate"];
+        assert_eq!(typed["attempts"], 1, "{plan}");
+        assert_eq!(typed["completions"], 1, "{plan}");
+        assert_eq!(typed["declines"], 0, "{plan}");
+    }
 }

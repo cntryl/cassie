@@ -121,6 +121,15 @@ Point reads of heap rows, through primary-key and secondary-index lookups, keep 
 
 Scalar index probes keep an index probe cache under the same rule, with a quarter of the `CASSIE_ROW_CACHE_MAX_BYTES` budget. An entry holds the ordered index entries one read-only snapshot found for one exact probe (index, equality values, bounds, direction and limit), at most 64 entries and 8 KiB, and only when the scan visited every entry. A hit replays those entries through the same cancellation, deadline and per-entry memory checks as a native scan. A write of a scalar index entry counts as a change of its table, like a heap row write, and a range delete that may hold index entries counts as a change of every table in the database, so index builds, repairs and drops retire cached probes. Activity is reported under `storage.index_probe_cache` in `/metrics`.
 
+The #1875 finished heap input experiment is opt-in on a diagnostic instance.
+Enabling it with a nonzero shared cap retires the instance's raw lane cache.
+Only a complete integer projection with a proven snapshot and
+shared budget can enter the existing finished-input cache. The second
+matching scan may admit it. The first scan remembers only its version and
+field set. A matching read keeps its owner through the scan and recomputes
+the current filter and aggregate. An initially smaller demand bypasses reuse. Ordinary
+dispatch keeps its current lane policy pending paired direct-path evidence.
+
 Every commit published for a database family advances the family's publication epoch, so two read-only snapshots that report the same epoch hold the same committed family state. Catalog metadata decodes (row schemas, collection metadata, constraints and scalar index records) are shared among snapshots at exactly one epoch: each family keeps the decodes of its latest observed epoch, bounded to 4096 entries and 8 MiB of stored bytes, and a read at a newer epoch replaces them. A cached decode reserves the same query memory as a stored decode. Snapshots without a known epoch (writable, staged, native-writer, shared-writer, cloud, retired or dropped families) read storage as before.
 
 ColumnStore table scans enumerate bounded marker pages and reconstruct only requested fields
@@ -354,6 +363,38 @@ Cancellation and deadline checkpoints bracket storage/decode calls and row conve
 check aggregate merge and adaptive replacement before success diagnostics. Checkpoints do not
 interrupt an individual Midge, decoder or native sorting call, so this contract specifies
 publication and cleanup boundaries rather than a universal cancellation latency.
+
+For #1851, structured EXPLAIN ANALYZE reports grouped_star only for a
+completed typed star grouping. Counts sum successful folds in the current
+statement. joined_rows counts the accepted joined lanes delivered to grouping.
+groups counts keyed groups before HAVING, excluding a separate ROLLUP total.
+group_payload_bytes sums the final group ledger charges, excluding directory
+capacity, batch scratch and output. It is not the statement peak. An ordinary
+row fallback has no grouped_star record.
+
+Statement preparation (#2054) is lazy. Successful native pattern programs
+are reusable by effective pattern, match options and mode. Search buffers
+and captures belong to each evaluation. Named bundled time zones are reusable
+by name within the installed temporal session. Abbreviations, POSIX rules and
+constraint programs keep their existing resolution paths. Errors and NULL
+arguments do not populate the cache. Entries share a 64-entry ceiling and a
+byte budget of min(1 MiB, query budget / 8), with query admission before
+retention. Optional refusal leaves the ordinary evaluation available.
+
+The stored JSON byte cursor checks interruption before the first byte, after each
+1,024 consumed bytes and at end of input. An independently restored cursor
+checks at its restored position. Consecutive actions on one active parser
+source share its remaining byte interval and check cancellation at each step.
+Returning from a nested source or an unsuccessful step starts a fresh interval.
+A contiguous scan of a nonempty span of N bytes through EOF therefore checks
+ceil(N / 1024) + 1 times. In the ordinary stored-value parser, internal work
+checks cancellation at each interruption point and reads the deadline once
+per 128 such points. This interval covers token work, directory updates,
+object comparisons and materialization. UTF-8 blocks, byte cursor checks,
+independent observer paths and the return boundary keep their own checks.
+The work interval belongs to one synchronous parse. It ends on success, error
+or unwind. Report byte and structural counts separately because repeated keys
+and tree maintenance may do more work for the same number of bytes (#2421).
 
 Streaming scan, filter, projection, limit, scoring, and eligible aggregation paths must keep memory proportional to batch size or the requested result window. Blocking operators may materialize only accounted state. Result-row limits are enforced while producing rows. Embedded APIs may materialize the final bounded result; pgwire portals retain resumable execution state. A portal's result-row limit is cumulative across resumes, and retained portal memory is charged cumulatively across all live portals on the connection. A resume or bind that would exceed either limit fails with `54000` without publishing a partial page; close, rollback, and disconnect release the retained state.
 

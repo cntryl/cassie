@@ -1,8 +1,10 @@
 //! Filtering with explicit statement execution controls.
+use super::binary_expr::logical;
 use super::{
-    eval_scalar_with_context, Batch, CassieSession, EvalContext, Expr, FunctionMeta, HashMap,
-    QueryError, RowAccess, SearchContext, Value,
+    Batch, CassieSession, EvalContext, Expr, FunctionMeta, HashMap, QueryError, RowAccess,
+    SearchContext, Value,
 };
+use std::sync::OnceLock;
 
 pub(crate) fn filter_rows<R>(
     rows: Vec<R>,
@@ -37,9 +39,18 @@ pub(super) fn filter_rows_in_context<R: RowAccess>(
     expression: &Expr,
     context: EvalContext<'_>,
 ) -> Result<Vec<R>, QueryError> {
+    filter_rows_with_plan(rows, expression, context, &OnceLock::new())
+}
+
+fn filter_rows_with_plan<R: RowAccess>(
+    rows: Vec<R>,
+    expression: &Expr,
+    context: EvalContext<'_>,
+    plan: &OnceLock<logical::Plan>,
+) -> Result<Vec<R>, QueryError> {
     let mut out = Vec::with_capacity(rows.len());
     for (lane, row) in rows.into_iter().enumerate() {
-        if row_matches_in_context(&row, expression, context, lane)? {
+        if row_matches_in_context(&row, expression, context, lane, plan)? {
             out.push(row);
         }
     }
@@ -52,6 +63,7 @@ fn row_matches_in_context<R: RowAccess>(
     expression: &Expr,
     context: EvalContext<'_>,
     lane: usize,
+    plan: &OnceLock<logical::Plan>,
 ) -> Result<bool, QueryError> {
     if let Some(controls) = context.controls {
         controls.check_interruption_at(lane)?;
@@ -73,7 +85,7 @@ fn row_matches_in_context<R: RowAccess>(
         deletion_memory: memory.as_ref().or(context.deletion_memory),
         ..context
     };
-    eval_scalar_with_context(row, expression, current)?.is_true()
+    logical::filter(row, expression, current, plan)?.is_true()
 }
 
 fn fast_integer_gte_param<R: RowAccess>(
@@ -106,6 +118,7 @@ fn fast_integer_gte_param<R: RowAccess>(
 pub(crate) struct ControlledFilter<'a> {
     expression: &'a Expr,
     context: EvalContext<'a>,
+    plan: OnceLock<logical::Plan>,
 }
 
 impl<'a> ControlledFilter<'a> {
@@ -119,6 +132,7 @@ impl<'a> ControlledFilter<'a> {
     ) -> Self {
         Self {
             expression,
+            plan: OnceLock::new(),
             context: EvalContext {
                 params,
                 search_context,
@@ -144,7 +158,7 @@ impl<'a> ControlledFilter<'a> {
         row: &R,
         lane: usize,
     ) -> Result<bool, QueryError> {
-        row_matches_in_context(row, self.expression, self.context, lane)
+        row_matches_in_context(row, self.expression, self.context, lane, &self.plan)
     }
 }
 
@@ -167,6 +181,6 @@ pub(crate) fn filter_batches(
     );
     batches
         .into_iter()
-        .map(|batch| filter_rows_in_context(batch, filter.expression, filter.context))
+        .map(|batch| filter_rows_with_plan(batch, filter.expression, filter.context, &filter.plan))
         .collect()
 }

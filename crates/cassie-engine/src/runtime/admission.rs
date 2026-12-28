@@ -18,6 +18,12 @@ pub struct PgwireQueryAdmission {
 }
 
 impl PgwireQueryAdmission {
+    /// Request measured intervals for this admitted statement only.
+    #[doc(hidden)]
+    pub fn observe_phases(&self) {
+        self.controls.statement_work().observe_phases();
+    }
+
     /// Enable source observations on a statement admitted for a sampled trace.
     #[doc(hidden)]
     pub fn observe_source_reads(&self) {

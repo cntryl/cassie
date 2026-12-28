@@ -284,8 +284,11 @@ mod tests {
         // Assert
         assert_eq!(matched, Value::Bool(true));
         assert!(retained >= 13);
-        assert_eq!(after_match, retained);
-        assert_eq!(controls.current_query_memory_bytes(), 0);
+        let cached = controls.current_query_memory_bytes();
+        assert_eq!(after_match, retained + cached);
+        let memory = controls.request_memory().clone();
+        drop(controls);
+        assert_eq!(memory.current_bytes(), 0);
     }
     #[test]
     fn should_admit_direct_pattern_copies_at_their_boundary() {
@@ -398,7 +401,10 @@ mod tests {
             retained > 1024,
             "nested evaluation scratch remains admitted"
         );
-        assert_eq!(after_match, retained);
-        assert_eq!(controls.current_query_memory_bytes(), 0);
+        let cached = controls.current_query_memory_bytes();
+        assert_eq!(after_match, retained + cached);
+        let memory = controls.request_memory().clone();
+        drop(controls);
+        assert_eq!(memory.current_bytes(), 0);
     }
 }

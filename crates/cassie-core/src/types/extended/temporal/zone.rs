@@ -149,6 +149,38 @@ impl Zone {
         Self::from_tzif(canonical_name, bytes).ok()
     }
 
+    /// Conservative backing for one prepared bundled zone, including its
+    /// Arc owner. Jiff 1.1.1 reports the outer TZif object separately from
+    /// its dynamic slices. Allow two capacities for the four transition
+    /// directories, type records and inline designations, plus sentinels.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn bundled_retained_bytes(&self) -> Option<usize> {
+        let Self::Rules { tz, name } = self else {
+            return None;
+        };
+        let RuleSource::Tzif(raw) = &tz.source else {
+            return None;
+        };
+        let (_, bytes) = jiff_tzdb::get(name)?;
+        if bytes != raw.bytes() {
+            return None;
+        }
+        let header = std::mem::size_of::<Self>() + 4 * std::mem::size_of::<usize>();
+        let types = raw.local_time_types.capacity() * std::mem::size_of::<RawLocalTimeType>();
+        let transitions = raw.transitions.capacity() * std::mem::size_of::<tzif::RawTransition>();
+        Some(
+            header
+                + name.capacity()
+                + raw.bytes().len()
+                + types
+                + transitions
+                + tz.time_zone.memory_usage()
+                + 4096
+                + 32 * raw.bytes().len(),
+        )
+    }
+
     /// Constructs a zone from a POSIX rule while retaining the exact rule and
     /// the explicitly declared standard/daylight abbreviations.
     ///

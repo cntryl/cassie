@@ -153,3 +153,137 @@ fn should_read_unbounded_offset_rows_without_a_limit() {
     assert_eq!(demands.borrow().as_slice(), &[Demand::up_to(9)]);
     assert_eq!(values(&rows.expect("rows")), vec![Value::Int64(3)]);
 }
+
+/// Refs #1851
+#[test]
+fn should_resume_each_matching_dimension_lane_given_changing_demand() {
+    use super::InnerJoin;
+    use crate::executor::typed_batch::join::HashJoinBuild;
+    use crate::sql::numeric_comparison::NumericComparisonDomain;
+    use crate::types::DataType;
+
+    // Arrange
+    let controls = controls();
+    let (source, demands) = scripted(&controls, &[&[], &[3, 1, 2], &[1]]);
+    let dimension = TypedBatch::from_columns(
+        &controls,
+        &[
+            ("k".into(), DataType::BigInt),
+            ("v".into(), DataType::BigInt),
+        ],
+        &[
+            vec![
+                Value::Int64(1),
+                Value::Null,
+                Value::Int64(1),
+                Value::Int64(1),
+                Value::Int64(2),
+            ],
+            vec![
+                Value::Int64(4),
+                Value::Int64(5),
+                Value::Int64(6),
+                Value::Int64(7),
+                Value::Int64(8),
+            ],
+        ],
+        5,
+        None,
+    )
+    .unwrap();
+    let build = HashJoinBuild::new(
+        &controls,
+        &dimension,
+        0,
+        NumericComparisonDomain::Exact,
+        false,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let mut join = InnerJoin::new(source, &build, "n");
+
+    // Act
+    let mut payloads = Vec::new();
+    for count in [1, 0, 2, 1, 3] {
+        let next = join.next_batch(Demand::up_to(count)).unwrap();
+        if count == 0 {
+            assert!(next.is_none());
+        } else {
+            let batch = next.unwrap();
+            assert!(batch.len() <= count);
+            payloads.extend((0..batch.len()).map(|lane| batch.value(2, lane).unwrap()));
+        }
+    }
+
+    // Assert
+    assert_eq!(payloads, [4, 6, 7, 8, 4, 6, 7].map(Value::Int64));
+    assert!(join.next_batch(Demand::up_to(1)).unwrap().is_none());
+    assert_eq!(demands.borrow().len(), 4);
+    drop(join);
+    drop(build);
+    drop(dimension);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+/// Refs #1851
+#[test]
+fn should_release_resumed_join_state_given_cancellation_or_refusal() {
+    use super::{testing::batch, InnerJoin};
+    use crate::executor::typed_batch::join::HashJoinBuild;
+    use crate::sql::numeric_comparison::NumericComparisonDomain;
+    use cassie_runtime::controls::QueryCancellationHandle;
+    use cassie_runtime::CassieError;
+
+    // Arrange
+    let run = |budget, cancel| {
+        let cancellation = QueryCancellationHandle::new();
+        let controls = QueryExecutionControls::with_cancellation(
+            &CassieRuntimeLimits {
+                query_memory_budget_bytes: budget,
+                ..CassieRuntimeLimits::default()
+            },
+            Instant::now(),
+            cancellation.clone(),
+        );
+        let (source, _) = scripted(&controls, &[&[1]]);
+        let right = batch(&controls, &[1, 1, 1]);
+        let build = HashJoinBuild::new(
+            &controls,
+            &right,
+            0,
+            NumericComparisonDomain::Exact,
+            false,
+            |_| Ok(()),
+        )
+        .unwrap();
+        let mut join = InnerJoin::new(source, &build, "n");
+        drop(join.next_batch(Demand::up_to(1)).unwrap().unwrap());
+        let pressure = controls.reserve_query_memory(4096).unwrap();
+        if cancel {
+            cancellation.cancel();
+        }
+        let result = join
+            .next_batch(Demand::up_to(2))
+            .map(|output| output.map(|batch| batch.len()))
+            .map_err(CassieError::from);
+        let peak = controls.peak_query_memory_bytes();
+        drop(pressure);
+        drop(join);
+        drop(build);
+        drop(right);
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+        (peak, result)
+    };
+    let (peak, baseline) = run(1024 * 1024, false);
+    assert_eq!(baseline.unwrap(), Some(2));
+
+    // Act
+    let (_, refused) = run(peak - 1, false);
+    let (_, sufficient) = run(peak, false);
+    let (_, canceled) = run(peak, true);
+
+    // Assert
+    assert!(matches!(refused, Err(CassieError::ResourceLimit(_))));
+    assert_eq!(sufficient.unwrap(), Some(2));
+    assert!(matches!(canceled, Err(CassieError::QueryCanceled)));
+}

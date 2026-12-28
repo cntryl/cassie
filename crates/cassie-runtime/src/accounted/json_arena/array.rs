@@ -33,7 +33,7 @@ impl ArrayIndex {
         child: NodeId,
         observer: &mut impl FnMut(Progress),
     ) -> Result<(), CassieError> {
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         if self.values.len() == self.values.capacity() {
             let capacity = self
                 .values
@@ -45,18 +45,18 @@ impl ArrayIndex {
             let mut replacement;
             (replacement, memory) = crate::memory::owned::try_reserve_vec(capacity, &self.memory)?;
             for previous in self.values.iter().copied() {
-                self.controls.check_interruption()?;
+                self.controls.check_json_work()?;
                 replacement.push(previous);
                 observer(Progress::ArrayMove);
-                self.controls.check_interruption()?;
+                self.controls.check_json_work()?;
             }
-            self.controls.check_interruption()?;
+            self.controls.check_json_work()?;
             let old = std::mem::replace(&mut self.values, replacement);
             let old_memory = std::mem::replace(&mut self.memory, memory);
             drop(old);
             drop(old_memory);
         }
-        self.controls.check_interruption()?;
+        self.controls.check_json_work()?;
         self.values.push(child);
         Ok(())
     }

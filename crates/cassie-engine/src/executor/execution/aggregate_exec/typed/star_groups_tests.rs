@@ -72,9 +72,16 @@ fn should_keep_null_groups_separate_from_the_windowed_rollup_total() {
         GROUP BY ROLLUP(j.activity) ORDER BY 2, 1 NULLS LAST";
 
     // Act
-    let (rows, joins) = answer(&cassie, &session, sql);
+    let (rows, joins) = super::star::pull::callback(|| answer(&cassie, &session, sql));
+    let ((pulled, pull_joins), work) =
+        super::star::pull::observe(|| answer(&cassie, &session, sql));
 
     // Assert
+    assert_eq!(pulled, rows);
+    assert_eq!(pull_joins, 0);
+    assert_eq!(work.joined_rows, 6);
+    assert_eq!(work.groups, 3);
+    assert_eq!(work.retained_joined_rows, 0);
     assert_eq!(
         rows,
         [
@@ -117,11 +124,53 @@ fn should_deduplicate_unindexed_paths_without_losing_distinct_terminal_payloads(
         JOIN tags t ON t.account_id = s.account_id ORDER BY 1";
 
     // Act
-    let (rows, joins) = answer(&cassie, &session, sql);
+    let (rows, joins) = super::star::pull::callback(|| answer(&cassie, &session, sql));
+    let ((pulled, pull_joins), work) =
+        super::star::pull::observe(|| answer(&cassie, &session, sql));
 
     // Assert
     assert_eq!(rows, [vec![text("x")], vec![text("y")], vec![text("z")]]);
+    assert_eq!(pulled, rows);
+    assert_eq!((joins, pull_joins), (0, 0));
+    assert_eq!(work.joined_rows, 3);
+    assert_eq!(work.groups, 3);
+    assert_eq!(work.retained_joined_rows, 0);
+}
+
+/// Refs #1851. Equal calendar keys do not imply equal region keys.
+#[test]
+fn should_deduplicate_only_the_terminal_probe_given_independent_fact_keys() {
+    // Arrange
+    let (cassie, session) = ledger();
+    for statement in [
+        "CREATE TABLE events (day_id INT, owner_id INT)",
+        "CREATE TABLE days (id INT)",
+        "CREATE TABLE owners (id INT, label TEXT)",
+        "INSERT INTO events VALUES (1, 1), (1, 2), (1, 1), (NULL, 3), (2, 3), (1, NULL)",
+        "INSERT INTO days VALUES (1), (1)",
+        "INSERT INTO owners VALUES (1, 'one'), (1, 'other'), (2, NULL), (3, 'missing')",
+    ] {
+        cassie.execute_sql(&session, statement, vec![]).unwrap();
+    }
+    let sql = "SELECT DISTINCT o.label FROM events e JOIN days d ON d.id = e.day_id \
+        JOIN owners o ON o.id = e.owner_id ORDER BY 1 NULLS LAST";
+
+    // Act
+    let (star, _) = super::star::pull::callback(|| answer(&cassie, &session, sql));
+    let ((pulled, joins), work) = super::star::pull::observe(|| answer(&cassie, &session, sql));
+    let (ordinary, _) = answer(&cassie, &session, &sql.replace("DISTINCT ", ""));
+
+    // Assert
+    assert_eq!(pulled, star);
+    assert_eq!(
+        pulled,
+        [vec![text("one")], vec![text("other")], vec![Value::Null]]
+    );
+    assert_eq!(ordinary.len(), 10);
     assert_eq!(joins, 0);
+    assert_eq!(work.joined_rows, 3);
+    assert_eq!(work.groups, 3);
+    assert_eq!(work.retained_joined_rows, 0);
 }
 
 const ROLLUP: &str = "SELECT a.kind, GROUPING(a.kind) AS is_total, SUM(p.debit), COUNT(*) \
@@ -193,6 +242,26 @@ fn should_emit_only_the_grand_total_when_no_fact_row_joins() {
         ]]
     );
     assert_eq!(joins, 0);
+}
+
+/// Refs #1851.
+#[test]
+fn should_pull_hidden_having_sums_given_two_dimensions() {
+    // Arrange
+    let (cassie, session) = ledger();
+    let sql = "SELECT a.kind FROM postings p JOIN accounts a ON a.id = p.account_id         JOIN journals j ON j.id = p.journal_id GROUP BY a.kind         HAVING SUM(p.credit) > SUM(p.debit) ORDER BY 1";
+
+    // Act
+    let (star, star_joins) = super::star::pull::callback(|| answer(&cassie, &session, sql));
+    let ((pulled, pull_joins), work) =
+        super::star::pull::observe(|| answer(&cassie, &session, sql));
+
+    // Assert
+    assert_eq!(star, [vec![text("revenue")]]);
+    assert_eq!(pulled, star);
+    assert_eq!((star_joins, pull_joins), (0, 0));
+    assert_eq!(work.joined_rows, 6);
+    assert_eq!(work.retained_joined_rows, 0);
 }
 
 #[test]
@@ -703,4 +772,211 @@ fn should_admit_duplicate_star_matches_in_bounded_packed_probes() {
         "{packed_peak} vs {unpacked_peak}"
     );
     assert_eq!((packed_remaining, unpacked_remaining), (0, 0));
+}
+
+/// Refs #1851. Match the SQL suite's original four-MiB sales report.
+#[test]
+fn should_pull_the_full_sales_report_given_the_original_memory_limit() {
+    // Arrange
+    let mut config = crate::config::CassieRuntimeConfig::default();
+    config.limits.query_memory_budget_bytes = 4 * 1024 * 1024;
+    config.limits.execution_result_cache_enabled =
+        crate::config::ExecutionResultCacheEnabled::disabled();
+    let cassie = crate::Cassie::new_in_memory_with_config(config).unwrap();
+    cassie.startup().unwrap();
+    let session = cassie.create_session("root", None);
+    for statement in [
+        "CREATE TABLE cal (day_id INTEGER PRIMARY KEY, holiday BOOLEAN)",
+        "CREATE TABLE reg (id INTEGER PRIMARY KEY, name TEXT)",
+        "CREATE TABLE sales (id INTEGER PRIMARY KEY, day_id INTEGER, region_id INTEGER,             net INTEGER, kind TEXT)",
+        "INSERT INTO cal SELECT x, x % 2 = 0 FROM generate_series(1, 100) s(x)",
+        "INSERT INTO reg VALUES (1, 'a'), (2, 'b'), (3, NULL), (4, 'd')",
+    ] {
+        cassie.execute_sql(&session, statement, vec![]).unwrap();
+    }
+    for start in (0..8).map(|batch| batch * 1000) {
+        let statement = format!(
+            "INSERT INTO sales SELECT x, x % 100 + 1, x % 4 + 1, x % 7,              CASE WHEN x % 3 = 0 THEN 'debit' ELSE 'credit' END              FROM generate_series({}, {}) s(x)",
+            start + 1,
+            start + 1000
+        );
+        cassie.execute_sql(&session, &statement, vec![]).unwrap();
+    }
+    let sql = "SELECT r.name,         SUM(CASE WHEN s.kind = 'debit' THEN s.net ELSE 0 END),         SUM(CASE WHEN s.kind = 'credit' THEN -s.net ELSE 0 END)         FROM sales s JOIN cal d ON d.day_id = s.day_id JOIN reg r ON r.id = s.region_id         WHERE d.holiday AND r.name <> 'zz' GROUP BY r.name ORDER BY 1";
+
+    // Act
+    let (star, star_joins) = super::star::pull::callback(|| answer(&cassie, &session, sql));
+    let ((pulled, pull_joins), work) =
+        super::star::pull::observe(|| answer(&cassie, &session, sql));
+
+    // Assert
+    assert_eq!(
+        star,
+        [
+            vec![text("b"), Value::Int64(1997), Value::Int64(-4005)],
+            vec![text("d"), Value::Int64(1999), Value::Int64(-3999)],
+        ]
+    );
+    assert_eq!(pulled, star);
+    assert_eq!((star_joins, pull_joins), (0, 0));
+    assert_eq!(work.joined_rows, 4000);
+    assert_eq!(work.groups, 2);
+    assert_eq!(work.compiled, 2);
+    assert_eq!(work.retained_joined_rows, 0);
+}
+
+/// Refs #1851
+#[test]
+fn should_pull_conditional_sums_given_duplicate_dimensions_dates_and_nulls() {
+    // Arrange
+    let (cassie, session) = ledger();
+    for statement in [
+        "CREATE TABLE cal (day_id INT, holiday BOOLEAN, day DATE)",
+        "CREATE TABLE reg (id INT, name TEXT)",
+        "CREATE TABLE sales (day_id INT, region_id INT, net INT, kind TEXT)",
+        "INSERT INTO cal VALUES (1, true, DATE '2026-01-01'), (1, true, DATE '2026-01-02'),          (2, NULL, DATE '2026-01-01'), (3, true, DATE '2025-12-31'), (4, true, DATE '2026-02-01')",
+        "INSERT INTO reg VALUES (1, 'b'), (1, 'b'), (2, 'd'), (3, NULL), (4, 'zz')",
+        "INSERT INTO sales VALUES (1, 1, 5, 'debit'), (1, 1, 3, 'credit'), (1, 2, NULL, 'debit'),          (1, 2, 7, 'credit'), (1, 2, 42, NULL), (2, 2, 9, 'credit'), (3, 2, 9, 'credit'),          (4, 2, 9, 'credit'), (1, 3, 9, 'debit'), (1, 4, 9, 'debit'), (1, NULL, 1, 'debit'),          (1, 99, 1, 'debit'), (NULL, 1, 1, 'debit')",
+    ] {
+        cassie.execute_sql(&session, statement, vec![]).unwrap();
+    }
+    let sql = "SELECT r.name, SUM(CASE WHEN s.kind = 'debit' THEN s.net ELSE 0 END),         SUM(CASE WHEN s.kind = 'credit' THEN -s.net ELSE 0 END)         FROM sales s JOIN cal d ON d.day_id = s.day_id JOIN reg r ON r.id = s.region_id         WHERE d.holiday AND d.day >= DATE '2026-01-01' AND d.day < DATE '2026-02-01'         AND r.name <> 'zz' GROUP BY r.name ORDER BY 1";
+    let fallback = sql.replace("d.day_id = s.day_id", "d.day_id + 0 = s.day_id");
+
+    // Act
+    let (star, star_joins) = super::star::pull::callback(|| answer(&cassie, &session, sql));
+    let ((pulled, pull_joins), work) =
+        super::star::pull::observe(|| answer(&cassie, &session, sql));
+    let ((rows, row_joins), declined) =
+        super::star::pull::observe(|| answer(&cassie, &session, &fallback));
+
+    // Assert
+    assert_eq!(
+        star,
+        [
+            vec![text("b"), Value::Int64(20), Value::Int64(-12)],
+            vec![text("d"), Value::Int64(0), Value::Int64(-14)],
+        ]
+    );
+    assert_eq!(pulled, star);
+    assert_eq!(rows, star);
+    assert_eq!(star_joins, 0);
+    assert_eq!(pull_joins, 0);
+    assert!(row_joins > 0);
+    assert_eq!(work.joined_rows, 14);
+    assert_eq!(work.groups, 2);
+    assert!(work.group_bytes > 0);
+    assert_eq!(work.compiled, 2);
+    assert_eq!(work.retained_joined_rows, 0);
+    assert_eq!(declined.joined_rows, 0);
+}
+
+/// Refs #1851
+#[test]
+fn should_preserve_lazy_negation_given_unselected_minimum_and_staged_credit() {
+    // Arrange
+    let (cassie, session) = ledger();
+    let sql = "SELECT a.kind, SUM(CASE WHEN p.credit > 0 THEN -p.debit ELSE 0 END),         SUM(CASE WHEN p.credit > 0 THEN p.credit ELSE 0 END)         FROM postings p JOIN accounts a ON a.id = p.account_id         JOIN journals j ON j.id = p.journal_id         WHERE a.kind = 'revenue' GROUP BY a.kind ORDER BY 1";
+    for statement in [
+        "BEGIN",
+        "INSERT INTO postings VALUES (10, 5, 1, -2147483648, 0)",
+    ] {
+        cassie.execute_sql(&session, statement, vec![]).unwrap();
+    }
+
+    // Act
+    let (star, _) = super::star::pull::callback(|| answer(&cassie, &session, sql));
+    let ((pulled, joins), work) = super::star::pull::observe(|| answer(&cassie, &session, sql));
+    cassie
+        .execute_sql(
+            &session,
+            "UPDATE postings SET credit = 1 WHERE line_no = 5",
+            vec![],
+        )
+        .unwrap();
+    let (failure, _) = super::star::pull::observe(|| cassie.execute_sql(&session, sql, vec![]));
+    cassie.execute_sql(&session, "ROLLBACK", vec![]).unwrap();
+
+    // Assert
+    assert_eq!(
+        star,
+        [vec![text("revenue"), Value::Int64(0), Value::Int64(1400)]]
+    );
+    assert_eq!(pulled, star);
+    assert_eq!(joins, 0);
+    assert_eq!(work.joined_rows, 3);
+    assert!(failure.is_err());
+}
+
+/// Refs #1851
+#[test]
+fn should_keep_pinned_facts_given_a_commit_between_build_and_probe() {
+    use std::sync::Arc;
+
+    // Arrange
+    let (cassie, session) = ledger();
+    let cassie = Arc::new(cassie);
+    let writer = cassie.create_session("tester", None);
+    let commit = Arc::clone(&cassie);
+    let hook = crate::executor::JoinReadProbe::install(move || {
+        commit
+            .execute_sql(
+                &writer,
+                "INSERT INTO postings VALUES (10, 7, 1, 0, 30)",
+                vec![],
+            )
+            .unwrap();
+    });
+    let sql = "SELECT a.kind, SUM(CASE WHEN p.credit > 0 THEN p.credit ELSE 0 END),         SUM(CASE WHEN p.debit > 0 THEN -p.debit ELSE 0 END)         FROM postings p JOIN accounts a ON a.id = p.account_id         JOIN journals j ON j.id = p.journal_id WHERE a.kind = 'revenue' GROUP BY a.kind";
+
+    // Act
+    let ((pinned, _), before) = super::star::pull::observe(|| answer(&cassie, &session, sql));
+    drop(hook);
+    let ((fresh, _), after) = super::star::pull::observe(|| answer(&cassie, &session, sql));
+
+    // Assert
+    assert_eq!(
+        pinned,
+        [vec![text("revenue"), Value::Int64(1400), Value::Int64(0)]]
+    );
+    assert_eq!(
+        fresh,
+        [vec![text("revenue"), Value::Int64(1430), Value::Int64(0)]]
+    );
+    assert_eq!(before.joined_rows, 2);
+    assert_eq!(after.joined_rows, 3);
+}
+
+/// Refs #1851. The full `read_memory` fixture exercises the same report at scale.
+#[test]
+fn should_match_the_sales_report_totals_given_preaggregated_fixture_inputs() {
+    // Arrange
+    let (cassie, session) = ledger();
+    for statement in [
+        "CREATE TABLE cal (day_id INT, holiday BOOLEAN)",
+        "CREATE TABLE reg (id INT, name TEXT)",
+        "CREATE TABLE sales (day_id INT, region_id INT, net INT, kind TEXT)",
+        "INSERT INTO cal VALUES (1, false), (2, true)",
+        "INSERT INTO reg VALUES (1, 'a'), (2, 'b'), (3, NULL), (4, 'd')",
+        "INSERT INTO sales VALUES (2, 2, 1997, 'debit'), (2, 2, 4005, 'credit'),          (2, 4, 1999, 'debit'), (2, 4, 3999, 'credit'), (1, 1, 10, 'credit'), (1, 3, 7, 'debit')",
+    ] {
+        cassie.execute_sql(&session, statement, vec![]).unwrap();
+    }
+    let sql = "SELECT r.name,          SUM(CASE WHEN s.kind = 'debit' THEN s.net ELSE 0 END),          SUM(CASE WHEN s.kind = 'credit' THEN -s.net ELSE 0 END)          FROM sales s JOIN cal d ON d.day_id = s.day_id JOIN reg r ON r.id = s.region_id          WHERE d.holiday AND r.name <> 'zz' GROUP BY r.name ORDER BY 1";
+
+    // Act
+    let (star, _) = super::star::pull::callback(|| answer(&cassie, &session, sql));
+    let ((pulled, _), work) = super::star::pull::observe(|| answer(&cassie, &session, sql));
+
+    // Assert
+    assert_eq!(pulled, star);
+    assert_eq!(
+        pulled,
+        [
+            vec![text("b"), Value::Int64(1997), Value::Int64(-4005)],
+            vec![text("d"), Value::Int64(1999), Value::Int64(-3999)],
+        ]
+    );
+    assert_eq!(work.joined_rows, 4);
+    assert_eq!(work.compiled, 2);
 }

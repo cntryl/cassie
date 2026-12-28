@@ -340,7 +340,7 @@ fn should_trace_only_the_source_reads_of_each_overlapping_simple_query() {
     assert_eq!(right_rows, [b"22", b"33"]);
     assert_eq!(text_rows(&constant), [b"44"]);
     for (parent, scanned, returned) in [(FIRST, 3, 1), (SECOND, 2, 2)] {
-        assert_simple_scan_span(&exports, parent, scanned, returned);
+        assert_scan_span(&exports, parent, "pgwire.simple_query", scanned, returned);
     }
     let diagnostic = format!("{exports:?}");
     assert!(!diagnostic.contains(table_a));
@@ -355,6 +355,73 @@ fn should_trace_only_the_source_reads_of_each_overlapping_simple_query() {
     );
 }
 
+/// Refs #1614.
+#[test]
+fn should_report_fitted_prepared_scan_work_given_a_bound_parameter() {
+    let _subscriber_lock = subscriber_test_lock();
+
+    // Arrange
+    let runtime = runtime();
+    let sql = "SELECT n FROM private_prepared_scan WHERE n::text = $1::text";
+    let parameter = "882331";
+
+    // Act
+    let (exports, (messages, failure)) = runtime.block_on(export_transport_traces(async {
+        let fixture = Fixture::start().await;
+        let mut wire = fixture.connect().await;
+        for sql in [
+            "CREATE TABLE private_prepared_scan (n INT)",
+            "INSERT INTO private_prepared_scan VALUES (882331), (882332)",
+        ] {
+            let setup = wire
+                .cycle(&[frame(b'Q', format!("{sql}\0").as_bytes())])
+                .await;
+            assert_eq!(tags(&setup), b"CZ");
+        }
+        wire.prepare("scan", sql).await;
+        let messages = wire
+            .cycle(&[
+                FIRST.marker(),
+                bind("", "scan", Some(parameter)),
+                execute("", 0),
+                sync(),
+            ])
+            .await;
+        wire.prepare(
+            "failure",
+            "SELECT 1 / (n - 882331) FROM private_prepared_scan",
+        )
+        .await;
+        let failure = wire
+            .cycle(&[
+                SECOND.marker(),
+                bind("", "failure", None),
+                execute("", 0),
+                sync(),
+            ])
+            .await;
+        drop(wire);
+        fixture.stop().await;
+        (messages, failure)
+    }));
+
+    // Assert
+    assert_eq!(tags(&messages), b"12DCZ");
+    assert_eq!(text_rows(&messages), [parameter.as_bytes()]);
+    assert_scan_span(&exports, FIRST, "pgwire.execute", 2, 1);
+    assert_eq!(tags(&failure), b"12EZ");
+    let failed = exports
+        .iter()
+        .find(|span| span.name == "pgwire.execute" && span.trace_id == SECOND.trace.to_be_bytes())
+        .expect("failed Execute");
+    assert_eq!(failed.parent_span_id, SECOND.span.to_be_bytes());
+    assert_statement_attributes(failed, "SELECT", Some("22012"));
+    let diagnostic = format!("{exports:?}");
+    for private in ["private_prepared_scan", parameter, "882332", "$1"] {
+        assert!(!diagnostic.contains(private));
+    }
+}
+
 fn trace_attribute<'a>(span: &'a Span, key: &str) -> Option<&'a AttributeValue> {
     span.attributes
         .iter()
@@ -363,13 +430,11 @@ fn trace_attribute<'a>(span: &'a Span, key: &str) -> Option<&'a AttributeValue> 
         .and_then(|attribute| attribute.value.as_ref())
 }
 
-fn assert_simple_scan_span(exports: &[Span], parent: Parent, scanned: i64, returned: i64) {
+fn assert_scan_span(exports: &[Span], parent: Parent, name: &str, scanned: i64, returned: i64) {
     let span = exports
         .iter()
-        .find(|span| {
-            span.trace_id == parent.trace.to_be_bytes() && span.name == "pgwire.simple_query"
-        })
-        .expect("joined Simple Query span");
+        .find(|span| span.trace_id == parent.trace.to_be_bytes() && span.name == name)
+        .expect("joined statement span");
     assert_eq!(span.parent_span_id, parent.span.to_be_bytes());
     let mut keys = span
         .attributes
@@ -386,6 +451,7 @@ fn assert_simple_scan_span(exports: &[Span], parent: Parent, scanned: i64, retur
             "cassie.query.source_rows",
             "cassie.query.source_storage",
             "db.operation.name",
+            "db.query.summary",
             "db.response.returned_rows",
             "db.system.name",
         ]

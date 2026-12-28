@@ -34,27 +34,6 @@ pub(super) fn value<R: RowAccess + ?Sized>(
     )
 }
 
-pub(super) fn logical<R: RowAccess + ?Sized>(
-    left: &Expr,
-    op: &BinaryOp,
-    right: &Expr,
-    row: &R,
-    context: EvalContext<'_>,
-) -> Result<Option<ScalarValue>, QueryError> {
-    resolved_logical(
-        left,
-        op,
-        right,
-        row,
-        ConstantContext {
-            evaluation: context,
-            parameter: None,
-            admit_cast: None,
-            controls: None,
-        },
-    )
-}
-
 fn cast_constant<R: RowAccess + ?Sized>(
     expr: &Expr,
     row: &R,
@@ -124,11 +103,28 @@ fn controls_of(
         })
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static CONSTANT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_constant_visits() -> usize {
+    CONSTANT_VISITS.with(|visits| visits.replace(0))
+}
+
+#[cfg(test)]
+pub(super) fn record_constant_visit() {
+    CONSTANT_VISITS.with(|visits| visits.set(visits.get() + 1));
+}
+
 fn resolve<R: RowAccess + ?Sized>(
     expr: &Expr,
     row: &R,
     context: ConstantContext<'_>,
 ) -> Result<Option<ScalarValue>, QueryError> {
+    #[cfg(test)]
+    record_constant_visit();
     if let Some(session) = context.evaluation.session {
         session.check_statement_interruption()?;
     }
@@ -229,6 +225,26 @@ fn resolved_logical<R: RowAccess + ?Sized>(
     row: &R,
     context: ConstantContext<'_>,
 ) -> Result<Option<ScalarValue>, QueryError> {
+    logical_with(
+        left,
+        op,
+        right,
+        row,
+        context.evaluation,
+        controls_of(context),
+        |operand| resolve(operand, row, context),
+    )
+}
+
+pub(super) fn logical_with<R: RowAccess + ?Sized>(
+    left: &Expr,
+    op: &BinaryOp,
+    right: &Expr,
+    row: &R,
+    evaluation: EvalContext<'_>,
+    controls: Option<&cassie_runtime::controls::QueryExecutionControls>,
+    mut resolve_operand: impl FnMut(&Expr) -> Result<Option<ScalarValue>, QueryError>,
+) -> Result<Option<ScalarValue>, QueryError> {
     // Binding validates SQL operand types. Keep the same gate for callers
     // that evaluate an AST directly, without evaluating a dead expression.
     for operand in [left, right] {
@@ -241,18 +257,18 @@ fn resolved_logical<R: RowAccess + ?Sized>(
                 | Expr::IntegerLiteral(_)
                 | Expr::NumericLiteral(_)
         ) {
-            eval_scalar_with_context(row, operand, context.evaluation)?.predicate_result()?;
+            eval_scalar_with_context(row, operand, evaluation)?.predicate_result()?;
         }
     }
     let is_or = matches!(op, BinaryOp::Or);
-    let left = resolve(left, row, context)?;
+    let left = resolve_operand(left)?;
     if let Some(left) = &left {
         left.predicate_result()?;
     }
     if matches!(&left, Some(ScalarValue::Bool(value)) if *value == is_or) {
         return Ok(left);
     }
-    let right = resolve(right, row, context)?;
+    let right = resolve_operand(right)?;
     if let Some(right) = &right {
         right.predicate_result()?;
     }
@@ -261,7 +277,7 @@ fn resolved_logical<R: RowAccess + ?Sized>(
     }
     match (left, right) {
         (Some(left), Some(right)) => {
-            super::temporal::binary_or_scalar(&left, op, &right, controls_of(context)).map(Some)
+            super::temporal::binary_or_scalar(&left, op, &right, controls).map(Some)
         }
         _ => Ok(None),
     }

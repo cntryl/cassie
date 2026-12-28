@@ -636,6 +636,13 @@ impl CassieSession {
             // admitted commit, so this rollback must not end it underneath.
             return;
         }
+        if transaction.status != SessionTransactionStatus::Idle {
+            if let Some(runtime) = self.pgwire_runtime.upgrade() {
+                runtime
+                    .pgwire_transaction_rollbacks
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
         self.note_owned_retirement_locked(&transaction);
         let unique_owner_id = transaction.unique_owner_id;
         let session_state = transaction.session_state.take();

@@ -30,6 +30,21 @@ pub(super) fn integer_arithmetic(
         })
 }
 
+pub(super) fn integer_negate(
+    width: IntegerWidth,
+    operand: Cell<'_>,
+) -> Result<Cell<'static>, QueryError> {
+    if is_null(operand) {
+        return Ok(Cell::Null);
+    }
+    let value = integer_value(operand).ok_or_else(|| {
+        QueryError::General("integer negation requires an integer operand".into())
+    })?;
+    integer::negate(width, value)
+        .map(Cell::Integer)
+        .map_err(|_| QueryError::General(width.range_message().into()))
+}
+
 /// Text equality orders timestamp-shaped text by instant, as the evaluator does.
 pub(super) fn text_equality(
     negated: bool,

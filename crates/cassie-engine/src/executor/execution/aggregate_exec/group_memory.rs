@@ -33,6 +33,10 @@ impl GroupMemory {
         self.reservation.try_grow(bytes).map_err(QueryError::from)
     }
 
+    pub(super) fn bytes(&self) -> usize {
+        self.reservation.bytes()
+    }
+
     pub(super) fn belongs_to(&self, controls: &QueryExecutionControls) -> bool {
         self.reservation.belongs_to(controls)
     }

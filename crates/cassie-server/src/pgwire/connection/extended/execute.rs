@@ -60,7 +60,13 @@ pub(super) async fn handle_execute(
         state,
         session,
         &portal_name,
-        max_rows,
+        (
+            max_rows,
+            statement_trace::ExecuteTrace {
+                span: &trace,
+                slow: slow.as_mut(),
+            },
+        ),
     )
     .instrument(trace.clone())
     .await;
@@ -109,6 +115,7 @@ fn record_operation(
     };
     let operation = statement_trace::operation_name(&parsed.statement);
     trace.record("db.operation.name", operation);
+    statement_trace::record_summary(trace, &parsed.statement);
     state.commit_trace.link_commit(trace, &parsed.statement);
     operation
 }
@@ -136,7 +143,7 @@ async fn execute(
     state: &mut SessionState,
     session: &CassieSession,
     portal_name: &str,
-    max_rows: i32,
+    (max_rows, trace): (i32, statement_trace::ExecuteTrace<'_>),
 ) -> Result<(), ExtendedQueryError> {
     runtime.record_pgwire_extended_query();
     if let Some(owner) = state.portal_owner_identity(portal_name) {
@@ -189,7 +196,7 @@ async fn execute(
         cassie,
         runtime,
         write_half,
-        (state, session),
+        (state, session, trace),
         portal_name,
         &portal,
         (max_rows, first_execute),
@@ -211,7 +218,11 @@ async fn execute_fresh_portal(
     cassie: Arc<Cassie>,
     runtime: &RuntimeState,
     write_half: &mut (impl AsyncWrite + Unpin),
-    (state, session): (&mut SessionState, &CassieSession),
+    (state, session, trace): (
+        &mut SessionState,
+        &CassieSession,
+        statement_trace::ExecuteTrace<'_>,
+    ),
     portal_name: &str,
     portal: &PortalExecution,
     (max_rows, first_execute): (usize, bool),
@@ -274,6 +285,7 @@ async fn execute_fresh_portal(
             max_rows,
             standalone,
         },
+        Some(trace),
     )
     .await;
     super::super::transactions::clear_owned_idle_portals(runtime, state, session);

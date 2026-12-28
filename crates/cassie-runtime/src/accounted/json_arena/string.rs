@@ -140,7 +140,7 @@ impl DecodedText {
             })?;
         if needed > self.value.capacity() {
             controls
-                .check_interruption()
+                .check_json_work()
                 .map_err(CursorError::Interrupted)?;
             let capacity = needed.max(4).checked_next_power_of_two().ok_or_else(|| {
                 CursorError::Interrupted(CassieError::ResourceLimit(
@@ -163,7 +163,7 @@ impl DecodedText {
             let mut start = 0;
             while start < self.value.len() {
                 controls
-                    .check_interruption()
+                    .check_json_copy(self.value.len())
                     .map_err(CursorError::Interrupted)?;
                 let mut end = start.saturating_add(1024).min(self.value.len());
                 while !self.value.is_char_boundary(end) {
@@ -175,7 +175,7 @@ impl DecodedText {
                     observer();
                 }
                 controls
-                    .check_interruption()
+                    .check_json_copy(self.value.len())
                     .map_err(CursorError::Interrupted)?;
             }
             let old = std::mem::replace(&mut self.value, replacement);
@@ -218,7 +218,7 @@ impl Cursor<'_> {
         mut observer: impl FnMut(),
     ) -> Result<DecodedText, CursorError> {
         self.controls
-            .check_interruption()
+            .check_json_work()
             .map_err(CursorError::Interrupted)?;
         if self.peek() != Some(b'"') {
             return Err(self.syntax(ErrorKind::ExpectedQuote));
@@ -228,7 +228,7 @@ impl Cursor<'_> {
         loop {
             let Some(byte) = self.peek() else {
                 self.controls
-                    .check_interruption()
+                    .check_json_work()
                     .map_err(CursorError::Interrupted)?;
                 return Err(self.syntax(ErrorKind::EofString));
             };
@@ -236,7 +236,7 @@ impl Cursor<'_> {
                 b'"' => {
                     let _ = self.next()?;
                     self.controls
-                        .check_interruption()
+                        .check_json_work()
                         .map_err(CursorError::Interrupted)?;
                     return Ok(text);
                 }

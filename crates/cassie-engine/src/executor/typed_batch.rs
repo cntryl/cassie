@@ -20,6 +20,7 @@ pub(crate) mod join;
 mod native_scalar;
 mod operations;
 pub(crate) use operations::ChunkVisit;
+pub(crate) use operations::Program;
 pub(crate) mod relational;
 pub(crate) use cassie_executor::typed_batch::relational_diagnostics;
 pub(crate) mod row_bridge;
@@ -152,6 +153,11 @@ impl TypedBatch {
                 .as_ref()
                 .map(|selection| selection.get().as_slice()),
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn retained_by_consumer(&self) -> bool {
+        Arc::strong_count(&self.columns) > 1
     }
 
     pub(crate) fn len(&self) -> usize {

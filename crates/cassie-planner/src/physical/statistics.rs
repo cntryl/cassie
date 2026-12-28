@@ -83,8 +83,9 @@ impl PlannedStatistics {
             collections: Some((Vec::new(), controls.reserve_query_memory(0)?)),
         };
         walk.select(select, 0)?;
-        let (collections, _memory) = walk.collections.expect("collection tracking enabled");
-        *dependencies = Self::from_collections(collections, statistics);
+        if let Some((collections, _memory)) = walk.collections {
+            *dependencies = Self::from_collections(collections, statistics);
+        }
         Ok(())
     }
 

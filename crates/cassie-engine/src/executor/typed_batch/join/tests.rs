@@ -485,6 +485,9 @@ fn should_keep_every_typed_payload_family_alive_after_join_inputs_drop() {
 #[path = "numeric_probe_tests.rs"]
 mod numeric_probe_tests;
 
+#[path = "probe_keys_tests.rs"]
+mod probe_keys_tests;
+
 fn key_batch(
     controls: &QueryExecutionControls,
     data_type: DataType,

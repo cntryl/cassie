@@ -216,6 +216,8 @@ impl PullLookup {
                         (&unique.index, &unique.prepared),
                         Seek::Equality(key),
                         |row, accepted| {
+                            #[cfg(test)]
+                            crate::executor::execution::source::source_set_function::probe::after_index_row();
                             if accepted
                                 && matches!(row.get(&self.right_key), Some(Value::Int64(actual)) if *actual == key)
                             {

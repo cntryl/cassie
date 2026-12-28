@@ -46,7 +46,17 @@ can start the COPY classifier `pgwire_copy_parse` and the actual
 `pgwire_bind_plan` for authoritative bind planning,
 `pgwire_describe` for applicable descriptor work, and
 `pgwire_extended_query` for Execute. The observed worker-label deltas
-show which of these ran in the tested cycle. Query-worker admission counts
+show which of these ran in the tested cycle. The separate
+`blocking_worker_elapsed_ns` object retains the raw before and after snapshots
+and the delta for dispatch-to-start, operation, and cleanup elapsed nanoseconds
+per label. These are cumulative server counter deltas across the same REST
+snapshot window as the worker counts. A label first reported after measurement
+has a zero baseline. An unavailable counter on an existing label has a null
+delta. An observed no-change counter has a zero delta. These totals are
+distinct from per-request latency and do not identify individual context
+switches.
+
+Query-worker admission counts
 a rewait when a queued statement wakes, fails to acquire a worker again
 and goes back to waiting. Its first unsuccessful attempt is excluded.
 Terminal admission counters exclude requests dropped before an outcome,

@@ -18,6 +18,11 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 SWITCH_FIELDS = ("voluntary_ctxt_switches", "nonvoluntary_ctxt_switches")
+WORKER_ELAPSED_FIELDS = (
+    "dispatch_to_start_elapsed_ns",
+    "operation_elapsed_ns",
+    "cleanup_elapsed_ns",
+)
 PROTOCOLS = ("simple", "extended")
 QUERY = b"SELECT 1"
 SESSION_TOKEN = re.compile(r"[A-Za-z0-9_.-]+")
@@ -82,10 +87,14 @@ def runtime_metrics(url: str, token: str) -> dict:
     request.add_unredirected_header("Cookie", f"cassie_session={token}")
     with METRICS_OPENER.open(request, timeout=5) as response:
         metrics = json.load(response)["pgwire"]
+    observations = metrics["worker_observations"]
     return {
         "messages": metrics["messages_total"],
-        "workers": {label: totals["workers"]
-                    for label, totals in metrics["worker_observations"].items()},
+        "workers": {label: totals["workers"] for label, totals in observations.items()},
+        "worker_elapsed_ns": {
+            label: {field: totals.get(field) for field in WORKER_ELAPSED_FIELDS}
+            for label, totals in observations.items()
+        },
         "admission": metrics["query_worker_admission"],
     }
 
@@ -96,6 +105,26 @@ def counter_delta(before: dict, after: dict) -> dict:
     if any(value < 0 for value in totals.values()):
         raise ValueError("runtime observation counter went backwards")
     return {key: value for key, value in totals.items() if value}
+
+
+def worker_elapsed_delta(before: dict, after: dict) -> dict:
+    observations = {}
+    for label in sorted(before.keys() | after.keys()):
+        observed = {}
+        for field in WORKER_ELAPSED_FIELDS:
+            previous = before.get(label, {}).get(field)
+            current = after.get(label, {}).get(field)
+            # A new label's counters started at zero. A missing field on a
+            # label that was already present does not establish a baseline.
+            baseline = 0 if label not in before else previous
+            delta = None
+            if baseline is not None and current is not None:
+                delta = current - baseline
+                if delta < 0:
+                    raise ValueError(f"worker elapsed counter {label}.{field} went backwards")
+            observed[field] = {"before": previous, "after": current, "delta": delta}
+        observations[label] = observed
+    return observations
 
 
 def query(connection, protocol: str) -> None:
@@ -161,6 +190,9 @@ def measure(pool, connections, protocol: str, samples: int, tasks: Path, metrics
         "involuntary_switches": involuntary,
         "server_threads": len(before_switches),
         "completed_blocking_workers": counter_delta(before_metrics["workers"], after_metrics["workers"]),
+        "blocking_worker_elapsed_ns": worker_elapsed_delta(
+            before_metrics["worker_elapsed_ns"], after_metrics["worker_elapsed_ns"],
+        ),
         "query_worker_admission": counter_delta(before_metrics["admission"], after_metrics["admission"]),
     }
 

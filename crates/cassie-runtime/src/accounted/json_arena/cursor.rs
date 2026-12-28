@@ -50,10 +50,13 @@ impl CursorError {
     }
 }
 
+const INTERRUPTION_BLOCK_BYTES: usize = 1024;
+
 pub(super) struct Cursor<'a> {
     source: &'a [u8],
     position: Position,
     controls: QueryExecutionControls,
+    next_check_offset: usize,
     #[cfg(any(test, feature = "test-hooks"))]
     row_bytes: bool,
 }
@@ -104,7 +107,9 @@ impl<'a> Cursor<'a> {
             controls
                 .check_interruption()
                 .map_err(CursorError::Interrupted)?;
-            let end = start.saturating_add(1024).min(source.len());
+            let end = start
+                .saturating_add(INTERRUPTION_BLOCK_BYTES)
+                .min(source.len());
             match std::str::from_utf8(&source[start..end]) {
                 Ok(_) => start = end,
                 Err(error) if error.error_len().is_none() && end < source.len() => {
@@ -133,6 +138,7 @@ impl<'a> Cursor<'a> {
                 column: 0,
             },
             controls: controls.clone(),
+            next_check_offset: 0,
             #[cfg(any(test, feature = "test-hooks"))]
             row_bytes: false,
         }
@@ -147,6 +153,7 @@ impl<'a> Cursor<'a> {
             source,
             position,
             controls: controls.clone(),
+            next_check_offset: position.offset,
             #[cfg(any(test, feature = "test-hooks"))]
             row_bytes: false,
         }
@@ -168,10 +175,18 @@ impl<'a> Cursor<'a> {
     }
 
     pub(super) fn next(&mut self) -> Result<Option<u8>, CursorError> {
-        self.controls
-            .check_interruption()
-            .map_err(CursorError::Interrupted)?;
-        let Some(byte) = self.peek() else {
+        let byte = self.peek();
+        // Check before the first byte, every 1,024 consumed bytes, and at EOF.
+        if self.position.offset == self.next_check_offset || byte.is_none() {
+            self.controls
+                .check_interruption()
+                .map_err(CursorError::Interrupted)?;
+            self.next_check_offset = self
+                .position
+                .offset
+                .saturating_add(INTERRUPTION_BLOCK_BYTES);
+        }
+        let Some(byte) = byte else {
             return Ok(None);
         };
         self.position = self.position_after(byte)?;

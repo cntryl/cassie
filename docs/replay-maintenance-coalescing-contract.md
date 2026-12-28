@@ -254,8 +254,8 @@ acceptance evidence. Local receipts were retained under the integration
 worktree's ignored `target/assembly-line/projection-write/preliminary-worker-{local,memory}.json`.
 
 The worker also runs the deferred schema-cleanup sweep before simple-query
-preflight. Cleanup markers are durable and `pending_schema_cleanups()` reads
-storage; no reliable cheap in-memory absence indicator has been established.
+preflight. At the time of this measurement, cleanup markers were durable and
+`pending_schema_cleanups()` read storage without a cheap absence check.
 A pending index cleanup can prevent index-name reuse, so omitting or moving the
 sweep for arbitrary SQL can change the next statement's outcome. The worker
 also owns the existing debug-injected retryable failure boundary. Any future
@@ -267,6 +267,18 @@ Jev selected proof before implementation (1.0) over immediate bypass (0.0),
 with cleanup eligibility, worker lifetime, and error precedence as specific
 leads; that result is not executable evidence. This bundle retains the existing
 COPY worker while those obligations are open.
+
+The later [#1931 change](https://github.com/cntryl/cassie/pull/1931) lets a
+clean check cover a native commit generation. Under
+[#2096](https://github.com/cntryl/cassie/issues/2096), an idle, single simple
+query can omit the negative COPY worker when a bounded prefix identifies
+`SELECT` or `WITH`, recovery is healthy, and
+`schema_cleanup_check_generation()` returns `None` at the preflight boundary.
+The prefix only rules out streaming commands. Normal SQL parsing and
+admission still determine statement semantics. A pending cleanup, an
+unverified generation or an armed retryable refusal keeps the original
+worker. A commit after the observation invalidates the clean generation for
+the next sweep. The projector commands above still use the original path.
 
 Issue [#1277](https://github.com/cntryl/cassie/issues/1277) investigates a
 bounded optimization of replay's postcommit maintenance. This document records

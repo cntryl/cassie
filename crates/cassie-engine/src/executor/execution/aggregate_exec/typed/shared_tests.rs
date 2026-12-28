@@ -153,7 +153,7 @@ fn should_share_only_demanded_positions_across_overlapping_filter_masks() {
 
 /// Refs #1864
 #[test]
-fn should_keep_lazy_and_or_and_case_demand_when_a_divisor_is_zero() {
+fn should_short_circuit_repeated_case_guards_when_a_divisor_is_zero() {
     // Arrange
     let controls = controls(1 << 20);
     let input = batch(&controls);
@@ -291,7 +291,7 @@ fn should_distinguish_nested_case_guards_with_different_tail_branches() {
 
 /// Refs #1864
 #[test]
-fn should_keep_operand_order_and_width_in_the_shared_identity() {
+fn should_distinguish_integer_inputs_by_operand_order_or_width() {
     // Arrange
     let controls = controls(1 << 20);
     let input = batch(&controls);
@@ -576,7 +576,7 @@ fn should_decline_under_shared_pressure_without_recording_an_admission_refusal()
 
 /// Refs #1864
 #[test]
-fn should_share_a_star_report_subtraction_across_guards_and_the_total() {
+fn should_share_a_subtraction_across_star_report_totals() {
     // Arrange
     let (cassie, session) = super::star_tests::ledger();
     let sql = "SELECT SUM(CASE WHEN a.kind = 'expense' THEN p.debit - p.credit ELSE 0 END), \

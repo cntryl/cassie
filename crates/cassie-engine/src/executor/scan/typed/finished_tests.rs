@@ -30,6 +30,7 @@ fn should_reuse_a_finished_heap_input_given_two_complete_scans_when_reading_agai
         )
         .expect("open")
         .expect("typed scan");
+        stream.enable_finished_heap_input();
         let mut values = Vec::new();
         while let Some(batch) = stream.next_batch_bounded(demand).expect("read") {
             for row in 0..batch.len() {
@@ -37,7 +38,8 @@ fn should_reuse_a_finished_heap_input_given_two_complete_scans_when_reading_agai
             }
         }
         drop(stream);
-        assert_eq!(controls.current_query_memory_bytes(), 0);
+        let retained = cache.metrics()["retained_bytes"].as_u64().unwrap();
+        assert!(u64::try_from(controls.current_query_memory_bytes()).unwrap() <= retained);
         (values, cache.metrics())
     };
 

@@ -18,6 +18,8 @@ use std::mem::size_of;
 mod authoritative;
 mod cached_filter;
 mod lanes;
+#[cfg(any(test, feature = "replay-benchmark-observation"))]
+mod finished;
 pub(crate) use authoritative::{PartitionBatches, PartitionedScan, Partitioning};
 
 const DOCUMENT_BATCH_ROWS: usize = 256;
@@ -32,6 +34,8 @@ pub(crate) struct TypedScanStream<'a> {
     /// field names.
     lane_slots: Option<(std::sync::Arc<[String]>, Vec<usize>)>,
     cached_filter: Option<cached_filter::CachedFilter>,
+    #[cfg(any(test, feature = "replay-benchmark-observation"))]
+    finished: Option<finished::Scan>,
     schema: Vec<(ColumnName, DataType)>,
     controls: &'a QueryExecutionControls,
     _schema_memory: QueryMemoryReservation,
@@ -185,6 +189,8 @@ impl<'a> TypedScanStream<'a> {
                         encoded_position: 0,
                         lane_slots: None,
                         cached_filter: None,
+                        #[cfg(any(test, feature = "replay-benchmark-observation"))]
+                        finished: None,
                         schema,
                         controls,
                         _schema_memory: memory,
@@ -210,6 +216,8 @@ impl<'a> TypedScanStream<'a> {
                 encoded_position: 0,
                 lane_slots: None,
                 cached_filter: None,
+                #[cfg(any(test, feature = "replay-benchmark-observation"))]
+                finished: None,
                 schema,
                 controls,
                 _schema_memory: memory,
@@ -239,6 +247,8 @@ impl<'a> TypedScanStream<'a> {
             encoded_position: 0,
             lane_slots: None,
             cached_filter: None,
+            #[cfg(any(test, feature = "replay-benchmark-observation"))]
+            finished: None,
             schema,
             controls,
             _schema_memory: memory,
@@ -306,6 +316,14 @@ impl<'a> TypedScanStream<'a> {
         if let Some(source) = self.authoritative.as_mut() {
             return source.next_batch(self.cassie, &self.schema, max_rows, self.controls);
         }
+        #[cfg(any(test, feature = "replay-benchmark-observation"))]
+        if self.finished.is_some() && max_rows != 0 {
+            return self.next_finished_batch(max_rows);
+        }
+        self.next_heap_batch(max_rows)
+    }
+
+    fn next_heap_batch(&mut self, max_rows: usize) -> Result<Option<TypedBatch>, QueryError> {
         match self.next_lane_batch(max_rows)? {
             LaneRead::Batch(batch) => return Ok(Some(batch)),
             LaneRead::Exhausted => return Ok(None),

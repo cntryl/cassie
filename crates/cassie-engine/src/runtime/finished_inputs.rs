@@ -42,11 +42,15 @@ impl InputView {
 struct Entries {
     slots: [Option<Arc<Entry>>; SLOTS],
     next: usize,
+    #[cfg(any(test, feature = "replay-benchmark-observation"))]
+    pending: Option<Pending>,
 }
 
 #[derive(Debug)]
 pub(crate) struct FinishedInputs {
     capacity: RequestMemory,
+    #[cfg(any(test, feature = "replay-benchmark-observation"))]
+    diagnostic: std::sync::atomic::AtomicBool,
     entries: Mutex<Entries>,
     dimension_rows: AtomicU64,
     hits: AtomicU64,
@@ -63,6 +67,8 @@ impl FinishedInputs {
         });
         Self {
             capacity: RequestMemory::new(limit),
+            #[cfg(any(test, feature = "replay-benchmark-observation"))]
+            diagnostic: std::sync::atomic::AtomicBool::new(false),
             entries: Mutex::default(),
             dimension_rows: AtomicU64::new(0),
             hits: AtomicU64::new(0),
@@ -82,6 +88,16 @@ impl FinishedInputs {
         schema: &[(ColumnName, DataType)],
         controls: &QueryExecutionControls,
     ) -> Result<Option<InputView>, CassieError> {
+        self.lookup_bounded(version, schema, controls, usize::MAX)
+    }
+
+    pub(crate) fn lookup_bounded(
+        &self,
+        version: Version,
+        schema: &[(ColumnName, DataType)],
+        controls: &QueryExecutionControls,
+        max_rows: usize,
+    ) -> Result<Option<InputView>, CassieError> {
         controls.check_interruption()?;
         let entry = self
             .entries
@@ -90,7 +106,10 @@ impl FinishedInputs {
             .slots
             .iter()
             .flatten()
-            .find(|entry| entry.version == version && entry.batch.schema() == schema)
+            .find(|entry| {
+                entry.version == version && entry.batch.schema() == schema
+                    && entry.batch.len() <= max_rows
+            })
             .cloned();
         let Some(entry) = entry else {
             self.misses.fetch_add(1, Ordering::Relaxed);
@@ -163,6 +182,9 @@ impl FinishedInputs {
         let Ok(mut entries) = self.entries.try_lock() else {
             return false;
         };
+        #[cfg(any(test, feature = "replay-benchmark-observation"))]
+        let mut released = entries.pending.take().is_some();
+        #[cfg(not(any(test, feature = "replay-benchmark-observation")))]
         let mut released = false;
         for slot in &mut entries.slots {
             if let Some(entry) = slot.take() {
@@ -183,6 +205,70 @@ impl FinishedInputs {
             "misses": self.misses.load(Ordering::Relaxed),
             "evictions": self.evictions.load(Ordering::Relaxed),
         })
+    }
+}
+
+#[cfg(any(test, feature = "replay-benchmark-observation"))]
+#[derive(Debug)]
+struct Pending {
+    version: Version,
+    schema: Vec<(ColumnName, DataType)>,
+    _physical: RequestMemoryReservation,
+    _resident: RequestMemoryReservation,
+}
+
+#[cfg(any(test, feature = "replay-benchmark-observation"))]
+impl crate::Cassie {
+    /// Enable the paired direct-path experiment on this diagnostic instance.
+    #[doc(hidden)]
+    pub fn enable_finished_heap_inputs_for_diagnostics(&self) {
+        self.runtime.finished_inputs.diagnostic.store(true, Ordering::Relaxed);
+    }
+}
+
+#[cfg(any(test, feature = "replay-benchmark-observation"))]
+impl FinishedInputs {
+    pub(crate) fn diagnostic_enabled(&self) -> bool {
+        self.diagnostic.load(Ordering::Relaxed)
+    }
+
+    /// Only remember a validated complete scan. Never reserve with the
+    /// entries mutex held, since shared pressure can reclaim these entries.
+    pub(crate) fn observe_complete_scan(
+        &self,
+        version: Version,
+        batch: &TypedBatch,
+        controls: &QueryExecutionControls,
+    ) -> Option<InputView> {
+        batch.finished_bytes(controls)?;
+        let schema = batch.schema();
+        let repeated = {
+            let mut entries = self.entries.lock().expect("finished inputs");
+            let matches = entries.pending.as_ref().is_some_and(|pending| {
+                pending.version == version && pending.schema == schema
+            });
+            if matches {
+                entries.pending.take();
+            }
+            matches
+        };
+        if repeated {
+            return self.insert(version, batch, controls);
+        }
+        let bytes = schema.len().checked_mul(size_of::<(ColumnName, DataType)>())?;
+        let bytes = schema.iter().try_fold(bytes, |sum, (name, _)| {
+            sum.checked_add(name.len())?.checked_add(2 * size_of::<usize>())
+        })?;
+        let resident = self.capacity.reserve(bytes).ok()?;
+        let physical = controls.request_memory().reserve(bytes).ok()?;
+        let pending = Pending {
+            version,
+            schema: schema.to_vec(),
+            _physical: physical,
+            _resident: resident,
+        };
+        self.entries.lock().expect("finished inputs").pending = Some(pending);
+        None
     }
 }
 

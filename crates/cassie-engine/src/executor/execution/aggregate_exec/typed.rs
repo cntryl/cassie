@@ -489,14 +489,20 @@ fn open_filtered<'a>(
         (Reader::Columns, RowTraversal::CompleteSource),
         controls,
     )?;
-    scan::TypedScanStream::open_with_traversal(
+    let stream = scan::TypedScanStream::open_with_traversal(
         cassie,
         session,
         collection,
         fields,
         rows.traversal(),
         controls,
-    )
+    )?;
+    #[cfg(any(test, feature = "replay-benchmark-observation"))]
+    let stream = stream.map(|mut stream| {
+        stream.enable_finished_heap_input();
+        stream
+    });
+    Ok(stream)
 }
 
 struct PreparedSpecs {

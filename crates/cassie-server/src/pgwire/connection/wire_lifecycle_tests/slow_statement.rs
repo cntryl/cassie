@@ -54,6 +54,7 @@ fn assert_summary(attributes: &[KeyValue], elapsed_ms: f64) {
             "cassie.query.execution_ms",
             "cassie.query.memory_budget_bytes",
             "cassie.query.memory_peak_bytes",
+            "cassie.query.parse_ms",
             "cassie.query.plan_ms",
             "cassie.query.source_path",
             "cassie.query.source_rows",
@@ -68,6 +69,7 @@ fn assert_summary(attributes: &[KeyValue], elapsed_ms: f64) {
         "cassie.query.worker_ms",
         "cassie.query.commit_ms",
         "cassie.query.bind_ms",
+        "cassie.query.parse_ms",
         "cassie.query.plan_ms",
         "cassie.query.execution_ms",
     ] {

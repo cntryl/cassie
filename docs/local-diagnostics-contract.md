@@ -180,8 +180,9 @@ On fitted SELECTs, `cassie.query.bind_ms` covers parameter preparation,
 `cassie.query.plan_ms` covers statement plan resolution including lookup,
 and `cassie.query.execution_ms` covers the bound result call. These intervals
 are inside the worker. A prepared Execute does not inherit frontend Parse
-or Bind message time. Simple Query parsing precedes statement admission.
-Unobserved phases are omitted.
+or Bind message time. `cassie.query.parse_ms` measures the Simple Query
+worker's admitted parse. Earlier preflight parsing remains outside the
+statement interval. Unobserved phases are omitted.
 
 When slow observation is enabled, `cassie.query.worker_ms` measures the
 successful admitted SQL call on its worker for fitted output. This includes
@@ -366,6 +367,7 @@ docker build --build-arg CASSIE_BUILD_REVISION="$(git rev-parse HEAD)" .
 | `cassie.query.memory_budget_rejections` | Cumulative counter | Terminal typed memory refusals at the covered heap decode boundary |
 | `cassie.pgwire.observed_statement.duration` | Histogram (ms) | Elapsed duration for statements observed with the slow threshold enabled, including those below it |
 | `cassie.pgwire.slow_statements` | Cumulative counter | Completed observations meeting or exceeding the configured threshold |
+| `cassie.pgwire.transaction_rollbacks` | Cumulative counter | Active pgwire transactions retired by rollback |
 | `cassie.storage.wal_pending_writes` | Gauge | Native pending WAL writes |
 | `cassie.storage.hybrid_bytes` | Gauge | Hybrid storage capacity, committed and free bytes, distinguished by `state` |
 | `cassie.pgwire.statement.duration` | Histogram (ms) | Observed statement duration by operation and observed source path |
@@ -376,7 +378,9 @@ backpressure waits, flush bytes, compaction debt, rewritten bytes and
 failures, read probes, block-cache requests, write stalls, transaction
 conflicts, per-pool memory usage and limits, pending cloud uploads and cloud
 bytes. Native write stalls and conflicts use their own reason and kind.
-The published meter has no transaction abort series. Hybrid storage capacity
+The published meter has no native abort series. The pgwire rollback counter
+observes actual transaction retirement. It excludes statement forks, savepoints,
+idle rollback and commits. Hybrid storage capacity
 is available only when the engine reports a local hybrid storage budget.
 The statement histogram uses the same elapsed interval as the existing slow
 observation metric. It omits an unobserved path.

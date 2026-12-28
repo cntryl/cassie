@@ -62,13 +62,16 @@ fn should_export_native_meter_data_given_a_live_pgwire_write() {
         super::install_host_meter(&provider);
         let (cassie, config) = database();
         super::register_runtime(&provider, cassie.runtime());
-        super::register_storage(&provider, &cassie.midge);
+        super::register_storage(&provider, &cassie);
         let pgwire = Pgwire::new(cassie, config).await;
 
         // Act
         pgwire.client.batch_execute(
             "CREATE TABLE private_native_metrics (id INT PRIMARY KEY, value TEXT);              INSERT INTO private_native_metrics VALUES (1, 'private_metric_payload')",
         ).await.unwrap();
+        for sql in ["BEGIN", "ROLLBACK", "BEGIN", "COMMIT"] {
+            pgwire.client.batch_execute(sql).await.unwrap();
+        }
         let flush = provider.clone();
         tokio::time::timeout(
             Duration::from_secs(6),
@@ -101,6 +104,13 @@ fn should_export_native_meter_data_given_a_live_pgwire_write() {
         }).unwrap();
         assert!(host.metrics.iter().any(|metric| metric.name == "cassie.storage.wal_pending_writes"));
         assert!(!host.metrics.iter().any(|metric| metric.name == "cassie.storage.hybrid_bytes"));
+        let abort = host.metrics.iter()
+            .find(|metric| metric.name == "cassie.pgwire.transaction_rollbacks").unwrap();
+        let Some(Data::Sum(rollbacks)) = &abort.data else {
+            panic!("expected a rollback counter");
+        };
+        assert!(rollbacks.is_monotonic);
+        assert_eq!(rollbacks.data_points[0].value, Some(Value::AsInt(1)));
         let diagnostic = format!("{receipt:?}");
         for secret in ["private_native_metrics", "private_metric_payload", "private_metrics_fixture"] {
             assert!(!diagnostic.contains(secret));

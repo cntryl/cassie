@@ -539,6 +539,10 @@ pub(super) fn native_value_with_date_literals<'a>(
             date_literals,
         )?)?
         .map_or(Cell::Null, |value| Cell::Boolean(!value))),
+        Expr::IntegerNegate { expr, width } => super::native_scalar::integer_negate(
+            *width,
+            native_value_with_date_literals(batch, lane, expr, params, date_literals)?,
+        ),
         Expr::Binary {
             left,
             op: op @ (BinaryOp::And | BinaryOp::Or),

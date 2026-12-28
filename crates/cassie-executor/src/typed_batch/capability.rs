@@ -52,6 +52,12 @@ pub fn expression<A>(
         Expr::IsNull { expr, .. } | Expr::TruthTest { expr, .. } | Expr::Not { expr } => {
             expression(expr, schema, params)
         }
+        Expr::IntegerNegate { expr, .. }
+            if integer_type(expr, schema, params)
+                && expression(expr, schema, params) == Capability::NativeTyped =>
+        {
+            Capability::NativeTyped
+        }
         Expr::Binary { left, op, right } => {
             if is_comparison(op) && date_cast_comparison(left, right, schema) {
                 return Capability::NativeTyped;
@@ -170,6 +176,7 @@ fn operand_type<A>(
             .find(|(column, _)| column == name)
             .map(|(_, data_type)| data_type.clone()),
         Expr::IntegerLiteral(_) => Some(DataType::BigInt),
+        Expr::IntegerNegate { width, .. } => Some(integer_width_type(*width)),
         Expr::Binary {
             op: BinaryOp::Integer { width, .. },
             ..

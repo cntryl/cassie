@@ -22,6 +22,17 @@ static THRESHOLD: OnceLock<Option<Duration>> = OnceLock::new();
 static DURATION: OnceLock<Histogram<f64>> = OnceLock::new();
 static CROSSINGS: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(test)]
+pub(crate) use tests::{test_clock, TestReceipt};
+
+fn threshold() -> Option<Duration> {
+    #[cfg(test)]
+    if let Some((threshold, _)) = tests::policy() {
+        return Some(threshold);
+    }
+    THRESHOLD.get().copied().flatten()
+}
+
 /// Installs the server process policy. Absence disables observation.
 ///
 /// # Errors
@@ -133,7 +144,7 @@ impl ScanSummary {
 
 impl SlowStatement {
     pub(crate) fn start(operation: &'static str) -> Option<Self> {
-        THRESHOLD.get().copied().flatten().map(|_| Self {
+        threshold().map(|_| Self {
             elapsed: StatementElapsed::new(Instant::now()),
             operation,
             status: None,
@@ -142,7 +153,7 @@ impl SlowStatement {
     }
 
     pub(crate) fn enabled() -> bool {
-        THRESHOLD.get().copied().flatten().is_some()
+        threshold().is_some()
     }
 
     pub(crate) fn record_scan(&mut self, controls: &QueryExecutionControls, returned_rows: usize) {
@@ -174,6 +185,8 @@ impl SlowStatement {
 
     pub(crate) fn finish(self, statement: &Span) {
         let elapsed = self.elapsed.elapsed(Instant::now());
+        #[cfg(test)]
+        let elapsed = tests::policy().map_or(elapsed, |(_, elapsed)| elapsed);
         let millis = elapsed.as_secs_f64() * 1_000.0;
         if let Some(instrument) = DURATION.get() {
             instrument.record(millis, &[]);
@@ -181,11 +194,9 @@ impl SlowStatement {
         let context = statement.context();
         let original = context.span();
         let span_context = original.span_context();
-        let crossing = classification(
-            THRESHOLD.get().copied().flatten(),
-            elapsed,
-            span_context.is_sampled(),
-        );
+        #[cfg(test)]
+        tests::completed(span_context, millis);
+        let crossing = classification(threshold(), elapsed, span_context.is_sampled());
         if crossing == Crossing::None {
             return;
         }

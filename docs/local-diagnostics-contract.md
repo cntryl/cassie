@@ -158,9 +158,13 @@ independently of trace sampling. Sampled statements receive a
 receive a single independently sampled `cassie.pgwire.slow_statement` root
 linked to the original context. The original trace retains its sampling
 decision. Both paths omit SQL, parameters, object names and row values. When
-a fitted Simple Query SELECT reports observed source work, the diagnostic
-includes its read and memory summary. Slow observation is disabled when the
-variable is absent. The existing bounded exporter can drop spans under pressure.
+a fitted Simple Query SELECT reports observed source work, both the event
+and the linked root include the six source, returned-row and memory attributes
+listed below. Both carry `db.system.name`, the available operation,
+`cassie.query.duration_ms` and the SQLSTATE when the statement reports one.
+The root links to the unsampled server statement's context. Slow observation
+is disabled when the variable is absent. The bounded exporter can drop spans
+under pressure.
 
 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and
 `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` override the shared endpoint for their
@@ -271,19 +275,19 @@ portal close and rollback retire the attached context. Cassie leaves SQL text,
 parameter values and the carrier out of the export.
 
 The `pgwire.response.write` child span covers the write of an already encoded
-statement terminal frame and that write's immediate flush. It covers
-`CommandComplete` for Simple Query and Execute, plus `PortalSuspended` and
-`EmptyQueryResponse` for Execute. The span uses the existing statement trace
-and reports an error status on a failed write or flush. The child omits
-statement or response data. Earlier data rows, error-response handling,
-connection-level Flush and Sync, and `ReadyForQuery` are outside this phase.
+statement terminal frame to the response writer. It covers `CommandComplete`
+for Simple Query and Execute, plus `PortalSuspended` and `EmptyQueryResponse`
+for Execute. The span uses the existing statement trace and reports an error
+status on a failed write. The child omits statement or response data. Earlier
+data rows, error-response handling, later buffer flushes, connection-level
+Flush and Sync, and `ReadyForQuery` are outside this phase.
 
 Use the platform log pipeline to collect container output or route logs to a
 Collector with an appropriate log receiver. `GET /metrics` continues to return
 authenticated JSON.
 
-The OTLP metrics reader observes five series from the live runtime every
-60 seconds. These points have no attributes.
+The OTLP metrics reader collects the following instruments every 60 seconds.
+These points have no attributes.
 
 Traces and metrics share one resource:
 
@@ -309,6 +313,8 @@ docker build --build-arg CASSIE_BUILD_REVISION="$(git rev-parse HEAD)" .
 | `cassie.query.accounted_memory` | Gauge | Bytes in the runtime's current query memory observation |
 | `cassie.query.admission_rejections` | Cumulative counter | Query-worker admission rejections |
 | `cassie.query.memory_budget_rejections` | Cumulative counter | Terminal typed memory refusals at the covered heap decode boundary |
+| `cassie.pgwire.observed_statement.duration` | Histogram (ms) | Elapsed duration for statements observed with the slow threshold enabled, including those below it |
+| `cassie.pgwire.slow_statements` | Cumulative counter | Completed observations meeting or exceeding the configured threshold |
 
 The memory-refusal counter initially covers reservations to decode heap rows
 for plain unordered Simple Query reads of a resolved base heap table. It

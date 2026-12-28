@@ -43,3 +43,75 @@ fn should_exclude_following_work_before_finishing_a_held_statement() {
     assert_eq!(superseded, Duration::from_millis(3));
     assert_eq!(committed, Duration::from_millis(51));
 }
+
+// The wire fixture runs on one current-thread executor. Other tests and
+// worker threads retain their normal threshold and clock.
+pub(crate) struct TestReceipt {
+    pub(crate) trace_id: [u8; 16],
+    pub(crate) span_id: [u8; 8],
+    pub(crate) millis: f64,
+}
+
+struct Policy {
+    threshold: Duration,
+    elapsed: Duration,
+    receipt: Option<TestReceipt>,
+}
+
+std::thread_local! {
+    static POLICY: std::cell::RefCell<Option<Policy>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) struct TestClock;
+
+impl TestClock {
+    pub(crate) fn receipt(self) -> TestReceipt {
+        POLICY.with_borrow_mut(|state| {
+            state
+                .as_mut()
+                .expect("active test clock")
+                .receipt
+                .take()
+                .expect("statement completion")
+        })
+    }
+}
+
+impl Drop for TestClock {
+    fn drop(&mut self) {
+        POLICY.with_borrow_mut(|state| *state = None);
+    }
+}
+
+pub(crate) fn test_clock(threshold: Duration, elapsed: Duration) -> TestClock {
+    POLICY.with_borrow_mut(|state| {
+        assert!(state.is_none());
+        *state = Some(Policy {
+            threshold,
+            elapsed,
+            receipt: None,
+        });
+    });
+    TestClock
+}
+
+pub(super) fn policy() -> Option<(Duration, Duration)> {
+    POLICY.with_borrow(|state| {
+        state
+            .as_ref()
+            .map(|policy| (policy.threshold, policy.elapsed))
+    })
+}
+
+pub(super) fn completed(context: &opentelemetry::trace::SpanContext, millis: f64) {
+    POLICY.with_borrow_mut(|state| {
+        if let Some(policy) = state {
+            assert!(policy.receipt.is_none(), "duplicate statement completion");
+            policy.receipt = Some(TestReceipt {
+                trace_id: context.trace_id().to_bytes(),
+                span_id: context.span_id().to_bytes(),
+                millis,
+            });
+        }
+    });
+}

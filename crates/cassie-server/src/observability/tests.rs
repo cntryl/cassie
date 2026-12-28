@@ -90,66 +90,20 @@ fn should_keep_otel_only_spans_disabled_under_the_normal_log_subscriber() {
     assert!(!normal_disabled);
 }
 
+use super::trace_export::{collector::received_so_far, export_traces};
 use cassie::shutdown::Shutdown;
 use opentelemetry_proto::tonic::{
-    collector::trace::v1::{
-        trace_service_server::{TraceService, TraceServiceServer},
-        ExportTraceServiceRequest, ExportTraceServiceResponse,
-    },
     common::v1::any_value::Value as AttributeValue,
     trace::v1::{status::StatusCode, Span},
 };
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio_postgres::error::SqlState;
-use tokio_stream::wrappers::TcpListenerStream;
-use tonic::{Request, Response, Status};
 
 const CLIENT_TRACEPARENT: &str = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
 const CLIENT_TRACE_ID: [u8; 16] = 0x0af7_6519_16cd_43dd_8448_eb21_1c80_319c_u128.to_be_bytes();
 const CLIENT_SPAN_ID: [u8; 8] = 0xb7ad_6b71_6920_3331_u64.to_be_bytes();
 const IGNORED_TRACEPARENT: &str = "00-50731188d1d29b09c0ad2da22cbd55a8-00f067aa0ba902b7-01";
-
-/// Spans the current collector has received, readable while a run continues.
-static RECEIVED: Mutex<Vec<Span>> = Mutex::new(Vec::new());
-
-fn received_so_far() -> Vec<Span> {
-    RECEIVED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-}
-
-fn received_so_far_reset() {
-    RECEIVED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clear();
-}
-
-#[derive(Clone)]
-struct Recorder;
-
-#[tonic::async_trait]
-impl TraceService for Recorder {
-    async fn export(
-        &self,
-        request: Request<ExportTraceServiceRequest>,
-    ) -> Result<Response<ExportTraceServiceResponse>, Status> {
-        RECEIVED
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .extend(
-                request
-                    .into_inner()
-                    .resource_spans
-                    .into_iter()
-                    .flat_map(|resource| resource.scope_spans)
-                    .flat_map(|scope| scope.spans),
-            );
-        Ok(Response::new(ExportTraceServiceResponse::default()))
-    }
-}
 
 #[test]
 fn should_export_only_allowlisted_transport_trace_data() {
@@ -297,45 +251,6 @@ fn assert_statement_attributes(span: &Span, operation: &str, sqlstate: Option<&s
 /// census assertions count statements only.
 async fn export_transport_traces<T>(run: impl std::future::Future<Output = T>) -> (Vec<Span>, T) {
     export_traces(1.0, false, run).await
-}
-
-async fn export_traces<T>(
-    sample_ratio: f64,
-    storage_spans: bool,
-    run: impl std::future::Future<Output = T>,
-) -> (Vec<Span>, T) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
-    received_so_far_reset();
-    let collector = tokio::spawn(
-        tonic::transport::Server::builder()
-            .add_service(TraceServiceServer::new(Recorder))
-            .serve_with_incoming(TcpListenerStream::new(listener)),
-    );
-    let provider = build_provider(&TraceConfig {
-        endpoint,
-        sample_ratio,
-        storage_spans,
-    })
-    .unwrap();
-    let subscriber = tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_writer(std::io::sink)
-                .with_filter(log_filter()),
-        )
-        .with(trace_layer(provider.tracer("cassie-test"), storage_spans));
-    // The current-thread runtime keeps the transport tasks under this subscriber.
-    let _subscriber = tracing::subscriber::set_default(subscriber);
-
-    let receipt = run.await;
-    tokio::task::spawn_blocking(move || provider.shutdown_with_timeout(SHUTDOWN_TIMEOUT))
-        .await
-        .unwrap()
-        .unwrap();
-    collector.abort();
-    let spans = received_so_far();
-    (spans, receipt)
 }
 
 async fn drive_database_transports() -> [SqlState; 3] {

@@ -864,3 +864,31 @@ fn should_stop_unnest_join_reads_given_a_limit_when_the_first_key_matches() {
     assert_eq!(decoded, 0);
     assert_eq!(index_rows(&cassie) - before, 1);
 }
+
+/// Refs #2042.
+#[test]
+fn should_stop_unindexed_unnest_join_given_bound_keys_when_one_row_is_requested() {
+    // Arrange
+    let cassie = fixture();
+    let session = cassie.create_session("tester", None);
+    for sql in [
+        "CREATE TABLE demand (id INTEGER)",
+        "INSERT INTO demand VALUES (2), (2), (2)",
+    ] {
+        cassie
+            .execute_sql(&session, sql, vec![])
+            .expect("join fixture");
+    }
+    let keys = crate::types::SqlArray::from_elements(vec![Value::Int64(2), Value::Int64(3)])
+        .expect("bound array");
+    let sql = "SELECT t.id FROM unnest($1::bigint[]) k(id) JOIN demand t ON t.id = k.id LIMIT 1";
+
+    // Act
+    let (result, generated, decoded) = super::source_set_function::probe::run_all(None, || {
+        cassie.execute_sql(&session, sql, vec![Value::Array(keys)])
+    });
+
+    // Assert
+    assert_eq!(result.expect("first hit").rows(), &[vec![Value::Int64(2)]]);
+    assert_eq!((generated, decoded), (1, 1));
+}

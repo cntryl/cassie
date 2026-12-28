@@ -95,6 +95,15 @@ fn varint_len(value: usize) -> usize {
 
 /// Bound the expanded posting allocation before decoding prefix-compressed IDs.
 pub(super) fn posting_decode_bytes(bytes: &[u8]) -> Result<usize, CassieError> {
+    if bytes.len() > MAX_POSTING_BLOCK_BYTES {
+        return Err(CassieError::Parse(
+            "oversized fulltext posting block".into(),
+        ));
+    }
+    // A reconstructed ID cannot exceed the sum of encoded suffix lengths.
+    // Track UTF-8 continuation bytes in the previous ID without decoding or
+    // allocating it. Earlier prefix bits survive each append.
+    let mut continuations = [0_u8; MAX_POSTING_BLOCK_BYTES / 8];
     let mut cursor = Cursor::new(bytes);
     cursor.expect(POSTINGS_MAGIC)?;
     let count = cursor.read_usize()?;
@@ -105,14 +114,25 @@ pub(super) fn posting_decode_bytes(bytes: &[u8]) -> Result<usize, CassieError> {
     let mut max_id = 0;
     for _ in 0..count {
         let common = cursor.read_usize()?;
-        if common > previous {
+        if common > previous
+            || (common < previous && continuations[common / 8] & (1 << (common % 8)) != 0)
+        {
             return Err(CassieError::Parse(
                 "invalid fulltext posting prefix length".into(),
             ));
         }
-        previous = common
-            .checked_add(cursor.read_bytes()?.len())
-            .ok_or_else(accounting_overflow)?;
+        let suffix = cursor.read_bytes()?;
+        std::str::from_utf8(suffix)
+            .map_err(|_| CassieError::Parse("invalid UTF-8 in fulltext posting ID".into()))?;
+        for (index, byte) in (common..).zip(suffix.iter().copied()) {
+            let mask = 1 << (index % 8);
+            if byte & 0xc0 == 0x80 {
+                continuations[index / 8] |= mask;
+            } else {
+                continuations[index / 8] &= !mask;
+            }
+        }
+        previous = common + suffix.len();
         cursor.read_usize()?;
         allocation = allocation
             .checked_add(previous)
@@ -199,10 +219,10 @@ pub(super) fn document_stat_decode_bytes(bytes: &[u8]) -> Result<usize, CassieEr
         ));
     }
     for _ in 0..terms {
-        let (term, count) = read_document_term(&mut cursor)?;
+        let (_, count) = read_document_term(&mut cursor)?;
         let mut previous = None;
         for _ in 0..count {
-            previous = Some(read_document_position(&mut cursor, term, previous)?);
+            previous = Some(read_document_position(&mut cursor, previous)?);
         }
     }
     cursor.finish()?;
@@ -233,7 +253,7 @@ pub(super) fn decode_document_stats(
         let mut positions = Vec::with_capacity(position_count);
         let mut previous = None;
         for _ in 0..position_count {
-            let position = read_document_position(&mut cursor, term, previous)?;
+            let position = read_document_position(&mut cursor, previous)?;
             positions.push(position);
             previous = Some(position);
         }
@@ -255,22 +275,21 @@ pub(super) fn decode_document_stats(
 
 fn read_document_term<'a>(cursor: &mut Cursor<'a>) -> Result<(&'a str, usize), CassieError> {
     let term = std::str::from_utf8(cursor.read_bytes()?)
-        .map_err(|error| CassieError::Parse(format!("invalid document term: {error}")))?;
+        .map_err(|_| CassieError::Parse("invalid UTF-8 in fulltext document term".into()))?;
     let count = cursor.read_usize()?;
     if count == 0 || count > cursor.remaining() {
-        return Err(CassieError::Parse(format!(
-            "invalid position count for document term '{term}'"
-        )));
+        return Err(CassieError::Parse(
+            "invalid fulltext document position count".into(),
+        ));
     }
     Ok((term, count))
 }
 
 fn read_document_position(
     cursor: &mut Cursor<'_>,
-    term: &str,
     previous: Option<u32>,
 ) -> Result<u32, CassieError> {
-    let invalid = || CassieError::Parse(format!("document position out of range for '{term}'"));
+    let invalid = || CassieError::Parse("fulltext document position out of range".into());
     let encoded = u32::try_from(cursor.read_varint()?).map_err(|_| invalid())?;
     match previous {
         None => Ok(encoded),

@@ -1,3 +1,47 @@
+/// Refs #1864, #1851
+#[test]
+fn should_capture_each_typed_plan_phase_with_its_request_outcome() {
+    use super::{capture_typed_work, CaptureData};
+    use serde_json::json;
+
+    // Arrange
+    fn record(phase: &str, outcome: &str, count: u64) {
+        tracing::trace!(
+            target: "cassie::typed_profile",
+            event = "typed_plan_work",
+            phase,
+            outcome,
+            elapsed_ns = 5_000_000_000_u64,
+            count,
+            retained_bytes = 8192_u64,
+        );
+    }
+
+    // Act
+    let ((), CaptureData { events, omitted }) = capture_typed_work(|| {
+        record("prepare", "built", 1);
+        record("index", "declined", 0);
+        std::thread::spawn(|| record("execute", "worker", 5))
+            .join()
+            .expect("worker");
+        record("execute", "fallback", 1);
+    });
+
+    // Assert
+    assert_eq!(
+        events,
+        [
+            json!({"event":"typed_plan_work", "phase":"prepare", "outcome":"built",
+                "elapsed_ns":5_000_000_000_u64, "count":1, "retained_bytes":8192}),
+            json!({"event":"typed_plan_work", "phase":"index", "outcome":"declined",
+                "elapsed_ns":5_000_000_000_u64, "count":0, "retained_bytes":8192}),
+            json!({"event":"typed_plan_work", "phase":"execute", "outcome":"fallback",
+                "elapsed_ns":5_000_000_000_u64, "count":1, "retained_bytes":8192}),
+        ]
+    );
+    assert_eq!(omitted, 0);
+}
+
 #[test]
 fn should_capture_only_typed_work_on_the_request_thread() {
     use super::{capture_typed_work, CaptureData};

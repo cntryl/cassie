@@ -49,13 +49,13 @@ fn tiny() -> Workload {
     .expect("tiny application fixture")
 }
 
+/// Refs #1864, #1851
 #[test]
 fn should_separate_the_checked_request_from_the_planned_sql() {
     // Arrange
     let workload = tiny();
     let db = Database::seed(&workload, "memory", 16 * 1024 * 1024);
     let query = &workload.queries[0];
-    query.verify(&db.execute(&query.sql)).expect("warm answer");
     let before = db.cassie.runtime().snapshot().query.count;
 
     // Act
@@ -63,19 +63,18 @@ fn should_separate_the_checked_request_from_the_planned_sql() {
 
     // Assert
     assert_eq!(receipt["event"], "query_observation");
-    assert_eq!(receipt["execution"]["verified_rows"], 2);
-    assert_eq!(
-        receipt["execution"]["work"]["execution_result_cache"]["hits"],
-        0
-    );
-    assert_eq!(
-        receipt["execution"]["work"]["query_memory"]["after_drop_bytes"],
-        0
-    );
+    for phase in ["first_execution", "execution"] {
+        let execution = &receipt[phase];
+        assert_eq!(execution["verified_rows"], 2);
+        assert_eq!(execution["work"]["query"]["count"], 1);
+        assert_eq!(execution["work"]["execution_result_cache"]["hits"], 0);
+        assert_eq!(execution["work"]["query_memory"]["after_drop_bytes"], 0);
+        assert_eq!(execution["typed_profile"]["omitted_events"], 0);
+    }
     assert_eq!(receipt["planned"]["source"], "EXPLAIN");
     assert!(receipt["planned"]["plan"]["summary"]["access_path"].is_string());
     assert!(receipt["planned"]["plan"]["analyze"].is_null());
-    assert_eq!(db.cassie.runtime().snapshot().query.count - before, 2);
+    assert_eq!(db.cassie.runtime().snapshot().query.count - before, 3);
     assert!(receipt.get("samples_ns").is_none());
 }
 

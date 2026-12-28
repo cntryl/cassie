@@ -758,3 +758,63 @@ fn should_recheck_row_types_given_direct_boolean_operands_when_scanning_rows() {
     assert!(valid.expect("boolean"));
     assert!(invalid.is_err());
 }
+
+/// Refs #2055.
+#[test]
+fn should_isolate_filter_decisions_given_mixed_predicates_when_bindings_change() {
+    // Arrange
+    let expression =
+        crate::sql::parser::parse_expression("(id = 0 OR id = $1) AND (id IN (0, $1) OR FALSE)")
+            .expect("mixed predicate");
+    let functions = HashMap::new();
+    let row = BatchRow::new(vec![("id".into(), Value::Int64(1))]);
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        &crate::config::CassieRuntimeLimits::default(),
+        std::time::Instant::now(),
+    );
+
+    // Act
+    let mut results = Vec::new();
+    for bound in [1, 2] {
+        let params = [Value::Int64(bound)];
+        let filter = ControlledFilter::new(&expression, &params, None, &functions, None, &controls);
+        let first = filter.matches(&row).expect("initial match");
+        constants::take_constant_visits();
+        let repeated = filter.matches_at(&row, 1).expect("repeated match");
+        results.push((first, repeated, constants::take_constant_visits()));
+    }
+
+    // Assert
+    assert_eq!(results, [(true, true, 0), (false, false, 0)]);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+/// Refs #2055.
+#[test]
+fn should_release_logical_scratch_given_insufficient_budget_when_scanning_rows() {
+    // Arrange
+    let expression = crate::sql::parser::parse_expression("id = 1 AND (id = 1 OR id = 2)")
+        .expect("mixed predicate");
+    let functions = HashMap::new();
+    let row = BatchRow::new(vec![("id".into(), Value::Int64(1))]);
+    let controls = cassie_runtime::controls::QueryExecutionControls::from_limits(
+        &crate::config::CassieRuntimeLimits {
+            query_memory_budget_bytes: 1,
+            ..crate::config::CassieRuntimeLimits::default()
+        },
+        std::time::Instant::now(),
+    );
+    let filter = ControlledFilter::new(&expression, &[], None, &functions, None, &controls);
+
+    // Act
+    let result = filter
+        .matches(&row)
+        .map_err(cassie_runtime::CassieError::from);
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(cassie_runtime::CassieError::ResourceLimit(_))
+    ));
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

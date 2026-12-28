@@ -61,6 +61,7 @@ fn assert_summary(attributes: &[KeyValue], elapsed_ms: f64) {
             "cassie.query.source_storage",
             "cassie.query.worker_ms",
             "db.operation.name",
+            "db.query.summary",
             "db.response.returned_rows",
             "db.system.name",
         ]
@@ -81,6 +82,7 @@ fn assert_summary(attributes: &[KeyValue], elapsed_ms: f64) {
     for (name, expected) in [
         ("db.system.name", "cassie"),
         ("db.operation.name", "SELECT"),
+        ("db.query.summary", "SELECT"),
         ("cassie.query.source_path", "collection_scan"),
         ("cassie.query.source_storage", "row"),
     ] {
@@ -349,6 +351,10 @@ fn should_link_only_the_fresh_prepared_scan_given_unsampled_execute() {
             panic!("one linked root");
         };
         assert_eq!(root.name, slow_statement::ROOT_NAME);
+        assert_eq!(
+            attribute(&root.attributes, "db.query.summary"),
+            &Value::StringValue("SELECT".to_owned())
+        );
         assert_eq!(root.links.len(), 1);
         assert_eq!(root.links[0].trace_id, receipt.trace_id);
         assert_eq!(root.links[0].span_id, receipt.span_id);

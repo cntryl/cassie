@@ -329,6 +329,9 @@ impl SlowStatement {
             if let Some(status) = self.status {
                 attributes.push(KeyValue::new("db.response.status_code", status));
             }
+            if self.operation == "SELECT" {
+                attributes.push(KeyValue::new("db.query.summary", self.operation));
+            }
             attributes.extend(self.phases());
             if let Some(scan) = &self.scan {
                 attributes.extend(scan.attributes());
@@ -346,6 +349,9 @@ impl SlowStatement {
                 cassie.query.duration_ms = millis,
             );
             root.add_link(span_context.clone());
+            if self.operation == "SELECT" {
+                root.set_attribute("db.query.summary", self.operation);
+            }
             if let Some(status) = self.status {
                 root.record("db.response.status_code", status);
             }

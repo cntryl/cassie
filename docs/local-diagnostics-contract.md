@@ -295,7 +295,8 @@ sampled statement contains the operation. Setting `CASSIE_OTEL_TABLE_NAMES=true`
 adds the single plain collection name from a direct SELECT. Names are
 disabled by default. Aliases, delimited names, expressions and compound
 sources do not contribute names. The summary never includes SQL, literals,
-parameters or row data. Slow events, linked roots and metrics omit names.
+parameters or row data. Slow SELECT events and linked roots carry the operation-only summary.
+Slow events, linked roots and metrics omit names.
 
 The locked Midge adapter lacks the retained commit-context link needed for
 late cloud uploads. The server installs the enabled OTLP meter provider before

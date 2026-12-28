@@ -537,3 +537,54 @@ fn should_decode_rows_of_every_schema_version_like_the_document_cursor() {
         }
     }
 }
+
+/// Refs #1870.
+#[test]
+fn should_reject_malformed_directories_before_publishing_lanes() {
+    use crate::adapter::{CassieError, StorageFamily};
+    use crate::StorageCodecError;
+
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let midge = fixture();
+    let schema = midge.row_schema(TABLE).expect("row schema");
+    let raw = crate::row_blob::encode_row(
+        &schema,
+        &json!({"day": 2, "qty": 20, "note": "outside the projection"}),
+    )
+    .expect("encode row");
+    let directory = 4 + 1 + 4 + 4 + 4 + 2 * schema.fields.len().div_ceil(8) + 4;
+    let mut duplicate = raw.clone();
+    duplicate.copy_within(directory..directory + 4, directory + 2 * 13);
+    let mut trailing = raw;
+    trailing.push(0);
+    let owner = TestRequest::default();
+    let request = owner.context();
+
+    // Act
+    for damaged in [duplicate, trailing] {
+        midge
+            .raw_put(
+                StorageFamily::Data,
+                &Midge::row_key(schema.relation_id, "a"),
+                &damaged,
+            )
+            .expect("store invalid row");
+        let mut documents = cursor(&midge, &["day", "qty"]);
+        let mut lanes = cursor(&midge, &["day", "qty"]);
+        let direct = documents.try_next_typed_documents(&midge, 1, &request);
+        let page = lanes.try_next_lanes(&midge, 1, &request);
+        let fallback = lanes.try_next_typed_documents(&midge, 1, &request);
+
+        // Assert
+        assert!(page.expect("leave invalid row for fallback").is_none());
+        let Err(CassieError::Codec(StorageCodecError::InvalidEncoding(expected))) = direct else {
+            panic!("document reader must reject malformed framing");
+        };
+        let Err(CassieError::Codec(StorageCodecError::InvalidEncoding(actual))) = fallback else {
+            panic!("fallback must reject the same row");
+        };
+        assert_eq!(actual, expected);
+    }
+    assert_eq!(owner.current_query_memory_bytes(), 0);
+}

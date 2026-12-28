@@ -934,3 +934,35 @@ fn should_attest_operator_work_only_after_an_ordered_join_runs() {
     );
     assert!(!fallback.contains("observed_operator_work="), "{fallback}");
 }
+
+/// Refs #1869.
+#[test]
+fn should_report_staged_aggregate_work_only_for_the_current_request() {
+    // Arrange
+    let fixture = observed_reads();
+    let sql = "SELECT SUM(n), COUNT(*) FROM observed";
+    let explain = format!("EXPLAIN ANALYZE {sql}");
+    fixture.execute("BEGIN").unwrap();
+    fixture
+        .execute("INSERT INTO observed VALUES (4, 14)")
+        .unwrap();
+
+    // Act
+    let staged = structured_explain(&fixture, &explain);
+    let staged_rows = fixture.rows(sql);
+    fixture.execute("ROLLBACK").unwrap();
+    let current = structured_explain(&fixture, &explain);
+    let current_rows = fixture.rows(sql);
+
+    // Assert
+    assert_eq!(staged_rows, [vec![Value::Int64(31), Value::Int64(4)]]);
+    assert_eq!(current_rows, [vec![Value::Int64(17), Value::Int64(3)]]);
+    assert_source_read(&staged, "collection_scan", 4);
+    assert_source_read(&current, "collection_scan", 3);
+    for plan in [staged, current] {
+        let typed = &plan["analyze"]["typed_aggregate"];
+        assert_eq!(typed["attempts"], 1, "{plan}");
+        assert_eq!(typed["completions"], 1, "{plan}");
+        assert_eq!(typed["declines"], 0, "{plan}");
+    }
+}

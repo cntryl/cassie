@@ -451,3 +451,44 @@ fn should_scan_a_dimension_that_exceeds_the_finished_input_cap() {
         0
     );
 }
+
+/// Refs #1875.
+#[test]
+fn should_reuse_finished_dimension_bytes_without_a_duplicate_lane_fill() {
+    // Arrange
+    let fixture = star_fixture(64 * 1024 * 1024);
+    let before = fixture.cassie.metrics();
+    let first = star_read(&fixture, STAR);
+    let initial = fixture.cassie.metrics();
+    let second = star_read(&fixture, STAR);
+    let warmed = fixture.cassie.metrics();
+
+    // Act
+    let third = star_read(&fixture, STAR);
+    let after = fixture.cassie.metrics();
+
+    // Assert
+    assert_eq!(first.0, second.0);
+    assert_eq!(second.0, third.0);
+    assert_eq!((first.2, second.2, third.2), (10, 0, 0));
+    let fills =
+        |metrics: &serde_json::Value| metrics["storage"]["lane_cache"]["fills"].as_u64().unwrap();
+    assert_eq!(fills(&initial), fills(&before));
+    assert_eq!(
+        fills(&warmed),
+        fills(&initial) + 1,
+        "only the fact scan fills lanes"
+    );
+    let resident = &initial["finished_inputs"]["retained_bytes"];
+    assert!(resident.as_u64().unwrap() > 0);
+    assert_eq!(warmed["finished_inputs"]["retained_bytes"], *resident);
+    assert_eq!(after["finished_inputs"]["retained_bytes"], *resident);
+    assert_eq!(
+        after["finished_inputs"]["hits"].as_u64().unwrap(),
+        initial["finished_inputs"]["hits"].as_u64().unwrap() + 2
+    );
+    assert_eq!(
+        after["storage"]["lane_cache"]["fills"],
+        warmed["storage"]["lane_cache"]["fills"]
+    );
+}

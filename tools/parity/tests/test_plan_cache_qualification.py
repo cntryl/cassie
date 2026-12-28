@@ -14,12 +14,42 @@ from tools.parity import plan_cache_qualification as probe
 
 
 class PlanCacheQualificationTests(TestCase):
+    @staticmethod
+    def counters(hits=10, entries=6):
+        return {
+            "plan_cache": {"hits": hits, "misses": 2, "entries": entries},
+            "query_cache": {"l1_hits": hits, "l1_misses": 2, "l2_hits": 0,
+                            "l2_misses": 2, "candidate_promotions": 1},
+            "execution_result_cache": {"hits": 0},
+        }
+
+    def test_rejects_incomplete_metrics_and_result_cache_hits(self):
+        missing = self.counters()
+        del missing["query_cache"]["candidate_promotions"]
+        with self.assertRaisesRegex(RuntimeError, "missing"):
+            probe.snapshot(lambda: missing)
+        cached = self.counters()
+        cached["execution_result_cache"]["hits"] = 1
+        with self.assertRaisesRegex(RuntimeError, "result cache"):
+            probe.snapshot(lambda: cached)
+
+    def test_preserves_completed_reads_when_the_metrics_endpoint_fails(self):
+        reader, writer = Mock(), Mock()
+        reader.fetchall.return_value = [(1, "user-000001")]
+        writer.fetchall.return_value = [(2, "active")]
+        metrics = Mock(side_effect=[self.counters(), self.counters(11), RuntimeError("metrics unavailable")])
+        report = probe.run_cycles(reader, writer, (probe.queries()[0],), 1, metrics)
+        self.assertFalse(report["pass"])
+        self.assertEqual(report["cycles"][0]["reads"][0]["cache_delta"]["plan_cache.hits"], 1)
+        self.assertEqual(report["cycles"][0]["status"], "metrics_error")
+        self.assertEqual(report["cycles"][0]["failed_read_position"], 2)
+
     def test_uses_authenticated_metrics_for_the_same_disposable_server(self):
         server = probe.Server("cassie", 5432, "test-password", 8080)
         login = MagicMock()
         login.headers.get_all.return_value = ["cassie_session=test-session; HttpOnly"]
         login.__enter__.return_value = login
-        metrics = BytesIO(b'{"plan_cache":{"hits":11,"misses":2,"entries":2},"query_cache":{"candidate_promotions":1}}')
+        metrics = BytesIO(json.dumps(self.counters(11, 2)).encode())
         with patch.object(probe.METRICS_OPENER, "open", side_effect=[login, metrics]) as transport:
             read = probe.metrics_reader(server)
             result = probe.snapshot(read)
@@ -35,10 +65,11 @@ class PlanCacheQualificationTests(TestCase):
         reader = Mock()
         reader.fetchall.return_value = [(1, "user-000001")]
         query = probe.queries()[0]
-        before = {"plan_cache": {"hits": 10, "misses": 2, "entries": 6}}
-        after = {"plan_cache": {"hits": 11, "misses": 2, "entries": 5}}
+        before = self.counters()
+        after = self.counters(11, 5)
         result = probe.read_once(reader, query, Mock(side_effect=[before, after]))
-        self.assertEqual(result["cache_delta"], {"plan_cache.hits": 1, "plan_cache.misses": 0})
+        self.assertEqual(result["cache_delta"]["plan_cache.hits"], 1)
+        self.assertEqual(result["cache_delta"]["plan_cache.misses"], 0)
         self.assertEqual(result["cache_entries"], {"before": 6, "after": 5})
         with self.assertRaisesRegex(RuntimeError, "counter"):
             probe.read_once(reader, query, Mock(side_effect=[after, before]))

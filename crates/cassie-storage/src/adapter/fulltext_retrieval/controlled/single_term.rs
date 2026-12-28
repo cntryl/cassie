@@ -92,7 +92,7 @@ impl Midge {
         record_controlled_read(self, controls)?;
         let _term_memory = controls.reserve(
             key.len()
-                .saturating_add(raw.as_ref().map_or(0, |raw| raw.len()))
+                .saturating_add(raw.as_ref().map_or(0, bytes::Bytes::len))
                 .saturating_add(super::retained_string_bytes(term)),
         )?;
         let record = raw

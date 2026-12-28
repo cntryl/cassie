@@ -57,6 +57,9 @@ mod role_object_grants;
 #[cfg(feature = "scratch-held-write-test-hooks")]
 #[doc(hidden)]
 pub mod scratch_io_test;
+#[cfg(any(test, feature = "sqrzl-scratch-probe"))]
+#[path = "ordered_scratch_tests/transport.rs"]
+mod scratch_transport;
 pub use publication::{AdapterCommitError, RepeatableHistoryMemoryStatus, RetainedRowHistory};
 mod raw_ops;
 #[doc(hidden)]

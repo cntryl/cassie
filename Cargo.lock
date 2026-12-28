@@ -1125,6 +1125,7 @@ dependencies = [
  "cntryl-lexkey",
  "cntryl-midge",
  "cntryl-midge-core",
+ "cntryl-midge-storage",
  "foldhash",
  "lz4_flex",
  "parking_lot 0.13.0",

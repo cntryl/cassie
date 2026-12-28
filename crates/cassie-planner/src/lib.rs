@@ -269,6 +269,12 @@ impl<'a, A> Walk<'a, A> {
         Ok(())
     }
     fn expr(&mut self, expr: &'a Expr<A>, depth: usize) -> Result<(), CassieError> {
+        // A FROM-only statistics walk has no CTE dependencies to discover
+        // in expressions without a visible definition. Keep ordinary filters
+        // out of the CTE depth limit, as in used() for an empty WITH list.
+        if self.collections.is_some() && self.scopes.iter().all(|scope| scope.ctes.is_empty()) {
+            return self.controls.check_interruption();
+        }
         self.check(depth)?;
         if let Expr::Exists(statement) = expr {
             return self.statement(statement, depth + 1);

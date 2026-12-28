@@ -104,7 +104,7 @@ impl ObservedHashDebt {
         &self,
         tx: &mut HashStageTransaction,
         collection: &str,
-        stale: bool,
+        keep_stale_marker: bool,
         coalesce: bool,
     ) -> Result<HashDebtCleanup, CassieError> {
         let key = Midge::maintenance_debt_key(collection, PROJECTION_HASH_ARTIFACT);
@@ -114,7 +114,7 @@ impl ObservedHashDebt {
         let Some(marker) = &self.marker else {
             return Ok(HashDebtCleanup::Unmatched);
         };
-        if stale && (!coalesce || !marker.overlapping) {
+        if keep_stale_marker && (!coalesce || !marker.overlapping) {
             // A primary arriving before the separate clear starts from this
             // published count. Its own delta must not include the old one.
             let consumed = PendingHashDebt {

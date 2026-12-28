@@ -47,7 +47,10 @@ pub(super) enum HashPublication<'a> {
         root: &'a RootHashRecord,
         changes: &'a HashChanges<'a>,
     },
-    Stale(u64),
+    Stale {
+        row_count: u64,
+        retire_against_count: Option<u64>,
+    },
 }
 
 impl Midge {
@@ -160,7 +163,7 @@ impl Midge {
         if !tx.publishes_natively() {
             return Ok(None);
         }
-        let stale = matches!(publication, HashPublication::Stale(_));
+        let stale = matches!(publication, HashPublication::Stale { .. });
         let mut tx = tx.with_hash_stage(
             #[cfg(feature = "replay-benchmark-observation")]
             self,
@@ -171,13 +174,18 @@ impl Midge {
                 HashCommitStage::Terminal
             }),
         );
-        let (generation, schema_epoch) = match &publication {
-            HashPublication::Eager { root, .. } => (root.built_generation, Some(root.schema_epoch)),
-            HashPublication::Stale(_) => {
+        let (generation, schema_epoch, retire_against_count) = match publication {
+            HashPublication::Eager { root, .. } => {
+                (root.built_generation, Some(root.schema_epoch), None)
+            }
+            HashPublication::Stale {
+                retire_against_count,
+                ..
+            } => {
                 let debt = finish.debt.as_ref().ok_or_else(|| {
                     CassieError::Execution("stale publication requires hash debt".to_owned())
                 })?;
-                (debt.generation, None)
+                (debt.generation, None, retire_against_count)
             }
         };
         let mut metadata = self
@@ -187,12 +195,14 @@ impl Midge {
                 finish.relation,
                 generation,
                 schema_epoch,
+                retire_against_count,
             )
             .map_err(HashRefreshError::PreserveDebt)?;
+        let keep_stale_marker = stale && retire_against_count.is_none();
         let cleanup = match &finish.debt {
             None => HashDebtCleanup::Separate,
             Some(debt) if debt.generation == generation => debt
-                .stage(&mut tx, collection, stale, finish.coalesce)
+                .stage(&mut tx, collection, keep_stale_marker, finish.coalesce)
                 .map_err(HashRefreshError::PreserveDebt)?,
             Some(_) => {
                 return Err(HashRefreshError::PreserveDebt(CassieError::Execution(
@@ -211,8 +221,8 @@ impl Midge {
                     changes.stage(&mut tx)?;
                     super::storage::write_root_hash_record_to_tx(&mut tx, root)?;
                 }
-                HashPublication::Stale(count) => {
-                    Self::populate_stale_projection_hash_metadata(&mut metadata, count);
+                HashPublication::Stale { row_count, .. } => {
+                    Self::populate_stale_projection_hash_metadata(&mut metadata, row_count);
                 }
             }
             Self::save_projection_metadata_to_tx(&mut tx, &metadata)?;
@@ -253,6 +263,7 @@ impl Midge {
         relation: u64,
         expected_generation: u64,
         schema_epoch: Option<u64>,
+        retire_against_count: Option<u64>,
     ) -> Result<ProjectionMeta, CassieError> {
         let schema_key = Self::row_schema_key(collection);
         let schema_bytes = tx.get(&schema_key).map_err(CassieError::from)?;
@@ -279,8 +290,16 @@ impl Midge {
             .map_err(CassieError::from)?;
         let metadata_key = Self::projection_key(collection);
         let raw_metadata = tx.get(&metadata_key).map_err(CassieError::from)?;
-        let metadata = Self::load_projection_metadata_from_tx(tx, collection)?
-            .unwrap_or_else(|| ProjectionMeta::new(collection, row_schema.schema_version));
+        let metadata = Self::load_projection_metadata_from_tx(tx, collection)?;
+        if let Some(expected) = retire_against_count {
+            if metadata.as_ref().map(|meta| meta.hashes.rows.row_count) != Some(expected) {
+                return Err(CassieError::Execution(
+                    "published row count changed before stale hash publication".to_owned(),
+                ));
+            }
+        }
+        let metadata =
+            metadata.unwrap_or_else(|| ProjectionMeta::new(collection, row_schema.schema_version));
         self.require_projection_definition(&metadata)?;
         tx.assert_value(metadata_key, raw_metadata.map(|raw| raw.to_vec()))
             .map_err(CassieError::from)?;

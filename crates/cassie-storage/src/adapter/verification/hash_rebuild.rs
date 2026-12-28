@@ -356,29 +356,22 @@ impl Midge {
         finish: Option<&BufferedHashFinish>,
     ) -> Result<HashDebtCleanup, HashRefreshError> {
         let metadata = self.projection_metadata(collection)?;
+        let published_rows = metadata
+            .as_ref()
+            .map(|metadata| metadata.hashes.rows.row_count);
+        let trusted_rows = finish
+            .and_then(|finish| finish.debt.as_ref())
+            .and_then(ObservedHashDebt::pending_delta)
+            .zip(published_rows)
+            .and_then(|(delta, count)| count.checked_add_signed(delta));
         let current_rows = if let Some(finish) = finish {
-            let trusted = finish
-                .debt
-                .as_ref()
-                .and_then(ObservedHashDebt::pending_delta)
-                .and_then(|delta| {
-                    metadata
-                        .as_ref()?
-                        .hashes
-                        .rows
-                        .row_count
-                        .checked_add_signed(delta)
-                });
-            match trusted {
+            match trusted_rows {
                 Some(count) => count,
                 None => self.count_visible_hash_rows(collection, finish.relation)?,
             }
         } else {
-            metadata
-                .as_ref()
-                .map_or_default(|metadata| {
-                    i64::try_from(metadata.hashes.rows.row_count).unwrap_or(i64::MAX)
-                })
+            published_rows
+                .map_or(0, |count| i64::try_from(count).unwrap_or(i64::MAX))
                 .saturating_add(row_delta)
                 .max(0)
                 .unsigned_abs()
@@ -392,10 +385,17 @@ impl Midge {
                 .map(|(_, cleanup)| cleanup);
         }
         if let Some(finish) = finish {
+            let retire_against_count = trusted_rows
+                .zip(published_rows)
+                .filter(|_| finish.coalesce && self.native_memory_configuration().mode == "local")
+                .map(|(_, base)| base);
             if let Some(cleanup) = self.publish_buffered_hashes(
                 collection,
                 finish,
-                HashPublication::Stale(current_rows),
+                HashPublication::Stale {
+                    row_count: current_rows,
+                    retire_against_count,
+                },
             )? {
                 return Ok(cleanup);
             }

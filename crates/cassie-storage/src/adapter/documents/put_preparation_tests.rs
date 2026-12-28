@@ -180,3 +180,97 @@ fn should_skip_the_second_schema_read_for_empty_vector_work() {
         serde_json::json!({"body": "plain"})
     );
 }
+
+/// Refs #1630. The two fresh loaders also own the exact row blob that they write.
+#[test]
+fn should_reuse_the_fresh_row_encoding_for_both_loader_hashes() {
+    for time_series in [false, true] {
+        // Arrange
+        let (midge, collection, _) = fixture(CollectionStorageMode::RowStore);
+        let payload = serde_json::json!({"body": "fresh"});
+        let rows = vec![(Some("one".to_owned()), payload.clone())];
+        let expected = midge
+            .compute_expected_row_hash(&collection, "one", &payload)
+            .unwrap();
+        let before = crate::row_blob::ROW_ENCODINGS.get();
+
+        // Act
+        let ids = if time_series {
+            midge.put_fresh_time_series_documents(&collection, rows)
+        } else {
+            midge.put_fresh_documents(&collection, rows)
+        }
+        .unwrap();
+        let encodings = crate::row_blob::ROW_ENCODINGS.get() - before;
+
+        // Assert
+        assert_eq!(ids, ["one"]);
+        assert_eq!(encodings, 1);
+        let stored = midge.row_hash(&collection, "one").unwrap().unwrap();
+        assert_eq!(stored.digest, expected.digest);
+    }
+}
+
+/// Refs #1630. A failed row put takes precedence over a failed canonical hash decode.
+#[test]
+fn should_preserve_row_failure_precedence_and_roll_back_a_rejected_json_hash() {
+    use crate::adapter::{
+        document_write_failure_point_test_guard, set_document_write_failure_point, CassieError,
+        DocumentWriteFailurePoint, StorageValueHooks,
+    };
+
+    // Arrange
+    let _guard = document_write_failure_point_test_guard();
+    let midge = Midge::new_in_memory("postgres").expect("memory Midge");
+    midge
+        .install_value_hooks(StorageValueHooks {
+            decode_json: |_| Err(CassieError::Parse("hash decode rejected".to_owned())),
+            ..StorageValueHooks::default()
+        })
+        .unwrap();
+    let collection = midge.canonical_collection_name("rejected_json_hash");
+    midge
+        .create_collection(
+            &collection,
+            Schema {
+                fields: vec![FieldSchema {
+                    name: "body".to_owned(),
+                    data_type: DataType::Jsonb,
+                    nullable: false,
+                }],
+            },
+        )
+        .unwrap();
+    let write = || {
+        midge.put_document(
+            &collection,
+            Some("one".to_owned()),
+            serde_json::json!({"body": {"k": 1}}),
+        )
+    };
+    let epoch = midge.data_epoch().unwrap();
+    let generation = midge.collection_generation(&collection).unwrap();
+    set_document_write_failure_point(Some(DocumentWriteFailurePoint::Row));
+
+    // Act
+    let row_error = write().unwrap_err();
+    let decode_error = write().unwrap_err();
+
+    // Assert
+    assert!(
+        matches!(row_error, CassieError::Execution(message) if message.contains("injected test failure"))
+    );
+    assert!(
+        matches!(decode_error, CassieError::Parse(message) if message.contains("hash decode rejected"))
+    );
+    assert_eq!(midge.data_epoch().unwrap(), epoch);
+    assert_eq!(
+        midge.collection_generation(&collection).unwrap(),
+        generation
+    );
+    assert!(midge.get_document(&collection, "one").unwrap().is_none());
+    assert!(midge.row_hash(&collection, "one").unwrap().is_none());
+    assert!(!midge
+        .has_projection_hash_maintenance_debt(&collection)
+        .unwrap());
+}

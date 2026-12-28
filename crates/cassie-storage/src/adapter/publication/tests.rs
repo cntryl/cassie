@@ -326,6 +326,87 @@ fn should_preserve_rest_cancellation_for_an_explicit_snapshot_window() {
     assert!(!submitted.get());
 }
 
+/// Refs #2070. Both writes change the same durable epoch despite disjoint rows.
+#[test]
+fn should_open_an_independent_writer_snapshot_after_the_previous_epoch_commits() {
+    // Arrange
+    let midge = Arc::new(Midge::new_in_memory("postgres").expect("memory fixture"));
+    midge.ensure_families_ready().unwrap();
+    let schema = Schema {
+        fields: vec![FieldSchema {
+            name: "value".to_owned(),
+            data_type: DataType::Int,
+            nullable: false,
+        }],
+    };
+    for table in ["first_writer", "second_writer"] {
+        midge.create_collection(table, schema.clone()).unwrap();
+    }
+    let (_, publication) = midge.data_epoch_publication("postgres").unwrap();
+    let guard = publication.lock_data_epoch_write().unwrap();
+    let pinned = midge.begin_data_readonly_tx_for("first_writer").unwrap();
+    let initial = Midge::load_data_epoch_from_tx(&pinned).unwrap();
+    let other = Arc::clone(&midge);
+    let (waiting_tx, waiting_rx) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let current = TestRequest::default();
+        let _scope = NativePublicationControlScope::enter(Some(&current.context()));
+        NEXT_PUBLICATION.with(|slot| {
+            slot.replace(Some(Box::new(move |boundary| {
+                assert!(boundary == PublicationBoundary::WaitingForGate);
+                waiting_tx.send(()).unwrap();
+            })));
+        });
+        other.put_document(
+            "second_writer",
+            Some("one".into()),
+            serde_json::json!({"value": 2}),
+        )
+    });
+    waiting_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("second writer reached the epoch gate");
+
+    // Act
+    midge
+        .put_document(
+            "first_writer",
+            Some("one".into()),
+            serde_json::json!({"value": 1}),
+        )
+        .unwrap();
+    let intermediate = midge.begin_data_readonly_tx_for("first_writer").unwrap();
+    drop(guard);
+    worker.join().unwrap().unwrap();
+
+    // Assert
+    assert_eq!(Midge::load_data_epoch_from_tx(&pinned).unwrap(), initial);
+    assert_eq!(
+        Midge::load_data_epoch_from_tx(&intermediate).unwrap(),
+        initial + 1
+    );
+    assert_eq!(midge.data_epoch().unwrap(), initial + 2);
+    for (table, value) in [("first_writer", 1), ("second_writer", 2)] {
+        let id = midge.row_schema(table).unwrap().relation_id;
+        let key = Midge::row_key(id, "one");
+        assert!(pinned.get(&key).unwrap().is_none());
+        assert_eq!(
+            intermediate.get(&key).unwrap().is_some(),
+            table == "first_writer"
+        );
+        assert_eq!(
+            midge.get_document(table, "one").unwrap().unwrap().payload["value"],
+            value
+        );
+        let root = midge.root_hash(table).unwrap().unwrap();
+        assert_eq!(
+            root.built_generation,
+            midge.collection_generation(table).unwrap()
+        );
+        assert_eq!(root.row_count, 1);
+    }
+}
+
 #[test]
 fn should_open_fresh_document_write_after_acquiring_database_publication_gate() {
     // Arrange

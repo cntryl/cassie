@@ -1,11 +1,13 @@
 //! Typed JSON and scalar binary expression dispatch.
 use super::{
-    binary_scalar, constants, eval_scalar_with_context, json_concat, json_containment, json_delete,
-    json_extract, temporal, BinaryOp, EvalContext, Expr, QueryError, RowAccess, ScalarValue,
+    eval_scalar_with_context, json_concat, json_containment, json_delete, json_extract, temporal,
+    BinaryOp, EvalContext, Expr, QueryError, RowAccess, ScalarValue,
 };
 
 #[path = "json_extract_tree.rs"]
 mod json_extract_tree;
+#[path = "logical.rs"]
+pub(in crate::executor::filter) mod logical;
 pub(crate) use json_extract_tree::constant_part;
 
 /// One of `->`, `->>`, `#>` and `#>>`.
@@ -43,7 +45,7 @@ pub(super) fn eval_binary_expr<R: RowAccess + ?Sized>(
     context: EvalContext<'_>,
 ) -> Result<ScalarValue, QueryError> {
     if matches!(op, BinaryOp::And | BinaryOp::Or) {
-        return eval_logical_expr(row, left, op, right, context);
+        return logical::evaluate(row, left, op, right, context, None);
     }
     if let Some(value) = json_extract_tree::evaluate(row, left, op, right, context)? {
         return Ok(value);
@@ -123,24 +125,6 @@ pub(super) fn eval_binary_expr<R: RowAccess + ?Sized>(
 enum JsonDispatch {
     Handled(ScalarValue),
     Continue(ScalarValue, ScalarValue),
-}
-
-fn eval_logical_expr<R: RowAccess + ?Sized>(
-    row: &R,
-    left: &Expr,
-    op: &BinaryOp,
-    right: &Expr,
-    context: EvalContext<'_>,
-) -> Result<ScalarValue, QueryError> {
-    if let Some(value) = constants::logical(left, op, right, row, context)? {
-        return Ok(value);
-    }
-    let left = eval_scalar_with_context(row, left, context)?;
-    if matches!(&left, ScalarValue::Bool(value) if *value == matches!(op, BinaryOp::Or)) {
-        return Ok(left);
-    }
-    let right = eval_scalar_with_context(row, right, context)?;
-    binary_scalar(&left, op, &right, execution_controls(context))
 }
 
 pub(super) fn execution_controls(

@@ -372,6 +372,12 @@ fn should_count_byte_checks_separately_from_dense_document_work() {
         "the parser must preserve the source block"
     );
     assert!(parse_checks >= parse_byte_checks);
+    // Count the whole ordinary parse, including tree work and materialization.
+    // The wider bound accounts for work on keys as well as the byte checkpoints.
+    assert!(
+        parse_checks <= source.len().div_ceil(32) + 16,
+        "dense document required {parse_checks} deadline reads"
+    );
     assert_eq!(parsed.get(), &expected);
     drop(parsed);
     assert_eq!(controls.current_query_memory_bytes(), 0);

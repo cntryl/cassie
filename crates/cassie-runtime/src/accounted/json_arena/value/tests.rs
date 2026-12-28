@@ -161,3 +161,52 @@ fn should_release_json_materialization_reservation_when_canceled() {
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+/// Refs #2421.
+#[test]
+fn should_restore_exact_deadline_checks_given_a_failed_stored_document_parse() {
+    // Arrange
+    let controls = controls();
+    let malformed = format!("[{},", "1,".repeat(1024));
+
+    // Act
+    let parsed = parse_value(malformed.as_bytes(), &controls);
+    let before = QueryExecutionControls::deadline_reads();
+    let boundary = controls.check_interruption();
+
+    // Assert
+    assert!(matches!(parsed, Err(ValueParseError::Invalid)));
+    assert!(boundary.is_ok());
+    assert_eq!(QueryExecutionControls::deadline_reads() - before, 1);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+/// Refs #2421.
+#[test]
+fn should_stop_at_the_structural_checkpoint_given_an_expired_stored_document() {
+    // Arrange
+    let mut controls = controls();
+    let cancellation = QueryCancellationHandle::new();
+    let canceled = QueryExecutionControls::with_cancellation(
+        ExecutionSettings::default(),
+        Instant::now(),
+        cancellation.clone(),
+    );
+
+    // Act
+    let (expired, stopped) = super::super::stored_work::within(|| {
+        controls.check_json_work().expect("initial work");
+        controls.deadline = Some(Instant::now());
+        for _ in 1..128 {
+            controls.check_json_work().expect("within the structural interval");
+        }
+        let expired = controls.check_json_work();
+        cancellation.cancel();
+        (expired, canceled.check_json_work())
+    });
+
+    // Assert
+    assert!(matches!(expired, Err(CassieError::DeadlineExceeded)));
+    assert!(matches!(stopped, Err(CassieError::QueryCanceled)));
+    assert!(matches!(controls.check_interruption(), Err(CassieError::DeadlineExceeded)));
+}

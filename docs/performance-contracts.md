@@ -378,9 +378,14 @@ checks at its restored position. Consecutive actions on one active parser
 source share its remaining byte interval and check cancellation at each step.
 Returning from a nested source or an unsuccessful step starts a fresh interval.
 A contiguous scan of a nonempty span of N bytes through EOF therefore checks
-ceil(N / 1024) + 1 times. Parsing also checks at token, allocation, observer and
-materialization boundaries. Count those separately when measuring a dense
-document (#2421).
+ceil(N / 1024) + 1 times. In the ordinary stored-value parser, internal work
+checks cancellation at each interruption point and reads the deadline once
+per 128 such points. This interval covers token work, directory updates,
+object comparisons and materialization. UTF-8 blocks, byte cursor checks,
+independent observer paths and the return boundary keep their own checks.
+The work interval belongs to one synchronous parse. It ends on success, error
+or unwind. Report byte and structural counts separately because repeated keys
+and tree maintenance may do more work for the same number of bytes (#2421).
 
 Streaming scan, filter, projection, limit, scoring, and eligible aggregation paths must keep memory proportional to batch size or the requested result window. Blocking operators may materialize only accounted state. Result-row limits are enforced while producing rows. Embedded APIs may materialize the final bounded result; pgwire portals retain resumable execution state. A portal's result-row limit is cumulative across resumes, and retained portal memory is charged cumulatively across all live portals on the connection. A resume or bind that would exceed either limit fails with `54000` without publishing a partial page; close, rollback, and disconnect release the retained state.
 

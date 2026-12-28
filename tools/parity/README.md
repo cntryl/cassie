@@ -87,12 +87,13 @@ stages, and the final verification of exactly the committed writer events.
 Run a candidate image and an unchanged control image on the same host with
 separate output paths before drawing a timing conclusion.
 
-The standard parity Docker launcher does not expose authenticated REST metrics.
-The driver API can take a same-instance metrics callback and record real read
-deltas for exported plan cache hits, misses, entries, and candidate promotions.
-Retained plan bytes have no exposed metric in this snapshot. The CLI explicitly
-records unavailable counters. This controlled diagnostic leaves PostgreSQL 19
-parity and the remaining #1871 invalidation matrix separate.
+The plan-cache driver also opens a loopback REST listener on the disposable
+Cassie instance. It authenticates once and samples the counters immediately
+before and after each measured read, outside the timed interval. The report
+separates the entry-count gauge from hit, compile-miss, L1, L2 and promotion
+deltas. It rejects incomplete counters, resets and result-cache hits. Retained
+plan bytes are unavailable in this snapshot. PostgreSQL 19 parity and the
+remaining #1871 invalidation matrix have separate acceptance criteria.
 
 ## 2. Performance
 

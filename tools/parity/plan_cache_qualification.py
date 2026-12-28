@@ -29,6 +29,7 @@ DEFAULT_CYCLES = 15
 METRIC_FIELDS = {
     "plan_cache": ("hits", "misses", "entries"),
     "query_cache": ("l1_hits", "l1_misses", "l2_hits", "l2_misses", "candidate_promotions"),
+    "execution_result_cache": ("hits",),
 }
 
 
@@ -78,10 +79,12 @@ def snapshot(metrics: Callable[[], dict]) -> dict:
     raw = metrics()
     counters = {f"{group}.{name}": raw[group][name] for group, names in METRIC_FIELDS.items()
                 for name in names if name in raw.get(group, {})}
-    if not {"plan_cache.hits", "plan_cache.misses", "plan_cache.entries"} <= counters.keys():
+    if len(counters) != sum(len(names) for names in METRIC_FIELDS.values()):
         raise RuntimeError("missing plan-cache metrics")
     if any(type(value) is not int or value < 0 for value in counters.values()):
         raise RuntimeError("invalid plan-cache counter")
+    if counters["execution_result_cache.hits"] != 0:
+        raise RuntimeError("unexpected execution result cache hits")
     return counters
 
 
@@ -139,6 +142,8 @@ def run_cycles(reader: ClientCursor, writer: ClientCursor, cases: tuple[Query, .
         for cycle in range(repetitions):
             # Rotate the action order to avoid assigning one action every first slot.
             for action in ACTIONS[cycle % len(ACTIONS):] + ACTIONS[:cycle % len(ACTIONS)]:
+                if cycles and cycles[-1].get("status") == "metrics_error":
+                    break
                 event_id = len(cycles) + 1
                 trial = {"query": query.name, "action": action, "cycle": cycle + 1,
                          "event_id": event_id, "expected": query.expected}
@@ -154,8 +159,14 @@ def run_cycles(reader: ClientCursor, writer: ClientCursor, cases: tuple[Query, .
                     continue
                 if action == "commit":
                     expected_events.append((event_id, "active"))
-                reads = [{"position": position, **read_once(reader, query, metrics)}
-                         for position in range(1, 4)]
+                reads = []
+                try:
+                    for position in range(1, 4):
+                        reads.append({"position": position, **read_once(reader, query, metrics)})
+                except RuntimeError as error:
+                    trial.update(status="metrics_error", failed_read_position=position,
+                                 error=error_details(error), reads=reads)
+                    break
                 trial.update(status="pass" if all(read["status"] == "pass" for read in reads)
                              else "read_failure", reads=reads)
 
@@ -180,6 +191,12 @@ def run_cycles(reader: ClientCursor, writer: ClientCursor, cases: tuple[Query, .
             for segment, first in (("first", True), ("steady", False)):
                 values = [read["ms"] for read in samples if (read["position"] == 1) == first]
                 segments[segment] = percentiles(values) if values else None
+                if values and metrics:
+                    selected = [read for read in samples if (read["position"] == 1) == first]
+                    segments[segment]["cache_totals"] = {
+                        key: sum(read["cache_delta"][key] for read in selected)
+                        for key in selected[0]["cache_delta"]
+                    }
             summary[query.name][action] = segments
     sampled = any(read.get("cache_delta") for trial in cycles for read in trial["reads"])
     counter_status = ("sampled" if sampled else "no recognized counters returned") if metrics else (

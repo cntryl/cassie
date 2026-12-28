@@ -171,6 +171,33 @@ fn key(search: &CandidateSearch<'_>, field: &Expr, constant: &Expr) -> Option<Ke
             (*n).into()
         }
         (DataType::Timestamp, Expr::StringLiteral(text)) => timestamp_key(search, text)?,
+        (
+            DataType::Timestamp,
+            cast @ Expr::Cast {
+                expr,
+                data_type: DataType::Timestamp | DataType::Extended(ExtendedType::Timestamp { .. }),
+                ..
+            },
+        ) if matches!(expr.as_ref(), Expr::StringLiteral(_) | Expr::Param(_)) => {
+            // Tuple folding preserves the original cast beside its implied
+            // first-column range. Use the ordinary folded value, including
+            // precision and session interpretation. A failed fold leaves the
+            // executor to evaluate the original filter in its normal order.
+            let (folded, _memory) =
+                crate::executor::filter::statement_constants::statement_constant(
+                    cast,
+                    search.params,
+                    search.controls,
+                )
+                .ok()??;
+            match folded {
+                Value::Typed(value @ TypedValue::Timestamp(_)) => {
+                    date_probe_key(&data_type, &value.to_json())?
+                }
+                Value::String(text) => timestamp_key(search, &text)?,
+                _ => return None,
+            }
+        }
         (DataType::Timestamp, Expr::Param(index)) => match search.params.get(*index)? {
             Value::Typed(value @ TypedValue::Timestamp(_)) => {
                 date_probe_key(&data_type, &value.to_json())?

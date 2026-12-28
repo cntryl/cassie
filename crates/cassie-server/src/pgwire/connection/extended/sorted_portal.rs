@@ -193,7 +193,6 @@ pub(super) struct Request<'a> {
     pub(super) session: &'a CassieSession,
     pub(super) portal: &'a PortalExecution,
     pub(super) max_rows: usize,
-    pub(super) describe: bool,
 }
 
 pub(super) async fn resume(
@@ -270,7 +269,7 @@ pub(super) async fn write_execute(
             session: request.session,
             formats: &request.portal.result_formats,
             max_rows: request.max_rows,
-            describe: request.describe,
+            describe: false,
         },
         &mut owner,
         (cancellation, controls),

@@ -159,7 +159,6 @@ async fn execute(
                 session,
                 portal: &portal,
                 max_rows,
-                describe: false,
             },
             owner,
         )

@@ -71,7 +71,6 @@ pub(super) async fn execute_prepared_portal(
                     session,
                     portal,
                     max_rows,
-                    describe: !portal.described && !prepared.described,
                 },
                 *owner,
                 &cancellation_handle,

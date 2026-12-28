@@ -18,6 +18,17 @@ const QUERY: &str = "SELECT account, message FROM event_sort ORDER BY rank DESC 
 const ROWS: usize = 24;
 type Frame = (u8, Vec<u8>);
 
+async fn execute_unnamed_with_description(client: &mut Client, query: &[u8]) {
+    let mut parse = vec![0];
+    parse.extend_from_slice(query);
+    parse.extend_from_slice(&[0; 2]);
+    client.send(b'P', &parse).await;
+    client.send(b'B', &[0; 8]).await;
+    client.send(b'D', b"P\0").await;
+    client.send(b'E', &[0; 5]).await;
+    client.send(b'S', &[]).await;
+}
+
 /// Refs #1674.
 #[test]
 fn should_match_fitting_two_key_rows_on_both_wire_protocols() {
@@ -46,6 +57,8 @@ fn should_match_fitting_two_key_rows_on_both_wire_protocols() {
         ] {
             client.simple(query).await;
             let fitting = client.through_ready().await;
+            execute_unnamed_with_description(&mut client, query).await;
+            let extended_fitting = client.through_ready().await;
             let pressure = refuse_next_local_sort_workspace(&server.cassie);
             let mut retry =
                 crate::app::transport::portal::test_hooks::pause_before_sort_retry(&server.cassie);
@@ -59,24 +72,29 @@ fn should_match_fitting_two_key_rows_on_both_wire_protocols() {
             let pressure = refuse_next_local_sort_workspace(&server.cassie);
             let mut retry =
                 crate::app::transport::portal::test_hooks::pause_before_sort_retry(&server.cassie);
-            // The extended helper adds the query terminator itself.
-            client.extended(query.strip_suffix(&[0]).unwrap()).await;
-            // ParseComplete and BindComplete can be buffered until Sync.
+            execute_unnamed_with_description(&mut client, query).await;
+            // Earlier extended responses can be buffered until Sync.
             retry.wait().await;
             retry.release();
             let extended = client.through_ready().await;
             drop(pressure);
-            results.push((fitting, simple, extended));
+            results.push((fitting, simple, extended_fitting, extended));
         }
 
         // Assert
-        for (fitting, simple, extended) in results {
+        for (fitting, simple, extended_fitting, extended) in results {
             assert_complete(&fitting, b"SELECT 7\0");
             assert_eq!(rows(&fitting).len(), 7);
             assert_eq!(simple, fitting);
-            assert_eq!(extended[0].0, b'1');
-            assert_eq!(extended[1].0, b'2');
-            assert_eq!(&extended[2..], fitting);
+            assert_eq!(extended, extended_fitting);
+            assert_eq!(
+                extended[..3]
+                    .iter()
+                    .map(|frame| frame.0)
+                    .collect::<Vec<_>>(),
+                *b"12T"
+            );
+            assert_eq!(&extended[3..], &fitting[1..]);
         }
         assert_eq!(server.run_count(), 0);
         assert!(server
@@ -126,7 +144,7 @@ fn should_continue_a_two_key_named_portal_on_its_original_snapshot() {
         let rest = execute(&mut client, 0).await;
 
         // Assert
-        assert_eq!(first[0].0, b'T');
+        assert_eq!(first[0].0, b'D');
         assert_eq!(first[first.len() - 2].0, b's');
         assert_complete(&rest, b"SELECT 23\0");
         assert_eq!([rows(&first), rows(&rest)].concat(), expected);

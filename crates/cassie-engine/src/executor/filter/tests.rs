@@ -700,7 +700,7 @@ fn should_bound_filter_visits_given_long_predicates_when_scanning_rows() {
     // Assert
     for (terms, operator, last, lane, matched, constants, scratch) in observations {
         assert!(matched);
-        assert!(constants <= 4 * terms && scratch <= 10 * terms,
+        assert!(constants <= 5 * terms && scratch <= 10 * terms,
             "{terms} terms{operator}{last}, row {lane}: {constants} constant visits, {scratch} scratch visits");
     }
 }

@@ -76,6 +76,8 @@ fn run_process() -> Result<(), ServerFailure> {
             std::env::var("CASSIE_STORAGE_PATH").unwrap_or_else(|_| "./.cassie".to_string());
         let storage_config = config.clone();
         let mut stop = std::pin::pin!(shutdown_signal()?);
+        // The native engine captures its host meter when opening storage.
+        metrics = observability::metrics::init();
         let opened = server_storage::open_with_retry(
             move || open_server_attempt(&data_dir, storage_config.clone(), cloud_flush_cap),
             stop.as_mut(),
@@ -111,7 +113,10 @@ fn run_process() -> Result<(), ServerFailure> {
                 "Midge startup cloud WAL recovery memory"
             );
         }
-        metrics = observability::metrics::init(cassie.runtime());
+        if let Some(provider) = &metrics {
+            observability::metrics::register_runtime(provider, cassie.runtime());
+            observability::metrics::register_storage(provider, &cassie);
+        }
         run(cassie, config, stop, &lease_lost).await
     });
     if matches!(result, Err(ServerFailure::CloudWriterLeaseLost)) {

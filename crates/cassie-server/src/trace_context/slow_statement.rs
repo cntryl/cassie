@@ -19,7 +19,7 @@ mod tests;
 /// Fixed diagnostic root name used by the trace sampler.
 pub const ROOT_NAME: &str = "cassie.pgwire.slow_statement";
 static THRESHOLD: OnceLock<Option<Duration>> = OnceLock::new();
-static DURATION: OnceLock<Histogram<f64>> = OnceLock::new();
+static DURATIONS: OnceLock<(Histogram<f64>, Histogram<f64>)> = OnceLock::new();
 static CROSSINGS: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(test)]
@@ -53,8 +53,8 @@ fn parse_threshold(value: &str) -> Result<Duration, &'static str> {
 }
 
 /// Installs the shared pgwire completion histogram when metrics export is enabled.
-pub fn install_duration_metric(instrument: Histogram<f64>) {
-    let _ = DURATION.set(instrument);
+pub fn install_duration_metrics(total: Histogram<f64>, by_operation: Histogram<f64>) {
+    let _ = DURATIONS.set((total, by_operation));
 }
 
 /// Number of threshold crossings independent of trace sampling.
@@ -119,6 +119,7 @@ pub(crate) struct SlowStatement {
     scan: Option<ScanSummary>,
     worker: Option<Duration>,
     query: Option<StatementPhases>,
+    parse: Option<Duration>,
     commit: Option<Duration>,
     deferred_commit: Option<Instant>,
 }
@@ -133,6 +134,7 @@ pub(crate) struct ScanSummary {
     budget_bytes: i64,
     typed: TypedAggregateCounts,
     grouped: TypedAggregateCounts,
+    work: Option<cassie_runtime::controls::TypedOperatorWork>,
 }
 
 impl ScanSummary {
@@ -151,6 +153,7 @@ impl ScanSummary {
             budget_bytes: i64::try_from(controls.query_memory_budget_bytes).unwrap_or(i64::MAX),
             typed: reads.typed_aggregate,
             grouped: reads.typed_grouped_aggregate,
+            work: reads.typed_work(),
         })
     }
 
@@ -184,8 +187,32 @@ impl ScanSummary {
             if counts.attempts != 0 {
                 let values = [counts.attempts, counts.declines, counts.completions];
                 for (name, count) in names.into_iter().zip(values) {
-                    attributes.push(KeyValue::new(name, i64::try_from(count).unwrap_or(i64::MAX)));
+                    attributes.push(KeyValue::new(
+                        name,
+                        i64::try_from(count).unwrap_or(i64::MAX),
+                    ));
                 }
+            }
+        }
+        if let Some(work) = self.work {
+            for (name, count) in [
+                ("cassie.query.typed_batches", work.batches),
+                ("cassie.query.typed_input_rows", work.input_rows),
+                ("cassie.query.typed_selected_rows", work.selected_rows),
+                ("cassie.query.typed_output_rows", work.output_rows),
+                (
+                    "cassie.query.typed_heap_lane_batches",
+                    work.heap_lane_batches,
+                ),
+                ("cassie.query.typed_document_batches", work.document_batches),
+                ("cassie.query.typed_column_batches", work.column_batches),
+                ("cassie.query.typed_encoded_batches", work.encoded_batches),
+                ("cassie.query.typed_replay_batches", work.replay_batches),
+            ] {
+                attributes.push(KeyValue::new(
+                    name,
+                    i64::try_from(count).unwrap_or(i64::MAX),
+                ));
             }
         }
         attributes
@@ -201,6 +228,7 @@ impl SlowStatement {
             scan: None,
             worker: None,
             query: None,
+            parse: None,
             commit: None,
             deferred_commit: None,
         })
@@ -213,6 +241,7 @@ impl SlowStatement {
     pub(crate) fn record_scan(&mut self, controls: &QueryExecutionControls, returned_rows: usize) {
         self.scan = ScanSummary::observed(controls, returned_rows);
         self.query = controls.statement_work().phases();
+        self.parse = controls.statement_work().parse_time();
     }
 
     pub(crate) fn record_worker(&mut self, worker: Duration, commit: Option<Duration>) {
@@ -222,9 +251,13 @@ impl SlowStatement {
 
     fn phases(&self) -> impl Iterator<Item = KeyValue> {
         [
+            ("cassie.query.parse_ms", self.parse),
             ("cassie.query.bind_ms", self.query.map(|query| query.bind)),
             ("cassie.query.plan_ms", self.query.map(|query| query.plan)),
-            ("cassie.query.execution_ms", self.query.map(|query| query.execution)),
+            (
+                "cassie.query.execution_ms",
+                self.query.map(|query| query.execution),
+            ),
             ("cassie.query.worker_ms", self.worker),
             ("cassie.query.commit_ms", self.commit),
         ]
@@ -259,8 +292,20 @@ impl SlowStatement {
         #[cfg(test)]
         let elapsed = tests::policy().map_or(elapsed, |(_, elapsed)| elapsed);
         let millis = elapsed.as_secs_f64() * 1_000.0;
-        if let Some(instrument) = DURATION.get() {
-            instrument.record(millis, &[]);
+        if let Some((total, by_operation)) = DURATIONS.get() {
+            total.record(millis, &[]);
+            let operation = KeyValue::new("db.operation.name", self.operation);
+            if let Some(scan) = &self.scan {
+                by_operation.record(
+                    millis,
+                    &[
+                        operation,
+                        KeyValue::new("cassie.query.source_path", scan.path),
+                    ],
+                );
+            } else {
+                by_operation.record(millis, &[operation]);
+            }
         }
         for phase in self.phases() {
             statement.set_attribute(phase.key, phase.value);

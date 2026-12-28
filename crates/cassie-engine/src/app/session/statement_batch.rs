@@ -59,6 +59,7 @@ impl CassieSession {
             search_path: Arc::new(Mutex::new(self.search_path())),
             settings: Arc::new(Mutex::new(self.settings.lock().clone())),
             backend: Arc::clone(&self.backend),
+            pgwire_runtime: std::sync::Weak::new(),
             sequence_values: Arc::clone(&self.sequence_values),
             publication_fence: Arc::clone(&self.publication_fence),
             transaction: Arc::new(Mutex::new(working_state)),

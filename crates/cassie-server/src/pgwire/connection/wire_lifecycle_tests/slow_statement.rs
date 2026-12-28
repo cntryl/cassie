@@ -203,7 +203,10 @@ fn should_export_slow_scan_evidence_given_parent_sampling_when_ratio_is_zero() {
         assert!(statement(&spans, 0x1103).events.is_empty());
         let disabled = statement(&spans, 0x1104);
         assert!(disabled.events.is_empty());
-        assert!(disabled.attributes.iter().all(|field| !field.key.ends_with("_ms")));
+        assert!(disabled
+            .attributes
+            .iter()
+            .all(|field| !field.key.ends_with("_ms")));
         assert!(spans.iter().all(|span| span.trace_id != quiet.trace_id));
         assert_eq!(
             [sampled.millis, unsampled.millis, below.millis].map(f64::to_bits),
@@ -251,8 +254,10 @@ fn should_distinguish_typed_grouped_success_given_a_declined_aggregate() {
         // Act
         let (spans, ()) = trace_export::export_traces(0.0, false, async {
             for (trace, sql, _) in queries {
-                let clock = slow_statement::test_clock(Duration::from_millis(5), Duration::from_millis(6));
-                let sql = format!("/*traceparent='00-{trace:032x}-{CLIENT_SPAN:016x}-01'*/ {sql}\0");
+                let clock =
+                    slow_statement::test_clock(Duration::from_millis(5), Duration::from_millis(6));
+                let sql =
+                    format!("/*traceparent='00-{trace:032x}-{CLIENT_SPAN:016x}-01'*/ {sql}\0");
                 client.simple(sql.as_bytes()).await;
                 let messages = client.through_ready().await;
                 assert!(messages.iter().all(|(tag, _)| *tag != b'E'));
@@ -260,7 +265,8 @@ fn should_distinguish_typed_grouped_success_given_a_declined_aggregate() {
             }
             drop(client);
             server.stop().await;
-        }).await;
+        })
+        .await;
 
         // Assert
         for (trace, _, prefix) in queries {
@@ -278,19 +284,33 @@ fn should_distinguish_typed_grouped_success_given_a_declined_aggregate() {
                     let name = format!("cassie.query.{prefix}_{key}");
                     assert_eq!(attribute(attrs, &name), &Value::IntValue(count));
                 }
-                assert_eq!(attribute(attrs, "cassie.query.source_rows"), &Value::IntValue(3));
+                assert_eq!(
+                    attribute(attrs, "cassie.query.source_rows"),
+                    &Value::IntValue(3)
+                );
                 assert_eq!(
                     attribute(attrs, "db.response.returned_rows"),
                     &Value::IntValue(if trace == 0x1202 { 3 } else { 1 })
                 );
-                assert_eq!(attrs.iter().filter(|field| field.key.contains("aggregate_")).count(), 3);
+                assert_eq!(
+                    attrs
+                        .iter()
+                        .filter(|field| field.key.contains("aggregate_"))
+                        .count(),
+                    3
+                );
                 if declined {
-                    assert!(!attrs.iter().any(|field| field.key == "cassie.query.typed_input_rows"));
+                    assert!(!attrs
+                        .iter()
+                        .any(|field| field.key == "cassie.query.typed_input_rows"));
                 } else {
                     for (name, rows) in [
                         ("cassie.query.typed_input_rows", 3),
                         ("cassie.query.typed_selected_rows", 3),
-                        ("cassie.query.typed_output_rows", if trace == 0x1202 { 3 } else { 1 }),
+                        (
+                            "cassie.query.typed_output_rows",
+                            if trace == 0x1202 { 3 } else { 1 },
+                        ),
                     ] {
                         assert_eq!(attribute(attrs, name), &Value::IntValue(rows));
                     }
@@ -313,14 +333,16 @@ fn should_link_only_the_fresh_prepared_scan_given_unsampled_execute() {
 
         // Act
         let (spans, receipt) = trace_export::export_traces(0.0, false, async {
-            let clock = slow_statement::test_clock(Duration::from_millis(5), Duration::from_millis(6));
+            let clock =
+                slow_statement::test_clock(Duration::from_millis(5), Duration::from_millis(6));
             client.extended(SCAN.as_bytes()).await;
             assert_row(&client.through_ready().await, b'7');
             let receipt = clock.receipt();
             drop(client);
             server.stop().await;
             receipt
-        }).await;
+        })
+        .await;
 
         // Assert
         let [root] = spans.as_slice() else {
@@ -330,17 +352,29 @@ fn should_link_only_the_fresh_prepared_scan_given_unsampled_execute() {
         assert_eq!(root.links.len(), 1);
         assert_eq!(root.links[0].trace_id, receipt.trace_id);
         assert_eq!(root.links[0].span_id, receipt.span_id);
-        assert_eq!(attribute(&root.attributes, "cassie.query.source_rows"), &Value::IntValue(3));
-        assert_eq!(attribute(&root.attributes, "db.response.returned_rows"), &Value::IntValue(1));
+        assert_eq!(
+            attribute(&root.attributes, "cassie.query.source_rows"),
+            &Value::IntValue(3)
+        );
+        assert_eq!(
+            attribute(&root.attributes, "db.response.returned_rows"),
+            &Value::IntValue(1)
+        );
         for phase in [
             "cassie.query.worker_ms",
             "cassie.query.bind_ms",
             "cassie.query.plan_ms",
             "cassie.query.execution_ms",
         ] {
-            assert!(matches!(attribute(&root.attributes, phase), Value::DoubleValue(_)));
+            assert!(matches!(
+                attribute(&root.attributes, phase),
+                Value::DoubleValue(_)
+            ));
         }
-        assert!(!root.attributes.iter().any(|field| field.key == "cassie.query.parse_ms"));
+        assert!(!root
+            .attributes
+            .iter()
+            .any(|field| field.key == "cassie.query.parse_ms"));
         assert!(!format!("{spans:?}").contains("private_slow_fixture"));
     });
 }
@@ -364,11 +398,10 @@ fn should_attribute_commit_time_only_to_the_statement_owning_publication() {
                     client.simple(b"BEGIN\0").await;
                     assert_eq!(client.through_ready().await.last().unwrap().1, b"T");
                 }
-                let clock = slow_statement::test_clock(
-                    Duration::from_millis(5),
-                    Duration::from_millis(6),
-                );
-                let sql = format!("/*traceparent='00-{trace:032x}-{CLIENT_SPAN:016x}-01'*/ {sql}\0");
+                let clock =
+                    slow_statement::test_clock(Duration::from_millis(5), Duration::from_millis(6));
+                let sql =
+                    format!("/*traceparent='00-{trace:032x}-{CLIENT_SPAN:016x}-01'*/ {sql}\0");
                 client.simple(sql.as_bytes()).await;
                 let messages = client.through_ready().await;
                 assert!(messages.iter().any(|(tag, _)| *tag == b'C'));
@@ -379,11 +412,15 @@ fn should_attribute_commit_time_only_to_the_statement_owning_publication() {
             assert_eq!(client.through_ready().await.last().unwrap().1, b"I");
             drop(client);
             server.stop().await;
-        }).await;
+        })
+        .await;
 
         // Assert
         assert_eq!(
-            spans.iter().filter(|span| span.name == "pgwire.simple_query").count(),
+            spans
+                .iter()
+                .filter(|span| span.name == "pgwire.simple_query")
+                .count(),
             2
         );
         for (trace, _) in queries {
@@ -392,12 +429,19 @@ fn should_attribute_commit_time_only_to_the_statement_owning_publication() {
                 panic!("one slow event");
             };
             for attrs in [&span.attributes, &event.attributes] {
-                assert!(matches!(attribute(attrs, "cassie.query.worker_ms"), Value::DoubleValue(_)));
+                assert!(matches!(
+                    attribute(attrs, "cassie.query.worker_ms"),
+                    Value::DoubleValue(_)
+                ));
                 assert_eq!(
-                    attrs.iter().any(|field| field.key == "cassie.query.commit_ms"),
+                    attrs
+                        .iter()
+                        .any(|field| field.key == "cassie.query.commit_ms"),
                     trace == 0x1301
                 );
-                assert!(attrs.iter().all(|field| !field.key.starts_with("cassie.query.source_")));
+                assert!(attrs
+                    .iter()
+                    .all(|field| !field.key.starts_with("cassie.query.source_")));
             }
         }
     });

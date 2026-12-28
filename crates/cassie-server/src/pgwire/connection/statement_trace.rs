@@ -27,10 +27,40 @@ pub(super) fn observe_simple_statement(
     statement: &QueryStatement,
 ) -> (Span, Option<SlowStatement>) {
     let operation = operation_name(statement);
-    (
-        simple_statement_span(operation),
-        SlowStatement::start(operation),
-    )
+    let trace = simple_statement_span(operation);
+    record_summary(&trace, statement);
+    (trace, SlowStatement::start(operation))
+}
+
+pub(super) fn record_summary(trace: &Span, statement: &QueryStatement) {
+    if !trace.is_disabled() && matches!(statement, QueryStatement::Select(_)) {
+        trace.set_attribute(
+            "db.query.summary",
+            summary(statement, crate::trace_context::table_names_enabled()),
+        );
+    }
+}
+
+fn summary(statement: &QueryStatement, include_names: bool) -> String {
+    let operation = operation_name(statement);
+    if include_names {
+        if let QueryStatement::Select(select) = statement {
+            if let crate::sql::ast::QuerySource::Collection(path) = &select.source {
+                if let [name] = path.components() {
+                    if !name.is_delimited()
+                        && name.value().len() <= 128
+                        && name
+                            .value()
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                    {
+                        return format!("{operation} {}", name.value());
+                    }
+                }
+            }
+        }
+    }
+    operation.to_owned()
 }
 
 /// The value of `db.system.name` on every statement span.
@@ -72,11 +102,7 @@ pub(super) fn observe_scan(
 }
 
 /// Adds the scan summary only after sending the corresponding fitted rows.
-pub(super) fn record_scan_result(
-    trace: &Span,
-    controls: &QueryExecutionControls,
-    rows: usize,
-) {
+pub(super) fn record_scan_result(trace: &Span, controls: &QueryExecutionControls, rows: usize) {
     if trace.is_disabled() || !trace.context().span().span_context().is_sampled() {
         return;
     }
@@ -426,7 +452,7 @@ fn should_include_only_a_plain_collection_given_explicit_summary_opt_in() {
     let parse = |sql: &str| crate::sql::parse_statement(sql).unwrap().statement;
     let direct = parse("SELECT id FROM orders WHERE token = 'private_literal'");
     let alias = parse("SELECT o.id FROM orders o");
-    let quoted = parse("SELECT id FROM "private table"");
+    let quoted = parse(r#"SELECT id FROM "private table""#);
     let values = parse("SELECT 'private_literal'");
 
     // Act

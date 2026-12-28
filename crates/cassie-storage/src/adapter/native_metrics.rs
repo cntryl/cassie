@@ -60,6 +60,21 @@ pub struct NativeDurabilityMetrics {
 }
 
 impl Midge {
+    /// Bounded read of the published engine's runtime observations.
+    ///
+    /// # Errors
+    /// Returns the native metrics error or timeout.
+    #[doc(hidden)]
+    pub fn native_runtime_metrics_within(
+        &self,
+        timeout: Duration,
+    ) -> Result<cntryl_midge::RuntimeMetricsSnapshot, CassieError> {
+        self.engine
+            .metrics()
+            .get_runtime_metrics_with_timeout(timeout)
+            .map_err(CassieError::from)
+    }
+
     /// Read the published Midge engine's durability counters without a write.
     /// Accounted syncs omit segment initialization, repair, and other filesystem syncs.
     ///
@@ -67,11 +82,7 @@ impl Midge {
     ///
     /// Returns the native metrics error or timeout.
     pub fn native_durability_metrics(&self) -> Result<NativeDurabilityMetrics, CassieError> {
-        let runtime = self
-            .engine
-            .metrics()
-            .get_runtime_metrics_with_timeout(Duration::from_secs(5))
-            .map_err(CassieError::from)?;
+        let runtime = self.native_runtime_metrics_within(Duration::from_secs(5))?;
         Ok(NativeDurabilityMetrics {
             wal_append_count: runtime.wal_append_count,
             wal_fsync_count: runtime.wal_fsync_count,

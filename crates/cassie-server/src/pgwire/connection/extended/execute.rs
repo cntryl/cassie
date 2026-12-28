@@ -115,6 +115,7 @@ fn record_operation(
     };
     let operation = statement_trace::operation_name(&parsed.statement);
     trace.record("db.operation.name", operation);
+    statement_trace::record_summary(trace, &parsed.statement);
     state.commit_trace.link_commit(trace, &parsed.statement);
     operation
 }

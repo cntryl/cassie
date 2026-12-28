@@ -122,6 +122,8 @@ impl ExportStatus {
 
 pub(super) fn init() -> Option<trace::SdkTracerProvider> {
     let read = |key: &str| std::env::var(key).ok();
+    let table_names =
+        cassie::trace_context::configure_table_names(read("CASSIE_OTEL_TABLE_NAMES").as_deref());
     let slow_threshold =
         slow_statement::configure(read("CASSIE_OTEL_SLOW_STATEMENT_MS").as_deref());
     let configured = TraceConfig::from_env_reader(read).and_then(|config| {
@@ -149,6 +151,9 @@ pub(super) fn init() -> Option<trace::SdkTracerProvider> {
         None
     };
     status.report();
+    if let Err(reason) = table_names {
+        tracing::warn!(reason, "Table names omitted from statement summaries");
+    }
     if let Err(reason) = slow_threshold {
         tracing::warn!(reason, "slow statement diagnostics disabled");
     }

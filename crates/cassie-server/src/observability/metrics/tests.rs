@@ -44,7 +44,10 @@ fn should_export_native_meter_data_given_a_live_pgwire_write() {
             .output()
             .unwrap();
         let output = String::from_utf8_lossy(&child.stdout);
-        assert!(child.status.success() && output.contains("1 passed"), "{output}");
+        assert!(
+            child.status.success() && output.contains("1 passed"),
+            "{output}"
+        );
         return;
     }
 
@@ -66,9 +69,14 @@ fn should_export_native_meter_data_given_a_live_pgwire_write() {
         let pgwire = Pgwire::new(cassie, config).await;
 
         // Act
-        pgwire.client.batch_execute(
-            "CREATE TABLE private_native_metrics (id INT PRIMARY KEY, value TEXT);              INSERT INTO private_native_metrics VALUES (1, 'private_metric_payload')",
-        ).await.unwrap();
+        pgwire
+            .client
+            .batch_execute(concat!(
+                "CREATE TABLE private_native_metrics (id INT PRIMARY KEY, value TEXT); ",
+                "INSERT INTO private_native_metrics VALUES (1, 'private_metric_payload')",
+            ))
+            .await
+            .unwrap();
         for sql in ["BEGIN", "ROLLBACK", "BEGIN", "COMMIT"] {
             pgwire.client.batch_execute(sql).await.unwrap();
         }
@@ -76,14 +84,26 @@ fn should_export_native_meter_data_given_a_live_pgwire_write() {
         tokio::time::timeout(
             Duration::from_secs(6),
             tokio::task::spawn_blocking(move || flush.force_flush()),
-        ).await.unwrap().unwrap().unwrap();
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
         let receipt = tokio::time::timeout(Duration::from_secs(3), receiver.recv())
-            .await.unwrap().unwrap();
+            .await
+            .unwrap()
+            .unwrap();
 
         // Assert
         let scopes = &receipt.resource_metrics[0].scope_metrics;
-        let native = scopes.iter()
-            .find(|scope| scope.scope.as_ref().is_some_and(|id| id.name == "cntryl-midge"))
+        let native = scopes
+            .iter()
+            .find(|scope| {
+                scope
+                    .scope
+                    .as_ref()
+                    .is_some_and(|id| id.name == "cntryl-midge")
+            })
             .expect("engine meter");
         for name in [
             "midge.write.stalls",
@@ -91,32 +111,54 @@ fn should_export_native_meter_data_given_a_live_pgwire_write() {
             "midge.memory.limit",
             "midge.memory.usage",
         ] {
-            assert!(native.metrics.iter().any(|metric| metric.name == name), "{name}");
+            assert!(
+                native.metrics.iter().any(|metric| metric.name == name),
+                "{name}"
+            );
         }
-        let commits = native.metrics.iter()
-            .find(|metric| metric.name == "midge.commit.duration").expect("commit duration");
+        let commits = native
+            .metrics
+            .iter()
+            .find(|metric| metric.name == "midge.commit.duration")
+            .expect("commit duration");
         let Some(Data::Histogram(commit)) = &commits.data else {
             panic!("expected a native histogram");
         };
         assert!(commit.data_points.iter().any(|point| point.count > 0));
-        let host = scopes.iter().find(|scope| {
-            scope.scope.as_ref().is_some_and(|id| id.name == "cassie")
-        }).unwrap();
-        assert!(host.metrics.iter().any(|metric| metric.name == "cassie.storage.wal_pending_writes"));
-        assert!(!host.metrics.iter().any(|metric| metric.name == "cassie.storage.hybrid_bytes"));
-        let abort = host.metrics.iter()
-            .find(|metric| metric.name == "cassie.pgwire.transaction_rollbacks").unwrap();
+        let host = scopes
+            .iter()
+            .find(|scope| scope.scope.as_ref().is_some_and(|id| id.name == "cassie"))
+            .unwrap();
+        assert!(host
+            .metrics
+            .iter()
+            .any(|metric| metric.name == "cassie.storage.wal_pending_writes"));
+        assert!(!host
+            .metrics
+            .iter()
+            .any(|metric| metric.name == "cassie.storage.hybrid_bytes"));
+        let abort = host
+            .metrics
+            .iter()
+            .find(|metric| metric.name == "cassie.pgwire.transaction_rollbacks")
+            .unwrap();
         let Some(Data::Sum(rollbacks)) = &abort.data else {
             panic!("expected a rollback counter");
         };
         assert!(rollbacks.is_monotonic);
         assert_eq!(rollbacks.data_points[0].value, Some(Value::AsInt(1)));
         let diagnostic = format!("{receipt:?}");
-        for secret in ["private_native_metrics", "private_metric_payload", "private_metrics_fixture"] {
+        for secret in [
+            "private_native_metrics",
+            "private_metric_payload",
+            "private_metrics_fixture",
+        ] {
             assert!(!diagnostic.contains(secret));
         }
         pgwire.stop().await;
-        tokio::task::spawn_blocking(move || shutdown(Some(provider))).await.unwrap();
+        tokio::task::spawn_blocking(move || shutdown(Some(provider)))
+            .await
+            .unwrap();
         collector.abort();
     });
 }

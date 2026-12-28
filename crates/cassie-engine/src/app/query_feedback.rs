@@ -70,29 +70,22 @@ impl Cassie {
         physical: &crate::planner::physical::PhysicalPlan,
     ) -> Vec<RuntimeFeedbackKey> {
         let schema_epoch = self.runtime.schema_epoch();
-        let mut keys = Vec::new();
-        if let Some(index_name) = physical.read.selected_index.as_deref() {
-            let index = self.catalog.get_index(&physical.collection, index_name);
-            keys.push(crate::runtime::normalized_feedback_key(
-                database.map(str::to_string),
-                search_path.to_owned(),
-                schema_epoch,
-                &physical.collection,
+        let (read_family, index) = match physical.read.selected_index.as_deref() {
+            Some(name) => (
                 "index_read",
-                &physical.logical,
-                index.as_ref(),
-            ));
-        } else {
-            keys.push(crate::runtime::normalized_feedback_key(
-                database.map(str::to_string),
-                search_path.to_owned(),
-                schema_epoch,
-                &physical.collection,
-                "row_scan",
-                &physical.logical,
-                None,
-            ));
-        }
+                self.catalog.get_index(&physical.collection, name),
+            ),
+            None => ("row_scan", None),
+        };
+        let mut keys = vec![crate::runtime::normalized_feedback_key(
+            database.map(str::to_owned),
+            search_path.to_owned(),
+            schema_epoch,
+            &physical.collection,
+            read_family,
+            &physical.logical,
+            index.as_ref(),
+        )];
 
         for (operator, family) in [
             (
@@ -107,15 +100,20 @@ impl Cassie {
             (cassie_planner::physical::Operator::Aggregate, "aggregate"),
         ] {
             if physical.operators.contains(&operator) {
-                keys.push(crate::runtime::normalized_feedback_key(
-                    database.map(str::to_string),
-                    search_path.to_owned(),
+                // These operators share the read's relation and predicate
+                // shape. Only the leading read key carries an index shape.
+                let read_key = &keys[0];
+                let key = RuntimeFeedbackKey {
                     schema_epoch,
-                    &physical.collection,
-                    family,
-                    &physical.logical,
-                    None,
-                ));
+                    database: read_key.database.clone(),
+                    search_path: read_key.search_path.clone(),
+                    collection: read_key.collection.clone(),
+                    operator_family: family.to_owned(),
+                    relation_set: read_key.relation_set.clone(),
+                    predicate_shape_hash: read_key.predicate_shape_hash,
+                    index_shape_hash: None,
+                };
+                keys.push(key);
             }
         }
 

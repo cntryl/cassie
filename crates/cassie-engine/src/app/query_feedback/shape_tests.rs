@@ -20,7 +20,8 @@ fn should_normalize_the_feedback_predicate_once_for_all_statement_keys() {
             .execute_sql(&session, sql, vec![])
             .expect("create feedback fixture");
     }
-    let sql = "SELECT sum(i.amount) FROM shape_items i JOIN shape_owners o ON i.id = o.id                WHERE i.id > 10";
+    let sql = "SELECT sum(i.amount) FROM shape_items i JOIN shape_owners o ON i.id = o.id \
+               WHERE i.id > 10";
     let parsed = cassie
         .parse_statement_for_session(Some(&session), sql)
         .expect("parse feedback lookup");

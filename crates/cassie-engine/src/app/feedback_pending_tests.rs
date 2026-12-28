@@ -108,19 +108,26 @@ fn should_persist_every_observation_when_reads_overlap_a_flush() {
     let reads = 4;
 
     // Act
-    std::thread::scope(|scope| {
-        for _ in 0..2 {
-            scope.spawn(|| {
-                let session = cassie.create_session("tester", None);
-                start.wait();
-                for _ in 0..reads {
-                    read(&cassie, &session);
+    cassie
+        .flush_pending_feedback(|| {
+            std::thread::scope(|scope| {
+                for _ in 0..2 {
+                    scope.spawn(|| {
+                        let session = cassie.create_session("tester", None);
+                        start.wait();
+                        for _ in 0..reads {
+                            read(&cassie, &session);
+                        }
+                    });
                 }
+                start.wait();
             });
-        }
-        start.wait();
-        cassie.flush_runtime_feedback().expect("overlapping flush");
-    });
+        })
+        .expect("overlapping flush");
+    let first = cassie
+        .midge
+        .list_runtime_feedback_records()
+        .expect("first flush");
     cassie.flush_runtime_feedback().expect("final flush");
     let persisted = cassie
         .midge
@@ -135,6 +142,11 @@ fn should_persist_every_observation_when_reads_overlap_a_flush() {
     let [(live_key, record)] = live.as_slice() else {
         panic!("one live read shape: {live:?}");
     };
+    let [(first_key, first_record)] = first.as_slice() else {
+        panic!("one initial record: {first:?}");
+    };
+    assert_eq!(first_key, key);
+    assert_eq!(first_record.executions, 1);
     assert_eq!(key, live_key);
     assert_eq!(stored.executions, 1 + 2 * reads);
     assert_eq!(stored.rows_out_total, stored.executions);

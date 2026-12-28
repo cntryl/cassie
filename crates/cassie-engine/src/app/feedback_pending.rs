@@ -58,8 +58,13 @@ impl Cassie {
     /// Returns an error when storage rejects the commit; the records stay in
     /// memory and the next flush reconciles them.
     pub fn flush_runtime_feedback(&self) -> Result<(), CassieError> {
+        self.flush_pending_feedback(|| {})
+    }
+
+    fn flush_pending_feedback(&self, after_take: impl FnOnce()) -> Result<(), CassieError> {
         let _persistence = self.feedback_persistence_lock.lock();
         let mutation = self.feedback_pending.lock().take();
+        after_take();
         let reconcile = self
             .feedback_reconciliation_required
             .load(std::sync::atomic::Ordering::SeqCst);

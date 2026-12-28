@@ -9722,8 +9722,8 @@
       }
     },
     {
-      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::measured_window::should_exclude_bracketing_and_post_window_work_from_the_tail",
-      "name": "should_exclude_bracketing_and_post_window_work_from_the_tail",
+      "id": "tests/bench_diagnostics/time_series_mixed_artifacts.rs::measured_window::should_exclude_outside_work_from_the_measured_tail",
+      "name": "should_exclude_outside_work_from_the_measured_tail",
       "current_file": "tests/bench_diagnostics/time_series_mixed_artifacts.rs",
       "line": 108,
       "end_line": 118,
@@ -9736,7 +9736,7 @@
       "instances": [
         {
           "suite": "bench_diagnostics",
-          "name": "time_series_mixed_artifacts::measured_window::should_exclude_bracketing_and_post_window_work_from_the_tail"
+          "name": "time_series_mixed_artifacts::measured_window::should_exclude_outside_work_from_the_measured_tail"
         }
       ],
       "attributes": [
@@ -478366,7 +478366,7 @@
       "role": "test_module",
       "action": "split_by_contract",
       "lines": 150,
-      "sha256": "61c40e78ed76476f21ba62991e13cefdfa7e0d9c6aaf3cac700719f52a89b35a",
+      "sha256": "a8cf215befc51663d5486d759b3a864dfce06ea997766f0a3b3722996405034c",
       "test_declarations": 7,
       "registered_suites": [
         "bench_diagnostics"

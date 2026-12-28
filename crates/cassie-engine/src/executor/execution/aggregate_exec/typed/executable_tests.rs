@@ -259,8 +259,8 @@ fn should_rebind_declared_parameters_without_reusing_previous_matches() {
 
     // Act
     let first = execute("asset", 25);
-    let second = execute("revenue", 25);
-    let separate = execute("revenue", 1043);
+    let second = execute("expense", 25);
+    let separate = execute("expense", 1043);
 
     // Assert
     assert_eq!(first, [Value::Int64(2)]);

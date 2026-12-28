@@ -126,3 +126,52 @@ class AnalyticalMeasurementTests(TestCase):
                          ["pass", "pass"])
         self.assertEqual(answer.call_args.args[1].query("duckdb"), Fanout(1).fixture(10000).sql)
         self.assertTrue(answer.call_args.kwargs["profile"])
+
+    def test_only_accepts_pinned_worker_image_matching_cassie_architecture(self):
+        from . import relational_scale_skew_duckdb as container
+
+        digest = "sha256:" + "a" * 64
+        cassie = {"Os": "linux", "Architecture": "arm64"}
+        with patch.object(container, "docker", return_value=
+                          '[{"Os": "linux", "Architecture": "amd64"}]') as docker:
+            with self.assertRaisesRegex(ValueError, "pinned"):
+                container.worker_image("duckdb:latest", cassie)
+            docker.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "same OS and architecture"):
+                container.worker_image(digest, cassie)
+
+    def test_keeps_incomplete_duckdb_profile_without_inventing_worker_counts(self):
+        fixture = Fanout(1).fixture(3)
+        connection = Mock()
+        connection.execute.return_value = connection
+        connection.fetchall.return_value = list(fixture.expected)
+        with patch.object(driver.Path, "read_text", return_value='{"system_peak_buffer_memory":0}'):
+            profile = driver.profile_duckdb(connection, fixture, RuntimeError)
+
+        self.assertEqual(profile["status"], "incomplete")
+        self.assertEqual(profile["raw"], {"system_peak_buffer_memory": 0})
+        self.assertIsNone(profile["actual_workers"])
+        connection.execute.assert_any_call(fixture.query("duckdb"), fixture.parameters)
+        self.assertEqual(connection.execute.call_args.args, ("PRAGMA disable_profiling",))
+
+    def test_keeps_checked_timing_when_authoritative_work_is_missing(self):
+        worker = Mock()
+        worker.request.side_effect = [
+            {"status": "pass"},
+            {"status": "pass", "plan": ["duckdb"], "profile": {"status": "pass"},
+             "timing": {"status": "pass"}},
+        ]
+        with (
+            patch.object(driver, "case_groups", return_value={"fanout-1": [Fanout(1)]}),
+            patch.object(driver, "load_cassie", return_value={"status": "pass"}),
+            patch.object(driver, "answer_cassie", return_value={
+                "status": "pass", "plan": ["actual_rows=1"],
+                "timing": {"status": "pass", "latencies_ns": [40]},
+            }),
+        ):
+            report = driver.check(Mock(), None, RuntimeError, (10000,), worker=worker)
+
+        self.assertFalse(report["pass"])
+        cassie = report["scales"][0]["cases"][0]["arms"]["cassie"]
+        self.assertEqual(cassie["work"]["status"], "incomplete")
+        self.assertEqual(cassie["timing"]["latencies_ns"], [40])

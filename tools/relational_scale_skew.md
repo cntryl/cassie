@@ -141,3 +141,38 @@ host process with its configured memory and thread limits. Their placements
 are unmatched. These runs do not measure native pressure or worker, candidate
 and memory counters beyond any information available in the retained plans.
 Independent dashboard controls and native pressure are separate evidence.
+
+## Analytical timing with matched container limits
+
+The optional DuckDB container arm keeps the same 36 analytical cases and uses
+a second container with the same CPU, RAM, and swap caps as Cassie. The
+host needs Docker and the parity Python dependencies. Prepare a Linux image
+with Python 3.12, the parity Python dependencies, and DuckDB 1.4.4 installed
+from a pinned wheel for the Cassie image architecture. Pass a digest or local
+image ID, together with the published Cassie image that reports
+`statement_peak_accounted_memory_bytes`.
+
+```sh
+python -m tools.relational_scale_skew_analytical \
+  --cassie-image "$cassie_image" --duckdb-image "$duckdb_image" \
+  --scale 10000 --scale 100000 --scale 250000 \
+  --warmups 5 --samples 100 \
+  --output target/assembly-line/1751-analytical-final.json
+```
+
+The DuckDB worker uses its embedded Python connection in the limited
+container, while the Cassie arm includes the pgwire connection. The receipt
+records these execution boundaries, the worker's resolved image, version,
+reported settings, and effective container caps. Legacy runs without
+`--duckdb-image` retain their host-process comparison and output.
+
+Both arms retain the checked rows, raw plans, and timing samples. The
+container mode also keeps Cassie's statement-scoped EXPLAIN work and peak
+request-accounted memory and marks aggregation and column-vector worker
+counters as runtime-window observations. After timing, a separate checked
+DuckDB SELECT retains the raw JSON profile, including rows scanned and
+buffer-manager peak. DuckDB's configured threads and buffer peak describe
+different quantities from observed workers and Cassie's request-accounted
+memory. The receipt preserves unavailable fields as null and keeps diagnostic
+failures separate from successful samples. Timing excludes profile capture,
+oracle validation, and communication with the DuckDB worker.

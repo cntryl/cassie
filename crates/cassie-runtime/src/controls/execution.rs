@@ -1,5 +1,5 @@
 use crate::request::RequestControlState;
-use crate::statement::{OrderedJoinCounts, OrderedPage};
+use crate::statement::{OrderedJoinCounts, OrderedPage, ScalarJoinWork};
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -336,6 +336,15 @@ impl QueryExecutionControls {
     #[must_use]
     pub fn ordered_join_counts(&self) -> Option<OrderedJoinCounts> {
         self.request.statement().ordered_join_counts()
+    }
+
+    pub fn record_scalar_join(&self, work: Option<ScalarJoinWork>) {
+        self.request.statement().record_scalar_join(work);
+    }
+
+    #[must_use]
+    pub fn scalar_join_work(&self) -> Option<ScalarJoinWork> {
+        self.request.statement().scalar_join_work()
     }
 
     /// Whether a test pause waits on each retained aggregate input, so an

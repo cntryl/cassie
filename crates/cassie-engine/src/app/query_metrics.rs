@@ -86,6 +86,7 @@ impl RuntimeFeedbackDeltas {
 
 pub(crate) struct ExplainAnalyzeReport {
     pub(crate) ordered_join: Option<cassie_runtime::statement::OrderedJoinCounts>,
+    pub(crate) scalar_join: Option<cassie_runtime::statement::ScalarJoinWork>,
     pub(crate) result: QueryResult,
     pub(crate) elapsed_ms: u128,
     pub(crate) deltas: ExplainAnalyzeDeltas,
@@ -373,6 +374,14 @@ pub(crate) fn append_explain_analyze(
             ))
         })?;
     }
+    if let Some(work) = report.scalar_join {
+        plan.try_append(controls, |allocation| {
+            allocation.format(format_args!(
+                " actual_join_strategy={} join_left_rows={} join_right_rows={} join_matched_rows={} join_output_rows={}",
+                work.operator, work.left_rows, work.right_rows, work.matched_rows, work.output_rows,
+            ))
+        })?;
+    }
     Ok(())
 }
 
@@ -479,6 +488,7 @@ pub(crate) fn structured_analyze(
         operator_elapsed_scope: STATEMENT_TIME_SCOPE,
         runtime_diagnostics_scope: RUNTIME_WINDOW_SCOPE,
         observed_operator_work: report.observed_operator_work(),
+        observed_scalar_join: report.scalar_join,
         diagnostics: structured_analyze_diagnostics(report),
         source_read: report.reads.source(),
         typed_aggregate: report.reads.typed_aggregate,

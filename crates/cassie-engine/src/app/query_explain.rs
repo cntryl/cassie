@@ -116,6 +116,8 @@ pub struct QueryPlanAnalyze {
     pub runtime_diagnostics_scope: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub observed_operator_work: Option<QueryPlanOrderedJoinWork>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed_scalar_join: Option<cassie_runtime::statement::ScalarJoinWork>,
     pub diagnostics: QueryPlanAnalyzeDiagnostics,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_read: Option<cassie_runtime::controls::ObservedSourceRead>,

@@ -260,6 +260,7 @@ impl Cassie {
         self.record_explain_feedback(feedback_keys, &result, &deltas, elapsed_ms);
         Ok(ExplainAnalyzeReport {
             ordered_join: controls.ordered_join_counts(),
+            scalar_join: controls.scalar_join_work(),
             result,
             elapsed_ms,
             deltas,

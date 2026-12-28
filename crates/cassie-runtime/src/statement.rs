@@ -15,6 +15,24 @@ pub struct OrderedJoinCounts {
     pub joined_rows: usize,
 }
 
+/// Work from one retained scalar join, before downstream SQL operators.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct ScalarJoinWork {
+    pub operator: &'static str,
+    pub left_rows: usize,
+    pub right_rows: usize,
+    pub matched_rows: usize,
+    pub output_rows: usize,
+}
+
+#[derive(Debug, Default)]
+enum ScalarJoinObservation {
+    #[default]
+    Unobserved,
+    Single(ScalarJoinWork),
+    Ambiguous,
+}
+
 /// Logical entry visits and the path that ultimately supplied a page.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OrderedPage {
@@ -38,6 +56,7 @@ struct RowChoice {
 #[derive(Debug, Default)]
 struct OrderedReadObservation {
     join: Option<OrderedJoinCounts>,
+    scalar_join: ScalarJoinObservation,
     proof: Option<(usize, &'static str)>,
     page: Option<OrderedPage>,
     row_choices: Vec<RowChoice>,
@@ -235,6 +254,29 @@ impl StatementControlState {
     #[must_use]
     pub fn ordered_join_counts(&self) -> Option<OrderedJoinCounts> {
         self.ordered_join.as_ref().and_then(|slot| slot.lock().join)
+    }
+
+    /// Records a retained join result. Any unmeasured or additional join
+    /// prevents attributing one scalar strategy to the whole statement.
+    pub fn record_scalar_join(&self, work: Option<ScalarJoinWork>) {
+        if let Some(slot) = &self.ordered_join {
+            let mut slot = slot.lock();
+            slot.scalar_join = match (&slot.scalar_join, work) {
+                (ScalarJoinObservation::Unobserved, Some(work)) => {
+                    ScalarJoinObservation::Single(work)
+                }
+                _ => ScalarJoinObservation::Ambiguous,
+            };
+        }
+    }
+
+    #[must_use]
+    pub fn scalar_join_work(&self) -> Option<ScalarJoinWork> {
+        let slot = self.ordered_join.as_ref()?.lock();
+        match slot.scalar_join {
+            ScalarJoinObservation::Single(work) if slot.join.is_none() => Some(work),
+            _ => None,
+        }
     }
 
     pub fn with_statement_state<R>(

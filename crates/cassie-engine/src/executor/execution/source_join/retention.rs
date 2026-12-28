@@ -133,6 +133,21 @@ pub(super) fn publish(
     switch_state: Option<String>,
     output_rows: usize,
 ) {
+    env.controls.record_scalar_join(match diagnostic {
+        Some(PendingJoinDiagnostic::Scalar {
+            operator: "merge",
+            left_rows,
+            right_rows,
+            matched_rows,
+        }) => Some(cassie_runtime::statement::ScalarJoinWork {
+            operator: "merge",
+            left_rows,
+            right_rows,
+            matched_rows,
+            output_rows,
+        }),
+        _ => None,
+    });
     match diagnostic {
         Some(PendingJoinDiagnostic::Typed {
             input_rows,

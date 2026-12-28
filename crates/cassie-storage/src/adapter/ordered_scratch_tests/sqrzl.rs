@@ -321,6 +321,6 @@ pub fn run_sqrzl_scratch_probe() {
     );
     println!(
         "{}",
-        json!({"phase":"verified", "rows":ROWS, "scratch_provider_requests":0})
+        json!({"phase":"verified", "rows":ROWS, "staging_provider_requests":staging.len(), "drain_provider_requests":draining.len()})
     );
 }

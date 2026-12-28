@@ -40,8 +40,10 @@ cloud WAL frontier, drains uploads, closes the writer and reopens the store.
 The Midge HTTP observation target records only method, status, body byte
 counts and transport outcome. Setup, inventory reads, native scratch work,
 shutdown and recovery occupy separate windows. The setup and recovery controls
-require positive provider traffic. A provider attempt during scratch, a changed
-lease or an incomplete inventory fails the run.
+require positive provider traffic. The zero-request checks cover staging and
+draining separately. The intervening live inventory permits successful reads,
+including any simultaneous provider reads, and rejects writes. A changed lease
+or incomplete inventory invalidates the run.
 
 The example verifies each key and payload of 256 records, including equal-key
 insertion order, with 14 KiB of scratch memory and 128 KiB of disk. The live

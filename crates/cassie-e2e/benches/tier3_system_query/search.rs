@@ -15,6 +15,9 @@ use serde_json::json;
 
 use super::workloads::{bench_document_write_batch_ranges, BENCH_DOCUMENT_WRITE_BATCH_ROWS};
 
+#[path = "search/frequent_term.rs"]
+mod frequent_term;
+
 #[path = "search/oracles.rs"]
 mod oracles;
 
@@ -87,6 +90,7 @@ impl SearchCase {
 }
 
 pub(super) fn run(runner: &mut CassieStressRunner) {
+    frequent_term::run(runner);
     let cases = [SearchCase::Ranked, SearchCase::Expression];
     let selected: Vec<_> = cases
         .into_iter()

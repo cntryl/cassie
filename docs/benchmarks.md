@@ -112,6 +112,27 @@ uploaded as workflow artifacts; only product results are retained. Missing
 private input blocks hosted full vector measurement without affecting other
 product or timed runs.
 
+### Frequent-term ranked search
+
+The Tier 3 `search_ranked_half_corpus` workload covers [#2046](https://github.com/cntryl/cassie/issues/2046).
+Its independent 10k and 100k memory fixtures contain 32 analyzed tokens per
+document and exactly half the documents contain the query term. The ranked
+query keeps `LIMIT 10` at both scales. An independent BM25 formula and known
+document IDs check the tied results. The existing ranked snippet and scoring
+expression workloads keep their own fixture and oracle.
+
+```sh
+STRESS_PROFILE=smoke STRESS_FILTER=search_ranked_half_corpus \
+  cargo bench --locked -p cassie-e2e --bench tier3_system_query
+```
+
+The fixture disables the result cache, uses the same 128 MiB query budget as
+the other Tier 3 search cases and keeps load and indexing out of query time.
+The receipt reports the known input match count separately from observed
+statement candidates and peak accounted query memory. It requires posting
+activity without row-scan fallback before timing. This workload has its own
+measurement obligation for both scales.
+
 ## Compare a kernel with its subsystem
 
 Run a single crate's Tier 1 and Tier 2 owners, then choose a relevant embedded

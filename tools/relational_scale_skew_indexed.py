@@ -145,30 +145,44 @@ def indexed_metrics(server: Server):
     return fetch
 
 
-def runtime_window(metrics: dict) -> dict:
-    paths = metrics.get("read_paths", {})
-    return {
+def metric_object(value, section: str) -> dict:
+    if not isinstance(value, dict):
+        raise RuntimeError(f"invalid Cassie REST metrics object: {section}")
+    return value
+
+
+def runtime_window(metrics) -> tuple[dict, dict]:
+    root = metric_object(metrics, "root")
+    paths = metric_object(root.get("read_paths", {}), "read_paths")
+    storage = metric_object(root.get("storage", {}), "storage")
+    data = metric_object(storage.get("data", {}), "storage.data")
+    scans = metric_object(root.get("parallel_scans", {}), "parallel_scans")
+    aggregations = metric_object(root.get("parallel_aggregation", {}), "parallel_aggregation")
+    return paths, {
         **{key: paths.get(key) for key in (
             "range_scans", "collection_scans", "collection_scan_rows",
             "index_candidate_reads", "index_candidate_rows",
         )},
-        "data_reads": metrics.get("storage", {}).get("data", {}).get("reads"),
-        "parallel_scan_workers": metrics.get("parallel_scans", {}).get("workers"),
-        "parallel_aggregation_workers": metrics.get("parallel_aggregation", {}).get("workers"),
+        "data_reads": data.get("reads"),
+        "parallel_scan_workers": scans.get("workers"),
+        "parallel_aggregation_workers": aggregations.get("workers"),
     }
 
 
 def replay_runtime_evidence(cursor, fixture: Fixture, scale: int, metrics) -> dict:
+    rows = None
+    mismatch = None
+    before = None
     try:
-        before = runtime_window(metrics())
+        before_paths, before = runtime_window(metrics())
         cursor.execute(fixture.query("cassie"), fixture.parameters)
         rows = cursor.fetchall()
-        snapshot = metrics()
+        mismatch = difference(rows, fixture.expected)
+        paths, after = runtime_window(metrics())
     except (Error, RuntimeError) as error:
         return {"status": "diagnostic_error", "scope": "runtime_window",
-                "error": error_details(error)}
-    after = runtime_window(snapshot)
-    paths = snapshot.get("read_paths", {})
+                "error": error_details(error), "rows": rows, "difference": mismatch,
+                "runtime_before": before}
     route = {key: paths.get(key) for key in (
         "last_index_scan_collection", "last_index_scan_index",
         "last_index_scan_mode", "last_index_scan_rows",
@@ -186,10 +200,14 @@ def replay_runtime_evidence(cursor, fixture: Fixture, scale: int, metrics) -> di
         "last_index_scan_mode": "range_scan",
         "last_index_scan_rows": len(fixture.expected),
     }
+    heap_stable = all(
+        deltas[key] == 0 for key in ("collection_scan_rows", "index_candidate_rows")
+        if key in before_paths or key in paths
+    )
     observed = (route == expected_route and len(fixture.expected) > 0
                 and deltas["range_scans"] == 1 and deltas["collection_scans"] == 0
-                and deltas["index_candidate_reads"] == 0)
-    mismatch = difference(rows, fixture.expected)
+                and deltas["index_candidate_reads"] == 0
+                and deltas["data_reads"] is not None and heap_stable)
     return {
         "status": "mismatch" if mismatch else "pass" if observed else "unverified_route",
         "scope": "runtime_window",

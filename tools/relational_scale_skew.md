@@ -196,8 +196,10 @@ Each replay reuses the loaded fixture and independently checks every
 returned row. It requires one range-scan increment, the exact collection
 and covering index identity, and a positive decoded-hit count matching
 the expected page size. Collection scans and named heap-candidate reads
-must stay unchanged. The receipt keeps raw selected snapshots and deltas,
-with null for counters that cannot be compared. Those are isolated
+must stay unchanged, as must their row counters when reported. Logical data
+reads require a comparable delta, including zero. The receipt keeps raw
+selected snapshots and deltas, with null for optional counters that cannot
+be compared. Those are isolated
 runtime-window observations, including logical data read counters and
 parallel workers. Decoded index hits are separate from heap candidates
 and physical I/O. Failed evidence remains separate from retained answer

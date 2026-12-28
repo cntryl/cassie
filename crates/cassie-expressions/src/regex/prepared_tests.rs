@@ -32,13 +32,19 @@ fn should_compile_each_required_mode_once_during_a_statement() {
             regexp_count(&args, Some(&controls)).unwrap(),
             Value::Int64(expected)
         );
+    }
+    let count_builds = compiler::native_builds() - before;
+    for row in 0..100 {
+        let input = if row % 2 == 0 { "aaa" } else { "b" };
+        let args = [Value::from(input), Value::from("a|aa")];
         assert_eq!(
             regexp_like(&args, Some(&controls)).unwrap(),
-            Value::Bool(expected > 0)
+            Value::Bool(row % 2 == 0)
         );
     }
 
     // Assert
+    assert_eq!(count_builds, 1);
     assert_eq!(compiler::native_builds() - before, 2);
     let retained = controls.current_query_memory_bytes();
     assert!((1..=1024 * 1024).contains(&retained));

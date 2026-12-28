@@ -652,14 +652,9 @@ impl Cassie {
         self.record_select_plan_decision(cache_context.is_select, &physical);
         binding.finish("binding", "resolved", 0);
 
-        let mut statement_controls =
-            self.capture_bound_statement_read(session, &physical.logical, controls)?;
-        if wire_output
-            && mode == ExecutionMode::SimpleQuery
-            && heap_refusal::reads_direct_heap(&self.catalog, &physical.logical)
-        {
-            statement_controls.retain_heap_decode_refusal();
-        }
+        let simple = wire_output && mode == ExecutionMode::SimpleQuery;
+        let statement_controls =
+            self.capture_bound_statement_read(session, &physical.logical, controls, simple)?;
         fence.release_after_capture();
         let controls = &statement_controls;
         let (_read_scope, _overlay_scope) =
@@ -896,6 +891,7 @@ impl Cassie {
         session: &CassieSession,
         plan: &crate::planner::logical::LogicalPlan,
         controls: &QueryExecutionControls,
+        simple: bool,
     ) -> Result<QueryExecutionControls, CassieError> {
         #[cfg(test)]
         super::statement_read_tests::before_statement_view_capture();
@@ -922,7 +918,11 @@ impl Cassie {
         };
         // The actual command entry cleared enclosing controls. A matching
         // explicit Bind owner is preserved; other commands capture afresh.
-        Ok(controls.with_statement_read(owner))
+        let mut controls = controls.with_statement_read(owner);
+        if simple && heap_refusal::reads_direct_heap(&self.catalog, plan) {
+            controls.retain_heap_decode_refusal();
+        }
+        Ok(controls)
     }
 
     fn validated_statement_output_columns(

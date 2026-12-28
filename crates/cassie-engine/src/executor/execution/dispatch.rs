@@ -365,14 +365,7 @@ fn execute_plan_with_physical(
             .record_mixed_execution_fallback(plan.collection.clone(), reason);
     }
     dispatch.finish("dispatch", "source", 0);
-    let owner = owner.filter(|owner| {
-        outer_row.is_none()
-            && plan.ctes.is_empty()
-            && cte_context.is_empty()
-            && std::ptr::eq(plan, &owner.logical)
-            && physical.is_some_and(|current| std::ptr::eq(current, owner.as_ref()))
-    });
-    execute_source_plan(env, plan, cte_context, outer_row, owner)
+    execute_source_plan(env, plan, cte_context, outer_row, (owner, physical))
 }
 
 fn execute_source_plan(
@@ -380,8 +373,16 @@ fn execute_source_plan(
     plan: &LogicalPlan,
     cte_context: &mut CteContext,
     outer_row: Option<&BatchRow>,
-    owner: Option<&std::sync::Arc<PhysicalPlan>>,
+    plans: (Option<&std::sync::Arc<PhysicalPlan>>, Option<&PhysicalPlan>),
 ) -> Result<super::owned_rows::OwnedRows, QueryError> {
+    let (owner, physical) = plans;
+    let owner = owner.filter(|owner| {
+        outer_row.is_none()
+            && plan.ctes.is_empty()
+            && cte_context.is_empty()
+            && std::ptr::eq(plan, &raw const owner.logical)
+            && physical.is_some_and(|current| std::ptr::eq(current, owner.as_ref()))
+    });
     let relational_controls =
         plan_has_cte_boundary(plan).then(|| env.controls.for_relational_scalar_cte());
     let source_env = source::source_execution_env_with_parameter_oids(

@@ -53,8 +53,8 @@ impl Bytes {
             | Expr::IsNull { .. }
             | Expr::TruthTest { .. }
             | Expr::IntegerNegate { .. }
-            | Expr::Between { .. } => {}
-            Expr::Binary {
+            | Expr::Between { .. }
+            | Expr::Binary {
                 op:
                     BinaryOp::Integer { .. }
                     | BinaryOp::Add

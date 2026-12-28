@@ -506,12 +506,10 @@ pub(in crate::executor::execution) fn excludes_anchor(plan: &LogicalPlan, first:
         let Some((column, Some(_))) = integer_predicate(term) else {
             return true;
         };
-        ColumnIdentifierPath::parse(column)
-            .ok()
-            .is_some_and(|path| {
-                path.namespace_qualifier()
-                    .is_some_and(|qualifier| qualifier != first)
-            })
+        ColumnIdentifierPath::parse(column).is_ok_and(|path| {
+            path.namespace_qualifier()
+                .is_some_and(|qualifier| qualifier != first)
+        })
     })
 }
 

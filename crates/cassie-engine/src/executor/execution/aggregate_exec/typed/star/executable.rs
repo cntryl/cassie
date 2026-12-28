@@ -230,8 +230,8 @@ fn prepare(
         return Ok(result);
     }
     let executable = Arc::new(Executable {
-        star,
         binding,
+        star,
         bytes,
     });
     owner.execution_memo.set(revision, Arc::clone(&executable));

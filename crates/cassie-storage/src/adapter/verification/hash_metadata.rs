@@ -19,6 +19,22 @@ thread_local! {
     static STALE_PUBLICATION_HOOK: std::cell::RefCell<Option<StalePublicationHook>> = const { std::cell::RefCell::new(None) };
 }
 
+fn publication_failure(cleanup: HashDebtCleanup, error: CassieError) -> HashRefreshError {
+    if matches!(cleanup, HashDebtCleanup::Unmatched)
+        || matches!(
+            error,
+            CassieError::Native(
+                cntryl_midge::MidgeError::WriteConflict(_)
+                    | cntryl_midge::MidgeError::OutcomeUnknown(_)
+            ) | CassieError::RecoveryRequired(_)
+        )
+    {
+        HashRefreshError::PreserveDebt(error)
+    } else {
+        error.into()
+    }
+}
+
 /// The stored hashes that a rebuild replaces.
 #[derive(Default)]
 pub(super) struct HashChanges<'a> {
@@ -281,21 +297,7 @@ impl Midge {
             }
             Ok(())
         };
-        publish().map_err(|error| {
-            if matches!(cleanup, HashDebtCleanup::Unmatched)
-                || matches!(
-                    error,
-                    CassieError::Native(
-                        cntryl_midge::MidgeError::WriteConflict(_)
-                            | cntryl_midge::MidgeError::OutcomeUnknown(_)
-                    ) | CassieError::RecoveryRequired(_)
-                )
-            {
-                HashRefreshError::PreserveDebt(error)
-            } else {
-                error.into()
-            }
-        })?;
+        publish().map_err(|error| publication_failure(cleanup, error))?;
         Ok(Some(cleanup))
     }
 

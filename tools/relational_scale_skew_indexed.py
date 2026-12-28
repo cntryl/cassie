@@ -5,17 +5,21 @@ from __future__ import annotations
 import argparse
 from contextlib import ExitStack
 from dataclasses import asdict
+from http.cookies import CookieError, SimpleCookie
 from itertools import islice
 import json
 from pathlib import Path
 import platform
 from subprocess import SubprocessError
+from urllib.request import Request
 
 from psycopg import ClientCursor, Error, sql
 
 from .parity.__main__ import PROFILE, servers
 from .parity.columnar import error_details
-from .parity.docker import POSTGRES, POSTGRES_VERSION, architecture, build_cassie, docker, git
+from .parity.docker import LOOPBACK, POSTGRES, POSTGRES_VERSION, USER, Server
+from .parity.docker import architecture, build_cassie, docker, git
+from .pgwire_dispatch_diagnose import METRICS_OPENER, SESSION_TOKEN
 from .parity.perf import INSERT_BATCH, difference
 from .relational_scale_skew import CASES, SCALES, Engine, Fixture, IndexedPage
 
@@ -108,9 +112,124 @@ def check(cursors: dict[str, ClientCursor], scales: tuple[int, ...], timing: Tim
     return {"scales": results, "pass": passed}
 
 
+def indexed_metrics(server: Server):
+    if server.engine != "cassie" or server.rest_port is None:
+        raise RuntimeError("runtime evidence requires disposable Cassie REST on host loopback")
+    base = f"http://{LOOPBACK}:{server.rest_port}"
+    login = Request(
+        f"{base}/api/v1/auth/login",
+        data=json.dumps({"username": USER, "password": server.password}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with METRICS_OPENER.open(login, timeout=5) as response:
+            cookies = SimpleCookie()
+            for header in response.headers.get_all("Set-Cookie", ()):
+                cookies.load(header)
+    except (OSError, CookieError) as error:
+        raise RuntimeError("disposable Cassie REST login failed") from error
+    session = cookies.get("cassie_session")
+    if session is None or SESSION_TOKEN.fullmatch(session.value) is None:
+        raise RuntimeError("disposable Cassie REST did not issue a valid session")
+
+    def fetch() -> dict:
+        request = Request(f"{base}/metrics")
+        request.add_unredirected_header("Cookie", f"cassie_session={session.value}")
+        try:
+            with METRICS_OPENER.open(request, timeout=5) as response:
+                return json.load(response)
+        except (OSError, ValueError) as error:
+            raise RuntimeError("disposable Cassie REST metrics request failed") from error
+
+    return fetch
+
+
+def runtime_window(metrics: dict) -> dict:
+    paths = metrics.get("read_paths", {})
+    return {
+        **{key: paths.get(key) for key in (
+            "range_scans", "collection_scans", "collection_scan_rows",
+            "index_candidate_reads", "index_candidate_rows",
+        )},
+        "data_reads": metrics.get("storage", {}).get("data", {}).get("reads"),
+        "parallel_scan_workers": metrics.get("parallel_scans", {}).get("workers"),
+        "parallel_aggregation_workers": metrics.get("parallel_aggregation", {}).get("workers"),
+    }
+
+
+def replay_runtime_evidence(cursor, fixture: Fixture, scale: int, metrics) -> dict:
+    try:
+        before = runtime_window(metrics())
+        cursor.execute(fixture.query("cassie"), fixture.parameters)
+        rows = cursor.fetchall()
+        snapshot = metrics()
+    except (Error, RuntimeError) as error:
+        return {"status": "diagnostic_error", "scope": "runtime_window",
+                "error": error_details(error)}
+    after = runtime_window(snapshot)
+    paths = snapshot.get("read_paths", {})
+    route = {key: paths.get(key) for key in (
+        "last_index_scan_collection", "last_index_scan_index",
+        "last_index_scan_mode", "last_index_scan_rows",
+    )}
+    deltas = {}
+    for key, previous in before.items():
+        current = after[key]
+        deltas[key] = (current - previous
+                       if type(current) is int and type(previous) is int
+                       and current >= previous >= 0 else None)
+    expected_route = {
+        "last_index_scan_collection": f"postgres.scale_indexed_{scale}.scale_pages",
+        "last_index_scan_index": "scale_pages_score_id",
+        "last_index_scan_mode": "range_scan",
+        "last_index_scan_rows": len(fixture.expected),
+    }
+    observed = (route == expected_route and len(fixture.expected) > 0
+                and deltas["range_scans"] == 1 and deltas["collection_scans"] == 0
+                and deltas["index_candidate_reads"] == 0)
+    mismatch = difference(rows, fixture.expected)
+    return {
+        "status": "mismatch" if mismatch else "pass" if observed else "unverified_route",
+        "scope": "runtime_window",
+        "route": route,
+        "expected_route": expected_route,
+        "runtime_before": before,
+        "runtime_after": after,
+        "runtime_deltas": deltas,
+        "rows": rows,
+        "difference": mismatch,
+    }
+
+
+def add_runtime_evidence(report: dict, cursor, metrics) -> None:
+    for result in report["scales"]:
+        scale = result["rows"]
+        if result["setup"]["cassie"]["status"] != "pass":
+            continue
+        try:
+            cursor.execute(sql.SQL("SET search_path TO {}").format(
+                sql.Identifier(f"scale_indexed_{scale}")
+            ))
+        except Error as error:
+            result["runtime_evidence_error"] = error_details(error)
+            report["pass"] = False
+            continue
+        for page in result["cases"]:
+            arm = page["arms"]["cassie"]
+            if arm["status"] != "pass":
+                continue
+            fixture = IndexedPage(page["selectivity"], page["limit"]).fixture(scale)
+            evidence = replay_runtime_evidence(cursor, fixture, scale, metrics)
+            arm["runtime_evidence"] = evidence
+            report["pass"] = report["pass"] and evidence["status"] == "pass"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cassie-image", help="existing Cassie image; default builds HEAD")
+    parser.add_argument("--runtime-evidence", action="store_true",
+                        help="check one untimed Cassie range replay per case using loopback REST")
     parser.add_argument("--scale", type=int, action="append", choices=SCALES,
                         help="run this registered scale; repeatable, defaults to all")
     parser.add_argument("--output", type=Path, default=Path("target/scale-skew-indexed.json"))
@@ -142,9 +261,18 @@ def main() -> int:
                 raise RuntimeError("Cassie and PostgreSQL timing images must have the same architecture")
             report["timing_profile"]["matched_engine_boundaries"] = True
         with ExitStack() as stack:
-            _, cursors = servers(stack, details["Id"], PROFILE)
+            options = {"expose_cassie_rest": True} if args.runtime_evidence else {}
+            started, cursors = servers(stack, details["Id"], PROFILE, **options)
             report["postgres_version"] = cursors["postgres"].execute("SELECT version()").fetchone()[0]
             report.update(check(cursors, scales, timing))
+            if args.runtime_evidence:
+                try:
+                    fetch = indexed_metrics(started["cassie"])
+                except RuntimeError as error:
+                    report["runtime_evidence_error"] = error_details(error)
+                    report["pass"] = False
+                else:
+                    add_runtime_evidence(report, cursors["cassie"], fetch)
     except (Error, OSError, RuntimeError, SubprocessError) as error:
         report.update(setup_error=error_details(error))
         report["pass"] = False

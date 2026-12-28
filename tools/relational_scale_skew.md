@@ -135,10 +135,9 @@ does not measure concurrent capacity.
 The reports identify each workload case and engine, image and host, profile,
 and the actual execution boundary. Cassie and PostgreSQL use separately
 limited containers. Indexed timing records both image architectures and
-rejects mismatches before starting either server. Analytical Cassie uses a
-container and DuckDB runs in the
-host process with its configured memory and thread limits. Their placements
-are unmatched. These runs do not measure native pressure or worker, candidate
+rejects mismatches before starting either server. The legacy analytical mode
+runs DuckDB in the host process with its configured memory and thread limits.
+Cassie runs in a container. These runs do not measure native pressure or worker, candidate
 and memory counters beyond any information available in the retained plans.
 Independent dashboard controls and native pressure are separate evidence.
 
@@ -176,3 +175,30 @@ different quantities from observed workers and Cassie's request-accounted
 memory. The receipt preserves unavailable fields as null and keeps diagnostic
 failures separate from successful samples. Timing excludes profile capture,
 oracle validation, and communication with the DuckDB worker.
+
+### Indexed work replay
+
+Add `--runtime-evidence` to the indexed driver to make one additional
+serial, fully fetched Cassie SELECT per case after the normal answers,
+plans, and any timing samples at all selected scales. The disposable
+server publishes its administrative REST port only on host loopback.
+The driver opens an authenticated session via the existing login route
+and sends its session cookie only to that process's metrics endpoint.
+The Docker container and its volume are removed at completion.
+
+```sh
+python -m tools.relational_scale_skew_indexed \
+  --cassie-image "$cassie_image" --runtime-evidence \
+  --output target/scale-skew-indexed-work.json
+```
+
+Each replay reuses the loaded fixture and independently checks every
+returned row. It requires one range-scan increment, the exact collection
+and covering index identity, and a positive decoded-hit count matching
+the expected page size. Collection scans and named heap-candidate reads
+must stay unchanged. The receipt keeps raw selected snapshots and deltas,
+with null for counters that cannot be compared. Those are isolated
+runtime-window observations, including logical data read counters and
+parallel workers. Decoded index hits are separate from heap candidates
+and physical I/O. Failed evidence remains separate from retained answer
+and timing receipts.

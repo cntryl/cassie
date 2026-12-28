@@ -113,6 +113,7 @@ class IndexedRuntimeEvidenceTests(TestCase):
             "read_paths": {
                 "range_scans": scans,
                 "collection_scans": 5,
+                "index_candidate_reads": 0,
                 "last_index_scan_collection": "postgres.scale_indexed_10000.scale_pages",
                 "last_index_scan_index": index,
                 "last_index_scan_mode": mode,
@@ -153,6 +154,7 @@ class IndexedRuntimeEvidenceTests(TestCase):
             self.metrics(10, 20),
             self.metrics(9, 20, index="unrelated_scale_pages_score_id"),
             self.metrics(9, 0),
+            self.metrics(9, 21),
             self.metrics(9, 20, mode="prefix_scan"),
         ]:
             with self.subTest(after=after):
@@ -163,7 +165,8 @@ class IndexedRuntimeEvidenceTests(TestCase):
 
     def test_replays_after_existing_check_without_rewriting_timed_samples(self):
         cursor = Mock()
-        report = {"pass": True, "scales": [{"rows": 10000, "cases": [{
+        report = {"pass": True, "scales": [{"rows": 10000, "setup": {"cassie": {"status": "pass"}},
+                                             "cases": [{
             "selectivity": 1, "limit": 20, "arms": {"cassie": {
                 "status": "pass", "timing": {"status": "pass", "latencies_ns": [42]},
             }},
@@ -198,3 +201,40 @@ class IndexedRuntimeEvidenceTests(TestCase):
         self.assertEqual(metrics.full_url, "http://127.0.0.1:18080/metrics")
         self.assertEqual(metrics.get_header("Cookie"), "cassie_session=fixture-token")
         self.assertIsNone(metrics.get_header("Authorization"))
+
+    def test_disposable_rest_publication_is_opt_in_and_rejects_nonloopback_binding(self):
+        from contextlib import ExitStack, nullcontext
+        import json
+
+        from .parity import docker as parity_docker
+
+        for expose, host, accepted in ((False, "0.0.0.0", True),
+                                       (True, "127.0.0.1", True),
+                                       (True, "0.0.0.0", False)):
+            with self.subTest(expose=expose, host=host):
+                ports = {"5432/tcp": [{"HostPort": "15432"}],
+                         "8080/tcp": [{"HostIp": host, "HostPort": "18080"}]}
+                inspect = json.dumps([{"NetworkSettings": {"Ports": ports}}])
+                with (
+                    patch.object(parity_docker, "docker",
+                                 side_effect=["exact-container", "", inspect, ""]) as docker,
+                    patch.object(parity_docker.Server, "connect",
+                                 return_value=nullcontext(Mock())),
+                    patch.object(parity_docker, "verify"),
+                    ExitStack() as stack,
+                ):
+                    if accepted:
+                        server = parity_docker.start(stack, "cassie", "image", driver.PROFILE,
+                                                     expose_rest=expose)
+                        self.assertEqual(server.rest_port, 18080 if expose else None)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "only on host loopback"):
+                            parity_docker.start(stack, "cassie", "image", driver.PROFILE,
+                                                expose_rest=expose)
+                options = docker.call_args_list[0].args
+                self.assertEqual("127.0.0.1::8080" in options, expose)
+                expected = "0.0.0.0:8080" if expose else "127.0.0.1:0"
+                self.assertIn(f"CASSIE_REST_LISTEN={expected}", options)
+                self.assertEqual(docker.call_args.args, (
+                    "container", "rm", "--force", "--volumes", "exact-container",
+                ))

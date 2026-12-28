@@ -32,6 +32,7 @@ class Server:
     engine: str
     port: int
     password: str
+    rest_port: int | None = None
 
     def conninfo(self) -> str:
         return (f"host={LOOPBACK} port={self.port} user={USER} password={self.password} "
@@ -64,10 +65,16 @@ def build_cassie() -> str:
     return image
 
 
-def start(stack: ExitStack, engine: str, image: str, limits: Limits) -> Server:
+def start(stack: ExitStack, engine: str, image: str, limits: Limits, *,
+          expose_rest: bool = False) -> Server:
     """Start one server on a fresh volume and wait until it answers."""
     password = secrets.token_urlsafe(24)
     memory = str(limits.memory_mib * 1024**2)
+    publish = ["--publish", f"{LOOPBACK}::5432"]
+    if expose_rest:
+        if engine != "cassie":
+            raise ValueError("only disposable Cassie servers expose REST")
+        publish.extend(("--publish", f"{LOOPBACK}::8080"))
     if engine == "postgres":
         auth = "POSTGRES_PASSWORD"
         env = {"POSTGRES_USER": USER, "POSTGRES_INITDB_ARGS": "--locale=C --encoding=UTF8"}
@@ -83,7 +90,7 @@ def start(stack: ExitStack, engine: str, image: str, limits: Limits) -> Server:
             "CASSIE_QUERY_TIMEOUT_MS": "30000",
             "CASSIE_QUERY_MEMORY_BUDGET_BYTES": str(limits.query_memory_mib * 1024**2),
             "CASSIE_PGWIRE_LISTEN": "0.0.0.0:5432",
-            "CASSIE_REST_LISTEN": "127.0.0.1:0",
+            "CASSIE_REST_LISTEN": "0.0.0.0:8080" if expose_rest else "127.0.0.1:0",
             "CASSIE_ALLOW_INSECURE_NON_LOOPBACK_LISTEN": "1",
             "RUST_LOG": "error,cassie::server_resources=info",
             "NO_COLOR": "1",
@@ -92,7 +99,7 @@ def start(stack: ExitStack, engine: str, image: str, limits: Limits) -> Server:
         server_args = []
     container = docker(
         "container", "create", "--name", f"cassie-parity-{engine}-{secrets.token_hex(6)}",
-        "--publish", f"{LOOPBACK}::5432", "--volume", volume,
+        *publish, "--volume", volume,
         "--cpus", limits.cpus, "--memory", memory, "--memory-swap", memory,
         "--env", auth, *(arg for key, value in env.items() for arg in ("--env", f"{key}={value}")),
         image, *server_args,
@@ -101,8 +108,15 @@ def start(stack: ExitStack, engine: str, image: str, limits: Limits) -> Server:
     stack.callback(docker, "container", "rm", "--force", "--volumes", container)
     docker("container", "start", container)
     inspected = json.loads(docker("container", "inspect", container))[0]
-    port = int(inspected["NetworkSettings"]["Ports"]["5432/tcp"][0]["HostPort"])
-    server = Server(engine, port, password)
+    ports = inspected["NetworkSettings"]["Ports"]
+    port = int(ports["5432/tcp"][0]["HostPort"])
+    rest_port = None
+    if expose_rest:
+        bindings = ports.get("8080/tcp") or []
+        if len(bindings) != 1 or bindings[0].get("HostIp") != LOOPBACK:
+            raise RuntimeError("disposable Cassie REST must be published only on host loopback")
+        rest_port = int(bindings[0]["HostPort"])
+    server = Server(engine, port, password, rest_port)
     deadline = monotonic() + 60
     while True:
         try:

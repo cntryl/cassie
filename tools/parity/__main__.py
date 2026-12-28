@@ -34,10 +34,14 @@ def log(*parts) -> None:
     print(datetime.now(timezone.utc).strftime("%H:%M:%S"), *parts, flush=True)
 
 
-def servers(stack: ExitStack, image: str, limits: Limits, order=("postgres", "cassie")):
+def servers(stack: ExitStack, image: str, limits: Limits, order=("postgres", "cassie"), *,
+            expose_cassie_rest: bool = False):
     """Start both servers in `order`; return them and an open cursor on each."""
-    started = {engine: start(stack, engine, POSTGRES if engine == "postgres" else image, limits)
-               for engine in order}
+    started = {
+        engine: start(stack, engine, POSTGRES if engine == "postgres" else image, limits,
+                      **({"expose_rest": True} if expose_cassie_rest and engine == "cassie" else {}))
+        for engine in order
+    }
     cursors = {engine: stack.enter_context(stack.enter_context(server.connect()).cursor())
                for engine, server in started.items()}
     return started, cursors

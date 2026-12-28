@@ -11,12 +11,12 @@ use super::{
     TermBlockValidator,
 };
 
-fn visit_postings(
+fn visit_postings<E: From<CassieError>>(
     context: &ControlledCandidateDocumentContext<'_>,
     term: &str,
     record: Option<&FulltextTermRecord>,
-    mut visit: impl FnMut(&str) -> Result<(), CassieError>,
-) -> Result<usize, CassieError> {
+    mut visit: impl FnMut(&str) -> Result<(), E>,
+) -> Result<usize, E> {
     let prefix = Midge::fulltext_term_postings_prefix(context.relation_id, context.index_id, term);
     let scan = context
         .tx
@@ -60,7 +60,7 @@ impl Midge {
     /// # Errors
     ///
     /// Returns stale or incomplete index, interruption, memory or visitor errors.
-    pub fn visit_fulltext_term_with_request(
+    pub fn visit_fulltext_term_with_request<E: From<CassieError>>(
         &self,
         collection: &str,
         index_name: &str,
@@ -70,8 +70,8 @@ impl Midge {
             &PersistedFulltextCandidateSet,
             &str,
             &PersistedFulltextDocumentStats,
-        ) -> Result<(), CassieError>,
-    ) -> Result<(usize, usize), CassieError> {
+        ) -> Result<(), E>,
+    ) -> Result<(usize, usize), E> {
         controls.check_interruption()?;
         let collection = self.canonical_collection_name(collection);
         let index = self
@@ -123,19 +123,17 @@ impl Midge {
             posting_block_reads: 0,
         };
         // Keep artifact and source membership validation ahead of stats loading.
-        let inspect = visit_postings(&context, term, record.as_ref(), |_| Ok(()))?;
+        let inspect = visit_postings::<CassieError>(&context, term, record.as_ref(), |_| Ok(()))?;
         let validate = visit_postings(&context, term, record.as_ref(), |id| {
             validate_controlled_source_row(&context, id)
         })?;
-        let stats_check = visit_postings(&context, term, record.as_ref(), |id| {
+        let stats_check = visit_postings::<CassieError>(&context, term, record.as_ref(), |id| {
             let mut memory = controls.reserve(0)?;
             load_controlled_document_stat(&context, id, &mut memory, true)?;
             Ok(())
         })?;
         if metadata.built_generation != self.collection_generation(&collection)? {
-            return Err(CassieError::Execution(
-                "fulltext fallback:stale-generation".into(),
-            ));
+            return Err(CassieError::Execution("fulltext fallback:stale-generation".into()).into());
         }
         let score = visit_postings(&context, term, record.as_ref(), |id| {
             let mut memory = controls.reserve(0)?;
@@ -143,9 +141,7 @@ impl Midge {
             visit(&header, id, &stats)
         })?;
         if metadata.built_generation != self.collection_generation(&collection)? {
-            return Err(CassieError::Execution(
-                "fulltext fallback:stale-generation".into(),
-            ));
+            return Err(CassieError::Execution("fulltext fallback:stale-generation".into()).into());
         }
         controls.check_interruption()?;
         Ok((

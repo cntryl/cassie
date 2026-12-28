@@ -300,44 +300,46 @@ fn execute_one_term(
     let search = filter::PreparedSearch::Terms(terms);
     let mut context = None;
     let mut top = None;
-    let result = cassie.midge.visit_fulltext_term_with_request(
-        &spec.collection,
-        index_name,
-        &term,
-        &controls.storage_request(),
-        |header, id, stats| {
-            let search_context = context.get_or_insert_with(|| {
-                filter::SearchContext::from_persisted_field_statistics(
-                    &spec.text_field,
-                    &filter::PersistedFieldStatistics {
-                        total_documents: header.total_documents,
-                        average_document_length: header.average_document_length,
-                        document_frequency: &header.document_frequency,
-                        field_boost: &options.field_boost,
-                        field_k1: &options.field_k1,
-                        field_b: &options.field_b,
-                        field_analyzer: &options.field_analyzer,
-                    },
-                )
-            });
-            let term_stats = search.persisted_stats(stats);
-            if let Some(score) =
-                search.evaluate(search_context, Some(&spec.text_field), &term_stats)
-            {
-                if top.is_none() {
-                    top = Some(memory::AccountedScoredCandidates::try_new(
-                        controls,
-                        spec.top_needed(),
-                    )?);
+    let result = cassie
+        .midge
+        .visit_fulltext_term_with_request::<cassie_runtime::CassieError>(
+            &spec.collection,
+            index_name,
+            &term,
+            &controls.storage_request(),
+            |header, id, stats| {
+                let search_context = context.get_or_insert_with(|| {
+                    filter::SearchContext::from_persisted_field_statistics(
+                        &spec.text_field,
+                        &filter::PersistedFieldStatistics {
+                            total_documents: header.total_documents,
+                            average_document_length: header.average_document_length,
+                            document_frequency: &header.document_frequency,
+                            field_boost: &options.field_boost,
+                            field_k1: &options.field_k1,
+                            field_b: &options.field_b,
+                            field_analyzer: &options.field_analyzer,
+                        },
+                    )
+                });
+                let term_stats = search.persisted_stats(stats);
+                if let Some(score) =
+                    search.evaluate(search_context, Some(&spec.text_field), &term_stats)
+                {
+                    if top.is_none() {
+                        top = Some(memory::AccountedScoredCandidates::try_new(
+                            controls,
+                            spec.top_needed(),
+                        )?);
+                    }
+                    if let Some(top) = top.as_mut() {
+                        top.try_push(spec.top_needed(), -score, score, id)?;
+                    }
+                    controls.scored_candidate(QueryScoringTestBoundary::PersistedFulltext)?;
                 }
-                if let Some(top) = top.as_mut() {
-                    top.try_push(spec.top_needed(), -score, score, id)?;
-                }
-                controls.scored_candidate(QueryScoringTestBoundary::PersistedFulltext)?;
-            }
-            Ok(())
-        },
-    );
+                Ok(())
+            },
+        );
     match result {
         Ok(work) => {
             let top = match top {

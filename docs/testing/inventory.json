@@ -74,8 +74,8 @@
     ],
     "files": 2308,
     "rust_files": 2276,
-    "rust_test_declarations": 15385,
-    "registered_rust_instances": 15393,
+    "rust_test_declarations": 15386,
+    "registered_rust_instances": 15394,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -227319,11 +227319,42 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/transactions/plan_reuse.rs::should_reuse_a_join_plan_after_the_projector_pair_commits",
+      "name": "should_reuse_a_join_plan_after_the_projector_pair_commits",
+      "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
+      "line": 103,
+      "end_line": 171,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire",
+          "name": "plan_reuse::should_reuse_a_join_plan_after_the_projector_pair_commits"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire",
+        "category": "transactions",
+        "directory": "tests/pgwire_extended/transactions",
+        "file": "tests/pgwire_extended/transactions/plan_reuse.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/transactions/plan_reuse.rs::should_keep_plans_across_writes",
       "name": "should_keep_plans_across_writes",
       "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
-      "line": 102,
-      "end_line": 154,
+      "line": 174,
+      "end_line": 226,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -227353,8 +227384,8 @@
       "id": "tests/pgwire_extended/transactions/plan_reuse.rs::should_plan_again_once_a_table_outgrows_its_estimate",
       "name": "should_plan_again_once_a_table_outgrows_its_estimate",
       "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
-      "line": 157,
-      "end_line": 185,
+      "line": 229,
+      "end_line": 257,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -227384,8 +227415,8 @@
       "id": "tests/pgwire_extended/transactions/plan_reuse.rs::should_read_a_refreshed_materialized_view_through_its_index",
       "name": "should_read_a_refreshed_materialized_view_through_its_index",
       "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
-      "line": 188,
-      "end_line": 219,
+      "line": 260,
+      "end_line": 291,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -227415,8 +227446,8 @@
       "id": "tests/pgwire_extended/transactions/plan_reuse.rs::should_plan_for_the_current_schema_in_an_older_transaction",
       "name": "should_plan_for_the_current_schema_in_an_older_transaction",
       "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
-      "line": 224,
-      "end_line": 254,
+      "line": 296,
+      "end_line": 326,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -494031,9 +494062,9 @@
       "current_file": "tests/pgwire_extended/transactions/plan_reuse.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 254,
-      "sha256": "18debd32b761ffa459eb855bf5a2bab2a2a20a51364239d88eb24ba4d101e04a",
-      "test_declarations": 5,
+      "lines": 326,
+      "sha256": "43264c06b0ea74c04cd319690e6e8a738ea6eb340e2c03860a8d8fa433710362",
+      "test_declarations": 6,
       "registered_suites": [
         "pgwire"
       ],

@@ -6,8 +6,8 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 | --- | ---: |
 | Files under `tests/` | 2308 |
 | Rust files | 2276 |
-| Rust test declarations | 15385 |
-| Static Rust registration instances | 15393 |
+| Rust test declarations | 15386 |
+| Static Rust registration instances | 15394 |
 | Cargo test targets | 17 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -34,7 +34,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [everyday_queries](inventory/everyday_queries.md) | 49 | 0 |
 | [graph](inventory/graph.md) | 504 | 0 |
 | [native_wal_background](inventory/native_wal_background.md) | 1 | 0 |
-| [pgwire](inventory/pgwire.md) | 3078 | 0 |
+| [pgwire](inventory/pgwire.md) | 3079 | 0 |
 | [search](inventory/search.md) | 557 | 0 |
 | [server](inventory/server.md) | 182 | 0 |
 | [sql_grammar](inventory/sql_grammar.md) | 1658 | 0 |

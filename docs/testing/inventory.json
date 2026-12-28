@@ -72,10 +72,10 @@
         "file": "tests/types.rs"
       }
     ],
-    "files": 2307,
-    "rust_files": 2275,
-    "rust_test_declarations": 15381,
-    "registered_rust_instances": 15389,
+    "files": 2308,
+    "rust_files": 2276,
+    "rust_test_declarations": 15384,
+    "registered_rust_instances": 15392,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -377330,6 +377330,68 @@
       }
     },
     {
+      "id": "tests/sql_queries/expressions/constant_planning.rs::should_prune_a_row_dependent_error_with_a_decisive_right_operand",
+      "name": "should_prune_a_row_dependent_error_with_a_decisive_right_operand",
+      "current_file": "tests/sql_queries/expressions/constant_planning.rs",
+      "line": 249,
+      "end_line": 270,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sql_constant_planning::should_prune_a_row_dependent_error_with_a_decisive_right_operand"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/constant_planning.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_queries/expressions/constant_planning.rs::should_report_the_first_competing_constant_error_in_predicate_order",
+      "name": "should_report_the_first_competing_constant_error_in_predicate_order",
+      "current_file": "tests/sql_queries/expressions/constant_planning.rs",
+      "line": 274,
+      "end_line": 295,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sql_constant_planning::should_report_the_first_competing_constant_error_in_predicate_order"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "expressions",
+        "directory": "tests/sql_queries/expressions",
+        "file": "tests/sql_queries/expressions/constant_planning.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_queries/expressions/fetch.rs::should_fetch_filtered_stored_rows_given_ordered_bounds_when_offset_precedes_fetch",
       "name": "should_fetch_filtered_stored_rows_given_ordered_bounds_when_offset_precedes_fetch",
       "current_file": "tests/sql_queries/expressions/fetch.rs",
@@ -397418,6 +397480,68 @@
       }
     },
     {
+      "id": "tests/sql_queries/issues/scan_work/checkpoint_join.rs::should_probe_at_most_one_order_for_a_checkpoint_left_join",
+      "name": "should_probe_at_most_one_order_for_a_checkpoint_left_join",
+      "current_file": "tests/sql_queries/issues/scan_work/checkpoint_join.rs",
+      "line": 7,
+      "end_line": 37,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "issues_scan_work::checkpoint_join::should_probe_at_most_one_order_for_a_checkpoint_left_join"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "joins",
+        "directory": "tests/sql_queries/joins",
+        "file": "tests/sql_queries/joins/checkpoint_join.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_queries/issues/scan_work/checkpoint_join.rs::should_report_observed_checkpoint_join_input_work",
+      "name": "should_report_observed_checkpoint_join_input_work",
+      "current_file": "tests/sql_queries/issues/scan_work/checkpoint_join.rs",
+      "line": 41,
+      "end_line": 84,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "issues_scan_work::checkpoint_join::should_report_observed_checkpoint_join_input_work"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "joins",
+        "directory": "tests/sql_queries/joins",
+        "file": "tests/sql_queries/joins/checkpoint_join.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/sql_queries/issues/scan_work.rs::should_read_the_inner_table_of_a_lateral_subquery_once_for_all_outer_rows",
       "name": "should_read_the_inner_table_of_a_lateral_subquery_once_for_all_outer_rows",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
@@ -398100,42 +398224,11 @@
       }
     },
     {
-      "id": "tests/sql_queries/issues/scan_work.rs::should_probe_at_most_one_order_for_a_checkpoint_left_join",
-      "name": "should_probe_at_most_one_order_for_a_checkpoint_left_join",
-      "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 734,
-      "end_line": 764,
-      "inline_modules": [],
-      "inline_module_lines": 0,
-      "language": "rust",
-      "registration": "registered",
-      "instances": [
-        {
-          "suite": "sql_queries",
-          "name": "issues_scan_work::should_probe_at_most_one_order_for_a_checkpoint_left_join"
-        }
-      ],
-      "attributes": [
-        "#[test]"
-      ],
-      "ignored": false,
-      "execution_status": "not_assessed",
-      "placement": {
-        "suite": "sql_queries",
-        "category": "issues",
-        "directory": "tests/sql_queries/issues",
-        "file": "tests/sql_queries/issues/scan_work.rs",
-        "basis": "reviewed_physical_layout",
-        "review": "selected",
-        "migration": "keep"
-      }
-    },
-    {
       "id": "tests/sql_queries/issues/scan_work.rs::should_decode_each_scalar_column_type_into_typed_lanes",
       "name": "should_decode_each_scalar_column_type_into_typed_lanes",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 800,
-      "end_line": 845,
+      "line": 769,
+      "end_line": 814,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -398165,8 +398258,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_keep_typed_lanes_after_schema_changes_as_well_as_for_omitted_columns",
       "name": "should_keep_typed_lanes_after_schema_changes_as_well_as_for_omitted_columns",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 849,
-      "end_line": 894,
+      "line": 818,
+      "end_line": 863,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -398196,8 +398289,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_label_legacy_operator_values_by_their_measurement_scope",
       "name": "should_label_legacy_operator_values_by_their_measurement_scope",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 898,
-      "end_line": 926,
+      "line": 867,
+      "end_line": 895,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -398227,8 +398320,8 @@
       "id": "tests/sql_queries/issues/scan_work.rs::should_attest_operator_work_only_after_an_ordered_join_runs",
       "name": "should_attest_operator_work_only_after_an_ordered_join_runs",
       "current_file": "tests/sql_queries/issues/scan_work.rs",
-      "line": 930,
-      "end_line": 967,
+      "line": 899,
+      "end_line": 936,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -504301,9 +504394,9 @@
       "current_file": "tests/sql_queries/expressions/constant_planning.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 245,
-      "sha256": "9507bbc41d1ea1954470281d8b898eea2477b67a1dac8a2e74d808ca7654d95f",
-      "test_declarations": 7,
+      "lines": 295,
+      "sha256": "fa7d5c2e080642ac08af7ef28bcb15e7c39530f3f7083aa580938756867431f3",
+      "test_declarations": 9,
       "registered_suites": [
         "sql_queries"
       ],
@@ -505123,12 +505216,27 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/sql_queries/issues/scan_work/checkpoint_join.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 84,
+      "sha256": "a0b5814e53f64f1d5807c8613828e3474f650db571ee648b2f97f0f253fe8851",
+      "test_declarations": 2,
+      "registered_suites": [
+        "sql_queries"
+      ],
+      "destinations": [
+        "tests/sql_queries/joins/checkpoint_join.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/sql_queries/issues/scan_work.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 967,
-      "sha256": "a0f8d850c3582244f251449c6d82f0f126098b3c1c2c964102e929392a80d272",
-      "test_declarations": 27,
+      "lines": 936,
+      "sha256": "df41f50e98e6fe65accd4966a1627ef7d45275d1aa3cf8db83de180b70c5e404",
+      "test_declarations": 26,
       "registered_suites": [
         "sql_queries"
       ],

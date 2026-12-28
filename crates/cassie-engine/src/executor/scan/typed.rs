@@ -9,7 +9,7 @@ use crate::types::lanes::RawLanes;
 use crate::types::row_identity::{is_identity_reference, is_row_identity_column};
 use crate::types::ColumnName;
 use cassie_executor::typed_read_policy::{row_lane_conversion, RowLaneConversion};
-use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::{QueryExecutionControls, TypedTransport};
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::{add, data_type_clone_bytes, mul};
 use cassie_storage::adapter::QueryStorageRequest;
@@ -310,6 +310,7 @@ impl<'a> TypedScanStream<'a> {
                 None,
             )?;
             self.encoded_position += 1;
+            self.controls.statement_work().record_typed_transport(TypedTransport::Encoded);
             profile_batch("encoded", &batch, lanes);
             return Ok(Some(batch));
         }
@@ -463,7 +464,8 @@ impl<'a> TypedScanStream<'a> {
         self.cassie
             .runtime
             .record_statement_storage_access(self.controls, "data", false, true);
-        profile_batch("lanes", &batch, profile);
+        self.controls.statement_work().record_typed_transport(TypedTransport::HeapLane);
+            profile_batch("lanes", &batch, profile);
         Ok(batch)
     }
 
@@ -536,7 +538,8 @@ impl<'a> TypedScanStream<'a> {
         self.cassie
             .runtime
             .record_statement_storage_access(self.controls, "data", false, true);
-        profile_batch("documents", &batch, lanes);
+        self.controls.statement_work().record_typed_transport(TypedTransport::Document);
+            profile_batch("documents", &batch, lanes);
         Ok(Some(batch))
     }
 }

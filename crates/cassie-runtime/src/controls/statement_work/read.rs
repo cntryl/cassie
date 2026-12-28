@@ -1,5 +1,6 @@
 //! Fixed-size observations of the SQL source readers.
 
+use super::typed::{Snapshot, TypedOperatorWork, TypedOperators};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 #[derive(Debug, Clone, Copy)]
@@ -102,6 +103,7 @@ pub struct StatementReadCounts {
     pub typed_aggregate: TypedAggregateCounts,
     pub typed_grouped_aggregate: TypedAggregateCounts,
     pub grouped_star: GroupedStarCounts,
+    typed: Snapshot,
 }
 
 impl StatementReadCounts {
@@ -109,6 +111,7 @@ impl StatementReadCounts {
     pub fn since(self, earlier: Self) -> Self {
         Self {
             grouped_star: self.grouped_star.since(earlier.grouped_star),
+            typed: self.typed.since(earlier.typed),
             heap: self.heap.since(earlier.heap),
             named: self.named.since(earlier.named),
             column: self.column.since(earlier.column),
@@ -117,6 +120,19 @@ impl StatementReadCounts {
                 .typed_grouped_aggregate
                 .since(earlier.typed_grouped_aggregate),
         }
+    }
+
+    #[must_use]
+    pub fn typed_work(self) -> Option<TypedOperatorWork> {
+        (self.typed.work.batches > 0
+            || self.typed_aggregate.completions > 0
+            || self.typed_grouped_aggregate.completions > 0)
+            .then_some(self.typed.work)
+    }
+
+    #[must_use]
+    pub fn typed_decline_reason(self) -> Option<&'static str> {
+        self.typed.reason()
     }
 
     #[must_use]
@@ -152,6 +168,7 @@ pub(super) struct StatementReads {
     heap: PageWork,
     named: PageWork,
     column: PageWork,
+    pub(super) typed: TypedOperators,
     pub(super) typed_aggregate: AggregateWork,
     pub(super) typed_grouped_aggregate: AggregateWork,
     star_completions: AtomicU64,
@@ -188,6 +205,7 @@ impl StatementReads {
                 groups: self.star_groups.load(Relaxed),
                 group_payload_bytes: self.star_payload_bytes.load(Relaxed),
             },
+            typed: self.typed.counts(),
             heap: self.heap.counts(),
             named: self.named.counts(),
             column: self.column.counts(),

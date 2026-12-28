@@ -24,6 +24,7 @@ use crate::types::{ColumnName, DataType, Value};
 use cassie_catalog::CollectionSchema;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
+use cassie_runtime::controls::TypedDecline;
 use std::mem::size_of;
 
 /// Dispatch label recorded when the grouped kernel serves a query.
@@ -141,6 +142,7 @@ pub(super) fn execute(
     controls: &QueryExecutionControls,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     let Some((shape, mut prepared)) = prepare(plan, schema, controls)? else {
+        controls.statement_work().record_typed_decline_reason(TypedDecline::UnsupportedProjection);
         return Ok(None);
     };
     // The new distinct sets belong to column-vector scans. Heap GROUP BY
@@ -153,9 +155,11 @@ pub(super) fn execute(
                 crate::catalog::collections::CollectionStorageMode::uses_column_store_storage,
             )
     {
+        controls.statement_work().record_typed_decline_reason(TypedDecline::UnsupportedDistinct);
         return Ok(None);
     }
     if !predicate::prepare(plan.filter.as_ref(), schema, scope.params, &mut prepared)? {
+        controls.statement_work().record_typed_decline_reason(TypedDecline::UnsupportedPredicate);
         return Ok(None);
     }
     let Some(mut stream) = super::open_filtered(
@@ -167,6 +171,7 @@ pub(super) fn execute(
         controls,
     )?
     else {
+        controls.statement_work().record_typed_decline_reason(TypedDecline::UnavailableTransport);
         return Ok(None);
     };
     let mut groups = Groups::new(controls)?;

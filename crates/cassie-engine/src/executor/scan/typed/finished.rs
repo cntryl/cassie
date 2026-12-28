@@ -58,6 +58,9 @@ impl TypedScanStream<'_> {
             };
             let rows = max_rows.min(batch.len() - offset);
             let output = batch.slice(self.controls, offset, rows)?;
+            self.controls.statement_work().record_typed_transport(
+                cassie_runtime::controls::TypedTransport::Replay,
+            );
             offset += rows;
             if offset == batch.len() {
                 page += 1;

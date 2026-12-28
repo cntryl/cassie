@@ -19,4 +19,5 @@ pub use statement_read::StatementReadOwner;
 pub use statement_work::{
     GroupedStarCounts, ObservedSourcePath, ObservedSourceRead, ObservedStorageMode, SourceReadKind,
     StatementPhases, StatementReadCounts, StatementWork, StatementWorkCounts, TypedAggregateCounts,
+    TypedDecline, TypedOperatorWork, TypedTransport,
 };

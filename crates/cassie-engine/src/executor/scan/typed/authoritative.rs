@@ -16,7 +16,7 @@ use crate::types::lanes::RawLanes;
 use crate::types::row_identity::is_row_identity_column;
 use crate::types::ColumnName;
 use cassie_executor::column_vector_eligibility::type_eligibility;
-use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::controls::{QueryExecutionControls, SourceReadKind, TypedTransport};
 use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
 use cassie_storage::adapter::QueryStorageRequest;
 use cassie_storage::adapter::{
@@ -222,6 +222,8 @@ impl AuthoritativeSource {
         cassie
             .runtime
             .record_statement_storage_access(controls, "data", false, true);
+        controls.statement_work().record_source_page(SourceReadKind::ColumnScan, rows);
+        controls.statement_work().record_typed_transport(TypedTransport::Column);
         profile_batch(
             "authoritative-merged",
             &batch,
@@ -309,8 +311,10 @@ pub(super) fn lane_batch(
     cassie
         .runtime
         .record_statement_storage_access(controls, "data", false, true);
-    profile_batch(
-        "authoritative",
+    controls.statement_work().record_source_page(SourceReadKind::ColumnScan, rows);
+        controls.statement_work().record_typed_transport(TypedTransport::Column);
+        profile_batch(
+            "authoritative",
         &batch,
         ProfileLanes {
             values: rows.saturating_mul(schema.len()),

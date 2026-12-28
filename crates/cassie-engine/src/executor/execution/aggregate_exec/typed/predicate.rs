@@ -470,10 +470,13 @@ pub(super) fn apply(
     scope: Scope<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<TypedBatch, QueryError> {
-    match expression {
-        Some(expression) => filter_batch(&batch, expression, scope, controls),
-        None => Ok(batch),
-    }
+    let input = batch.len();
+    let selected = match expression {
+        Some(expression) => filter_batch(&batch, expression, scope, controls)?,
+        None => batch,
+    };
+    controls.statement_work().record_typed_filter(input, selected.len());
+    Ok(selected)
 }
 
 pub(super) fn filter_batch(

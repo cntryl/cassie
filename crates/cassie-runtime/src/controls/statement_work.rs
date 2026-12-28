@@ -5,6 +5,8 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 mod read;
+mod typed;
+pub use typed::{TypedDecline, TypedOperatorWork, TypedTransport};
 pub use read::{
     GroupedStarCounts, ObservedSourcePath, ObservedSourceRead, ObservedStorageMode, SourceReadKind,
     StatementReadCounts, TypedAggregateCounts,
@@ -84,6 +86,30 @@ impl StatementWork {
         self.reads
             .get()
             .map_or_default(read::StatementReads::counts)
+    }
+
+    pub fn record_typed_transport(&self, transport: TypedTransport) {
+        if let Some(reads) = self.reads.get() {
+            reads.typed.record_transport(transport);
+        }
+    }
+
+    pub fn record_typed_filter(&self, input: usize, selected: usize) {
+        if let Some(reads) = self.reads.get() {
+            reads.typed.record_filter(input, selected);
+        }
+    }
+
+    pub fn record_typed_output(&self, rows: usize) {
+        if let Some(reads) = self.reads.get() {
+            reads.typed.record_output(rows);
+        }
+    }
+
+    pub fn record_typed_decline_reason(&self, reason: TypedDecline) {
+        if let Some(reads) = self.reads.get() {
+            reads.typed.record_decline(reason);
+        }
     }
 
     pub fn record_typed_aggregate_attempt(&self) {

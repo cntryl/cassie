@@ -146,7 +146,7 @@ comparison with PostgreSQL, whose 14 queries are a yardstick and not a target.
 | Issue | Outcome |
 | --- | --- |
 | [#2005](https://github.com/cntryl/cassie/issues/2005) | Running totals take time in proportion to the rows |
-| [#1860](https://github.com/cntryl/cassie/issues/1860) | Deep keyset pages cost as much as the first page |
+| [#1860](https://github.com/cntryl/cassie/issues/1860) | Complete. Cast tuple cursors and equivalent OR predicates use bounded ordered index work |
 | [#1870](https://github.com/cntryl/cassie/issues/1870) | Tables with later, dropped or omitted columns, and more column types, use the fast read path |
 | [#2006](https://github.com/cntryl/cassie/issues/2006) | `LATERAL` and `ARRAY` subqueries read their source once |
 | [#1869](https://github.com/cntryl/cassie/issues/1869) | `EXPLAIN ANALYZE` reports what ran |
@@ -154,7 +154,10 @@ comparison with PostgreSQL, whose 14 queries are a yardstick and not a target.
 | [#1875](https://github.com/cntryl/cassie/issues/1875) | Scans read finished column segments in place |
 | [#1674](https://github.com/cntryl/cassie/issues/1674) | A sort larger than its memory budget uses local disk |
 | [#1866](https://github.com/cntryl/cassie/issues/1866) | One set of answers is checked across all execution paths |
-| [#1856](https://github.com/cntryl/cassie/issues/1856), [#1859](https://github.com/cntryl/cassie/issues/1859), [#1861](https://github.com/cntryl/cassie/issues/1861) | Smaller costs and missing tests |
+| [#1856](https://github.com/cntryl/cassie/issues/1856) | Reduce statement feedback overhead on repeated reads |
+| [#1859](https://github.com/cntryl/cassie/issues/1859) | Complete. Primary-key lookup with residual predicates reads at most one named row |
+| [#1861](https://github.com/cntryl/cassie/issues/1861) | Complete. Checkpoint left join uses bounded index probes with observed merge work |
+| [#2046](https://github.com/cntryl/cassie/issues/2046) | Complete. Frequent-term ranking retains one posting block, document statistics record and bounded result heap |
 
 ## [202.000] - Composite types and JSON recordsets basic functionality
 

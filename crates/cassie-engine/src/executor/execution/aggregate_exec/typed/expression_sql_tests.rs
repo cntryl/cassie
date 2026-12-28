@@ -92,7 +92,8 @@ fn should_evaluate_an_admitted_integer_case_once_for_sum_and_count() {
     // Arrange
     let (cassie, session) = fixture();
     let controls = cassie.runtime.query_controls(Instant::now());
-    let sql = "SELECT SUM(CASE WHEN picked THEN n ELSE 0 END), +        COUNT(CASE WHEN picked THEN n ELSE 0 END) FROM expression_inputs";
+    let sql = "SELECT SUM(CASE WHEN picked THEN n ELSE 0 END), \
+        COUNT(CASE WHEN picked THEN n ELSE 0 END) FROM expression_inputs";
     crate::executor::typed_batch::input_work::take();
 
     // Act

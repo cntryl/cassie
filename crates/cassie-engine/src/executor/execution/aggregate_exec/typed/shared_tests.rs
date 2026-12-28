@@ -165,16 +165,29 @@ fn should_keep_lazy_and_or_and_case_demand_when_a_divisor_is_zero() {
         BinaryOp::Or,
         comparison,
     );
+    let left = guarded(and, Expr::IntegerLiteral(1));
+    let right = guarded(or, Expr::IntegerLiteral(2));
     let specs = vec![
-        sum(guarded(and, Expr::IntegerLiteral(1)), None),
-        sum(guarded(or, Expr::IntegerLiteral(2)), None),
+        sum(left.clone(), None),
+        sum(left, None),
+        sum(right.clone(), None),
+        sum(right, None),
     ];
 
     // Act
     let values = fold(specs, &input, &controls).expect("short-circuit");
 
     // Assert
-    assert_eq!(values, [Value::Int64(3), Value::Int64(10)]);
+    assert_eq!(
+        values,
+        [
+            Value::Int64(3),
+            Value::Int64(3),
+            Value::Int64(10),
+            Value::Int64(10)
+        ]
+    );
+    assert_eq!(input_work::take().arithmetic, 8);
 }
 
 /// Refs #1864
@@ -193,6 +206,37 @@ fn should_preserve_first_error_from_a_later_unmasked_input() {
 
     // Assert
     assert_eq!(error.to_string(), "division by zero");
+}
+
+/// Refs #1864
+#[test]
+fn should_report_the_first_missed_lane_before_a_later_zero_divisor() {
+    // Arrange
+    let controls = controls(1 << 20);
+    let input = TypedBatch::from_columns(
+        &controls,
+        &[
+            ("n".into(), DataType::BigInt),
+            ("d".into(), DataType::BigInt),
+        ],
+        &[
+            vec![Value::Int64(i64::MIN), Value::Int64(1), Value::Int64(12)],
+            vec![Value::Int64(-1), Value::Int64(0), Value::Int64(2)],
+        ],
+        3,
+        None,
+    )
+    .expect("ordered errors");
+    let specs = vec![
+        sum(guarded(positive("d"), divide()), None),
+        sum(divide(), None),
+    ];
+
+    // Act
+    let error = fold(specs, &input, &controls).expect_err("first missed lane");
+
+    // Assert
+    assert_eq!(error.to_string(), "bigint out of range");
 }
 
 /// Refs #1864
@@ -396,7 +440,9 @@ fn should_decline_optional_scratch_before_evaluating_under_the_original_peak() {
 fn should_share_a_star_report_subtraction_across_guards_and_the_total() {
     // Arrange
     let (cassie, session) = super::star_tests::ledger();
-    let sql = "SELECT SUM(CASE WHEN a.kind = 'expense' THEN p.debit - p.credit ELSE 0 END), +        SUM(CASE WHEN a.kind = 'asset' THEN p.debit - p.credit ELSE 0 END), +        SUM(p.debit - p.credit) FROM postings p JOIN accounts a ON a.id = p.account_id";
+    let sql = "SELECT SUM(CASE WHEN a.kind = 'expense' THEN p.debit - p.credit ELSE 0 END), \
+        SUM(CASE WHEN a.kind = 'asset' THEN p.debit - p.credit ELSE 0 END), \
+        SUM(p.debit - p.credit) FROM postings p JOIN accounts a ON a.id = p.account_id";
     input_work::take();
 
     // Act

@@ -105,7 +105,7 @@ mod measured_window {
 
     /// Refs #1350
     #[test]
-    fn should_exclude_bracketing_and_post_window_work_from_the_tail() {
+    fn should_exclude_outside_work_from_the_measured_tail() {
         // Arrange
         let samples = [4096, 128, 128, 128, 4096];
 

@@ -960,7 +960,7 @@ mod capacity_tests {
 
     /// Refs #1752
     #[test]
-    fn should_require_two_hours_of_declared_and_measured_work_for_capacity() {
+    fn should_require_two_hours_of_soak_work_for_capacity() {
         // Arrange
         let mut artifact = json!({
             "metadata": {"soak_total_duration_seconds": "7200"},

@@ -114,6 +114,19 @@ A selection that yields to ordinary execution declines. An error during typed
 selection or folding records only the attempt. Plans excluded before selection
 omit this observation. Grouped star joins retain their own success counters.
 
+The optional `analyze.typed_work` reports measured aggregate operator work
+for the statement. `batches` and `input_rows` count batches and rows delivered
+to aggregate WHERE, `selected_rows` counts the rows passed to the fold, and
+`output_rows` counts the rows produced by completed typed aggregates. A
+cached lane filter can reduce delivered rows before WHERE. Transport counts
+distinguish heap lanes, document conversions, authoritative columns, encoded
+segments and finished-input replay. They include all typed inputs delivered
+during the statement, including other typed consumers. A completed empty
+aggregate reports zero input batches. A declined selection reports its reason
+in `typed_decline_reason`, with mixed reasons identified separately. A typed
+attempt that failed before completing a batch has no measured batch counts.
+Aggregate FILTER clauses do not count as a second WHERE.
+
 ## Metrics
 
 `GET /metrics` requires the normal authenticated admin boundary. `Cassie::metrics()` returns the

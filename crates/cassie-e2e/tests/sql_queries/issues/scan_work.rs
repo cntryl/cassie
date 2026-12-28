@@ -637,6 +637,43 @@ fn should_report_mixed_paths_when_a_second_input_reads_the_heap() {
 
 /// Refs #1869.
 #[test]
+fn should_attribute_typed_rows_given_a_filter_an_empty_table_and_a_decline() {
+    // Arrange
+    let fixture = observed_reads();
+    let query = "SELECT SUM(n), COUNT(*) FROM observed WHERE n > 4";
+
+    // Act
+    let plan = structured_explain(&fixture, &format!("EXPLAIN ANALYZE {query}"));
+    let text = text_of(&fixture.rows(&format!("EXPLAIN ANALYZE {query}")));
+    let empty = structured_explain(
+        &fixture,
+        "EXPLAIN ANALYZE SELECT SUM(n), COUNT(*) FROM observed_empty",
+    );
+    let declined = structured_explain(
+        &fixture,
+        "EXPLAIN ANALYZE SELECT SUM(n + 1), COUNT(*) FROM observed",
+    );
+    let plain = structured_explain(&fixture, &format!("EXPLAIN {query}"));
+
+    // Assert
+    assert_eq!(fixture.rows(query), [vec![Value::Int64(9), Value::Int64(1)]]);
+    let work = &plan["analyze"]["typed_work"];
+    assert_eq!(work["batches"], 1);
+    assert_eq!(work["input_rows"], 3);
+    assert_eq!(work["selected_rows"], 1);
+    assert_eq!(work["output_rows"], 1);
+    assert_eq!(work["heap_lane_batches"], 1);
+    assert_eq!(work["document_batches"], 0);
+    assert!(text.contains("typed_input_rows=3 typed_selected_rows=1 typed_output_rows=1"));
+    assert_eq!(empty["analyze"]["typed_work"]["batches"], 0);
+    assert_eq!(empty["analyze"]["typed_work"]["output_rows"], 1);
+    assert!(declined["analyze"].get("typed_work").is_none());
+    assert_eq!(declined["analyze"]["typed_decline_reason"], "unsupported_projection");
+    assert!(plain["analyze"].is_null());
+}
+
+/// Refs #1869.
+#[test]
 fn should_distinguish_completed_typed_aggregates_from_declined_ones() {
     // Arrange
     let fixture = observed_reads();
@@ -729,6 +766,14 @@ fn should_report_grouped_selection_given_single_table_queries_when_analyzing_exe
         );
         assert_eq!(analyze["typed_aggregate"]["attempts"], 0);
         assert!(analyze.get("grouped_star").is_none());
+        if declined {
+            assert!(analyze.get("typed_work").is_none());
+            assert_eq!(analyze["typed_decline_reason"], "unsupported_distinct");
+        } else {
+            assert_eq!(analyze["typed_work"]["input_rows"], rows);
+            assert_eq!(analyze["typed_work"]["selected_rows"], expected.len());
+            assert_eq!(analyze["typed_work"]["output_rows"], expected.len());
+        }
         assert_eq!(actual, expected);
     }
     assert!(plain.get("analyze").is_none_or(serde_json::Value::is_null));

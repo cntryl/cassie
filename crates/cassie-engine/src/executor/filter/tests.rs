@@ -700,7 +700,10 @@ fn should_bound_filter_visits_given_long_predicates_when_scanning_rows() {
     // Assert
     for (terms, operator, last, lane, matched, constants, scratch) in observations {
         assert!(matched);
-        assert!(constants <= 5 * terms && scratch <= 10 * terms,
+        // Each comparison has three nodes. The last IN adds up to one
+        // extra member per term. Scratch counts also include reservations
+        // on the root, each operand, the constant leaves and the row pass.
+        assert!(constants <= 5 * terms && scratch <= 16 * terms,
             "{terms} terms{operator}{last}, row {lane}: {constants} constant visits, {scratch} scratch visits");
     }
 }

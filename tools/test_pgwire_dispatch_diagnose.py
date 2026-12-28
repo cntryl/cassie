@@ -148,3 +148,43 @@ class FailedArmTests(unittest.TestCase):
         self.assertEqual(failure["phase"], "execution")
         self.assertEqual(failure["measurement_start_ns"], 321)
         self.assertEqual(failure["error"], "invalid_result_or_observation")
+
+    def test_records_fixed_codes_for_internal_observation_failures(self):
+        from io import StringIO
+
+        from tools.pgwire_dispatch_diagnose import record_arm
+
+        stable = {(1, 2): (4, 5)}
+        cases = [
+            ("thread_identity_changed", {(1, 3): (4, 5)}, {"query": 8}),
+            ("counter_regression", {(1, 2): (4, 4)}, {"query": 8}),
+            ("counter_regression", stable, {"query": 6}),
+            ("frontend_message_mismatch", stable, {"query": 9, "private-payload": 1}),
+        ]
+        for expected, after_threads, after_messages in cases:
+            with self.subTest(expected=expected, after=after_messages):
+                output = StringIO()
+                pool = Mock()
+                pool.submit.return_value.result.return_value = [30]
+                before = {"messages": {"query": 7}, "workers": {},
+                          "worker_elapsed_ns": {}, "admission": {}}
+                after = {**before, "messages": after_messages}
+                with (
+                    patch("tools.pgwire_dispatch_diagnose.runtime_metrics",
+                          side_effect=[before, after]),
+                    patch("tools.pgwire_dispatch_diagnose.thread_switches",
+                          side_effect=[stable, after_threads]),
+                    patch("tools.pgwire_dispatch_diagnose.perf_counter_ns",
+                          side_effect=[10, 50]),
+                ):
+                    passed = record_arm(output, {"protocol": "simple"}, lambda boundary: measure(
+                        pool, [Mock()], "simple", 1, Path("/proc/fake/task"),
+                        "http://127.0.0.1:8080/metrics", "fixture-token", boundary,
+                    ))
+
+                self.assertFalse(passed)
+                self.assertNotIn("private-payload", output.getvalue())
+                self.assertEqual(json.loads(output.getvalue()), {
+                    "protocol": "simple", "phase": "observation_validation",
+                    "measurement_start_ns": 10, "status": "failed", "error": expected,
+                })

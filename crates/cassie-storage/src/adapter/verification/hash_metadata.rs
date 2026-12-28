@@ -19,7 +19,7 @@ thread_local! {
     static STALE_PUBLICATION_HOOK: std::cell::RefCell<Option<StalePublicationHook>> = const { std::cell::RefCell::new(None) };
 }
 
-fn publication_failure(cleanup: HashDebtCleanup, error: CassieError) -> HashRefreshError {
+fn publication_failure(cleanup: &HashDebtCleanup, error: CassieError) -> HashRefreshError {
     if matches!(cleanup, HashDebtCleanup::Unmatched)
         || matches!(
             error,
@@ -297,7 +297,7 @@ impl Midge {
             }
             Ok(())
         };
-        publish().map_err(|error| publication_failure(cleanup, error))?;
+        publish().map_err(|error| publication_failure(&cleanup, error))?;
         Ok(Some(cleanup))
     }
 

@@ -653,7 +653,7 @@ fn should_attribute_typed_rows_given_a_filter_an_empty_table_and_a_decline() {
         &fixture,
         "EXPLAIN ANALYZE SELECT SUM(n + 1), COUNT(*) FROM observed",
     );
-    let plain = structured_explain(&fixture, &format!("EXPLAIN {query}"));
+    let estimate = structured_explain(&fixture, &format!("EXPLAIN {query}"));
 
     // Assert
     assert_eq!(
@@ -675,7 +675,7 @@ fn should_attribute_typed_rows_given_a_filter_an_empty_table_and_a_decline() {
         declined["analyze"]["typed_decline_reason"],
         "unsupported_projection"
     );
-    assert!(plain["analyze"].is_null());
+    assert!(estimate["analyze"].is_null());
 }
 
 /// Refs #1869.

@@ -65,6 +65,9 @@ pub(super) fn observe_scan(
         admission.filter(|_| observe_slow || trace.context().span().span_context().is_sampled())
     {
         admission.observe_source_reads();
+        if observe_slow {
+            admission.observe_phases();
+        }
     }
 }
 

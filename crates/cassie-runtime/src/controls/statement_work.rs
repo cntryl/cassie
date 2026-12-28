@@ -1,7 +1,8 @@
 //! Per-statement work counters shared by derived controls and worker clones.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 mod read;
 pub use read::{
@@ -17,6 +18,16 @@ pub struct StatementWork {
     candidates: AtomicU64,
     results: AtomicU64,
     reads: OnceLock<read::StatementReads>,
+    observe_phases: AtomicBool,
+    phases: OnceLock<StatementPhases>,
+}
+
+/// Measured intervals within one admitted SELECT worker.
+#[derive(Debug, Clone, Copy)]
+pub struct StatementPhases {
+    pub bind: Duration,
+    pub plan: Duration,
+    pub execution: Duration,
 }
 
 /// A reading of a statement's counters.
@@ -30,6 +41,27 @@ pub struct StatementWorkCounts {
 }
 
 impl StatementWork {
+    /// Only slow-statement observation requests additional clock reads.
+    pub fn observe_phases(&self) {
+        self.observe_phases.store(true, Ordering::Relaxed);
+    }
+
+    #[must_use]
+    pub fn observes_phases(&self) -> bool {
+        self.observe_phases.load(Ordering::Relaxed)
+    }
+
+    pub fn record_phases(&self, phases: StatementPhases) {
+        if self.observes_phases() {
+            let _ = self.phases.set(phases);
+        }
+    }
+
+    #[must_use]
+    pub fn phases(&self) -> Option<StatementPhases> {
+        self.phases.get().copied()
+    }
+
     /// Enables source observations for this operation and its derived controls.
     pub fn observe_source_reads(&self) {
         self.reads.get_or_init(read::StatementReads::default);

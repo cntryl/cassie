@@ -18,5 +18,5 @@ pub use settings::{ExecutionSettings, DEFAULT_BATCH_SIZE};
 pub use statement_read::StatementReadOwner;
 pub use statement_work::{
     GroupedStarCounts, ObservedSourcePath, ObservedSourceRead, ObservedStorageMode, SourceReadKind,
-    StatementReadCounts, StatementWork, StatementWorkCounts, TypedAggregateCounts,
+    StatementPhases, StatementReadCounts, StatementWork, StatementWorkCounts, TypedAggregateCounts,
 };

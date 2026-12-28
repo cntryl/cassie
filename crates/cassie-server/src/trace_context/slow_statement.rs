@@ -1,6 +1,6 @@
 //! Bounded, sampling-independent slow statement evidence.
 
-use cassie_runtime::controls::{QueryExecutionControls, TypedAggregateCounts};
+use cassie_runtime::controls::{QueryExecutionControls, StatementPhases, TypedAggregateCounts};
 use opentelemetry::metrics::Histogram;
 use opentelemetry::trace::TraceContextExt as _;
 use opentelemetry::KeyValue;
@@ -118,6 +118,7 @@ pub(crate) struct SlowStatement {
     status: Option<&'static str>,
     scan: Option<ScanSummary>,
     worker: Option<Duration>,
+    query: Option<StatementPhases>,
     commit: Option<Duration>,
     deferred_commit: Option<Instant>,
 }
@@ -199,6 +200,7 @@ impl SlowStatement {
             status: None,
             scan: None,
             worker: None,
+            query: None,
             commit: None,
             deferred_commit: None,
         })
@@ -210,6 +212,7 @@ impl SlowStatement {
 
     pub(crate) fn record_scan(&mut self, controls: &QueryExecutionControls, returned_rows: usize) {
         self.scan = ScanSummary::observed(controls, returned_rows);
+        self.query = controls.statement_work().phases();
     }
 
     pub(crate) fn record_worker(&mut self, worker: Duration, commit: Option<Duration>) {
@@ -219,6 +222,9 @@ impl SlowStatement {
 
     fn phases(&self) -> impl Iterator<Item = KeyValue> {
         [
+            ("cassie.query.bind_ms", self.query.map(|query| query.bind)),
+            ("cassie.query.plan_ms", self.query.map(|query| query.plan)),
+            ("cassie.query.execution_ms", self.query.map(|query| query.execution)),
             ("cassie.query.worker_ms", self.worker),
             ("cassie.query.commit_ms", self.commit),
         ]

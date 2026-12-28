@@ -175,8 +175,7 @@ successful admitted SQL call on its worker for fitted output. This includes
 any binding, planning and execution inside that call. `cassie.query.commit_ms` measures an implicit
 commit on the Simple Query worker or the deferred implicit commit this
 statement owns. The attributes appear only for measured work. They accompany
-the sampled statement and its slow event or the independently sampled root. Parsing before
-the statement span and separate plan work have no individual measurements.
+the sampled statement and its slow event or the independently sampled root.
 The terminal write child remains the response boundary.
 
 The root links to the unsampled server statement's context. Slow observation

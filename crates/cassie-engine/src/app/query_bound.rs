@@ -559,6 +559,8 @@ impl Cassie {
         let StatementAdmission { mode, fence } = admission;
         let (controls, authority, offer) = scope;
         let (mut params, declared_oids, wire_output) = parameters;
+        let observe = controls.statement_work().observes_phases();
+        let bind_start = observe.then(std::time::Instant::now);
         let (parameter_types, bound_parameters) =
             super::query_parameters::prepare_bound_parameters(
                 self,
@@ -569,6 +571,7 @@ impl Cassie {
                 sql_fingerprint,
                 controls,
             )?;
+        let bind = bind_start.map(|start| start.elapsed());
         let parameter_type_oids = parameter_types.types();
         // Only a parsed refresh needs the text scan for CONCURRENTLY.
         if matches!(parsed.statement, QueryStatement::RefreshMaterializedView(_))
@@ -611,6 +614,7 @@ impl Cassie {
         if let Some(key) = cache_context.exec_cache_key.as_mut() {
             key.wire_output = wire_output;
         }
+        let plan_start = observe.then(std::time::Instant::now);
         let (physical, provenance) = self.resolve_statement_plan(
             parsed,
             &cache_context,
@@ -618,6 +622,7 @@ impl Cassie {
             controls,
             parameter_type_oids,
         )?;
+        let plan = plan_start.map(|start| start.elapsed());
         let mut output_columns = self.validated_statement_output_columns(
             session,
             &physical,
@@ -642,7 +647,8 @@ impl Cassie {
         let controls = &statement_controls;
         let (_read_scope, _overlay_scope) =
             Self::enter_bound_statement_read(&mut cache_context, controls);
-        self.execute_bound_result(
+        let execution_start = observe.then(std::time::Instant::now);
+        let result = self.execute_bound_result(
             session,
             BoundPlan {
                 physical,
@@ -652,7 +658,15 @@ impl Cassie {
             },
             (params, parameter_type_oids),
             (controls, authority, offer),
-        )
+        );
+        if let (Some(bind), Some(plan), Some(start)) = (bind, plan, execution_start) {
+            controls.statement_work().record_phases(cassie_runtime::controls::StatementPhases {
+                bind,
+                plan,
+                execution: start.elapsed(),
+            });
+        }
+        result
     }
 
     fn execute_bound_result(

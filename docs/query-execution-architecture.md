@@ -173,6 +173,29 @@ the same comparison interface. Before publication, verify the M2 and M3
 prerequisites, run the suite with the replaced path disabled and collect the
 paired workload measurements.
 
+### Scalar star execution preparation (#1864, #1851)
+
+An original shared physical SELECT plan can keep one immutable scalar star
+descriptor for two integer inner equijoins with dimension-only filters. It
+holds the projection and join bindings, canonical predicates, aggregate
+definitions and output expressions. It applies only at the existing typed
+scalar dispatch point after higher-priority shortcuts. Rewritten and nested
+plans use ordinary preparation.
+
+The descriptor belongs to the exact plan allocation. Cloning or decoding a
+plan starts with an empty memo. Reuse requires a matching live owner, catalog
+binding revision, effective database and search path, declared parameter
+types and supported expression shapes. Temporary, overlay, user-function
+and uncertain contexts keep the existing path. A possible first-relation
+index anchor also requires ordinary preparation and selection. The proof
+uses the indexed chain's own integer predicate test.
+
+Each execution still checks access and snapshot coverage, admits its own
+workspace, binds current parameter values and batch layouts, opens all
+sources, applies predicates and rebuilds hashes and aggregate states.
+Cancellation and failure remain request-local. A declined descriptor uses
+the existing path before reading rows. A started execution never replays.
+
 ## 6. Migration strategy
 
 Incremental replacement: each step adds the operator form of a behavior, proves

@@ -852,3 +852,6 @@ mod expression_sql_tests;
 
 #[cfg(test)]
 mod shared_tests;
+
+#[cfg(test)]
+mod executable_tests;

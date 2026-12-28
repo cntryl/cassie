@@ -38,6 +38,16 @@ mod fold;
 use fold::{filter, fold, qualify};
 pub(super) mod pull;
 
+#[cfg(test)]
+thread_local! {
+    static PREPARES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_preparations() -> usize {
+    PREPARES.with(std::cell::Cell::take)
+}
+
 /// Wider joins stay on the general executor.
 const MAX_RELATIONS: usize = 4;
 
@@ -475,6 +485,8 @@ impl<'p> Star<'p> {
         env: &SourceExecutionEnv<'_>,
         plan: &'p LogicalPlan,
     ) -> Result<Option<Self>, QueryError> {
+        #[cfg(test)]
+        PREPARES.with(|count| count.set(count.get() + 1));
         let Some(join) = StarJoin::plan(env, plan) else {
             return Ok(None);
         };

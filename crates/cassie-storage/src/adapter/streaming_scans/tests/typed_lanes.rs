@@ -7,7 +7,7 @@ use cassie_core::types::{DataType, ExtendedType, FieldSchema, Schema, Value};
 use serde_json::json;
 
 use crate::adapter::request_test_support::TestRequest;
-use crate::adapter::{LanePage, MidgeRowCursor};
+use crate::adapter::{AccountedDocument, LanePage, MidgeRowCursor};
 use cassie_runtime::controls::scan_control::query_scan_control_test_guard;
 
 use super::{Midge, RowDecode};
@@ -537,7 +537,7 @@ fn should_decode_rows_of_every_schema_version_like_the_document_cursor() {
 
     // Assert
     assert_eq!((page.rows(), documents.len()), (5, 5));
-    let ids = documents.iter().map(|row| row.id()).collect::<Vec<_>>();
+    let ids = documents.iter().map(AccountedDocument::id).collect::<Vec<_>>();
     assert_eq!(ids, ["a", "b", "c", "d", "e"]);
     assert_eq!(documents[1].document().payload.get("r"), Some(&json!(null)));
     assert!(documents[2].document().payload.get("r").is_none());

@@ -185,8 +185,8 @@ fn operand_type<A>(
             .find(|(column, _)| column == name)
             .map(|(_, data_type)| data_type.clone()),
         Expr::IntegerLiteral(_) => Some(DataType::BigInt),
-        Expr::IntegerNegate { width, .. } => Some(integer_width_type(*width)),
-        Expr::Binary {
+        Expr::IntegerNegate { width, .. }
+        | Expr::Binary {
             op: BinaryOp::Integer { width, .. },
             ..
         } => Some(integer_width_type(*width)),

@@ -26,12 +26,12 @@ const MIN_NFA_BYTES: usize = 256;
 
 pub(crate) struct Program {
     vm: PikeVM,
-    _compiled_memory: Option<QueryMemoryReservation>,
+    compiled_memory: Option<QueryMemoryReservation>,
 }
 
 impl Program {
     pub(crate) fn bytes(&self) -> usize {
-        self._compiled_memory
+        self.compiled_memory
             .as_ref()
             .map_or(0, QueryMemoryReservation::bytes)
     }
@@ -100,7 +100,7 @@ impl Regex {
                     }
                     let program = Arc::new(Program {
                         vm,
-                        _compiled_memory: compiled_memory,
+                        compiled_memory,
                     });
                     return Self::from_program(program, controls);
                 }

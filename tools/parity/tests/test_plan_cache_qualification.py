@@ -24,6 +24,9 @@ class PlanCacheQualificationTests(TestCase):
         }
 
     def test_rejects_incomplete_metrics_and_result_cache_hits(self):
+        for invalid in [None, {"plan_cache": None}]:
+            with self.assertRaisesRegex(RuntimeError, "missing"):
+                probe.snapshot(lambda: invalid)
         missing = self.counters()
         del missing["query_cache"]["candidate_promotions"]
         with self.assertRaisesRegex(RuntimeError, "missing"):
@@ -36,7 +39,7 @@ class PlanCacheQualificationTests(TestCase):
     def test_preserves_completed_reads_when_the_metrics_endpoint_fails(self):
         reader, writer = Mock(), Mock()
         reader.fetchall.return_value = [(1, "user-000001")]
-        writer.fetchall.return_value = [(2, "active")]
+        writer.fetchall.return_value = []
         metrics = Mock(side_effect=[self.counters(), self.counters(11), RuntimeError("metrics unavailable")])
         report = probe.run_cycles(reader, writer, (probe.queries()[0],), 1, metrics)
         self.assertFalse(report["pass"])
